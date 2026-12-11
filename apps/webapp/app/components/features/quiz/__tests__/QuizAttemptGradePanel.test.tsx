@@ -20,7 +20,10 @@ import type { StaffAttemptGradePanel } from '~/utils/quizPayloads';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const callout = vi.hoisted(() => ({ show: vi.fn() }));
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => callout }));
+vi.mock('@classmoji/ui-components', async importOriginal => {
+  const actual = await importOriginal<typeof import('@classmoji/ui-components')>();
+  return { ...actual, useCallout: () => callout };
+});
 // The late shield posts through the app's global fetcher.
 const globalFetcher = vi.hoisted(() => ({ submit: vi.fn(), notify: vi.fn() }));
 vi.mock('~/hooks', async importOriginal => ({

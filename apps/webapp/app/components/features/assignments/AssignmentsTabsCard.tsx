@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router';
 import { motion, useReducedMotion } from 'framer-motion';
 import { IconClipboardList, IconExternalLink } from '@tabler/icons-react';
 import type { StudentCourseworkRow } from '@classmoji/services';
+import { Pill } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
@@ -11,7 +12,7 @@ import TokenExtensionPopover from '~/components/features/TokenExtensionPopover';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import {
   CourseworkStatusPill,
-  opensLabel,
+  opensPillLabel,
 } from '~/components/features/assignments/CourseworkTags';
 import type { CourseworkMaterial } from '~/components/features/assignments/CourseworkMaterials';
 import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
@@ -322,7 +323,7 @@ const AssignmentsTabsCard = ({
                 <tr className="border-b border-line">
                   <th className="text-left px-4 py-3 font-semibold">Assignment</th>
                   <th className="text-left px-4 py-3 font-semibold w-48">Status</th>
-                  <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-24">
+                  <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-40">
                     {gradeColumnLabel}
                   </th>
                   {showGraders && (
@@ -432,23 +433,15 @@ const AssignmentsTabsCard = ({
                             ) : row.status === 'SCHEDULED' ? (
                               <CourseworkStatusPill
                                 status={row.status}
-                                label={opensLabel(row.opensAt)}
+                                label={opensPillLabel(row.opensAt)}
                               />
                             ) : row.status === 'PREPARING' && row.teamHref ? (
                               <CourseworkStatusPill status={row.status} label="Needs a team" />
                             ) : (
                               <CourseworkStatusPill status={row.status} />
                             )}
-                            {isLate && (
-                              <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300">
-                                {row.numLateHours}h late
-                              </span>
-                            )}
-                            {row.missing && (
-                              <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-red-500/15 text-red-700 dark:text-red-300">
-                                Missing
-                              </span>
-                            )}
+                            {isLate && <Pill hue="amber">{row.numLateHours}h late</Pill>}
+                            {row.missing && <Pill hue="rose">Missing</Pill>}
                           </div>
                         )}
                       </td>
@@ -459,15 +452,9 @@ const AssignmentsTabsCard = ({
                           row.gradesReleasedState === null ? (
                             <Dash />
                           ) : (
-                            <span
-                              className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full ${
-                                row.gradesReleasedState === 'RELEASED'
-                                  ? 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]'
-                                  : 'bg-stone-500/15 text-stone-600 dark:bg-stone-400/15 dark:text-stone-300'
-                              }`}
-                            >
+                            <Pill hue={row.gradesReleasedState === 'RELEASED' ? 'mint' : 'neutral'}>
                               {row.gradesReleasedState === 'RELEASED' ? 'Released' : 'Hidden'}
-                            </span>
+                            </Pill>
                           )
                         ) : repo ? (
                           <div className="flex items-center gap-1">
@@ -550,9 +537,10 @@ const AssignmentsTabsCard = ({
                       </td>
                       {showActions && (
                         <td className="pl-4 pr-6 py-3 text-right">
-                          {renderRowAction ? (
-                            renderRowAction(row)
-                          ) : row.teamHref ? (
+                          {
+                            renderRowAction ? (
+                              renderRowAction(row)
+                            ) : row.teamHref ? (
                               <Link
                                 to={row.teamHref}
                                 className="btn btn-sm btn-primary text-white! hover:text-white!"

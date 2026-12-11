@@ -21,6 +21,7 @@ import { assertFormAdmin, formMutationBlocked } from '~/utils/formAuth.server.ts
 import { ConfirmDialog } from '~/components/forms/ConfirmDialog.tsx';
 import { BackToClassroom } from '~/components/forms/BackToClassroom.tsx';
 import { useCopyLink } from '~/components/forms/useCopyLink.ts';
+import { BorderedChip, HUE_TOKENS } from '~/components/forms/BorderedChip.tsx';
 import { formsListUrl, publicFormUrlFor } from './adminLinks.server.ts';
 
 dayjs.extend(relativeTime);
@@ -256,15 +257,19 @@ export const action = async ({
   return { error: 'Unknown intent' };
 };
 
-const ACCESS_CHIP: Record<FormAccess, string> = {
-  PUBLIC: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200',
-  CLASSROOM: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200',
+// Mint for Public, Indigo for Classroom — same mapping as the form builder's
+// own Access badge (both read BorderedChip's shared HUE_TOKENS).
+const ACCESS_HUE: Record<FormAccess, keyof typeof HUE_TOKENS> = {
+  PUBLIC: 'mint',
+  CLASSROOM: 'indigo',
 };
 
-const STATUS_CHIP: Record<FormStatus, string> = {
-  DRAFT: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200',
-  OPEN: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
-  CLOSED: 'bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200',
+// Draft = Honey (the chip color system's "not yet committed" meaning),
+// Open = Mint (active), Closed = Neutral (not active).
+const STATUS_HUE: Record<FormStatus, keyof typeof HUE_TOKENS> = {
+  DRAFT: 'honey',
+  OPEN: 'mint',
+  CLOSED: 'neutral',
 };
 
 export default function FormsList() {
@@ -380,30 +385,46 @@ export default function FormsList() {
                     <div className="text-xs text-gray-400">/{form.slug}</div>
                   </td>
                   <td className="px-4 py-3">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-xs font-medium ${ACCESS_CHIP[form.access]}`}
-                    >
+                    <BorderedChip tokens={HUE_TOKENS[ACCESS_HUE[form.access]]}>
                       {form.access === 'PUBLIC' ? 'Public' : 'Classroom'}
-                    </span>
+                    </BorderedChip>
                   </td>
                   <td className="px-4 py-3">
-                    <select
-                      value={form.status}
-                      aria-label={`Status of ${form.title}`}
-                      onChange={event => setStatus(form, event.target.value as FormStatus)}
-                      className={`cursor-pointer appearance-none rounded-full border-none px-2 py-0.5 pr-5 text-xs font-medium ${STATUS_CHIP[form.status]}`}
-                      style={{
-                        backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24'%3E%3Cpath fill='currentColor' d='M7 10l5 5 5-5z'/%3E%3C/svg%3E")`,
-                        backgroundRepeat: 'no-repeat',
-                        backgroundPosition: 'right 4px center',
-                      }}
-                    >
-                      <option value="DRAFT">Draft</option>
-                      <option value="OPEN" disabled={!form.published}>
-                        Open
-                      </option>
-                      <option value="CLOSED">Closed</option>
-                    </select>
+                    {/* A real <select>, invisible, handles the click and keyboard
+                        interaction; a plain BorderedChip span paints the look.
+                        Two separate native-<select> quirks made styling it
+                        directly a losing fight: Chromium reserves its own
+                        internal space for the (removed) dropdown arrow inside
+                        a shadow part that plain CSS padding can't reach, so
+                        its text never sits flush with a hand-drawn border the
+                        way a span's does; and @mantine/core/styles.css resets
+                        every form control's font-size/weight/line-height/
+                        text-transform to `inherit`/`none`, unlayered, which
+                        beats any Tailwind utility class regardless of import
+                        order (Tailwind's own utilities sit inside `@layer`).
+                        Easier to make the select purely functional and
+                        invisible than to out-specificity both at once. */}
+                    <span className="relative inline-block">
+                      <select
+                        value={form.status}
+                        aria-label={`Status of ${form.title}`}
+                        onChange={event => setStatus(form, event.target.value as FormStatus)}
+                        className="peer absolute inset-0 cursor-pointer opacity-0"
+                      >
+                        <option value="DRAFT">Draft</option>
+                        <option value="OPEN" disabled={!form.published}>
+                          Open
+                        </option>
+                        <option value="CLOSED">Closed</option>
+                      </select>
+                      <BorderedChip
+                        aria-hidden="true"
+                        className="peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500"
+                        tokens={HUE_TOKENS[STATUS_HUE[form.status]]}
+                      >
+                        {form.status}
+                      </BorderedChip>
+                    </span>
                   </td>
                   <td className="px-4 py-3 text-sm text-gray-600 dark:text-gray-300">
                     {/* One of TWO ways in — the other is the Actions column's

@@ -2,7 +2,8 @@ import { useNavigate, useParams } from 'react-router';
 import _ from 'lodash';
 import { useEffect, useRef, useState } from 'react';
 
-import { Card, Button, Drawer, Input, Modal, Table, Select, Tag } from 'antd';
+import { Card, Button, Drawer, Input, Modal, Table, Select } from 'antd';
+import { StatusChip } from '@classmoji/ui-components';
 
 import { useRouteDrawer, useGlobalFetcher } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
@@ -23,10 +24,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   });
   const { classroom } = gate;
 
-  const students = await ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT', {
-    // Not the class creator's test student ("Student view").
-    is_test_student: false,
-  });
+  const students = await ClassmojiService.classroomMembership.findUsersByRole(
+    classroom.id,
+    'STUDENT',
+    {
+      // Not the class creator's test student ("Student view").
+      is_test_student: false,
+    }
+  );
   const studentsObjects = _.keyBy(students, 'login');
 
   const team = await ClassmojiService.team.findBySlugAndClassroomId(slug, classroom.id);
@@ -175,7 +180,11 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       key: 'name',
       width: 200,
 
-      render: (name: string) => <Tag>#{name}</Tag>,
+      render: (name: string) => (
+        <StatusChip hue="indigo" style={{ textTransform: 'none' }}>
+          #{name}
+        </StatusChip>
+      ),
     },
     {
       title: 'Action(s)',

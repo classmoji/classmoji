@@ -488,15 +488,11 @@ export function CommentsHost({
           // Keep the selection while the button is pressed.
           onMouseDown={event => event.preventDefault()}
           onClick={startFromSelection}
-          // Between the page's own sticky chrome (Header/toolbars z-30-40, the
-          // comments toggle pill z-40, the comments panel z-[45] — all in this
-          // same stacking context, no isolating wrapper) and BlockNote's own
-          // floating UI: the drag-handle menu, slash menu and formatting
-          // toolbars are Mantine Menu/Popover components, which portal in at
-          // Mantine's default z-index (300). They must stay clickable over
-          // this bubble whenever both show; the page's own chrome must not
-          // cover this bubble when a selection sits near it.
-          className="absolute z-50 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-gray-900 px-3 py-1.5 text-xs font-medium text-white shadow-lg ring-1 ring-black/10 hover:bg-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-white dark:text-gray-900 dark:ring-white/20 dark:hover:bg-gray-200"
+          // Over the page's own sticky chrome (z-30 to z-[45]), which would
+          // cover it when a selection sits near it. That is also over
+          // BlockNote's block menu, which portals into the side menu's own
+          // z-index 20 wrapper, so the button goes away while that menu is open.
+          className="[body:has(.bn-drag-handle-menu)_&]:hidden absolute z-50 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-gray-900 px-3 py-1.5 text-xs font-medium text-white shadow-lg ring-1 ring-black/10 hover:bg-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-white dark:text-gray-900 dark:ring-white/20 dark:hover:bg-gray-200"
           style={{ left: selection.x, top: selection.y }}
           aria-label="Comment on the selected text"
         >

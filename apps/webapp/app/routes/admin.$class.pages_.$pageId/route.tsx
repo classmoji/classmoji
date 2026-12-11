@@ -1,9 +1,17 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { IconChevronDown, IconChevronLeft, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
+import {
+  IconChevronDown,
+  IconChevronLeft,
+  IconEyeOff,
+  IconLink,
+  IconLock,
+  IconWorld,
+} from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
-import { Dropdown, Select, Switch, Tag } from 'antd';
+import { Dropdown, Select, Switch } from 'antd';
 import dayjs from 'dayjs';
-import { ClassmojiService } from '@classmoji/services';
+import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
+import { StatusChip, useCallout } from '@classmoji/ui-components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
 import { RecentViewers } from '~/components';
@@ -124,11 +132,24 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     ? { id: trailAssignment.id, title: trailAssignment.title, from: assignmentFrom }
     : null;
 
+  // The address the header's "Copy link" copies: the class site's when the
+  // site serves this classroom, else the pages app's (`pageShareUrlFor`, the
+  // rule the MCP's `share_url` reads too). Built as if published: whether
+  // the button shows is the header's decision, by the status it displays.
+  const shareUrlFor = await pageShareUrlFor(classroom, classroom.slug);
+  const shareUrl = shareUrlFor({
+    id: page.id,
+    slug: page.slug ?? null,
+    is_draft: false,
+    is_public: page.is_public,
+  });
+
   return {
     page: {
       id: page.id,
       title: page.title,
       status,
+      shareUrl,
       showInStudentMenu: page.show_in_student_menu,
       updatedAt: new Date(page.updated_at).toISOString(),
       createdBy: page.creator?.name ?? null,
@@ -140,10 +161,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   };
 };
 
+// Draft=Honey (not yet committed), Public=Mint (fully open/active), Private=
+// Indigo (closest fit to its own real meaning — "restricted, not public" —
+// and the hue closest to the blue this used before).
 const STATUS_TAG = {
-  draft: { color: 'orange', label: 'Draft' },
-  private: { color: 'blue', label: 'Private' },
-  public: { color: 'green', label: 'Public' },
+  draft: { hue: 'honey', label: 'Draft' },
+  private: { hue: 'indigo', label: 'Private' },
+  public: { hue: 'mint', label: 'Public' },
 } as const;
 
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
@@ -183,6 +207,25 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
     pending('show_in_student_menu') !== null
       ? pending('show_in_student_menu') === 'true'
       : page.showInStudentMenu;
+
+  const callout = useCallout();
+  const copyLink = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // The clipboard is permission-gated and blocked in some contexts: say so,
+      // with the address, rather than claim a copy that did not happen.
+      callout.show({
+        variant: 'error',
+        title: 'Could not copy the link.',
+        message: url,
+        // Stays until closed, so there is time to copy the address by hand.
+        persistent: true,
+      });
+      return;
+    }
+    callout.show({ variant: 'success', title: 'Page link copied', autoDismissMs: 2000 });
+  };
 
   const frameRef = useRef<HTMLIFrameElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
@@ -232,6 +275,18 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   useEffect(() => setLexiconTitle(null), [page.id]);
   const onLexicon = lexiconTitle !== null;
   useAskMojiViewing(onLexicon ? null : { kind: 'page', id: current.pageId, title: current.title });
+
+  // The page's shareable address: the browser's address bar shows this admin
+  // screen, not the page. Shown for a Public or Private page (Private copies
+  // the members-only link), never for a Draft, by the status displayed above;
+  // and not while the frame has moved to another page and this loader has not
+  // caught up, when it would still be the last page's; nor while a status
+  // change is saving, since the link differs between Public (the slug) and
+  // Private (the id) and this loader has not run again yet.
+  const shareUrl =
+    status === 'draft' || pending('status') !== null || current.pageId !== page.id
+      ? null
+      : page.shareUrl;
 
   // The page's cover, drawn behind the whole screen's chrome. The editor frame
   // owns it (add, change, reposition, remove) and sends it out.
@@ -437,9 +492,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       >
         {/* The header's text is in its final place and ink from the first frame, with or
             without a cover: it doesn't animate when one arrives. */}
-        <div
-          className={`cm-cover-glass relative z-10 w-full pt-1 pb-px ${cover ? 'px-4' : ''}`}
-        >
+        <div className={`cm-cover-glass relative z-10 w-full pt-1 pb-px ${cover ? 'px-4' : ''}`}>
           <div className="flex items-start justify-between gap-3">
             {/* Breadcrumb, as on a repository's detail page */}
             <nav
@@ -470,9 +523,9 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
                 {lexiconTitle ?? current.title}
               </span>
               {!onLexicon && (
-                <Tag color={STATUS_TAG[status].color} className="m-0 ml-1 font-medium">
+                <StatusChip hue={STATUS_TAG[status].hue} className="ml-1">
                   {STATUS_TAG[status].label}
-                </Tag>
+                </StatusChip>
               )}
             </nav>
             {!onLexicon && recentViewers && recentViewers.viewers.length >= 2 && (
@@ -536,6 +589,17 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
                   ]}
                 />
               </span>
+              {shareUrl && (
+                <button
+                  type="button"
+                  title={shareUrl}
+                  onClick={() => copyLink(shareUrl)}
+                  className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+                >
+                  <IconLink size={14} className="shrink-0" />
+                  Copy link
+                </button>
+              )}
               <span className="inline-flex items-center gap-2">
                 Student menu
                 <Switch

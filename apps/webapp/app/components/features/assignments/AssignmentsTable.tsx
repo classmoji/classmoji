@@ -1,6 +1,8 @@
-import { Popconfirm, Table, Tag } from 'antd';
+import { Popconfirm, Table } from 'antd';
 import { Link } from 'react-router';
 import dayjs from 'dayjs';
+import { Chip, Pill, StatusChip } from '@classmoji/ui-components';
+import type { ChipHue } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { gitTerms } from '~/utils/gitWeb';
 import { withNavFrom } from '~/utils/navFrom';
@@ -51,17 +53,20 @@ export interface AssignmentRowData {
   _count?: { git_repo_assignments: number };
 }
 
-/** "Repo · push" / "Repo · issue" for REPO assignments, the plain type otherwise. */
+/** "Repo · Push" / "Repo · Issue" for REPO assignments, the plain type otherwise — Title Case,
+ * since this is a Tag's content, not inline prose. */
 export const assignmentTypeLabel = (a: AssignmentRowData, isGitLab = false): string => {
   const base = assignmentTypeName(a.type);
   if (a.type !== 'REPO') return base;
-  return `${base} · ${a.submission_mode === 'REPO' ? 'push' : gitTerms(isGitLab).issue}`;
+  return `${base} · ${a.submission_mode === 'REPO' ? 'Push' : gitTerms(isGitLab).Issue}`;
 };
 
-export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; color: string }> = {
-  REPO: { label: 'Repo', icon: IconFolder, color: 'geekblue' },
-  QUIZ: { label: 'Quiz', icon: IconHelpCircle, color: 'purple' },
-  FORM: { label: 'Form', icon: IconForms, color: 'cyan' },
+// Repo=Amber, Quiz=Mint, Form=Orchid — the same hues CourseworkTypeTag uses
+// for this exact meaning.
+export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; hue: ChipHue }> = {
+  REPO: { label: 'Repo', icon: IconFolder, hue: 'amber' },
+  QUIZ: { label: 'Quiz', icon: IconHelpCircle, hue: 'mint' },
+  FORM: { label: 'Form', icon: IconForms, hue: 'orchid' },
 };
 
 /** The type's display name. */
@@ -148,11 +153,7 @@ const AssignmentsTable = ({
           ) : (
             <span className="text-ink-1 truncate">{a.title}</span>
           )}
-          {a.is_extra_credit && (
-            <Tag color="green" variant="filled" className="text-xs m-0 shrink-0">
-              EC
-            </Tag>
-          )}
+          {a.is_extra_credit && <Chip hue="mint">EC</Chip>}
         </div>
       ),
     },
@@ -162,7 +163,7 @@ const AssignmentsTable = ({
       width: 120,
       render: (_: unknown, a: AssignmentRowData) => {
         const meta = ASSIGNMENT_TYPE_META[a.type];
-        return <Tag color={meta?.color}>{assignmentTypeLabel(a, web.isGitLab)}</Tag>;
+        return <Chip hue={meta?.hue ?? 'neutral'}>{assignmentTypeLabel(a, web.isGitLab)}</Chip>;
       },
     },
     {
@@ -226,9 +227,9 @@ const AssignmentsTable = ({
       key: 'status',
       width: 110,
       render: (_: unknown, a: AssignmentRowData) => (
-        <Tag color={a.is_published ? 'green' : 'orange'} className="font-semibold">
+        <StatusChip hue={a.is_published ? 'mint' : 'honey'}>
           {a.is_published ? 'Published' : 'Draft'}
-        </Tag>
+        </StatusChip>
       ),
     },
     {
@@ -237,9 +238,9 @@ const AssignmentsTable = ({
       width: 100,
       render: (_: unknown, a: AssignmentRowData) =>
         a.type === 'REPO' ? (
-          <Tag color={a.grades_released ? 'green' : 'default'}>
+          <Pill hue={a.grades_released ? 'mint' : 'neutral'}>
             {a.grades_released ? 'Released' : 'Hidden'}
-          </Tag>
+          </Pill>
         ) : (
           <span className="text-xs text-ink-3">Not graded</span>
         ),

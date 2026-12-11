@@ -1,18 +1,6 @@
 import { Outlet, useNavigate, useLocation } from 'react-router';
 import { useEffect, useState } from 'react';
-import {
-  App,
-  Table,
-  Badge,
-  Typography,
-  Button,
-  Modal,
-  Tag,
-  Tooltip,
-  Space,
-  Select,
-  Spin,
-} from 'antd';
+import { App, Table, Badge, Typography, Button, Modal, Tooltip, Space, Select, Spin } from 'antd';
 import { CheckCircleOutlined, PlayCircleOutlined, TrophyOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { Route } from './+types/route';
@@ -28,6 +16,7 @@ import {
   studentQuizScoring,
 } from '~/utils/quizPayloads';
 import { effectiveDeadline } from '@classmoji/utils';
+import { Pill, StatusChip } from '@classmoji/ui-components';
 import { useStartQuiz } from '~/components/features/quiz/useStartQuiz';
 import { CountedEmoji, LateChip, QuizGradeEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import { navFromItem } from '~/utils/navFrom';
@@ -338,7 +327,8 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
   // it still shows, same as before. Rendering nothing for the tagged case
   // isn't a cross-fade into the real destination, but it beats showing a page
   // the student never asked for.
-  const quizDrawerOpen = /\/quizzes\/[^/]+/.test(location.pathname) && !!navFromItem(location.search);
+  const quizDrawerOpen =
+    /\/quizzes\/[^/]+/.test(location.pathname) && !!navFromItem(location.search);
 
   // Fetch available repos from GitHub org
   const fetchRepos = async () => {
@@ -510,8 +500,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
 
           const { percentage, focusedMs, totalMs } = record.focusMetrics;
           const clampedPercentage = Math.max(0, Math.min(100, percentage));
-          const color =
-            clampedPercentage > 98 ? 'green' : clampedPercentage >= 90 ? 'orange' : 'red';
+          const hue = clampedPercentage > 98 ? 'mint' : clampedPercentage >= 90 ? 'amber' : 'rose';
           const timeStr = formatDuration(totalMs, { compact: true });
 
           return (
@@ -523,9 +512,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
                 <Text type="secondary" style={{ fontSize: '12px' }}>
                   {timeStr}
                 </Text>
-                <Tag color={color} style={{ fontSize: '11px', margin: 0 }}>
-                  {clampedPercentage}%
-                </Tag>
+                <Pill hue={hue}>{clampedPercentage}%</Pill>
               </Space>
             </Tooltip>
           );
@@ -605,14 +592,12 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           <span className="font-medium text-ink-1">{name}</span>
           {record.closed && (
             <Tooltip title="This quiz takes no new attempts">
-              <Tag style={{ fontSize: '11px', margin: 0 }}>Closed</Tag>
+              <StatusChip hue="neutral">Closed</StatusChip>
             </Tooltip>
           )}
           {record.weight === 0 && (
             <Tooltip title="This quiz won't affect your grade">
-              <Tag color="gold" style={{ fontSize: '11px', margin: 0 }}>
-                Practice
-              </Tag>
+              <StatusChip hue="honey">Practice</StatusChip>
             </Tooltip>
           )}
           {record.attemptCount > 0 && (

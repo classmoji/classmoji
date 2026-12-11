@@ -1,11 +1,11 @@
-import { Button, Card, Input, Avatar, Tag, Empty } from 'antd';
+import { Button, Card, Input, Avatar, Empty } from 'antd';
 import { IconUsers, IconUserPlus, IconLogout, IconPlus } from '@tabler/icons-react';
 import { useState, useEffect, useContext } from 'react';
 import { useFetcher, Link } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
 import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider, isReservedSlug } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Pill } from '@classmoji/ui-components';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
@@ -510,10 +510,11 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
             <div>
               <div className="flex items-center gap-2 mb-4">
                 <h3 className="text-base font-semibold m-0">{userTeam.name}</h3>
-                <Tag color="blue" className="m-0">
+                <Pill hue={isFull(userTeam) ? 'amber' : 'neutral'} className="m-0">
                   {userTeam.memberships.length}
                   {maxTeamSize ? `/${maxTeamSize}` : ''} members
-                </Tag>
+                  {isFull(userTeam) && ' (Full)'}
+                </Pill>
               </div>
               <div className="flex gap-3">
                 {userTeam.memberships.map(membership => (
@@ -615,11 +616,11 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     }
                     description={
                       <div className="flex items-center gap-3">
-                        <Tag color={isFull(team) ? 'red' : 'blue'}>
+                        <Pill hue={isFull(team) ? 'amber' : 'neutral'}>
                           {team.memberships.length}
                           {maxTeamSize ? `/${maxTeamSize}` : ''} members
                           {isFull(team) && ' (Full)'}
-                        </Tag>
+                        </Pill>
                         <div className="flex items-center gap-2">
                           {team.memberships.map(m => (
                             <Avatar key={m.user_id} src={m.user.image ?? undefined} size={24}>
@@ -666,15 +667,17 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     key={team.id}
                     title={team.name}
                     description={
-                      <Tag
-                        color={
-                          maxTeamSize && team.memberships.length >= maxTeamSize ? 'red' : 'blue'
+                      <Pill
+                        hue={
+                          maxTeamSize && team.memberships.length >= maxTeamSize
+                            ? 'amber'
+                            : 'neutral'
                         }
                       >
                         {team.memberships.length}
                         {maxTeamSize ? `/${maxTeamSize}` : ''} members
                         {maxTeamSize && team.memberships.length >= maxTeamSize && ' (Full)'}
-                      </Tag>
+                      </Pill>
                     }
                   />
                 ))}

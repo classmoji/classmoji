@@ -4,20 +4,21 @@
  *
  * Two claims, and neither survives on its own:
  *
- * 1. Each label draws its intended tone (deck mint, pdf peach, the
- *    PowerPoint/Keynote family amber, link sky) and an unknown label falls back
- *    to the neutral chip rather than borrowing a colour that means something
- *    else. `renderToStaticMarkup` needs no DOM, so this runs in the ordinary
- *    node-environment unit suite.
+ * 1. Each label draws its intended tone (deck mint, pdf and the
+ *    PowerPoint/Keynote family amber, link indigo) and an unknown label falls
+ *    back to the neutral chip rather than borrowing a colour that means
+ *    something else. `renderToStaticMarkup` needs no DOM, so this runs in the
+ *    ordinary node-environment unit suite.
  *
  * 2. Those classes read correctly in dark mode. That is a CSS fact a render
  *    test cannot make, so it is checked where it lives: the tones are raw
  *    variables that `packages/ui-components/styles/tokens.css` redefines under
  *    `html.dark`, which is what makes one class pair enough for both themes.
  *
- * The border colour carries `!` on purpose: `.chip` is unlayered CSS (global.css
- * imports components.css directly) and unlayered rules beat Tailwind's
- * `utilities` layer, so its `border: 1px solid transparent` would otherwise win.
+ * This component renders through the shared `Chip` component directly (no
+ * raw Tailwind tone map of its own), so a tone is just the one `chip-<hue>`
+ * class `Chip` applies — no `!border-*` escape hatch to assert here, unlike
+ * a raw-chip call site that builds its own Tailwind classes.
  */
 
 import { readFileSync } from 'fs';
@@ -29,19 +30,17 @@ const render = (label: string) => renderToStaticMarkup(<SlideKindChip label={lab
 
 describe('SlideKindChip', () => {
   it.each([
-    ['deck', 'mint'],
-    ['pdf', 'peach'],
-    ['pptx', 'amber'],
-    ['ppt', 'amber'],
-    ['key', 'amber'],
-    ['link', 'sky'],
-  ])('draws %s in the %s tone', (label, tone) => {
+    ['deck', 'mint', 'Deck'],
+    ['pdf', 'amber', 'PDF'],
+    ['pptx', 'amber', 'PPTX'],
+    ['ppt', 'amber', 'PPT'],
+    ['key', 'amber', 'Key'],
+    ['link', 'indigo', 'Link'],
+  ])('draws %s in the %s tone as %s', (label, tone, text) => {
     const html = render(label);
 
-    expect(html).toContain(`bg-${tone}-bg`);
-    expect(html).toContain(`text-${tone}-ink`);
-    expect(html).toContain(`!border-${tone}-bord`);
-    expect(html).toContain(`>${label}<`);
+    expect(html).toContain(`chip-${tone}`);
+    expect(html).toContain(`>${text}<`);
   });
 
   it('always carries the shared .chip shell', () => {
@@ -52,7 +51,7 @@ describe('SlideKindChip', () => {
     // `slideKindLabel` returns 'file' for an extension we have no colour for.
     const html = render('file');
 
-    expect(html).toContain('chip-ghost');
+    expect(html).toContain('chip-neutral');
     expect(html).not.toContain('-ink');
   });
 });
@@ -64,7 +63,7 @@ describe('the tones it uses', () => {
   );
   const dark = tokens.slice(tokens.indexOf('html.dark'));
 
-  it.each([['mint'], ['peach'], ['amber'], ['sky']])(
+  it.each([['mint'], ['amber'], ['indigo']])(
     'redefines every %s variable for dark mode, so one class pair covers both themes',
     tone => {
       for (const part of ['bg', 'bord', 'ink']) {

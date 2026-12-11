@@ -2,6 +2,7 @@ import { Button } from 'antd';
 import { IconAlertTriangle, IconCheck, IconClock } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 import type { ReactNode } from 'react';
+import { Pill } from '@classmoji/ui-components';
 
 /**
  * The parts of a Stripe subscription the page shows. Same shape as
@@ -50,20 +51,17 @@ const Item = ({
   </div>
 );
 
+// Subscription state, not the "Pro" marker itself — stays Amber (ending) /
+// Mint (active) rather than Orchid.
 const ProBadge = ({ ending, children }: { ending: boolean; children: ReactNode }) => (
-  <span
-    className={`ml-2 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold align-middle ${
-      ending
-        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
-        : 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300'
-    }`}
-  >
+  <Pill hue={ending ? 'amber' : 'mint'} className="ml-2 align-middle">
     <span
       aria-hidden="true"
-      className={`h-1.5 w-1.5 rounded-full ${ending ? 'bg-amber-500' : 'bg-green-500'}`}
+      className="h-1.5 w-1.5 rounded-full"
+      style={{ background: ending ? 'var(--amber-ink)' : 'var(--mint-ink)' }}
     />
     {children}
-  </span>
+  </Pill>
 );
 
 /** What Pro adds over Free, the same lines as the Free page's Pro column. */

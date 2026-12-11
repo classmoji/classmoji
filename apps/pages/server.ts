@@ -122,7 +122,9 @@ if (isDev) {
   app.use(express.static('build/client', { maxAge: '1h' }));
 
   // After the static handlers (site hosts still need /assets/*), before the
-  // React Router handler.
+  // React Router handler. A first path segment answered above the rewrite is
+  // one no site page can be reached at: `assets` is in RESERVED_PAGE_SLUGS
+  // (packages/utils/src/subdomains.ts), and a new one goes there too.
   app.use(rewriteSiteRequests);
 
   // React Router request handler.

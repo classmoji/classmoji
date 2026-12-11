@@ -826,6 +826,72 @@ test.describe('members and staff', () => {
   });
 });
 
+test.describe('a page whose slug is one of the site’s own paths, or id-shaped', () => {
+  // Pages made before the reservation (RESERVED_PAGE_SLUGS): the site answers
+  // `/health`, `/assets` and `/schedule` itself, so their links name the id,
+  // which `getPageBySlugForSite` resolves to the same page. So does a slug
+  // shaped like a page id, which the site would read as one.
+  const RESERVED = [
+    { id: 'p-health', slug: 'health', title: 'Health', is_public: true },
+    { id: 'p-assets', slug: 'assets', title: 'Assets', is_public: false },
+    { id: 'p-sched', slug: 'Schedule', title: 'Sched', is_public: true },
+    {
+      id: 'p-uuid',
+      slug: '0b6f3c2a-5d1e-4f7a-9c2b-8e4d1a7f3b90',
+      title: 'Uuid',
+      is_public: true,
+    },
+  ].map(page => ({
+    ...page,
+    classroom_id: X,
+    is_draft: false,
+    content_path: `pages/${page.slug}`,
+    width: 2,
+    header_image_url: null,
+    header_image_position: null,
+  }));
+  const LINKS = RESERVED.map(page => ({
+    id: `l-${page.id}`,
+    type: 'pageLink',
+    props: { pageId: page.id, pageTitle: 'Stored' },
+    children: [],
+  }));
+
+  const g = globalThis as unknown as { __siteData: Record<string, unknown> };
+  let saved: Record<string, unknown>;
+  test.beforeEach(() => {
+    saved = g.__siteData;
+    g.__siteData = { ...saved, PAGES: [...PAGES, ...RESERVED], BLOCKS: [...BLOCKS, ...LINKS] };
+  });
+  test.afterEach(() => {
+    g.__siteData = saved;
+  });
+
+  test('its link is its id, for a member and for anonymous', async () => {
+    const member = (await sitePage('week-1', 'student-x')).island.payload.links;
+    expect(member['p-health']).toEqual({ href: '/p-health', title: 'Health', membersOnly: false });
+    expect(member['p-assets']).toEqual({ href: '/p-assets', title: 'Assets', membersOnly: true });
+    expect(member['p-sched']).toEqual({ href: '/p-sched', title: 'Sched', membersOnly: false });
+    expect(member['p-uuid']).toEqual({ href: '/p-uuid', title: 'Uuid', membersOnly: false });
+
+    const anonymous = (await sitePage('week-1', null)).island.payload.links;
+    expect(anonymous['p-health']).toEqual({
+      href: '/p-health',
+      title: 'Health',
+      membersOnly: false,
+    });
+    expect(anonymous['p-assets']).toBeUndefined();
+    // The ordinary page keeps its slug.
+    expect(anonymous['p-pub2']).toEqual({ href: '/week-2', title: 'Week 2', membersOnly: false });
+  });
+
+  test('the id address serves that page', async () => {
+    const { status, island } = await sitePage('p-health', null);
+    expect(status).toBe(200);
+    expect(island.payload.signInUrl).toBe('/sign-in?returnTo=%2Fp-health');
+  });
+});
+
 test.describe('the reader document headers', () => {
   test('scripts from /assets/ and the dark-mode hash only; connections to this origin on the subdomain', async () => {
     const { headers } = await sitePage('week-1', null);

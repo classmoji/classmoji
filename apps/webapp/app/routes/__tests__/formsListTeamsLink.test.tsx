@@ -15,7 +15,10 @@ vi.mock('react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('react-router')>()),
   useFetcher: () => ({ submit: vi.fn(), state: 'idle', data: undefined }),
 }));
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => {
+  const actual = await importOriginal<typeof import('@classmoji/ui-components')>();
+  return { ...actual, useCallout: () => ({ show: vi.fn() }) };
+});
 // The real row actions; only the search box is stubbed, and the index module
 // is skipped because it pulls in every shared component.
 vi.mock('~/components', async () => ({

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useFetcher, useLocation } from 'react-router';
 import { Alert, Button, Form, Input, Modal } from 'antd';
 import dayjs from 'dayjs';
-import { useCallout } from '@classmoji/ui-components';
+import { Pill, useCallout } from '@classmoji/ui-components';
 import type { InstructorCommentView, StudentQuizRegradeView } from '~/utils/quizPayloads';
 import { QUIZ_STATUS_LABEL, QuizRemedy } from '~/components/features/regrade/QuizRemedy';
 import { NotCountingNote } from './QuizResultContext';
@@ -67,12 +67,9 @@ export function QuizRegradeButton({
 
   if (regrade.open) {
     return (
-      <span
-        data-testid="quiz-regrade-status"
-        className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300"
-      >
+      <Pill hue="indigo" data-testid="quiz-regrade-status">
         Regrade requested
-      </span>
+      </Pill>
     );
   }
   if (!canRequest) return null;
