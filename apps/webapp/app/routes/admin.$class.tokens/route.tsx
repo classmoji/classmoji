@@ -1,6 +1,7 @@
 import { useNavigate, Outlet } from 'react-router';
 
 import { TokensLog, ButtonNew } from '~/components';
+import { Panel } from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
@@ -18,10 +19,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const transactions = await ClassmojiService.token.findTransactions({
     classroom_id: classroom.id,
   });
-  const students = await ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT', {
-    // Not the class creator's test student ("Student view").
-    is_test_student: false,
-  });
+  const students = await ClassmojiService.classroomMembership.findUsersByRole(
+    classroom.id,
+    'STUDENT',
+    {
+      // Not the class creator's test student ("Student view").
+      is_test_student: false,
+    }
+  );
   // Every student's token ledger.
   await recordView(request, gate, {
     resourceType: 'TOKEN_HISTORY',
@@ -50,13 +55,13 @@ const AdminTokensLog = ({ loaderData }: Route.ComponentProps) => {
           </ButtonNew>
         </span>
       </div>
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <TokensLog
           transactions={transactions}
           rowKey={(record: Record<string, unknown>) => record.id as string}
           students={students}
         />
-      </div>
+      </Panel>
     </div>
   );
 };

@@ -14,7 +14,7 @@ import {
   IconReplace,
 } from '@tabler/icons-react';
 import getPrisma from '@classmoji/database';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Panel } from '@classmoji/ui-components';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
@@ -449,10 +449,15 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'FILE') {
           return (
             <TableActionButtons onDelete={deleteSlide} skipDeleteConfirm>
-              <RowActionAnchor newTab href={`${slidesUrl}/${record.id}`} icon={<IconDownload size={16} />}>
+              <RowActionAnchor
+                newTab
+                href={`${slidesUrl}/${record.id}`}
+                icon={<IconDownload size={16} />}
+              >
                 Download
               </RowActionAnchor>
-              <RowActionAnchor newTab
+              <RowActionAnchor
+                newTab
                 href={`${slidesUrl}/${org.slug}/${record.id}/replace`}
                 icon={<IconReplace size={16} />}
               >
@@ -465,13 +470,15 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'LINK') {
           return (
             <TableActionButtons onDelete={deleteSlide} skipDeleteConfirm>
-              <RowActionAnchor newTab
+              <RowActionAnchor
+                newTab
                 href={`${slidesUrl}/${record.id}`}
                 icon={<IconExternalLink size={16} />}
               >
                 Open
               </RowActionAnchor>
-              <RowActionAnchor newTab
+              <RowActionAnchor
+                newTab
                 href={`${slidesUrl}/${org.slug}/${record.id}/link`}
                 icon={<IconPencil size={16} />}
               >
@@ -492,7 +499,8 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
             onDelete={deleteSlide}
             skipDeleteConfirm
           >
-            <RowActionAnchor newTab
+            <RowActionAnchor
+              newTab
               href={`${slidesUrl}/${record.id}/present`}
               icon={<IconPresentation size={16} />}
             >
@@ -518,7 +526,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         </div>
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <Table
           columns={columns as Parameters<typeof Table>[0]['columns']}
           dataSource={slides}
@@ -540,7 +548,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
             ),
           }}
         />
-      </div>
+      </Panel>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import dayjs from 'dayjs';
 import { Link } from 'react-router';
 import { IconExternalLink } from '@tabler/icons-react';
-import { IconGithub } from '@classmoji/ui-components';
+import { IconGithub, Panel } from '@classmoji/ui-components';
 
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
@@ -59,7 +59,7 @@ const StudentRepositories = ({ loaderData, params }: Route.ComponentProps) => {
         <h1 className="text-lg font-semibold text-ink-1">Repositories</h1>
       </div>
 
-      <div className="rounded-2xl bg-white dark:bg-neutral-900 ring-1 ring-stone-200 dark:ring-neutral-800 p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         {repos.length === 0 && needsTeam.length === 0 ? (
           <div className="text-center py-12 text-gray-500">
             <div className="font-medium">No repositories yet</div>
@@ -124,7 +124,7 @@ const StudentRepositories = ({ loaderData, params }: Route.ComponentProps) => {
             </tbody>
           </table>
         )}
-      </div>
+      </Panel>
     </div>
   );
 };

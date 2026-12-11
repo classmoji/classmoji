@@ -1,5 +1,6 @@
 import type { Route } from './+types/route';
 import { TokensLog } from '~/components';
+import { Panel } from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
 import { requireStudentAccess } from '~/utils/helpers';
 
@@ -24,12 +25,9 @@ const StudentTokensLog = ({ loaderData }: Route.ComponentProps) => {
         <h1 className="text-lg font-semibold text-ink-1">Extension Tokens</h1>
       </div>
 
-      <div
-        data-tour="tokens-log"
-        className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]"
-      >
+      <Panel data-tour="tokens-log" className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <TokensLog transactions={transactions} />
-      </div>
+      </Panel>
     </div>
   );
 };

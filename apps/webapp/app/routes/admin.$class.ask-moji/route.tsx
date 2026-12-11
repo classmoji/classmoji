@@ -1,4 +1,4 @@
-import { Pill } from '@classmoji/ui-components';
+import { Panel, Pill } from '@classmoji/ui-components';
 import { Link, Outlet, useLocation } from 'react-router';
 
 import { ClassmojiService } from '@classmoji/services';
@@ -62,9 +62,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     review: review.map(row => toReviewRowView(row, usageView.timeZone)),
   };
 };
-
-const CARD =
-  'rounded-2xl bg-white dark:bg-neutral-900 ring-1 ring-stone-200 dark:ring-neutral-800 p-5 sm:p-6';
 
 const n = (value: number) => value.toLocaleString('en-US');
 
@@ -261,7 +258,7 @@ const AskMojiInsights = ({ loaderData }: Route.ComponentProps) => {
         <h1 className="text-lg font-semibold text-ink-1">Ask Moji insights</h1>
       </div>
 
-      <div className={`${CARD} min-h-[calc(100vh-10rem)] space-y-8`}>
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)] space-y-8">
         <section>
           <SectionTitle title="Usage" detail={`Weeks start Monday · ${usage.timeZone}`} />
           <UsageTable usage={usage} />
@@ -299,7 +296,7 @@ const AskMojiInsights = ({ loaderData }: Route.ComponentProps) => {
           </div>
           <ReviewList rows={review} rating={rating} />
         </section>
-      </div>
+      </Panel>
     </div>
   );
 };

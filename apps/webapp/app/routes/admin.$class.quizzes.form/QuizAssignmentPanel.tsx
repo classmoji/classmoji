@@ -243,8 +243,7 @@ export const tokensPerHourLabel = (tokensPerHour: number | null, classroomTokens
       ? 'No extensions'
       : String(tokensPerHour);
 
-const PANEL_CLASS =
-  'rounded-2xl bg-white dark:bg-neutral-900 ring-1 ring-stone-200 dark:ring-neutral-800 p-5 flex flex-col gap-3';
+const PANEL_CLASS = 'rounded-2xl bg-panel ring-1 ring-line p-5 flex flex-col gap-3';
 
 /** The panel for the owner and teachers: every field editable. */
 export const EditableAssignmentPanel = ({

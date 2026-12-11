@@ -4,6 +4,7 @@ import { useDeferredValue, useMemo, useState } from 'react';
 
 import { ButtonNew, SearchInput } from '~/components';
 import TeamsTagTable from '~/components/features/teams/TeamsTagTable';
+import { Panel } from '@classmoji/ui-components';
 import { ClassmojiService, TeamServiceError } from '@classmoji/services';
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -112,7 +113,7 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
         </div>
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <TeamsTagTable
           teams={filteredTeams}
           query={deferredQuery}
@@ -121,7 +122,9 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
           emptyText={
             deferredQuery ? (
               <div className="text-center py-8 text-ink-3">
-                <div className="font-medium">No teams found matching &quot;{deferredQuery}&quot;</div>
+                <div className="font-medium">
+                  No teams found matching &quot;{deferredQuery}&quot;
+                </div>
                 <div className="text-sm">Try adjusting your search terms.</div>
               </div>
             ) : (
@@ -132,7 +135,7 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
             )
           }
         />
-      </div>
+      </Panel>
     </div>
   );
 };

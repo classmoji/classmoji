@@ -19,14 +19,20 @@ import {
 
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, publicFormUrlFor } from '@classmoji/services';
-import { useCallout, Pill } from '@classmoji/ui-components';
+import { useCallout, Panel, Pill } from '@classmoji/ui-components';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
   assertProTier,
   formMutationBlocked,
 } from '~/utils/helpers';
-import { SearchInput, TableActionButtons, IconMore, RowTitleLink, RowActionAnchor } from '~/components';
+import {
+  SearchInput,
+  TableActionButtons,
+  IconMore,
+  RowTitleLink,
+  RowActionAnchor,
+} from '~/components';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 
@@ -598,7 +604,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
         </div>
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <Table
           columns={columns as Parameters<typeof Table>[0]['columns']}
           dataSource={visible}
@@ -625,7 +631,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
             ),
           }}
         />
-      </div>
+      </Panel>
 
       <Modal
         open={pendingDelete !== null}
