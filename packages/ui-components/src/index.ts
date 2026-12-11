@@ -33,8 +33,8 @@ export type {
 } from './upload/index.ts';
 
 // Design-system primitives (Phase 2 redesign)
-export { Card } from './Card/index.ts';
-export type { CardProps } from './Card/index.ts';
+export { Panel } from './Panel/index.ts';
+export type { PanelProps } from './Panel/index.ts';
 
 export { RolePill } from './RolePill/index.ts';
 export type { RolePillProps, MembershipRole } from './RolePill/index.ts';

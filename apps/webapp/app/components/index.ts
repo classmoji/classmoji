@@ -17,7 +17,6 @@ import BreadcrumbTrail from './ui/links/BreadcrumbTrail';
 import RowTitleLink from './ui/links/RowTitleLink';
 import TextLink from './ui/links/TextLink';
 
-import CardContainer from './ui/cards/CardContainer';
 import CardHeader from './ui/cards/CardHeader';
 
 import Error from './ui/feedback/Error';
@@ -103,7 +102,6 @@ export {
   TextLink,
 
   // UI Components - Cards
-  CardContainer,
   CardHeader,
 
   // UI Components - Feedback
