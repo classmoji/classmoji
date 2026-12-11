@@ -354,11 +354,22 @@ function slideWithBlocks(slide: DeckSlide): DeckSlide & { blocks?: SlideBlockInf
   };
 }
 
+/**
+ * Whether students see `slide`: hidden by our own flag (`data-hidden="true"`,
+ * the editor's hide toggle) or by reveal.js's `data-visibility="hidden"`,
+ * which older slides carry in their attrs and which reveal.js removes in every
+ * view (`showHiddenSlides` is never set). Issue #1125.
+ */
+export function slideHiddenFromStudents(slide: DeckSlide): boolean {
+  return slide.hidden === true || slide.attrs?.['data-visibility'] === 'hidden';
+}
+
 interface DeckOutlineEntry {
   id: string;
   /** Dotted position, '4' or '4.2' (vertical-stack children). */
   index: string;
   preview: string;
+  /** Hidden from students by either flag (`slideHiddenFromStudents`). */
   hidden: boolean;
   has_notes: boolean;
   /** html / svg / iframe blocks (and any block with an id): id, type, box. */
@@ -372,7 +383,7 @@ function outlineEntry(slide: DeckSlide, index: string): DeckOutlineEntry {
     id: slide.id,
     index,
     preview: slideTextPreview(slide.html),
-    hidden: slide.hidden === true,
+    hidden: slideHiddenFromStudents(slide),
     has_notes: slide.notes != null && slide.notes !== '',
     ...(blocks.length > 0 ? { blocks } : {}),
   };
@@ -409,7 +420,9 @@ export const deckOutlineTool: ToolDefinition<DeckOutlineArgs> = {
   title: 'Outline a slide deck',
   description:
     "Returns a compact outline of a deck's slides: one entry per slide (id, index like '4' or " +
-    "'4.2' for vertical stacks, ≤80-char text preview, hidden, has_notes, blocks: id/type/box of " +
+    "'4.2' for vertical stacks, ≤80-char text preview, hidden (true when students don't see the " +
+    "slide: data-hidden, or reveal.js's data-visibility 'hidden' in attrs), has_notes, blocks: " +
+    'id/type/box of ' +
     'html, svg and iframe blocks, html with src/rev) plus theme info, the ' +
     'content sha + sha_source, and pending-preview status. Start here, then fetch only the ' +
     'slides you need with deck_get (slide_ids) and edit them with deck_apply — never ' +
@@ -502,7 +515,9 @@ export const deckGetTool: ToolDefinition<DeckGetArgs> = {
   title: 'Get deck slides',
   description:
     'Returns full slide objects (html, notes, hidden, attrs, children) for a deck, with stable ' +
-    'ids. Pass slide_ids (from deck_outline) to fetch only specific slides — preferred on ' +
+    "ids. A slide's hidden is its own data-hidden flag; one whose attrs carry " +
+    "data-visibility: 'hidden' is also hidden from students (reveal.js skips it). Pass " +
+    'slide_ids (from deck_outline) to fetch only specific slides — preferred on ' +
     'large decks. Omitting slide_ids returns the whole deck incl. config and custom CSS. The ' +
     'returned sha + sha_source are the expected_sha/sha_source for a subsequent deck_apply. ' +
     "Pass at: 'preview' to read the pending preview branch. In a classroom with live editing, " +
