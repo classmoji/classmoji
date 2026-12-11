@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Panel } from '../Panel.tsx';
@@ -55,5 +55,16 @@ describe('Panel', () => {
   it('renders as a section when asked', () => {
     const el = renderPanel(<Panel as="section">content</Panel>);
     expect(el.tagName).toBe('SECTION');
+  });
+
+  it('renders as an aside when asked', () => {
+    const el = renderPanel(<Panel as="aside">content</Panel>);
+    expect(el.tagName).toBe('ASIDE');
+  });
+
+  it('forwards a ref to the rendered element', () => {
+    const ref = createRef<HTMLElement>();
+    renderPanel(<Panel ref={ref}>content</Panel>);
+    expect(ref.current?.tagName).toBe('DIV');
   });
 });

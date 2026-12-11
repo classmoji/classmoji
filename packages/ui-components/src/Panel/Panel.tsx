@@ -1,3 +1,4 @@
+import { forwardRef } from 'react';
 import type { HTMLAttributes, ReactNode, CSSProperties } from 'react';
 
 export interface PanelProps extends HTMLAttributes<HTMLDivElement> {
@@ -7,8 +8,8 @@ export interface PanelProps extends HTMLAttributes<HTMLDivElement> {
   padding?: number | string;
   /** Adds the shared --shadow-card token, for a panel floating over other content. */
   elevated?: boolean;
-  /** The element to render as. Default 'div'; 'section' for a landmark-worthy surface. */
-  as?: 'div' | 'section';
+  /** The element to render as. Default 'div'; 'section'/'aside' for a landmark-worthy surface. */
+  as?: 'div' | 'section' | 'aside';
 }
 
 /**
@@ -18,15 +19,10 @@ export interface PanelProps extends HTMLAttributes<HTMLDivElement> {
  * utilities), so it renders correctly in apps that only load tokens.css,
  * like apps/slides.
  */
-export function Panel({
-  children,
-  className,
-  padding,
-  elevated,
-  as: Tag = 'div',
-  style,
-  ...rest
-}: PanelProps) {
+export const Panel = forwardRef<HTMLElement, PanelProps>(function Panel(
+  { children, className, padding, elevated, as: Tag = 'div', style, ...rest },
+  ref
+) {
   const mergedStyle: CSSProperties | undefined =
     padding !== undefined ? { padding, ...style } : style;
   const classes = [
@@ -37,10 +33,10 @@ export function Panel({
     .filter(Boolean)
     .join(' ');
   return (
-    <Tag className={classes} style={mergedStyle} {...rest}>
+    <Tag ref={ref as never} className={classes} style={mergedStyle} {...rest}>
       {children}
     </Tag>
   );
-}
+});
 
 Panel.displayName = 'Panel';
