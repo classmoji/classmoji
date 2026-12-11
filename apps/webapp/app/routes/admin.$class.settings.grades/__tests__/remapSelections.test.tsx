@@ -24,7 +24,10 @@ vi.mock('~/components', () => ({
 vi.mock('~/hooks', () => ({
   useGlobalFetcher: () => ({ fetcher: { ...fetcher }, notify: vi.fn() }),
 }));
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
+  useCallout: () => ({ show: vi.fn() }),
+}));
 vi.mock('~/assets/images/token.png', () => ({ default: 'token.png' }));
 vi.mock('../EmojiPicker', () => ({ default: () => null }));
 // antd's Select lists its options in a virtual list jsdom never lays out: a

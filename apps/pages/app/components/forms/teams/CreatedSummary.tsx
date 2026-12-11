@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useEffect, useId, useState } from 'react';
 import { IconExternalLink } from '@tabler/icons-react';
 import dayjs from 'dayjs';
@@ -91,11 +92,7 @@ export function CreatedSummary({
           >
             {createdTitle(create)}
           </h2>
-          {partial ? (
-            <span className="rounded-full border border-amber-300 bg-white px-2 py-0.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
-              {SET_STATUS_LABELS.partial}
-            </span>
-          ) : null}
+          {partial ? <Pill hue="amber">{SET_STATUS_LABELS.partial}</Pill> : null}
         </div>
 
         <p className="min-h-5 text-sm text-gray-700 dark:text-gray-300">

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Table } from 'antd';
 import { IconHash } from '@tabler/icons-react';
 import { compareNatural } from '@classmoji/utils';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 
 import AvatarGroup from './AvatarGroup';
 import TeamThumbnailView from './TeamThumbnailView';
@@ -196,14 +196,9 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
         return (
           <div className="flex flex-wrap gap-1">
             {tags.map(tag => (
-              <StatusChip
-                key={tag.id}
-                hue="indigo"
-                className="mb-1"
-                style={{ textTransform: 'none' }}
-              >
+              <Pill key={tag.id} hue="indigo" className="mb-1">
                 #{tag.tag.name}
-              </StatusChip>
+              </Pill>
             ))}
           </div>
         );

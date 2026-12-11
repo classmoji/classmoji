@@ -111,7 +111,7 @@ export default function Roadmap() {
               >
                 <div className="px-1">
                   <h2 id={`col-${status}`} className="flex items-center gap-2">
-                    <StatusLabel status={status} size="md" />
+                    <StatusLabel status={status} />
                     <span className="text-[13px] tabular-nums text-ink-4">{posts.length}</span>
                   </h2>
                   <p className="mt-0.5 text-[13px] text-ink-3">{STATUS_META[status].description}</p>

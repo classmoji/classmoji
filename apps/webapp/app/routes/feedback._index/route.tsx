@@ -142,11 +142,7 @@ export default function FeedbackBoard() {
               type="button"
               aria-pressed={category === c}
               onClick={() => setCategory(c)}
-              className={`h-8 cursor-pointer rounded-full border px-3 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                category === c
-                  ? 'border-line-strong bg-panel text-ink-0'
-                  : 'border-line text-ink-3 hover:bg-panel-hover hover:text-ink-0'
-              }`}
+              className={`pill pill-button ${category === c ? 'pill-indigo' : 'pill-neutral'}`}
             >
               {c ? (
                 <>

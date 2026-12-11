@@ -1,10 +1,7 @@
+import { Pill } from '@classmoji/ui-components';
 import { Link } from 'react-router';
 import Emoji from '~/components/ui/display/Emoji';
-import {
-  CourseworkStatusPill,
-  HONEY_PILL_CLASSES,
-  MINT_PILL_CLASSES,
-} from '~/components/features/assignments/CourseworkTags';
+import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import {
   type ModuleTreeNode,
   type QuizLeafInput,
@@ -90,9 +87,7 @@ const DRAFT_TAG = <CourseworkStatusPill status="DRAFT" />;
 export const submittedPill = (status?: string) => {
   const submitted = status === 'CLOSED';
   return (
-    <span className={`pill ${submitted ? MINT_PILL_CLASSES : HONEY_PILL_CLASSES}`}>
-      {submitted ? 'Submitted' : 'Not submitted'}
-    </span>
+    <Pill hue={submitted ? 'mint' : 'honey'}>{submitted ? 'Submitted' : 'Not submitted'}</Pill>
   );
 };
 

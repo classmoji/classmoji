@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useState } from 'react';
 import { useFetcher, useLocation, useNavigate } from 'react-router';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import {
   useOrphanedRepositoryPrompt,
   type OrphanedRepository,
@@ -249,9 +249,9 @@ const ItemRow = ({
         {note && <span className="ml-2 text-xs text-ink-3">{note}</span>}
       </span>
     </button>
-    <StatusChip hue={published ? 'mint' : 'honey'} className="shrink-0">
+    <Pill hue={published ? 'mint' : 'honey'} className="shrink-0">
       {published ? 'Published' : 'Draft'}
-    </StatusChip>
+    </Pill>
     {canEdit &&
       (busyLabel ? (
         <span className="inline-flex items-center gap-1.5 text-sm text-ink-3 whitespace-nowrap">
@@ -683,9 +683,9 @@ const ModuleCard = ({
           // Read-only: the state still matters to an assistant (a draft module
           // is one students cannot see yet), so it reads as a tag, not a switch.
           !module.is_published && (
-            <StatusChip hue="honey" className="shrink-0">
+            <Pill hue="honey" className="shrink-0">
               Hidden
-            </StatusChip>
+            </Pill>
           )
         )}
         {canEdit && (

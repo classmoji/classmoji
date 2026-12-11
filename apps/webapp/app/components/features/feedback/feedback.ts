@@ -1,3 +1,4 @@
+import type { PillHue } from '@classmoji/ui-components';
 import type { FeedbackCategory, FeedbackStatus } from '@classmoji/database/client';
 
 /** What the board shows about a person: never more than a name and a picture. */
@@ -69,9 +70,9 @@ export const STATUS_META: Record<
     label: string;
     description: string;
     ink: string;
-    /** The badge: its emoji and colours. */
+    /** The pill: its emoji and hue. */
     glyph: string;
-    badge: string;
+    hue: PillHue;
   }
 > = {
   IN_REVIEW: {
@@ -79,42 +80,42 @@ export const STATUS_META: Record<
     description: 'Under consideration',
     ink: 'text-indigo-ink',
     glyph: '🔍',
-    badge: 'bg-indigo-bg border-indigo-bord text-indigo-ink',
+    hue: 'indigo',
   },
   PLANNED: {
     label: 'Planned',
     description: 'Committed and queued',
     ink: 'text-orchid-ink',
     glyph: '◌',
-    badge: 'bg-orchid-bg border-orchid-bord text-orchid-ink',
+    hue: 'orchid',
   },
   IN_PROGRESS: {
     label: 'In progress',
     description: 'Actively being built',
     ink: 'text-amber-ink',
     glyph: '◔',
-    badge: 'bg-amber-bg border-amber-bord text-amber-ink',
+    hue: 'amber',
   },
   COMPLETED: {
     label: 'Completed',
     description: 'Recently shipped',
     ink: 'text-mint-ink',
     glyph: '✓',
-    badge: 'bg-mint-bg border-mint-bord text-mint-ink',
+    hue: 'mint',
   },
   FIXED: {
     label: 'Fixed',
     description: 'The fix has shipped',
     ink: 'text-mint-ink',
     glyph: '✓',
-    badge: 'bg-mint-bg border-mint-bord text-mint-ink',
+    hue: 'mint',
   },
   ANSWERED: {
     label: 'Answered',
     description: 'See the replies',
     ink: 'text-mint-ink',
     glyph: '✓',
-    badge: 'bg-mint-bg border-mint-bord text-mint-ink',
+    hue: 'mint',
   },
 };
 

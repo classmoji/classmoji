@@ -13,7 +13,7 @@ import {
 import {
   buildEventWindow,
   getEventTypeLabel,
-  getEventTypeChipClass,
+  getEventTypePillClass,
   meetingLinkRule,
 } from './utils';
 import {
@@ -283,7 +283,7 @@ const AddEventModal = ({
                 options={eventTypes.map(type => ({
                   value: type,
                   label: (
-                    <span className={`chip ${getEventTypeChipClass(type)}`}>
+                    <span className={`pill ${getEventTypePillClass(type)}`}>
                       {getEventTypeLabel(type)}
                     </span>
                   ),

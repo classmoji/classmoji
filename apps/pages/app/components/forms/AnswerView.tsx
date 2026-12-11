@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import type { FormField } from '@classmoji/services/form-contract';
 
 import {
@@ -43,12 +44,9 @@ import { FieldShell } from './FormPreview.tsx';
 const blank = <span className="italic text-gray-400 dark:text-gray-500">No answer</span>;
 
 const hiddenChip = (
-  <span
-    data-testid="forms-answer-hidden"
-    className="inline-block rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-gray-800 dark:text-gray-300"
-  >
+  <Pill data-testid="forms-answer-hidden" hue="neutral">
     Hidden
-  </span>
+  </Pill>
 );
 
 function ScalarAnswer({ field, value }: { field: FormField; value: unknown }) {
@@ -150,11 +148,7 @@ function TargetCard({
         <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
           {targetName(target)}
         </span>
-        {target.removed ? (
-          <span className="rounded-full bg-gray-200 px-2 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300">
-            No longer on the team
-          </span>
-        ) : null}
+        {target.removed ? <Pill hue="neutral">No longer on the team</Pill> : null}
       </div>
       {answered ? (
         innerFieldsOf(field).map(child => (

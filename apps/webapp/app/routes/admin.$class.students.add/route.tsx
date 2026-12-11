@@ -133,7 +133,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'reason',
       width: 180,
       render: (reason: string) => (
-        <Pill hue="rose" style={{ textTransform: 'none' }}>
+        <Pill hue="rose" style={{ whiteSpace: 'normal' }}>
           <CloseCircleOutlined />
           {reason}
         </Pill>

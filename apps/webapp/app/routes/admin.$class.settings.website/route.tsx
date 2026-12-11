@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useFetcher, useParams } from 'react-router';
 import { Button, Input, Popconfirm, Select, Space, Switch, Tooltip } from 'antd';
 import { IconCrown, IconExternalLink } from '@tabler/icons-react';
-import { Pill, type ChipHue } from '@classmoji/ui-components';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import { namedAction } from '~/utils/namedAction.server';
 
 import { ClassmojiService, FlyCertService, isFlyCertsConfigured } from '@classmoji/services';
@@ -433,10 +433,8 @@ const RowError = ({ fetcher }: { fetcher: { state: string; data?: ActionResult }
 
 /** The chip color system's hue for each cert tone — active=Mint (done),
  * issuing=Indigo (in progress), pending=Amber (needs the instructor's DNS
- * edit), unknown/manual=Neutral (nothing to report). A single settings-page
- * status badge, so Pill (not a Chip's bordered chip-status), matching the AI
- * settings page's own key-source badges. */
-const TONE_PILL: Record<string, ChipHue> = {
+ * edit), unknown/manual=Neutral (nothing to report). */
+const TONE_PILL: Record<string, PillHue> = {
   active: 'mint',
   issuing: 'indigo',
   pending: 'amber',

@@ -16,7 +16,7 @@ import {
   studentQuizScoring,
 } from '~/utils/quizPayloads';
 import { effectiveDeadline } from '@classmoji/utils';
-import { Pill, StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import { useStartQuiz } from '~/components/features/quiz/useStartQuiz';
 import { CountedEmoji, LateChip, QuizGradeEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import { navFromItem } from '~/utils/navFrom';
@@ -455,14 +455,14 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           if (status === 'completed') {
             return (
               <Space size="small">
-                <Badge status="success" text="Completed" />
+                <Pill hue="mint">Completed</Pill>
                 {record.lateHours > 0 && <LateTag hours={record.lateHours} />}
               </Space>
             );
           }
-          if (status === 'in_progress') return <Badge status="processing" text="In Progress" />;
+          if (status === 'in_progress') return <Pill hue="indigo">In progress</Pill>;
           // An unfinished attempt from the retired ai-agent runtime: read-only.
-          return <Badge status="default" text="Not finished" />;
+          return <Pill hue="neutral">Not finished</Pill>;
         },
       },
       {
@@ -592,12 +592,12 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           <span className="font-medium text-ink-1">{name}</span>
           {record.closed && (
             <Tooltip title="This quiz takes no new attempts">
-              <StatusChip hue="neutral">Closed</StatusChip>
+              <Pill hue="neutral">Closed</Pill>
             </Tooltip>
           )}
           {record.weight === 0 && (
             <Tooltip title="This quiz won't affect your grade">
-              <StatusChip hue="honey">Practice</StatusChip>
+              <Pill hue="honey">Practice</Pill>
             </Tooltip>
           )}
           {record.attemptCount > 0 && (
@@ -658,9 +658,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           {/* Under staff's late waiver the hours bought change nothing: no
               note, as on a repo submission with a late override. */}
           {dueDate && record.extensionHours > 0 && !record.attemptsSummary.lateWaived && (
-            <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-              +{record.extensionHours}h applied
-            </span>
+            <Pill hue="indigo">+{record.extensionHours}h applied</Pill>
           )}
         </div>
       ),

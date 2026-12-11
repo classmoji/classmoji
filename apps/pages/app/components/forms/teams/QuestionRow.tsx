@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -704,12 +705,9 @@ export function QuestionRow({
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400">
             <span>{facts ? `${typeName} · ${facts}` : typeName}</span>
             {question.identity ? (
-              <span
-                data-testid={`${rowId}-identity-chip`}
-                className="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-800 dark:border-violet-900 dark:bg-violet-950 dark:text-violet-200"
-              >
+              <Pill data-testid={`${rowId}-identity-chip`} hue="orchid">
                 {QUESTION_ROW_LABELS.identityChip}
-              </span>
+              </Pill>
             ) : null}
           </div>
           <div
@@ -722,12 +720,9 @@ export function QuestionRow({
 
         <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
           {grouping ? (
-            <span
-              data-testid={`${rowId}-makes-teams`}
-              className="rounded-full border border-gray-300 bg-gray-50 px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200"
-            >
+            <Pill data-testid={`${rowId}-makes-teams`} hue="neutral">
               {QUESTION_ROW_LABELS.makesTheTeams}
-            </span>
+            </Pill>
           ) : jobChoices.length > 0 ? (
             <div className="inline-flex items-center gap-1.5">
               {/* The button's own name starts with "Job: <question>". */}

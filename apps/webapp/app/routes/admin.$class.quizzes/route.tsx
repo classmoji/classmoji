@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useFetcher, useLocation, useNavigate, useParams, Outlet } from 'react-router';
-import { useCallout, StatusChip, type ChipHue } from '@classmoji/ui-components';
+import { useCallout, Pill, type PillHue } from '@classmoji/ui-components';
 import { Table, Button, Typography, Space, Tooltip, Popconfirm } from 'antd';
 import { IconSend, IconBook, IconTrash } from '@tabler/icons-react';
 import { IconCalendar } from '~/components/ui/display/tablerIcons';
@@ -574,7 +574,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 // Published=Mint, Scheduled=Indigo, Draft=Honey, Closed=Neutral,
 // No module=Rose — the shared chip color system's hues (components.css),
 // not antd's own green/blue/orange/default/red presets.
-const STATUS_TAGS: Record<QuizListStatus, { hue: ChipHue; text: string }> = {
+const STATUS_TAGS: Record<QuizListStatus, { hue: PillHue; text: string }> = {
   PUBLISHED: { hue: 'mint', text: 'Published' },
   SCHEDULED: { hue: 'indigo', text: 'Scheduled' },
   DRAFT: { hue: 'honey', text: 'Draft' },
@@ -756,11 +756,7 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
         const config = STATUS_TAGS[status] ?? STATUS_TAGS.DRAFT;
         const scheduled = status === 'SCHEDULED';
         return (
-          // StatusChip's lowercase styling is for the fixed status words, not
-          // scheduledLabel()'s own date formatting — see CourseworkStatusPill.
-          <StatusChip hue={config.hue} style={scheduled ? { textTransform: 'none' } : undefined}>
-            {scheduled ? scheduledLabel(record.releaseAt) : config.text}
-          </StatusChip>
+          <Pill hue={config.hue}>{scheduled ? scheduledLabel(record.releaseAt) : config.text}</Pill>
         );
       },
     },

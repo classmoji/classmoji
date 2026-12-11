@@ -1,5 +1,5 @@
 import type { MediaProcessing, MediaRecord, MediaStatus } from '@classmoji/services';
-import type { ChipHue } from '@classmoji/ui-components';
+import type { PillHue } from '@classmoji/ui-components';
 
 import { formatBytes } from './mediaUploadOptions';
 
@@ -46,12 +46,9 @@ export const MEDIA_STATE_LABEL: Record<MediaState, string> = {
 };
 
 /**
- * The chip color system's hue for each state — the media row's own
- * entity-level state, shown the same way to every viewer on the staff media
- * list, which is `StatusChip`'s case (bordered, forced lowercase), not
- * Pill's (one submission's own transient status).
+ * The Pill hue for each state.
  */
-export const MEDIA_STATE_HUE: Record<MediaState, ChipHue> = {
+export const MEDIA_STATE_HUE: Record<MediaState, PillHue> = {
   uploading: 'indigo',
   optimising: 'amber',
   optimised: 'mint',

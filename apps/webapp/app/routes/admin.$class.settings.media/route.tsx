@@ -5,7 +5,7 @@ import { IconUpload } from '@tabler/icons-react';
 import dayjs from 'dayjs';
 
 import { ClassmojiService } from '@classmoji/services';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import { uploadMultipart } from '@classmoji/ui-components/upload';
 
 import { TableActionButtons } from '~/components';
@@ -246,9 +246,9 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate font-medium text-ink-0">{filename}</span>
                 {state && (
-                  <StatusChip hue={MEDIA_STATE_HUE[state]} className="shrink-0">
+                  <Pill hue={MEDIA_STATE_HUE[state]} className="shrink-0">
                     {MEDIA_STATE_LABEL[state]}
-                  </StatusChip>
+                  </Pill>
                 )}
               </div>
               {state === 'failed' && row.processingError && (

@@ -620,7 +620,7 @@ const GradesTable = (props: GradesTableProps) => {
           body: (
             <span className="inline-flex items-center gap-1.5">
               {cell.body}
-              <Pill hue="orchid">waived</Pill>
+              <Pill hue="orchid">Waived</Pill>
             </span>
           ),
           tint: cell.tint,
@@ -657,11 +657,7 @@ const GradesTable = (props: GradesTableProps) => {
     }
     if (!item && opensLater(assignment)) {
       return {
-        body: (
-          <Pill hue="indigo" style={{ textTransform: 'none' }}>
-            opens {dayjs(assignment.release_at).format('MMM D')}
-          </Pill>
-        ),
+        body: <Pill hue="indigo">Opens {dayjs(assignment.release_at).format('MMM D')}</Pill>,
         tint: '',
       };
     }
@@ -754,7 +750,7 @@ const GradesTable = (props: GradesTableProps) => {
         body = (
           <span className="inline-flex items-center gap-1.5">
             {body}
-            <Pill hue="orchid">waived</Pill>
+            <Pill hue="orchid">Waived</Pill>
           </span>
         );
     } else if (regradeOpen) {
@@ -1062,13 +1058,9 @@ const GradesTable = (props: GradesTableProps) => {
           if (!letter) return <span className="text-ink-4">–</span>;
           return (
             <Tooltip title={override ? `Students see the override, ${override}` : undefined}>
-              <span
-                className={`px-1.5 py-0.5 rounded text-[11px] font-bold bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 ${
-                  override ? 'line-through opacity-50' : ''
-                }`}
-              >
+              <Pill hue="mint" className={override ? 'line-through opacity-50' : undefined}>
                 {letter}
-              </span>
+              </Pill>
             </Tooltip>
           );
         },
@@ -1327,9 +1319,9 @@ const GradesTable = (props: GradesTableProps) => {
         <div className="flex items-center gap-3 shrink-0">
           <h1 className="text-lg font-semibold text-ink-1">Gradebook</h1>
           {(searchQuery || rowFilter !== 'all') && (
-            <span className="text-xs text-ink-3 bg-nav-hover px-2.5 py-1 rounded-full">
+            <Pill hue="neutral">
               {rows.length} of {viewRows.length}
-            </span>
+            </Pill>
           )}
         </div>
         <div className="flex items-center gap-3 justify-end min-w-0">

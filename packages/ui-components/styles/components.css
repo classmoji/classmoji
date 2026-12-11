@@ -2,7 +2,7 @@
    Moved verbatim from apps/webapp/app/styles/global.css.
 
    These back the class-only shells in ../src (Button -> .btn/.btn-primary,
-   Card -> .card, Chip -> .chip). Import this wherever those are used or
+   Card -> .card, Pill -> .pill). Import this wherever those are used or
    they render unstyled. Depends on ./tokens.css. */
 
 /* Card — the one real card/panel look */
@@ -13,119 +13,10 @@
   box-shadow: var(--shadow-card);
 }
 
-/* Chip — the bordered rounded-rect shape of the chip color system: 5px
-   radius, weight 500, border at 40%/45% opacity. Two case variants share
-   this one box: plain .chip shows its content's own case (Title Case, e.g.
-   "Owner") for a fixed/categorical label (content kind, role, submission
-   mode); .chip-status forces lowercase for the thing's own entity-level
-   state (Published/Draft, Public/Private, Archived, a membership's Active/
-   Pending/No account, a quiz's own no-new-attempts flag). See
-   packages/ui-components/DESIGN.md. */
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 7px 4px;
-  border-radius: 5px;
-  font-size: 0.7rem;
-  font-weight: 500;
-  border: 1px solid transparent;
-  line-height: 1;
-  white-space: nowrap;
-  font-family: var(--font-sans);
-}
-.chip-status {
-  text-transform: lowercase;
-}
-.chip-quiz,
-.chip-extra-credit,
-.chip-done,
-.chip-student,
-.chip-mint {
-  background: var(--mint-bg);
-  color: var(--mint-ink);
-  border-color: var(--mint-bord);
-}
-.chip-asgn,
-.chip-submitted,
-.chip-amber {
-  background: var(--amber-bg);
-  color: var(--amber-ink);
-  border-color: var(--amber-bord);
-}
-/* Repository submission mode: push (REPO) = Indigo, issue (ISSUE) = Orchid —
-   their own real hues, grouped with Lecture/Assistant and Teacher/Form below
-   rather than invented. */
-.chip-lect,
-.chip-push,
-.chip-assistant,
-.chip-lab,
-.chip-indigo {
-  background: var(--indigo-bg);
-  color: var(--indigo-ink);
-  border-color: var(--indigo-bord);
-}
-.chip-proj,
-.chip-owner,
-.chip-danger,
-.chip-rose {
-  background: var(--rose-bg);
-  color: var(--rose-ink);
-  border-color: var(--rose-bord);
-}
-.chip-mod,
-.chip-inprog {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border-color: var(--accent-soft-2);
-}
-/* Teacher role, Form/Slides content and the "issue" submission-mode tag —
-   all Orchid, one rule. The "Pro"/"Maintainer" marker is Orchid too, as a
-   Pill (.pill-orchid, not a Chip — a status, not a fixed label). */
-.chip-teacher,
-.chip-form,
-.chip-issue,
-.chip-orchid {
-  background: var(--orchid-bg);
-  color: var(--orchid-ink);
-  border-color: var(--orchid-bord);
-}
-.chip-locked,
-.chip-upcoming,
-.chip-ghost,
-.chip-neutral {
-  background: var(--chip-neutral-bg);
-  color: var(--chip-neutral-ink);
-  border-color: var(--chip-neutral-border);
-}
-/* Honey's fill here reads a touch dark next to Chip's thin border — a hair
-   lighter than the shared --honey-bg. Pill (below) and the event-type
-   colors (--event-bg-honey) read the unchanged token directly instead. */
-.chip-pending,
-.chip-honey {
-  background: oklch(97.6% 0.036 90.9);
-  color: var(--honey-ink);
-  border-color: var(--honey-bord);
-}
-html.dark .chip-pending,
-html.dark .chip-honey {
-  background: oklch(85% 0.19 85 / 26%);
-}
-/* Teal is otherwise scoped to EventChip, never offered for Tag/Role/Status
-   use — this is that same calendar domain (the event-type picker and
-   legend), not a general-purpose 8th hue. */
-.chip-teal {
-  background: var(--teal-bg);
-  color: var(--teal-ink);
-  border-color: var(--teal-bord);
-}
-
-/* Pill — the borderless, fully-rounded shape of the chip color system, for
-   one student's or one submission's own coursework status: several packed
-   densely into one row (a quiz grading table's Late/Late waived/Adjusted/
-   Regrade requested/Missing) read as too busy in Chip's heavier bordered
-   box. `.pill` + `.pill-<hue>` — no Teal (EventChip/calendar only, and
-   always Chip-shaped there). See packages/ui-components/DESIGN.md. */
+/* Pill: the one badge shape, for every status, role, type and count label.
+   Fully rounded, no border, its content's own case. `.pill` + `.pill-<hue>`;
+   in React use `Pill`. Pages cannot load this file and keeps its own copy
+   (`.cm-pill`, apps/pages/app/styles/tailwind.css): change both together. */
 .pill {
   display: inline-flex;
   align-items: center;
@@ -134,30 +25,26 @@ html.dark .chip-honey {
   border-radius: 9999px;
   border: none;
   font-size: 0.7rem;
+  font-weight: 400;
   line-height: 1.6;
-  text-transform: lowercase;
   letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
   font-family: var(--font-sans);
 }
 .pill-neutral {
   background: var(--chip-neutral-bg);
   color: var(--chip-neutral-ink);
-  border-color: var(--chip-neutral-border);
 }
-/* The unlightened --honey-bg: several pills packed into one row should read
-   the same Honey as every other hue there (Chip's own fill is a touch
-   lighter, see above, since it reads dark next to Chip's thin border). */
 .pill-honey {
   background: var(--honey-bg);
   color: var(--honey-ink);
-  border-color: var(--honey-bord);
 }
-/* The antd-matched --mint-bg reads almost white at this borderless size, so
-   Mint's fill is a touch darker here than Chip's own --mint-bg. */
+/* --mint-bg reads almost white without a border, so Mint's fill is a touch
+   darker here. */
 .pill-mint {
   background: oklch(96.5% 0.035 128.7);
   color: var(--mint-ink);
-  border-color: var(--mint-bord);
 }
 html.dark .pill-mint {
   background: oklch(78% 0.184 133.5 / 18%);
@@ -165,27 +52,50 @@ html.dark .pill-mint {
 .pill-amber {
   background: var(--amber-bg);
   color: var(--amber-ink);
-  border-color: var(--amber-bord);
 }
 .pill-rose {
   background: var(--rose-bg);
   color: var(--rose-ink);
-  border-color: var(--rose-bord);
 }
 .pill-indigo {
   background: var(--indigo-bg);
   color: var(--indigo-ink);
-  border-color: var(--indigo-bord);
 }
 .pill-orchid {
   background: var(--orchid-bg);
   color: var(--orchid-ink);
-  border-color: var(--orchid-bord);
+}
+/* Teal is the calendar's alone (event types), so `Pill` does not offer it. */
+.pill-teal {
+  background: var(--teal-bg);
+  color: var(--teal-ink);
+}
+
+/* A pill that is clicked: a filter, a suggestion. Neutral at rest, Indigo when
+   chosen; taller than a badge so it is easier to hit. */
+.pill-button {
+  padding: 3px 12px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: filter 150ms;
+}
+.pill-button:hover {
+  filter: brightness(0.96);
+}
+html.dark .pill-button:hover {
+  filter: brightness(1.2);
+}
+.pill-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.pill-button:disabled {
+  cursor: default;
 }
 
 /* Event-type colors (calendar: EventCard's fill/border/text and the drag
-   preview; the legend and the event-type pickers use the bordered
-   `.pill-<hue>` system instead, see `getEventTypePillClass`).
+   preview; the legend and the event-type pickers use the
+   `.pill-<hue>` classes instead, see `getEventTypePillClass`).
    calendar/utils.ts used to build Tailwind arbitrary-value
    classes at runtime (`bg-[${hueVar}]`) from a lookup table — Tailwind's JIT
    scanner never sees that string as a literal anywhere in the source, so it

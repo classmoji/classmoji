@@ -1,5 +1,5 @@
 import { Card, Empty } from 'antd';
-import { Pill, type ChipHue } from '@classmoji/ui-components';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import { CardHeader } from '~/components';
 import UserAvatar from '~/components/shared/UserAvatar';
 
@@ -17,7 +17,7 @@ interface MyDayQueueProps {
 }
 
 // >7d waiting = Rose (danger), >3d = Amber (warning), else Neutral.
-function slaColor(ageDays: number): { hue: ChipHue; label: string } {
+function slaColor(ageDays: number): { hue: PillHue; label: string } {
   if (ageDays > 7) return { hue: 'rose', label: `${ageDays}d` };
   if (ageDays > 3) return { hue: 'amber', label: `${ageDays}d` };
   return { hue: 'neutral', label: `${ageDays}d` };

@@ -10,10 +10,7 @@ import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import TokenExtensionPopover from '~/components/features/TokenExtensionPopover';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
-import {
-  CourseworkStatusPill,
-  opensPillLabel,
-} from '~/components/features/assignments/CourseworkTags';
+import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
 import type { CourseworkMaterial } from '~/components/features/assignments/CourseworkMaterials';
 import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
 import { POP_SPRING } from '~/utils/motion';
@@ -21,10 +18,7 @@ import { formatDeadline } from './formatDeadline';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { extensionNote } from './extensionNote';
 
-const NOTE_TONE = {
-  info: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300',
-  good: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
-} as const;
+const NOTE_HUE = { info: 'indigo', good: 'mint' } as const;
 
 /** The Current / Completed split: a done row is submitted, completed or closed. */
 export type AssignmentStatus = 'current' | 'completed';
@@ -433,7 +427,7 @@ const AssignmentsTabsCard = ({
                             ) : row.status === 'SCHEDULED' ? (
                               <CourseworkStatusPill
                                 status={row.status}
-                                label={opensPillLabel(row.opensAt)}
+                                label={opensLabel(row.opensAt)}
                               />
                             ) : row.status === 'PREPARING' && row.teamHref ? (
                               <CourseworkStatusPill status={row.status} label="Needs a team" />
@@ -523,13 +517,7 @@ const AssignmentsTabsCard = ({
                                 ? dayjs(row.deadline).format('ddd MMM D, h:mm A')
                                 : formatDeadline(row.deadline, tab)}
                             </span>
-                            {note && (
-                              <span
-                                className={`text-xs font-medium px-2 py-0.5 rounded-md ${NOTE_TONE[note.tone]}`}
-                              >
-                                {note.text}
-                              </span>
-                            )}
+                            {note && <Pill hue={NOTE_HUE[note.tone]}>{note.text}</Pill>}
                           </div>
                         ) : (
                           <Dash />

@@ -1,5 +1,5 @@
 import { Table, ConfigProvider } from 'antd';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import type { ParsedClassroom } from './utils';
 
 interface Props {
@@ -27,9 +27,9 @@ export default function StepSelectClassrooms({
         <span>
           {name}{' '}
           {row.archived && (
-            <StatusChip hue="neutral" className="ml-1">
+            <Pill hue="neutral" className="ml-1">
               Archived
-            </StatusChip>
+            </Pill>
           )}
         </span>
       ),
