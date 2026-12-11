@@ -27,6 +27,13 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { reorderAuditData } from './orderAudit.ts';
+import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
+import {
+  assignmentCreateIdsRefusal,
+  assignmentIdsRefusal,
+  isScopedId,
+  isScopedIdList,
+} from './scopedId.ts';
 import {
   QUIZ_ASSIGNMENT_CREATE_REFUSAL,
   QUIZ_ASSIGNMENT_DELETE_REFUSAL,
@@ -149,8 +156,17 @@ export const findByClassroomId = async (
 
 /** The include every flat assignment listing carries. */
 const LIST_INCLUDE = {
-  // Linked resources, so the edit modal can prefill them.
-  pages: { select: { page: { select: { id: true } } } },
+  // Linked resources, so the edit modal can prefill them. `order` on pages is
+  // the one place the modal reads today's pin from (see
+  // AssignmentFormModal's `instructions_page_id` prefill: whichever linked
+  // page sorts below 0).
+  // In the order readers see them (the pin first, then oldest), so the modal's
+  // default instructions page on an assignment with no pin is the page
+  // students already see, never an arbitrary database order.
+  pages: {
+    select: { page: { select: { id: true } }, order: true },
+    orderBy: LINKED_RESOURCE_ORDER_BY,
+  },
   slides: { select: { slide: { select: { id: true } } } },
   module: { select: { id: true, title: true, slug: true, position: true } },
   repository: {
@@ -194,6 +210,7 @@ export const listForClassroom = async (
  * when it is not in this classroom. Feeds the assignment page.
  */
 export const findByIdInClassroom = async (id: string, classroomId: string) => {
+  if (!isScopedId(id) || !isScopedId(classroomId)) return null;
   return getPrisma().assignment.findFirst({
     where: { id, module: { classroom_id: classroomId } },
     include: LIST_INCLUDE,
@@ -263,7 +280,9 @@ export const findReadyForRelease = async (beforeDate: Date = new Date()) => {
           OR: [
             {
               type: 'INDIVIDUAL',
-              classroom: { memberships: { none: { role: 'STUDENT' } } },
+              // Real students: a class creator's test student must not make a
+              // class with no students publish its parked drafts.
+              classroom: { memberships: { none: { role: 'STUDENT', is_test_student: false } } },
             },
             { type: { not: 'INDIVIDUAL' }, tag_id: null },
           ],
@@ -541,6 +560,8 @@ export const updateWithPrevious = async (
         type: true,
         submission_mode: true,
         feedback_place: true,
+        // Compared only: a caller records its length, never the text.
+        description: true,
       },
     });
     // The feedback place, checked against the row as locked: a place sent is
@@ -827,6 +848,14 @@ export interface AssignmentWriteInput {
   /** Pages / slide decks attached to the assignment; replaces the current set when given. */
   page_ids?: string[];
   slide_ids?: string[];
+  /**
+   * REPO assignments only: which linked page is shown to students as this
+   * assignment's instructions (`student.$class.assignments_.$id`). Left out:
+   * unchanged. Null: clears an existing pin, falling back to the default
+   * order/created_at heuristic. Must name one of the assignment's own
+   * `page_ids` (its final set, after this same write), or this throws.
+   */
+  instructions_page_id?: string | null;
 }
 
 /**
@@ -884,6 +913,54 @@ export const syncContentLinks = async (
   }
 };
 
+/**
+ * Pin one of the assignment's linked pages to sort first, regardless of
+ * creation order — the explicit "Instructions page" a teacher picks in the
+ * assignment form, instead of leaving it to whichever page happened to link
+ * earliest. Every reader of `PageLink` already sorts by `order asc,
+ * created_at asc` (`page.findFirstLinkedByAssignmentIds`,
+ * `studentCoursework.linkedMaterials`, the MCP content resource): this writes
+ * into that same column rather than adding a second, competing notion of
+ * "first". Call after `syncContentLinks`, so a newly linked or just-removed
+ * page is already reflected.
+ *
+ * `undefined` leaves any existing pin untouched (the common case — most
+ * callers never name this field). `null` clears it. A pin always beats the
+ * column's default `0` sibling order; any previously pinned page for this
+ * assignment is reset to `0` first, so re-pinning (or clearing) never leaves
+ * a stale winner behind. For an assignment that never uses this, both steps
+ * touch zero rows — no churn.
+ */
+export const pinInstructionsPage = async (
+  assignmentId: string,
+  instructionsPageId: string | null | undefined,
+  prisma: Db = getPrisma()
+) => {
+  if (instructionsPageId === undefined) return;
+  if (instructionsPageId !== null && !isScopedId(instructionsPageId)) {
+    throw new Error("The instructions page must be one of the assignment's linked pages");
+  }
+  await prisma.pageLink.updateMany({
+    where: { assignment_id: assignmentId, order: { lt: 0 } },
+    data: { order: 0 },
+  });
+  if (instructionsPageId === null) return;
+  const link = await prisma.pageLink.findFirst({
+    where: {
+      assignment_id: assignmentId,
+      page_id: instructionsPageId,
+      // Only a page of the assignment's own classroom: a link row to another
+      // classroom's page (which no write path should make) never becomes a pin.
+      page: { classroom: { modules: { some: { assignments: { some: { id: assignmentId } } } } } },
+    },
+    select: { id: true },
+  });
+  if (!link) {
+    throw new Error("The instructions page must be one of the assignment's linked pages");
+  }
+  await prisma.pageLink.update({ where: { id: link.id }, data: { order: -1 } });
+};
+
 const toDate = (value: Date | string | null | undefined): Date | null | undefined =>
   value === undefined ? undefined : value === null ? null : new Date(value);
 
@@ -899,11 +976,11 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
   if (input.type === 'QUIZ') {
     throw new QuizAssignmentError('quiz_assignment', QUIZ_ASSIGNMENT_CREATE_REFUSAL);
   }
-  // Prisma drops an undefined id from a `where`, which would turn this scoped
-  // lookup into "any module in the classroom". Refuse up front.
-  if (typeof input.module_id !== 'string' || !input.module_id) {
-    throw new Error('A module is required');
-  }
+  // Every id it names, the module's first, is checked before anything is read
+  // or written: the links and the page pin are written after the assignment
+  // itself.
+  const idsRefusal = assignmentCreateIdsRefusal(input);
+  if (idsRefusal) throw new Error(idsRefusal);
   const module = await prisma.module.findFirst({
     where: { id: input.module_id, classroom_id: classroomId },
     select: { id: true },
@@ -953,6 +1030,7 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
     grades_released: input.grades_released ?? false,
   });
   await syncContentLinks(created.id, input.page_ids, input.slide_ids);
+  await pinInstructionsPage(created.id, input.instructions_page_id, getPrisma());
   return created;
 };
 
@@ -977,6 +1055,11 @@ export const updateInClassroom = async (
     Omit<AssignmentWriteInput, 'module_id' | 'type' | 'repository_id' | 'quiz_id' | 'form_id'>
   >
 ) => {
+  if (!isScopedId(id) || !isScopedId(classroomId)) {
+    throw new Error('Assignment not found in classroom');
+  }
+  const idsRefusal = assignmentIdsRefusal(input);
+  if (idsRefusal) throw new Error(idsRefusal);
   const prisma = getPrisma();
   const previous = await prisma.assignment.findFirst({
     where: { id, module: { classroom_id: classroomId } },
@@ -1063,6 +1146,7 @@ export const updateInClassroom = async (
       include: { module: true, repository: true, quiz: true, form: true },
     });
     await syncContentLinks(id, input.page_ids, input.slide_ids, tx);
+    await pinInstructionsPage(id, input.instructions_page_id, tx);
     if (row.type === 'QUIZ') await mirrorQuizFromAssignment(tx, row);
     return { before, updated: row, feedbackPlaceReset };
   });
@@ -1129,6 +1213,12 @@ export const reorderInModuleTx = async (
   orderedAssignmentIds: string[],
   classroomId: string
 ) => {
+  if (!isScopedId(moduleId) || !isScopedId(classroomId)) {
+    throw new Error('Module not found in classroom');
+  }
+  if (!isScopedIdList(orderedAssignmentIds)) {
+    throw new Error('Ordered assignment ids must match the module assignments');
+  }
   const module = await tx.module.findFirst({
     where: { id: moduleId, classroom_id: classroomId },
     select: { id: true },
@@ -1235,6 +1325,13 @@ export const moveToModuleTx = async (
   orderedAssignmentIds: string[],
   classroomId: string
 ) => {
+  if (!isScopedId(toModuleId) || !isScopedId(classroomId)) {
+    throw new Error('Module not found in classroom');
+  }
+  if (!isScopedId(assignmentId)) throw new Error('Assignment not found in classroom');
+  if (!isScopedIdList(orderedAssignmentIds)) {
+    throw new Error('Ordered assignment ids must match the module assignments');
+  }
   const target = await tx.module.findFirst({
     where: { id: toModuleId, classroom_id: classroomId },
     select: { id: true },
@@ -1324,6 +1421,10 @@ export const moveToModuleEndTx = async (
   toModuleId: string,
   classroomId: string
 ): Promise<{ moved: boolean; fromModuleId: string }> => {
+  if (!isScopedId(toModuleId) || !isScopedId(classroomId)) {
+    throw new Error('Module not found in classroom');
+  }
+  if (!isScopedId(assignmentId)) throw new Error('Assignment not found in classroom');
   const target = await tx.module.findFirst({
     where: { id: toModuleId, classroom_id: classroomId },
     select: { id: true },
@@ -1398,6 +1499,9 @@ const refuseQuizAssignmentDelete = async (where: Prisma.AssignmentWhereInput) =>
 };
 
 export const deleteInClassroom = async (id: string, classroomId: string) => {
+  if (!isScopedId(id) || !isScopedId(classroomId)) {
+    throw new Error('Assignment not found in classroom');
+  }
   await refuseQuizAssignmentDelete({ id, module: { classroom_id: classroomId } });
   const { count } = await getPrisma().assignment.deleteMany({
     where: { id, module: { classroom_id: classroomId }, type: { not: 'QUIZ' } },

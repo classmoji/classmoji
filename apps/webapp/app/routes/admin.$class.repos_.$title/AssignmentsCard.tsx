@@ -1,5 +1,5 @@
-import { Tag } from 'antd';
 import dayjs from 'dayjs';
+import { Panel, Pill } from '@classmoji/ui-components';
 import {
   ASSIGNMENT_TYPE_META,
   type AssignmentRowData,
@@ -8,6 +8,8 @@ import { useGitWeb } from '~/hooks/useGitWeb';
 import GradesReleasedControl, {
   type GradeReleaseChange,
 } from '~/components/features/grading/GradesReleasedControl';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 
 interface AssignmentsCardProps {
   assignments: AssignmentRowData[];
@@ -42,10 +44,8 @@ const AssignmentsCard = ({
   const Icon = ASSIGNMENT_TYPE_META.REPO.icon;
   const web = useGitWeb();
   return (
-    <div className="rounded-2xl bg-panel ring-1 ring-line px-5 py-4 flex flex-col gap-2">
-      <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">
-        Assignments through this {web.isGitLab ? web.terms.repo : 'repo'}
-      </div>
+    <Panel className="px-5 py-4 flex flex-col gap-2">
+      <Eyebrow>Assignments through this {web.isGitLab ? web.terms.repo : 'repo'}</Eyebrow>
       {assignments.length === 0 ? (
         <p className="text-sm text-ink-3 py-2">
           None yet. Add an assignment from a module and pick this {web.terms.repo} to make it
@@ -85,22 +85,14 @@ const AssignmentsCard = ({
                 <span className="text-xs text-ink-2 whitespace-nowrap">Grades released</span>
               )
             )}
-            <Tag color={a.is_published ? 'green' : 'orange'} className="m-0 shrink-0 font-medium">
+            <Pill hue={a.is_published ? 'mint' : 'honey'} className="shrink-0">
               {a.is_published ? 'Published' : 'Draft'}
-            </Tag>
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => onEdit(a)}
-                className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-              >
-                Edit
-              </button>
-            )}
+            </Pill>
+            {canEdit && <TableActionButtons onEdit={() => onEdit(a)} />}
           </div>
         ))
       )}
-    </div>
+    </Panel>
   );
 };
 

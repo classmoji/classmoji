@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Link, useLoaderData } from 'react-router';
 import { IconCopy } from '@tabler/icons-react';
-import { Avatar, BTN_XS, Empty, PageHeader, Panel, RoleChip, StatusChips } from '~/components/ui';
+import { Pill } from '@classmoji/ui-components';
+import { Avatar, BTN_XS, Empty, PageHeader, Panel, RolePill, StatusPills } from '~/components/ui';
 import { ViewAsButton } from '~/components/ViewAsButton';
 import { useNow } from '~/hooks/useNow';
 import { formatDate, relativeTime } from '~/utils/time';
@@ -83,7 +84,11 @@ const Person = () => {
             <span className="min-w-0">
               <span className="block text-ink-0">
                 {person.name}
-                {person.banned ? <span className="chip chip-late ml-2">banned</span> : null}
+                {person.banned ? (
+                  <Pill hue="rose" className="ml-2">
+                    Banned
+                  </Pill>
+                ) : null}
               </span>
               <span className="block text-xs font-normal text-ink-3">
                 {person.email ?? 'no email'}
@@ -143,17 +148,17 @@ const Person = () => {
                           >
                             {c.name}
                           </Link>{' '}
-                          <StatusChips status={c.status} isArchived={c.archived} />
+                          <StatusPills status={c.status} isArchived={c.archived} />
                         </td>
                         <td className="py-1.5 pr-3">
                           <span className="flex flex-wrap gap-1">
                             {c.roles.map(r => (
-                              <RoleChip key={r} of={r} />
+                              <RolePill key={r} of={r} />
                             ))}
                           </span>
                         </td>
                         <td className="py-1.5 pr-3 text-ink-2">
-                          {c.accepted ? 'accepted' : <RoleChip of="PENDING" />}
+                          {c.accepted ? 'accepted' : <RolePill of="PENDING" />}
                         </td>
                         <td className="py-1.5 pr-3 text-ink-3 whitespace-nowrap">{fmt(c.since)}</td>
                         <td className="py-1.5 text-right">
@@ -185,11 +190,7 @@ const Person = () => {
                     type="button"
                     aria-pressed={historyFilter === f}
                     onClick={() => setHistoryFilter(f)}
-                    className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-                      historyFilter === f
-                        ? 'bg-ink-0 text-panel border-ink-0'
-                        : 'border-line text-ink-2 hover:text-ink-0'
-                    }`}
+                    className={`pill pill-button ${historyFilter === f ? 'pill-indigo' : 'pill-neutral'}`}
                   >
                     {f === 'all' ? 'All' : f === 'admin' ? 'Admin actions' : 'In classrooms'}
                   </button>
@@ -241,7 +242,7 @@ const Person = () => {
         <Panel title="Account">
           <dl className="px-4 pb-3">
             <Field label="Role">
-              {person.role ? <RoleChip of={person.role} /> : '—'}
+              {person.role ? <RolePill of={person.role} /> : '—'}
               {person.classes ? (
                 <span className="text-ink-3">
                   {' '}

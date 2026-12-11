@@ -1,49 +1,42 @@
-import { App, Button, Checkbox, Dropdown, Popover, Table, Tooltip } from 'antd';
+import { App, Alert, Checkbox, Popover, Skeleton, Table, Tooltip } from 'antd';
+import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
-import type { MenuProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
-import {
-  IconBrandGithub,
-  IconDotsVertical,
-  IconLayoutKanban,
-  IconShieldFilled,
-  IconShieldPlus,
-} from '@tabler/icons-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { IconAlertTriangle, IconBrandGithub, IconUserCircle } from '@tabler/icons-react';
 import {
   UserThumbnailView,
   TeamThumbnailView,
-  RepositoryAssignmentStatus,
   EmojiGrader,
+  TableActionButtons,
+  TextLink,
 } from '~/components';
+import RepoProjectLink from '~/components/features/repositories/RepoProjectLink';
+import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
+import { Avatar } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
-import { useCallout } from '@classmoji/ui-components';
-import { useGlobalFetcher } from '~/hooks';
+import { useEvenColumnSpacing, useGlobalFetcher } from '~/hooks';
 import useStore from '~/store';
-import { openRepositoryAssignmentInGithub } from '~/utils/helpers.client';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
-import ImportedBadge from './ImportedBadge';
+import ImportedBadge from '~/components/features/repositories/ImportedBadge';
 import GradeBadges from '~/components/features/grading/GradeBadges';
-import { CommitCount } from '~/components/features/analytics';
 import {
-  IssueFeedbackLink,
+  IssueFeedbackIcon,
   SubmissionFeedbackButton,
 } from '~/components/features/assignments/SubmissionFeedback';
 import type { StaffFeedbackView } from '~/utils/submissionFeedback';
-
-/** The sha of the newest commit in a snapshot's list, by timestamp; null when unknown. */
-const latestCommitSha = (commits: unknown): string | null => {
-  if (!Array.isArray(commits)) return null;
-  let best: { sha: string; t: number } | null = null;
-  for (const c of commits as Array<{ sha?: unknown; ts?: unknown }>) {
-    if (typeof c?.sha !== 'string') continue;
-    const t = new Date(String(c.ts ?? '')).getTime();
-    if (!best || (Number.isFinite(t) && t > best.t))
-      best = { sha: c.sha, t: Number.isFinite(t) ? t : -1 };
-  }
-  return best?.sha ?? null;
-};
+import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
+import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
+import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
+import {
+  GitHubStatsPanel,
+  hasAnomalies,
+  type GitHubStatsSnapshot,
+  type EligibleStudent,
+} from '~/components/features/analytics';
 import AutogradingResultPill from '~/components/features/AutogradingResultPill';
 import { type AutogradingResultData } from '~/components/features/AutogradingResultCard';
 import ContributionsCell, {
@@ -89,6 +82,8 @@ export interface SubmissionRow {
 }
 
 export interface SubmissionsRepo {
+  /** The class creator's own Student view: tagged, like any student otherwise. */
+  is_test_student?: boolean;
   last_push_at?: string | Date | null;
   id: string;
   name: string;
@@ -150,6 +145,8 @@ interface SubmissionsTableProps {
   repos: SubmissionsRepo[];
   assistants: Assistant[];
   emojiMappings: Record<string, unknown>;
+  /** Points docked per hour late, for the counted-grade gap shown beside a late grade. */
+  latePenaltyPointsPerHour: number;
   org: string;
   /** Classmoji names of the contributors the team repos' stats matched, by user id. */
   contributors?: ContributorNames;
@@ -169,6 +166,10 @@ interface SubmissionsTableProps {
   total: number;
 }
 
+/** For a secondary row action like "Show analytics". */
+const smallTextActionClass =
+  'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
+
 /**
  * The roster for one assignment: every student (or team) repo once, with this
  * assignment's submission state, graders and grade.
@@ -180,6 +181,7 @@ const SubmissionsTable = ({
   repos,
   assistants,
   emojiMappings,
+  latePenaltyPointsPerHour,
   org,
   contributors = {},
   canManageGraders,
@@ -190,7 +192,6 @@ const SubmissionsTable = ({
   const { fetcher, notify } = useGlobalFetcher();
   const { modal } = App.useApp();
   const { classroom } = useStore();
-  const callout = useCallout();
   // Github org or GitLab class subgroup, whichever this classroom is on.
   const gitCtx = gitContextFor(classroom as ClassroomLike | null);
   const web = gitWeb(gitCtx);
@@ -198,85 +199,208 @@ const SubmissionsTable = ({
 
   const isIndividual = repositoryType === 'INDIVIDUAL';
   const isPushMode = assignment.submission_mode === 'REPO';
-  const grader = (s: SubmissionRow) => (
+  const grader = (s: SubmissionRow, children?: ReactNode) => (
     <EmojiGrader
       repositoryAssignment={s as Parameters<typeof EmojiGrader>[0]['repositoryAssignment']}
       emojiMappings={emojiMappings}
-    />
+    >
+      {children}
+    </EmojiGrader>
   );
   // Only surface the "Imported" column when at least one repo carries imported data.
   const anyImported = repos.some(r => r.metadata != null && typeof r.metadata === 'object');
 
-  // The newest push this repo has seen: the webhook's stamp on the repo first
-  // (a push after the deadline does not move a frozen submission, so the
-  // submission time alone would hide it), then the commit stats, then a
-  // push-mode submission time as the last resort.
-  const lastPush = (repo: SubmissionsRepo) => {
-    const s = repo.submission;
-    const candidates = [
-      repo.last_push_at,
-      s?.analytics_snapshot?.last_commit_at,
-      isPushMode ? s?.closed_at : null,
-    ];
-    let latest: number | null = null;
-    for (const at of candidates) {
-      if (!at) continue;
-      const t = new Date(at).getTime();
-      if (latest === null || t > latest) latest = t;
-    }
-    return latest === null ? null : new Date(latest);
-  };
+  const graderHandler = useCallback(
+    (record: SubmissionsRepo, graderId: string, action: 'ADD' | 'REMOVE') => {
+      const submission = record.submission;
+      if (!submission) return;
+      notify(
+        action === 'ADD' ? ActionTypes.ADD_GRADER : ActionTypes.REMOVE_GRADER,
+        action === 'ADD' ? 'Adding grader...' : 'Removing grader...'
+      );
+      fetcher!.submit(
+        { gitRepoAssignmentId: submission.id, graderId },
+        {
+          method: action === 'ADD' ? 'post' : 'delete',
+          action: `/api/gitRepoAssignment/${classroom?.slug}?action=${
+            action === 'ADD' ? 'addGrader' : 'removeGrader'
+          }`,
+          encType: 'application/json',
+        }
+      );
+    },
+    [fetcher, notify, classroom?.slug]
+  );
 
-  const graderHandler = (
-    graderLogin: string,
-    record: SubmissionsRepo,
-    action: 'ADD' | 'REMOVE'
-  ) => {
-    const submission = record.submission;
-    if (!submission) return;
-
-    // Resolve the grader's id without assuming the pool holds them. On a REMOVAL
-    // the authority is the row's own grader list: someone already assigned may
-    // no longer be selectable. On an ADD it is the pool the options came from.
-    const graderId =
-      submission.graders?.find(g => g.grader.login === graderLogin)?.grader.id ??
-      assistants.find(a => a.login === graderLogin)?.id;
-    if (!graderId) {
-      callout.show({ variant: 'error', title: `Could not resolve the grader ${graderLogin}` });
-      return;
-    }
-
-    const isAddingGrader = action === 'ADD';
-    notify(
-      isAddingGrader ? ActionTypes.ADD_GRADER : ActionTypes.REMOVE_GRADER,
-      isAddingGrader ? 'Adding grader...' : 'Removing grader...'
-    );
-    fetcher!.submit(
-      {
-        repoName: record.name,
-        githubIssueNumber: submission.provider_issue_number,
-        repoAssignmentId: submission.id,
-        graderId,
-        graderLogin,
+  const confirmDeleteSubmission = (repo: SubmissionsRepo, s: SubmissionRow) => {
+    // Read straight off the box at confirm time: modal.confirm renders its
+    // content once and does not re-render on state.
+    const alsoRepo = { current: false };
+    modal.confirm({
+      title: 'Delete submission',
+      content: (
+        <div className="flex flex-col gap-3">
+          <span>
+            This removes <strong>{repo.name}</strong> from this assignment, along with its grades.
+          </span>
+          <Checkbox
+            onChange={e => {
+              alsoRepo.current = e.target.checked;
+            }}
+          >
+            {web.isGitLab
+              ? 'Also delete the Gitlab repository'
+              : 'Also delete the Github repository'}
+            <span className="block text-xs text-ink-3">
+              Permanent, and removes every other assignment&rsquo;s submission on this {terms.repo}.
+            </span>
+          </Checkbox>
+        </div>
+      ),
+      okText: 'Delete',
+      okButtonProps: { danger: true },
+      cancelText: 'Cancel',
+      onOk: () => {
+        notify(ActionTypes.DELETE_GIT_REPO_ASSIGNMENT, 'Deleting submission…');
+        fetcher!.submit(
+          { git_repo_assignment_id: s.id, delete_repository: alsoRepo.current },
+          {
+            method: 'post',
+            action: `/api/gitRepoAssignment/${classroom?.slug}?action=deleteSubmission`,
+            encType: 'application/json',
+          }
+        );
       },
-      {
-        method: isAddingGrader ? 'post' : 'delete',
-        action: isAddingGrader ? '?/addGrader' : '?/removeGrader',
-        encType: 'application/json',
-      }
-    );
+    });
   };
+
+  // Keyed by the repo's own id (this table's rowKey), not the submission id
+  // the analytics endpoints take as a path param.
+  type AnalyticsData = {
+    snapshot: GitHubStatsSnapshot | null;
+    deadline: string | null;
+    repositoryId: string;
+    students: EligibleStudent[];
+  };
+  type CacheEntry =
+    | { status: 'loading' }
+    | { status: 'error'; message: string }
+    | { status: 'ready'; data: AnalyticsData; refreshing?: boolean };
+
+  const [mountedIds, setMountedIds] = useState<Set<string>>(new Set());
+  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
+  const [analyticsCache, setAnalyticsCache] = useState<Record<string, CacheEntry>>({});
+
+  const loadAnalytics = useCallback(async (cacheKey: string, submissionId: string) => {
+    setAnalyticsCache(prev => {
+      if (prev[cacheKey]?.status === 'ready') return prev;
+      return { ...prev, [cacheKey]: { status: 'loading' } };
+    });
+    try {
+      const res = await fetch(`/api/repos/${submissionId}/analytics`);
+      if (!res.ok) {
+        throw new Error((await res.text()) || `Failed (${res.status})`);
+      }
+      const data = (await res.json()) as AnalyticsData;
+      setAnalyticsCache(prev => ({ ...prev, [cacheKey]: { status: 'ready', data } }));
+    } catch (err) {
+      setAnalyticsCache(prev => ({
+        ...prev,
+        [cacheKey]: { status: 'error', message: err instanceof Error ? err.message : String(err) },
+      }));
+    }
+  }, []);
+
+  const refreshAnalytics = useCallback(
+    async (cacheKey: string, submissionId: string) => {
+      setAnalyticsCache(prev => {
+        const entry = prev[cacheKey];
+        if (!entry || entry.status !== 'ready') return prev;
+        return { ...prev, [cacheKey]: { ...entry, refreshing: true } };
+      });
+      try {
+        const res = await fetch(`/api/repos/${submissionId}/refresh`, { method: 'POST' });
+        if (!res.ok) throw new Error((await res.text()) || `Failed (${res.status})`);
+        setTimeout(() => {
+          void loadAnalytics(cacheKey, submissionId);
+        }, 1200);
+      } catch (err) {
+        setAnalyticsCache(prev => ({
+          ...prev,
+          [cacheKey]: {
+            status: 'error',
+            message: err instanceof Error ? err.message : String(err),
+          },
+        }));
+      }
+    },
+    [loadAnalytics]
+  );
+
+  // Staggered so a big roster doesn't fire every request at once.
+  const fetchStartedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    let cancelled = false;
+    const ids = repos
+      .filter(r => r.submission?.analytics_snapshot)
+      .map(r => ({ cacheKey: r.id, submissionId: r.submission!.id }));
+    let idx = 0;
+
+    const step = () => {
+      if (cancelled) return;
+      while (idx < ids.length && fetchStartedRef.current.has(ids[idx].cacheKey)) idx += 1;
+      if (idx >= ids.length) return;
+      const { cacheKey, submissionId } = ids[idx];
+      idx += 1;
+      fetchStartedRef.current.add(cacheKey);
+      void loadAnalytics(cacheKey, submissionId);
+      timeout = setTimeout(step, 150);
+    };
+
+    let timeout = setTimeout(step, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [repos, loadAnalytics]);
+
+  const toggleAnalytics = useCallback(
+    (repo: SubmissionsRepo) => {
+      const submissionId = repo.submission?.id;
+      if (!submissionId) return;
+      setOpenIds(prev => {
+        if (prev.has(repo.id)) {
+          const next = new Set(prev);
+          next.delete(repo.id);
+          return next;
+        }
+        void loadAnalytics(repo.id, submissionId);
+        setMountedIds(ids => (ids.has(repo.id) ? ids : new Set(ids).add(repo.id)));
+        // Flip it open a frame later so the CSS transition plays (a
+        // freshly-mounted node has no prior state to animate from).
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            setOpenIds(ids => new Set(ids).add(repo.id));
+          });
+        });
+        return prev;
+      });
+    },
+    [loadAnalytics]
+  );
 
   const columns: ColumnsType<SubmissionsRepo> = [
     {
       title: isIndividual ? 'Student' : 'Team',
       key: 'member',
       fixed: 'left',
-      width: 230,
       render: (_: unknown, repo) =>
         isIndividual ? (
           repo.student ? (
-            <UserThumbnailView user={repo.student} />
+            <div className="flex items-center gap-1.5 min-w-0">
+              <UserThumbnailView user={repo.student} truncate />
+              {repo.is_test_student && <TestStudentTag />}
+            </div>
           ) : (
             <span className="text-sm text-ink-3">No student</span>
           )
@@ -289,16 +413,21 @@ const SubmissionsTable = ({
     {
       title: terms.Repo,
       key: 'repo',
-      width: 240,
       render: (_: unknown, repo) => {
         const projectUrl = repo.project_number ? web.project(repo.project_number) : null;
-        return (
+        const isAnalyticsOpen = openIds.has(repo.id);
+        const cacheEntry = analyticsCache[repo.id];
+        const flagged =
+          cacheEntry?.status === 'ready' && cacheEntry.data.snapshot
+            ? hasAnomalies(cacheEntry.data.snapshot, cacheEntry.data.deadline)
+            : false;
+        const main = (
           <div className="flex items-center gap-1 min-w-0">
-            <a
+            <TextLink
               href={web.repo(repo.name)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 min-w-0 text-ink-1 hover:underline underline-offset-2"
+              className="inline-flex items-center gap-1.5 min-w-0"
             >
               {web.isGitLab ? (
                 <GitlabLogo size={14} />
@@ -306,46 +435,40 @@ const SubmissionsTable = ({
                 <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
               )}
               <span className="truncate">{repo.name}</span>
-            </a>
-            {projectUrl && (
-              <Tooltip title="Open Project">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<IconLayoutKanban size={16} className="text-gray-600 dark:text-gray-300" />}
-                  href={projectUrl}
-                  target="_blank"
-                />
+            </TextLink>
+            <RepoProjectLink projectUrl={projectUrl} />
+          </div>
+        );
+        const extra = repo.submission && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-expanded={isAnalyticsOpen}
+              onClick={event => {
+                event.stopPropagation();
+                toggleAnalytics(repo);
+              }}
+              className={smallTextActionClass}
+            >
+              {isAnalyticsOpen ? 'Hide analytics' : 'Show analytics'}
+            </button>
+            {flagged && (
+              <Tooltip
+                title={'This submission could use a closer look'}
+                styles={{ container: { maxWidth: 190 } }}
+              >
+                {/* Same orange as the Submitted column's Late tag. */}
+                <span className="text-[#D46B08]">
+                  <IconAlertTriangle size={14} className="shrink-0" />
+                </span>
               </Tooltip>
             )}
           </div>
         );
-      },
-    },
-    {
-      title: 'Commits',
-      key: 'commits',
-      width: 100,
-      align: 'right' as const,
-      render: (_: unknown, repo) => {
-        const snapshot = repo.submission?.analytics_snapshot;
-        const n = snapshot?.total_commits;
-        if (n === null || n === undefined) return <span className="text-ink-3">—</span>;
-        const sha = latestCommitSha(snapshot?.commits);
-        const href = sha ? web.commit(repo.name, sha) : web.commits(repo.name);
-        return <CommitCount snapshot={snapshot} href={href} size="lg" className="text-sm!" />;
-      },
-    },
-    {
-      title: 'Last push',
-      key: 'lastPush',
-      width: 150,
-      render: (_: unknown, repo) => {
-        const at = lastPush(repo);
-        return at ? (
-          <span className="text-ink-2">{dayjs(at).format('MMM D, h:mm A')}</span>
-        ) : (
-          <span className="text-ink-3">No push yet</span>
+        return (
+          <div className="min-w-0 overflow-hidden">
+            <CenteredCell main={main} extra={extra} />
+          </div>
         );
       },
     },
@@ -354,7 +477,6 @@ const SubmissionsTable = ({
           {
             title: 'Autograding',
             key: 'autograding',
-            width: 130,
             render: (_: unknown, repo: SubmissionsRepo) => (
               <AutogradingResultPill
                 result={repo.autograding_result}
@@ -371,7 +493,6 @@ const SubmissionsTable = ({
           {
             title: 'Contributions',
             key: 'contributions',
-            width: 280,
             render: (_: unknown, repo: SubmissionsRepo) => (
               <ContributionsCell
                 stats={repo.contribution_stats ?? null}
@@ -387,7 +508,6 @@ const SubmissionsTable = ({
           {
             title: 'Imported',
             key: 'imported',
-            width: 140,
             render: (_: unknown, repo: SubmissionsRepo) => (
               <ImportedBadge metadata={repo.metadata} />
             ),
@@ -395,86 +515,105 @@ const SubmissionsTable = ({
         ]
       : []),
     {
-      title: 'Submission',
-      key: 'submission',
-      width: 160,
-      className: 'border-l border-line',
-      render: (_: unknown, repo) =>
-        repo.submission ? (
-          <RepositoryAssignmentStatus repositoryAssignment={repo.submission} />
+      title: 'Issue',
+      key: 'issue',
+      render: (_: unknown, repo) => {
+        const n = repo.submission?.provider_issue_number;
+        return n == null ? (
+          <span className="text-ink-3">—</span>
         ) : (
-          <Tooltip
-            title={`Sync the ${terms.repo} from the ${terms.Repos} page to create this student's submission row`}
+          <TextLink
+            href={web.issue(repo.name, n)}
+            target="_blank"
+            rel="noreferrer"
+            className="tabular-nums"
           >
-            <span className="text-sm text-ink-3">Not released</span>
-          </Tooltip>
-        ),
+            #{n}
+          </TextLink>
+        );
+      },
     },
     {
-      title: 'Graders',
-      key: 'graders',
-      width: 200,
+      // Same submitted/not submitted pill a student sees on their own
+      // Assignments table (CourseworkStatusPill) — the Late pill and waive
+      // button join it, on their own line, only once the submission is
+      // actually late. Matches the Grading page's merged Submitted column.
+      title: 'Submitted',
+      key: 'submission',
       render: (_: unknown, repo) => {
         const s = repo.submission;
-        if (!s) return null;
-        const names = (s.graders ?? []).map(g => g.grader.name || g.grader.login).join(', ');
-        if (!canManageGraders) return <span className="text-sm text-ink-2">{names || '—'}</span>;
-        // The names as text; one click on the link opens the checkbox list.
-        const assigned = new Set(
-          (s.graders ?? []).map(g => g.grader.login).filter((v): v is string => v != null)
-        );
-        // The pool is who can be added. A grader already on this row stays listed,
-        // checked, even once they have left the pool, so they can still be removed.
-        const byId = new Map<string, { label: string; value: string }>();
-        for (const a of assistants) {
-          if (a.login) byId.set(a.id, { label: a.name || a.login, value: a.login });
-        }
-        for (const { grader } of s.graders ?? []) {
-          if (grader.login && !byId.has(grader.id)) {
-            byId.set(grader.id, { label: grader.name || grader.login, value: grader.login });
-          }
-        }
-        const choices = [...byId.values()].sort((a, b) => a.label.localeCompare(b.label));
-        return (
-          <div className="flex items-center gap-3 whitespace-nowrap">
-            {names && <span className="text-sm text-ink-1 truncate max-w-40">{names}</span>}
-            <Popover
-              trigger="click"
-              placement="bottomLeft"
-              content={
-                <div className="flex flex-col gap-2 min-w-44 py-1">
-                  {choices.length === 0 && (
-                    <span className="text-sm text-ink-3">No graders on the staff yet</span>
-                  )}
-                  {choices.map(c => (
-                    <Checkbox
-                      key={c.value}
-                      checked={assigned.has(c.value)}
-                      onChange={e =>
-                        graderHandler(c.value, repo, e.target.checked ? 'ADD' : 'REMOVE')
-                      }
-                    >
-                      {c.label}
-                    </Checkbox>
-                  ))}
-                </div>
+        if (!s) {
+          return (
+            <CenteredCell
+              main={
+                <Tooltip
+                  title={`Sync the ${terms.repo} from the ${terms.Repos} page to create this student's submission row`}
+                >
+                  <span className="text-ink-3">—</span>
+                </Tooltip>
               }
-            >
-              <button
-                type="button"
-                className="text-sm font-medium text-ink-2 hover:text-ink-1 hover:underline underline-offset-2"
-              >
-                {names ? 'Change' : 'Assign'}
-              </button>
-            </Popover>
+            />
+          );
+        }
+        const isClosed = s.status === 'CLOSED';
+        const submittedAt = s.closed_at ? new Date(s.closed_at) : null;
+        const tip = isPushMode
+          ? isClosed
+            ? submittedAt
+              ? `Last push ${submittedAt.toLocaleString()}`
+              : `A push to the ${terms.repo} is the submission`
+            : `No push to the ${terms.repo} yet`
+          : isClosed
+            ? 'Submitted'
+            : undefined;
+        const lateHours = s.num_late_hours ?? 0;
+        const extensionHours = s.extension_hours ?? 0;
+        const hasLateHours = lateHours > 0;
+        const isLateOverride = Boolean(s.is_late_override);
+        const isLate = hasLateHours && !isLateOverride;
+        const isExcused = hasLateHours && isLateOverride;
+        const main = (
+          <div className="flex flex-col gap-1">
+            <Tooltip title={tip}>
+              <CourseworkStatusPill status={isClosed ? 'SUBMITTED' : 'NOT_SUBMITTED'} />
+            </Tooltip>
+            {/* Unsubmitted shows the pill alone: num_late_hours counts
+                against now before a submission exists. A waiver still
+                shows its shield, to restore the penalty. */}
+            {(isExcused || (isClosed && isLate)) && (
+              <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                {isClosed && isExcused && <LateWaivedChip />}
+                {isClosed && isLate && <LateChip hours={lateHours} />}
+                <LateShieldButton
+                  overridden={isExcused}
+                  visible={isClosed && isLate}
+                  action={`/api/gitRepoAssignment/${classroom?.slug}?action=updateLateOverride`}
+                  body={value => ({ git_repo_assignment_id: s.id, is_late_override: value })}
+                  actionType={ActionTypes.UPDATE_LATE_OVERRIDE}
+                  labels={{
+                    add: 'Waive late penalty',
+                    remove: 'Restore late penalty',
+                    adding: 'Waiving late penalty',
+                    removing: 'Restoring late penalty',
+                  }}
+                  activeFill="orchid"
+                  tooltip
+                />
+              </div>
+            )}
           </div>
         );
+        const extra = isClosed && isLate && extensionHours > 0 && (
+          <p className="text-xs italic text-blue-500">
+            {extensionHours} extension hour{extensionHours !== 1 ? 's' : ''}
+          </p>
+        );
+        return <CenteredCell main={main} extra={extra} />;
       },
     },
     {
       title: 'Grade',
       key: 'grade',
-      width: 220,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) return null;
@@ -485,7 +624,8 @@ const SubmissionsTable = ({
           (isIndividual ? (repo.student?.name ?? repo.student?.login) : repo.team?.name) ||
           repo.name;
         // Feedback sits beside the grade, so it widens nothing: the editor
-        // where it goes In Classmoji, the issue where it goes there.
+        // where it goes In Classmoji. On the issue, the Issue column already
+        // names it (#N, linked); this is icon-only, no second #N.
         const feedback =
           assignment.feedback_place === 'IN_APP' && repo.staff_feedback ? (
             <SubmissionFeedbackButton
@@ -495,174 +635,298 @@ const SubmissionsTable = ({
               editable={canWriteFeedback}
             />
           ) : assignment.feedback_place === 'ISSUE' && s.provider_issue_number != null ? (
-            <IssueFeedbackLink
+            <IssueFeedbackIcon
               href={web.issue(repo.name, s.provider_issue_number)}
-              label={`#${s.provider_issue_number}`}
               ariaLabel={`Feedback on ${terms.issue} #${s.provider_issue_number}`}
             />
           ) : null;
-        return (
-          <div className="flex items-center gap-4">
-            <GradeBadges grades={s.grades} emojiMappings={emojiMappings} />
-            {feedback && <span className="ml-auto inline-flex shrink-0">{feedback}</span>}
+        const grades = s.grades ?? [];
+        const isGraded = grades.length > 0;
+        const hasLateHours = (s.num_late_hours ?? 0) > 0;
+        const isExcused = Boolean(s.is_late_override);
+        // Must match the condition the Late column's shield button reads.
+        const finalGrade =
+          hasLateHours && !isExcused && isGraded
+            ? applyLatePenalty(
+                calculateNumericGrade(
+                  grades.map(g => g.emoji),
+                  emojiMappings as Record<string, number>
+                ),
+                {
+                  id: s.id,
+                  num_late_hours: s.num_late_hours,
+                  is_late_override: s.is_late_override,
+                  assignment: { weight: 0 },
+                },
+                { late_penalty_points_per_hour: latePenaltyPointsPerHour }
+              )
+            : null;
+        const countedEmoji =
+          finalGrade !== null
+            ? gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)
+            : null;
+        const main = (
+          <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
+              {!isGraded ? (
+                grader(s)
+              ) : (
+                <GradeBadges
+                  grades={grades}
+                  emojiMappings={emojiMappings}
+                  showGraderTooltip={false}
+                  repositoryAssignment={
+                    s as Parameters<typeof GradeBadges>[0]['repositoryAssignment']
+                  }
+                />
+              )}
+              {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
+            </div>
+            {feedback && <span className="inline-flex shrink-0">{feedback}</span>}
           </div>
         );
+        return <CenteredCell main={main} />;
       },
     },
     {
-      title: 'Actions',
-      key: 'actions',
-      width: 200,
-      className: 'border-l border-line',
+      title: 'Grader',
+      key: 'graders',
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) return null;
-        const late = Boolean(s.is_late);
-        const waived = Boolean(s.is_late_override);
-        const rare: MenuProps['items'] = [];
-        if (late || waived) {
-          rare.push({
-            key: 'late',
-            label: waived ? 'Restore late penalty' : 'Waive late penalty',
-            icon: waived ? <IconShieldFilled size={15} /> : <IconShieldPlus size={15} />,
+        const deadline = assignment.grader_deadline;
+        const isOverdue = Boolean(deadline) && dayjs().isAfter(dayjs(deadline));
+        const isGraded = (s.grades?.length ?? 0) > 0;
+        const overdueIcon = isOverdue && !isGraded && (
+          <Tooltip title="Grading overdue">
+            <IconAlertTriangle size={14} className="text-red-600 shrink-0" />
+          </Tooltip>
+        );
+        const assigned = s.graders ?? [];
+        const names =
+          assigned.length === 0 ? (
+            <div className="flex items-center gap-2 min-w-0">
+              <IconUserCircle
+                size={24}
+                stroke={1.75}
+                className="text-gray-300 dark:text-gray-600 shrink-0"
+              />
+              <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                None assigned
+              </span>
+            </div>
+          ) : (
+            (() => {
+              const first = assigned[0].grader;
+              return (
+                <div className="flex items-center gap-2 min-w-0">
+                  <Avatar
+                    login={first.login}
+                    image={(first as { image?: string | null }).image ?? null}
+                    name={first.name}
+                    seed={first.id}
+                    size={22}
+                  />
+                  <span className="text-xs text-ink-1 truncate">
+                    {first.name || first.login || 'Unknown'}
+                  </span>
+                  {assigned.length > 1 && (
+                    <span className="text-xs text-ink-3 shrink-0">+{assigned.length - 1}</span>
+                  )}
+                </div>
+              );
+            })()
+          );
+
+        if (!canManageGraders) {
+          return (
+            <CenteredCell
+              main={
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {names}
+                  {overdueIcon}
+                </div>
+              }
+            />
+          );
+        }
+
+        // Stays listed even after leaving the grader pool, so they can still be unassigned.
+        const byId = new Map<
+          string,
+          { id: string; login: string | null; name: string | null; image?: string | null }
+        >();
+        for (const a of assistants) {
+          byId.set(a.id, {
+            id: a.id,
+            login: a.login,
+            name: a.name,
+            image: (a as { image?: string | null }).image ?? null,
           });
         }
-        const onRare: MenuProps['onClick'] = ({ key }) => {
-          if (key === 'late') {
-            notify(
-              ActionTypes.UPDATE_LATE_OVERRIDE,
-              waived ? 'Restoring late penalty' : 'Waiving late penalty'
-            );
-            fetcher!.submit(
-              { git_repo_assignment_id: s.id, is_late_override: !waived },
-              {
-                method: 'post',
-                action: `/api/gitRepoAssignment/${classroom?.slug}?action=updateLateOverride`,
-                encType: 'application/json',
-              }
-            );
+        for (const { grader: g } of assigned) {
+          if (!byId.has(g.id)) {
+            byId.set(g.id, {
+              id: g.id,
+              login: g.login ?? null,
+              name: g.name,
+              image: (g as { image?: string | null }).image ?? null,
+            });
           }
-        };
-        const link =
-          'text-sm font-medium text-ink-2 hover:text-ink-1 hover:underline underline-offset-2 whitespace-nowrap';
-        return (
-          <div className="flex items-center gap-4 whitespace-nowrap">
-            {grader(s)}
-            <button
-              type="button"
-              className={link}
-              onClick={() =>
-                // The row IS the git repo; hand the helper its name explicitly.
-                openRepositoryAssignmentInGithub(gitCtx, {
-                  git_repo: { name: repo.name },
-                  provider_issue_number: s.provider_issue_number,
-                })
-              }
-            >
-              View
-            </button>
-            {canDeleteSubmissions && (
-              <button
-                type="button"
-                className="text-sm font-medium text-rose-600 hover:text-rose-700 dark:text-rose-400 hover:underline underline-offset-2 whitespace-nowrap"
-                onClick={() =>
-                  (() => {
-                    // Read straight off the box at confirm time: modal.confirm
-                    // renders its content once and does not re-render on state.
-                    const alsoRepo = { current: false };
-                    modal.confirm({
-                      title: 'Delete submission',
-                      content: (
-                        <div className="flex flex-col gap-3">
-                          <span>
-                            This removes <strong>{repo.name}</strong> from this assignment, along
-                            with its grades.
-                          </span>
-                          <Checkbox
-                            onChange={e => {
-                              alsoRepo.current = e.target.checked;
-                            }}
-                          >
-                            {web.isGitLab
-                              ? 'Also delete the Gitlab repository'
-                              : 'Also delete the Github repository'}
-                            <span className="block text-xs text-ink-3">
-                              Permanent, and removes every other assignment&rsquo;s submission on
-                              this {terms.repo}.
-                            </span>
-                          </Checkbox>
-                        </div>
-                      ),
-                      okText: 'Delete',
-                      okButtonProps: { danger: true },
-                      cancelText: 'Cancel',
-                      onOk: () => {
-                        notify(ActionTypes.DELETE_GIT_REPO_ASSIGNMENT, 'Deleting submission…');
-                        fetcher!.submit(
-                          { git_repo_assignment_id: s.id, delete_repository: alsoRepo.current },
-                          {
-                            method: 'post',
-                            action: `/api/gitRepoAssignment/${classroom?.slug}?action=deleteSubmission`,
-                            encType: 'application/json',
-                          }
-                        );
-                      },
-                    });
-                  })()
-                }
-              >
-                Delete
-              </button>
+        }
+        const assignedIds = new Set(assigned.map(a => a.grader.id));
+        const choices = [...byId.values()].sort((a, b) =>
+          (a.name || a.login || '').localeCompare(b.name || b.login || '')
+        );
+
+        const picker = (
+          <div className="flex flex-col divide-y divide-line min-w-44">
+            {choices.length === 0 && (
+              <span className="text-sm text-ink-3 py-1.5">No graders on the staff yet</span>
             )}
-            {rare.length > 0 && (
-              <Dropdown
-                trigger={['click']}
-                placement="bottomRight"
-                menu={{ items: rare, onClick: onRare }}
+            {choices.map(c => (
+              <label
+                key={c.id}
+                className="flex items-center gap-2 py-1.5 cursor-pointer text-sm text-ink-1"
               >
-                <button
-                  type="button"
-                  aria-label="More actions"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-gray-200"
-                >
-                  <IconDotsVertical size={17} />
-                </button>
-              </Dropdown>
-            )}
+                <Checkbox
+                  checked={assignedIds.has(c.id)}
+                  onChange={e => graderHandler(repo, c.id, e.target.checked ? 'ADD' : 'REMOVE')}
+                />
+                {c.name || c.login || 'Unknown'}
+              </label>
+            ))}
           </div>
         );
+
+        const main = (
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Popover trigger="click" placement="bottomLeft" content={picker}>
+              <button type="button" className="cursor-pointer text-left">
+                {names}
+              </button>
+            </Popover>
+            {overdueIcon}
+          </div>
+        );
+        return <CenteredCell main={main} />;
       },
     },
+    ...(canDeleteSubmissions
+      ? [
+          {
+            title: '',
+            key: 'delete',
+            align: 'right' as const,
+            onCell: () => ({ style: { paddingLeft: 24 } }),
+            render: (_: unknown, repo: SubmissionsRepo) => {
+              const s = repo.submission;
+              if (!s) return null;
+              return (
+                <TableActionButtons
+                  onDelete={() => confirmDeleteSubmission(repo, s)}
+                  skipDeleteConfirm
+                />
+              );
+            },
+          },
+        ]
+      : []),
   ];
 
-  return (
-    <Table<SubmissionsRepo>
-      dataSource={repos}
-      rowKey="id"
-      columns={columns}
-      rowHoverable={false}
-      scroll={{ x: 'max-content' }}
-      pagination={{ pageSize: 100, hideOnSinglePage: true }}
-      footer={() => (
-        <span className="text-xs text-ink-3">
-          Showing {repos.length} of {total} {isIndividual ? 'students' : 'teams'}
-        </span>
-      )}
-      locale={{
-        emptyText: (
-          <div className="text-center py-12 text-gray-500">
-            <div className="font-medium">
-              {total === 0 ? `No student ${terms.repos} yet` : 'Nothing matches this filter'}
-            </div>
-            <div className="text-sm">
-              {total === 0
-                ? `Publish the ${terms.repo} to create one per student.`
-                : 'Pick another filter or clear the search.'}
+  const {
+    columns: measuredColumns,
+    scrollX,
+    tableLayout,
+    containerRef,
+  } = useEvenColumnSpacing(
+    columns,
+    `${repos.length}:${autogradingEnabled}:${isIndividual}:${anyImported}:${canDeleteSubmissions}`
+  );
+
+  // Must match rowKey below.
+  const expandableConfig = {
+    expandedRowKeys: [...mountedIds],
+    showExpandColumn: false,
+    // A direct class, not `:has()` — its relational recalc can lag a frame
+    // and flash the default border as the slide starts opening.
+    expandedRowClassName: (repo: SubmissionsRepo) =>
+      `analytics-expanded-row${openIds.has(repo.id) ? ' is-open' : ''}`,
+    expandedRowRender: (repo: SubmissionsRepo) => {
+      const s = repo.submission;
+      if (!s) return null;
+      const entry = analyticsCache[repo.id];
+      const isOpen = openIds.has(repo.id);
+      return (
+        <div className={`analytics-slide${isOpen ? ' is-open' : ''}`}>
+          <div>
+            <div className="bg-gray-50 dark:bg-gray-800/40 px-4 py-3">
+              {!entry || entry.status === 'loading' ? (
+                <Skeleton active paragraph={{ rows: 4 }} />
+              ) : entry.status === 'error' ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  title="Couldn't load analytics"
+                  description={entry.message}
+                  closable
+                />
+              ) : (
+                <GitHubStatsPanel
+                  snapshot={entry.data.snapshot}
+                  deadline={entry.data.deadline}
+                  repositoryId={entry.data.repositoryId}
+                  students={entry.data.students}
+                  repoName={repo.name}
+                  refreshing={Boolean(entry.refreshing)}
+                  onRefresh={() => refreshAnalytics(repo.id, s.id)}
+                />
+              )}
             </div>
           </div>
-        ),
-      }}
-    />
+        </div>
+      );
+    },
+  };
+
+  return (
+    // align-middle centers CenteredCell's main+caption block; the measure-row
+    // rule keeps antd's hidden sizing row at zero height.
+    <div
+      ref={containerRef}
+      className="[&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-3 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0"
+    >
+      <Table<SubmissionsRepo>
+        dataSource={repos}
+        rowKey="id"
+        columns={measuredColumns}
+        tableLayout={tableLayout}
+        rowHoverable={false}
+        size="middle"
+        scroll={scrollX ? { x: scrollX } : undefined}
+        pagination={{ pageSize: 100, hideOnSinglePage: true }}
+        expandable={expandableConfig}
+        footer={() => (
+          <span className="text-xs text-ink-3">
+            Showing {repos.length} of {total} {isIndividual ? 'students' : 'teams'}
+          </span>
+        )}
+        locale={{
+          emptyText: (
+            <div className="text-center py-12 text-gray-500">
+              <div className="font-medium">
+                {total === 0 ? `No student ${terms.repos} yet` : 'Nothing matches this filter'}
+              </div>
+              <div className="text-sm">
+                {total === 0
+                  ? `Publish the ${terms.repo} to create one per student.`
+                  : 'Pick another filter or clear the search.'}
+              </div>
+            </div>
+          ),
+        }}
+      />
+    </div>
   );
 };
 

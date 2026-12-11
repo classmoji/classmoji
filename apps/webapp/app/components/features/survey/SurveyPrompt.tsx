@@ -13,7 +13,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useFetcher } from 'react-router';
-import { Button } from '@classmoji/ui-components';
+import { Button, Panel } from '@classmoji/ui-components';
 import { SURVEY_SKIPPED, type SurveyQuestion } from '@classmoji/utils';
 
 interface SurveyPromptProps {
@@ -68,11 +68,12 @@ export function SurveyPrompt({ questions }: SurveyPromptProps) {
           entered ? 'opacity-100' : 'opacity-0'
         }`}
       />
-      <div
+      <Panel
+        elevated
         role="dialog"
         aria-modal="true"
         aria-labelledby="survey-prompt-title"
-        className={`card relative w-full max-w-[460px] max-h-[calc(100vh-2rem)] overflow-y-auto p-6 transition-all duration-200 ease-out motion-reduce:transition-none ${
+        className={`relative w-full max-w-[460px] max-h-[calc(100vh-2rem)] overflow-y-auto p-6 transition-all duration-200 ease-out motion-reduce:transition-none ${
           entered ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
         }`}
       >
@@ -122,11 +123,7 @@ export function SurveyPrompt({ questions }: SurveyPromptProps) {
                               aria-pressed={on}
                               disabled={busy}
                               onClick={() => setDetail(on ? '' : s)}
-                              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer disabled:cursor-default ${
-                                on
-                                  ? 'border-accent bg-accent text-white'
-                                  : 'border-line bg-bg-0 text-ink-1 hover:bg-bg-1 hover:border-line-strong'
-                              }`}
+                              className={`pill pill-button ${on ? 'pill-indigo' : 'pill-neutral'}`}
                             >
                               {s}
                             </button>
@@ -166,7 +163,7 @@ export function SurveyPrompt({ questions }: SurveyPromptProps) {
             {busy ? 'Saving…' : 'Continue'}
           </Button>
         </div>
-      </div>
+      </Panel>
     </div>,
     document.body
   );

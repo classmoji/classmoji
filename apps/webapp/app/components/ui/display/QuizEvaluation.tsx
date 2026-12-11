@@ -1,4 +1,4 @@
-import { Alert, Card, Space, Typography, Tag, Tooltip } from 'antd';
+import { Alert, Card, Space, Typography, Tooltip } from 'antd';
 import {
   CheckCircleOutlined,
   BulbOutlined,
@@ -6,6 +6,7 @@ import {
   RocketOutlined,
   ClockCircleOutlined,
 } from '@ant-design/icons';
+import { Pill } from '@classmoji/ui-components';
 import { formatDuration } from '~/utils/quizUtils';
 import Emoji from '~/components/ui/display/Emoji';
 import {
@@ -66,8 +67,9 @@ const QuizEvaluation = ({
     numeric_score: evaluationData.numeric_score ?? null,
   });
 
-  // Unified 5-tier color scheme for scores/percentages
-  // Works for both borders and Ant Design Tag color prop
+  // Unified 5-tier color scheme for scores/percentages, for the per-question
+  // card's left border only (not a status pill, so left outside the chip/pill
+  // hue system below).
   const getScoreColor = (percentage: number) => {
     if (percentage >= 90) return '#52c41a'; // green - Excellent
     if (percentage >= 70) return '#1890ff'; // blue - Good
@@ -101,6 +103,13 @@ const QuizEvaluation = ({
           </Space>
         }
         extra={slots?.headerExtra}
+        // As the chat runtime's card (QuizResults): the title wraps instead of
+        // being cut, and the student's regrade control moves under it.
+        classNames={{ header: '[&>.ant-card-head-wrapper]:flex-wrap' }}
+        styles={{
+          title: { whiteSpace: 'normal', overflow: 'visible', paddingBlock: 8 },
+          extra: { paddingBlock: 8 },
+        }}
         style={{ marginBottom: 16 }}
       >
         <QuizGradeHero band={band} />
@@ -184,24 +193,19 @@ const QuizEvaluation = ({
                   <ClockCircleOutlined style={{ marginRight: 4 }} />
                   Time:
                 </Text>
-                <Tag style={{ fontSize: 12, margin: 0 }}>
-                  Total: {formatDuration(focusMetrics.totalMs)}
-                </Tag>
-                <Tag color="green" style={{ fontSize: 12, margin: 0 }}>
-                  Focused: {formatDuration(focusMetrics.focusedMs)}
-                </Tag>
-                <Tag
-                  color={
+                <Pill hue="neutral">Total: {formatDuration(focusMetrics.totalMs)}</Pill>
+                <Pill hue="mint">Focused: {formatDuration(focusMetrics.focusedMs)}</Pill>
+                <Pill
+                  hue={
                     focusMetrics.percentage > 98
-                      ? 'green'
+                      ? 'mint'
                       : focusMetrics.percentage >= 90
-                        ? 'orange'
-                        : 'red'
+                        ? 'amber'
+                        : 'rose'
                   }
-                  style={{ fontSize: 12, margin: 0 }}
                 >
                   {focusMetrics.percentage}% Time on Page
-                </Tag>
+                </Pill>
               </Space>
             </Tooltip>
           </div>

@@ -76,7 +76,12 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
   const planned = async (request: Request) => {
     const prepared = await classroomImport.prepare(owner, { sourceClassroomId: S, ...request });
     if ('error' in prepared) throw new Error(prepared.error);
-    const plan = await classroomImport.planImport(prepared.state, owner);
+    const plan = await classroomImport.planImport(prepared.state, owner, {
+      provider: 'GITHUB',
+      organizationId: null,
+      // Where `imported` makes the new classroom: the source's organization.
+      login: `pm-${suite}`,
+    });
     if ('error' in plan || !plan.plan) throw new Error('expected a plan');
     return plan.plan;
   };
@@ -90,6 +95,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       state: prepared.state,
       classroom: { id: target, slug: `planmatch-t${serial}-${suite}` },
       gitOrgLogin: `pm-${suite}`,
+      target: { provider: 'GITHUB', organizationId: null },
       actor: { userId: owner, role: 'OWNER', tool: 'test:classroom.import' },
     });
     const job = await prisma.importJob.findUnique({ where: { classroom_id: target } });
@@ -113,6 +119,8 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       mediaFiles: phases?.media?.total ?? 0,
       // What the import answered the create with.
       warnings: result.importWarnings,
+      /** The new classroom, for a phase this test runs itself. */
+      target,
     };
   };
 
@@ -275,10 +283,14 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
 
   const OUTSIDE = randomUUID();
 
-  it.each<[string, () => Request]>([
+  // The last column: whether the quizzes-left note is due (a repository of
+  // the source picked, or the modules copied, and some of the six left).
+  it.each<[string, () => Request, boolean]>([
     [
       'only a repository outside the source, with its quizzes',
       () => ({ repositories: [{ id: OUTSIDE, includeQuizzes: true }] }),
+      // No coursework of the source asked for: no note.
+      false,
     ],
     [
       'one outside with its quizzes, and one of the source without',
@@ -288,6 +300,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
           { id: repo.R1, includeQuizzes: false },
         ],
       }),
+      true,
     ],
     [
       'one with its quizzes, one without',
@@ -297,6 +310,7 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
           { id: repo.R2, includeQuizzes: false },
         ],
       }),
+      true,
     ],
     [
       // Read once; the later entry asking for quizzes turns them on.
@@ -307,19 +321,26 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
           { id: repo.R1, includeQuizzes: true },
         ],
       }),
+      true,
     ],
     [
       // Not `true`: no quizzes, in the plan and the copy alike.
       'includeQuizzes that is truthy but not true',
       () => ({ repositories: [{ id: repo.R1, includeQuizzes: 'yes' }] }),
+      true,
     ],
-  ])('quizzes: %s', async (_case, request) => {
+  ])('quizzes: %s', async (_case, request, noteDue) => {
     const plan = await planned(request());
     const copied = await imported(request());
     expect(plan.counts.quizzes).toBe(copied.quizzes);
     expect(plan.counts.modules).toBe(copied.modules);
     expect(plan.counts.repositories).toBe(copied.repositories);
     expect(plan.counts.repositoryAssignments).toBe(copied.repositoryAssignments);
+    // The quizzes left behind, said the same way by both.
+    const quizzesLeft = (warnings: string[]) =>
+      warnings.filter(w => w.startsWith('Quizzes not copied: '));
+    expect(quizzesLeft(plan.warnings)).toEqual(quizzesLeft(copied.warnings));
+    expect(quizzesLeft(plan.warnings)).toHaveLength(noteDue ? 1 : 0);
   });
 
   const EVERYTHING = (): Request => ({
@@ -359,6 +380,32 @@ describe.skipIf(!RUN)('the dry run counts what the import copies', () => {
       mediaFiles: 2,
       modules: 1,
     });
+  });
+
+  it('template copies: the plan names each template no copy can read, as the copy then does', async () => {
+    // R1 and R2 are made from 'org/t': an organization that is neither the
+    // source's nor the new class's, so no installation of the import reads it.
+    const request = (): Request => ({
+      repositories: [{ id: repo.R1 }, { id: repo.R2 }],
+      content: { duplicateTemplates: true },
+    });
+    const plan = await planned(request());
+    const copied = await imported(request());
+    // The template phase, as the background run runs it, on the copies.
+    const copies = await prisma.repository.findMany({
+      where: { classroom_id: copied.target },
+      select: { id: true },
+    });
+    const { duplicateImportedTemplates } = await import('../templateImport.service.ts');
+    const phase = await duplicateImportedTemplates(
+      S,
+      copied.target,
+      copies.map(c => c.id)
+    );
+    expect(phase.warnings).toEqual([
+      `template org/t: not readable from pm-${suite} — keeping the original link`,
+    ]);
+    expect(plan.warnings).toEqual(expect.arrayContaining(phase.warnings));
   });
 
   it('with no background service, promises none of what it copies, and says so as the import does', async () => {

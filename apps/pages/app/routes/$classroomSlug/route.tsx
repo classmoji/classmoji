@@ -9,6 +9,7 @@ import {
   redirect,
   Outlet,
   useLocation,
+  useMatch,
   useNavigate,
   useParams,
 } from 'react-router';
@@ -19,10 +20,16 @@ import useLocalStorageState from 'use-local-storage-state';
 
 import {
   PAGE_ESC_MESSAGE,
+  buildHeightMessage,
+  LEXICON_SEGMENT,
+  buildLexiconNavMessage,
   buildNavMessage,
+  forwardPageEscape,
+  parseViewportMessage,
   resolveEmbedParentOrigin,
   resolveNavGridHref,
 } from './embedBridge.ts';
+import { publishViewportSlice } from '~/components/embedViewport.ts';
 
 import { ClassmojiService, getAuthSession } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
@@ -30,10 +37,12 @@ import { reportError } from '@classmoji/utils/error-report';
 import { recordAudit } from '~/utils/audit.server.ts';
 import { impersonatorOf } from '~/utils/pageSections.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
+import { applyRoleCeiling, parseRoleCeiling } from '~/utils/roleCeiling.ts';
 import { pageMutationBlocked } from '~/utils/auth.server.ts';
 import { closeLivePageForDelete } from '~/utils/collab.server.ts';
 import { assetResolveContext } from '~/utils/assetRefs.server.ts';
 import { askMojiHostData } from '~/utils/askMoji.server.ts';
+import { loadLexiconSidebarRow } from '~/utils/lexiconSidebar.server.ts';
 import { headerImageRefs, withResolvedHeaderImages } from '~/utils/headerImages.ts';
 
 import PagesLayout from '~/components/layout/PagesLayout.tsx';
@@ -45,11 +54,11 @@ import AskMojiHost from '~/components/askMoji/AskMojiHost.tsx';
 import { pageTitle, pageViewing } from '~/components/askMoji/askMojiProtocol.ts';
 
 /**
- * Index route: displays different views based on user role.
+ * A classroom's pages layout. The pages it lists depend on the reader's role:
  *
- * - Admin/Teacher → AdminDashboard (all pages, including drafts)
- * - Student/Assistant → StudentPageList (published pages)
- * - Unauthenticated → PublicLanding (public pages only) or redirect
+ * - Owner/Teacher → every page, drafts included
+ * - Student/Assistant → the published pages
+ * - Anyone else → the published public pages
  */
 export const loader = async ({
   params,
@@ -85,10 +94,21 @@ export const loader = async ({
   let membership: { role: string } | null = null;
   let pages: Awaited<ReturnType<typeof ClassmojiService.page.findByClassroomId>> = [];
 
+  // A request asking to see no more than this role's capability — see
+  // roleCeiling.ts. The webapp's student and assistant views send it, and the
+  // links built from such a page keep it, framed or in a new tab. It only
+  // ever lowers the role.
+  const roleCeiling = parseRoleCeiling(url.searchParams.get('roleCeiling'));
+
   if (authData) {
     // Their role in this classroom: the highest of the rows they hold there, so
-    // an owner also enrolled as a student gets the admin view.
-    const role = await findClassroomRole({ userId: authData.userId, classroomId: classroom.id });
+    // an owner also enrolled as a student gets the admin view — then clamped
+    // down to the ceiling the host asked for, if any.
+    const realRole = await findClassroomRole({
+      userId: authData.userId,
+      classroomId: classroom.id,
+    });
+    const role = realRole ? applyRoleCeiling(realRole, roleCeiling) : realRole;
     membership = role ? { role } : null;
 
     if (role) {
@@ -163,6 +183,17 @@ export const loader = async ({
   const resolvedPages =
     resolvedRefs.size > 0 ? withResolvedHeaderImages(pages, resolvedRefs) : pages;
 
+  // The sidebar's pinned "Lexicon" row (its own rule, `lexiconSidebarRow`):
+  // read only where the sidebar is drawn, never inside the webapp's frame.
+  const lexicon =
+    authData && membership && !isEmbedded
+      ? await loadLexiconSidebarRow({
+          userId: authData.userId,
+          classroomId: classroom.id,
+          roleCeiling,
+        })
+      : null;
+
   // The Ask Moji launcher: accepted members of this classroom only, never
   // inside the webapp's reader frame. Decided here from the session and the
   // classroom row; see utils/askMoji.server.ts.
@@ -211,7 +242,6 @@ export const loader = async ({
       slug: p.slug,
       is_draft: p.is_draft,
       is_public: p.is_public,
-      show_in_student_menu: p.show_in_student_menu,
       header_image_url: p.header_image_url,
       updated_at: p.updated_at,
       creator: p.creator
@@ -223,6 +253,7 @@ export const loader = async ({
     classHomeUrl,
     askMojiEnabled: askMoji.askMojiEnabled,
     askMojiOrigin: askMoji.askMojiOrigin,
+    lexicon,
   };
 };
 
@@ -366,7 +397,7 @@ export const action = async ({
 
   // For page-scoped actions, verify the page belongs to this classroom
   // to prevent cross-classroom mutation via crafted pageId.
-  if (['delete', 'toggle-menu', 'update-status'].includes(intent)) {
+  if (['delete', 'update-status'].includes(intent)) {
     if (!data.pageId) {
       return Response.json({ error: 'Missing pageId' }, { status: 400 });
     }
@@ -398,29 +429,6 @@ export const action = async ({
       return redirect(`/${classroomSlug}`);
     } catch (error: unknown) {
       reportError(error, { surface: 'pages.list_action', tags: { intent: 'delete' } });
-      return Response.json(
-        { error: error instanceof Error ? error.message : 'Unknown error' },
-        { status: 500 }
-      );
-    }
-  }
-
-  if (intent === 'toggle-menu') {
-    if (typeof data.show !== 'boolean') {
-      return Response.json({ error: 'show must be true or false' }, { status: 400 });
-    }
-    try {
-      await ClassmojiService.page.quickUpdate(data.pageId, {
-        show_in_student_menu: data.show,
-        updated_at: new Date(),
-      });
-      await audit('UPDATE', String(data.pageId), 'pages.list.toggle-menu', {
-        field: 'show_in_student_menu',
-        value: data.show,
-      });
-      return Response.json({ success: true });
-    } catch (error: unknown) {
-      reportError(error, { surface: 'pages.list_action', tags: { intent: 'toggle-menu' } });
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unknown error' },
         { status: 500 }
@@ -470,6 +478,7 @@ const ClassroomLayout = () => {
     classHomeUrl,
     askMojiEnabled,
     askMojiOrigin,
+    lexicon,
   } = useLoaderData<typeof loader>();
   // The signed-in reader, for the top bar's avatar; the root loader already has it.
   const rootData = useRouteLoaderData('root') as { user?: PagesUser | null } | undefined;
@@ -497,6 +506,8 @@ const ClassroomLayout = () => {
 
   const canEdit = !!(membership && ['OWNER', 'TEACHER'].includes(membership.role));
   const currentPageId = params.pageId;
+  // The Lexicon page (`/:classroomSlug/lexicon`) is a child of this layout too.
+  const onLexicon = useMatch(`/:classroomSlug/${LEXICON_SEGMENT}`) !== null;
 
   // The webapp page this tab was opened from (`?from=`, added by the webapp's
   // links; see utils/cameFrom.ts). Kept per tab in sessionStorage so it outlives
@@ -558,6 +569,110 @@ const ClassroomLayout = () => {
     window.history.replaceState(null, '', `${url.pathname}${url.search}`);
   }, [location.key]);
 
+  // Marks a framed document, so its scrollbar can match the webapp's (the CSS is
+  // `:root[data-embedded]` in tailwind.css). The standalone app keeps its own.
+  useEffect(() => {
+    if (typeof document === 'undefined' || (!isEmbedded && !framed)) return;
+    document.documentElement.dataset.embedded = 'true';
+    return () => {
+      delete document.documentElement.dataset.embedded;
+    };
+  }, [isEmbedded, framed]);
+
+  const coverHost = new URLSearchParams(location.search).get('coverHost') === 'true';
+  // The host draws the cover (`coverHost`): this document is transparent, so the
+  // host's glass-to-solid card shows through (tailwind.css).
+  useEffect(() => {
+    if (typeof document === 'undefined' || !coverHost) return;
+    document.documentElement.dataset.coverHost = 'true';
+    return () => {
+      delete document.documentElement.dataset.coverHost;
+    };
+  }, [coverHost]);
+
+  // The host sizes its iframe to this document's content instead of giving it
+  // a fixed viewport and an internal scrollbar (`autoHeight`): cancels the
+  // `data-embedded` scroll styling (tailwind.css) so the document grows to its
+  // true content height, which is what gets reported below.
+  const autoHeight = new URLSearchParams(location.search).get('autoHeight') === 'true';
+  useEffect(() => {
+    if (typeof document === 'undefined' || !autoHeight) return;
+    document.documentElement.dataset.autoHeight = 'true';
+    return () => {
+      delete document.documentElement.dataset.autoHeight;
+    };
+  }, [autoHeight]);
+
+  // Tell the host how tall this document's content actually is, so its card
+  // can grow to fit it (its own window then scrolls, same as its other large
+  // cards) instead of clipping the editor to a fixed viewport. Posted on every
+  // layout change the body goes through — content loading, an image arriving,
+  // a save that adds or removes blocks — never only once at mount.
+  //
+  // A `ResizeObserver` on `document.body` alone misses one case: a toast
+  // (`react-toastify`'s container is `position: fixed`/`absolute` here, see
+  // tailwind.css) extends `documentElement.scrollHeight` — the value this
+  // posts — without changing `document.body`'s own box, since out-of-flow
+  // content doesn't enlarge its ancestor's rendered size. The observer never
+  // fires for it either arriving or (more visibly) leaving, so once a toast
+  // has shown, the host is left holding its taller height forever, shown as
+  // dead space below the real content once the toast is gone. A
+  // `MutationObserver` on the same subtree (coarser, but it does not depend
+  // on which CSS position a future overlay happens to use) catches a toast's
+  // insertion and removal as the DOM changes they are, alongside the
+  // `ResizeObserver` for ordinary in-flow layout changes.
+  useEffect(() => {
+    const parentOrigin = parentOriginRef.current;
+    if (!autoHeight || !parentOrigin || typeof window === 'undefined') return;
+    if (window.parent === window) return;
+    let frame = 0;
+    const post = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        window.parent.postMessage(
+          buildHeightMessage({
+            classroomSlug: classroom.slug,
+            height: document.documentElement.scrollHeight,
+          }),
+          parentOrigin
+        );
+      });
+    };
+    post();
+    const resizeObserver = new ResizeObserver(post);
+    resizeObserver.observe(document.body);
+    const mutationObserver = new MutationObserver(post);
+    mutationObserver.observe(document.body, { childList: true, subtree: true, attributes: true });
+    window.addEventListener('load', post);
+    return () => {
+      cancelAnimationFrame(frame);
+      resizeObserver.disconnect();
+      mutationObserver.disconnect();
+      window.removeEventListener('load', post);
+    };
+  }, [autoHeight, classroom.slug]);
+
+  // The host's answer to the above: where its own scrolling currently puts
+  // this (tall) document's box in the browser's viewport. Published as CSS
+  // variables (`publishViewportSlice`), not state — see embedViewport.ts —
+  // so a floating control here (the comments toolbar, the toast container)
+  // sits where the user is actually looking without a React re-render on
+  // every scroll tick.
+  useEffect(() => {
+    if (!autoHeight || typeof window === 'undefined') return;
+    if (window.parent === window) return;
+    const handleMessage = (event: MessageEvent) => {
+      const parentOrigin = parentOriginRef.current;
+      if (!parentOrigin || event.origin !== parentOrigin) return;
+      if (event.source !== window.parent) return;
+      const parsed = parseViewportMessage(event.data, classroom.slug);
+      if (!parsed) return;
+      publishViewportSlice(parsed);
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [autoHeight, classroom.slug]);
+
   // Tell the host which page is on screen — on mount and after every in-frame
   // navigation — so its header title and ↗ target track the reader. Reads the
   // sticky origin from the ref so a bare pass (loader origin momentarily null)
@@ -574,24 +689,28 @@ const ClassroomLayout = () => {
     );
   }, [currentPageId, pages, classroom.slug]);
 
-  // Escape belongs to the host's drawer, but focus is in this document, so the
-  // keydown never reaches it. Forward the intent rather than acting on it —
-  // UNLESS something in this document already handled the Escape. In the peek
-  // drawer a staff user's page is still editable, and BlockNote calls
-  // preventDefault on every Escape it consumes (closing a menu, blurring). Left
-  // unchecked, that Escape would close the whole drawer and discard typed edits.
+  // The same for the Lexicon page, which is no page: its own message, so a
+  // host that follows page ids never follows one that does not exist.
+  useEffect(() => {
+    const parentOrigin = parentOriginRef.current;
+    if (!onLexicon || !parentOrigin || typeof window === 'undefined') return;
+    if (window.parent === window) return;
+    window.parent.postMessage(
+      buildLexiconNavMessage({ classroomSlug: classroom.slug }),
+      parentOrigin
+    );
+  }, [onLexicon, classroom.slug]);
+
+  // An Escape nothing here handled closes the host's drawer
+  // (`forwardPageEscape`).
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (window.parent === window) return;
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (event.defaultPrevented) return;
+    return forwardPageEscape(window, () => {
       const parentOrigin = parentOriginRef.current;
       if (!parentOrigin) return;
       window.parent.postMessage({ type: PAGE_ESC_MESSAGE }, parentOrigin);
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
+    });
   }, []);
 
   // Resolve the authored page-directory hub. NavGridStatic deliberately emits
@@ -625,7 +744,30 @@ const ClassroomLayout = () => {
   if (isEmbedded || framed) {
     return (
       <div className="h-full w-full">
-        <Outlet context={{ classroom, userRole: membership?.role, canEdit, pages, isEmbedded }} />
+        <Outlet
+          context={{
+            classroom,
+            userRole: membership?.role,
+            canEdit,
+            pages,
+            isEmbedded,
+            // Set when the host draws the page's cover itself, and who to tell.
+            coverHost: coverHost ? { parentOrigin: parentOriginRef.current } : null,
+            // Whether the embedded controls should track the live viewport
+            // CSS variables (`embedViewport.ts`) instead of plain
+            // `position: fixed`. The variables themselves may still be unset
+            // for a moment (the host's first report is still in flight) —
+            // each consumer's own CSS fallback covers that gap.
+            viewportTracking: autoHeight,
+            // The one origin this document may postMessage to (already
+            // validated against WEBAPP_URL above — never the raw query
+            // param), for a descendant that needs to ask the host to do
+            // something only it can (scroll to a spot in this document: see
+            // `buildScrollMessage`, embedBridge.ts). Null whenever this
+            // document is not actually embedded, or has no host to ask.
+            embedParentOrigin: parentOriginRef.current,
+          }}
+        />
       </div>
     );
   }
@@ -652,6 +794,8 @@ const ClassroomLayout = () => {
           onToggleCollapse={() => setCollapsed(!collapsed)}
           mobileOpen={mobileOpen}
           onMobileClose={() => setMobileOpen(false)}
+          lexicon={lexicon}
+          lexiconActive={onLexicon}
         />
       }
     >

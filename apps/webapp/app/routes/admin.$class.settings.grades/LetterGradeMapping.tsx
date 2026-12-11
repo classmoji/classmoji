@@ -1,11 +1,12 @@
-import { Input, InputNumber, Button, Table, Popconfirm, Space } from 'antd';
+import { Input, InputNumber, Button as AntdButton, Table, Popconfirm, Space } from 'antd';
 import { useState } from 'react';
 
-import { DeleteOutlined } from '@ant-design/icons';
-
 import { SettingSection } from '~/components';
-import { useCallout } from '@classmoji/ui-components';
+import { Button, useCallout, Pill, type PillHue } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+
+const GRADE_HUE: Record<string, PillHue> = { A: 'mint', B: 'indigo', C: 'honey', D: 'amber' };
 
 interface LetterGradeMap {
   letter_grade: string;
@@ -107,23 +108,7 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
       dataIndex: 'letter_grade',
       key: 'letter_grade',
       width: 120,
-      render: (grade: string) => (
-        <span
-          className={`font-bold px-3 py-1 rounded-lg text-sm ${
-            grade === 'A'
-              ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-              : grade === 'B'
-                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
-                : grade === 'C'
-                  ? 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
-                  : grade === 'D'
-                    ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400'
-                    : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
-          }`}
-        >
-          {grade}
-        </span>
-      ),
+      render: (grade: string) => <Pill hue={GRADE_HUE[grade] ?? 'rose'}>{grade}</Pill>,
     },
     {
       title: 'Minimum Grade',
@@ -163,14 +148,12 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
     {
       title: '',
       key: 'actions',
-      width: 48,
+      width: 120,
       render: (_: unknown, record: LetterGradeMap) => (
-        <Button
-          type="text"
-          icon={<DeleteOutlined />}
-          onClick={() => deleteMapping(record)}
-          className="text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
-          size="small"
+        <TableActionButtons
+          onDelete={() => deleteMapping(record)}
+          deleteConfirmTitle="Delete mapping"
+          deleteConfirmDescription="Are you sure you want to delete this grade mapping?"
         />
       ),
     },
@@ -191,18 +174,21 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold text-ink-0">Letter Grades</span>
-              <span className="text-xs text-ink-3 bg-nav-hover px-2 py-0.5 rounded-full tabular-nums">
+              <Pill hue="neutral" className="tabular-nums">
                 {sortedMappings.length}
-              </span>
+              </Pill>
             </div>
             <Popconfirm
               title="Reset to defaults?"
-              description="This will remove all existing mappings and add the standard A-F scale."
+              description="This will delete all existing mappings and add the standard A-F scale."
               onConfirm={populateDefaults}
               okText="Yes, reset"
               cancelText="Cancel"
+              styles={{ root: { maxWidth: 300 } }}
+              okButtonProps={{ className: 'btn btn-sm btn-primary' }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
             >
-              <Button size="small">Populate Defaults</Button>
+              <AntdButton size="small">Populate Defaults</AntdButton>
             </Popconfirm>
           </div>
           <div className="flex flex-wrap items-end gap-3">
@@ -225,7 +211,7 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
               />
               <Space.Addon>%</Space.Addon>
             </Space.Compact>
-            <Button type="primary" onClick={createLetterGradeMapping}>
+            <Button variant="primary" onClick={createLetterGradeMapping}>
               Add
             </Button>
           </div>

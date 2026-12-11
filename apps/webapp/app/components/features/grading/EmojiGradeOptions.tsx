@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useGlobalFetcher, useUser } from '~/hooks';
 
-import { ActionTypes } from '~/constants';
 import { EASE_OUT_QUINT, POP_SPRING } from '~/utils/motion';
 import useStore from '~/store';
 import Emoji from '../../ui/display/Emoji';
@@ -59,7 +58,7 @@ const EmojiGradeOptions = ({
 }: EmojiGradeOptionsProps) => {
   const [poppedKey, setPoppedKey] = useState<string | null>(null);
   const reducedMotion = useReducedMotion();
-  const { fetcher, notify } = useGlobalFetcher();
+  const { fetcher } = useGlobalFetcher();
   const { user } = useUser();
   const { classroom } = useStore();
 
@@ -72,7 +71,6 @@ const EmojiGradeOptions = ({
 
   const assignGrade = (emoji: string) => {
     setPoppedKey(emoji);
-    notify(ActionTypes.ADD_GRADE_TO_GIT_REPO_ASSIGNMENT, 'Assigning grade...');
 
     fetcher!.submit(
       {
@@ -97,8 +95,6 @@ const EmojiGradeOptions = ({
   );
 
   const removeGrade = (emoji: string) => {
-    notify(ActionTypes.REMOVE_GRADE_FROM_GIT_REPO_ASSIGNMENT, 'Removing grade...');
-
     const gradeToRemove = counted.find(grade => grade.emoji === emoji);
 
     fetcher!.submit(
@@ -152,7 +148,7 @@ const EmojiGradeOptions = ({
               disabled={disabled}
               className="cursor-pointer px-2 py-1 rounded-md hover:bg-slate-200 dark:hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
               style={{
-                backgroundColor: isSelected ? '#ffebc2' : 'transparent',
+                backgroundColor: isSelected ? 'var(--amber-bg-strong)' : 'transparent',
               }}
               whileHover={reducedMotion || disabled ? undefined : { scale: 1.18, y: -2 }}
               whileTap={reducedMotion || disabled ? undefined : { scale: 0.85 }}

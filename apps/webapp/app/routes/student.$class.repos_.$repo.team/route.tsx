@@ -1,11 +1,13 @@
-import { Button, Card, Input, Avatar, Tag, Empty } from 'antd';
+import { Button as AntdButton, Card, Input, Avatar, Empty } from 'antd';
 import { IconUsers, IconUserPlus, IconLogout, IconPlus } from '@tabler/icons-react';
 import { useState, useEffect, useContext } from 'react';
-import { useFetcher, Link } from 'react-router';
+import { useFetcher } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
 import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider, isReservedSlug } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { Button, useCallout, Pill } from '@classmoji/ui-components';
+import BackNavLink from '~/components/ui/links/BackNavLink';
+import { ButtonNew, PageTitle } from '~/components';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
@@ -471,17 +473,12 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <Link
-        to={`/student/${classSlug}/dashboard`}
-        className="text-blue-600 hover:underline mb-4 inline-block"
-      >
-        ← Back to dashboard
-      </Link>
+      <BackNavLink to={`/student/${classSlug}/dashboard`} className="mb-4">
+        Back to dashboard
+      </BackNavLink>
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1 truncate">
-          Team Formation: {repository.title}
-        </h1>
+        <PageTitle className="truncate">Team Formation: {repository.title}</PageTitle>
       </div>
 
       {deadline && (
@@ -510,10 +507,11 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
             <div>
               <div className="flex items-center gap-2 mb-4">
                 <h3 className="text-base font-semibold m-0">{userTeam.name}</h3>
-                <Tag color="blue" className="m-0">
+                <Pill hue={isFull(userTeam) ? 'amber' : 'neutral'} className="m-0">
                   {userTeam.memberships.length}
                   {maxTeamSize ? `/${maxTeamSize}` : ''} members
-                </Tag>
+                  {isFull(userTeam) && ' (Full)'}
+                </Pill>
               </div>
               <div className="flex gap-3">
                 {userTeam.memberships.map(membership => (
@@ -527,15 +525,16 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
               </div>
             </div>
             {!deadlinePassed && (
-              <Button
+              <AntdButton
                 type="primary"
                 danger
+                className="btn btn-danger"
                 icon={<IconLogout size={16} />}
                 onClick={handleLeaveTeam}
                 loading={isSubmitting}
               >
                 Leave Team
-              </Button>
+              </AntdButton>
             )}
           </div>
         </Card>
@@ -564,21 +563,15 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                   onPressEnter={handleCreateTeam}
                   disabled={isSubmitting}
                 />
-                <Button type="primary" onClick={handleCreateTeam} loading={isSubmitting}>
+                <AntdButton type="primary" onClick={handleCreateTeam} loading={isSubmitting}>
                   Create
-                </Button>
+                </AntdButton>
                 <Button onClick={() => setShowCreateForm(false)} disabled={isSubmitting}>
                   Cancel
                 </Button>
               </div>
             ) : (
-              <Button
-                type="primary"
-                icon={<IconPlus size={16} />}
-                onClick={() => setShowCreateForm(true)}
-              >
-                Create New Team
-              </Button>
+              <ButtonNew action={() => setShowCreateForm(true)}>New team</ButtonNew>
             )}
           </Card>
 
@@ -604,22 +597,22 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     key={team.id}
                     title={team.name}
                     action={
-                      <Button
+                      <AntdButton
                         type="primary"
                         onClick={() => handleJoinTeam(team.id)}
                         loading={isSubmitting}
                         disabled={isFull(team)}
                       >
                         {isFull(team) ? 'Full' : 'Join'}
-                      </Button>
+                      </AntdButton>
                     }
                     description={
                       <div className="flex items-center gap-3">
-                        <Tag color={isFull(team) ? 'red' : 'blue'}>
+                        <Pill hue={isFull(team) ? 'amber' : 'neutral'}>
                           {team.memberships.length}
                           {maxTeamSize ? `/${maxTeamSize}` : ''} members
                           {isFull(team) && ' (Full)'}
-                        </Tag>
+                        </Pill>
                         <div className="flex items-center gap-2">
                           {team.memberships.map(m => (
                             <Avatar key={m.user_id} src={m.user.image ?? undefined} size={24}>
@@ -666,15 +659,17 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     key={team.id}
                     title={team.name}
                     description={
-                      <Tag
-                        color={
-                          maxTeamSize && team.memberships.length >= maxTeamSize ? 'red' : 'blue'
+                      <Pill
+                        hue={
+                          maxTeamSize && team.memberships.length >= maxTeamSize
+                            ? 'amber'
+                            : 'neutral'
                         }
                       >
                         {team.memberships.length}
                         {maxTeamSize ? `/${maxTeamSize}` : ''} members
                         {maxTeamSize && team.memberships.length >= maxTeamSize && ' (Full)'}
-                      </Tag>
+                      </Pill>
                     }
                   />
                 ))}

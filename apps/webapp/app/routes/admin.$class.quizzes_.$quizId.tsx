@@ -1,16 +1,28 @@
-import { useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
-import { App, Table, Button, Tag, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
-import { useCallout } from '@classmoji/ui-components';
-import { IconEye, IconArrowLeft, IconClock, IconTrophy } from '@tabler/icons-react';
+import { App, Table, Tooltip, Badge, Space, Modal, Select, Spin, Button as AntButton } from 'antd';
+import { useCallout, Button, Panel, Pill } from '@classmoji/ui-components';
+import { IconEye, IconClock, IconTrophy } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { TrophyOutlined, PlayCircleOutlined, ClearOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
-import { UserThumbnailView, SectionHeader, QuizLateWaiverButton } from '~/components';
+import {
+  BackButton,
+  RowActionButton,
+  UserThumbnailView,
+  SectionHeader,
+  QuizLateWaiverButton,
+  PageTitle,
+} from '~/components';
 import Emoji from '~/components/ui/display/Emoji';
-import { LateWaivedChip, QuizGradeEmoji } from '~/components/features/quiz/QuizGradeEmoji';
+import {
+  CountedEmoji,
+  LateChip,
+  LateWaivedChip,
+  QuizGradeEmoji,
+} from '~/components/features/quiz/QuizGradeEmoji';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import { formatDuration } from '~/utils/quizUtils';
@@ -26,6 +38,7 @@ import {
 import { namedAction } from '~/utils/namedAction.server';
 import { assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { navFromItem } from '~/utils/navFrom';
 
 dayjs.extend(relativeTime);
 
@@ -45,21 +58,14 @@ const LateCell = ({ hours, waived = false }: { hours: number | null; waived?: bo
   if (waived) return <LateWaivedChip />;
   if (hours === null) return <span className="text-gray-400 dark:text-gray-500">—</span>;
   if (hours === 0) return <span className="text-xs text-gray-500 dark:text-gray-400">On time</span>;
-  return (
-    <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 text-orange-700 dark:text-orange-300 whitespace-nowrap">
-      {hours}h late
-    </span>
-  );
+  return <LateChip hours={hours} />;
 };
 
-/** A student with an open regrade/resubmit request on this quiz. */
+/** A student with an open regrade/resubmit request on this quiz. Indigo — shared with "In review". */
 const RegradeRequestedPill = () => (
-  <span
-    data-testid="quiz-regrade-requested"
-    className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300 whitespace-nowrap"
-  >
+  <Pill data-testid="quiz-regrade-requested" hue="indigo">
     Regrade requested
-  </span>
+  </Pill>
 );
 
 /**
@@ -74,9 +80,7 @@ const CurrentScoreCell = ({ student }: { student: QuizStudent }) => {
   if (student.countsAsZero) {
     return (
       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span className="inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full bg-red-500/15 text-red-700 dark:text-red-300 whitespace-nowrap">
-          Missing
-        </span>
+        <Pill hue="rose">Missing</Pill>
         {pill}
       </span>
     );
@@ -99,13 +103,7 @@ const CurrentScoreCell = ({ student }: { student: QuizStudent }) => {
         adjusted={student.countingAdjusted}
         orphaned={student.countingOrphaned}
       />
-      {student.countedEmoji && (
-        <Tooltip title="What it counts for after the late penalty">
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-orange-700 dark:text-orange-300">
-            → <Emoji emoji={student.countedEmoji} fontSize={16} />
-          </span>
-        </Tooltip>
-      )}
+      <CountedEmoji emoji={student.countedEmoji} size={16} />
       {pill}
     </span>
   );
@@ -346,7 +344,18 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
   const fetcher = useFetcher();
   // Served under every prefix this route's gate allows (/admin, /teacher and /assistant),
   // so links stay on the prefix the user arrived on.
-  const rolePrefix = useLocation().pathname.split('/')[1];
+  const location = useLocation();
+  const rolePrefix = location.pathname.split('/')[1];
+
+  // Reached from the module card, the flat Assignments list, Grading,
+  // Repositories or Calendar (each via the assignment page's redirect, which
+  // forwards `from`), or straight from the Quizzes list, which sets none —
+  // Quizzes is this page's own natural parent, so it's the default.
+  const navFrom = navFromItem(location.search);
+  const backLabel = navFrom?.label ?? 'Quizzes';
+  const backTo = navFrom
+    ? `/${rolePrefix}/${classSlug}${navFrom.link}`
+    : `/${rolePrefix}/${classSlug}/quizzes`;
 
   // Repo selection state for code-aware quiz preview
   const [repoModalVisible, setRepoModalVisible] = useState(false);
@@ -592,10 +601,14 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       width: 120,
       render: (_: unknown, record: QuizAttempt) => {
         if (record.completed_at) {
-          return <Tag color="green">Completed</Tag>;
+          return <Pill hue="mint">Completed</Pill>;
         }
         // An unfinished attempt from the retired ai-agent runtime never finishes.
-        return record.open ? <Tag color="blue">In Progress</Tag> : <Tag>Not finished</Tag>;
+        return record.open ? (
+          <Pill hue="indigo">In Progress</Pill>
+        ) : (
+          <Pill hue="neutral">Not finished</Pill>
+        );
       },
     },
     {
@@ -690,16 +703,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       title: 'Actions',
       width: 120,
       render: (_: unknown, record: QuizAttempt) => (
-        <Tooltip title="View Attempt">
-          <Button
-            type="default"
-            size="small"
-            icon={<IconEye size={18} />}
-            onClick={() => handleViewAttempt(record.id)}
-          >
-            View
-          </Button>
-        </Tooltip>
+        <RowActionButton icon={IconEye} label="View" onClick={() => handleViewAttempt(record.id)} />
       ),
     },
   ];
@@ -765,7 +769,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       width: 150,
       dataIndex: 'lateHours',
       render: (lateHours: number | null, record: QuizStudent) => (
-        <span className="inline-flex items-center gap-2 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1 whitespace-nowrap">
           <LateCell hours={lateHours} waived={record.lateWaived} />
           {lateWaiver?.canWaive && waivable.has(record.userId) && (
             <QuizLateWaiverButton
@@ -879,20 +883,21 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <div className="flex items-center gap-2 min-w-0">
-          <Button
-            type="text"
-            className="text-gray-600! hover:text-gray-900! dark:text-gray-100! dark:hover:text-white!"
-            icon={<IconArrowLeft size={20} />}
-            onClick={() => navigate(`/${rolePrefix}/${classSlug}/quizzes`)}
-            aria-label="Back to quizzes"
+          <BackButton
+            onClick={() => navigate(backTo)}
+            label={`Back to ${backLabel.toLowerCase()}`}
           />
-          <h1 className="text-lg font-semibold text-ink-1 truncate">Quiz: {quiz.name}</h1>
+          <Link to={backTo} className="text-sm text-ink-2 hover:text-ink-1 shrink-0">
+            {backLabel}
+          </Link>
+          <span className="text-ink-3 shrink-0">/</span>
+          <PageTitle className="truncate">Quiz: {quiz.name}</PageTitle>
         </div>
 
         <Space>
           {adminAttempt && (
             <Tooltip title="Clear all your preview attempts for this quiz">
-              <Button
+              <AntButton
                 icon={<ClearOutlined />}
                 onClick={handleClearMyAttempts}
                 loading={
@@ -900,11 +905,12 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
                 }
               >
                 Clear My Attempts
-              </Button>
+              </AntButton>
             </Tooltip>
           )}
           <Tooltip title="Preview this quiz as a student">
-            <Button type="primary" icon={<PlayCircleOutlined />} onClick={handlePreviewQuiz}>
+            <Button variant="primary" onClick={handlePreviewQuiz}>
+              <PlayCircleOutlined />
               Preview Quiz
             </Button>
           </Tooltip>
@@ -912,7 +918,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       </div>
 
       <div className="space-y-6">
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6">
+        <Panel className="p-5 sm:p-6">
           <SectionHeader
             title="Quiz Statistics"
             subtitle="Performance overview across all attempts"
@@ -943,9 +949,9 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             <StatCard value={statEmoji(stats.highestEmoji)} label="Highest Score" color="green" />
             <StatCard value={statEmoji(stats.lowestEmoji)} label="Lowest Score" color="red" />
           </div>
-        </div>
+        </Panel>
 
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6">
+        <Panel className="p-5 sm:p-6">
           <SectionHeader
             title="Student Attempts"
             subtitle={`${students.length} students, ${allAttempts.length} total attempts`}
@@ -967,7 +973,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             }}
             scroll={{ x: 1200 }}
           />
-        </div>
+        </Panel>
       </div>
     </div>
   );

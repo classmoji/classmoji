@@ -10,6 +10,7 @@ const countMock = vi.fn();
 const updateMock = vi.fn();
 const updateManyMock = vi.fn();
 const deleteManyMock = vi.fn();
+const createManyMock = vi.fn();
 const deleteMock = vi.fn();
 const queryRawMock = vi.fn();
 const transactionMock = vi.fn((fn: (tx: unknown) => unknown) => fn(client));
@@ -25,6 +26,7 @@ const client = {
     update: (...args: unknown[]) => updateMock(...args),
     updateMany: (...args: unknown[]) => updateManyMock(...args),
     deleteMany: (...args: unknown[]) => deleteManyMock(...args),
+    createMany: (...args: unknown[]) => createManyMock(...args),
     delete: (...args: unknown[]) => deleteMock(...args),
   },
   // Student logins are looked up on the classroom organization's provider.
@@ -176,6 +178,33 @@ describe('remove', () => {
     expect(results.map(r => r.status).sort()).toEqual(['fulfilled', 'rejected']);
     const rejected = results.find(r => r.status === 'rejected') as PromiseRejectedResult;
     expect((rejected.reason as Error).message).toBe(LAST_OWNER_ERROR);
+    // One OWNER row deleted (the other call is the same removal's test student).
+    const ownerDeletes = deleteManyMock.mock.calls.filter(
+      ([arg]) => (arg as { where: { role?: string } }).where.role === 'OWNER'
+    );
+    expect(ownerDeletes).toHaveLength(1);
+  });
+
+  it("removing an owner also removes their assistant role and test student, never a real STUDENT row", async () => {
+    findFirstMock.mockResolvedValue({ id: 'm1', role: 'OWNER' });
+    countMock.mockResolvedValue(2);
+    deleteManyMock.mockResolvedValue({ count: 1 });
+
+    await membershipService.remove('c1', 'u1', 'OWNER');
+
+    expect(deleteManyMock.mock.calls.map(([arg]) => (arg as { where: object }).where)).toEqual([
+      { classroom_id: 'c1', user_id: 'u1', role: 'OWNER' },
+      {
+        classroom_id: 'c1',
+        user_id: 'u1',
+        OR: [{ role: 'ASSISTANT' }, { role: 'STUDENT', is_test_student: true }],
+      },
+    ]);
+  });
+
+  it('removing a non-owner role touches no other row', async () => {
+    deleteManyMock.mockResolvedValue({ count: 1 });
+    await membershipService.remove('c1', 'u1', 'TEACHER');
     expect(deleteManyMock).toHaveBeenCalledTimes(1);
   });
 });
@@ -259,6 +288,28 @@ describe('plan-owner hand-off', () => {
     await membershipService.updateById('m1', { has_accepted_invite: true });
 
     expect(onOwnerAcceptedMock).toHaveBeenCalledWith('u1', {});
+  });
+
+  it('gives an owner who accepts an ASSISTANT row and a test student, keeping rows they hold', async () => {
+    updateMock.mockResolvedValue({ id: 'm1', role: 'OWNER', user_id: 'u1', classroom_id: 'c1' });
+
+    await membershipService.updateById('m1', { has_accepted_invite: true });
+
+    expect(createManyMock).toHaveBeenCalledWith({
+      data: [
+        { classroom_id: 'c1', user_id: 'u1', role: 'ASSISTANT', has_accepted_invite: true, is_test_student: false },
+        { classroom_id: 'c1', user_id: 'u1', role: 'STUDENT', has_accepted_invite: true, is_test_student: true },
+      ],
+      skipDuplicates: true,
+    });
+  });
+
+  it('grants nothing to an owner whose update is not an acceptance', async () => {
+    updateMock.mockResolvedValue({ id: 'm1', role: 'OWNER', user_id: 'u1', classroom_id: 'c1' });
+
+    await membershipService.updateById('m1', { pin_order: 1 });
+
+    expect(createManyMock).not.toHaveBeenCalled();
   });
 
   it('hands the claim the admin viewing as the owner who accepts', async () => {
@@ -497,6 +548,7 @@ describe('findStudentByLoginInClassroom', () => {
         comment: true,
         letter_grade: true,
         has_accepted_invite: true,
+        is_test_student: true,
         user: { select: { id: true, name: true, image: true, school_id: true, ...GIT_IDENTITY } },
       },
     });

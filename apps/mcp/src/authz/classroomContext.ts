@@ -16,6 +16,7 @@
 import { ClassmojiService } from '@classmoji/services';
 import { resolveEffectiveTimeZone, type EffectiveTimeZone } from '@classmoji/utils';
 import type { ClassroomStatus, Role } from '@classmoji/database/client';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { ToolError } from '../mcp/errors.ts';
 import type { Viewer } from '../auth/resolveViewer.ts';
 import { applyRoleCeiling, assertEntryAllowed, parseClassroomRef, requireRole } from './pure.ts';
@@ -87,7 +88,7 @@ export async function resolveClassroomContext(
   // owns the classroom — matched case-insensitively, as GitHub logins are.
   const matches = (await ClassmojiService.classroom.findAll({
     slug,
-    git_organization: { login: { equals: org, mode: 'insensitive' } },
+    git_organization: { login: equalsIgnoringCase(org) },
   })) as Classroom[];
   // Defense in depth: the global unique index means a slug cannot match more
   // than one classroom, so this cannot fire today. It stays because resolving

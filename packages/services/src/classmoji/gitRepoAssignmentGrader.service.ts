@@ -11,11 +11,18 @@ import getPrisma, {
   USER_PUBLIC_SELECT,
   USER_STAFF_VIEW_SELECT,
 } from '@classmoji/database';
-import { displayUsername, withLogin, withLogins, type GitIdentityAccount } from '@classmoji/utils';
+import {
+  displayUsername,
+  GRADER_POOL_ROLES,
+  withLogin,
+  withLogins,
+  type GitIdentityAccount,
+} from '@classmoji/utils';
 import { findClassroomGitProvider } from './classroomGitProvider.ts';
 import * as classroomService from './classroom.service.ts';
 import * as classroomMembershipService from './classroomMembership.service.ts';
 import * as gitRepoAssignmentService from './gitRepoAssignment.service.ts';
+import { onRosterRepoWhere, realRosterRepoWhere } from './gitRepo.service.ts';
 import * as notificationService from './notification.service.ts';
 import { planGraderReassignment } from './graderReassignPlan.ts';
 import {
@@ -65,13 +72,8 @@ interface GraderProgress {
  */
 export const findGradersProgress = async (classroomId: string) => {
   const assignmentGraders = await getPrisma().gitRepoAssignmentGrader.findMany({
-    where: {
-      git_repo_assignment: {
-        git_repo: {
-          classroom_id: classroomId,
-        },
-      },
-    },
+    // Removed students' submissions are no one's work (#927).
+    where: { git_repo_assignment: { git_repo: realRosterRepoWhere(classroomId) } },
     include: {
       grader: { include: GIT_IDENTITY },
       git_repo_assignment: {
@@ -139,14 +141,32 @@ export const addGraderToAssignment = async (
 };
 
 /**
- * The staff roles that can be picked as a grader: the same pair the web grader
- * pickers list and the RANDOM bulk assignment draws from. OWNER is not one.
+ * The staff roles of the grading pool: the ones `is_grader` applies to and the
+ * RANDOM bulk assignment draws from. OWNER is not one: an owner is never drawn
+ * automatically, but can be picked by hand (`isAssignableGrader` in
+ * `@classmoji/utils`).
  */
-export const GRADER_ROLES = ['ASSISTANT', 'TEACHER'] as const;
+export const GRADER_ROLES = GRADER_POOL_ROLES;
+
+/** `isAssignableGrader` (`@classmoji/utils`) as a membership filter. */
+const ASSIGNABLE_GRADER_WHERE = {
+  OR: [{ role: 'OWNER' as const }, { role: { in: [...GRADER_ROLES] }, is_grader: true }],
+};
 
 /**
- * Find a user who may be picked as a grader in this classroom: a membership
- * with a grader role and `is_grader` set — the pool the web pickers offer.
+ * The people a grader picker offers in this classroom (`isAssignableGrader`),
+ * one entry per user: the pool first, then owners outside it, each by name.
+ */
+export const findAssignableGraders = (classroomId: string) =>
+  classroomMembershipService.findUsersByRoles(
+    classroomId,
+    ['OWNER', ...GRADER_ROLES],
+    ASSIGNABLE_GRADER_WHERE
+  );
+
+/**
+ * Find a user who may be picked as a grader in this classroom
+ * (`isAssignableGrader`): the grading pool, or an owner.
  *
  * One query over the membership row itself, with the role in the `where`: a
  * user can hold several memberships in one classroom (one per role), so a
@@ -162,8 +182,7 @@ export const findEligibleGrader = async (classroomId: string, userId: unknown) =
     where: {
       classroom_id: classroomId,
       user_id: userId,
-      role: { in: [...GRADER_ROLES] },
-      is_grader: true,
+      ...ASSIGNABLE_GRADER_WHERE,
     },
     include: { user: { include: GIT_IDENTITY } },
   });
@@ -341,6 +360,9 @@ interface GraderInfo {
  * a submission with no match in the template is skipped, and a template
  * submission with several graders yields several assignments.
  *
+ * Only submissions of students still on the roster get a grader (and team
+ * repos): a removed student's rows stay in the database (#927).
+ *
  * Fans out one `add_grader_to_git_repo_assignment` run per (submission, grader).
  * `sessionId` is optional: the web route passes one so the run tags can drive
  * its progress stream; MCP omits it and the runs go out untagged.
@@ -387,7 +409,10 @@ export const assignGradersToAssignment = async ({
   const repoAssignments = await gitRepoAssignmentService.findByAssignmentId(
     assignmentId,
     classroomSlug,
-    classroom.id
+    classroom.id,
+    // The test student's repo gets no grader by bulk assignment: the owner
+    // grades their own test work from the assignment page.
+    { onRosterOnly: true, realOnly: true }
   );
 
   let graderLoginList: GraderInfo[] = [];
@@ -420,7 +445,8 @@ export const assignGradersToAssignment = async ({
     const templateRepoAssignments = await gitRepoAssignmentService.findByAssignmentId(
       templateAssignmentId!,
       classroomSlug,
-      classroom.id
+      classroom.id,
+      { onRosterOnly: true }
     );
 
     graderLoginList = templateRepoAssignments.map(repoAssignment => ({
@@ -541,7 +567,7 @@ export const gradingReport = async ({
         ...graderFilter,
         git_repo_assignment: {
           ...assignmentFilter,
-          git_repo: { classroom_id: classroomId },
+          git_repo: realRosterRepoWhere(classroomId),
         },
       },
       select: {
@@ -561,7 +587,7 @@ export const gradingReport = async ({
         ...(graderId ? { grader_id: graderId } : { grader_id: { not: null } }),
         git_repo_assignment: {
           ...assignmentFilter,
-          git_repo: { classroom_id: classroomId },
+          git_repo: realRosterRepoWhere(classroomId),
         },
       },
       select: {
@@ -656,7 +682,7 @@ export const gradingReport = async ({
 const ungradedSlotWhere = (classroomId: string, graderId: string) => ({
   grader_id: graderId,
   git_repo_assignment: {
-    git_repo: { classroom_id: classroomId },
+    git_repo: onRosterRepoWhere(classroomId),
     grades: { none: {} },
   },
 });
@@ -710,7 +736,7 @@ export const countUngradedSlotsByGrader = async (
     by: ['grader_id'],
     where: {
       git_repo_assignment: {
-        git_repo: { classroom_id: classroomId },
+        git_repo: onRosterRepoWhere(classroomId),
         grades: { none: {} },
       },
     },
@@ -751,7 +777,7 @@ export const planUngradedReassignment = async ({
       : await getPrisma().gitRepoAssignmentGrader.findMany({
           where: {
             grader_id: { in: candidates.map(c => c.id) },
-            git_repo_assignment: { git_repo: { classroom_id: classroomId } },
+            git_repo_assignment: { git_repo: onRosterRepoWhere(classroomId) },
           },
           select: {
             grader_id: true,

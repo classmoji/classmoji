@@ -4,7 +4,7 @@
    These sit at the top because CSS requires @import to precede other
    rules, so components.css lands earlier in the cascade than it used to.
    Verified safe: nothing between defines or references
-   .panel/.card/.chip/.btn/.avatar/.bar/.sep/.dot/.row-hover/.evt. */
+   .panel/.card/.pill/.btn/.avatar/.bar/.sep/.dot/.row-hover/.evt. */
 @import '@classmoji/ui-components/styles/tokens.css';
 @import '@classmoji/ui-components/styles/fonts.css';
 @import '@classmoji/ui-components/styles/components.css';
@@ -31,6 +31,182 @@ html.translucent-sidebar [data-cm-sidebar] {
   background-color: color-mix(in srgb, var(--sidebar) 75%, transparent) !important;
   backdrop-filter: blur(22px) saturate(140%);
   -webkit-backdrop-filter: blur(22px) saturate(140%);
+}
+
+/* A page's cover behind the screen (the page editor window sets
+   `data-page-cover` on <html> while one is showing). */
+/* The cover band's height; the editor window sets the same on its image. */
+html[data-page-cover] {
+  --cover-h: clamp(256px, 26.4vw, 480px);
+}
+/* One duration and curve for every fade when a cover arrives (the image, the glass
+   layers, the window's fill and edge), so they move together. */
+:root {
+  --cover-fade: 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.cm-cover-fade {
+  transition:
+    background-color var(--cover-fade),
+    box-shadow var(--cover-fade);
+}
+/* The editor card sits ON TOP of the glass layer, so a slow fill fade would leave
+   white over it and make the editor area lag behind the header. Its fill drops out
+   quickly; the glass layer (same fade as everything else) carries the transition. */
+.cm-cover-fade-card {
+  transition:
+    background-color 0.12s ease-out,
+    box-shadow var(--cover-fade);
+}
+
+/* The left menu and the editor window turn from glass to solid where the cover
+   ends, anchored to the screen so both turn solid at the same height. The glass
+   is a layer of its own (`::before`) so it can FADE in when a cover arrives
+   (a gradient can't be transitioned); the element's own solid fill fades out
+   under it. The framed page paints no background, so the window's shows through. */
+.cm-cover-window {
+  --win: #ffffff;
+  isolation: isolate;
+}
+html.dark .cm-cover-window {
+  --win: #171717;
+}
+.cm-cover-window::before,
+[data-cm-sidebar]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--cover-fade);
+}
+.cm-cover-window::before {
+  /* Anchored to the screen like the left menu's gradient, but by measurement (--win-top is
+     the window's distance from the top of the screen, set by the editor window) rather
+     than `background-attachment: fixed`, which Chrome repaints on scroll and can flicker
+     (the glass dropping out for a frame and the dark photo showing through). */
+  background-image: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--win) 64%, transparent)
+      calc(var(--cover-h) * 0.35 - var(--win-top, 0px)),
+    var(--win) calc(var(--cover-h) - var(--win-top, 0px))
+  );
+}
+[data-cm-sidebar]::before {
+  /* 28px: the sidebar's top inset. */
+  background-image: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--sidebar) 64%, transparent) calc(var(--cover-h) * 0.35 - 28px),
+    var(--sidebar) calc(var(--cover-h) - 28px)
+  );
+}
+html[data-page-cover] .cm-cover-window::before,
+html[data-page-cover] [data-cm-sidebar]::before {
+  opacity: 1;
+  backdrop-filter: blur(6px) saturate(150%);
+  -webkit-backdrop-filter: blur(6px) saturate(150%);
+}
+html [data-cm-sidebar] {
+  transition:
+    transform 0.3s ease-in-out,
+    background-color var(--cover-fade);
+}
+html[data-page-cover] [data-cm-sidebar] {
+  background-color: transparent !important;
+  /* A dark translucent edge, not the gray line: that reads as a seam on glass. */
+  --tw-ring-color: rgba(0, 0, 0, 0.15);
+}
+html.dark[data-page-cover] [data-cm-sidebar] {
+  --tw-ring-color: rgba(0, 0, 0, 0.4);
+}
+/* The cover itself fades in when it arrives. */
+@keyframes cm-cover-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.cm-cover-in {
+  animation: cm-cover-in 0.6s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cm-cover-window::before,
+  [data-cm-sidebar]::before {
+    transition: none;
+  }
+  .cm-cover-in {
+    animation: none;
+  }
+}
+
+/* The gray text on the glass: a dark translucent ink, like the edges, so it
+   stays readable over the cover (light mode; the dark theme's light grays
+   already read on its dark glass). */
+html[data-page-cover]:not(.dark) [data-cm-sidebar],
+html[data-page-cover]:not(.dark) .cm-org-select-popup,
+html:not(.dark) .cm-cover-glass {
+  --ink-2: rgba(10, 10, 10, 0.78);
+  --ink-3: rgba(10, 10, 10, 0.7);
+  --ink-4: rgba(10, 10, 10, 0.62);
+  /* The utilities (text-ink-3 ...) read these, which resolve at :root. */
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-ink-4: var(--ink-4);
+}
+
+/* The Status dropdown in the editor window's header: its box, and its list. */
+.cm-cover-glass .ant-select .ant-select-selector {
+  transition:
+    background-color var(--cover-fade),
+    border-color var(--cover-fade);
+}
+html[data-page-cover] .cm-cover-glass .ant-select .ant-select-selector {
+  background-color: rgba(255, 255, 255, 0.5) !important;
+  border-color: rgba(0, 0, 0, 0.15) !important;
+}
+html[data-page-cover] .cm-cover-glass .ant-select:hover .ant-select-selector {
+  border-color: rgba(0, 0, 0, 0.3) !important;
+}
+html.dark[data-page-cover] .cm-cover-glass .ant-select .ant-select-selector {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(0, 0, 0, 0.4) !important;
+}
+html[data-page-cover] .cm-cover-popup {
+  background-color: color-mix(in srgb, var(--sidebar) 64%, transparent) !important;
+  backdrop-filter: blur(6px) saturate(150%);
+  -webkit-backdrop-filter: blur(6px) saturate(150%);
+  border: 1px solid rgba(0, 0, 0, 0.15);
+}
+
+html.dark[data-page-cover] .cm-cover-popup {
+  border-color: rgba(0, 0, 0, 0.4);
+}
+
+/* The classroom picker's own box: the same dark translucent edge. */
+html[data-page-cover] .cm-org-trigger {
+  border-color: rgba(0, 0, 0, 0.15);
+}
+html[data-page-cover] .cm-org-trigger:hover {
+  border-color: rgba(0, 0, 0, 0.3);
+}
+html.dark[data-page-cover] .cm-org-trigger {
+  border-color: rgba(0, 0, 0, 0.4);
+}
+html.dark[data-page-cover] .cm-org-trigger:hover {
+  border-color: rgba(0, 0, 0, 0.6);
+}
+
+/* The classroom picker's dropdown (a portal, so not inside the sidebar). */
+html[data-page-cover] .cm-org-select-popup {
+  background-color: color-mix(in srgb, var(--sidebar) 64%, transparent) !important;
+  backdrop-filter: blur(6px) saturate(150%);
+  -webkit-backdrop-filter: blur(6px) saturate(150%);
+  border-color: rgba(0, 0, 0, 0.15) !important;
+}
+html.dark[data-page-cover] .cm-org-select-popup {
+  border-color: rgba(0, 0, 0, 0.4) !important;
 }
 
 /* Light-mode glass: faint stone-200 dividers vanish on translucent bg.
@@ -290,7 +466,7 @@ label {
 }
 
 .dark .text-green-500 {
-  color: #1f883d; /* primary-500 */
+  color: #21883d;
 }
 
 .dark .text-blue-600 {
@@ -319,10 +495,6 @@ label {
 }
 
 .dark .border-gray-400 {
-  border-color: #4b5563; /* gray-600 */
-}
-
-.dark .border-iron {
   border-color: #4b5563; /* gray-600 */
 }
 
@@ -388,7 +560,7 @@ label {
 
 /* Focus */
 :focus-visible {
-  outline: 2px solid var(--violet);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -619,22 +791,71 @@ label {
   }
 }
 
-/* Inline analytics drawer — smooth reveal for the expanded grading row. */
-@keyframes fadeSlideIn {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
+/* grid-template-rows 0fr <-> 1fr animates to the content's real height
+   without measuring it in JS. */
 .analytics-expanded-row > td {
   background-color: transparent !important;
+  /* antd's cell padding would inset the panel's gray fill from the table's
+     edges; the panel's own div supplies padding instead. */
+  padding: 0 !important;
+  border-top: none !important;
+  /* Color/style stay pinned so only width ever animates — toggling
+     border-bottom itself flashed the unresolved color as near-black for a frame. */
+  border-bottom-style: solid !important;
+  border-bottom-color: rgb(240, 240, 240) !important;
+  /* The row above already draws the top edge; drawing one here too would double it. */
+  border-bottom-width: 0 !important;
 }
+/* antd's expanded-row wrapper has padding/negative-margin sized to cancel the
+   table's default cell padding, which this td no longer has — zero both. */
 .analytics-expanded-row > td > .ant-table-expanded-row-fixed {
-  padding: 0 16px 12px 16px;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+/* Only needed while open — closed, it would double the next row's own top edge. */
+.analytics-expanded-row.is-open > td {
+  border-bottom-width: 1px !important;
+}
+.analytics-slide {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.analytics-slide.is-open {
+  grid-template-rows: 1fr;
+}
+.analytics-slide > div {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* antd paints each table layer with an opaque background, so every layer
+   needs forcing transparent for the panel's gray fill to show through. */
+.analytics-stats-table .ant-table,
+.analytics-stats-table .ant-table-container,
+.analytics-stats-table .ant-table-content,
+.analytics-stats-table table,
+.analytics-stats-table .ant-table-thead > tr > th,
+.analytics-stats-table .ant-table-tbody > tr > td {
+  background: transparent !important;
+}
+/* antd's default row rule is too faint against the panel's gray fill. */
+.analytics-stats-table .ant-table-thead > tr > th,
+.analytics-stats-table .ant-table-tbody > tr > td {
+  border-color: #d1d5db !important;
+}
+.dark .analytics-stats-table .ant-table-thead > tr > th,
+.dark .analytics-stats-table .ant-table-tbody > tr > td {
+  border-color: #4b5563 !important;
+}
+.analytics-stats-table .ant-table-thead > tr > th {
+  font-size: 12px;
+}
+/* padding-left only shifts the text — border-bottom still spans the whole
+   box, so the row rule stays edge to edge. */
+.analytics-stats-table .ant-table-thead > tr > th:first-child,
+.analytics-stats-table .ant-table-tbody > tr > td:first-child {
+  padding-left: 44px !important;
 }
 
 /* ============================================================

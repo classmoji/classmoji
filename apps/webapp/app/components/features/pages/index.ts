@@ -1,9 +1,15 @@
 export { default as PageViewPanel } from './PageViewPanel';
+export { default as PageFramePlaceholder } from './PageFramePlaceholder';
 export { default as PagePeekProvider, usePagePeek } from './PagePeekProvider';
 export { default as PageLink } from './PageLink';
+export { default as LexiconLink } from './LexiconLink';
+export { nearestScroller } from './domScroll';
 export {
   buildEmbedUrl,
+  buildViewportMessage,
   inAppPageUrl,
+  lexiconPageUrl,
+  LEXICON_TITLE,
   originOf,
   readPagesMessage,
   resolveOpenTarget,
@@ -13,7 +19,11 @@ export {
 } from './pageLinks';
 export type {
   PageNavMessage,
+  LexiconNavMessage,
   PageEscMessage,
+  PageCoverMessage,
+  PageHeightMessage,
+  PageViewportMessage,
   PagesMessage,
   PeekAction,
   PeekState,

@@ -36,6 +36,10 @@ vi.mock('~/utils/classroomProFlag.server', () => ({
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
+    // The late-penalty setting the grading screens read (the one number they send).
+    classroom: { getClassroomSettingsForServer: vi.fn(async () => null) },
+    // The assignment's instructions page (none here), keyed by assignment id.
+    page: { findFirstLinkedByAssignmentIds: vi.fn(async () => ({})) },
     assignment: {
       findByIdInClassroom: (...a: unknown[]) => mocks.findByIdInClassroom(...a),
       listForClassroom: (...a: unknown[]) => mocks.listForClassroom(...a),
@@ -49,7 +53,11 @@ vi.mock('@classmoji/services', () => ({
     autogradingTest: { findByRepositoryId: vi.fn(async () => []) },
     autogradingResult: { findLatestByGitRepoIds: vi.fn(async () => new Map()) },
     classroomMembership: { findUsersByRoles: vi.fn(async () => []) },
+    gitRepoAssignmentGrader: { findAssignableGraders: vi.fn(async () => []) },
     emojiMapping: { findByClassroomId: vi.fn(async () => []) },
+    regradeRequest: {
+      openForGradebook: vi.fn(async () => ({ submissions: {}, quizzes: {} })),
+    },
   },
   HelperService: {},
 }));
@@ -139,7 +147,13 @@ describe('assignment page — quiz assignments', () => {
     const response = await load();
 
     expect(response.status).toBe(302);
-    expect(response.headers.get('Location')).toBe(`/admin/${CLASS_SLUG}/forms/exit-ticket`);
+    // The forms screen is a different origin and can't resolve `?from=`, so
+    // the redirect carries a label and a (webapp-relative) URL back instead —
+    // Modules by default, same as the breadcrumb's own fallback, since this
+    // request carries no `from` of its own.
+    expect(response.headers.get('Location')).toBe(
+      `/admin/${CLASS_SLUG}/forms/exit-ticket?fromLabel=Modules&fromUrl=%2Fadmin%2F${CLASS_SLUG}%2Fmodules`
+    );
     expect(mocks.quizzesVisibleOrThrow).not.toHaveBeenCalled();
   });
 });
@@ -157,7 +171,9 @@ describe('assignment page — form assignments', () => {
   it('sends a teacher to the forms screen under /teacher', async () => {
     const response = await load('teacher');
 
-    expect(response.headers.get('Location')).toBe(`/teacher/${CLASS_SLUG}/forms/exit-ticket`);
+    expect(response.headers.get('Location')).toBe(
+      `/teacher/${CLASS_SLUG}/forms/exit-ticket?fromLabel=Modules&fromUrl=%2Fteacher%2F${CLASS_SLUG}%2Fmodules`
+    );
   });
 
   it('404s under /assistant, which has no forms screen, rather than redirecting to one', async () => {

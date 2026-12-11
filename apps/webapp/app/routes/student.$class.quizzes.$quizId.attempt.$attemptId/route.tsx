@@ -1,10 +1,11 @@
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
-import { useMemo, useState } from 'react';
-import { data as reply, useNavigate, useParams, useLocation } from 'react-router';
-import { Drawer, ConfigProvider, theme, Modal } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import { data as reply, useParams, useLocation, useOutletContext } from 'react-router';
+import { Modal } from 'antd';
 import type { Route } from './+types/route';
-import { useRouteDrawer, useDarkMode } from '~/hooks';
 import { QuizAttemptView } from '~/components';
+import type { QuizDrawerOutletContext } from '../student.$class.quizzes.$quizId/route';
+import { navFromItem } from '~/utils/navFrom';
 import { useAskMojiAttempt } from '~/components/features/ask-moji/viewing';
 import {
   QuizResultProvider,
@@ -431,12 +432,10 @@ export default function StudentQuizAttemptDrawer({ loaderData }: Route.Component
     readOnly: data.readOnly || !isTriggerChatAttempt(data.attempt),
     viewerOwnsAttempt: data.viewerOwnsAttempt,
   });
-  const { opened } = useRouteDrawer({});
-  const { isDarkMode } = useDarkMode();
-  const navigate = useNavigate();
   const { class: classSlug } = useParams();
   const location = useLocation();
   const [showConfirm, setShowConfirm] = useState(false);
+  const { registerDrawerChrome, requestClose } = useOutletContext<QuizDrawerOutletContext>();
 
   // Derive role prefix from current URL (e.g., /student or /assistant)
   const rolePrefix = location.pathname.split('/')[1];
@@ -469,8 +468,22 @@ export default function StudentQuizAttemptDrawer({ loaderData }: Route.Component
     [result, data.quiz.name]
   );
 
+  // Same destination the ready-to-start screen's own "Not yet" already
+  // computes: wherever the student actually entered from (Modules,
+  // Assignments, the dashboard's "Up next"), carried onto this URL by
+  // useStartQuiz and the index child's resume/review redirects. Only a
+  // truly entry-point-less arrival (a bookmark, the list's own "New
+  // Attempt"/"Resume") falls back to the quizzes list itself.
+  const navFrom = navFromItem(location.search);
+  const backTo = navFrom
+    ? `/${rolePrefix}/${classSlug}${navFrom.link}`
+    : `/${rolePrefix}/${classSlug}/quizzes`;
+
   const navigateAway = () => {
-    navigate(`/${rolePrefix}/${classSlug}/quizzes`);
+    // The drawer's own slide-shut animation plays first, same as "Not yet"
+    // on the ready-to-start screen — leaving never looks different
+    // depending on which screen or confirmation triggered it.
+    requestClose(backTo);
   };
 
   const handleClose = () => {
@@ -488,41 +501,26 @@ export default function StudentQuizAttemptDrawer({ loaderData }: Route.Component
     navigateAway();
   };
 
+  // The shell drawer's own Close/Escape calls this (its onClose), same as
+  // this component's own former Drawer did directly — the "Leave Quiz?"
+  // confirmation and the "(Completed)" title badge are this attempt's own,
+  // so it registers both with the shell it now renders inside of.
+  useEffect(() => {
+    registerDrawerChrome({
+      onClose: handleClose,
+      titleExtra: data.readOnly ? (
+        <span style={{ marginLeft: 8, fontSize: '14px', opacity: 0.7 }}>(Completed)</span>
+      ) : null,
+    });
+    return () => registerDrawerChrome(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registerDrawerChrome, data.readOnly, data.attempt, data.result]);
+
   return (
-    <ConfigProvider
-      theme={{
-        algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm,
-      }}
-    >
-      <Drawer
-        title={
-          <div>
-            <span style={{ fontSize: '20px', marginRight: 8 }}>🧑‍💻</span>
-            {data.quiz.name}
-            {data.readOnly && (
-              <span style={{ marginLeft: 8, fontSize: '14px', opacity: 0.7 }}>(Completed)</span>
-            )}
-          </div>
-        }
-        open={opened}
-        onClose={handleClose}
-        mask={{ closable: false }}
-        size="90%"
-        styles={{
-          header: {
-            backgroundColor: isDarkMode ? '#1f2937' : '#f9f9f9',
-          },
-          body: {
-            padding: '24px',
-            height: 'calc(100vh - 55px)',
-            overflow: 'hidden',
-          },
-        }}
-      >
-        <QuizResultProvider value={slots}>
-          <QuizAttemptView {...data} onClose={handleClose} isVisible={opened} />
-        </QuizResultProvider>
-      </Drawer>
+    <>
+      <QuizResultProvider value={slots}>
+        <QuizAttemptView {...data} onClose={handleClose} isVisible={true} />
+      </QuizResultProvider>
 
       <Modal
         title="Leave Quiz?"
@@ -538,6 +536,6 @@ export default function StudentQuizAttemptDrawer({ loaderData }: Route.Component
           Your progress has been saved and you can resume later.
         </p>
       </Modal>
-    </ConfigProvider>
+    </>
   );
 }

@@ -23,6 +23,7 @@ import type { ClassmojiService } from '@classmoji/services';
 import { reportError } from '@classmoji/utils/error-report';
 
 import { checkOrigin, readCappedBody } from './originCheck.server.ts';
+import { isRowId } from './rowId.ts';
 import {
   READER_API_JSON_HEADERS,
   isJsonContentType,
@@ -73,10 +74,6 @@ const INTENTS: ReadonlySet<string> = new Set([
 
 /** What a rate-limited action draws from: posting (create + reply) or reacting. */
 export type CommentRateKind = 'post' | 'react';
-
-const ROW_ID_MAX_LENGTH = 255;
-const isRowId = (value: unknown): value is string =>
-  typeof value === 'string' && value !== '' && value.length <= ROW_ID_MAX_LENGTH;
 
 // ── Access, as this transport hands it out ─────────────────────────────────
 

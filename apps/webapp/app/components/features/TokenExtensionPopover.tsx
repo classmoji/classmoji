@@ -177,6 +177,7 @@ const TokenExtensionPopover = ({
             <Space.Addon>hour(s)</Space.Addon>
           </Space.Compact>
           <Button
+            type="primary"
             className="w-full mt-4"
             onClick={() => onPurchaseExtensionHours(hours)}
             disabled={hasInsufficientBalance || tokensPerHour <= 0}
@@ -199,14 +200,17 @@ const TokenExtensionPopover = ({
       placement="left"
       trigger="click"
     >
-      {/* A real button: it opens on click or tap, and from the keyboard. */}
+      {/* A real button, not RowActionButton: Popover clones this child to
+          attach its own trigger behavior, which RowActionButton's own props
+          don't forward. Same look as the row's other actions (gray-600,
+          hover to ink), icon left of label like TableActionButtons'. */}
       <button
         type="button"
         aria-label="Buy extension hours"
-        className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 rounded-md hover:text-ink-0 dark:hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+        className="flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
       >
-        Extend
-        <IconCalendarPlus size={15.5} aria-hidden="true" />
+        <IconCalendarPlus size={17} aria-hidden="true" />
+        <span>Extend</span>
       </button>
     </Popover>
   );

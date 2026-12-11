@@ -101,7 +101,7 @@ describe('resourceDestination', () => {
     // issue to deep-link them into.
     expect(resourceDestination(assignment, STAFF)).toEqual({
       kind: 'internal',
-      to: '/admin/cs52-26f/assignments/a-1',
+      to: '/admin/cs52-26f/assignments/a-1?from=calendar',
     });
   });
 
@@ -142,11 +142,11 @@ describe('resourceDestination', () => {
   it('sends an owner or a teacher to a form assignment’s page, which hands on to the form', () => {
     expect(resourceDestination(formAssignment, STAFF)).toEqual({
       kind: 'internal',
-      to: '/admin/cs52-26f/assignments/a-form',
+      to: '/admin/cs52-26f/assignments/a-form?from=calendar',
     });
     expect(resourceDestination(formAssignment, TEACHER)).toEqual({
       kind: 'internal',
-      to: '/teacher/cs52-26f/assignments/a-form',
+      to: '/teacher/cs52-26f/assignments/a-form?from=calendar',
     });
   });
 
@@ -159,7 +159,7 @@ describe('resourceDestination', () => {
   it('still links an assistant to a quiz assignment, which /assistant does serve', () => {
     expect(resourceDestination(quizAssignment, ASSISTANT)).toEqual({
       kind: 'internal',
-      to: '/assistant/cs52-26f/assignments/a-quiz',
+      to: '/assistant/cs52-26f/assignments/a-quiz?from=calendar',
     });
   });
 });
@@ -363,8 +363,8 @@ describe('ResourceLink', () => {
     // layered utility, so the three rows read as two colours without the `!`.
     for (const resource of [page, deck, assignment]) {
       const html = render(resource, STAFF, 'list');
-      expect(html).toContain('text-blue-600!');
-      expect(html).toContain('dark:text-blue-400!');
+      expect(html).toContain('text-ink-1!');
+      expect(html).toContain('hover:text-ink-0!');
     }
   });
 
@@ -389,10 +389,10 @@ describe('ResourceLink', () => {
 
   it('links a form assignment for an owner and a teacher as before', () => {
     expect(render(formAssignment, STAFF, 'chip')).toContain(
-      'href="/admin/cs52-26f/assignments/a-form"'
+      'href="/admin/cs52-26f/assignments/a-form?from=calendar"'
     );
     expect(render(formAssignment, TEACHER, 'chip')).toContain(
-      'href="/teacher/cs52-26f/assignments/a-form"'
+      'href="/teacher/cs52-26f/assignments/a-form?from=calendar"'
     );
     expect(render(formAssignment, TEACHER, 'chip')).toContain(
       'aria-label="Open assignment Exit ticket"'

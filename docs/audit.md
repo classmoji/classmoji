@@ -192,9 +192,9 @@ The short rules every change must follow live in `AGENTS.md`, "Writing audit row
 - Its data comes from `importFinishedAuditData` (`@classmoji/services/import-progress`): `status` (`completed`, `partial` or `failed`), `source_classroom_id`, `counts` per kind, the warning count and how many are notes, and for a failure the `failed_phase` (a coarse phase name, or `start`). Never titles, warning or error text.
 - `partial` means completed with an item that failed or was skipped; a note such as the API keys not being copied (`isImportNote`) is not one.
 - It records for the `auditActor` its payload carries (the create flow's `web:classroom.import`, the retry's `web:import_job.retry`), and as a system row (with `requested_by`) when it carries none.
-- One row per attempt, none for the phases.
+- One row per attempt, none for the phases. The lexicon's terms (the `import-lexicon` phase) are counted in it as `lexicon_terms` (copied and adopted). That phase writes no row of its own, `LEXICON` or other, and neither does the modules phase when it fills in the copied terms' modules (`placeImportedTermModules`).
 - A job the create request itself ends FAILED (no worker configured, or the hand-off threw), or a retry whose run could not start, gets the same row from that request. A retry clears the job's `phase`, so an attempt that stops before any phase reads `start`.
-- An import with nothing for the background (no template copies, pages, decks or modules) makes no job and writes no such row.
+- An import with nothing for the background (no template copies, pages, decks or modules, and no lexicon from a source that has terms) makes no job and writes no such row. When the commit cannot read the source's term count, the lexicon phase runs, so that import makes a job.
 
 ## Classroom deletion
 
@@ -278,10 +278,24 @@ Rows that belong to one feature. The rules a gate or feature author must follow 
 - An owner's or teacher's delete of someone else's comment is recorded as `moderated`.
 - Reads are not audited.
 
+### Lexicon
+- Term writes (MCP `lexicon_term_create`, `lexicon_term_update`, `lexicon_term_delete`; pages `/api/lexicon` `create` / `update` / `delete`, `tool: 'pages:lexicon.create'` / `'pages:lexicon.update'` / `'pages:lexicon.delete'` from `auditActor`) record CREATE / UPDATE / DELETE rows on `LEXICON` through the service (`recordForActor`): ids, field lengths and counts; a create row carries the term, bounded. Never the definition or example text.
+- A class-to-class import records no `LEXICON` rows for the terms it copies or adopts, the modules it fills in on them, or the `lexicon_term_uses` it builds: the job's one `import_finished` row counts the terms (Class-to-class import).
+- A delete row counts what went with the term: `used_on_pages`, `knows_removed` (its "Know it" ticks) and `related_terms_updated` (other terms whose "See also" it left).
+- "Know it" (`lexicon_know_set`; pages `/api/lexicon-know`, `tool: 'pages:lexicon.know'`) records CREATE / DELETE only when the tick changed, as section ticks do.
+- The pages Define search (`GET /api/lexicon`, the teaching team's own class content) is not audited. A reader page's cards carry no row of their own: under View as the page's one `page_reader` VIEW row covers the viewed user's "Know it" state on them.
+- The pages Lexicon page (`/:classroomSlug/lexicon`) is not audited for a user's own load. Under View as a (non-HEAD) load that carries the viewed user's ticks writes one VIEW row through `recordAudit` (resource type `LEXICON`, the classroom id as resource id, `tool: 'lexicon_page'`, `via: 'web'`, the viewed user's accepted role, `term_count`), after the read; a failed write does not fail the page. A signed-in non-member opening it gets the standard daily non-member row.
+- `lexicon_list` is not audited (class content plus the reader's own ticks), except under View as: a list that carries the viewed user's ticks writes one VIEW row (resource type `LEXICON`, the classroom id as resource id, `tool: 'lexicon_list'`, the viewed user's accepted role, `term_count` = the number of terms returned, and the module id; never the search text).
+- Refusals (ACCESS_DENIED, through the MCP registry): a write under View as (`impersonating`); a pending invite writing a term or ticking "Know it" (`role`, `INVITE_NOT_ACCEPTED`); a term write in a LOCKED classroom (`classroom_locked`; `lexicon_know_set` is allowed while LOCKED); a term, module or "See also" id of another classroom (`other_classroom`, answered as a missing one).
+- A page write adding a mark of another classroom's term is recorded the same way (`other_classroom`, answered as an id of no term): MCP `page_content_apply` (`UNKNOWN_TERM`), and the pages saves and cover (`recordRefusal`, `tool: 'pages.edit'`, the 422 `notWritable` answer). An id of no term records nothing.
+- Pages refusals (`recordRefusal` / `recordMutationRefusal`, `tool: 'pages.lexicon'` for `/api/lexicon`, `'pages.lexicon.know'` for `/api/lexicon-know`): a caller who is not the accepted teaching team defining a term, or not an accepted member ticking (`role`); View as (`impersonating`); a term write in a LOCKED or UNPUBLISHED classroom (`classroom_locked` / `classroom_unpublished`, from `recordMutationRefusal`; a tick only in an UNPUBLISHED one, `classroom_unpublished`); a term, module or "See also" id of another classroom on `/api/lexicon` (a delete's term id included), a term id on `/api/lexicon-know` (`other_classroom`, answered as a missing one). A signed-in non-member of the page's classroom gets the daily non-member row. Nothing for a draft page the caller may not open (a 404), a request another site set off (a bad origin; on the GET, `Sec-Fetch-Site`) or invalid input. Each row carries the accepted role, or the pending one when there is none.
+- Each MCP refusal row carries the role the lexicon viewer read (the accepted role, or the pending one when there is none), except a View as refusal and the registry's own LOCKED gate, which carry the registry's role.
+
 ### The MCP's OAuth
 - A consent approval that issues a code writes a PlatformAuditLog row (`oauth.consent.grant`).
 - The admin on audit rows written during a View as turn comes from the Ask Moji token minted under View as.
-- Each `--write` run of `packages/database/scripts/catchUpOauth2Grants.ts` records a PlatformAuditLog `oauth.catch_up.run`, whose start is the next run's default.
+- A PlatformAuditLog `oauth.catch_up.run` (no actor; per-table counts and the run's time window) records a `--write` run of the one-off script that copied app connections from the better-auth 1.4 tables into the `oauth2_*` tables; its script has been removed.
+- One PlatformAuditLog `classroom.backfill_creator_roles` (counts only, no classroom rows) records the one-off backfill of 2026-12-07 that gave existing class creators an ASSISTANT row and a test student; its script has been removed.
 
 ### Ask Moji
 - `askMojiSession` starts and reuses conversations, mints session tokens and writes the audit rows.

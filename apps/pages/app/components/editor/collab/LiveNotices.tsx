@@ -1,3 +1,4 @@
+import { IconAlertTriangle } from '@tabler/icons-react';
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 
 import { refusalOffersReload, rejectionNotice, type LiveRefusal } from '~/utils/collab.ts';
@@ -6,16 +7,32 @@ import { LIVE_UNAVAILABLE_MESSAGE } from '~/utils/liveGates.ts';
 const reload = () => window.location.reload();
 
 const primaryButton =
-  'rounded px-3 py-1 text-sm font-medium transition-colors bg-amber-600 text-white hover:bg-amber-700 dark:bg-amber-500 dark:text-amber-950 dark:hover:bg-amber-400';
+  'rounded px-3 py-1 text-sm font-medium transition-colors text-white bg-amber-600 hover:bg-amber-700 dark:bg-amber-500 dark:text-amber-950 dark:hover:bg-amber-400';
 
+// The same secondary-button look as `LeaveLiveDialog`'s ("Leave anyway").
+const secondaryButton =
+  'rounded px-3 py-1 text-sm font-medium text-gray-700 ring-1 ring-gray-300 hover:bg-gray-100 dark:text-gray-200 dark:ring-neutral-600 dark:hover:bg-neutral-800';
+
+/**
+ * A floating popup, not a full-width bar: it sits below the header (or, in an
+ * embedded auto-height window, below the floating toolbar) without spanning
+ * or colliding with either. `viewportTracking` true anchors it to the real
+ * browser viewport's own top the same way `EmbeddedFloatingToolbar` and
+ * `PageOutline` do (an auto-height embed's `fixed` would anchor to this
+ * document's own, much taller, box instead); false (including an embed with
+ * its own scrollbar) positions it `fixed` as usual, since the document there
+ * is its own real viewport.
+ */
 function Bar({
   testId,
   isEmbedded,
+  viewportTracking,
   message,
   children,
 }: {
   testId: string;
   isEmbedded: boolean;
+  viewportTracking: boolean;
   message: string;
   children?: ReactNode;
 }) {
@@ -23,15 +40,21 @@ function Bar({
     <div
       role="alert"
       data-testid={testId}
-      className={`sticky ${isEmbedded ? 'top-0' : 'top-12'} z-30`}
+      className={`${viewportTracking ? 'absolute' : 'fixed'} inset-x-0 z-30 flex justify-center px-4 ${
+        viewportTracking ? '' : isEmbedded ? 'top-3' : 'top-14'
+      }`}
+      style={
+        viewportTracking
+          ? { top: 'calc(var(--embed-viewport-top, 0px) + 0.75rem)' }
+          : undefined
+      }
     >
-      <div className="border-y border-amber-300 dark:border-amber-700/70 bg-amber-50/95 dark:bg-amber-950/90 backdrop-blur px-4 sm:px-6 lg:px-8 py-2">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <span className="text-sm font-semibold text-amber-900 dark:text-amber-100">
-            {message}
-          </span>
-          {children}
-        </div>
+      <div className="flex max-w-xl flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-white p-4 shadow-lg ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+        <span className="flex items-center gap-2 text-sm font-semibold text-gray-900 dark:text-gray-100">
+          <IconAlertTriangle size={16} className="shrink-0 text-amber-500" aria-hidden />
+          {message}
+        </span>
+        {children}
       </div>
     </div>
   );
@@ -45,11 +68,13 @@ function Bar({
 export function LiveRejectedBanner({
   reason,
   isEmbedded,
+  viewportTracking,
   autoReloading,
   onCopyUnsaved = null,
 }: {
   reason: LiveRefusal;
   isEmbedded: boolean;
+  viewportTracking: boolean;
   /** The route is reloading on its own; the banner would only flash. */
   autoReloading: boolean;
   /** Offered when this browser holds edits the server never acknowledged. */
@@ -58,14 +83,15 @@ export function LiveRejectedBanner({
   if (autoReloading) return null;
   const notice = rejectionNotice(reason);
   return (
-    <Bar testId="live-rejected-banner" isEmbedded={isEmbedded} message={notice.message}>
+    <Bar
+      testId="live-rejected-banner"
+      isEmbedded={isEmbedded}
+      viewportTracking={viewportTracking}
+      message={notice.message}
+    >
       <div className="flex items-center gap-2">
         {onCopyUnsaved && (
-          <button
-            type="button"
-            onClick={onCopyUnsaved}
-            className="rounded px-3 py-1 text-sm font-medium transition-colors text-amber-900 ring-1 ring-amber-400 hover:bg-amber-100 dark:text-amber-100 dark:ring-amber-600 dark:hover:bg-amber-900/50"
-          >
+          <button type="button" onClick={onCopyUnsaved} className={secondaryButton}>
             Copy my unsaved changes
           </button>
         )}
@@ -80,11 +106,18 @@ export function LiveRejectedBanner({
 }
 
 /** The room did not arrive within the grace period; the page stays readable. */
-export function LiveUnreachableNotice({ isEmbedded }: { isEmbedded: boolean }) {
+export function LiveUnreachableNotice({
+  isEmbedded,
+  viewportTracking,
+}: {
+  isEmbedded: boolean;
+  viewportTracking: boolean;
+}) {
   return (
     <Bar
       testId="live-unreachable"
       isEmbedded={isEmbedded}
+      viewportTracking={viewportTracking}
       message="Couldn’t connect to live editing. Try again."
     >
       <button type="button" onClick={reload} className={primaryButton}>
@@ -98,9 +131,20 @@ export function LiveUnreachableNotice({ isEmbedded }: { isEmbedded: boolean }) {
  * Live editing is switched on for this classroom but unavailable, and the
  * page has live edits not yet saved: it is shown read-only until it is back.
  */
-export function LiveUnavailableNotice({ isEmbedded }: { isEmbedded: boolean }) {
+export function LiveUnavailableNotice({
+  isEmbedded,
+  viewportTracking,
+}: {
+  isEmbedded: boolean;
+  viewportTracking: boolean;
+}) {
   return (
-    <Bar testId="live-unavailable" isEmbedded={isEmbedded} message={LIVE_UNAVAILABLE_MESSAGE}>
+    <Bar
+      testId="live-unavailable"
+      isEmbedded={isEmbedded}
+      viewportTracking={viewportTracking}
+      message={LIVE_UNAVAILABLE_MESSAGE}
+    >
       <button type="button" onClick={reload} className={primaryButton}>
         Reload
       </button>

@@ -5,7 +5,7 @@
  * gate's user and role, the admin viewing as them (read from this request) and
  * the intent's tool name, next to the classroom the gate authorized; each
  * answer is pinned too. The routes write no audit row of their own. (The
- * per-submission grader actions are in assignmentGraderScope.test.ts and
+ * repository page's separate addGrader/removeGrader are covered in
  * repoDetailActionScope.test.ts.)
  */
 
@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   setGradesReleased: vi.fn(),
   assignGraders: vi.fn(),
   setFeedback: vi.fn(),
+  addGraderInClassroom: vi.fn(),
+  removeGraderInClassroom: vi.fn(),
   tasksTrigger: vi.fn(),
 }));
 
@@ -37,6 +39,8 @@ vi.mock('~/utils/helpers', () => ({
 }));
 vi.mock('~/utils/routeAuth.server', () => ({
   requireClassroomAdmin: (...a: unknown[]) => mocks.requireClassroomAdmin(...a),
+  // The assignment page's bulk modal admits teachers too (OWNER or TEACHER); same fake gate.
+  requireClassroomStaff: (...a: unknown[]) => mocks.requireClassroomAdmin(...a),
   assertClassroomMutationAllowed: (...a: unknown[]) => mocks.assertClassroomMutationAllowed(...a),
 }));
 vi.mock('@classmoji/auth/request-impersonator', () => ({
@@ -72,6 +76,8 @@ vi.mock('@classmoji/services', () => ({
     addGradeToGitRepoAssignment: (...a: unknown[]) => mocks.addGrade(...a),
     removeGradeFromGitRepoAssignment: (...a: unknown[]) => mocks.removeGrade(...a),
     deleteSubmission: (...a: unknown[]) => mocks.deleteSubmission(...a),
+    addGraderInClassroom: (...a: unknown[]) => mocks.addGraderInClassroom(...a),
+    removeGraderInClassroom: (...a: unknown[]) => mocks.removeGraderInClassroom(...a),
   },
 }));
 
@@ -84,8 +90,8 @@ const api = await import('../api.gitRepoAssignment.$class/route.ts');
 const assignmentModal = await import('../admin.$class.assignments_.$id.assign-graders/route.tsx');
 const repoModal = await import('../admin.$class.repos_.$title.assign-graders/route.tsx');
 
-const CLASSROOM = { id: 'class-1', slug: 'c', status: 'ACTIVE' };
 const ORG = { login: 'acme', provider: 'GITHUB' };
+const CLASSROOM = { id: 'class-1', slug: 'c', status: 'ACTIVE', git_organization: ORG };
 const SUBMISSION = {
   id: 'gra-1',
   assignment_id: 'asg-1',
@@ -133,6 +139,8 @@ beforeEach(() => {
     feedback: null,
     audit: {},
   });
+  mocks.addGraderInClassroom.mockResolvedValue({ status: 'added' });
+  mocks.removeGraderInClassroom.mockResolvedValue({ status: 'removed' });
 });
 
 const post = (intent: string, body: unknown) =>
@@ -333,6 +341,117 @@ describe('api.gitRepoAssignment.$class: each grading intent passes its actor', (
     await post('addGrade', { gitRepoAssignment: { id: 'gra-1' }, grade: '🟢' });
     expect(mocks.addGrade).not.toHaveBeenCalled();
     expect(mocks.requestImpersonator).not.toHaveBeenCalled();
+  });
+});
+
+describe('api.gitRepoAssignment.$class: addGrader / removeGrader', () => {
+  it('addGrader: through the classroom-scoped helper', async () => {
+    gateUser = { userId: 'teacher-1', role: 'TEACHER' };
+    const result = await post('addGrader', { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' });
+    expect(result).toEqual({ action: 'add-grader', success: 'Grader added' });
+    expect(mocks.addGraderInClassroom).toHaveBeenCalledExactlyOnceWith({
+      classroomId: 'class-1',
+      gitOrganization: ORG,
+      gitRepoAssignmentId: 'gra-1',
+      graderId: 'ta-bob',
+      actor: {
+        userId: 'teacher-1',
+        role: 'TEACHER',
+        tool: 'web:graders.add',
+        impersonatedBy: null,
+      },
+    });
+  });
+
+  it('addGrader: reports a grader already on the submission as a success', async () => {
+    mocks.addGraderInClassroom.mockResolvedValueOnce({ status: 'already_assigned' });
+    const result = await post('addGrader', { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' });
+    expect(result).toEqual({ action: 'add-grader', success: 'Already assigned' });
+  });
+
+  it('addGrader: returns the error shape when the helper refuses', async () => {
+    mocks.addGraderInClassroom.mockResolvedValueOnce({ status: 'submission_not_found' });
+    const notFound = await post('addGrader', { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' });
+    expect(notFound).toMatchObject({
+      data: { action: 'add-grader', error: 'Submission not found for this classroom.' },
+      init: { status: 404 },
+    });
+
+    mocks.addGraderInClassroom.mockResolvedValueOnce({ status: 'grader_not_eligible' });
+    const ineligible = await post('addGrader', { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' });
+    expect(ineligible).toMatchObject({
+      data: { action: 'add-grader', error: 'That person is not a grader in this classroom.' },
+      init: { status: 400 },
+    });
+  });
+
+  it('removeGrader: through the classroom-scoped helper', async () => {
+    gateUser = { userId: 'owner-1', role: 'OWNER' };
+    const result = await post('removeGrader', { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' });
+    expect(result).toEqual({ action: 'remove-grader', success: 'Grader removed' });
+    expect(mocks.removeGraderInClassroom).toHaveBeenCalledExactlyOnceWith({
+      classroomId: 'class-1',
+      gitOrganization: ORG,
+      gitRepoAssignmentId: 'gra-1',
+      graderId: 'ta-bob',
+      actor: {
+        userId: 'owner-1',
+        role: 'OWNER',
+        tool: 'web:graders.remove',
+        impersonatedBy: null,
+      },
+    });
+  });
+
+  it('removeGrader: returns the error shape when the helper refuses', async () => {
+    mocks.removeGraderInClassroom.mockResolvedValueOnce({ status: 'submission_not_found' });
+    const notFound = await post('removeGrader', {
+      gitRepoAssignmentId: 'gra-1',
+      graderId: 'ta-bob',
+    });
+    expect(notFound).toMatchObject({
+      data: { action: 'remove-grader', error: 'Submission not found for this classroom.' },
+      init: { status: 404 },
+    });
+
+    mocks.removeGraderInClassroom.mockResolvedValueOnce({ status: 'grader_not_assigned' });
+    const notAssigned = await post('removeGrader', {
+      gitRepoAssignmentId: 'gra-1',
+      graderId: 'ta-bob',
+    });
+    expect(notAssigned).toMatchObject({
+      data: { action: 'remove-grader', error: 'That grader is not assigned to this submission.' },
+      init: { status: 400 },
+    });
+  });
+
+  it('names the admin viewing as the caller, for addGrader and removeGrader', async () => {
+    mocks.requestImpersonator.mockResolvedValue('admin-7');
+    await post('addGrader', { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' });
+    expect(mocks.addGraderInClassroom.mock.calls[0][0].actor).toEqual(
+      actor('web:graders.add', 'admin-7')
+    );
+  });
+
+  it('gates both on OWNER and TEACHER: an assistant is refused before anything is looked up', async () => {
+    mocks.gate.mockRejectedValue(new Response('Forbidden', { status: 403 }));
+    for (const intent of ['addGrader', 'removeGrader']) {
+      await expect(
+        post(intent, { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' })
+      ).rejects.toMatchObject({ status: 403 });
+    }
+    expect(mocks.gate.mock.calls.map(c => (c[0] as { allowedRoles: string[] }).allowedRoles)).toEqual([
+      ['OWNER', 'TEACHER'],
+      ['OWNER', 'TEACHER'],
+    ]);
+    expect(mocks.addGraderInClassroom).not.toHaveBeenCalled();
+    expect(mocks.removeGraderInClassroom).not.toHaveBeenCalled();
+  });
+
+  it('writes no audit row of its own', async () => {
+    await post('addGrader', { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' });
+    await post('removeGrader', { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' });
+    expect(mocks.auditRecord).not.toHaveBeenCalled();
   });
 });
 

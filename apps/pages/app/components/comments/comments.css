@@ -194,17 +194,22 @@
 }
 
 /* The comments panel open on a wide screen (CommentsPanel.tsx sets the
-   attribute): the page narrows by the panel's width (380px, or the window
-   less 2rem, plus its 1rem margins) so nothing interactive sits under it.
+   attribute): the page narrows by exactly the panel's own width (380px, or
+   the full window below that) so its content slides left to meet the
+   panel's flush left edge, with nothing interactive left sitting under it —
+   the panel itself never moves; revealing it is entirely this transition.
    Below `md` the panel is a bottom sheet over the page and nothing moves. */
 @media (min-width: 768px) {
   html[data-comments-panel='open'] body {
-    padding-right: calc(min(380px, 100vw - 2rem) + 2rem);
+    padding-right: min(380px, 100vw);
   }
 }
 
 @media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
   body {
-    transition: padding-right 0.2s ease;
+    /* Matches CommentsPanel.tsx's PANEL_SLIDE_MS (260ms): the content's
+       retreat/return and the panel's own slide transform are one motion,
+       not two independently-timed ones drifting apart. */
+    transition: padding-right 0.26s ease;
   }
 }

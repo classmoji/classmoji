@@ -1,14 +1,15 @@
-import { Button, Dropdown, Tag } from 'antd';
+import { Dropdown, Tooltip } from 'antd';
+import { Button, Panel, Pill } from '@classmoji/ui-components';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconDotsVertical, IconRobot } from '@tabler/icons-react';
+import { IconEyeOff, IconRobot } from '@tabler/icons-react';
+import IconMore from '~/components/ui/buttons/IconMore';
 import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
-import { namedAction } from '~/utils/namedAction.server';
 
-import { ClassmojiService, HelperService } from '@classmoji/services';
-import { SearchInput } from '~/components';
+import { ClassmojiService } from '@classmoji/services';
+import { BreadcrumbTrail, SearchInput, SegmentedControl } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import GradesReleasedControl, {
   pendingGradeRelease,
@@ -17,11 +18,7 @@ import GradesReleasedControl, {
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import { useGlobalFetcher } from '~/hooks';
-import { ActionTypes } from '~/constants';
-import {
-  requireClassroomTeachingTeam,
-  assertClassroomMutationAllowed,
-} from '~/utils/routeAuth.server';
+import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
 import { loadQuizzesVisible, quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import SubmissionsTable, {
   type SubmissionFilter,
@@ -30,12 +27,12 @@ import SubmissionsTable, {
 } from './SubmissionsTable';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
-import { auditActor } from '~/utils/auditActor.server';
 import { withContributions } from '~/utils/repoContributions.server';
 import { recordView } from '~/utils/viewAudit.server';
-import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { canMutate } from '~/utils/mutationRefusal.server';
 import { staffFeedbackView } from '~/utils/submissionFeedback';
+import { navFromItem } from '~/utils/navFrom';
+import { withPagesBackLink } from '~/utils/pagesBackLink';
 
 /**
  * The assignment page: one REPO assignment, every student (or team) copy of
@@ -60,14 +57,25 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const assignment = await ClassmojiService.assignment.findByIdInClassroom(id!, classroom.id);
   if (!assignment) throw new Response('Assignment not found', { status: 404 });
 
-  const rolePrefix = new URL(request.url).pathname.split('/')[1] || 'admin';
+  const url = new URL(request.url);
+  const rolePrefix = url.pathname.split('/')[1] || 'admin';
+  // Whichever screen linked here (its link carries `?from=<section>`) — same
+  // lookup the breadcrumb below uses, so a redirect out of this page (to the
+  // quiz or form it actually manages) can still say where to go back to.
+  const navFrom = navFromItem(url.search);
+  const backLabel = navFrom?.label ?? 'Modules';
+  const backTo = navFrom
+    ? `/${rolePrefix}/${classSlug}${navFrom.link}`
+    : `/${rolePrefix}/${classSlug}/modules`;
   if (assignment.type === 'QUIZ') {
     // Where quizzes are hidden, a quiz assignment answers as a missing one does.
     if (!(await quizzesVisibleOrThrow(classroom.id))) {
       throw new Response('Assignment not found', { status: 404 });
     }
     if (assignment.quiz) {
-      throw redirect(`/${rolePrefix}/${classSlug}/quizzes/${assignment.quiz.id}`);
+      // Forward `from` as-is: the quiz page is in this same app, so it reads
+      // the search string with the same navFromItem lookup.
+      throw redirect(`/${rolePrefix}/${classSlug}/quizzes/${assignment.quiz.id}${url.search}`);
     }
   }
   if (assignment.type === 'FORM') {
@@ -75,21 +83,31 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // is no /assistant forms route to send an assistant on to.
     if (rolePrefix === 'assistant') throw new Response('Assignment not found', { status: 404 });
     const slug = assignment.form?.slug ? `/${encodeURIComponent(assignment.form.slug)}` : '';
-    throw redirect(`/${rolePrefix}/${classSlug}/forms${slug}`);
+    // The forms screen lives in a separate app/origin, so it can't resolve
+    // `from=<section>` itself — hand it the label and a (still-relative; the
+    // forms splat route below makes it absolute) URL back instead.
+    throw redirect(
+      withPagesBackLink(`/${rolePrefix}/${classSlug}/forms${slug}`, backLabel, backTo)
+    );
   }
   if (!assignment.repository) throw new Response('Assignment has no repository', { status: 404 });
 
   const repositoryId = assignment.repository.id;
-  const [gitRepos, autogradingTests, graderPool, emojiMappings] = await Promise.all([
-    ClassmojiService.gitRepo.findByRepository(classSlug!, repositoryId),
-    ClassmojiService.autogradingTest.findByRepositoryId(repositoryId),
-    // The grader pool spans every staff role that can be flagged as a grader,
-    // ASSISTANT and TEACHER, the same pair the RANDOM bulk assignment draws from.
-    ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['ASSISTANT', 'TEACHER'], {
-      is_grader: true,
-    }),
-    ClassmojiService.emojiMapping.findByClassroomId(classroom.id),
-  ]);
+  const [gitRepos, autogradingTests, graderPool, emojiMappings, classroomSettings] =
+    await Promise.all([
+      // Removed students left out, as list_submissions does (#927).
+      ClassmojiService.gitRepo.findByRepository(classSlug!, repositoryId, { onRosterOnly: true }),
+      ClassmojiService.autogradingTest.findByRepositoryId(repositoryId),
+      // Who can be picked as a grader: the pool the RANDOM bulk assignment
+      // draws from (ASSISTANT and TEACHER marked as graders), plus the owners,
+      // who grade by hand but are never drawn automatically (#1060).
+      ClassmojiService.gitRepoAssignmentGrader.findAssignableGraders(classroom.id),
+      ClassmojiService.emojiMapping.findByClassroomId(classroom.id),
+      // Only this one number reaches the client — getClassroomSettingsForServer's
+      // own result (secrets included) never does.
+      ClassmojiService.classroom.getClassroomSettingsForServer(classroom.id),
+    ]);
+  const latePenaltyPointsPerHour = Number(classroomSettings?.late_penalty_points_per_hour ?? 0);
   const autogradingByRepo = await ClassmojiService.autogradingResult.findLatestByGitRepoIds(
     gitRepos.map(r => r.id)
   );
@@ -143,25 +161,43 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   );
 
   // What the assignment modal needs to edit this assignment.
-  const [allAssignments, modules, repositories, candidates, students, quizzesVisible] =
-    await Promise.all([
-      ClassmojiService.assignment.listForClassroom(classroom.id),
-      ClassmojiService.module.findByClassroomSlug(classSlug!),
-      ClassmojiService.repository.findByClassroomId(classroom.id),
-      ClassmojiService.module.getCandidateContent(classroom.id),
-      ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['STUDENT']),
-      loadQuizzesVisible(classroom.id),
-    ]);
+  const [
+    allAssignments,
+    modules,
+    repositories,
+    candidates,
+    students,
+    quizzesVisible,
+    primaryPages,
+  ] = await Promise.all([
+    ClassmojiService.assignment.listForClassroom(classroom.id),
+    ClassmojiService.module.findByClassroomSlug(classSlug!),
+    ClassmojiService.repository.findByClassroomId(classroom.id),
+    ClassmojiService.module.getCandidateContent(classroom.id),
+    ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['STUDENT']),
+    loadQuizzesVisible(classroom.id),
+    // Draft-inclusive, unlike the student instructions screen: an owner or
+    // teacher editing a not-yet-published instructions page still needs to
+    // reach it from here.
+    ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
+      classroomId: classroom.id,
+    }),
+  ]);
+  const instructionsPage = primaryPages[assignment.id] ?? null;
 
+  // The creator's own Student view: listed like any student, tagged in the table.
+  const testStudentIds = new Set(students.filter(s => s.is_test_student).map(s => s.id));
   return {
     assignment,
-    repos,
+    repos: repos.map(repo => ({
+      ...repo,
+      is_test_student: repo.student_id != null && testStudentIds.has(repo.student_id),
+    })),
     contributors,
     // What the grader picker reads of each grader: id, login and name.
-    assistants: graderPool
-      .filter(({ is_grader }) => is_grader)
-      .map(({ id, login, name }) => ({ id, login, name })),
+    assistants: graderPool.map(({ id, login, name }) => ({ id, login, name })),
     emojiMappings,
+    latePenaltyPointsPerHour,
     classroom: classroomForClient(classroom),
     rolePrefix,
     // Feedback is written where the classroom takes changes, never while
@@ -181,89 +217,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // modal binds no quiz: a quiz's assignment is made in the quiz form.)
     candidates: quizzesVisible ? candidates : { ...candidates, quizzes: [] },
     boundFormIds: allAssignments.map(a => a.form_id).filter(Boolean) as string[],
+    instructionsPage,
   };
-};
-
-/**
- * Grader changes from the table. Assistants can open the page (they grade
- * here), but only owners and teachers decide who grades what. Each change is
- * recorded by the helper that makes it, for the gate's user and role.
- */
-export const action = async ({ request, params }: Route.ActionArgs) => {
-  const classSlug = params.class!;
-
-  const gate = await requireClassroomTeachingTeam(request, classSlug, {
-    resourceType: 'ASSIGNMENT',
-    action: 'manage_graders',
-  });
-  const { classroom, membership } = gate;
-  await recordMutationRefusal(
-    request,
-    { userId: gate.userId, classroom, role: membership?.role },
-    'web:admin.assignments_.$id'
-  );
-  assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
-  if (membership!.role !== 'OWNER' && membership!.role !== 'TEACHER') {
-    await recordRefusal(
-      request,
-      { userId: gate.userId, classroom, role: membership?.role },
-      { tool: 'web:admin.assignments_.$id', reason: 'role' }
-    );
-    throw new Response('Only owners and teachers can change graders', { status: 403 });
-  }
-
-  const data = await request.json();
-
-  // Only the ids in the body are used: the submission is loaded from this
-  // classroom and this page's assignment, and the repo name, issue number and
-  // grader login that reach GitHub are the stored ones.
-  const scope = {
-    classroomId: classroom.id,
-    gitOrganization: classroom.git_organization,
-    gitRepoAssignmentId: data?.repoAssignmentId,
-    graderId: data?.graderId,
-    assignmentId: params.id!,
-  };
-  const SUBMISSION_NOT_FOUND = 'Submission not found.';
-
-  return namedAction(request, {
-    async addGrader() {
-      const result = await HelperService.addGraderInClassroom({
-        ...scope,
-        actor: await auditActor(request, gate, 'web:graders.add'),
-      });
-      if (result.status === 'submission_not_found') {
-        return { action: ActionTypes.ADD_GRADER, error: SUBMISSION_NOT_FOUND };
-      }
-      if (result.status === 'grader_not_eligible') {
-        return {
-          action: ActionTypes.ADD_GRADER,
-          error: 'That person is not a grader in this classroom.',
-        };
-      }
-      return {
-        action: ActionTypes.ADD_GRADER,
-        success: result.status === 'already_assigned' ? 'Already assigned' : 'Grader added',
-      };
-    },
-
-    async removeGrader() {
-      const result = await HelperService.removeGraderInClassroom({
-        ...scope,
-        actor: await auditActor(request, gate, 'web:graders.remove'),
-      });
-      if (result.status === 'submission_not_found') {
-        return { action: ActionTypes.REMOVE_GRADER, error: SUBMISSION_NOT_FOUND };
-      }
-      if (result.status === 'grader_not_assigned') {
-        return {
-          action: ActionTypes.REMOVE_GRADER,
-          error: 'That grader is not assigned to this submission.',
-        };
-      }
-      return { action: ActionTypes.REMOVE_GRADER, success: 'Grader removed' };
-    },
-  });
 };
 
 const FILTERS: Array<{ key: SubmissionFilter; label: string }> = [
@@ -274,10 +229,10 @@ const FILTERS: Array<{ key: SubmissionFilter; label: string }> = [
 ];
 
 const Stat = ({ label, value, tone }: { label: string; value: React.ReactNode; tone?: string }) => (
-  <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-0.5">
+  <Panel className="px-4 py-3 flex flex-col gap-0.5">
     <span className="text-xs font-medium text-ink-3">{label}</span>
     <span className={`text-xl font-bold tabular-nums ${tone ?? 'text-ink-1'}`}>{value}</span>
-  </div>
+  </Panel>
 );
 
 const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
@@ -287,6 +242,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     contributors,
     assistants,
     emojiMappings,
+    latePenaltyPointsPerHour,
     classroom,
     rolePrefix,
     autogradingTestCount,
@@ -296,6 +252,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     candidates,
     boundFormIds,
     canWriteFeedback,
+    instructionsPage,
   } = loaderData;
   const classSlug = classroom.slug;
   useAskMojiViewing({ kind: 'assignment', id: params.id, title: assignment.title });
@@ -316,6 +273,11 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
   const isIndividual = repository.type === 'INDIVIDUAL';
   const isAdmin = rolePrefix === 'admin';
   const canManage = isAdmin || rolePrefix === 'teacher';
+  // Assistants have no page-editor route to land on, but they do have a
+  // read-only reader (`assistant.$class_.pages_.$pageId`, re-exporting the
+  // student route's reader, whose `canViewDrafts` already admits ASSISTANT):
+  // they see the same "Instructions" fact, just linked to that instead.
+  const canViewInstructions = canManage || rolePrefix === 'assistant';
   const gitOrgLogin = classroom.git_organization?.login;
   const rows = repos as unknown as SubmissionsRepo[];
 
@@ -350,6 +312,15 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
     });
   }, [rows, filter, query, isIndividual]);
 
+  // Independent of the search box, like the stat tiles above.
+  const filterCounts = useMemo(() => {
+    const counts = {} as Record<SubmissionFilter, number>;
+    for (const f of FILTERS) {
+      counts[f.key] = rows.filter(repo => matchesFilter(repo, f.key)).length;
+    }
+    return counts;
+  }, [rows]);
+
   // Scope the loading state to the autograde request (the fetcher is shared).
   const isAutograding =
     fetcher!.state !== 'idle' && (fetcher!.formAction ?? '').includes('/autograde');
@@ -383,9 +354,16 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
       icon: <IconRobot size={15} />,
       disabled: !autogradingTestCount || isAutograding,
     },
-    { type: 'divider' },
-    { key: 'edit-repo', label: `Edit ${terms.repo}` },
-    { key: 'update-repos', label: `Update student ${terms.repos}` },
+    // Repository management (editing its config, pushing template updates to
+    // student repos): owner only, like the /admin/repos screens themselves —
+    // a teacher can't browse those screens even if they could reach this menu.
+    ...(isAdmin
+      ? [
+          { type: 'divider' as const },
+          { key: 'edit-repo', label: `Edit ${terms.repo}` },
+          { key: 'update-repos', label: `Update student ${terms.repos}` },
+        ]
+      : []),
     // Team repos: who wrote what. Owner only, like the actions they call.
     ...(isAdmin && !isIndividual
       ? [
@@ -426,33 +404,43 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
   const due = assignment.student_deadline
     ? dayjs(assignment.student_deadline).format('ddd MMM D, h:mm A')
     : null;
+  const gradingDue = assignment.grader_deadline
+    ? dayjs(assignment.grader_deadline).format('ddd MMM D, h:mm A')
+    : null;
+
+  // This page is reached from several screens (the module card, Repositories,
+  // Calendar, the flat Assignments list, Grading); the breadcrumb leads back
+  // to whichever one linked here (its link carries `?from=<section>`, read
+  // the same way the sidebar reads it to light up that section instead of
+  // Assignments), Modules by default where none did.
+  const navFrom = navFromItem(searchParams.toString());
+  const backTo = navFrom
+    ? `/${rolePrefix}/${classSlug}${navFrom.link}`
+    : `/${rolePrefix}/${classSlug}/modules`;
+  const backLabel = navFrom?.label ?? 'Modules';
 
   return (
     <div className="min-h-full relative">
       {/* Breadcrumb */}
-      <nav
-        aria-label="Breadcrumb"
-        className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
-      >
-        <button
-          type="button"
-          onClick={() => navigate(`/${rolePrefix}/${classSlug}/modules`)}
-          className="hover:text-ink-1"
-          aria-label="Back to modules"
-        >
-          <IconChevronLeft size={18} />
-        </button>
-        <Link to={`/${rolePrefix}/${classSlug}/modules`} className="hover:text-ink-1">
-          Modules
-        </Link>
-        <span className="text-ink-3">/</span>
-        <span className="truncate max-w-[16rem]">{assignment.module.title}</span>
-        <span className="text-ink-3">/</span>
-        <span className="font-semibold text-ink-1">{assignment.title}</span>
-        <Tag color={assignment.is_published ? 'green' : 'orange'} className="m-0 ml-1 font-medium">
-          {assignment.is_published ? 'Published' : 'Draft'}
-        </Tag>
-      </nav>
+      <BreadcrumbTrail
+        onBack={() => navigate(backTo)}
+        backLabel={`Back to ${backLabel.toLowerCase()}`}
+        items={[
+          { key: 'root', label: backLabel, to: backTo },
+          // Only the module this assignment is reached FROM is worth a crumb:
+          // show it when navFrom is unset (Modules is this page's own default)
+          // or explicitly 'modules', never when it names another section.
+          ...(!navFrom || navFrom.section === 'modules'
+            ? [{ key: 'module', label: assignment.module.title }]
+            : []),
+          { key: 'current', label: assignment.title },
+        ]}
+        action={
+          <Pill hue={assignment.is_published ? 'mint' : 'honey'} className="ml-1">
+            {assignment.is_published ? 'Published' : 'Draft'}
+          </Pill>
+        }
+      />
 
       {/* Header: facts on the left, controls on the right */}
       <div className="flex items-start justify-between gap-4 mb-4 flex-wrap">
@@ -476,15 +464,41 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
                 {repository.title}
               </a>
             </span>
+            {canViewInstructions && (
+              <span className="inline-flex items-center gap-1">
+                Instructions{' '}
+                {instructionsPage ? (
+                  <>
+                    <Link
+                      to={`/${rolePrefix}/${classSlug}/pages/${instructionsPage.id}?assignmentId=${assignment.id}${navFrom ? `&from=${navFrom.section}` : ''}`}
+                      className="text-ink-1 font-medium hover:underline underline-offset-2"
+                    >
+                      {instructionsPage.title}
+                    </Link>
+                    {instructionsPage.is_draft && (
+                      <Tooltip title="Draft — not visible to students yet">
+                        <IconEyeOff size={14} className="text-ink-4 shrink-0" />
+                      </Tooltip>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-ink-1 font-medium">No instructions yet</span>
+                )}
+              </span>
+            )}
             <span>
               Due <span className="text-ink-1 font-medium">{due ?? 'No deadline'}</span>
             </span>
             <span>
+              Grading due{' '}
+              <span className="text-ink-1 font-medium">{gradingDue ?? 'No deadline'}</span>
+            </span>
+            <span>
               Weight <span className="text-ink-1 font-medium">{assignment.weight}%</span>
               {assignment.is_extra_credit && (
-                <Tag color="green" variant="filled" className="text-xs m-0 ml-1">
+                <Pill hue="mint" className="ml-1">
                   EC
-                </Tag>
+                </Pill>
               )}
             </span>
             {
@@ -514,15 +528,13 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
               pendingReleased={pendingRelease?.released ?? null}
               onChange={handleGradeRelease}
             />
-            {isAdmin && (
-              <Button
-                onClick={() => navigate(`${pathname.replace(/\/$/, '')}/assign-graders`)}
-                disabled={assistants.length === 0}
-              >
-                Assign graders
-              </Button>
-            )}
-            <Button type="primary" onClick={() => setEditing(true)}>
+            <Button
+              onClick={() => navigate(`${pathname.replace(/\/$/, '')}/assign-graders`)}
+              disabled={assistants.length === 0}
+            >
+              Assign graders
+            </Button>
+            <Button variant="primary" onClick={() => setEditing(true)}>
               Edit assignment
             </Button>
             <Dropdown
@@ -530,7 +542,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
               placement="bottomRight"
               menu={{ items: moreItems, onClick: onMoreClick }}
             >
-              <Button aria-label="More actions" icon={<IconDotsVertical size={16} />} />
+              <IconMore label="More actions" />
             </Dropdown>
           </div>
         )}
@@ -561,38 +573,25 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
       </div>
 
       {/* Toolbar */}
-      <div className="flex items-center gap-3 mb-3 flex-wrap">
+      <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+        <SegmentedControl
+          items={FILTERS.map(f => ({ key: f.key, label: f.label, count: filterCounts[f.key] }))}
+          activeKey={filter}
+          onChange={setFilter}
+          ariaLabel="Filter submissions"
+        />
         <SearchInput
           query={query}
           setQuery={setQuery}
           placeholder={isIndividual ? 'Search students' : 'Search teams'}
-          className="w-64"
+          // antd's width:100% rule ties a Tailwind width class at the same
+          // specificity; the inline `width` prop always wins.
+          className=""
+          width="18rem"
         />
-        <div
-          role="tablist"
-          aria-label="Filter submissions"
-          className="flex gap-1 p-1 rounded-lg bg-stone-100 dark:bg-neutral-800"
-        >
-          {FILTERS.map(f => (
-            <button
-              key={f.key}
-              type="button"
-              role="tab"
-              aria-selected={filter === f.key}
-              onClick={() => setFilter(f.key)}
-              className={`h-7 px-2.5 rounded-md text-xs font-medium transition-colors ${
-                filter === f.key
-                  ? 'bg-white dark:bg-neutral-900 text-ink-1 ring-1 ring-line'
-                  : 'text-ink-2 hover:text-ink-1'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-2 sm:p-3">
+      <Panel className="p-2 sm:p-3 overflow-x-auto">
         <SubmissionsTable
           autogradingEnabled={autogradingTestCount > 0}
           repositoryType={repository.type}
@@ -600,6 +599,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           repos={visible}
           assistants={assistants as Parameters<typeof SubmissionsTable>[0]['assistants']}
           emojiMappings={emojiMappings as Record<string, unknown>}
+          latePenaltyPointsPerHour={latePenaltyPointsPerHour}
           org={gitOrgLogin ?? ''}
           contributors={contributors}
           canManageGraders={canManage}
@@ -607,7 +607,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           canWriteFeedback={canWriteFeedback}
           total={rows.length}
         />
-      </div>
+      </Panel>
 
       <AssignmentFormModal
         open={editing}

@@ -1,25 +1,36 @@
-import { createHash } from 'node:crypto';
-import { betterAuth } from 'better-auth';
-import { APIError, createAuthMiddleware, getSession, isAPIError } from 'better-auth/api';
-import { prismaAdapter } from 'better-auth/adapters/prisma';
-import { admin, emailOTP, jwt } from 'better-auth/plugins';
-import { mcp } from '@better-auth/mcp';
-import { getOAuthProviderState, verifyOAuthQueryParams } from '@better-auth/oauth-provider';
-import { cimd } from '@better-auth/cimd';
-import { fetchClientMetadataResource } from '@better-auth/cimd/node';
-import getPrisma from '@classmoji/database';
-import type { AskMojiAccess } from '@classmoji/services';
-import type { Role } from '@classmoji/database/client';
-import * as auditService from '@classmoji/services/audit';
-import * as authEmailService from '@classmoji/services/auth-email';
-import * as classroomService from '@classmoji/services/classroom';
-import * as classroomMembershipService from '@classmoji/services/classroom-membership';
-import * as githubUserTokenService from '@classmoji/services/github-user-token';
-import * as subscriptionService from '@classmoji/services/subscription';
-import { clientIpHeader } from '@classmoji/utils';
-import { noteSeen } from './lastSeen.ts';
-import { onAuthApiError } from './apiErrorHook.ts';
-import { rememberSessionImpersonator, sessionImpersonator } from './requestImpersonator.ts';
+import { createHash } from "node:crypto";
+import { betterAuth } from "better-auth";
+import {
+  APIError,
+  createAuthMiddleware,
+  getSession,
+  isAPIError,
+} from "better-auth/api";
+import { prismaAdapter } from "better-auth/adapters/prisma";
+import { admin, emailOTP, jwt } from "better-auth/plugins";
+import { mcp } from "@better-auth/mcp";
+import {
+  getOAuthProviderState,
+  verifyOAuthQueryParams,
+} from "@better-auth/oauth-provider";
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import getPrisma from "@classmoji/database";
+import type { AskMojiAccess } from "@classmoji/services";
+import type { Role } from "@classmoji/database/client";
+import * as auditService from "@classmoji/services/audit";
+import * as authEmailService from "@classmoji/services/auth-email";
+import * as classroomService from "@classmoji/services/classroom";
+import * as classroomMembershipService from "@classmoji/services/classroom-membership";
+import * as githubUserTokenService from "@classmoji/services/github-user-token";
+import * as subscriptionService from "@classmoji/services/subscription";
+import { clientIpHeader } from "@classmoji/utils";
+import { noteSeen } from "./lastSeen.ts";
+import { onAuthApiError } from "./apiErrorHook.ts";
+import {
+  rememberSessionImpersonator,
+  sessionImpersonator,
+} from "./requestImpersonator.ts";
 
 // The signing secret and the cookie prefix live in ./secret.ts so that modules
 // which only need to sign something (./siteReturnToken.ts) can share them
@@ -31,8 +42,11 @@ import {
   COOKIE_DOMAIN,
   COOKIE_PREFIX,
   sessionTokenFromCookieHeader,
-} from './secret.ts';
-import { GITLAB_INSTANCE_CALLBACK_PATH, gitlabInstances } from './gitlabInstances.ts';
+} from "./secret.ts";
+import {
+  GITLAB_INSTANCE_CALLBACK_PATH,
+  gitlabInstances,
+} from "./gitlabInstances.ts";
 import {
   APP_CONNECTION_PATHS,
   OAUTH_CONSENT_PATH,
@@ -41,7 +55,7 @@ import {
   OAUTH_AUTHORIZE_PATH,
   type AppConnectionSession,
   type BeforeHookContextChange,
-} from './appConnectionGuard.ts';
+} from "./appConnectionGuard.ts";
 import {
   dpopProofIgnored,
   OAUTH_REGISTER_PATH,
@@ -54,31 +68,36 @@ import {
   refuseDpopBoundRegistration,
   resourceParamChange,
   type OAuthRuleContext,
-} from './oauthRequestRules.ts';
-import { AUTH_ISSUER, MCP_RESOURCE } from './mcpResource.ts';
-import { DCR_CLIENT_NAME_MAX } from './oauthRedirect.ts';
-import { mapGitHubProfile, mapGitLabProfile, onAccountCreated } from './providerProfile.ts';
+} from "./oauthRequestRules.ts";
+import { AUTH_ISSUER, MCP_RESOURCE } from "./mcpResource.ts";
+import { DCR_CLIENT_NAME_MAX } from "./oauthRedirect.ts";
+import {
+  mapGitHubProfile,
+  mapGitLabProfile,
+  onAccountCreated,
+} from "./providerProfile.ts";
 
 export { AUTH_SECRET, COOKIE_PREFIX };
-export { CONNECT_APP_VIEWING_AS_MESSAGE } from './appConnectionGuard.ts';
-export { AUTH_ISSUER, MCP_RESOURCE } from './mcpResource.ts';
+export { CONNECT_APP_VIEWING_AS_MESSAGE } from "./appConnectionGuard.ts";
+export { AUTH_ISSUER, MCP_RESOURCE } from "./mcpResource.ts";
 export {
   BACKCHANNEL_LOGOUT_REFUSED_MESSAGE,
   DPOP_REFUSED_MESSAGE,
   OAUTH_SCOPES,
   RESOURCE_REFUSED_MESSAGE,
-} from './oauthRequestRules.ts';
+} from "./oauthRequestRules.ts";
 // The authorization server's discovery documents, for the webapp's root
 // `/.well-known/*` routes (better-auth serves them only under its basePath).
 export {
   oauthProviderAuthServerMetadata,
   oauthProviderOpenIdConfigMetadata,
-} from '@better-auth/oauth-provider';
+} from "@better-auth/oauth-provider";
+import { AUTH_BASE_PATH, OAUTH_PATHS_NOT_USED } from "./oauthHttp.ts";
 
 // The resource server's check of the access tokens this server signs
 // (apps/mcp/src/auth/jwtAccessToken.ts), against the keys `auth.api.getJwks`
 // reads in process.
-export { verifyJwsAccessToken } from 'better-auth/oauth2';
+export { verifyJwsAccessToken } from "better-auth/oauth2";
 
 /** The session `lookupSessionForHook` returns: what the hooks below read of it. */
 type HookSession =
@@ -109,13 +128,15 @@ async function lookupSessionForHook(
     context: { session?: unknown };
     headers?: Headers;
   },
-  { fromDatabase = false }: { fromDatabase?: boolean } = {}
+  { fromDatabase = false }: { fromDatabase?: boolean } = {},
 ): Promise<HookSession> {
   const previous = ctx.context.session;
   try {
-    const result = await (getSession() as unknown as (c: unknown) => Promise<unknown>)({
+    const result = await (
+      getSession() as unknown as (c: unknown) => Promise<unknown>
+    )({
       ...ctx,
-      method: 'GET',
+      method: "GET",
       asResponse: false,
       headers: ctx.headers,
       returnHeaders: false,
@@ -178,7 +199,7 @@ async function lookupViewAsSessionsForHook(ctx: {
 }
 
 const isViewingAs = (sessions: readonly HookSession[]) =>
-  sessions.some(read => read?.session?.impersonatedBy);
+  sessions.some((read) => read?.session?.impersonatedBy);
 
 /**
  * Platform admins, by User.id, from `PLATFORM_ADMIN_USER_IDS` (comma-separated).
@@ -196,9 +217,11 @@ const isViewingAs = (sessions: readonly HookSession[]) =>
  * Read at module load, so changes need a restart. That is intentional — this is
  * deployment configuration, not runtime state.
  */
-export const PLATFORM_ADMIN_USER_IDS: string[] = (process.env.PLATFORM_ADMIN_USER_IDS ?? '')
-  .split(',')
-  .map(id => id.trim())
+export const PLATFORM_ADMIN_USER_IDS: string[] = (
+  process.env.PLATFORM_ADMIN_USER_IDS ?? ""
+)
+  .split(",")
+  .map((id) => id.trim())
   .filter(Boolean);
 
 /**
@@ -207,7 +230,7 @@ export const PLATFORM_ADMIN_USER_IDS: string[] = (process.env.PLATFORM_ADMIN_USE
  * in any case, so `admin`, `Admin` and `user,admin` all count.
  */
 export function roleIncludesAdmin(role: unknown): boolean {
-  return typeof role === 'string' && /admin/i.test(role);
+  return typeof role === "string" && /admin/i.test(role);
 }
 
 /**
@@ -235,63 +258,27 @@ export const VIEW_AS_ADMIN_REFUSED_MESSAGE = "You can't view as another admin.";
 
 /** The admin plugin's endpoints no app calls; `disabledPaths` turns them off. */
 export const ADMIN_PATHS_NOT_USED = [
-  '/admin/set-role',
-  '/admin/get-user',
-  '/admin/create-user',
-  '/admin/update-user',
-  '/admin/list-users',
-  '/admin/list-user-sessions',
-  '/admin/unban-user',
-  '/admin/ban-user',
-  '/admin/revoke-user-session',
-  '/admin/revoke-user-sessions',
-  '/admin/remove-user',
-  '/admin/set-user-password',
-  '/admin/has-permission',
+  "/admin/set-role",
+  "/admin/get-user",
+  "/admin/create-user",
+  "/admin/update-user",
+  "/admin/list-users",
+  "/admin/list-user-sessions",
+  "/admin/unban-user",
+  "/admin/ban-user",
+  "/admin/revoke-user-session",
+  "/admin/revoke-user-sessions",
+  "/admin/remove-user",
+  "/admin/set-user-password",
+  "/admin/has-permission",
 ] as const;
 
-/**
- * The authorization server's endpoints (oauth-provider, and the jwt plugin's
- * `/token`) that no client or page uses; `disabledPaths` turns them off.
- *   - client management (create, read, list, update, delete, rotate): clients
- *     register themselves at /oauth2/register or by a Client ID Metadata
- *     Document, and `clientPrivileges` refuses the rest anyway;
- *   - consents (read, list, update, delete): a user's own connections are
- *     shown and removed by Classmoji's own pages and tools;
- *   - end-session (RP-initiated logout), userinfo and introspection: the MCP
- *     server verifies access tokens itself, and nothing signs out through a
- *     client;
- *   - the public client lookups and /oauth2/continue: the consent page reads
- *     the client on the server, and no account-selection, sign-up or
- *     post-sign-in page is configured to continue from;
- *   - `/token` (a session's JWT): nothing asks for one.
- * Kept: /oauth2/authorize, /oauth2/consent, /oauth2/token, /oauth2/register,
- * /oauth2/revoke, `/jwks` and the discovery documents.
- */
-export const OAUTH_PATHS_NOT_USED = [
-  '/oauth2/create-client',
-  '/oauth2/get-client',
-  '/oauth2/get-clients',
-  '/oauth2/update-client',
-  '/oauth2/delete-client',
-  '/oauth2/client/rotate-secret',
-  '/oauth2/client/rotate-keys',
-  '/oauth2/get-consent',
-  '/oauth2/get-consents',
-  '/oauth2/update-consent',
-  '/oauth2/delete-consent',
-  '/oauth2/end-session',
-  '/oauth2/end-session/confirm',
-  '/oauth2/userinfo',
-  '/oauth2/introspect',
-  '/oauth2/public-client',
-  '/oauth2/public-client-prelogin',
-  '/oauth2/continue',
-  '/token',
-] as const;
+// The list lives with the discovery documents' filter, which leaves these
+// paths out of what it advertises (./oauthHttp.ts).
+export { OAUTH_PATHS_NOT_USED };
 
 export const VIEW_AS_PLATFORM_ADMINS_ONLY_MESSAGE =
-  'Only platform admins can view as another user.';
+  "Only platform admins can view as another user.";
 
 /**
  * "View as" (the admin plugin's /admin/impersonate-user) is started only by a
@@ -321,18 +308,25 @@ async function refuseViewingAsAnAdmin(ctx: {
   body?: unknown;
 }): Promise<void> {
   const { cached, stored } = await lookupBothSessionsForHook(ctx);
-  const callers = [cached, stored].filter(read => read?.user?.id);
+  const callers = [cached, stored].filter((read) => read?.user?.id);
   if (callers.length === 0) return;
   if (
     !stored?.user?.id ||
     (cached?.user?.id && String(cached.user.id) !== String(stored.user.id)) ||
-    callers.some(read => read?.session?.impersonatedBy || !mayViewAs(String(read?.user?.id)))
+    callers.some(
+      (read) =>
+        read?.session?.impersonatedBy || !mayViewAs(String(read?.user?.id)),
+    )
   ) {
-    throw new APIError('FORBIDDEN', { message: VIEW_AS_PLATFORM_ADMINS_ONLY_MESSAGE });
+    throw new APIError("FORBIDDEN", {
+      message: VIEW_AS_PLATFORM_ADMINS_ONLY_MESSAGE,
+    });
   }
-  const targetId = String((ctx.body as { userId?: unknown } | undefined)?.userId);
+  const targetId = String(
+    (ctx.body as { userId?: unknown } | undefined)?.userId,
+  );
   if (await isAdminUser(targetId)) {
-    throw new APIError('FORBIDDEN', { message: VIEW_AS_ADMIN_REFUSED_MESSAGE });
+    throw new APIError("FORBIDDEN", { message: VIEW_AS_ADMIN_REFUSED_MESSAGE });
   }
 }
 
@@ -341,9 +335,9 @@ async function refuseViewingAsAnAdmin(ctx: {
  * plugin's /gitlab-instance/link) or unlinking one (/unlink-account).
  */
 export const ACCOUNT_LINK_PATHS: ReadonlySet<string> = new Set([
-  '/link-social',
-  '/gitlab-instance/link',
-  '/unlink-account',
+  "/link-social",
+  "/gitlab-instance/link",
+  "/unlink-account",
 ]);
 
 /**
@@ -351,9 +345,9 @@ export const ACCOUNT_LINK_PATHS: ReadonlySet<string> = new Set([
  * email-verification, sign-in or forget-password; the sign-in page only ever
  * sends email-verification there, and `hooks.before` refuses the others.
  */
-export const SEND_VERIFICATION_OTP_PATH = '/email-otp/send-verification-otp';
+export const SEND_VERIFICATION_OTP_PATH = "/email-otp/send-verification-otp";
 
-export const UNSUPPORTED_CODE_TYPE_MESSAGE = 'Unsupported code type.';
+export const UNSUPPORTED_CODE_TYPE_MESSAGE = "Unsupported code type.";
 
 export const ACCOUNT_LINK_VIEWING_AS_MESSAGE =
   "Connecting or removing a sign-in account isn't available while viewing as another user.";
@@ -364,11 +358,11 @@ export const ACCOUNT_LINK_VIEWING_AS_MESSAGE =
  * /admin/stop-impersonating is not among them.
  */
 export const ACCOUNT_CHANGE_PATHS: ReadonlySet<string> = new Set([
-  '/change-password',
-  '/update-user',
-  '/revoke-session',
-  '/revoke-sessions',
-  '/revoke-other-sessions',
+  "/change-password",
+  "/update-user",
+  "/revoke-session",
+  "/revoke-sessions",
+  "/revoke-other-sessions",
 ]);
 
 export const ACCOUNT_CHANGE_VIEWING_AS_MESSAGE =
@@ -384,10 +378,10 @@ export const ACCOUNT_CHANGE_VIEWING_AS_MESSAGE =
  */
 async function refuseWhileViewingAs(
   ctx: { context: { session?: unknown }; headers?: Headers },
-  message: string
+  message: string,
 ): Promise<void> {
   if (isViewingAs(await lookupViewAsSessionsForHook(ctx))) {
-    throw new APIError('FORBIDDEN', { message });
+    throw new APIError("FORBIDDEN", { message });
   }
 }
 
@@ -402,14 +396,26 @@ async function refuseWhileViewingAs(
  * `auth.api.getSession` runs `hooks.before` itself; hooks use
  * lookupViewAsSessionsForHook.
  */
-export async function isViewingAsAnotherUser(headers: Headers): Promise<boolean> {
-  const cached = await auth.api.getSession({ headers, query: { disableRefresh: true } });
-  if ((cached?.session as { impersonatedBy?: unknown } | undefined)?.impersonatedBy) return true;
+export async function isViewingAsAnotherUser(
+  headers: Headers,
+): Promise<boolean> {
+  const cached = await auth.api.getSession({
+    headers,
+    query: { disableRefresh: true },
+  });
+  if (
+    (cached?.session as { impersonatedBy?: unknown } | undefined)
+      ?.impersonatedBy
+  )
+    return true;
   const stored = await auth.api.getSession({
     headers,
     query: { disableRefresh: true, disableCookieCache: true },
   });
-  return Boolean((stored?.session as { impersonatedBy?: unknown } | undefined)?.impersonatedBy);
+  return Boolean(
+    (stored?.session as { impersonatedBy?: unknown } | undefined)
+      ?.impersonatedBy,
+  );
 }
 
 /**
@@ -422,16 +428,21 @@ export async function isViewingAsAnotherUser(headers: Headers): Promise<boolean>
  * against the secret oauth-provider signs with (`verifyOAuthQueryParams`,
  * `(await auth.$context).secret`); null otherwise.
  */
-export async function verifiedAuthorizationQuery(search: string): Promise<URLSearchParams | null> {
+export async function verifiedAuthorizationQuery(
+  search: string,
+): Promise<URLSearchParams | null> {
   const params = new URLSearchParams(search);
-  const named = new Set(params.getAll('ba_param'));
-  if (!params.has('sig') || named.size === 0) return null;
+  const named = new Set(params.getAll("ba_param"));
+  if (!params.has("sig") || named.size === 0) return null;
   const signed = new URLSearchParams();
   for (const [key, value] of params) {
-    if (key === 'sig' || key === 'ba_param' || named.has(key)) signed.append(key, value);
+    if (key === "sig" || key === "ba_param" || named.has(key))
+      signed.append(key, value);
   }
   const { secret } = await auth.$context;
-  return (await verifyOAuthQueryParams(signed.toString(), secret)) ? signed : null;
+  return (await verifyOAuthQueryParams(signed.toString(), secret))
+    ? signed
+    : null;
 }
 
 /** The session row fields "View as" auditing reads. */
@@ -452,13 +463,13 @@ interface ViewAsSessionRow {
  * id.
  */
 function viewAsEndRowId(sessionId: string): string {
-  const bytes = createHash('sha256')
+  const bytes = createHash("sha256")
     .update(`impersonate.end:${sessionId}`)
     .digest()
     .subarray(0, 16);
   bytes[6] = (bytes[6]! & 0x0f) | 0x80;
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = bytes.toString('hex');
+  const hex = bytes.toString("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
@@ -482,45 +493,49 @@ function viewAsEndRowId(sessionId: string): string {
  * (`ctx.context.session`). The expiry is checked first: a stop or a read of
  * an expired row removes it under the request's own path and session.
  */
-type ViewAsEndedBy = 'admin' | 'user' | 'system' | null;
+type ViewAsEndedBy = "admin" | "user" | "system" | null;
 
 const ENDS_OWN_SESSION_PATHS: ReadonlySet<string> = new Set([
-  '/admin/stop-impersonating',
-  '/sign-out',
+  "/admin/stop-impersonating",
+  "/sign-out",
 ]);
 
 const PASSWORD_RESET_PATHS: ReadonlySet<string> = new Set([
-  '/reset-password',
-  '/email-otp/reset-password',
+  "/reset-password",
+  "/email-otp/reset-password",
 ]);
 
 /** The email sign-up endpoint (resetUnverifiedPasswordAccount runs on it). */
-export const SIGN_UP_EMAIL_PATH = '/sign-up/email';
+export const SIGN_UP_EMAIL_PATH = "/sign-up/email";
 
 function viewAsEndedBy(
   row: ViewAsSessionRow,
-  ctx: { path?: string; context?: { session?: unknown } } | null | undefined
+  ctx: { path?: string; context?: { session?: unknown } } | null | undefined,
 ): ViewAsEndedBy {
-  if (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now()) return 'system';
-  if (ctx?.path === SIGN_UP_EMAIL_PATH) return 'system';
-  if (ctx?.path && ENDS_OWN_SESSION_PATHS.has(ctx.path)) return 'admin';
+  if (row.expiresAt && new Date(row.expiresAt).getTime() <= Date.now())
+    return "system";
+  if (ctx?.path === SIGN_UP_EMAIL_PATH) return "system";
+  if (ctx?.path && ENDS_OWN_SESSION_PATHS.has(ctx.path)) return "admin";
   const current = ctx?.context?.session as
-    | { session?: { impersonatedBy?: unknown } | null; user?: { id?: unknown } | null }
+    | {
+        session?: { impersonatedBy?: unknown } | null;
+        user?: { id?: unknown } | null;
+      }
     | null
     | undefined;
   const by = current?.session?.impersonatedBy || current?.user?.id;
   if (by) {
-    if (String(by) === String(row.impersonatedBy)) return 'admin';
-    if (String(by) === String(row.userId)) return 'user';
+    if (String(by) === String(row.impersonatedBy)) return "admin";
+    if (String(by) === String(row.userId)) return "user";
     return null;
   }
-  if (ctx?.path && PASSWORD_RESET_PATHS.has(ctx.path)) return 'user';
+  if (ctx?.path && PASSWORD_RESET_PATHS.has(ctx.path)) return "user";
   return null;
 }
 
 /** Whether a Prisma write failed on a unique key (a row with that key exists). */
 const isDuplicateKeyError = (error: unknown): boolean =>
-  (error as { code?: unknown } | null)?.code === 'P2002';
+  (error as { code?: unknown } | null)?.code === "P2002";
 
 /**
  * One PlatformAuditLog row for "View as" starting (`impersonate.start`, from
@@ -540,32 +555,37 @@ const isDuplicateKeyError = (error: unknown): boolean =>
  * logged by the session delete hook, which never stops a session ending.
  */
 async function recordViewAs(
-  action: 'impersonate.start' | 'impersonate.end',
+  action: "impersonate.start" | "impersonate.end",
   session: ViewAsSessionRow,
   path: string | undefined,
-  endedBy: ViewAsEndedBy = null
+  endedBy: ViewAsEndedBy = null,
 ): Promise<void> {
   const targetId = String(session.userId);
   const target = await getPrisma().user.findUnique({
     where: { id: targetId },
     select: { name: true, email: true },
   });
-  const expiresAt = session.expiresAt ? new Date(session.expiresAt).toISOString() : null;
+  const expiresAt = session.expiresAt
+    ? new Date(session.expiresAt).toISOString()
+    : null;
   await getPrisma().platformAuditLog.create({
     data: {
-      ...(action === 'impersonate.end' && session.id
+      ...(action === "impersonate.end" && session.id
         ? { id: viewAsEndRowId(String(session.id)) }
         : {}),
       actor_id: String(session.impersonatedBy),
       action,
-      target_type: 'user',
+      target_type: "user",
       target_id: targetId,
       data: {
-        tool: action === 'impersonate.start' ? 'auth:view_as.start' : 'auth:view_as.end',
+        tool:
+          action === "impersonate.start"
+            ? "auth:view_as.start"
+            : "auth:view_as.end",
         sessionId: session.id ? String(session.id) : null,
         targetName: target?.name ?? target?.email ?? targetId,
         path: path ?? null,
-        ...(action === 'impersonate.start' ? { expiresAt } : { endedBy }),
+        ...(action === "impersonate.start" ? { expiresAt } : { endedBy }),
       },
     },
   });
@@ -581,7 +601,7 @@ export {
   SITE_RETURN_TOKEN_TTL_MS,
   SITE_RETURN_MAX_PATH_LENGTH,
   type SiteReturnPayload,
-} from './siteReturnToken.ts';
+} from "./siteReturnToken.ts";
 
 // ─── Interfaces ──────────────────────────────────────────────────────────────
 
@@ -631,7 +651,7 @@ interface AssertClassroomAccessOptions {
   requireOwnership?: boolean;
 }
 
-type SlideAccessType = 'view' | 'edit' | 'present' | 'speakerNotes';
+type SlideAccessType = "view" | "edit" | "present" | "speakerNotes";
 
 interface SlideForAccess {
   id: string;
@@ -677,12 +697,12 @@ interface SlideAccessResult {
   membership: SlideAccessMembership | null;
   userId: string | null;
   accessGrantedVia:
-    | 'public'
-    | 'membership'
-    | 'role'
-    | 'ownership'
-    | 'team_edit'
-    | 'shareCode'
+    | "public"
+    | "membership"
+    | "role"
+    | "ownership"
+    | "team_edit"
+    | "shareCode"
     | null;
   canView: boolean;
   canEdit: boolean;
@@ -692,11 +712,13 @@ interface SlideAccessResult {
   impersonatedBy: string | null;
 }
 
-type ClassroomRecord = NonNullable<Awaited<ReturnType<typeof classroomService.findBySlug>>>;
+type ClassroomRecord = NonNullable<
+  Awaited<ReturnType<typeof classroomService.findBySlug>>
+>;
 type ClassroomMembershipRecord = Awaited<
   ReturnType<typeof classroomMembershipService.findByClassroomAndUser>
 >;
-type SafeClassroomRecord = Omit<ClassroomRecord, 'settings'> & {
+type SafeClassroomRecord = Omit<ClassroomRecord, "settings"> & {
   settings: Record<string, unknown> | null;
 };
 
@@ -705,7 +727,7 @@ interface ClassroomAccessResult {
   classroom: SafeClassroomRecord;
   membership: ClassroomMembershipRecord;
   isResourceOwner: boolean;
-  accessGrantedVia: 'role' | 'ownership' | null;
+  accessGrantedVia: "role" | "ownership" | null;
   /**
    * The platform admin viewing as `userId` ("View as"), else null: for the
    * `impersonated_by` of the audit rows the caller writes.
@@ -714,7 +736,12 @@ interface ClassroomAccessResult {
 }
 
 /** Privilege order for deterministic multi-role resolution (highest first). */
-const ROLE_PRIORITY: readonly Role[] = ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'];
+const ROLE_PRIORITY: readonly Role[] = [
+  "OWNER",
+  "TEACHER",
+  "ASSISTANT",
+  "STUDENT",
+];
 
 /**
  * Resolve the CALLER's membership in a classroom, deterministically.
@@ -749,15 +776,19 @@ const ROLE_PRIORITY: readonly Role[] = ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDEN
 export const resolveHighestMembership = async (
   classroomId: string,
   userId: string,
-  roles: Role[] | null
+  roles: Role[] | null,
 ): Promise<ClassroomMembershipRecord> => {
   const candidates =
-    roles && roles.length > 0 ? ROLE_PRIORITY.filter(role => roles.includes(role)) : ROLE_PRIORITY;
+    roles && roles.length > 0
+      ? ROLE_PRIORITY.filter((role) => roles.includes(role))
+      : ROLE_PRIORITY;
 
   const found = await Promise.all(
-    candidates.map(role =>
-      classroomMembershipService.findByClassroomAndUser(classroomId, userId, [role])
-    )
+    candidates.map((role) =>
+      classroomMembershipService.findByClassroomAndUser(classroomId, userId, [
+        role,
+      ]),
+    ),
   );
   return found.find(Boolean) ?? null;
 };
@@ -780,7 +811,11 @@ function getCached<T = unknown>(key: string): T | null {
   return null;
 }
 
-function setCache(key: string, value: unknown, tokenExpiresAt: Date | null = null): void {
+function setCache(
+  key: string,
+  value: unknown,
+  tokenExpiresAt: Date | null = null,
+): void {
   // Use the earlier of: cache TTL or actual token expiration (minus refresh buffer)
   let cacheExpiry = Date.now() + TOKEN_CACHE_TTL;
   if (tokenExpiresAt) {
@@ -804,10 +839,10 @@ export function clearTokenCache(userId: string | null = null): void {
     // Also clear any session-based cache entries for this user
     for (const [key, value] of tokenCache.entries()) {
       if (
-        key.startsWith('session:') &&
-        typeof value.value === 'object' &&
+        key.startsWith("session:") &&
+        typeof value.value === "object" &&
         value.value !== null &&
-        'userId' in value.value &&
+        "userId" in value.value &&
         (value.value as { userId: string }).userId === userId
       ) {
         tokenCache.delete(key);
@@ -827,7 +862,10 @@ export function clearTokenCache(userId: string | null = null): void {
  *   in the meantime survives. The in-memory cache is cleared either way (it is
  *   re-read from the database on the next request).
  */
-export async function clearRevokedToken(userId: string, refusedToken?: string): Promise<void> {
+export async function clearRevokedToken(
+  userId: string,
+  refusedToken?: string,
+): Promise<void> {
   // Clear from memory cache (webapp session-layer cache, not the shared service).
   clearTokenCache(userId);
 
@@ -850,7 +888,9 @@ export async function clearRevokedToken(userId: string, refusedToken?: string): 
 // `bad_refresh_token` — so BetterAuth silently swallows refresh failures.)
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function getValidGitHubToken(userId: string): Promise<GitHubTokenResult | null> {
+async function getValidGitHubToken(
+  userId: string,
+): Promise<GitHubTokenResult | null> {
   return githubUserTokenService.getGitHubTokenForUser(userId);
 }
 
@@ -862,14 +902,8 @@ async function getValidGitHubToken(userId: string): Promise<GitHubTokenResult | 
  * already issued. Run when the user's password is reset or changed with
  * other sessions signed out, and when the user is banned: each of those means
  * someone else may have been using the account. One PlatformAuditLog row
- * (`oauth_grants.revoke`) when anything was deleted; counts only.
- *
- * The user's rows in the better-auth 1.4 tables go too (`oauth_access_tokens`,
- * which hold the 1.4 refresh tokens, and `oauth_consents`), while those tables
- * exist: the previous release still reads them after a rollback, and the
- * catch-up script (packages/database/scripts/catchUpOauth2Grants.ts) copies
- * what it finds there, so a connection ended here must not be left in them.
- * All in one transaction.
+ * (`oauth_grants.revoke`) when anything was deleted; counts only. The three
+ * deletions run in one transaction.
  *
  * Throws if a deletion fails, so the request reports the failure rather than
  * leaving connections in place unnoticed. The row is written after the
@@ -878,43 +912,36 @@ async function getValidGitHubToken(userId: string): Promise<GitHubTokenResult | 
  */
 export async function revokeOAuthGrants(
   userId: string,
-  reason: 'password_reset' | 'password_change' | 'ban',
-  { actorId = null, path = null }: { actorId?: string | null; path?: string | null } = {}
+  reason: "password_reset" | "password_change" | "ban",
+  {
+    actorId = null,
+    path = null,
+  }: { actorId?: string | null; path?: string | null } = {},
 ): Promise<void> {
   const prisma = getPrisma();
-  const [refreshTokens, accessTokens, consents, legacyTokens, legacyConsents] =
-    await prisma.$transaction([
-      prisma.oauthRefreshToken.deleteMany({ where: { userId } }),
-      prisma.oauthAccessToken.deleteMany({ where: { userId } }),
-      prisma.oauthConsent.deleteMany({ where: { userId } }),
-      prisma.legacyOauthAccessToken.deleteMany({ where: { userId } }),
-      prisma.legacyOauthConsent.deleteMany({ where: { userId } }),
-    ]);
-  const deleted =
-    refreshTokens.count +
-    accessTokens.count +
-    consents.count +
-    legacyTokens.count +
-    legacyConsents.count;
+  const [refreshTokens, accessTokens, consents] = await prisma.$transaction([
+    prisma.oauthRefreshToken.deleteMany({ where: { userId } }),
+    prisma.oauthAccessToken.deleteMany({ where: { userId } }),
+    prisma.oauthConsent.deleteMany({ where: { userId } }),
+  ]);
+  const deleted = refreshTokens.count + accessTokens.count + consents.count;
   if (deleted === 0) return;
   // After the deletions have committed: a failed write is tried once more and
   // then logged (`audit_miss`), never thrown, so the request still answers as
   // the ended connections say it should.
   await auditService.recordPlatformAudit({
     actor_id: actorId,
-    action: 'oauth_grants.revoke',
-    target_type: 'user',
+    action: "oauth_grants.revoke",
+    target_type: "user",
     target_id: userId,
     classroom_id: null,
     data: {
-      tool: 'auth:oauth_grants.revoke',
+      tool: "auth:oauth_grants.revoke",
       reason,
       path,
       refreshTokens: refreshTokens.count,
       accessTokens: accessTokens.count,
       consents: consents.count,
-      legacyTokens: legacyTokens.count,
-      legacyConsents: legacyConsents.count,
     },
   });
 }
@@ -959,42 +986,48 @@ async function resetUnverifiedPasswordAccount(user: {
 }): Promise<void> {
   if (user.emailVerified) return;
   const prisma = getPrisma();
-  const { passwordsRemoved, sessionTokens } = await prisma.$transaction(async tx => {
-    const cleared = await tx.user.updateMany({
-      where: {
-        id: user.id,
-        emailVerified: false,
-        accounts: { some: { provider_id: 'credential' } },
-      },
-      data: { image: null, school_id: null },
-    });
-    if (cleared.count === 0) return { passwordsRemoved: 0, sessionTokens: [] };
-    const { count } = await tx.account.deleteMany({
-      where: { user_id: user.id, provider_id: 'credential' },
-    });
-    if (count === 0) return { passwordsRemoved: 0, sessionTokens: [] };
-    const sessions = await tx.session.findMany({
-      where: { user_id: user.id },
-      select: { token: true },
-    });
-    return { passwordsRemoved: count, sessionTokens: sessions.map(session => session.token) };
-  });
+  const { passwordsRemoved, sessionTokens } = await prisma.$transaction(
+    async (tx) => {
+      const cleared = await tx.user.updateMany({
+        where: {
+          id: user.id,
+          emailVerified: false,
+          accounts: { some: { provider_id: "credential" } },
+        },
+        data: { image: null, school_id: null },
+      });
+      if (cleared.count === 0)
+        return { passwordsRemoved: 0, sessionTokens: [] };
+      const { count } = await tx.account.deleteMany({
+        where: { user_id: user.id, provider_id: "credential" },
+      });
+      if (count === 0) return { passwordsRemoved: 0, sessionTokens: [] };
+      const sessions = await tx.session.findMany({
+        where: { user_id: user.id },
+        select: { token: true },
+      });
+      return {
+        passwordsRemoved: count,
+        sessionTokens: sessions.map((session) => session.token),
+      };
+    },
+  );
   if (passwordsRemoved === 0) return;
   if (sessionTokens.length > 0) {
     await (await auth.$context).internalAdapter.deleteSessions(sessionTokens);
   }
   await auditService.recordPlatformAudit({
     actor_id: null,
-    action: 'sign_up.unverified_reset',
-    target_type: 'user',
+    action: "sign_up.unverified_reset",
+    target_type: "user",
     target_id: user.id,
     classroom_id: null,
     data: {
-      tool: 'auth:sign_up.unverified_reset',
+      tool: "auth:sign_up.unverified_reset",
       path: SIGN_UP_EMAIL_PATH,
       passwordsRemoved,
       sessionsEnded: sessionTokens.length,
-      cleared: ['image', 'school_id'],
+      cleared: ["image", "school_id"],
     },
   });
 }
@@ -1027,12 +1060,18 @@ export interface BeforeHookRule {
    * Throws an APIError to refuse the request, or returns nothing, or returns
    * a context change for better-auth to merge before the endpoint runs.
    */
-  run(ctx: BeforeHookContext): Promise<BeforeHookContextChange | undefined | void>;
+  run(
+    ctx: BeforeHookContext,
+  ): Promise<BeforeHookContextChange | undefined | void>;
 }
 
 /** Whether a `hooks.before` rule runs on this path (BeforeHookRule.paths). */
-export function beforeHookRuleCovers(rule: BeforeHookRule, path: string | undefined): boolean {
-  if ('only' in rule.paths) return path !== undefined && rule.paths.only.has(path);
+export function beforeHookRuleCovers(
+  rule: BeforeHookRule,
+  path: string | undefined,
+): boolean {
+  if ("only" in rule.paths)
+    return path !== undefined && rule.paths.only.has(path);
   return path === undefined || !rule.paths.allExcept.has(path);
 }
 
@@ -1055,54 +1094,54 @@ export const VIEW_AS_WHILE_CONNECTING_MESSAGE =
 export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
   {
     // Client registration takes no back-channel logout endpoint.
-    name: 'register-no-backchannel-logout',
+    name: "register-no-backchannel-logout",
     paths: { only: new Set([OAUTH_REGISTER_PATH]) },
-    run: async ctx => refuseBackchannelLogout(ctx),
+    run: async (ctx) => refuseBackchannelLogout(ctx),
   },
   {
     // Client registration takes no DPoP-bound access tokens.
-    name: 'register-no-dpop',
+    name: "register-no-dpop",
     paths: { only: new Set([OAUTH_REGISTER_PATH]) },
-    run: async ctx => refuseDpopBoundRegistration(ctx),
+    run: async (ctx) => refuseDpopBoundRegistration(ctx),
   },
   {
     // Client registration is open registration, signed in or not.
-    name: 'register-open',
+    name: "register-open",
     paths: { only: new Set([OAUTH_REGISTER_PATH]) },
-    run: async ctx => openRegistrationChange(ctx),
+    run: async (ctx) => openRegistrationChange(ctx),
   },
   {
     // No code is bound to a DPoP key.
-    name: 'authorize-no-dpop',
+    name: "authorize-no-dpop",
     paths: { only: new Set([OAUTH_AUTHORIZE_PATH]) },
-    run: async ctx => refuseDpopBoundAuthorization(ctx),
+    run: async (ctx) => refuseDpopBoundAuthorization(ctx),
   },
   {
     // The token endpoint reads no DPoP proof, so every token is a Bearer one.
-    name: 'token-no-dpop-proof',
+    name: "token-no-dpop-proof",
     paths: { only: new Set([OAUTH_TOKEN_PATH]) },
-    run: async ctx => dpopProofIgnored(ctx),
+    run: async (ctx) => dpopProofIgnored(ctx),
   },
   {
     // Every authorization and token request names the MCP resource, so every
     // access token is a JWT for it; an authorization naming another resource
     // is refused.
-    name: 'oauth-resource',
+    name: "oauth-resource",
     paths: { only: new Set([OAUTH_AUTHORIZE_PATH, OAUTH_TOKEN_PATH]) },
-    run: ctx => resourceParamChange(ctx),
+    run: (ctx) => resourceParamChange(ctx),
   },
   {
     // A client that may refresh is asked for `offline_access`.
-    name: 'oauth-offline-access',
+    name: "oauth-offline-access",
     paths: { only: new Set([OAUTH_AUTHORIZE_PATH]) },
-    run: ctx => offlineAccessChange(ctx),
+    run: (ctx) => offlineAccessChange(ctx),
   },
   {
     // "View as" is started only by a platform admin and never targets an
     // admin (refuseViewingAsAnAdmin).
-    name: 'view-as-caller-and-target',
+    name: "view-as-caller-and-target",
     paths: { only: new Set([IMPERSONATE_USER_PATH]) },
-    run: ctx => refuseViewingAsAnAdmin(ctx),
+    run: (ctx) => refuseViewingAsAnAdmin(ctx),
   },
   {
     // Starting "view as" never resumes an app connection. oauth-provider
@@ -1112,12 +1151,12 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
     // app-connection rule refuses that resume too; this refuses the start.
     // Only on this path: the resumed /oauth2/authorize itself still carries
     // `oauth_query` in its body (:7114-7120).
-    name: 'view-as-no-app-connection',
+    name: "view-as-no-app-connection",
     paths: { only: new Set([IMPERSONATE_USER_PATH]) },
-    run: async ctx => {
+    run: async (ctx) => {
       if ((ctx.body as { oauth_query?: unknown } | undefined)?.oauth_query) {
-        throw new APIError('FORBIDDEN', {
-          error: 'access_denied',
+        throw new APIError("FORBIDDEN", {
+          error: "access_denied",
           message: VIEW_AS_WHILE_CONNECTING_MESSAGE,
         });
       }
@@ -1125,24 +1164,29 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
   },
   {
     // No sign-in account is linked or unlinked while viewing as another user.
-    name: 'account-link-while-viewing-as',
+    name: "account-link-while-viewing-as",
     paths: { only: ACCOUNT_LINK_PATHS },
-    run: ctx => refuseWhileViewingAs(ctx, ACCOUNT_LINK_VIEWING_AS_MESSAGE),
+    run: (ctx) => refuseWhileViewingAs(ctx, ACCOUNT_LINK_VIEWING_AS_MESSAGE),
   },
   {
     // No password, profile or session is changed while viewing as another user.
-    name: 'account-change-while-viewing-as',
+    name: "account-change-while-viewing-as",
     paths: { only: ACCOUNT_CHANGE_PATHS },
-    run: ctx => refuseWhileViewingAs(ctx, ACCOUNT_CHANGE_VIEWING_AS_MESSAGE),
+    run: (ctx) => refuseWhileViewingAs(ctx, ACCOUNT_CHANGE_VIEWING_AS_MESSAGE),
   },
   {
     // This path sends address-verification codes only; a reset code has its
     // own path (/email-otp/request-password-reset).
-    name: 'send-code-type',
+    name: "send-code-type",
     paths: { only: new Set([SEND_VERIFICATION_OTP_PATH]) },
-    run: async ctx => {
-      if ((ctx.body as { type?: unknown } | undefined)?.type !== 'email-verification') {
-        throw new APIError('BAD_REQUEST', { message: UNSUPPORTED_CODE_TYPE_MESSAGE });
+    run: async (ctx) => {
+      if (
+        (ctx.body as { type?: unknown } | undefined)?.type !==
+        "email-verification"
+      ) {
+        throw new APIError("BAD_REQUEST", {
+          message: UNSUPPORTED_CODE_TYPE_MESSAGE,
+        });
       }
     },
   },
@@ -1154,21 +1198,22 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
     // /oauth2/authorize, and so are consent and continue; `hooks.before` runs
     // on each such dispatch with that path (better-auth api/dispatch.mjs:204,
     // 211-212), so no other path needs the rule.
-    name: 'app-connection',
+    name: "app-connection",
     paths: { only: APP_CONNECTION_PATHS },
-    run: ctx => applyAppConnectionRules(ctx, () => lookupViewAsSessionsForHook(ctx)),
+    run: (ctx) =>
+      applyAppConnectionRules(ctx, () => lookupViewAsSessionsForHook(ctx)),
   },
 ];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 /** Two context changes as one: the later one's keys win. */
 function mergeContextChange(
-  earlier: BeforeHookContextChange['context'] | undefined,
-  later: BeforeHookContextChange['context']
-): BeforeHookContextChange['context'] {
-  const merged: BeforeHookContextChange['context'] = { ...earlier };
+  earlier: BeforeHookContextChange["context"] | undefined,
+  later: BeforeHookContextChange["context"],
+): BeforeHookContextChange["context"] {
+  const merged: BeforeHookContextChange["context"] = { ...earlier };
   if (later.query) merged.query = { ...earlier?.query, ...later.query };
   if (later.body) merged.body = { ...earlier?.body, ...later.body };
   if (later.headers) {
@@ -1182,11 +1227,12 @@ function mergeContextChange(
 /** The request as the next rule sees it, with a change applied. */
 function withContextChange(
   ctx: BeforeHookContext,
-  change: BeforeHookContextChange['context']
+  change: BeforeHookContextChange["context"],
 ): BeforeHookContext {
   const next: BeforeHookContext = { ...ctx };
   if (change.query) next.query = { ...ctx.query, ...change.query };
-  if (change.body) next.body = { ...(isRecord(ctx.body) ? ctx.body : {}), ...change.body };
+  if (change.body)
+    next.body = { ...(isRecord(ctx.body) ? ctx.body : {}), ...change.body };
   if (change.headers) {
     const headers = new Headers(ctx.headers);
     change.headers.forEach((value, key) => headers.set(key, value));
@@ -1202,9 +1248,9 @@ function withContextChange(
  * over the request.
  */
 async function applyBeforeHookRules(
-  ctx: BeforeHookContext
+  ctx: BeforeHookContext,
 ): Promise<BeforeHookContextChange | undefined> {
-  let change: BeforeHookContextChange['context'] | undefined;
+  let change: BeforeHookContextChange["context"] | undefined;
   let current = ctx;
   for (const rule of BEFORE_HOOK_RULES) {
     if (!beforeHookRuleCovers(rule, current.path)) continue;
@@ -1232,19 +1278,27 @@ interface AfterHookContext {
  * 1.7.18 api/dispatch.mjs, `dispatchAuthEndpoint`).
  */
 async function applyAfterHookRules(ctx: AfterHookContext): Promise<void> {
-  if (ctx.path === '/change-password') return endGrantsAfterPasswordChange(ctx);
+  if (ctx.path === "/change-password") return endGrantsAfterPasswordChange(ctx);
   if (ctx.path === OAUTH_CONSENT_PATH) return recordConsentGrant(ctx);
 }
 
 /** A password change with `revokeOtherSessions` that succeeded ends the user's app connections. */
-async function endGrantsAfterPasswordChange(ctx: AfterHookContext): Promise<void> {
-  if ((ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions !== true) {
+async function endGrantsAfterPasswordChange(
+  ctx: AfterHookContext,
+): Promise<void> {
+  if (
+    (ctx.body as { revokeOtherSessions?: unknown } | undefined)
+      ?.revokeOtherSessions !== true
+  ) {
     return;
   }
-  if (ctx.context.returned === undefined || isAPIError(ctx.context.returned)) return;
-  const userId = (ctx.context.session as { user?: { id?: unknown } } | null | undefined)?.user?.id;
+  if (ctx.context.returned === undefined || isAPIError(ctx.context.returned))
+    return;
+  const userId = (
+    ctx.context.session as { user?: { id?: unknown } } | null | undefined
+  )?.user?.id;
   if (!userId) return;
-  await revokeOAuthGrants(String(userId), 'password_change', {
+  await revokeOAuthGrants(String(userId), "password_change", {
     actorId: String(userId),
     path: ctx.path ?? null,
   });
@@ -1255,7 +1309,7 @@ export const CONSENT_AUDIT_CLIENT_NAME_MAX = DCR_CLIENT_NAME_MAX;
 
 /** `name` cut to CONSENT_AUDIT_CLIENT_NAME_MAX UTF-16 units, never inside a surrogate pair. */
 function auditClientName(name: string | null | undefined): string | null {
-  if (typeof name !== 'string') return null;
+  if (typeof name !== "string") return null;
   if (name.length <= CONSENT_AUDIT_CLIENT_NAME_MAX) return name;
   const cut = name.slice(0, CONSENT_AUDIT_CLIENT_NAME_MAX);
   const last = cut.charCodeAt(cut.length - 1);
@@ -1293,10 +1347,10 @@ async function recordConsentGrant(ctx: AfterHookContext): Promise<void> {
   const returned = ctx.context.returned;
   if (!returned || isAPIError(returned)) return;
   const url = (returned as { url?: unknown }).url;
-  if (typeof url !== 'string') return;
+  if (typeof url !== "string") return;
   let code: string | null;
   try {
-    code = new URL(url).searchParams.get('code');
+    code = new URL(url).searchParams.get("code");
   } catch {
     return;
   }
@@ -1306,35 +1360,41 @@ async function recordConsentGrant(ctx: AfterHookContext): Promise<void> {
     user?: { id?: unknown };
     session?: { impersonatedBy?: unknown };
   } | null;
-  const userId = typeof session?.user?.id === 'string' ? session.user.id : null;
+  const userId = typeof session?.user?.id === "string" ? session.user.id : null;
   if (!userId) return;
   const verified = await getOAuthProviderState();
-  const clientId = verified?.query ? new URLSearchParams(verified.query).get('client_id') : null;
+  const clientId = verified?.query
+    ? new URLSearchParams(verified.query).get("client_id")
+    : null;
   if (!clientId) return;
 
   const prisma = getPrisma();
   const [client, consent] = await Promise.all([
-    prisma.oauthClient.findUnique({ where: { clientId }, select: { name: true } }),
+    prisma.oauthClient.findUnique({
+      where: { clientId },
+      select: { name: true },
+    }),
     prisma.oauthConsent.findFirst({
       where: { clientId, userId },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: { updatedAt: "desc" },
       select: { id: true, scopes: true },
     }),
   ]);
   if (!consent) return;
   const impersonatedBy =
-    typeof session?.session?.impersonatedBy === 'string' && session.session.impersonatedBy
+    typeof session?.session?.impersonatedBy === "string" &&
+    session.session.impersonatedBy
       ? session.session.impersonatedBy
       : null;
   const actorId = impersonatedBy ?? userId;
   await auditService.recordPlatformAudit({
     actor_id: actorId,
-    action: 'oauth.consent.grant',
-    target_type: 'user',
+    action: "oauth.consent.grant",
+    target_type: "user",
     target_id: userId,
     classroom_id: null,
     data: {
-      tool: 'auth:oauth.consent.grant',
+      tool: "auth:oauth.consent.grant",
       path: ctx.path ?? null,
       clientId,
       clientName: auditClientName(client?.name),
@@ -1394,23 +1454,27 @@ const MCP_PLUGIN_OPTIONS: Parameters<typeof mcp>[0] = {
   // itself (the migration's) lists them. `merge` keeps a row seeded earlier
   // in line with this one.
   resources: [
-    { identifier: MCP_RESOURCE, name: 'Classmoji MCP server', allowedScopes: OAUTH_SCOPES },
+    {
+      identifier: MCP_RESOURCE,
+      name: "Classmoji MCP server",
+      allowedScopes: OAUTH_SCOPES,
+    },
   ],
-  resourceSeedMode: 'merge',
-  loginPage: '/',
-  consentPage: '/oauth/consent',
+  resourceSeedMode: "merge",
+  loginPage: "/",
+  consentPage: "/oauth/consent",
   scopes: OAUTH_SCOPES,
-  grantTypes: ['authorization_code', 'refresh_token'],
+  grantTypes: ["authorization_code", "refresh_token"],
   accessTokenExpiresIn: 60 * 60,
   refreshTokenExpiresIn: 30 * 24 * 60 * 60,
   refreshTokenReuseInterval: 30,
   allowDynamicClientRegistration: true,
   allowUnauthenticatedClientRegistration: true,
-  clientRegistrationDefaultApplicationType: 'infer',
+  clientRegistrationDefaultApplicationType: "infer",
   clientPrivileges: () => false,
   enforcePerClientResources: false,
-  storeClientSecret: 'hashed',
-  storeTokens: 'hashed',
+  storeClientSecret: "hashed",
+  storeTokens: "hashed",
   // Token, authorize and register keep better-auth's global limit (100 per
   // 10 s per client address), as on better-auth 1.4. oauth-provider's own
   // limits for them (20, 30 and 5 per minute per address) are off: a class
@@ -1428,11 +1492,11 @@ const MCP_PLUGIN_OPTIONS: Parameters<typeof mcp>[0] = {
  */
 const CIMD_PLUGIN_OPTIONS: Parameters<typeof cimd>[0] = {
   fetchClientMetadataResource,
-  metadataProfile: 'mcp-2026-07-28',
+  metadataProfile: "mcp-2026-07-28",
 };
 
 export const auth = betterAuth({
-  basePath: '/api/auth',
+  basePath: AUTH_BASE_PATH,
   baseURL: process.env.WEBAPP_URL,
   // Previously unset, which meant better-auth trusted only `baseURL`
   // (WEBAPP_URL). apps/admin mounts its own auth handler on a different origin,
@@ -1442,15 +1506,15 @@ export const auth = betterAuth({
   // baseURL — so this preserves existing behaviour for webapp/mcp/slides/pages
   // and only adds the admin origin. Tenant/course-site hosts are deliberately
   // NOT here: they are never auth trust origins (see ./siteReturnToken.ts).
-  trustedOrigins: [process.env.WEBAPP_URL, process.env.ADMIN_URL].filter((o): o is string =>
-    Boolean(o)
+  trustedOrigins: [process.env.WEBAPP_URL, process.env.ADMIN_URL].filter(
+    (o): o is string => Boolean(o),
   ),
   secret: AUTH_SECRET,
   // Logs an endpoint's error as better-auth does by default and reports the
   // faults among them; the response is the router's either way.
   onAPIError: { onError: onAuthApiError },
   database: prismaAdapter(getPrisma(), {
-    provider: 'postgresql',
+    provider: "postgresql",
   }),
   socialProviders: {
     github: {
@@ -1459,7 +1523,7 @@ export const auth = betterAuth({
       scope: [], // scopes are ignored for GitHub App auth; permissions come from App config
       // Records the Github username/email/avatar on the account and claims
       // placeholder accounts; see ./providerProfile.ts.
-      mapProfileToUser: profile => mapGitHubProfile(getPrisma(), profile),
+      mapProfileToUser: (profile) => mapGitHubProfile(getPrisma(), profile),
     },
     // Registered only when configured, so an install without a GitLab app
     // shows no GitLab button and exposes no GitLab callback.
@@ -1494,7 +1558,9 @@ export const auth = betterAuth({
     // Called once the new password is in place (better-auth 1.7.18
     // api/routes/password.mjs:164, plugins/email-otp/routes.mjs:583).
     onPasswordReset: async ({ user }) => {
-      await revokeOAuthGrants(String(user.id), 'password_reset', { actorId: String(user.id) });
+      await revokeOAuthGrants(String(user.id), "password_reset", {
+        actorId: String(user.id),
+      });
     },
     // A sign-up for an address that already has an account
     // (resetUnverifiedPasswordAccount).
@@ -1514,18 +1580,18 @@ export const auth = betterAuth({
     autoSignInAfterVerification: true,
   },
   account: {
-    modelName: 'Account',
+    modelName: "Account",
     fields: {
-      userId: 'user_id',
-      accountId: 'account_id',
-      providerId: 'provider_id',
-      accessToken: 'access_token',
-      refreshToken: 'refresh_token',
-      accessTokenExpiresAt: 'access_token_expires_at',
-      refreshTokenExpiresAt: 'refresh_token_expires_at',
-      idToken: 'id_token',
-      createdAt: 'created_at',
-      updatedAt: 'updated_at',
+      userId: "user_id",
+      accountId: "account_id",
+      providerId: "provider_id",
+      accessToken: "access_token",
+      refreshToken: "refresh_token",
+      accessTokenExpiresAt: "access_token_expires_at",
+      refreshTokenExpiresAt: "refresh_token_expires_at",
+      idToken: "id_token",
+      createdAt: "created_at",
+      updatedAt: "updated_at",
     },
     accountLinking: {
       // Never attach a provider account to an existing user just because the
@@ -1536,7 +1602,7 @@ export const auth = betterAuth({
       // better-auth refuses a link from an untrusted provider unless it reports
       // a verified email, and its GitLab provider never does. Trusting both is
       // safe here: a link needs a live session AND the provider's own consent.
-      trustedProviders: ['github', 'gitlab'],
+      trustedProviders: ["github", "gitlab"],
       // A connected Github or Gitlab account may use a different email than the user's.
       allowDifferentEmails: true,
     },
@@ -1548,14 +1614,14 @@ export const auth = betterAuth({
       enabled: true,
       maxAge: 60 * 60 * 24, // 24 hours
     },
-    modelName: 'Session',
+    modelName: "Session",
     fields: {
-      userId: 'user_id',
-      expiresAt: 'expires_at',
-      ipAddress: 'ip_address',
-      userAgent: 'user_agent',
-      createdAt: 'created_at',
-      updatedAt: 'updated_at',
+      userId: "user_id",
+      expiresAt: "expires_at",
+      ipAddress: "ip_address",
+      userAgent: "user_agent",
+      createdAt: "created_at",
+      updatedAt: "updated_at",
       // The admin plugin's `impersonatedBy` keeps its own name: Prisma's
       // field is `impersonatedBy` (@map("impersonated_by")). These `fields`
       // rename core fields only; plugin fields are renamed through the
@@ -1563,7 +1629,7 @@ export const auth = betterAuth({
     },
     // The provider the session signed in with: its GitLab/Github mode.
     additionalFields: {
-      sign_in_provider: { type: 'string', required: false, input: false },
+      sign_in_provider: { type: "string", required: false, input: false },
     },
   },
   advanced: {
@@ -1572,11 +1638,11 @@ export const auth = betterAuth({
     // Fly-Client-IP, written by the proxy; on Cloudflare Workers,
     // CF-Connecting-IP. Either can't be forged, unlike the first entry of
     // X-Forwarded-For, which the client controls.
-    ...(process.env.NODE_ENV === 'production'
+    ...(process.env.NODE_ENV === "production"
       ? { ipAddress: { ipAddressHeaders: [clientIpHeader()] } }
       : {}),
     database: {
-      generateId: 'uuid',
+      generateId: "uuid",
     },
     cookiePrefix: COOKIE_PREFIX,
     // COOKIE_DOMAIN (see ./secret.ts for the full resolution): derived from
@@ -1592,29 +1658,29 @@ export const auth = betterAuth({
       ? { enabled: true, domain: COOKIE_DOMAIN }
       : // domain is inert when disabled; kept so the shape matches what
         // better-auth has always been handed here.
-        { enabled: false, domain: '.classmoji.io' },
+        { enabled: false, domain: ".classmoji.io" },
   },
   // Map to your existing schema conventions
   user: {
-    modelName: 'User', // Prisma model name
+    modelName: "User", // Prisma model name
     additionalFields: {
       // Optional on email sign-up; registration asks for it otherwise.
-      school_id: { type: 'string', required: false, input: true },
+      school_id: { type: "string", required: false, input: true },
     },
     // better-auth's `email` is users.email: the verified contact/school email,
     // also the password sign-in email. Git usernames live on Account.
     // Core fields only; the admin plugin's ban fields are mapped in admin().
     fields: {
-      createdAt: 'created_at',
-      updatedAt: 'updated_at',
+      createdAt: "created_at",
+      updatedAt: "updated_at",
     },
   },
   verification: {
-    modelName: 'Verification',
+    modelName: "Verification",
     fields: {
-      expiresAt: 'expires_at',
-      createdAt: 'created_at',
-      updatedAt: 'updated_at',
+      expiresAt: "expires_at",
+      createdAt: "created_at",
+      updatedAt: "updated_at",
     },
   },
   databaseHooks: {
@@ -1633,18 +1699,22 @@ export const auth = betterAuth({
           };
           if (impersonatedBy) {
             if (!mayViewAs(String(impersonatedBy))) {
-              throw new APIError('FORBIDDEN', { message: VIEW_AS_PLATFORM_ADMINS_ONLY_MESSAGE });
+              throw new APIError("FORBIDDEN", {
+                message: VIEW_AS_PLATFORM_ADMINS_ONLY_MESSAGE,
+              });
             }
             if (await isAdminUser(String(userId))) {
-              throw new APIError('FORBIDDEN', { message: VIEW_AS_ADMIN_REFUSED_MESSAGE });
+              throw new APIError("FORBIDDEN", {
+                message: VIEW_AS_ADMIN_REFUSED_MESSAGE,
+              });
             }
           }
           // A self-managed GitLab signs in through its own callback path.
           if (ctx?.path === GITLAB_INSTANCE_CALLBACK_PATH) {
-            return { data: { ...session, sign_in_provider: 'GITLAB' } };
+            return { data: { ...session, sign_in_provider: "GITLAB" } };
           }
           const id = (ctx?.params as { id?: string } | undefined)?.id;
-          if (id !== 'github' && id !== 'gitlab') return;
+          if (id !== "github" && id !== "gitlab") return;
           return { data: { ...session, sign_in_provider: id.toUpperCase() } };
         },
         // A real sign-in (not "View as"): stamp first sign-in and last seen
@@ -1660,13 +1730,16 @@ export const auth = betterAuth({
           // hook does not record an end for it.
           if (!row?.impersonatedBy) return;
           try {
-            await recordViewAs('impersonate.start', row, ctx?.path);
+            await recordViewAs("impersonate.start", row, ctx?.path);
           } catch (error) {
             if (row.id) {
               await getPrisma()
                 .session.deleteMany({ where: { id: String(row.id) } })
-                .catch(removeError =>
-                  console.error('[auth] View as session not removed', removeError)
+                .catch((removeError) =>
+                  console.error(
+                    "[auth] View as session not removed",
+                    removeError,
+                  ),
                 );
             }
             throw error;
@@ -1694,14 +1767,21 @@ export const auth = betterAuth({
         before: async (data, ctx) => {
           const current = (
             ctx?.context as
-              | { session?: { session?: { impersonatedBy?: unknown; expiresAt?: unknown } } | null }
+              | {
+                  session?: {
+                    session?: { impersonatedBy?: unknown; expiresAt?: unknown };
+                  } | null;
+                }
               | undefined
           )?.session?.session;
           if (!current?.impersonatedBy || !current.expiresAt) return;
           // A Date from the row; a string if it ever came from the cookie
           // cache (its payload is JSON).
           return {
-            data: { ...data, expiresAt: new Date(current.expiresAt as string | Date) },
+            data: {
+              ...data,
+              expiresAt: new Date(current.expiresAt as string | Date),
+            },
           };
         },
       },
@@ -1716,10 +1796,15 @@ export const auth = betterAuth({
           const row = session as ViewAsSessionRow | undefined;
           if (!row?.impersonatedBy) return;
           try {
-            await recordViewAs('impersonate.end', row, ctx?.path, viewAsEndedBy(row, ctx));
+            await recordViewAs(
+              "impersonate.end",
+              row,
+              ctx?.path,
+              viewAsEndedBy(row, ctx),
+            );
           } catch (error) {
             if (isDuplicateKeyError(error)) return;
-            console.error('[auth] View as end not recorded', error);
+            console.error("[auth] View as end not recorded", error);
           }
         },
       },
@@ -1728,7 +1813,7 @@ export const auth = betterAuth({
       create: {
         // First sign-in or "Connect" in settings: record the provider profile
         // on the new account (see providerProfile.ts).
-        after: async account => {
+        after: async (account) => {
           await onAccountCreated(getPrisma(), account);
         },
       },
@@ -1744,9 +1829,11 @@ export const auth = betterAuth({
           const row = user as { id?: unknown; banned?: unknown };
           if (row.banned !== true || !row.id) return;
           const actor = (
-            ctx?.context as { session?: { user?: { id?: unknown } } | null } | undefined
+            ctx?.context as
+              | { session?: { user?: { id?: unknown } } | null }
+              | undefined
           )?.session?.user?.id;
-          await revokeOAuthGrants(String(row.id), 'ban', {
+          await revokeOAuthGrants(String(row.id), "ban", {
             actorId: actor ? String(actor) : null,
             path: ctx?.path ?? null,
           });
@@ -1777,11 +1864,13 @@ export const auth = betterAuth({
    * approved connection).
    */
   hooks: {
-    before: createAuthMiddleware(async ctx =>
-      applyBeforeHookRules(ctx as unknown as BeforeHookContext)
+    before: createAuthMiddleware(async (ctx) =>
+      applyBeforeHookRules(ctx as unknown as BeforeHookContext),
     ),
-    after: createAuthMiddleware(async ctx => {
-      await applyAfterHookRules(ctx as unknown as Parameters<typeof applyAfterHookRules>[0]);
+    after: createAuthMiddleware(async (ctx) => {
+      await applyAfterHookRules(
+        ctx as unknown as Parameters<typeof applyAfterHookRules>[0],
+      );
     }),
   },
   /**
@@ -1831,18 +1920,18 @@ export const auth = betterAuth({
    * not enabled, and stay off if it ever is).
    */
   disabledPaths: [
-    '/list-sessions',
-    '/delete-user',
-    '/delete-user/callback',
-    '/get-access-token',
-    '/refresh-token',
-    '/verify-password',
-    '/update-session',
-    '/sign-in/email-otp',
-    '/email-otp/check-verification-otp',
-    '/email-otp/request-email-change',
-    '/email-otp/change-email',
-    '/forget-password/email-otp',
+    "/list-sessions",
+    "/delete-user",
+    "/delete-user/callback",
+    "/get-access-token",
+    "/refresh-token",
+    "/verify-password",
+    "/update-session",
+    "/sign-in/email-otp",
+    "/email-otp/check-verification-otp",
+    "/email-otp/request-email-change",
+    "/email-otp/change-email",
+    "/forget-password/email-otp",
     ...ADMIN_PATHS_NOT_USED,
     ...OAUTH_PATHS_NOT_USED,
   ],
@@ -1858,16 +1947,16 @@ export const auth = betterAuth({
       // better-auth's default for `/sign-in*` (3 per 10 s) refuses. These
       // paths only start a provider redirect, nothing to guess; still capped
       // per address so one client can't mint unlimited OAuth state rows.
-      '/sign-in/social': { window: 10, max: 100 },
-      '/gitlab-instance/sign-in': { window: 10, max: 100 },
-      '/gitlab-instance/setup': { window: 60 * 60, max: 5 },
-      '/gitlab-instance/link': { window: 60, max: 10 },
-      '/sign-in/email': { window: 60, max: 5 },
-      '/sign-up/email': { window: 60, max: 3 },
-      '/email-otp/send-verification-otp': { window: 60, max: 3 },
-      '/email-otp/verify-email': { window: 60, max: 5 },
-      '/email-otp/reset-password': { window: 60, max: 5 },
-      '/email-otp/request-password-reset': { window: 60, max: 3 },
+      "/sign-in/social": { window: 10, max: 100 },
+      "/gitlab-instance/sign-in": { window: 10, max: 100 },
+      "/gitlab-instance/setup": { window: 60 * 60, max: 5 },
+      "/gitlab-instance/link": { window: 60, max: 10 },
+      "/sign-in/email": { window: 60, max: 5 },
+      "/sign-up/email": { window: 60, max: 3 },
+      "/email-otp/send-verification-otp": { window: 60, max: 3 },
+      "/email-otp/verify-email": { window: 60, max: 5 },
+      "/email-otp/reset-password": { window: 60, max: 5 },
+      "/email-otp/request-password-reset": { window: 60, max: 3 },
     },
   },
   plugins: [
@@ -1878,7 +1967,7 @@ export const auth = betterAuth({
       otpLength: 6,
       expiresIn: 10 * 60,
       allowedAttempts: 5,
-      storeOTP: 'hashed',
+      storeOTP: "hashed",
       overrideDefaultEmailVerification: true,
       disableSignUp: true,
       sendVerificationOTP: async ({ email, otp, type }) => {
@@ -1892,7 +1981,7 @@ export const auth = betterAuth({
       // The plugin's admin role. "View as" is for platform admins only
       // (mayViewAs), whatever a user's role: a role of 'admin' does not
       // let anyone view as others, and nothing in the app sets one.
-      adminRoles: ['admin'],
+      adminRoles: ["admin"],
       // Platform admins, by user id, from the environment. better-auth checks
       // this list BEFORE the role lookup, so it needs no migration and no DB
       // state — and unlike `role`, nothing in the app can write it, so there is
@@ -1909,7 +1998,9 @@ export const auth = betterAuth({
       // (`user.fields` above does not apply to them). Prisma calls the ban
       // fields `ban_reason` and `ban_expires_at`.
       schema: {
-        user: { fields: { banReason: 'ban_reason', banExpires: 'ban_expires_at' } },
+        user: {
+          fields: { banReason: "ban_reason", banExpires: "ban_expires_at" },
+        },
       },
     }),
     // The OAuth 2.1 authorization server for MCP clients, after the plugins
@@ -1939,17 +2030,17 @@ async function githubUsernameFor(userId: string): Promise<string> {
   const cacheKey = `username:${userId}`;
   const cached = getCached<string>(cacheKey);
   if (cached !== null && cached !== undefined) return cached;
-  let username = '';
+  let username = "";
   try {
     const account = await getPrisma().account.findFirst({
-      where: { user_id: userId, provider_id: 'github' },
+      where: { user_id: userId, provider_id: "github" },
       select: { username: true },
     });
-    username = account?.username ?? '';
+    username = account?.username ?? "";
   } catch (error: unknown) {
     // Only ever used for logs and display: never fail a request over it.
-    console.error('[auth] Github username lookup failed', error);
-    return '';
+    console.error("[auth] Github username lookup failed", error);
+    return "";
   }
   setCache(cacheKey, username);
   return username;
@@ -1961,16 +2052,22 @@ async function githubUsernameFor(userId: string): Promise<string> {
  * (`requestImpersonator`, ./requestImpersonator.ts), so the audit rows written
  * for the request after a gate need no second read.
  */
-export async function getAuthSession(request: Request): Promise<AuthSessionResult | null> {
+export async function getAuthSession(
+  request: Request,
+): Promise<AuthSessionResult | null> {
   const authData = await readAuthSession(request);
   rememberSessionImpersonator(request, authData);
   return authData;
 }
 
-async function readAuthSession(request: Request): Promise<AuthSessionResult | null> {
+async function readAuthSession(
+  request: Request,
+): Promise<AuthSessionResult | null> {
   // Read by the CONFIGURED cookie name — see `sessionCookieRegexFor` in
   // ./secret.ts for why this must never be a hardcoded `classmoji.`.
-  const tokenFromCookie = sessionTokenFromCookieHeader(request.headers.get('cookie') || '');
+  const tokenFromCookie = sessionTokenFromCookieHeader(
+    request.headers.get("cookie") || "",
+  );
 
   // Try BetterAuth's getSession first (validates session cookie, not OAuth token)
   const session = await auth.api.getSession({ headers: request.headers });
@@ -1979,7 +2076,11 @@ async function readAuthSession(request: Request): Promise<AuthSessionResult | nu
     const userId = session.user.id;
     const cacheKey = `token:${userId}`;
     // Throttled, not awaited; skips impersonated sessions.
-    noteSeen(userId, (session.session as { impersonatedBy?: unknown } | undefined)?.impersonatedBy);
+    noteSeen(
+      userId,
+      (session.session as { impersonatedBy?: unknown } | undefined)
+        ?.impersonatedBy,
+    );
 
     // 1. Check in-memory cache first
     const cachedToken = getCached<string>(cacheKey);
@@ -2015,8 +2116,8 @@ async function readAuthSession(request: Request): Promise<AuthSessionResult | nu
   }
 
   // Fallback: Direct DB lookup for test-login sessions (dev only)
-  if (process.env.NODE_ENV === 'development' && tokenFromCookie) {
-    const tokenOnly = tokenFromCookie.split('.')[0];
+  if (process.env.NODE_ENV === "development" && tokenFromCookie) {
+    const tokenOnly = tokenFromCookie.split(".")[0];
 
     // Check in-memory cache first using session token as key
     const sessionCacheKey = `session:${tokenOnly}`;
@@ -2031,7 +2132,7 @@ async function readAuthSession(request: Request): Promise<AuthSessionResult | nu
         user: {
           include: {
             accounts: {
-              where: { provider_id: 'github' },
+              where: { provider_id: "github" },
               select: { access_token: true, access_token_expires_at: true },
             },
           },
@@ -2049,7 +2150,7 @@ async function readAuthSession(request: Request): Promise<AuthSessionResult | nu
       const result: AuthSessionResult = {
         userId,
         token: accessToken,
-        userLogin: (await githubUsernameFor(userId)) ?? '',
+        userLogin: (await githubUsernameFor(userId)) ?? "",
         session: { user: directSession.user, session: directSession },
       };
       setCache(sessionCacheKey, result, tokenResult?.expiresAt);
@@ -2064,13 +2165,15 @@ async function readAuthSession(request: Request): Promise<AuthSessionResult | nu
  * Check if the user has a valid session.
  * Returns the session data or null if not authenticated.
  */
-export async function requireAuth(request: Request): Promise<AuthSessionResult> {
+export async function requireAuth(
+  request: Request,
+): Promise<AuthSessionResult> {
   const authData = await getAuthSession(request);
 
   if (!authData) {
-    throw new Response('Unauthorized', {
+    throw new Response("Unauthorized", {
       status: 401,
-      headers: { 'Content-Type': 'text/plain' },
+      headers: { "Content-Type": "text/plain" },
     });
   }
 
@@ -2079,7 +2182,12 @@ export async function requireAuth(request: Request): Promise<AuthSessionResult> 
 
 export interface PlatformAdminResult {
   userId: string;
-  user: { id: string; login: string | null; email: string | null; name: string | null };
+  user: {
+    id: string;
+    login: string | null;
+    email: string | null;
+    name: string | null;
+  };
 }
 
 /**
@@ -2098,29 +2206,31 @@ export interface PlatformAdminResult {
  * is non-nullable with an FK to Classroom, and a platform-scoped denial has no
  * classroom; writing one would require a schema migration on a hot table.
  */
-export async function requirePlatformAdmin(request: Request): Promise<PlatformAdminResult> {
+export async function requirePlatformAdmin(
+  request: Request,
+): Promise<PlatformAdminResult> {
   const authData = await getAuthSession(request);
 
   if (!authData?.userId) {
-    throw new Response('Unauthorized', {
+    throw new Response("Unauthorized", {
       status: 401,
-      headers: { 'Content-Type': 'text/plain' },
+      headers: { "Content-Type": "text/plain" },
     });
   }
 
   if (!PLATFORM_ADMIN_USER_IDS.includes(authData.userId)) {
     console.warn(
-      '[requirePlatformAdmin] ACCESS_DENIED',
+      "[requirePlatformAdmin] ACCESS_DENIED",
       JSON.stringify({
         user_id: authData.userId,
         login: authData.userLogin,
         path: new URL(request.url).pathname,
         allowlist_configured: PLATFORM_ADMIN_USER_IDS.length > 0,
-      })
+      }),
     );
-    throw new Response('Forbidden', {
+    throw new Response("Forbidden", {
       status: 403,
-      headers: { 'Content-Type': 'text/plain' },
+      headers: { "Content-Type": "text/plain" },
     });
   }
 
@@ -2130,20 +2240,26 @@ export async function requirePlatformAdmin(request: Request): Promise<PlatformAd
       id: true,
       email: true,
       name: true,
-      accounts: { where: { provider_id: 'github' }, select: { username: true } },
+      accounts: {
+        where: { provider_id: "github" },
+        select: { username: true },
+      },
     },
   });
 
   if (!user) {
     // Allowlisted id with no row: a stale env entry, or a deleted user.
-    throw new Response('Forbidden', {
+    throw new Response("Forbidden", {
       status: 403,
-      headers: { 'Content-Type': 'text/plain' },
+      headers: { "Content-Type": "text/plain" },
     });
   }
 
   const { accounts, ...rest } = user;
-  return { userId: user.id, user: { ...rest, login: accounts[0]?.username ?? null } };
+  return {
+    userId: user.id,
+    user: { ...rest, login: accounts[0]?.username ?? null },
+  };
 }
 
 /**
@@ -2172,8 +2288,8 @@ export const assertClassroomAccess = async ({
   classroomSlug,
   classroomId,
   allowedRoles = [],
-  resourceType = 'CLASSROOM_ACCESS',
-  attemptedAction = 'access',
+  resourceType = "CLASSROOM_ACCESS",
+  attemptedAction = "access",
   metadata = {},
   resourceOwnerId = null,
   selfAccessRoles = [],
@@ -2182,42 +2298,42 @@ export const assertClassroomAccess = async ({
   // SECURITY: Validate parameter combinations to prevent misconfigurations
   if (!classroomSlug && !classroomId) {
     throw new Error(
-      '[assertClassroomAccess] Configuration error: one of classroomSlug or classroomId is required. ' +
-        `Context: resourceType="${resourceType}", attemptedAction="${attemptedAction}"`
+      "[assertClassroomAccess] Configuration error: one of classroomSlug or classroomId is required. " +
+        `Context: resourceType="${resourceType}", attemptedAction="${attemptedAction}"`,
     );
   }
 
   if (classroomSlug && classroomId) {
     throw new Error(
-      '[assertClassroomAccess] Configuration error: pass either classroomSlug or classroomId, not both. ' +
-        'Accepting both would silently ignore one of them and hide a mismatch between the classroom ' +
-        'that was authorized and the record being acted on. ' +
-        `Context: resourceType="${resourceType}", attemptedAction="${attemptedAction}"`
+      "[assertClassroomAccess] Configuration error: pass either classroomSlug or classroomId, not both. " +
+        "Accepting both would silently ignore one of them and hide a mismatch between the classroom " +
+        "that was authorized and the record being acted on. " +
+        `Context: resourceType="${resourceType}", attemptedAction="${attemptedAction}"`,
     );
   }
 
   if (requireOwnership && !resourceOwnerId) {
     throw new Error(
-      '[assertClassroomAccess] Configuration error: requireOwnership is true but resourceOwnerId is not provided. ' +
-        'This indicates a programming error - ownership cannot be required without specifying the resource owner. ' +
-        `Context: resourceType="${resourceType}", attemptedAction="${attemptedAction}"`
+      "[assertClassroomAccess] Configuration error: requireOwnership is true but resourceOwnerId is not provided. " +
+        "This indicates a programming error - ownership cannot be required without specifying the resource owner. " +
+        `Context: resourceType="${resourceType}", attemptedAction="${attemptedAction}"`,
     );
   }
 
   if (selfAccessRoles.length > 0 && !resourceOwnerId) {
     console.warn(
-      '[assertClassroomAccess] Configuration warning: selfAccessRoles specified but resourceOwnerId is not provided. ' +
-        'selfAccessRoles will be ignored. Did you forget to pass resourceOwnerId? ' +
-        `Context: resourceType="${resourceType}", attemptedAction="${attemptedAction}", selfAccessRoles=${JSON.stringify(selfAccessRoles)}`
+      "[assertClassroomAccess] Configuration warning: selfAccessRoles specified but resourceOwnerId is not provided. " +
+        "selfAccessRoles will be ignored. Did you forget to pass resourceOwnerId? " +
+        `Context: resourceType="${resourceType}", attemptedAction="${attemptedAction}", selfAccessRoles=${JSON.stringify(selfAccessRoles)}`,
     );
   }
 
   const authData = await getAuthSession(request);
 
   if (!authData) {
-    throw new Response('Unauthorized', {
+    throw new Response("Unauthorized", {
       status: 401,
-      headers: { 'Content-Type': 'text/plain' },
+      headers: { "Content-Type": "text/plain" },
     });
   }
   const impersonatedBy = sessionImpersonator(authData);
@@ -2230,9 +2346,9 @@ export const assertClassroomAccess = async ({
     : await classroomService.findBySlug(classroomSlug!);
 
   if (!classroom) {
-    throw new Response('Classroom not found', {
+    throw new Response("Classroom not found", {
       status: 404,
-      headers: { 'Content-Type': 'text/plain' },
+      headers: { "Content-Type": "text/plain" },
     });
   }
 
@@ -2240,7 +2356,11 @@ export const assertClassroomAccess = async ({
   // (e.g., a STUDENT with selfAccessRoles can still be found as a classroom member)
   const rolesForLookup = [
     ...new Set([
-      ...(Array.isArray(allowedRoles) ? allowedRoles : allowedRoles ? [allowedRoles] : []),
+      ...(Array.isArray(allowedRoles)
+        ? allowedRoles
+        : allowedRoles
+          ? [allowedRoles]
+          : []),
       ...selfAccessRoles,
     ]),
   ];
@@ -2249,44 +2369,68 @@ export const assertClassroomAccess = async ({
   // return (the roster's owner-only fields, the slides list's drafts), so the
   // resolution has to be deterministic rather than whichever row Postgres
   // happened to return first.
-  const membership = await resolveHighestMembership(
+  let membership = await resolveHighestMembership(
     classroom.id,
     authData.userId,
-    rolesForLookup.length ? rolesForLookup : null
+    rolesForLookup.length ? rolesForLookup : null,
   );
+  // Student view: a class creator on a /student page is their test student
+  // there, not the owner, so the page shows what students see (no drafts,
+  // locked sections or staff extras). It only ever lowers the role.
+  if (
+    membership &&
+    membership.role !== "STUDENT" &&
+    rolesForLookup.includes("STUDENT") &&
+    new URL(request.url).pathname.startsWith("/student/")
+  ) {
+    const studentRow = await classroomMembershipService.findByClassroomAndUser(
+      classroom.id,
+      authData.userId,
+      ["STUDENT"],
+    );
+    if (studentRow?.is_test_student) membership = studentRow;
+  }
 
   // Determine access rights
-  const rolesArray = Array.isArray(allowedRoles) ? allowedRoles : [allowedRoles];
+  const rolesArray = Array.isArray(allowedRoles)
+    ? allowedRoles
+    : [allowedRoles];
   const hasAllowedRole =
-    !rolesArray.length || (membership?.role ? rolesArray.includes(membership.role) : false);
+    !rolesArray.length ||
+    (membership?.role ? rolesArray.includes(membership.role) : false);
 
   // Check ownership if resourceOwnerId provided
   let isResourceOwner = false;
   let canAccessOwnResource = false;
-  let accessGrantedVia: ClassroomAccessResult['accessGrantedVia'] = null;
+  let accessGrantedVia: ClassroomAccessResult["accessGrantedVia"] = null;
 
   if (resourceOwnerId) {
     isResourceOwner = authData.userId === resourceOwnerId;
 
     // Check if user can access their own resource
-    const hasSelfAccessRole = membership?.role ? selfAccessRoles.includes(membership.role) : false;
-    canAccessOwnResource = isResourceOwner && (hasSelfAccessRole || hasAllowedRole);
+    const hasSelfAccessRole = membership?.role
+      ? selfAccessRoles.includes(membership.role)
+      : false;
+    canAccessOwnResource =
+      isResourceOwner && (hasSelfAccessRole || hasAllowedRole);
 
     // Handle requireOwnership flag
     if (requireOwnership && !isResourceOwner) {
       accessGrantedVia = null; // Even with role, must own resource
     } else if (hasAllowedRole && !requireOwnership) {
-      accessGrantedVia = 'role';
+      accessGrantedVia = "role";
     } else if (canAccessOwnResource) {
-      accessGrantedVia = 'ownership';
+      accessGrantedVia = "ownership";
     }
   } else {
     // No ownership check needed
-    accessGrantedVia = hasAllowedRole ? 'role' : null;
+    accessGrantedVia = hasAllowedRole ? "role" : null;
   }
 
   // Determine if access should be granted
-  const hasAccess = resourceOwnerId ? accessGrantedVia !== null : hasAllowedRole;
+  const hasAccess = resourceOwnerId
+    ? accessGrantedVia !== null
+    : hasAllowedRole;
 
   if (!membership || !hasAccess) {
     // `membership` above was resolved only among the allowed (+ self-access)
@@ -2296,21 +2440,22 @@ export const assertClassroomAccess = async ({
     // (#403). Re-resolve unfiltered, only for this denial's wording/audit
     // data; it decides nothing above, so no access decision changes.
     const actualMembership =
-      membership ?? (await resolveHighestMembership(classroom.id, authData.userId, null));
+      membership ??
+      (await resolveHighestMembership(classroom.id, authData.userId, null));
 
     // Build detailed denial reasons
     const denialReasons = [];
     if (!actualMembership) {
-      denialReasons.push('not_classroom_member');
+      denialReasons.push("not_classroom_member");
     } else {
       if (!hasAllowedRole && rolesArray.length > 0) {
-        denialReasons.push('insufficient_role');
+        denialReasons.push("insufficient_role");
       }
       if (resourceOwnerId && !isResourceOwner) {
-        denialReasons.push('not_resource_owner');
+        denialReasons.push("not_resource_owner");
       }
       if (requireOwnership && !isResourceOwner) {
-        denialReasons.push('ownership_required');
+        denialReasons.push("ownership_required");
       }
     }
 
@@ -2323,11 +2468,11 @@ export const assertClassroomAccess = async ({
         role: actualMembership.role,
         resource_id: resourceOwnerId ? String(resourceOwnerId) : classroom.id,
         resource_type: resourceType,
-        action: 'ACCESS_DENIED',
+        action: "ACCESS_DENIED",
         data: auditService.withImpersonator(
           {
             // A caller's own `metadata.tool` names the surface more closely.
-            tool: 'gate',
+            tool: "gate",
             attempted_action: attemptedAction,
             required_roles: rolesArray,
             has_membership: Boolean(actualMembership),
@@ -2336,7 +2481,7 @@ export const assertClassroomAccess = async ({
             self_access_attempted: Boolean(resourceOwnerId),
             ...metadata,
           },
-          impersonatedBy
+          impersonatedBy,
         ),
       });
     } else {
@@ -2350,31 +2495,36 @@ export const assertClassroomAccess = async ({
           ...(impersonatedBy ? { impersonatedBy } : {}),
         });
       } catch (error: unknown) {
-        console.error('[assertClassroomAccess] Failed to write audit log', error);
+        console.error(
+          "[assertClassroomAccess] Failed to write audit log",
+          error,
+        );
       }
     }
 
     // Provide specific error messages
-    let errorMessage = 'Forbidden';
+    let errorMessage = "Forbidden";
     if (!actualMembership) {
-      errorMessage = 'Not a member of this classroom';
+      errorMessage = "Not a member of this classroom";
     } else if (resourceOwnerId && !isResourceOwner && !hasAllowedRole) {
-      errorMessage = 'You can only access your own resources';
+      errorMessage = "You can only access your own resources";
     } else if (requireOwnership && !isResourceOwner) {
-      errorMessage = 'You must be the owner of this resource';
+      errorMessage = "You must be the owner of this resource";
     } else if (!hasAllowedRole && rolesArray.length > 0) {
-      errorMessage = `Required role: ${rolesArray.join(' or ')}`;
+      errorMessage = `Required role: ${rolesArray.join(" or ")}`;
     }
 
     throw new Response(errorMessage, {
       status: 403,
-      headers: { 'Content-Type': 'text/plain' },
+      headers: { "Content-Type": "text/plain" },
     });
   }
 
   // SECURITY: Always sanitize classroom before returning to prevent API key leakage.
   // Routes needing secrets should use ClassmojiService.classroom.getClassroomSettingsForServer()
-  const safeClassroom = classroomService.getClassroomForUI(classroom) as SafeClassroomRecord;
+  const safeClassroom = classroomService.getClassroomForUI(
+    classroom,
+  ) as SafeClassroomRecord;
 
   assertClassroomEntryAllowed({
     status: classroom.status,
@@ -2392,7 +2542,12 @@ export const assertClassroomAccess = async ({
 };
 
 /** The roles that may use Ask Moji, strongest first. */
-const ASK_MOJI_ROLES: readonly Role[] = ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'];
+const ASK_MOJI_ROLES: readonly Role[] = [
+  "OWNER",
+  "TEACHER",
+  "ASSISTANT",
+  "STUDENT",
+];
 
 /**
  * Who is asking Ask Moji in a classroom, as `askMojiSession` takes it
@@ -2420,14 +2575,14 @@ export interface AskMojiAccessResult extends AskMojiAccess {
 export async function assertAskMojiAccess(
   request: Request,
   classroomSlug: string,
-  options: AccessOptions = {}
+  options: AccessOptions = {},
 ): Promise<AskMojiAccessResult> {
   const access = await assertClassroomAccess({
     request,
     classroomSlug,
     allowedRoles: [...ASK_MOJI_ROLES],
-    resourceType: options.resourceType || 'ASK_MOJI',
-    attemptedAction: options.action || 'access',
+    resourceType: options.resourceType || "ASK_MOJI",
+    attemptedAction: options.action || "access",
     metadata: options.metadata,
   });
   // Every bot role held, in one read of the role (and acceptance) columns
@@ -2441,25 +2596,32 @@ export async function assertAskMojiAccess(
     },
     select: { role: true, has_accepted_invite: true },
   });
-  const heldRoles = new Set<Role>(memberships.map(m => m.role));
-  const roles = ASK_MOJI_ROLES.filter(role => heldRoles.has(role));
+  const heldRoles = new Set<Role>(memberships.map((m) => m.role));
+  const roles = ASK_MOJI_ROLES.filter((role) => heldRoles.has(role));
   const highestRole = roles[0] ?? (access.membership!.role as Role);
 
   const authData = await getAuthSession(request);
   const webSession = (
     authData as {
-      session?: { session?: { id?: unknown; impersonatedBy?: unknown; expiresAt?: unknown } };
+      session?: {
+        session?: {
+          id?: unknown;
+          impersonatedBy?: unknown;
+          expiresAt?: unknown;
+        };
+      };
     } | null
   )?.session?.session;
   const impersonatedBy =
-    typeof webSession?.impersonatedBy === 'string' && webSession.impersonatedBy
+    typeof webSession?.impersonatedBy === "string" && webSession.impersonatedBy
       ? webSession.impersonatedBy
       : null;
-  const webSessionId = typeof webSession?.id === 'string' ? webSession.id : null;
+  const webSessionId =
+    typeof webSession?.id === "string" ? webSession.id : null;
   const expiresAt =
     webSession?.expiresAt instanceof Date
       ? webSession.expiresAt.toISOString()
-      : typeof webSession?.expiresAt === 'string'
+      : typeof webSession?.expiresAt === "string"
         ? webSession.expiresAt
         : null;
 
@@ -2484,14 +2646,14 @@ export async function assertAskMojiAccess(
 export async function requireClassroomAdmin(
   request: Request,
   classroomSlug: string,
-  options: AccessOptions = {}
+  options: AccessOptions = {},
 ) {
   return assertClassroomAccess({
     request,
     classroomSlug,
-    allowedRoles: ['OWNER'],
-    resourceType: options.resourceType || 'ADMIN_SETTINGS',
-    attemptedAction: options.action || 'access',
+    allowedRoles: ["OWNER"],
+    resourceType: options.resourceType || "ADMIN_SETTINGS",
+    attemptedAction: options.action || "access",
     metadata: options.metadata,
   });
 }
@@ -2503,14 +2665,14 @@ export async function requireClassroomAdmin(
 export async function requireClassroomStaff(
   request: Request,
   classroomSlug: string,
-  options: AccessOptions = {}
+  options: AccessOptions = {},
 ) {
   return assertClassroomAccess({
     request,
     classroomSlug,
-    allowedRoles: ['OWNER', 'TEACHER'],
-    resourceType: options.resourceType || 'STAFF_RESOURCE',
-    attemptedAction: options.action || 'access',
+    allowedRoles: ["OWNER", "TEACHER"],
+    resourceType: options.resourceType || "STAFF_RESOURCE",
+    attemptedAction: options.action || "access",
     metadata: options.metadata,
   });
 }
@@ -2522,14 +2684,14 @@ export async function requireClassroomStaff(
 export async function requireClassroomTeachingTeam(
   request: Request,
   classroomSlug: string,
-  options: AccessOptions = {}
+  options: AccessOptions = {},
 ) {
   return assertClassroomAccess({
     request,
     classroomSlug,
-    allowedRoles: ['OWNER', 'TEACHER', 'ASSISTANT'],
-    resourceType: options.resourceType || 'TEACHING_RESOURCE',
-    attemptedAction: options.action || 'access',
+    allowedRoles: ["OWNER", "TEACHER", "ASSISTANT"],
+    resourceType: options.resourceType || "TEACHING_RESOURCE",
+    attemptedAction: options.action || "access",
     metadata: options.metadata,
   });
 }
@@ -2541,14 +2703,14 @@ export async function requireClassroomTeachingTeam(
 export async function requireClassroomMember(
   request: Request,
   classroomSlug: string,
-  options: AccessOptions = {}
+  options: AccessOptions = {},
 ) {
   return assertClassroomAccess({
     request,
     classroomSlug,
-    allowedRoles: ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'],
-    resourceType: options.resourceType || 'CLASSROOM_RESOURCE',
-    attemptedAction: options.action || 'access',
+    allowedRoles: ["OWNER", "TEACHER", "ASSISTANT", "STUDENT"],
+    resourceType: options.resourceType || "CLASSROOM_RESOURCE",
+    attemptedAction: options.action || "access",
     metadata: options.metadata,
   });
 }
@@ -2560,14 +2722,14 @@ export async function requireClassroomMember(
 export async function requireStudentAccess(
   request: Request,
   classroomSlug: string,
-  options: AccessOptions = {}
+  options: AccessOptions = {},
 ) {
   return assertClassroomAccess({
     request,
     classroomSlug,
-    allowedRoles: ['STUDENT'],
-    resourceType: options.resourceType || 'STUDENT_RESOURCE',
-    attemptedAction: options.action || 'access',
+    allowedRoles: ["STUDENT"],
+    resourceType: options.resourceType || "STUDENT_RESOURCE",
+    attemptedAction: options.action || "access",
     metadata: options.metadata,
   });
 }
@@ -2604,13 +2766,15 @@ export const assertProTier = async (classroomSlug: string) => {
     : null;
 
   if (!proState?.isPro) {
-    throw new Response('This feature requires a Pro subscription', { status: 403 });
+    throw new Response("This feature requires a Pro subscription", {
+      status: 403,
+    });
   }
 };
 
 // Pure decision logic lives in ./predicates.ts (side-effect-free, shared
 // with apps/mcp); this module keeps the webapp's Response-throwing wrappers.
-export * from './predicates.ts';
+export * from "./predicates.ts";
 
 import {
   canEnterClassroom,
@@ -2618,7 +2782,7 @@ import {
   CLASSROOM_STATUS_MESSAGES,
   type ClassroomStatusError,
   type ClassroomStatusInput,
-} from './predicates.ts';
+} from "./predicates.ts";
 
 /**
  * Throws a 403 Response with a JSON body `{ error: ClassroomStatusError, message: string }`.
@@ -2628,7 +2792,7 @@ import {
 const statusErrorResponse = (code: ClassroomStatusError, message: string) =>
   new Response(JSON.stringify({ error: code, message }), {
     status: 403,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { "Content-Type": "application/json" },
   });
 
 /**
@@ -2638,20 +2802,25 @@ const statusErrorResponse = (code: ClassroomStatusError, message: string) =>
 export function assertClassroomEntryAllowed(input: ClassroomStatusInput): void {
   if (canEnterClassroom(input)) return;
   throw statusErrorResponse(
-    'CLASSROOM_UNPUBLISHED',
-    CLASSROOM_STATUS_MESSAGES.CLASSROOM_UNPUBLISHED
+    "CLASSROOM_UNPUBLISHED",
+    CLASSROOM_STATUS_MESSAGES.CLASSROOM_UNPUBLISHED,
   );
 }
 
 /** Throw 403 with typed code when the current role cannot mutate. */
-export function assertClassroomMutationAllowed(args: ClassroomStatusInput): void {
+export function assertClassroomMutationAllowed(
+  args: ClassroomStatusInput,
+): void {
   if (canMutateClassroom(args)) return;
-  if (args.status === 'LOCKED') {
-    throw statusErrorResponse('CLASSROOM_LOCKED', CLASSROOM_STATUS_MESSAGES.CLASSROOM_LOCKED);
+  if (args.status === "LOCKED") {
+    throw statusErrorResponse(
+      "CLASSROOM_LOCKED",
+      CLASSROOM_STATUS_MESSAGES.CLASSROOM_LOCKED,
+    );
   }
   throw statusErrorResponse(
-    'CLASSROOM_UNPUBLISHED',
-    CLASSROOM_STATUS_MESSAGES.CLASSROOM_UNPUBLISHED
+    "CLASSROOM_UNPUBLISHED",
+    CLASSROOM_STATUS_MESSAGES.CLASSROOM_UNPUBLISHED,
   );
 }
 
@@ -2672,11 +2841,14 @@ export function assertClassroomMutationAllowed(args: ClassroomStatusInput): void
  * from another app, and both surfaces have to refuse the same classrooms for
  * the same reason. One copy, next to the rule it wraps.
  */
-export function formMutationBlocked(classroom: { status?: string }, role: string): Response | null {
+export function formMutationBlocked(
+  classroom: { status?: string },
+  role: string,
+): Response | null {
   try {
     assertClassroomMutationAllowed({
-      status: classroom.status as ClassroomStatusInput['status'],
-      role: role as ClassroomStatusInput['role'],
+      status: classroom.status as ClassroomStatusInput["status"],
+      role: role as ClassroomStatusInput["role"],
     });
     return null;
   } catch (thrown) {
@@ -2748,7 +2920,7 @@ export async function assertSlideAccess({
   }
 
   if (!slide) {
-    throw new Response('Slide not found', { status: 404 });
+    throw new Response("Slide not found", { status: 404 });
   }
 
   // Get auth data (may be null for public access)
@@ -2760,27 +2932,32 @@ export async function assertSlideAccess({
   // teaching-team member who is also enrolled as a student in the same
   // classroom is, for this gate, staff.
   if (userId) {
-    membership = await resolveHighestMembership(slide.classroom_id, userId, null);
+    membership = await resolveHighestMembership(
+      slide.classroom_id,
+      userId,
+      null,
+    );
   }
 
   const role = membership?.role;
-  const isOwnerOrTeacher = role === 'OWNER' || role === 'TEACHER';
-  const isAssistant = role === 'ASSISTANT';
-  const isStudent = role === 'STUDENT';
+  const isOwnerOrTeacher = role === "OWNER" || role === "TEACHER";
+  const isAssistant = role === "ASSISTANT";
+  const isStudent = role === "STUDENT";
   const isMember = !!membership;
   const isCreator = userId && slide.created_by === userId;
 
   // Compute edit permission (used for edit access)
   // Owner/Teacher can edit any slide
   // Assistant can edit their own OR slides with allow_team_edit
-  const canEdit = isOwnerOrTeacher || (isAssistant && (isCreator || slide.allow_team_edit));
+  const canEdit =
+    isOwnerOrTeacher || (isAssistant && (isCreator || slide.allow_team_edit));
 
   // The classroom's teaching team (staff): OWNER, TEACHER, ASSISTANT.
   const isStaff = isOwnerOrTeacher || isAssistant;
 
   // Compute view permission based on visibility tier
   let canView = false;
-  let accessGrantedVia: SlideAccessResult['accessGrantedVia'] = null;
+  let accessGrantedVia: SlideAccessResult["accessGrantedVia"] = null;
 
   if (slide.is_draft) {
     // DRAFT MODE: any teaching-team member of the classroom may VIEW the deck.
@@ -2789,23 +2966,27 @@ export async function assertSlideAccess({
     // that opt in via allow_team_edit). Keep these two rules separate.
     if (canEdit) {
       canView = true;
-      accessGrantedVia = isOwnerOrTeacher ? 'role' : isCreator ? 'ownership' : 'team_edit';
+      accessGrantedVia = isOwnerOrTeacher
+        ? "role"
+        : isCreator
+          ? "ownership"
+          : "team_edit";
     } else if (isStaff) {
       canView = true;
-      accessGrantedVia = 'role';
+      accessGrantedVia = "role";
     }
   } else if (slide.is_public) {
     // PUBLIC: Anyone can view
     canView = true;
-    accessGrantedVia = isMember ? 'membership' : 'public';
+    accessGrantedVia = isMember ? "membership" : "public";
   } else {
     // PRIVATE: Check shareCode or membership
     if (shareCode && slide.multiplex_id === shareCode) {
       canView = true;
-      accessGrantedVia = 'shareCode';
+      accessGrantedVia = "shareCode";
     } else if (isMember) {
       canView = true;
-      accessGrantedVia = 'membership';
+      accessGrantedVia = "membership";
     }
   }
 
@@ -2828,10 +3009,10 @@ export async function assertSlideAccess({
 
   // Check requested access type
   const accessDenied =
-    (accessType === 'view' && !canView) ||
-    (accessType === 'edit' && !canEdit) ||
-    (accessType === 'present' && (!canView || !canPresent)) ||
-    (accessType === 'speakerNotes' && (!canView || !canViewSpeakerNotes));
+    (accessType === "view" && !canView) ||
+    (accessType === "edit" && !canEdit) ||
+    (accessType === "present" && (!canView || !canPresent)) ||
+    (accessType === "speakerNotes" && (!canView || !canViewSpeakerNotes));
 
   if (accessDenied) {
     // A member's refusal is audited with their role. Someone signed in who
@@ -2848,18 +3029,18 @@ export async function assertSlideAccess({
         user_id: userId!,
         role: role ?? membership.role,
         resource_id: slideId,
-        resource_type: 'SLIDES',
-        action: 'ACCESS_DENIED',
+        resource_type: "SLIDES",
+        action: "ACCESS_DENIED",
         data: auditService.withImpersonator(
           {
-            tool: 'gate',
+            tool: "gate",
             attempted_action: accessType,
             is_draft: slide.is_draft,
             is_public: slide.is_public,
             is_creator: isCreator,
             allow_team_edit: slide.allow_team_edit,
           },
-          sessionImpersonator(authData)
+          sessionImpersonator(authData),
         ),
       });
     } else if (recordRefusal && userId && recordNonMemberRefusal) {
@@ -2871,35 +3052,36 @@ export async function assertSlideAccess({
           ...(impersonatedBy ? { impersonatedBy } : {}),
         });
       } catch (error: unknown) {
-        console.error('[assertSlideAccess] Failed to write audit log', error);
+        console.error("[assertSlideAccess] Failed to write audit log", error);
       }
     }
 
     // Provide specific error messages
-    let errorMessage = 'Access denied';
-    if (accessType === 'view') {
+    let errorMessage = "Access denied";
+    if (accessType === "view") {
       if (slide.is_draft) {
         // Reaching here means the viewer is not on the teaching team.
-        errorMessage = 'This slide is still in draft mode';
+        errorMessage = "This slide is still in draft mode";
       } else if (!slide.is_public && !isMember) {
-        errorMessage = 'Not a member of this classroom';
+        errorMessage = "Not a member of this classroom";
       }
-    } else if (accessType === 'edit') {
+    } else if (accessType === "edit") {
       if (isStudent) {
-        errorMessage = 'Students cannot edit slides';
+        errorMessage = "Students cannot edit slides";
       } else if (isAssistant && !isCreator && !slide.allow_team_edit) {
-        errorMessage = 'You can only edit your own slides or slides with team editing enabled';
+        errorMessage =
+          "You can only edit your own slides or slides with team editing enabled";
       } else {
-        errorMessage = 'You do not have permission to edit this slide';
+        errorMessage = "You do not have permission to edit this slide";
       }
-    } else if (accessType === 'present') {
+    } else if (accessType === "present") {
       if (isStudent) {
-        errorMessage = 'Only instructors can present slides';
+        errorMessage = "Only instructors can present slides";
       } else {
-        errorMessage = 'You do not have permission to present this slide';
+        errorMessage = "You do not have permission to present this slide";
       }
-    } else if (accessType === 'speakerNotes') {
-      errorMessage = 'Speaker notes are not available for this slide';
+    } else if (accessType === "speakerNotes") {
+      errorMessage = "Speaker notes are not available for this slide";
     }
 
     throw new Response(errorMessage, { status: 403 });

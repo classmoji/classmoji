@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, Modal } from 'antd';
+import { Checkbox, Modal } from 'antd';
+import { Button } from '@classmoji/ui-components';
 
 import { namedAction } from '~/utils/namedAction.server';
 import { redirect, useParams } from 'react-router';
@@ -84,8 +85,8 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
     notify(
       ActionTypes.REMOVE_CLASSROOM,
       deleteGitHub
-        ? `Removing classroom and ${isGitLab ? 'Gitlab' : 'Github'} artifacts...`
-        : 'Removing classroom...'
+        ? `Deleting classroom and ${isGitLab ? 'Gitlab' : 'Github'} artifacts...`
+        : 'Deleting classroom...'
     );
     fetcher!.submit(
       { delete_github: deleteGitHub ? 'true' : 'false' },
@@ -137,16 +138,16 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
   return (
     <>
       <Modal
-        title={`Remove ${classSlug} classroom`}
+        title={`Delete ${classSlug} classroom`}
         open={visible}
         onOk={onRemoveClassroom}
         onCancel={() => close()}
-        okText="Remove"
+        okText="Delete"
         okButtonProps={{ danger: true, loading: removing }}
         cancelButtonProps={{ disabled: removing }}
       >
         <p>
-          Everything stored in Classmoji for this classroom will be permanently removed:{' '}
+          Everything stored in Classmoji for this classroom will be permanently deleted:{' '}
           {isGitLab ? 'projects' : 'repositories'}, assignments, quizzes, pages, slide decks,
           modules, student enrollments, grades, and settings. There is no undo.
         </p>
@@ -218,7 +219,7 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
                   Content repo <span className="font-mono">{withheld.name}</span> is shared with
                   classroom <span className="font-mono">{withheld.sharedWithSlug}</span>, so{' '}
                   {isGitLab ? 'Gitlab' : 'Github'} cleanup is blocked — uncheck this option to
-                  remove the classroom only.
+                  delete the classroom only.
                 </p>
               )}
             </div>
@@ -228,9 +229,9 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
       </Modal>
       <div>
         <p>Woah! I hope you know what you are doing.</p>
-        <p className="pt-6 font-bold text-base">Remove Classroom </p>
+        <p className="pt-6 font-bold text-base">Delete Classroom </p>
         <p className="w-1/2 pb-4 pt-1">
-          This action will remove the classroom and all its associated data. There is no going back.
+          This action will delete the classroom and all its associated data. There is no going back.
         </p>
         {impersonating && (
           <p
@@ -240,8 +241,8 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
             {CLASSROOM_REMOVE_IMPERSONATION_MESSAGE}
           </p>
         )}
-        <Button type="primary" danger onClick={show} disabled={impersonating}>
-          Remove
+        <Button variant="danger" onClick={show} disabled={impersonating}>
+          Delete
         </Button>
       </div>
     </>
@@ -314,7 +315,7 @@ const removeClassroomHandler = async (
   // and retry, or opt out of the GitHub cleanup entirely.
   let cleanupNote = '';
   if (deleteGitHub) {
-    const retryHint = `Fix the ${platform} permissions and try again, or uncheck the ${platform} option to remove the classroom only.`;
+    const retryHint = `Fix the ${platform} permissions and try again, or uncheck the ${platform} option to delete the classroom only.`;
     let summary;
     try {
       // Gitlab: the requester's own Gitlab connection, likewise.
@@ -378,7 +379,7 @@ const removeClassroomHandler = async (
     console.error('Classroom delete failed:', error);
     return {
       action: ActionTypes.REMOVE_CLASSROOM,
-      error: `Classroom NOT deleted: removing it failed (see server logs). Try again.${cleanupNote}`,
+      error: `Classroom NOT deleted: deleting it failed (see server logs). Try again.${cleanupNote}`,
     };
   }
 

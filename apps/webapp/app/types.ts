@@ -38,6 +38,8 @@ export const ROOT_MEMBERSHIP_SELECT = {
   id: true,
   role: true,
   has_accepted_invite: true,
+  // The class creator's own "Student view" row ("View as", the student view bar).
+  is_test_student: true,
   classroom: {
     omit: { join_code: true, plan_owner_id: true, created_by: true },
     include: {

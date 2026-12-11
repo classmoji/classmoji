@@ -26,9 +26,13 @@ export interface CollabActor {
   agentSession?: string;
 }
 
+/** See `@classmoji/page-schema`'s `PageCoverStyle` — duplicated here on purpose (types only, no runtime import). */
+export type PageCoverStyle = 'glass' | 'inset';
+
 export interface PageCoverImage {
   url: string;
   position: number;
+  style?: PageCoverStyle;
 }
 
 /** Page content as content.json holds it. */

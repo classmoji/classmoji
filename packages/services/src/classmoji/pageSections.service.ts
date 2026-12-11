@@ -30,21 +30,22 @@ import { gitUsername, type GitIdentityAccount } from '@classmoji/utils';
 import type { Role } from '@classmoji/database/client';
 
 import { findClassroomGitProvider } from './classroomGitProvider.ts';
-import { TEACHING_TEAM_ROLES, currentStudentIds } from './classroomStudents.ts';
+import { currentStudentIds } from './classroomStudents.ts';
+import {
+  clampToCeiling,
+  NO_SECTION_VIEWER,
+  sectionViewerFromMemberships,
+} from './sectionViewerRule.ts';
+import type { SectionViewer } from './sectionViewerRule.ts';
+
+export { NO_SECTION_VIEWER, sectionViewerFromMemberships };
+export type { SectionViewer };
 
 /** Longest block id accepted. BlockNote ids are uuids (36 chars). */
 export const BLOCK_ID_MAX_LENGTH = 64;
 
 const BLOCK_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 const ID_MAX_LENGTH = 255;
-
-/** Higher is more privileged (same order as `@classmoji/auth`'s classroomRole). */
-const ROLE_PRIORITY: Record<Role, number> = {
-  OWNER: 4,
-  TEACHER: 3,
-  ASSISTANT: 2,
-  STUDENT: 1,
-};
 
 /** An id or block id a write was handed that cannot be one. */
 export class PageSectionsValidationError extends Error {
@@ -76,86 +77,7 @@ function requireBlockId(value: unknown): asserts value is string {
 const isUniqueConflict = (error: unknown): boolean =>
   (error as { code?: unknown } | null)?.code === 'P2002';
 
-function highestRole(roles: readonly Role[]): Role | null {
-  let best: Role | null = null;
-  for (const role of roles) {
-    if (best === null || (ROLE_PRIORITY[role] ?? 0) > (ROLE_PRIORITY[best] ?? 0)) best = role;
-  }
-  return best;
-}
-
 // ── Reader ─────────────────────────────────────────────────────────────────
-
-/**
- * What a user is on a classroom's pages: the ONE rule every surface (the pages
- * loader, `/api/page-sections`, the MCP tools and `content_get`) reads, so the
- * UI and the MCP answer the same question the same way.
- */
-export interface SectionViewer {
-  /** Highest role in ANY invite state (what the classroom status gates read), or null. */
-  role: Role | null;
-  /** Highest role among the user's ACCEPTED memberships, or null. */
-  acceptedRole: Role | null;
-  /** Highest accepted role is OWNER, TEACHER or ASSISTANT. */
-  teachingTeam: boolean;
-  /** Highest accepted role is STUDENT. */
-  student: boolean;
-  /**
-   * OWNER or TEACHER in any invite state: the page editor's rule. Such a user
-   * opens the editor, so they must never receive a redacted document (saving
-   * it would drop the locked bodies).
-   */
-  canEditAnyState: boolean;
-  /** Receives every locked body and records no unlock: canEditAnyState or accepted teaching team. */
-  revealAll: boolean;
-  /** An accepted student who does not reveal all. */
-  canUnlock: boolean;
-  /** Accepted OWNER or TEACHER: may see other readers' checks and unlocks. */
-  canSeeActivity: boolean;
-  /**
-   * OWNER, TEACHER or ASSISTANT in any invite state: may open draft pages.
-   * The pages app's existing draft rule, unchanged by page sections; a reader
-   * who opens a draft without revealAll still gets it redacted.
-   */
-  canViewDrafts: boolean;
-}
-
-export const NO_SECTION_VIEWER: Readonly<SectionViewer> = Object.freeze({
-  role: null,
-  acceptedRole: null,
-  teachingTeam: false,
-  student: false,
-  canEditAnyState: false,
-  revealAll: false,
-  canUnlock: false,
-  canSeeActivity: false,
-  canViewDrafts: false,
-});
-
-/** The rule itself, from a user's membership rows in one classroom. */
-export function sectionViewerFromMemberships(
-  rows: ReadonlyArray<{ role: Role; has_accepted_invite: boolean }>
-): SectionViewer {
-  const role = highestRole(rows.map(row => row.role));
-  const acceptedRole = highestRole(
-    rows.filter(row => row.has_accepted_invite).map(row => row.role)
-  );
-  const teachingTeam = acceptedRole !== null && TEACHING_TEAM_ROLES.includes(acceptedRole);
-  const student = acceptedRole === 'STUDENT';
-  const canEditAnyState = role === 'OWNER' || role === 'TEACHER';
-  const revealAll = canEditAnyState || teachingTeam;
-  return {
-    role,
-    acceptedRole,
-    teachingTeam,
-    student,
-    canEditAnyState,
-    revealAll,
-    canUnlock: student && !revealAll,
-    canSeeActivity: acceptedRole === 'OWNER' || acceptedRole === 'TEACHER',
-    canViewDrafts: role !== null && TEACHING_TEAM_ROLES.includes(role),
-  };
-}
 
 /**
  * The calling user's `SectionViewer` in one classroom (one membership read,
@@ -165,9 +87,23 @@ export function sectionViewerFromMemberships(
 export const sectionViewer = async ({
   userId,
   classroomId,
+  roleCeiling,
 }: {
   userId: string;
   classroomId: string;
+  /**
+   * Clamp every membership row's role down to this before deriving the rest
+   * of `SectionViewer` — never raises capability, same identity, just a lower
+   * effective role for every field derived from it (canEditAnyState,
+   * revealAll, canViewDrafts, ...). This is what lets the pages app's
+   * embedded reader compute capability as if the viewer's role were no
+   * higher than ASSISTANT or STUDENT, regardless of their real role, when an
+   * owner or teacher is browsing through the webapp's `/student/...` or
+   * `/assistant/...` to see what that role actually sees (an intentional,
+   * documented pattern) — see apps/pages' roleCeiling.ts. Omitted/null: no
+   * change, every existing caller is unaffected.
+   */
+  roleCeiling?: Role | null;
 }): Promise<SectionViewer> => {
   if (!isSectionId(userId) || !isSectionId(classroomId)) return { ...NO_SECTION_VIEWER };
 
@@ -175,7 +111,7 @@ export const sectionViewer = async ({
     where: { user_id: userId, classroom_id: classroomId },
     select: { role: true, has_accepted_invite: true },
   });
-  return sectionViewerFromMemberships(rows);
+  return sectionViewerFromMemberships(clampToCeiling(rows, roleCeiling));
 };
 
 export interface ReaderState {

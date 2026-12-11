@@ -1,5 +1,6 @@
 import { Modal, Form, InputNumber, Button, Select, Checkbox, Input } from 'antd';
 import { IconCoin, IconUsers, IconInfoCircle } from '@tabler/icons-react';
+import { ModalCloseButton } from '~/components';
 
 import { useState, useEffect } from 'react';
 import { auth } from '@trigger.dev/sdk';
@@ -37,7 +38,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
   const students = await ClassmojiService.classroomMembership.findUsersByRole(
     classroom.id,
-    'STUDENT'
+    'STUDENT',
+    {
+      // Not the class creator's test student ("Student view").
+      is_test_student: false,
+    }
   );
   return { students };
 };
@@ -128,21 +133,7 @@ const AdminTokensNew = ({ loaderData }: Route.ComponentProps) => {
         {/* Gmail-style header */}
         <div className="flex items-center justify-between gap-3 px-5 py-3 bg-stone-50 dark:bg-neutral-800/60 border-b border-line">
           <span className="text-sm font-semibold text-ink-0">Assign Extension Tokens</span>
-          <button
-            type="button"
-            onClick={close}
-            aria-label="Close"
-            className="p-1 rounded hover:bg-line text-ink-3 transition-colors"
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M4 4l8 8M12 4l-8 8"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
+          <ModalCloseButton onClick={close} />
         </div>
 
         {/* Body */}
@@ -244,7 +235,6 @@ const AdminTokensNew = ({ loaderData }: Route.ComponentProps) => {
             htmlType="submit"
             loading={isLoading}
             disabled={students.length === 0}
-            style={{ backgroundColor: '#1f883d', borderColor: '#1f883d' }}
           >
             {isLoading ? 'Assigning…' : 'Assign Extension Tokens'}
           </Button>

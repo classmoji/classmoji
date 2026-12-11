@@ -1,4 +1,5 @@
 import getPrisma from '@classmoji/database';
+import { realStudentMembership } from './classroomStudents.ts';
 import { Prisma } from '@classmoji/database/client';
 import type {
   Notification,
@@ -334,7 +335,8 @@ export const dismiss = async (userId: string, ids: string[]) => {
 
 export const getStudentsInClassroom = async (classroomId: string): Promise<string[]> => {
   const rows = await getPrisma().classroomMembership.findMany({
-    where: { classroom_id: classroomId, role: 'STUDENT', has_accepted_invite: true },
+    // Real students only: the test student gets no student notices or emails.
+    where: { ...realStudentMembership(classroomId), has_accepted_invite: true },
     select: { user_id: true },
   });
   return [...new Set(rows.map(r => r.user_id))];

@@ -1,0 +1,116 @@
+import { Panel, Pill } from '@classmoji/ui-components';
+import { StatItem, RingChart, type AssignmentHealthRow } from '~/components/features/dashboard';
+
+interface GradingProgressItem {
+  id?: string;
+  title: string;
+  progress: number;
+  student_deadline: string | Date | null;
+  [key: string]: unknown;
+}
+
+export interface ClassGradeSummary {
+  mean: number;
+  median: number;
+  meanLetter: string | null;
+  medianLetter: string | null;
+  studentCount: number;
+}
+
+interface GradingStatsRowProps {
+  gradingProgress: GradingProgressItem[];
+  assignmentHealth: AssignmentHealthRow[];
+  classGradeSummary: ClassGradeSummary | null;
+  lateSubmissionsPercent: number;
+  lateRepoAssignments: number;
+}
+
+// Matches the gradebook's "good" green below 4%, the dashboard's in-progress tan below 8%.
+const accuracyColor = (pct: number) => (pct <= 4 ? '#619462' : pct <= 8 ? '#D4A289' : '#dc2626');
+
+/** Mean/median course grade, same pill as the gradebook's own Letter column. */
+const ClassAveragesCard = ({ summary }: { summary: ClassGradeSummary | null }) => (
+  <Panel className="min-w-0 flex flex-col px-4 sm:px-5 py-4">
+    <div className="text-xs font-medium text-ink-3">Class averages</div>
+    {summary ? (
+      <div className="flex items-start gap-6 mt-1">
+        {(
+          [
+            ['mean', summary.mean, summary.meanLetter],
+            ['median', summary.median, summary.medianLetter],
+          ] as const
+        ).map(([label, value, letter]) => (
+          <div key={label} className="min-w-0">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-2xl sm:text-3xl font-semibold tracking-tight leading-tight tabular-nums text-ink-0">
+                {value.toFixed(1)}
+              </span>
+              {letter && <Pill hue="mint">{letter}</Pill>}
+            </div>
+            <div className="text-xs text-ink-3 mt-0.5">{label}</div>
+          </div>
+        ))}
+      </div>
+    ) : (
+      <div className="text-xs text-ink-3 mt-1">No grades yet.</div>
+    )}
+  </Panel>
+);
+
+// No breakdown popovers here — the "View all stats" drawer covers that detail for every card.
+const GradingStatsRow = ({
+  gradingProgress,
+  assignmentHealth,
+  classGradeSummary,
+  lateSubmissionsPercent,
+  lateRepoAssignments,
+}: GradingStatsRowProps) => {
+  const overallPct =
+    gradingProgress.length === 0
+      ? 0
+      : Math.round(
+          gradingProgress.reduce((sum, a) => sum + a.progress, 0) / gradingProgress.length
+        );
+
+  const overallRegrade = assignmentHealth.length
+    ? Math.round(
+        (assignmentHealth.reduce((sum, a) => sum + a.regradeRate, 0) / assignmentHealth.length) *
+          100
+      )
+    : 0;
+
+  return (
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <StatItem
+        statKey="grading"
+        label="Grading progress"
+        value={overallPct}
+        suffix="%"
+        valueColor="#D4A289"
+        accent={<RingChart pct={overallPct} color="#D4A289" />}
+      />
+      <ClassAveragesCard summary={classGradeSummary} />
+      <StatItem
+        statKey="late"
+        label="Late"
+        value={lateSubmissionsPercent}
+        suffix="%"
+        subtitle={
+          lateRepoAssignments
+            ? `${lateRepoAssignments} late submission${lateRepoAssignments === 1 ? '' : 's'}`
+            : 'no late submissions'
+        }
+      />
+      <StatItem
+        statKey="accuracy"
+        label="Regrade %"
+        value={overallRegrade}
+        suffix="%"
+        valueColor={accuracyColor(overallRegrade)}
+        accent={<RingChart pct={overallRegrade} color={accuracyColor(overallRegrade)} />}
+      />
+    </div>
+  );
+};
+
+export default GradingStatsRow;

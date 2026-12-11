@@ -18,7 +18,9 @@ import { flatRoutes } from '@react-router/fs-routes';
  * Static segments outrank `:pageSlug` in React Router's ranking regardless of
  * declaration order, which is what keeps `RESERVED_PAGE_SLUGS`
  * (app / classmoji / sign-in / schedule / forms / robots.txt) from being
- * shadowed by a page that claims one as its slug.
+ * shadowed by a page that claims one as its slug. The registry's other two,
+ * health and assets, never reach this table on a site host: the pages server
+ * answers them before the rewrite (server/siteHost.ts, server.ts).
  *
  * The `/:classroomSlug/forms` subtree is declared here too, with its modules
  * under `app/forms/**`, for the same reason the site tree is: it must NOT

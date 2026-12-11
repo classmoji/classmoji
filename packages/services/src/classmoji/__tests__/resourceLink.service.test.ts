@@ -28,6 +28,7 @@ const pageLinkFindMany = vi.fn();
 const slideLinkFindMany = vi.fn();
 const pageLinkAggregate = vi.fn();
 const slideLinkAggregate = vi.fn();
+const pageLinkFindUnique = vi.fn();
 
 vi.mock('@classmoji/database', () => ({
   default: () => ({
@@ -38,6 +39,7 @@ vi.mock('@classmoji/database', () => ({
     quiz: { findFirst: (...a: unknown[]) => quizFindFirst(...a) },
     pageLink: {
       findFirst: (...a: unknown[]) => pageLinkFindFirst(...a),
+      findUnique: (...a: unknown[]) => pageLinkFindUnique(...a),
       create: (...a: unknown[]) => pageLinkCreate(...a),
       deleteMany: (...a: unknown[]) => pageLinkDeleteMany(...a),
       findMany: (...a: unknown[]) => pageLinkFindMany(...a),
@@ -56,6 +58,15 @@ vi.mock('@classmoji/database', () => ({
 const saveManifest = vi.fn();
 vi.mock('../contentManifest.service.ts', () => ({
   saveManifest: (...a: unknown[]) => saveManifest(...a),
+}));
+
+// The instructions-pin maintenance (maintainInstructionsPin) delegates the
+// actual pin write to assignment.service's own pinInstructionsPage — mocked
+// here so these tests assert THAT it was asked to pin the right page, not
+// assignment.service's internals (covered by its own test file).
+const pinInstructionsPage = vi.fn();
+vi.mock('../assignment.service.ts', () => ({
+  pinInstructionsPage: (...a: unknown[]) => pinInstructionsPage(...a),
 }));
 
 const { addLink, removeLink, listLinks, ResourceLinkServiceError } =
@@ -94,6 +105,8 @@ beforeEach(() => {
   quizFindFirst.mockResolvedValue({ id: 'quiz-1' });
   pageLinkFindFirst.mockResolvedValue(null);
   slideLinkFindFirst.mockResolvedValue(null);
+  pageLinkFindUnique.mockResolvedValue(null);
+  pinInstructionsPage.mockResolvedValue(undefined);
   pageLinkCreate.mockResolvedValue({ id: 'link-1', order: 0, created_at: CREATED_AT });
   slideLinkCreate.mockResolvedValue({ id: 'link-2', order: 0, created_at: CREATED_AT });
   // Default: the quiz has no material yet.
@@ -393,6 +406,112 @@ describe('addLink — quiz target (source material)', () => {
   });
 });
 
+describe('addLink / removeLink — keeping the instructions pin in step (page ↔ assignment)', () => {
+  // The same guarantee the assignment form keeps for its own "Instructions
+  // page" field: a REPO assignment with ≥1 linked page always has one
+  // explicitly pinned (PageLink.order -1) — never left to chance. Only a
+  // page↔assignment link can be a pin; slides, repositories and quizzes never
+  // reach maintainInstructionsPin at all.
+  const PAGE_TO_ASSIGNMENT = {
+    classroomId: CLASSROOM,
+    resourceType: 'page',
+    resourceId: 'page-1',
+    targetType: 'assignment',
+    targetId: 'assign-1',
+  } as const;
+
+  it('pins the page just linked when the assignment had none linked before', async () => {
+    // In order: addLink's own duplicate check, maintainInstructionsPin's "is
+    // anything already pinned" check, then its "first linked page" pick —
+    // the only three pageLink.findFirst calls this path makes.
+    pageLinkFindFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ page_id: 'page-1' });
+    pageLinkFindUnique.mockResolvedValue({ order: -1 });
+
+    const result = await addLink({ ...PAGE_TO_ASSIGNMENT });
+
+    expect(pinInstructionsPage).toHaveBeenCalledExactlyOnceWith(
+      'assign-1',
+      'page-1',
+      expect.anything()
+    );
+    // The row this very call created is the one that got pinned: the
+    // reported order reflects that, not the column default it was created at.
+    expect(result.order).toBe(-1);
+  });
+
+  it('never pins the page just linked when the assignment already had one', async () => {
+    pageLinkFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'pinned-link' });
+
+    await addLink({ ...PAGE_TO_ASSIGNMENT });
+
+    expect(pinInstructionsPage).not.toHaveBeenCalled();
+  });
+
+  it('skips the pin check for a non-REPO assignment', async () => {
+    // resolveTarget's own check (any assignment) succeeds; maintainInstructionsPin's
+    // own check (REPO only) is the one that finds nothing.
+    assignmentFindFirst.mockResolvedValueOnce({ id: 'assign-1' }).mockResolvedValueOnce(null);
+
+    await addLink({ ...PAGE_TO_ASSIGNMENT });
+
+    // Only the duplicate check ran — maintainInstructionsPin's own reads did not.
+    expect(pageLinkFindFirst).toHaveBeenCalledOnce();
+    expect(pinInstructionsPage).not.toHaveBeenCalled();
+  });
+
+  it('never runs the pin check for a repository or quiz target', async () => {
+    await addLink({
+      classroomId: CLASSROOM,
+      resourceType: 'page',
+      resourceId: 'page-1',
+      targetType: 'repository',
+      targetId: 'repo-1',
+    });
+
+    expect(pinInstructionsPage).not.toHaveBeenCalled();
+  });
+
+  it('re-pins to the next linked page when the removed link was the pin', async () => {
+    pageLinkFindFirst
+      .mockResolvedValueOnce({ quiz_id: null, assignment_id: 'assign-1' }) // the row being removed
+      .mockResolvedValueOnce(null) // no pin left once it's gone
+      .mockResolvedValueOnce({ page_id: 'page-2' }); // the next linked page
+    pageLinkDeleteMany.mockResolvedValue({ count: 1 });
+
+    await removeLink({ classroomId: CLASSROOM, resourceType: 'page', linkId: 'link-1' });
+
+    expect(pinInstructionsPage).toHaveBeenCalledExactlyOnceWith(
+      'assign-1',
+      'page-2',
+      expect.anything()
+    );
+  });
+
+  it('leaves another pinned page alone when the removed link was not the pin', async () => {
+    pageLinkFindFirst
+      .mockResolvedValueOnce({ quiz_id: null, assignment_id: 'assign-1' }) // the row being removed
+      .mockResolvedValueOnce({ id: 'still-pinned' }); // a different page is still pinned
+
+    pageLinkDeleteMany.mockResolvedValue({ count: 1 });
+
+    await removeLink({ classroomId: CLASSROOM, resourceType: 'page', linkId: 'link-2' });
+
+    expect(pinInstructionsPage).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when the removed link named no assignment', async () => {
+    pageLinkFindFirst.mockResolvedValueOnce({ quiz_id: null, assignment_id: null });
+    pageLinkDeleteMany.mockResolvedValue({ count: 1 });
+
+    await removeLink({ classroomId: CLASSROOM, resourceType: 'page', linkId: 'link-3' });
+
+    expect(pinInstructionsPage).not.toHaveBeenCalled();
+  });
+});
+
 describe('removeLink', () => {
   it('deletes a page link through the classroom compound and refreshes the manifest', async () => {
     pageLinkDeleteMany.mockResolvedValue({ count: 1 });
@@ -407,7 +526,7 @@ describe('removeLink', () => {
     // The target is read under the SAME classroom compound before the delete.
     expect(pageLinkFindFirst).toHaveBeenCalledExactlyOnceWith({
       where: { id: 'link-1', page: { classroom_id: CLASSROOM } },
-      select: { quiz_id: true },
+      select: { quiz_id: true, assignment_id: true },
     });
     expect(saveManifest).toHaveBeenCalledExactlyOnceWith(CLASSROOM);
   });

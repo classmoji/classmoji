@@ -1,4 +1,5 @@
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
+import { realStudentMembership } from './classroomStudents.ts';
 import { displayUsername } from '@classmoji/utils';
 import { repeatGroups, type FormField, type ResolvedTargetRef } from './formContract.ts';
 import type { Prisma } from '@classmoji/database/client';
@@ -285,7 +286,7 @@ export async function resolveRepeatTargets({
     candidateIds.length === 0
       ? []
       : await prisma.classroomMembership.findMany({
-          where: { classroom_id: classroomId, role: 'STUDENT', user_id: { in: candidateIds } },
+          where: { ...realStudentMembership(classroomId), user_id: { in: candidateIds } },
           select: { user_id: true },
         });
   const studentIds = new Set(students.map(row => row.user_id));

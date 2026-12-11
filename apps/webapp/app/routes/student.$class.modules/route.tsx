@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { useGitContext } from '~/hooks/useGitWeb';
 import { useLocation } from 'react-router';
-import { Button } from 'antd';
+import { Button, Panel } from '@classmoji/ui-components';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
-import { isReleased } from '@classmoji/utils';
+import { isReleased, resolveRepoAssignmentHref } from '@classmoji/utils';
+import { withNavFrom } from '~/utils/navFrom';
+import PageTitle from '~/components/ui/display/PageTitle';
 import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
@@ -57,12 +59,18 @@ const moduleView = (
   assignments: m.assignments.map(a => {
     // A student's view of an assignment that has not reached them yet, the
     // same two states the Assignments page shows. Scheduled: its release date
-    // is ahead (a REPO one already in their repo is simply open). Preparing: a
-    // released REPO assignment not in their repo yet. Staff see neither.
+    // is ahead (a REPO one already in their repo is simply open) — staff see
+    // the full row instead, since Modules (unlike Assignments) is where they
+    // preview a scheduled or draft row's content before it opens. Preparing: a
+    // released REPO assignment not in this viewer's repo yet — computed the
+    // same way for everyone, staff included, because it only asks whether
+    // THIS viewer's own repo exists yet, the same question
+    // studentCoursework.service.ts's PREPARING row asks with no staff
+    // exception; it protects nothing a staff view needs to keep hidden.
     const inRepo = a.type === 'REPO' && inViewersRepo.has(a.id);
     const released = isReleased(a.release_at, now);
     const opensAt = !isStaff && !released && !inRepo ? a.release_at : null;
-    const preparing = !isStaff && a.type === 'REPO' && released && !inRepo;
+    const preparing = a.type === 'REPO' && released && !inRepo;
     // Until it opens a scheduled assignment is its title and dates, no more:
     // no quiz or form to open, no attached page or deck.
     const scheduled = opensAt !== null;
@@ -251,7 +259,7 @@ type LoadedModules = Extract<Awaited<ReturnType<typeof loader>>, { enabled: true
 // item: the module's assignments (a REPO one links to the viewer's own issue
 // and shows their submission state; quiz and form ones open the quiz or form)
 // and its pages and slides.
-const buildModuleLeaves = (
+export const buildModuleLeaves = (
   module: LoadedModules[number],
   raByAssignmentId: Record<string, AnyRepoAssignment>,
   ctx: StudentTreeCtx
@@ -285,8 +293,19 @@ const buildModuleLeaves = (
         ? ctx.selfFormedByRepositoryId?.[a.repository_id]
         : undefined;
       const beingSetUp = a.preparing && !(selfFormed && !selfFormed.hasTeam);
+      // A being-set-up row still links, same as the Assignments tab
+      // (studentCoursework.service.ts's PREPARING row): the destination page
+      // itself shows the "being set up" state, so there is always something
+      // to land on, even before the viewer has their own repo or issue.
+      const href = beingSetUp
+        ? withNavFrom(
+            resolveRepoAssignmentHref(ctx.classSlug, String(a.id), true, ctx.rolePrefix).href!,
+            'modules'
+          )
+        : leaf.href;
       leaves.push({
         ...leaf,
+        href,
         submissionNode: beingSetUp ? (
           <CourseworkStatusPill status="PREPARING" />
         ) : (
@@ -400,13 +419,13 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
   if (!loaderData.enabled) {
     return (
       <div className="min-h-full">
-        <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Modules</h1>
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-8 text-center">
+        <PageTitle className="mt-2 mb-4">Modules</PageTitle>
+        <Panel className="p-8 text-center">
           <h3 className="text-lg font-semibold text-ink-1">Modules aren’t enabled</h3>
           <p className="text-sm text-ink-3 mt-1">
             Your instructor hasn’t turned on the Modules view for this course.
           </p>
-        </div>
+        </Panel>
       </div>
     );
   }
@@ -459,7 +478,7 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full">
       <div className="flex flex-col gap-3 mt-2 mb-4 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="text-lg font-semibold text-ink-1">Modules</h1>
+        <PageTitle>Modules</PageTitle>
         {modules.length > 0 && (
           <div className="flex items-center gap-3">
             <SearchInput
@@ -471,7 +490,7 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
             {/* Matches are always shown open, so collapsing waits for the search to clear. */}
             {modules.length > 1 && !searching && (
               <Button
-                size="small"
+                className="btn-sm"
                 onClick={() =>
                   setCollapsed(allCollapsed ? new Set() : new Set(shown.map(m => m.id)))
                 }
@@ -484,19 +503,19 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
       </div>
 
       {modules.length === 0 ? (
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-8 text-center">
+        <Panel className="p-8 text-center">
           <h3 className="text-lg font-semibold text-ink-1">No modules yet</h3>
           <p className="text-sm text-ink-3 mt-1">
             Modules will appear here once your instructor publishes them.
           </p>
-        </div>
+        </Panel>
       ) : shown.length === 0 ? (
-        <div className="rounded-2xl bg-panel ring-1 ring-line text-center py-12 text-gray-500">
+        <Panel className="text-center py-12 text-gray-500">
           <div className="font-medium">Nothing matches &lsquo;{query.trim()}&rsquo;</div>
           <div className="text-sm">
             Search looks at the titles of modules, assignments, pages, slides and forms.
           </div>
-        </div>
+        </Panel>
       ) : (
         <div className="flex flex-col gap-3">
           {shown.map(m => (
@@ -522,6 +541,8 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
                 });
               }}
               isStaff={isStaff}
+              classSlug={classSlug}
+              rolePrefix={rolePrefix}
             />
           ))}
         </div>

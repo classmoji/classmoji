@@ -18,11 +18,23 @@
  */
 
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
+import { realStudentMembership } from './classroomStudents.ts';
+import { realRosterRepoWhere } from './gitRepo.service.ts';
 import {
   DEFAULT_EMOJI_GRADE_MAPPINGS,
+  calculateLetterGrade,
+  calculateStudentFinalGrade,
   displayUsername,
   extendedDeadlineMs,
 } from '@classmoji/utils';
+import type { GitRepo, OrganizationSettings } from '@classmoji/utils';
+import { findRepositoriesPerStudent } from './user.service.ts';
+import { findByClassroomId as findEmojiMappingsByClassroomId } from './emojiMapping.service.ts';
+import { findByClassroomId as findLetterGradeMappingsByClassroomId } from './letterGradeMapping.service.ts';
+import { findByClassroomId as findMembershipsByClassroomId } from './classroomMembership.service.ts';
+import { getClassroomSettingsForServer } from './classroom.service.ts';
+import { quizzesVisibleOrThrow } from './entitlement.service.ts';
+import { loadQuizGradeItems } from './quizGradeItems.service.ts';
 
 // Pure helpers (unit-tested)
 
@@ -109,7 +121,7 @@ export async function cohortOverview(classroomId: string): Promise<CohortOvervie
   const now = new Date();
 
   const memberships = await prisma.classroomMembership.findMany({
-    where: { classroom_id: classroomId, role: 'STUDENT' },
+    where: realStudentMembership(classroomId),
     select: { user_id: true },
   });
   const studentIds = memberships.map(m => m.user_id);
@@ -373,12 +385,19 @@ export async function cohortOverview(classroomId: string): Promise<CohortOvervie
 
 // 2. Assignment health
 
+export interface EmojiGradeCount {
+  emoji: string;
+  count: number;
+}
+
 export interface AssignmentHealthRow {
   assignmentId: string;
   title: string;
   submissionRate: number;
   medianGrade: number | null;
   regradeRate: number;
+  studentDeadline: Date | null;
+  emojiDistribution: EmojiGradeCount[];
 }
 
 export async function assignmentHealth(classroomId: string): Promise<AssignmentHealthRow[]> {
@@ -391,7 +410,10 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
       select: {
         id: true,
         title: true,
+        student_deadline: true,
         git_repo_assignments: {
+          // Students on the roster (and teams), as the enrolled count below (#927).
+          where: { git_repo: realRosterRepoWhere(classroomId) },
           select: {
             id: true,
             closed_at: true,
@@ -407,25 +429,27 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
       },
     }),
     prisma.classroomMembership.count({
-      where: { classroom_id: classroomId, role: 'STUDENT' },
+      where: realStudentMembership(classroomId),
     }),
     loadClassroomEmojiMap(classroomId),
   ]);
 
   const enrolled = studentCountRow || 0;
 
-  return assignments.map(a => {
+  const rows = assignments.map(a => {
     const ras = a.git_repo_assignments;
     const submitted = ras.filter(r => r.closed_at !== null).length;
     const submissionRate = enrolled > 0 ? submitted / enrolled : 0;
 
     const gradeValues: number[] = [];
+    const emojiCounts = new Map<string, number>();
     let regradeHavers = 0;
     for (const r of ras) {
       if (r.grades.length > 0) {
         const first = r.grades[0];
         const g = emojiToGrade(first.emoji, emojiMap);
         if (g !== null) gradeValues.push(g);
+        emojiCounts.set(first.emoji, (emojiCounts.get(first.emoji) ?? 0) + 1);
       }
       if (r.regrade_requests.length > 0) regradeHavers += 1;
     }
@@ -433,13 +457,29 @@ export async function assignmentHealth(classroomId: string): Promise<AssignmentH
     const medianGrade = computeGradeMedian(gradeValues);
     const regradeRate = ras.length > 0 ? regradeHavers / ras.length : 0;
 
+    // Low to high grade, left to right; unmapped emojis (no scale entry) trail.
+    const emojiDistribution = [...emojiCounts.entries()]
+      .map(([emoji, count]) => ({ emoji, count, grade: emojiToGrade(emoji, emojiMap) }))
+      .sort((x, y) => (x.grade ?? Infinity) - (y.grade ?? Infinity))
+      .map(({ emoji, count }) => ({ emoji, count }));
+
     return {
       assignmentId: a.id,
       title: a.title,
       submissionRate,
       medianGrade,
       regradeRate,
+      studentDeadline: a.student_deadline,
+      emojiDistribution,
     };
+  });
+
+  // Earliest deadline first, no deadline last — matches the Grading progress widget.
+  return rows.sort((a, b) => {
+    if (!a.studentDeadline && !b.studentDeadline) return 0;
+    if (!a.studentDeadline) return 1;
+    if (!b.studentDeadline) return -1;
+    return a.studentDeadline.getTime() - b.studentDeadline.getTime();
   });
 }
 
@@ -545,4 +585,68 @@ export async function taOps(classroomId: string): Promise<TaOpsRow[]> {
       gradeDistributionMean,
     };
   });
+}
+
+// 4. Classroom-wide course-grade summary
+
+export interface ClassGradeSummary {
+  mean: number;
+  median: number;
+  meanLetter: string | null;
+  medianLetter: string | null;
+  studentCount: number;
+}
+
+/**
+ * Mean/median of every current student's course grade, using the same
+ * `calculateStudentFinalGrade` engine as the gradebook, not the lighter
+ * aggregate `assignmentHealth` above computes. Null when no current student
+ * has a computable grade.
+ */
+export async function classGradeSummary(classroom: {
+  id: string;
+  slug: string;
+}): Promise<ClassGradeSummary | null> {
+  const quizzesVisible = await quizzesVisibleOrThrow(classroom.id);
+  const [students, emojiMappings, letterGradeMappings, memberships, settingsRow, quizItems] =
+    await Promise.all([
+      findRepositoriesPerStudent(classroom, { realOnly: true }),
+      findEmojiMappingsByClassroomId(classroom.id) as Promise<Record<string, number>>,
+      findLetterGradeMappingsByClassroomId(classroom.id),
+      findMembershipsByClassroomId(classroom.id, 'STUDENT'),
+      getClassroomSettingsForServer(classroom.id),
+      loadQuizGradeItems({ classroomId: classroom.id, quizzesVisible }),
+    ]);
+
+  const settings: OrganizationSettings = {
+    late_penalty_points_per_hour: Number(settingsRow?.late_penalty_points_per_hour ?? 0),
+  } as OrganizationSettings;
+
+  // Current STUDENT members only: a team member who left the class isn't counted.
+  const rosterIds = new Set(memberships.map(m => m.user_id));
+  const finals = students
+    .filter(s => rosterIds.has(s.id))
+    .map(student => {
+      const repos = (student.git_repos ?? []) as unknown as GitRepo[];
+      const items = quizItems.get(student.id) ?? [];
+      return calculateStudentFinalGrade(repos, emojiMappings, settings, true, true, items);
+    })
+    .filter(course => course >= 0);
+
+  if (finals.length === 0) return null;
+
+  const mean = Math.round((finals.reduce((sum, v) => sum + v, 0) / finals.length) * 10) / 10;
+  const median = computeGradeMedian(finals) ?? mean;
+  // calculateLetterGrade walks bands highest-first, returning the first one the grade clears.
+  const bands = [...letterGradeMappings].sort((a, b) => b.min_grade - a.min_grade);
+  const letterFor = (value: number) =>
+    bands.length > 0 ? calculateLetterGrade(value, bands) : null;
+
+  return {
+    mean,
+    median,
+    meanLetter: letterFor(mean),
+    medianLetter: letterFor(median),
+    studentCount: finals.length,
+  };
 }

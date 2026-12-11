@@ -22,6 +22,8 @@ import type { GradedItem } from '@classmoji/utils';
 vi.mock('~/components/features/grading/EmojiGrader', () => ({ default: () => null }));
 vi.mock('~/components', () => ({
   UserThumbnailView: ({ user }: { user: { name: string | null } }) => <span>{user.name}</span>,
+  DisclosureChevronButton: () => null,
+  PageTitle: ({ children }: { children?: React.ReactNode }) => <h1>{children}</h1>,
 }));
 vi.mock('~/hooks', () => ({ useDarkMode: () => ({ isDarkMode: false }) }));
 vi.mock('~/components/ui/display/Emoji', () => ({
@@ -129,7 +131,7 @@ const cellOf = (html: string) => {
 };
 
 /** The red Missing chip of a cell (the legend under the table says "Missing" too). */
-const MISSING_CHIP = 'text-red-700 dark:text-red-300">Missing<';
+const MISSING_CHIP = 'pill pill-rose">Missing<';
 
 describe('gradebook quiz cells', () => {
   const zero = (assignmentId: string) =>
@@ -163,7 +165,7 @@ describe('gradebook quiz cells', () => {
     expect(text(html)).not.toContain('In progress');
   });
 
-  it('reads "Opens <date>" for a quiz that has not opened yet', () => {
+  it('reads "opens <date>" for a quiz that has not opened yet', () => {
     const html = render({
       assignments: [quizColumn('a-quiz', 'Later', { release_at: '2099-05-04T12:00:00Z' })],
       students: [student('s-1', 'Ada', [])],
@@ -173,13 +175,13 @@ describe('gradebook quiz cells', () => {
     expect(text(html)).not.toContain('Not attempted');
   });
 
-  it('a past release date is no "Opens" cell', () => {
+  it('a past release date is no "opens" cell', () => {
     const html = render({
       assignments: [quizColumn('a-quiz', 'Open', { release_at: '2020-01-01T00:00:00Z' })],
       students: [student('s-1', 'Ada', [])],
     });
 
-    expect(text(html)).not.toContain('Opens');
+    expect(text(html)).not.toMatch(/opens/i);
     expect(text(html)).toContain('Not attempted');
   });
 
@@ -306,7 +308,7 @@ describe('gradebook quiz cells', () => {
       ],
     });
 
-    expect(text(cellOf(html))).toContain('waived');
+    expect(text(cellOf(html))).toContain('Waived');
   });
 
   it('never chips a Missing cell: taking the quiz is not waived', () => {
@@ -330,7 +332,7 @@ describe('gradebook quiz cells', () => {
 
     const cell = text(cellOf(html));
     expect(html).toContain(MISSING_CHIP);
-    expect(cell).not.toContain('waived');
+    expect(cell).not.toContain('Waived');
   });
 
   it('never chips a Not attempted cell', () => {
@@ -341,7 +343,7 @@ describe('gradebook quiz cells', () => {
 
     const cell = text(cellOf(html));
     expect(cell).toContain('Not attempted');
-    expect(cell).not.toContain('waived');
+    expect(cell).not.toContain('Waived');
   });
 
   it('chips a finished attempt still waiting for its score (no item yet)', () => {
@@ -351,7 +353,7 @@ describe('gradebook quiz cells', () => {
       activity: { quiz: { 'a-quiz': { 's-1': { completed: true, emoji: null } } }, form: {} },
     });
 
-    expect(text(cellOf(html))).toContain('waived');
+    expect(text(cellOf(html))).toContain('Waived');
   });
 
   it('chips nothing for a student whose waiver is on another quiz', () => {
@@ -360,7 +362,7 @@ describe('gradebook quiz cells', () => {
       students: [{ ...student('s-1', 'Ada', []), quiz_waived_ids: ['a-other'] }],
     });
 
-    expect(text(cellOf(html))).not.toContain('waived');
+    expect(text(cellOf(html))).not.toContain('Waived');
   });
 });
 
@@ -480,9 +482,7 @@ describe('gradebook Letter column', () => {
     letterGradeMappings: LETTERS,
   };
   /** The Letter cell's chip: its colour classes, then the letter. */
-  const chip = (colour: string, letter: string) =>
-    new RegExp(`bg-${colour}-50 text-${colour}-700 [^"]*"[^>]*>${letter}<`);
-  const GREEN_B = chip('green', 'B');
+  const GREEN_B = /pill pill-mint"[^>]*>B</;
 
   it('shows the letter for the final grade, green', () => {
     expect(render(props)).toMatch(GREEN_B);
@@ -495,7 +495,7 @@ describe('gradebook Letter column', () => {
     });
 
     // Letter stays the breakpoints' letter, marked as not what students see.
-    expect(html).toMatch(/bg-green-50 text-green-700 [^"]*line-through[^"]*"[^>]*>B</);
+    expect(html).toMatch(/pill pill-mint line-through[^"]*"[^>]*>B</);
     // The Override column is handed the override and the computed letter.
     expect(html).toContain('data-override="A-" data-computed="B"');
   });

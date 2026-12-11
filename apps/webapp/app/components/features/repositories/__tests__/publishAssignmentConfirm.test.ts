@@ -51,4 +51,37 @@ describe('publishAssignmentConfirm', () => {
         .content
     ).toBe('This opens the form to students.');
   });
+
+  it("warns, but still allows publishing, when the instructions page is still a draft", () => {
+    const { content, okText } = publishAssignmentConfirm(
+      {
+        needsRepo: false,
+        assignmentPublished: false,
+        kind: 'REPO',
+        instructionsPageDraft: { title: 'Sprint 4: UI Design' },
+      },
+      NOW
+    );
+    expect(content).toBe(
+      'This opens the assignment to students. Its repository is already published. Its instructions page, "Sprint 4: UI Design," is still a draft — students won\'t see it until it\'s published.'
+    );
+    expect(okText).toBe('Publish');
+  });
+
+  it('carries the same draft warning into the "create repos" confirm', () => {
+    const { content } = publishAssignmentConfirm({
+      needsRepo: false,
+      assignmentPublished: true,
+      instructionsPageDraft: { title: 'Lab 1 spec' },
+    });
+    expect(content).toMatch(/Its instructions page, "Lab 1 spec," is still a draft/);
+  });
+
+  it('says nothing about drafts with no instructions page pick at all', () => {
+    const { content } = publishAssignmentConfirm(
+      { needsRepo: false, assignmentPublished: false, kind: 'REPO' },
+      NOW
+    );
+    expect(content).not.toMatch(/draft/i);
+  });
 });

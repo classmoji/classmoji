@@ -583,15 +583,18 @@ test.describe('saved to GitHub', () => {
     expect(relativeTimeFrom('nonsense', now)).toBe('');
   });
 
-  test('saved: when, with the commit on hover', () => {
-    expect(
-      savedToGitHubStatus({ at: '2026-10-03T11:55:00Z', commit: '0123456789abcdef' }, now)
-    ).toEqual({
+  test('saved: when, with an explainer and the commit on hover', () => {
+    const status = savedToGitHubStatus(
+      { at: '2026-10-03T11:55:00Z', commit: '0123456789abcdef' },
+      now
+    );
+    expect(status).toEqual({
       tone: 'saved',
       label: 'Saved to GitHub 5 minutes ago',
-      title: 'Commit 0123456',
+      title: expect.stringContaining('Commit 0123456'),
       editsSince: false,
     });
+    expect(status?.title).toMatch(/committed to GitHub/);
   });
 
   test('edits since the checkpoint are said, and announced without the time', () => {
@@ -612,14 +615,18 @@ test.describe('saved to GitHub', () => {
     expect(savedToGitHubAnnouncement(null)).toBe('');
   });
 
-  test('not saved: a short reason on hover; nothing known: nothing shown', () => {
+  test('not saved: an explainer plus a short reason on hover; nothing known: nothing shown', () => {
     const status = savedToGitHubStatus(
       { at: '2026-10-03T11:55:00Z', error: `push refused: ${'x'.repeat(300)}` },
       now
     );
     expect(status?.tone).toBe('unsaved');
     expect(status?.label).toBe('Not saved to GitHub yet');
-    expect(status?.title?.length).toBeLessThanOrEqual(120);
+    expect(status?.title).toMatch(/committed to GitHub/);
+    expect(status?.title).toContain('…');
+    // The reason itself stays bounded even though the explainer prefix does not.
+    const reasonPart = status!.title.split('The last attempt failed: ')[1];
+    expect(reasonPart.length).toBeLessThanOrEqual(120);
     expect(savedToGitHubStatus(null, now)).toBeNull();
   });
 
@@ -771,10 +778,11 @@ test.describe('saved to GitHub before checkpoint times were recorded', () => {
     expect(savedToGitHubStatus(checkpoint, Date.now())).toEqual({
       tone: 'saved',
       label: 'Saved to GitHub',
-      title: 'Commit abcdef1',
+      title: expect.stringContaining('Commit abcdef1'),
       editsSince: false,
     });
-    // Seeded from git, never pushed by live editing: saved, no commit known.
+    // Seeded from git, never pushed by live editing: saved, no commit known —
+    // the explainer still shows, just without a commit to name.
     const seeded = initialCheckpoint({
       lastCheckpointAt: null,
       lastCheckpointError: null,
@@ -783,7 +791,7 @@ test.describe('saved to GitHub before checkpoint times were recorded', () => {
     expect(savedToGitHubStatus(seeded, Date.now())).toEqual({
       tone: 'saved',
       label: 'Saved to GitHub',
-      title: undefined,
+      title: expect.not.stringContaining('Commit'),
       editsSince: false,
     });
   });

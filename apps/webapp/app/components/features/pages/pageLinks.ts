@@ -23,12 +23,107 @@ export interface PageNavMessage {
   title: string;
 }
 
+/** The header title while the frame shows the class's Lexicon page. */
+export const LEXICON_TITLE = 'Lexicon';
+
+/**
+ * The embedded pages app is showing the class's Lexicon page, which is no
+ * page: the host names it in its header and hides what belongs to a page (its
+ * ↗ link, its status and settings) until the next `page-nav`.
+ */
+export interface LexiconNavMessage {
+  type: 'classmoji:lexicon-nav';
+  classroomSlug: string;
+  title: string;
+}
+
 /** Escape pressed while focus was inside the iframe. */
 export interface PageEscMessage {
   type: 'classmoji:page-esc';
 }
 
-export type PagesMessage = PageNavMessage | PageEscMessage;
+/**
+ * The page's cover, sent when the host asked to draw it (`coverHost`). `url` is
+ * null when the page has none. Untrusted like every message: `parseMessage`
+ * keeps only an http(s) URL and a position clamped to 0 to 100.
+ */
+export interface PageCoverMessage {
+  type: 'classmoji:page-cover';
+  classroomSlug: string;
+  pageId: string;
+  url: string | null;
+  position: number;
+}
+
+/**
+ * The embedded document's full content height (px), sent when the host asked
+ * for it (`autoHeight`) so it can size its iframe to match instead of giving
+ * it a fixed viewport and an internal scrollbar.
+ */
+export interface PageHeightMessage {
+  type: 'classmoji:page-height';
+  classroomSlug: string;
+  height: number;
+}
+
+/**
+ * Ask this host to scroll so that `top` — a position in the embedded
+ * document's own pixel coordinates — lands near the top of the real browser
+ * viewport. Sent when the embedded document cannot do it itself: a click
+ * that should jump to a spot in a tall, `autoHeight` document (a comment
+ * thread, a page-outline heading) calls `scrollIntoView` there, but that
+ * never reaches across this cross-origin frame boundary into the host's own
+ * scroll container, which is what actually needs to move once the host owns
+ * scrolling (apps/pages' `CommentsHost.tsx`, `PageOutline.tsx`).
+ */
+export interface PageScrollMessage {
+  type: 'classmoji:page-scroll';
+  classroomSlug: string;
+  top: number;
+  align: 'start' | 'center';
+  offset: number;
+}
+
+export type PagesMessage =
+  | PageNavMessage
+  | LexiconNavMessage
+  | PageEscMessage
+  | PageCoverMessage
+  | PageHeightMessage
+  | PageScrollMessage;
+
+/**
+ * The slice of the embedded document's (tall, `autoHeight`) box that is
+ * currently inside the browser's viewport, in THAT document's own pixel
+ * coordinates — sent host → iframe so its floating controls (the comments
+ * launcher, the live-sync pill) can track where the user is actually
+ * looking. `position: fixed` inside the frame is fixed to the frame's own
+ * rendering box, which this window's scrolling now carries bodily (the
+ * frame has no internal viewport of its own once it is sized to its content).
+ */
+export interface PageViewportMessage {
+  type: 'classmoji:page-viewport';
+  classroomSlug: string;
+  visibleTop: number;
+  visibleBottom: number;
+}
+
+export function buildViewportMessage({
+  classroomSlug,
+  visibleTop,
+  visibleBottom,
+}: {
+  classroomSlug: string;
+  visibleTop: number;
+  visibleBottom: number;
+}): PageViewportMessage {
+  return {
+    type: 'classmoji:page-viewport',
+    classroomSlug,
+    visibleTop: Math.max(0, visibleTop),
+    visibleBottom: Math.max(0, visibleBottom),
+  };
+}
 
 /** The origin half of a configured URL, or null when it is unusable. */
 export function originOf(rawUrl: string | null | undefined): string | null {
@@ -57,6 +152,21 @@ export function sitePageUrl(siteOrigin: string | null, slug: string | null | und
 export function inAppPageUrl(rolePath: string, classSlug: string, pageId: string): string {
   const prefix = rolePath.startsWith('/') ? rolePath : `/${rolePath}`;
   return `${prefix}/${classSlug}/pages/${pageId}`;
+}
+
+/**
+ * The class's Lexicon page in the pages app, e.g. `https://pages…/cs52/lexicon`.
+ * `roleCeiling` clamps the viewer as `buildEmbedUrl`'s does: a staff member
+ * browsing the student or assistant view gets that role's Lexicon page.
+ */
+export function lexiconPageUrl(
+  pagesUrl: string,
+  classSlug: string,
+  roleCeiling?: 'ASSISTANT' | 'STUDENT'
+): string {
+  const base = String(pagesUrl ?? '').replace(/\/+$/, '');
+  const url = `${base}/${encodeURIComponent(classSlug)}/lexicon`;
+  return roleCeiling ? `${url}?${new URLSearchParams({ roleCeiling })}` : url;
 }
 
 /**
@@ -101,17 +211,47 @@ export function buildEmbedUrl({
   pageRef,
   parentOrigin,
   theme,
+  coverHost = false,
+  autoHeight = false,
+  roleCeiling,
+  comments = true,
 }: {
   pagesUrl: string;
   classSlug: string;
   pageRef: string;
   parentOrigin?: string | null;
   theme?: 'light' | 'dark' | null;
+  /** The host draws the page's cover itself; the frame sends it out instead. */
+  coverHost?: boolean;
+  /**
+   * The host sizes its iframe to this document's content instead of giving it
+   * a fixed viewport height and its own internal scrollbar.
+   */
+  autoHeight?: boolean;
+  /**
+   * Compute capability as if the viewer's role were no higher than this,
+   * regardless of their real session role — never raises capability, only
+   * ever lowers it. This is what lets an owner or teacher browsing through
+   * `/student/...` or `/assistant/...` (an intentional, documented way to see
+   * what that role actually sees) genuinely see that role's page view —
+   * without it the pages app decides editing capability from the viewer's
+   * real database role alone, which hands an owner their own editor back no
+   * matter which prefix embedded the page. Mirrors the MCP's own
+   * `X-Classmoji-Role-Ceiling` header (`apps/mcp/src/authz/pure.ts`): same
+   * identity, only a lower effective role. Omitted = no ceiling.
+   */
+  roleCeiling?: 'ASSISTANT' | 'STUDENT';
+  /** False drops comments entirely from this embed — no button, no fetch. */
+  comments?: boolean;
 }): string {
   const base = String(pagesUrl ?? '').replace(/\/+$/, '');
   const params = new URLSearchParams({ embed: 'true' });
   if (parentOrigin) params.set('parentOrigin', parentOrigin);
   if (theme) params.set('theme', theme);
+  if (coverHost) params.set('coverHost', 'true');
+  if (autoHeight) params.set('autoHeight', 'true');
+  if (roleCeiling) params.set('roleCeiling', roleCeiling);
+  if (!comments) params.set('comments', 'false');
   return `${base}/${encodeURIComponent(classSlug)}/${encodeURIComponent(pageRef)}?${params}`;
 }
 
@@ -121,6 +261,65 @@ function parseMessage(data: unknown): PagesMessage | null {
   const raw = data as Record<string, unknown>;
 
   if (raw.type === 'classmoji:page-esc') return { type: 'classmoji:page-esc' };
+
+  if (raw.type === 'classmoji:page-cover') {
+    if (typeof raw.pageId !== 'string' || !raw.pageId) return null;
+    if (typeof raw.classroomSlug !== 'string' || !raw.classroomSlug) return null;
+    let url: string | null = null;
+    if (typeof raw.url === 'string' && raw.url) {
+      try {
+        const parsed = new URL(raw.url);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+        url = parsed.href;
+      } catch {
+        return null;
+      }
+    }
+    const position = Number(raw.position);
+    return {
+      type: 'classmoji:page-cover',
+      classroomSlug: raw.classroomSlug,
+      pageId: raw.pageId,
+      url,
+      position: Number.isFinite(position) ? Math.min(100, Math.max(0, position)) : 50,
+    };
+  }
+
+  if (raw.type === 'classmoji:page-height') {
+    if (typeof raw.classroomSlug !== 'string' || !raw.classroomSlug) return null;
+    const height = Number(raw.height);
+    if (!Number.isFinite(height) || height < 0) return null;
+    return {
+      type: 'classmoji:page-height',
+      classroomSlug: raw.classroomSlug,
+      // A bound, not a real limit — just keeps a broken or hostile frame from
+      // asking the webapp to render an iframe absurdly tall.
+      height: Math.min(height, 20000),
+    };
+  }
+
+  if (raw.type === 'classmoji:page-scroll') {
+    if (typeof raw.classroomSlug !== 'string' || !raw.classroomSlug) return null;
+    const top = Number(raw.top);
+    if (!Number.isFinite(top) || top < 0) return null;
+    const offset = Number(raw.offset);
+    return {
+      type: 'classmoji:page-scroll',
+      classroomSlug: raw.classroomSlug,
+      top,
+      align: raw.align === 'center' ? 'center' : 'start',
+      offset: Number.isFinite(offset) ? offset : 0,
+    };
+  }
+
+  if (raw.type === 'classmoji:lexicon-nav') {
+    if (typeof raw.classroomSlug !== 'string' || !raw.classroomSlug) return null;
+    return {
+      type: 'classmoji:lexicon-nav',
+      classroomSlug: raw.classroomSlug,
+      title: typeof raw.title === 'string' && raw.title ? raw.title : LEXICON_TITLE,
+    };
+  }
 
   if (raw.type !== 'classmoji:page-nav') return null;
   if (typeof raw.pageId !== 'string' || !raw.pageId) return null;
@@ -159,7 +358,15 @@ export function readPagesMessage(
 
   const message = parseMessage(event.data);
   if (!message) return null;
-  if (message.type === 'classmoji:page-nav' && classSlug && message.classroomSlug !== classSlug) {
+  if (
+    (message.type === 'classmoji:page-nav' ||
+      message.type === 'classmoji:lexicon-nav' ||
+      message.type === 'classmoji:page-cover' ||
+      message.type === 'classmoji:page-height' ||
+      message.type === 'classmoji:page-scroll') &&
+    classSlug &&
+    message.classroomSlug !== classSlug
+  ) {
     return null;
   }
   return message;
@@ -182,7 +389,9 @@ export type PeekAction =
   | { type: 'open'; pageId: string; title: string }
   | { type: 'close' }
   /** The embedded document navigated itself; follow it in the header + ↗. */
-  | { type: 'nav'; pageId: string; title: string };
+  | { type: 'nav'; pageId: string; title: string }
+  /** The embedded document shows the class's Lexicon page: the drawer is named after it. */
+  | { type: 'lexicon'; title: string };
 
 export const INITIAL_PEEK_STATE: PeekState = {
   open: false,
@@ -212,6 +421,10 @@ export function peekReducer(state: PeekState, action: PeekAction): PeekState {
         currentPageId: action.pageId,
         title: action.title || state.title,
       };
+    case 'lexicon':
+      // Stale from a closed drawer, as a nav is.
+      if (!state.open) return state;
+      return { ...state, title: action.title || LEXICON_TITLE };
     default:
       return state;
   }

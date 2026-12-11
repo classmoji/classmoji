@@ -12,7 +12,8 @@
 
 import type { ReactNode } from 'react';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
-import { formatDayRange, formatMonthYear, getEventTypeDotColor, getEventTypeLabel } from './utils';
+import { Panel } from '@classmoji/ui-components';
+import { formatDayRange, formatMonthYear, getEventTypeLabel, getEventTypePillClass } from './utils';
 import type { CalendarView } from './useCalendarNavigation';
 
 /**
@@ -41,7 +42,7 @@ interface CalendarTypeFilterProps {
  * only lectures" was describing a control the class did not have.
  */
 export const CalendarTypeFilter = ({ selectedTypes, onToggleType }: CalendarTypeFilterProps) => (
-  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 sm:px-6 pb-3 text-xs text-gray-600 dark:text-gray-300">
+  <div className="flex flex-wrap items-center gap-2 px-5 sm:px-6 pb-3">
     {CALENDAR_EVENT_TYPES.map(type => {
       const isActive = selectedTypes.length === 0 || selectedTypes.includes(type);
       return (
@@ -50,11 +51,10 @@ export const CalendarTypeFilter = ({ selectedTypes, onToggleType }: CalendarType
           type="button"
           aria-pressed={isActive}
           onClick={() => onToggleType(type)}
-          className={`inline-flex items-center gap-1.5 rounded-full px-1 transition-opacity focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
-            isActive ? '' : 'opacity-40'
-          }`}
+          className={`pill ${getEventTypePillClass(
+            type
+          )} pill-button ${isActive ? '' : 'opacity-40'}`}
         >
-          <span className={`w-2 h-2 rounded-full ${getEventTypeDotColor(type)}`} />
           {getEventTypeLabel(type)}
         </button>
       );
@@ -98,7 +98,7 @@ const CalendarShell = ({
   actions,
   children,
 }: CalendarShellProps) => (
-  <section className="rounded-2xl bg-panel ring-1 ring-line overflow-hidden min-h-[calc(100vh-10rem)]">
+  <Panel as="section" className="overflow-hidden min-h-[calc(100vh-10rem)]">
     <header className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-6 pt-5 sm:pt-6 pb-4">
       <div className="flex items-center gap-2 min-w-0">
         <button type="button" onClick={onPrevious} aria-label="Previous" className={navButtonClass}>
@@ -157,7 +157,7 @@ const CalendarShell = ({
     {/* One horizontal scroller for the whole grid, so the day header, the
         all-day strip and the hour rows stay column-aligned when scrolled. */}
     <div className="border-t border-line overflow-x-auto">{children}</div>
-  </section>
+  </Panel>
 );
 
 export default CalendarShell;

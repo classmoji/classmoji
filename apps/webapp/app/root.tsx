@@ -27,7 +27,7 @@ import {
   serializeSentryConfig,
   type SentryBrowserConfig,
 } from '@classmoji/utils/sentry';
-import { CalloutProvider, CalloutSlot } from '@classmoji/ui-components';
+import { Button, CalloutProvider, CalloutSlot } from '@classmoji/ui-components';
 import OperationProgress from '~/components/features/operations/OperationProgress';
 import { auth, getAuthSession } from '@classmoji/auth/server';
 import { COOKIE_DOMAIN } from '@classmoji/auth/secret';
@@ -734,25 +734,25 @@ export function ErrorBoundary() {
             {
               token: isDarkMode
                 ? {
-                    colorPrimary: '#1f883d',
+                    colorPrimary: '#21883d',
                     colorText: '#e5e7eb',
                     colorBgContainer: '#1f2937',
                   }
                 : {
-                    colorPrimary: '#1f883d',
+                    colorPrimary: '#21883d',
                     colorText: '#374151',
                   },
               components: {
                 Button: isDarkMode
                   ? {
-                      colorBgContainer: '#1f883d',
+                      colorBgContainer: '#21883d',
                       colorText: '#ffffff',
-                      colorBgContainerHover: '#1a7f37',
+                      colorBgContainerHover: '#1b7334',
                     }
                   : {
-                      colorBgContainer: '#1f883d',
+                      colorBgContainer: '#21883d',
                       colorText: '#ffffff',
-                      colorBgContainerHover: '#1a7f37',
+                      colorBgContainerHover: '#1b7334',
                     },
                 Result: isDarkMode
                   ? {
@@ -795,18 +795,10 @@ export function ErrorBoundary() {
               </div>
 
               <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                <button
-                  onClick={() => (window.location.href = '/')}
-                  className="px-5 py-2.5 text-sm font-medium rounded-lg border border-gray-300 dark:border-gray-600 text-ink-1 bg-white dark:bg-neutral-800 hover:bg-gray-50 dark:hover:bg-neutral-700 transition-colors"
-                >
-                  Back to Home
-                </button>
-                <button
-                  onClick={() => window.location.reload()}
-                  className="px-5 py-2.5 text-sm font-medium rounded-lg bg-gray-900 dark:bg-primary text-white dark:text-gray-900 hover:bg-gray-800 dark:hover:bg-primary-400 transition-colors"
-                >
+                <Button onClick={() => (window.location.href = '/')}>Back to Home</Button>
+                <Button variant="primary" onClick={() => window.location.reload()}>
                   Try Again
-                </button>
+                </Button>
               </div>
 
               {isDevelopment && !!error && (

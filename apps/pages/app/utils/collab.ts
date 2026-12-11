@@ -59,6 +59,13 @@ export const SYNC_STATUS_LABEL: Record<SyncStatus, string> = {
   offline: 'Offline',
 };
 
+/** Brief hover text explaining what each sync status means. */
+export const SYNC_STATUS_TOOLTIP: Record<SyncStatus, string> = {
+  synced: 'Your edits are synced with everyone else on this page.',
+  syncing: 'Sending your edits to the live editing server.',
+  offline: 'Not connected — edits are kept on this device until you reconnect.',
+};
+
 /**
  * The header's sync status from the provider's state: offline while the
  * socket is not open, syncing until the first handshake finished and while
@@ -260,9 +267,13 @@ export function initialsOf(name: string): string {
 
 // ─── Cover image in the live document ────────────────────────────────────────
 
+export type CollabCoverStyle = 'glass' | 'inset';
+
 export interface CollabCoverImage {
   url: string;
   position: number;
+  /** Absent reads as 'inset'. 'glass' is full-bleed, behind the host's chrome. */
+  style?: CollabCoverStyle;
 }
 
 /**
@@ -271,9 +282,17 @@ export interface CollabCoverImage {
  */
 export function readCoverValue(value: unknown): CollabCoverImage | null {
   if (!value || typeof value !== 'object') return null;
-  const { url, position } = value as { url?: unknown; position?: unknown };
+  const { url, position, style } = value as {
+    url?: unknown;
+    position?: unknown;
+    style?: unknown;
+  };
   if (typeof url !== 'string' || !url) return null;
-  return { url, position: typeof position === 'number' ? position : 50 };
+  return {
+    url,
+    position: typeof position === 'number' ? position : 50,
+    ...(style === 'inset' || style === 'glass' ? { style } : {}),
+  };
 }
 
 /** Extensions a page cover may have (the server's own cover rule). */
@@ -417,15 +436,19 @@ export function relativeTimeFrom(iso: string, now: number): string {
   return unit(Math.round(hours / 24), 'day');
 }
 
-/** The longest reason shown in the "not saved" tooltip. */
+/** The longest reason appended to the "not saved" tooltip. */
 const REASON_CAP = 120;
+
+/** What "saved to GitHub" means, prefixed to its tooltip either way. */
+export const SAVED_EXPLAINER = 'Live edits are committed to GitHub periodically as a saved version.';
 
 /**
  * The header's "saved to GitHub" line: when the last checkpoint covering the
- * page saved it (tooltip: the commit), or that it has not been saved yet
- * (tooltip: a short reason). Null before anything is known. `editsSince`:
- * the page has changed since that checkpoint, so the line says the save is
- * the last one, not the page as it is now.
+ * page saved it (tooltip: a brief explainer, plus the commit when known), or
+ * that it has not been saved yet (tooltip: the explainer, plus a short
+ * reason). Null before anything is known. `editsSince`: the page has changed
+ * since that checkpoint, so the line says the save is the last one, not the
+ * page as it is now.
  */
 export function savedToGitHubStatus(
   checkpoint: LiveCheckpoint | null,
@@ -434,25 +457,27 @@ export function savedToGitHubStatus(
 ): {
   tone: 'saved' | 'unsaved';
   label: string;
-  title: string | undefined;
+  title: string;
   editsSince: boolean;
 } | null {
   if (!checkpoint) return null;
   if (checkpoint.error) {
     const reason = checkpoint.error.replace(/\s+/g, ' ').trim();
+    const detail = reason.length > REASON_CAP ? `${reason.slice(0, REASON_CAP - 1)}…` : reason;
     return {
       tone: 'unsaved',
       label: 'Not saved to GitHub yet',
-      title: reason.length > REASON_CAP ? `${reason.slice(0, REASON_CAP - 1)}…` : reason,
+      title: `${SAVED_EXPLAINER} The last attempt failed: ${detail}`,
       editsSince: false,
     };
   }
   const when = checkpoint.at ? relativeTimeFrom(checkpoint.at, now) : '';
   const saved = when ? `Saved to GitHub ${when}` : 'Saved to GitHub';
+  const commitNote = checkpoint.commit ? ` Commit ${checkpoint.commit.slice(0, 7)}.` : '';
   return {
     tone: 'saved',
     label: editsSince ? `${saved} · edits since` : saved,
-    title: checkpoint.commit ? `Commit ${checkpoint.commit.slice(0, 7)}` : undefined,
+    title: `${SAVED_EXPLAINER}${commitNote}`,
     editsSince,
   };
 }

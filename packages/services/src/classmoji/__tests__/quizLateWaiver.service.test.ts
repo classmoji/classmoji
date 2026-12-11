@@ -29,7 +29,10 @@ vi.mock('@classmoji/database', () => ({
     quizAttempt: { findMany: (...a: unknown[]) => mocks.attemptFindMany(...a) },
     tokenTransaction: { aggregate: (...a: unknown[]) => mocks.tokenAggregate(...a) },
     assignment: { findFirst: (...a: unknown[]) => mocks.assignmentFindFirst(...a) },
-    classroomMembership: { findFirst: (...a: unknown[]) => mocks.membershipFindFirst(...a) },
+    classroomMembership: {
+      findFirst: (...a: unknown[]) => mocks.membershipFindFirst(...a),
+      count: async () => 0,
+    },
   }),
 }));
 

@@ -218,7 +218,7 @@ describe('ModuleCard — Delete', () => {
     const options = confirm.mock.calls[0][0];
     expect(options).toMatchObject({ title: 'Delete module', okText: 'Delete' });
     expect(options.content).toBe(
-      'This removes the module. Its content items (pages, slides, forms) are kept.'
+      'This deletes the module. Its content items (pages, slides, forms) are kept.'
     );
     expect(fetchers.module.submit).not.toHaveBeenCalled();
 
@@ -316,6 +316,8 @@ describe('ModuleCard — form links', () => {
     );
     act(() => row!.click());
 
-    expect(router.navigate).toHaveBeenCalledWith('/teacher/cs52/forms/survey');
+    expect(router.navigate).toHaveBeenCalledWith(
+      '/teacher/cs52/forms/survey?fromLabel=Modules&fromUrl=%2Fteacher%2Fcs52%2Fmodules'
+    );
   });
 });

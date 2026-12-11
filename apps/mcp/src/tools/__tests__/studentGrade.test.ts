@@ -56,6 +56,7 @@ vi.mock('@classmoji/services', () => ({
       findByClassroomAndUser: (...a: unknown[]) => mocks.findByClassroomAndUser(...a),
       updateInClassroom: (...a: unknown[]) => mocks.updateInClassroom(...a),
       rolesInClassroom: async () => [],
+      isTestStudent: async () => false,
     },
     letterGradeMapping: { findByClassroomId: (...a: unknown[]) => mocks.findLetters(...a) },
     audit: {

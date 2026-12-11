@@ -1,5 +1,7 @@
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import { Modal } from 'antd';
 import { IconExternalLink, IconMail } from '@tabler/icons-react';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 
 // The feedback board, opened in a new tab so the classroom stays open, with the
 // new-post form already set to the right type. Questions and bugs live there
@@ -21,15 +23,13 @@ const BOARD_OPTIONS = [
 ];
 
 const optionClass =
-  'flex items-center justify-between gap-3 rounded-xl ring-1 ring-line px-4 py-3 no-underline hover:bg-nav-hover transition-colors';
+  'flex items-center justify-between gap-3 rounded-lg support-option px-4 py-3 no-underline transition-colors';
 
-const GroupTitle = ({ label, chip, tone }: { label: string; chip: string; tone: string }) => (
-  <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
+const GroupTitle = ({ label, chip, hue }: { label: string; chip: string; hue: PillHue }) => (
+  <Eyebrow className="mb-2 flex items-center gap-2">
     {label}
-    <span className={`rounded-full px-2 py-0.5 text-[11px] normal-case tracking-normal ${tone}`}>
-      {chip}
-    </span>
-  </div>
+    <Pill hue={hue}>{chip}</Pill>
+  </Eyebrow>
 );
 
 /**
@@ -42,7 +42,7 @@ const SupportModal = ({ open, onClose }: SupportModalProps) => {
     <Modal open={open} onCancel={onClose} footer={null} width={520}>
       <h2 className="mb-5 pr-6 text-lg font-semibold text-ink-0">How can we help?</h2>
 
-      <GroupTitle label="Feedback board" chip="Public" tone="bg-sky-bg text-sky-ink" />
+      <GroupTitle label="Feedback board" chip="Public" hue="indigo" />
       <div className="flex flex-col gap-2">
         {BOARD_OPTIONS.map(option => (
           <a
@@ -52,21 +52,17 @@ const SupportModal = ({ open, onClose }: SupportModalProps) => {
             rel="noopener noreferrer"
             className={optionClass}
           >
-            <span className="font-semibold text-ink-0">{option.title}</span>
+            <span className="text-ink-0">{option.title}</span>
             <IconExternalLink size={18} strokeWidth={1.75} className="shrink-0 text-ink-3" />
           </a>
         ))}
       </div>
 
       <div className="mt-5">
-        <GroupTitle
-          label="Private support"
-          chip="Only our team"
-          tone="bg-stone-100 text-ink-2 dark:bg-neutral-800"
-        />
+        <GroupTitle label="Private support" chip="Only our team" hue="neutral" />
         {/* mailto opens the mail client, so it stays in this tab. */}
         <a href={`mailto:${SUPPORT_EMAIL}`} onClick={onClose} className={optionClass}>
-          <span className="font-semibold text-ink-0">Email us</span>
+          <span className="text-ink-0">Email us</span>
           <IconMail size={18} strokeWidth={1.75} className="shrink-0 text-ink-3" />
         </a>
       </div>

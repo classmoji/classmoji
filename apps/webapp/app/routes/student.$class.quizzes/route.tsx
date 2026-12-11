@@ -1,22 +1,14 @@
 import { Outlet, useNavigate, useLocation } from 'react-router';
 import { useEffect, useState } from 'react';
-import {
-  App,
-  Table,
-  Badge,
-  Typography,
-  Button,
-  Modal,
-  Tag,
-  Tooltip,
-  Space,
-  Select,
-  Spin,
-} from 'antd';
-import { CheckCircleOutlined, PlayCircleOutlined, TrophyOutlined } from '@ant-design/icons';
+import { App, Table, Badge, Typography, Modal, Tooltip, Space, Select, Spin } from 'antd';
+import { TrophyOutlined } from '@ant-design/icons';
+import { IconCheck, IconEye, IconPlayerPlay } from '@tabler/icons-react';
+import { Button as ClassmojiButton, Pill } from '@classmoji/ui-components';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import dayjs from 'dayjs';
 import type { Route } from './+types/route';
-import { Countdown } from '~/components';
+import { Countdown, PageTitle } from '~/components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import { formatDuration } from '~/utils/quizUtils';
@@ -29,7 +21,9 @@ import {
 } from '~/utils/quizPayloads';
 import { effectiveDeadline } from '@classmoji/utils';
 import { useStartQuiz } from '~/components/features/quiz/useStartQuiz';
+import { FolderTabBar } from '~/components/ui/FolderTabs';
 import { CountedEmoji, LateChip, QuizGradeEmoji } from '~/components/features/quiz/QuizGradeEmoji';
+import { navFromItem } from '~/utils/navFrom';
 
 const { Text } = Typography;
 
@@ -326,6 +320,20 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
   // Derive role prefix from current URL (e.g., /student or /assistant)
   const rolePrefix = location.pathname.split('/')[1];
 
+  // A quiz drawer (`.$quizId`, nested under this route) is open, or — just as
+  // important — closing: the moment "Leave" is clicked the drawer plays its
+  // own slide-shut animation before the URL actually changes, and this list
+  // is what sits behind it the whole time. When the drawer was reached from
+  // somewhere else entirely (`?from=…`: Modules, Assignments, the dashboard),
+  // showing the real table there read as a bug — a flash of the wrong page —
+  // right before landing on the actual entry point. Reached from the list's
+  // own row instead (no `from=`), the list genuinely is what's behind it, so
+  // it still shows, same as before. Rendering nothing for the tagged case
+  // isn't a cross-fade into the real destination, but it beats showing a page
+  // the student never asked for.
+  const quizDrawerOpen =
+    /\/quizzes\/[^/]+/.test(location.pathname) && !!navFromItem(location.search);
+
   // Fetch available repos from GitHub org
   const fetchRepos = async () => {
     setLoadingRepos(true);
@@ -451,14 +459,14 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           if (status === 'completed') {
             return (
               <Space size="small">
-                <Badge status="success" text="Completed" />
+                <Pill hue="mint">Completed</Pill>
                 {record.lateHours > 0 && <LateTag hours={record.lateHours} />}
               </Space>
             );
           }
-          if (status === 'in_progress') return <Badge status="processing" text="In Progress" />;
+          if (status === 'in_progress') return <Pill hue="indigo">In progress</Pill>;
           // An unfinished attempt from the retired ai-agent runtime: read-only.
-          return <Badge status="default" text="Not finished" />;
+          return <Pill hue="neutral">Not finished</Pill>;
         },
       },
       {
@@ -496,8 +504,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
 
           const { percentage, focusedMs, totalMs } = record.focusMetrics;
           const clampedPercentage = Math.max(0, Math.min(100, percentage));
-          const color =
-            clampedPercentage > 98 ? 'green' : clampedPercentage >= 90 ? 'orange' : 'red';
+          const hue = clampedPercentage > 98 ? 'mint' : clampedPercentage >= 90 ? 'amber' : 'rose';
           const timeStr = formatDuration(totalMs, { compact: true });
 
           return (
@@ -509,9 +516,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
                 <Text type="secondary" style={{ fontSize: '12px' }}>
                   {timeStr}
                 </Text>
-                <Tag color={color} style={{ fontSize: '11px', margin: 0 }}>
-                  {clampedPercentage}%
-                </Tag>
+                <Pill hue={hue}>{clampedPercentage}%</Pill>
               </Space>
             </Tooltip>
           );
@@ -546,24 +551,27 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
         render: (_: unknown, record: QuizAttempt) => {
           // Resume only a running attempt; an unfinished one from the retired
           // ai-agent runtime opens its read-only transcript.
-          const buttonText =
+          const buttonLabel =
             record.status === 'completed'
               ? 'Review'
               : record.status === 'in_progress'
                 ? 'Resume'
                 : 'View';
           const buttonIcon =
-            record.status === 'in_progress' ? <PlayCircleOutlined /> : <CheckCircleOutlined />;
+            record.status === 'in_progress'
+              ? IconPlayerPlay
+              : record.status === 'completed'
+                ? IconCheck
+                : IconEye;
 
           return (
-            <Button
-              type="link"
-              size="small"
-              icon={buttonIcon}
-              onClick={() => handleAttemptClick(quiz, record)}
-            >
-              {buttonText}
-            </Button>
+            <TableActionButtons>
+              <RowActionButton
+                icon={buttonIcon}
+                label={buttonLabel}
+                onClick={() => handleAttemptClick(quiz, record)}
+              />
+            </TableActionButtons>
           );
         },
       },
@@ -591,14 +599,12 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           <span className="font-medium text-ink-1">{name}</span>
           {record.closed && (
             <Tooltip title="This quiz takes no new attempts">
-              <Tag style={{ fontSize: '11px', margin: 0 }}>Closed</Tag>
+              <Pill hue="neutral">Closed</Pill>
             </Tooltip>
           )}
           {record.weight === 0 && (
             <Tooltip title="This quiz won't affect your grade">
-              <Tag color="gold" style={{ fontSize: '11px', margin: 0 }}>
-                Practice
-              </Tag>
+              <Pill hue="honey">Practice</Pill>
             </Tooltip>
           )}
           {record.attemptCount > 0 && (
@@ -659,9 +665,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           {/* Under staff's late waiver the hours bought change nothing: no
               note, as on a repo submission with a late override. */}
           {dueDate && record.extensionHours > 0 && !record.attemptsSummary.lateWaived && (
-            <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-              +{record.extensionHours}h applied
-            </span>
+            <Pill hue="indigo">+{record.extensionHours}h applied</Pill>
           )}
         </div>
       ),
@@ -685,15 +689,15 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
 
         return (
           <Tooltip title={tooltipTitle}>
-            <Button
-              type="primary"
-              size="small"
-              icon={<PlayCircleOutlined />}
+            <ClassmojiButton
+              variant="primary"
+              className="btn-sm"
               disabled={!isOpen || !canCreateNew}
               onClick={() => handleNewAttempt(record)}
             >
-              New Attempt
-            </Button>
+              <IconPlayerPlay size={16} />
+              New attempt
+            </ClassmojiButton>
           </Tooltip>
         );
       },
@@ -740,61 +744,33 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
     <div className="min-h-full relative">
       <Outlet />
 
-      <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Quizzes</h1>
-      </div>
+      {!quizDrawerOpen && (
+        <>
+          <div className="flex items-center justify-between gap-3 mt-2 mb-4">
+            <PageTitle>Quizzes</PageTitle>
+          </div>
 
-      <div className="flex -mb-px relative">
-        {tabs.map((tab, idx) => {
-          const isActive = tab.key === activeTab;
-          const baseZ = tabs.length - idx;
-          const zStyle = { zIndex: isActive ? 10 : baseZ };
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setActiveTab(tab.key)}
-              style={
-                isActive
-                  ? { ...zStyle, color: 'var(--accent)', borderTopColor: 'var(--accent)' }
-                  : zStyle
-              }
-              className={`relative px-4 py-2 text-sm font-medium rounded-t-2xl border whitespace-nowrap transition-colors ${
-                idx > 0 ? '-ml-2' : ''
-              } ${
-                isActive
-                  ? 'bg-panel border-line border-b-transparent'
-                  : 'bg-nav-hover text-ink-3 border-line hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              {tab.label}
-              <span
-                className={`ml-2 text-xs tabular-nums ${isActive ? 'text-ink-3' : 'text-ink-4'}`}
-              >
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+          <FolderTabBar tabs={tabs} activeKey={activeTab} onChange={setActiveTab} />
 
-      <section className="rounded-2xl rounded-tl-none bg-panel ring-1 ring-line min-h-[calc(100vh-14rem)] p-5 sm:p-6">
-        <Table
-          columns={columns}
-          dataSource={dataSource}
-          rowKey="id"
-          rowHoverable={false}
-          size="small"
-          scroll={{ x: 'max-content' }}
-          pagination={{ pageSize, defaultCurrent: defaultPage }}
-          rowClassName={record => (record.id === focusQuizId ? '[&>td]:bg-accent-soft!' : '')}
-          expandable={{
-            expandedRowRender: renderAttempts,
-            rowExpandable: record => record.attemptCount > 0,
-          }}
-          locale={{ emptyText }}
-        />
-      </section>
+          <section className="rounded-2xl rounded-tl-none bg-panel ring-1 ring-line min-h-[calc(100vh-14rem)] p-5 sm:p-6">
+            <Table
+              columns={columns}
+              dataSource={dataSource}
+              rowKey="id"
+              rowHoverable={false}
+              size="small"
+              scroll={{ x: 'max-content' }}
+              pagination={{ pageSize, defaultCurrent: defaultPage }}
+              rowClassName={record => (record.id === focusQuizId ? '[&>td]:bg-accent-soft!' : '')}
+              expandable={{
+                expandedRowRender: renderAttempts,
+                rowExpandable: record => record.attemptCount > 0,
+              }}
+              locale={{ emptyText }}
+            />
+          </section>
+        </>
+      )}
 
       {/* Repository selection modal for TAs/admins on code-aware quizzes */}
       <Modal

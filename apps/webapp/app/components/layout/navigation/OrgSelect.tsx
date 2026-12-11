@@ -7,6 +7,7 @@ import { roleSettings } from '~/constants/roleSettings';
 import type { MembershipWithOrganization } from '~/types';
 import { ClassMark } from '~/components/features/landing/ClassMark';
 import { hashHue } from '~/utils/hue';
+import { onePerClass } from '~/utils/classMemberships';
 
 interface OrgSelectProps {
   memberships: MembershipWithOrganization[];
@@ -95,10 +96,16 @@ const OrgSelect = ({ memberships }: OrgSelectProps) => {
             root: 'cm-org-select-popup [&::-webkit-scrollbar]:hidden [&_.ant-select-item-option-selected]:!bg-transparent [&_.ant-select-item-option-active]:!bg-transparent',
           },
         }}
-        options={memberships
-          // Example, archived and not-yet-accepted classes live on the
+        options={onePerClass(memberships ?? [], m => String(m.organization.id))
+          // One entry per class: the class you are in shows the role you are
+          // viewing it as (switched with "View as"); any other at your highest.
+          .map(m =>
+            membership && String(m.organization.id) === String(membership.organization.id)
+              ? (memberships.find(x => x.id === membership.id) ?? m)
+              : m
+          ) // Example, archived and not-yet-accepted classes live on the
           // classroom picker only; the class you are in always stays listed.
-          ?.filter(
+          .filter(
             m =>
               m.id === membership?.id ||
               (!m.organization.is_example && !m.organization.is_archived && m.has_accepted_invite)

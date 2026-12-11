@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import {
   useLoaderData,
   useFetcher,
@@ -8,7 +9,10 @@ import {
 } from 'react-router';
 import { useAssetMap, useAssetRetry } from '~/hooks/useAssetMap.ts';
 import type { AssetSrcSets } from '~/hooks/useAssetSrcSets.ts';
-import { usePageCommentsController } from '~/components/comments/usePageCommentsController.ts';
+import {
+  usePageCommentsController,
+  type PageCommentsController,
+} from '~/components/comments/usePageCommentsController.ts';
 import { PageReader } from '~/components/reader/PageReader.tsx';
 import { pageWidthClass } from '~/components/reader/pageWidth.ts';
 import {
@@ -21,10 +25,12 @@ import { CommentsButton, CommentsPanel } from '~/components/comments/CommentsPan
 import { PageDiscussion } from '~/components/comments/PageDiscussion.tsx';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { IconPhoto } from '@tabler/icons-react';
+import { buildCoverMessage } from '~/routes/$classroomSlug/embedBridge.ts';
 import { toast } from 'react-toastify';
 
 import Header from '~/components/layout/Header.tsx';
 import HeaderImage from '~/components/editor/HeaderImage.tsx';
+import PageOutline from '~/components/outline/PageOutline.tsx';
 import { PageMediaProvider, usePageMedia } from '~/components/editor/media/PageMedia.tsx';
 import { fetchMediaDisplayUrl } from '~/components/editor/media/mediaDisplayUrl.ts';
 import { useCoverUpload, type LiveCoverTarget } from '~/components/editor/media/useCoverUpload.ts';
@@ -39,7 +45,8 @@ import { diffBlockOps, type BlockOp } from '~/components/editor/blockOpsDiff.ts'
 import { useCollabSession } from '~/components/editor/collab/useCollabSession.ts';
 import { agentTouchCss } from '~/components/editor/collab/agentTouch.ts';
 import { useLiveCover } from '~/components/editor/collab/useLiveCover.ts';
-import LiveHeaderControls from '~/components/editor/collab/LiveHeaderControls.tsx';
+import { PeerAvatar, SyncStatusIndicator } from '~/components/editor/collab/LiveHeaderControls.tsx';
+import SaveVersionPopover from '~/components/editor/collab/SaveVersionPopover.tsx';
 import {
   LeaveLiveDialog,
   LiveUnavailableNotice,
@@ -59,16 +66,21 @@ import {
   liveLeaveUnsafe,
   liveUnreachable,
   newSaveVersionRequestId,
+  peerLabel,
   rejectionNotice,
   saveMachineryEnabled,
   saveVersionGate,
   saveVersionOutcome,
+  type CollabPeer,
+  type LiveCheckpoint,
   type PendingSaveVersion,
   type SaveVersionOutcome,
+  type SyncStatus,
 } from '~/utils/collab.ts';
 import { LIVE_PAGE_MESSAGE } from '~/utils/liveGates.ts';
 import { createAssetResolver } from '~/utils/liveAssets.ts';
 import type { PageEditorHandle } from '~/components/editor/PageEditor.tsx';
+import type { EditorLexicon } from '~/components/lexicon/types.ts';
 import { LegacyPageNotice } from '~/components/LegacyPageNotice.tsx';
 import {
   hasPreviewChanges,
@@ -80,7 +92,10 @@ import {
   deriveSaveMergeReport,
   deriveSaveConflict,
   fetcherMatchesPage,
-  saveTooLargeNotice,
+  isTermMarkRefusal,
+  saveRefusalNotice,
+  saveStart,
+  termRecoveryBaseline,
   type SaveBaseline,
   type SaveFetcherData,
 } from './saveState.ts';
@@ -95,7 +110,13 @@ export { loader, action, headers } from './route.server.ts';
  * "Choose from media" beside "Add cover": an image the classroom already
  * stores in media, as the cover. Renders nothing where media is unavailable.
  */
-function ChooseCoverFromMedia({ onChoose }: { onChoose: (ref: string) => void }) {
+function ChooseCoverFromMedia({
+  onChoose,
+  centered = false,
+}: {
+  onChoose: (ref: string) => void;
+  centered?: boolean;
+}) {
   const media = usePageMedia();
   if (!media.canUseMedia) return null;
   return (
@@ -105,15 +126,110 @@ function ChooseCoverFromMedia({ onChoose }: { onChoose: (ref: string) => void })
         const item = await media.choose('IMAGE');
         if (item) onChoose(item.ref);
       }}
-      className="
-        flex items-center gap-1.5
-        px-2 py-1 text-sm text-gray-500 dark:text-gray-400
-        hover:bg-gray-100 dark:hover:bg-gray-800
-        rounded transition-colors
-      "
+      className={
+        centered
+          ? 'hosted-cover-btn'
+          : 'flex items-center gap-1.5 px-2 py-1 text-sm text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors'
+      }
     >
       Choose from media
     </button>
+  );
+}
+
+/** Avatars shown before the rest collapse into "+N" in the floating toolbar — less room than the full header's own (`LiveHeaderControls.tsx`'s `MAX_AVATARS_COMPACT`). */
+const MAX_TOOLBAR_AVATARS = 3;
+
+/**
+ * Embedded editors have no header: the live-sync status, "Save version" and
+ * the comments launcher float as one toolbar instead, top-right — the same
+ * row and order the full header shows them in (see Header.tsx), minus the
+ * "Saved to GitHub" line, which needs more room than a small floating toolbar
+ * has. Unlike the full header, this one has no pill background of its own —
+ * it floats directly over the page, so each item carries its own look: the
+ * comments launcher stays a round filled button, "Save version" its own
+ * filled rounded-rectangle button, and the sync status (peers + cloud label)
+ * plain text with no fill or border.
+ *
+ * `viewportTracking` true anchors it to the live viewport CSS variables
+ * (`embedViewport.ts`) instead of plain `position: fixed`, which inside an
+ * auto-height embed is fixed to this document's own (now very tall) box —
+ * not the browser's viewport, which the host's own scrolling carries this
+ * box within.
+ */
+function EmbeddedFloatingToolbar({
+  viewportTracking,
+  liveHeader,
+  comments,
+}: {
+  viewportTracking: boolean;
+  liveHeader: {
+    peers: CollabPeer[];
+    syncStatus: SyncStatus;
+    onSaveVersion: ((message?: string) => void) | null;
+    savingVersion: boolean;
+    checkpoint: LiveCheckpoint | null;
+    editsSince: boolean;
+  } | null;
+  comments: PageCommentsController | null;
+}) {
+  // Nothing here has room once the panel is open: it sits over this same top-right
+  // corner, and the avatars/sync/save-version pill (not just the comments toggle)
+  // would otherwise peek out from behind it.
+  if ((!liveHeader && !comments) || comments?.panelOpen) return null;
+  const peers = liveHeader?.peers ?? [];
+  const shownPeers = peers.slice(0, MAX_TOOLBAR_AVATARS);
+  const hiddenPeers = peers.slice(MAX_TOOLBAR_AVATARS);
+  // The button's own label doubles as the "saved to GitHub" status here (no room
+  // for a separate indicator, unlike the full header's own): checked only once a
+  // checkpoint is known and this session has no edits since it.
+  const saved = Boolean(
+    liveHeader?.checkpoint && !liveHeader.checkpoint.error && !liveHeader.editsSince
+  );
+  return (
+    <div
+      className={`${
+        viewportTracking ? 'absolute' : 'fixed top-6'
+      } right-3 z-40 flex items-center gap-3`}
+      style={viewportTracking ? { top: 'calc(var(--embed-viewport-top, 0px) + 1rem)' } : undefined}
+    >
+      {liveHeader && (
+        <>
+          {shownPeers.length > 0 && (
+            <div className="flex -space-x-1.5">
+              {shownPeers.map(peer => (
+                <PeerAvatar key={peer.key} peer={peer} ring={false} size="md" />
+              ))}
+              {hiddenPeers.length > 0 && (
+                <span
+                  role="img"
+                  aria-label={hiddenPeers.map(peerLabel).join(', ')}
+                  title={hiddenPeers.map(peerLabel).join(', ')}
+                  className="inline-flex h-7 min-w-7 items-center justify-center rounded-full bg-gray-200 px-1 text-xs font-semibold text-gray-700 dark:bg-neutral-700 dark:text-gray-200"
+                >
+                  +{hiddenPeers.length}
+                </span>
+              )}
+            </div>
+          )}
+          {/* Closer together once "Saved" is plain text too (`saved`): read as one
+              status, not two pieces of UI with the button's old gap between them. */}
+          <div className={`flex items-center ${saved ? 'gap-1' : 'gap-3'}`}>
+            <SyncStatusIndicator status={liveHeader.syncStatus} />
+            {liveHeader.onSaveVersion && (
+              <SaveVersionPopover
+                onSave={message => liveHeader.onSaveVersion?.(message || undefined)}
+                saving={liveHeader.savingVersion}
+                compact
+                openDirection="down"
+                saved={saved}
+              />
+            )}
+          </div>
+        </>
+      )}
+      {comments && <CommentsButton controller={comments} toolbar />}
+    </div>
   );
 }
 
@@ -129,17 +245,30 @@ function CoverAdder({
   fetcher,
   capability,
   live = null,
+  centered = false,
 }: {
   fetcher: ReturnType<typeof useFetcher>;
   capability: UploadCapability | null;
   /** Live editing: the cover is set in the live document, not by the action. */
   live?: LiveCoverTarget | null;
+  /**
+   * The webapp's editor window: a row across the top, centred, in the same place and
+   * style as the cover controls it gives way to (`hosted-cover-row` / `hosted-cover-btn`).
+   */
+  centered?: boolean;
 }) {
   const cover = useCoverUpload(fetcher, capability, live);
 
   return (
     // Editor chrome: no click burst.
-    <div className="flex items-center gap-2 mb-2" data-no-burst="">
+    <div
+      className={
+        centered
+          ? 'hosted-cover-row flex w-full items-center justify-center gap-1 py-1.5 text-sm'
+          : 'flex items-center gap-2 mb-2'
+      }
+      data-no-burst=""
+    >
       {cover.uploading ? (
         <div className="flex items-center gap-1.5 px-2 py-1 text-sm text-gray-500 dark:text-gray-400">
           <div className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" />
@@ -158,19 +287,19 @@ function CoverAdder({
             };
             input.click();
           }}
-          className="
-            flex items-center gap-1.5
-            px-2 py-1 text-sm text-gray-500 dark:text-gray-400
-            hover:bg-gray-100 dark:hover:bg-gray-800
-            rounded transition-colors
-          "
+          className={
+            centered
+              ? 'hosted-cover-btn'
+              : 'flex items-center gap-1.5 px-2 py-1 text-sm text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded transition-colors'
+          }
         >
-          <IconPhoto size={16} />
+          {!centered && <IconPhoto size={16} />}
           Add cover
         </button>
       )}
       {fetcher.state === 'idle' && !cover.uploading && (
         <ChooseCoverFromMedia
+          centered={centered}
           onChoose={ref =>
             live
               ? live.setCover({ url: ref, position: 50 })
@@ -186,6 +315,10 @@ function CoverAdder({
 }
 
 const PageRoute = () => {
+  const loaderData = useLoaderData<typeof import('./route.server.ts').loader>();
+  // The class's lexicon for the editors (staff editors only; absent for a
+  // reader, whose terms come in the reader payload).
+  const editorLexicon = (loaderData as { lexicon?: EditorLexicon | null }).lexicon ?? null;
   const {
     page,
     classroom,
@@ -217,7 +350,7 @@ const PageRoute = () => {
     // absent otherwise, and then nothing comment-related is drawn). The
     // reader's are in its payload.
     readerComments,
-  } = useLoaderData<typeof import('./route.server.ts').loader>();
+  } = loaderData;
   // Loading the page again: the reader's refresh (after an unlock, or once on
   // an expired signature) and the editors' asset retry. Resolves once the new
   // loader data is in.
@@ -279,8 +412,27 @@ const PageRoute = () => {
     },
     [assets, page.id]
   );
-  const outletContext = useOutletContext<{ isEmbedded?: boolean }>();
+  const outletContext = useOutletContext<{
+    isEmbedded?: boolean;
+    coverHost?: { parentOrigin: string | null } | null;
+    viewportTracking?: boolean;
+    embedParentOrigin?: string | null;
+  }>();
   const isEmbedded = outletContext?.isEmbedded || false;
+  // The webapp's editor window draws the cover itself, behind its own chrome;
+  // this document then keeps only the controls (see HeaderImage `hosted`).
+  const coverHostOrigin = outletContext?.coverHost?.parentOrigin ?? null;
+  // The host is reporting where its own scrolling puts this (tall,
+  // auto-height) document in the browser's viewport (`parseViewportMessage`),
+  // so the floating toolbar below can track it via `useFloatingEmbedTop`.
+  // False in every other embed (the peek drawer's fixed-viewport iframe
+  // genuinely scrolls inside itself, where plain `position: fixed` already
+  // tracks it correctly).
+  const viewportTracking = Boolean(outletContext?.viewportTracking);
+  // The one origin this document may ask to scroll on its behalf
+  // (`CommentsHost`'s click-to-focus, when the host owns scrolling) — see
+  // `embedParentOrigin` on `$classroomSlug/route.tsx`'s outlet context.
+  const embedParentOrigin = outletContext?.embedParentOrigin ?? null;
   // Preview mode is strictly read-only — editing chrome is suppressed while
   // rendering the pending preview branch (plan §3b).
   const isPreview = Boolean(preview?.active);
@@ -426,7 +578,14 @@ const PageRoute = () => {
     const currentContentStr = JSON.stringify(currentContent);
 
     const baseline = savedBaselineRef.current;
-    if (baseline && baseline.content === currentContentStr) return;
+    const start = saveStart(baseline, currentContentStr, fetcher.state !== 'idle');
+    if (start !== 'post') {
+      if (start === 'saved') {
+        setHasUnsavedChanges(false);
+        setSaveStatus('saved');
+      }
+      return;
+    }
 
     // Preserved for the save-merge chooser and the whole-doc fallback: a
     // conflict re-submit must carry the SAME document that produced the report.
@@ -481,6 +640,11 @@ const PageRoute = () => {
       { method: 'POST', encType: 'application/json' }
     );
   }, [saveEnabled, fetcher, contentToken, page.id]);
+  // Held by ref: after a term-mark refusal the completion effect saves again
+  // once the person has taken the marks off (when those marks were the only
+  // change, that save finds nothing to post and the page reads as saved).
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
 
   // Apply the save-merge chooser's decisions (Phase 7.5): re-submit the SAME
   // posted content with one {id, choose} per conflict and the report's
@@ -713,11 +877,25 @@ const PageRoute = () => {
       // effect above — keep showing 'saving' for the recovery round-trip, not
       // 'error' (the two effects fire in the same commit).
       if (fetcher.data?.code && !fetcher.data?.conflict) return;
-      // A save refused for its size says so, beside the failed status.
-      const notice = saveTooLargeNotice(fetcher.data);
+      // A save refused for its size or its content says so, beside the failed
+      // status. One refused for a term mark first offers to unmark the words
+      // whose term was deleted, and saves again once they are unmarked.
+      const notice = saveRefusalNotice(fetcher.data);
       if (notice && toastedSaveRef.current !== fetcher.data) {
         toastedSaveRef.current = fetcher.data;
-        toast.error(notice);
+        const recover = isTermMarkRefusal(fetcher.data)
+          ? editorRef.current?.recoverUnknownTerms
+          : undefined;
+        if (recover) {
+          // The marks this save adds, against the document the last
+          // successful save or load holds, are looked for first.
+          void recover(termRecoveryBaseline(savedBaselineRef.current)).then(outcome => {
+            if (outcome === 'removed') handleSaveRef.current();
+            else if (outcome === 'unavailable') toast.error(notice);
+          });
+        } else {
+          toast.error(notice);
+        }
       }
       // Conflict (409) keeps hasUnsavedChanges true — the chooser/banner
       // offers a way out; the editor content is preserved until the user
@@ -901,6 +1079,47 @@ const PageRoute = () => {
     coverImage
   );
   const shownCover = liveMode ? liveCover.cover : coverImage;
+  // Absent reads as 'inset' — the traditional boxed cover, rendered inline
+  // here like any page outside the embed, so the host is told there is none.
+  // 'glass' draws the cover full-bleed behind the host's own chrome.
+  const coverStyle = shownCover?.style ?? 'inset';
+  // Tell the host which cover to draw. Posted when it changes, and `null` when
+  // the page has none, its style is 'inset' (this document draws it inline
+  // instead), or this document goes away, so a stale one never stays.
+  const hostedCoverUrl =
+    coverStyle === 'glass' && shownCover?.url
+      ? (assets.displayUrl(shownCover.url) as string)
+      : null;
+  const hostedCoverPosition = shownCover?.position ?? 50;
+  useEffect(() => {
+    if (!coverHostOrigin || typeof window === 'undefined' || window.parent === window) return;
+    window.parent.postMessage(
+      buildCoverMessage({
+        classroomSlug: classroom.slug,
+        pageId: page.id,
+        url: hostedCoverUrl,
+        position: hostedCoverPosition,
+      }),
+      coverHostOrigin
+    );
+  }, [coverHostOrigin, classroom.slug, page.id, hostedCoverUrl, hostedCoverPosition]);
+  useEffect(() => {
+    if (!coverHostOrigin || typeof window === 'undefined' || window.parent === window) return;
+    return () => {
+      window.parent.postMessage(
+        buildCoverMessage({
+          classroomSlug: classroom.slug,
+          pageId: page.id,
+          url: null,
+          position: 50,
+        }),
+        coverHostOrigin
+      );
+    };
+  }, [coverHostOrigin, classroom.slug, page.id]);
+  // "Add cover" is offered to editors, on a page with no cover (live: once the room has synced).
+  const showAddCover =
+    !shownCover?.url && canEdit && (!liveMode || (liveEditable && liveState.hasSynced));
   const liveCoverTarget = useMemo<LiveCoverTarget | null>(
     () =>
       liveEditable
@@ -908,6 +1127,52 @@ const PageRoute = () => {
         : null,
     [liveEditable, page.id, liveCover.setCover, assets.remember]
   );
+  // The windowed host's toggle between its full-bleed cover and the
+  // traditional inset one: re-submits the same cover with only `style`
+  // changed. Offered only where there is a host to switch away from.
+  //
+  // The live path takes effect in this browser immediately (a local Yjs
+  // transact). The non-live path is a round trip that commits to GitHub, so
+  // it has a real, user-visible delay with no inline status indicator of its
+  // own (see the cover-flow note above) — show a loading toast for it and
+  // settle it once the request lands, so the click isn't left looking inert.
+  const styleToastRef = useRef<string | number | null>(null);
+  const handleChangeCoverStyle = useCallback(
+    (style: 'glass' | 'inset') => {
+      if (!shownCover?.url) return;
+      const position = shownCover.position ?? 50;
+      if (liveCoverTarget) {
+        liveCoverTarget.setCover({ url: shownCover.url, position, style });
+        return;
+      }
+      styleToastRef.current = toast.loading('Updating cover style…');
+      coverFetcher.submit(
+        { intent: 'set-header-image', url: shownCover.url, position, style },
+        { method: 'POST', encType: 'application/json' }
+      );
+    },
+    [shownCover, liveCoverTarget, coverFetcher]
+  );
+  useEffect(() => {
+    const toastId = styleToastRef.current;
+    if (!toastId || coverFetcher.state !== 'idle') return;
+    styleToastRef.current = null;
+    if (coverFetcher.data && 'error' in coverFetcher.data && coverFetcher.data.error) {
+      toast.update(toastId, {
+        render: 'Could not update the cover style.',
+        type: 'error',
+        isLoading: false,
+        autoClose: 4000,
+      });
+    } else {
+      toast.update(toastId, {
+        render: 'Cover style updated.',
+        type: 'success',
+        isLoading: false,
+        autoClose: 2000,
+      });
+    }
+  }, [coverFetcher.state, coverFetcher.data]);
   // Assets that arrive after the page loaded (a peer's image, an agent's
   // file, an accepted preview, a push made on GitHub) are not in this
   // browser's display map. On a live page a miss is asked for, in batches.
@@ -1207,7 +1472,9 @@ const PageRoute = () => {
   // page git still holds as legacy HTML.
   const staffNotices = (
     <>
-      {canEditRole && liveUnavailable && <LiveUnavailableNotice isEmbedded={isEmbedded} />}
+      {canEditRole && liveUnavailable && (
+        <LiveUnavailableNotice isEmbedded={isEmbedded} viewportTracking={viewportTracking} />
+      )}
       {legacyNotice && <LegacyPageNotice layout="bar" isEmbedded={isEmbedded} />}
     </>
   );
@@ -1226,6 +1493,8 @@ const PageRoute = () => {
           onRefresh={revalidatePage}
           navigatePage={navigatePage}
           embedded={isEmbedded}
+          embedParentOrigin={embedParentOrigin}
+          viewportTracking={viewportTracking}
           renderHeader={isEmbedded ? undefined : renderHeader}
           notices={
             <>
@@ -1242,6 +1511,7 @@ const PageRoute = () => {
               : null
           }
         />
+        <PageOutline viewportTracking={viewportTracking} />
       </PageMediaProvider>
     );
   }
@@ -1257,8 +1527,21 @@ const PageRoute = () => {
     >
       <ReaderSurfaceContext.Provider value={editorSurface}>
         {!isEmbedded && renderHeader(comments ? <CommentsButton controller={comments} /> : null)}
-        {isEmbedded && comments && <CommentsButton controller={comments} floating />}
-        {comments && <CommentsPanel controller={comments} embedded={isEmbedded} />}
+        {isEmbedded && (liveHeader || comments) && (
+          <EmbeddedFloatingToolbar
+            viewportTracking={viewportTracking}
+            liveHeader={liveHeader}
+            comments={comments}
+          />
+        )}
+        {comments && (
+          <CommentsPanel
+            controller={comments}
+            embedded={isEmbedded}
+            viewportTracking={viewportTracking}
+          />
+        )}
+        <PageOutline viewportTracking={viewportTracking} />
 
         {previewChrome}
 
@@ -1270,6 +1553,7 @@ const PageRoute = () => {
           <LiveRejectedBanner
             reason={liveRefused}
             isEmbedded={isEmbedded}
+            viewportTracking={viewportTracking}
             autoReloading={!autoReloadSkipped && rejectionNotice(liveRefused).action === 'reload'}
             onCopyUnsaved={
               offerCopyUnsaved({
@@ -1282,15 +1566,10 @@ const PageRoute = () => {
             }
           />
         )}
-        {showUnreachable && <LiveUnreachableNotice isEmbedded={isEmbedded} />}
-        {staffNotices}
-
-        {/* Embedded editors have no header: the live status floats instead. */}
-        {isEmbedded && liveHeader && (
-          <div className="fixed bottom-3 right-3 z-40 rounded-full bg-white/95 px-3 py-1.5 shadow-md ring-1 ring-stone-200 backdrop-blur dark:bg-neutral-900/95 dark:ring-neutral-700">
-            <LiveHeaderControls {...liveHeader} compact />
-          </div>
+        {showUnreachable && (
+          <LiveUnreachableNotice isEmbedded={isEmbedded} viewportTracking={viewportTracking} />
         )}
+        {staffNotices}
 
         {leaveBlocker.state === 'blocked' && (
           <LeaveLiveDialog
@@ -1380,17 +1659,52 @@ const PageRoute = () => {
             uploadCapability={uploadCapability}
             live={liveCoverTarget ? { storedUrl: shownCover.url, target: liveCoverTarget } : null}
             highlighted={isPreview && Boolean(previewChanges?.coverChanged)}
+            coverStyle={coverStyle}
+            onChangeCoverStyle={coverHostOrigin ? handleChangeCoverStyle : undefined}
+            hosted={
+              coverHostOrigin && coverStyle === 'glass'
+                ? { classroomSlug: classroom.slug, parentOrigin: coverHostOrigin }
+                : null
+            }
+            suppressHoverMenu={comments?.panelOpen}
           />
         )}
 
+        {/* In the editor window, "Add cover" is a row across the top, where the cover's
+            own controls are, so the title sits in the same place with or without one. */}
+        {coverHostOrigin && showAddCover && (
+          <CoverAdder
+            centered
+            fetcher={coverFetcher}
+            capability={uploadCapability}
+            live={liveCoverTarget}
+          />
+        )}
+
+        {/* In the editor window the text sits a little left of centre, so it reads as left
+            aligned rather than perfectly centred. The room is reserved on the right, so the
+            column centres in what is left: it shifts only when there is slack, and a narrow
+            window can't push it off the left edge. A small extra left inset (on top of the
+            column's own responsive padding below) keeps it from reading flush against the
+            card's edge now that the card itself has no padding of its own. With the comments
+            panel open there is no slack to center in any more (the panel already took the
+            room on the right): the left inset stays, and the column drops its own max-width
+            to fill what's left. On the right, `comments.css` already pads <body> (from `md`
+            up, the same breakpoint the panel stops being a bottom sheet) by the panel's own
+            width plus a 1rem gap before it — the same 1rem as our own left inset — so no
+            right padding of our own is added here: adding one would double that 1rem gap on
+            the right only, exactly the asymmetry this was meant to fix. */}
         <div
-          className={`mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${widthClass} ${shownCover?.url ? 'mt-12' : 'mt-16'}`}
+          className={
+            coverHostOrigin ? (comments?.panelOpen ? 'pl-4' : 'pl-4 pr-[min(7rem,8vw)]') : undefined
+          }
         >
-          <div>
-            {/* "Add cover" button — always visible in edit mode when no image */}
-            {!shownCover?.url &&
-              canEdit &&
-              (!liveMode || (liveEditable && liveState.hasSynced)) && (
+          <div
+            className={`mx-auto px-4 sm:px-6 lg:px-8 pb-16 ${comments?.panelOpen ? '' : widthClass} ${shownCover?.url || coverHostOrigin ? 'mt-12' : 'mt-16'}`}
+          >
+            <div>
+              {/* "Add cover" button — always visible in edit mode when no image */}
+              {!coverHostOrigin && showAddCover && (
                 <CoverAdder
                   fetcher={coverFetcher}
                   capability={uploadCapability}
@@ -1398,58 +1712,121 @@ const PageRoute = () => {
                 />
               )}
 
-            {titleEditable && isEditingTitle ? (
-              <input
-                type="text"
-                value={titleValue}
-                onChange={e => setTitleValue(e.target.value)}
-                onBlur={saveTitle}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') saveTitle();
-                  if (e.key === 'Escape') cancelTitleEdit();
-                }}
-                autoFocus
-                className="!text-5xl !font-bold text-gray-900 dark:text-white mb-6 w-full bg-transparent border-none outline-none focus:ring-0 p-0 m-0"
-                style={{ fontSize: '3rem', fontWeight: 700, lineHeight: 1 }}
-                placeholder="Untitled"
-              />
-            ) : (
-              <h1
-                className={`text-5xl font-bold text-gray-900 dark:text-white mb-6 ${titleEditable ? 'cursor-text hover:bg-gray-50 dark:hover:bg-gray-800 rounded px-2 py-1 -mx-2 -my-1' : ''}`}
-                onClick={() => titleEditable && setIsEditingTitle(true)}
-              >
-                {pageTitle || 'Untitled'}
-              </h1>
+              {titleEditable && isEditingTitle ? (
+                <input
+                  type="text"
+                  value={titleValue}
+                  onChange={e => setTitleValue(e.target.value)}
+                  onBlur={saveTitle}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') saveTitle();
+                    if (e.key === 'Escape') cancelTitleEdit();
+                  }}
+                  autoFocus
+                  // The same box as the title it replaces (48px type on a 56px line box, 4px 8px
+                  // padding, pulled out by the same margins), so nothing below it moves.
+                  className="!text-5xl !font-bold text-gray-900 dark:text-white block w-[calc(100%+1rem)] bg-transparent border-none outline-none focus:ring-0 rounded px-2 py-1 -mx-2 -mt-1 mb-6"
+                  style={{
+                    fontSize: '3rem',
+                    fontWeight: 700,
+                    lineHeight: '3rem',
+                    height: '3.5rem',
+                    boxSizing: 'border-box',
+                  }}
+                  placeholder="Untitled"
+                />
+              ) : (
+                <h1
+                  className={`text-5xl font-bold text-gray-900 dark:text-white mb-6 ${titleEditable ? 'page-title-editable cursor-text hover:bg-gray-50 dark:hover:bg-gray-800 rounded px-2 py-1 -mx-2 -my-1' : ''}`}
+                  onClick={() => titleEditable && setIsEditingTitle(true)}
+                >
+                  {pageTitle || 'Untitled'}
+                </h1>
+              )}
+            </div>
+
+            {page.is_draft && (
+              <Pill hue="honey" className="mb-2">
+                Draft
+              </Pill>
             )}
-          </div>
 
-          {page.is_draft && (
-            <span className="inline-block px-2 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 rounded-full mb-2">
-              Draft
-            </span>
-          )}
-
-          {/* The page's own open threads (page-level), above every host:
+            {/* The page's own open threads (page-level), above every host:
             viewer, git editor and live editor alike. */}
-          {comments && (
-            <PageDiscussion
-              controller={comments}
-              pageLevelOnLoad={readerComments?.pageLevel ?? 0}
-            />
-          )}
+            {comments && (
+              <PageDiscussion
+                controller={comments}
+                pageLevelOnLoad={readerComments?.pageLevel ?? 0}
+              />
+            )}
 
-          <div className="mt-2">
-            {!isClient ? (
-              /* SSR placeholder — BlockNote requires browser APIs */
-              <div className="flex items-center justify-center py-12">
-                <div className="text-gray-500 dark:text-gray-400">Loading content...</div>
-              </div>
-            ) : liveMode ? (
-              /* Live editor: mounted once the room's document has arrived */
-              // `session.room === collab.room`: after a navigation the loader
-              // names the new room one render before the effect opens it, and
-              // the editor must never bind to the previous page's document.
-              session && collab && session.room === collab.room && liveState.hasSynced ? (
+            <div className="mt-2">
+              {!isClient ? (
+                /* SSR placeholder — BlockNote requires browser APIs */
+                <div className="flex items-center justify-center py-12">
+                  <div className="text-gray-500 dark:text-gray-400">Loading content...</div>
+                </div>
+              ) : liveMode ? (
+                /* Live editor: mounted once the room's document has arrived */
+                // `session.room === collab.room`: after a navigation the loader
+                // names the new room one render before the effect opens it, and
+                // the editor must never bind to the previous page's document.
+                session && collab && session.room === collab.room && liveState.hasSynced ? (
+                  <Suspense
+                    fallback={
+                      <div className="flex items-center justify-center py-12">
+                        <div className="text-gray-500 dark:text-gray-400">Loading editor...</div>
+                      </div>
+                    }
+                  >
+                    {agentTouchStyles && (
+                      <style data-testid="agent-touch-styles">{agentTouchStyles}</style>
+                    )}
+                    <PageEditor
+                      key={session.room}
+                      ref={editorRef}
+                      initialContent={null}
+                      pageId={page.id}
+                      darkMode={darkMode}
+                      resolveFileUrl={liveResolveFileUrl}
+                      srcSets={srcSets}
+                      displayUrl={assets.displayUrl}
+                      onAssetUploaded={assets.remember}
+                      uploadCapability={uploadCapability}
+                      editable={liveEditable}
+                      collab={{ doc: session.doc, provider: session.provider, user: collab.user }}
+                      sectionStats={sectionStats ?? null}
+                      comments={comments?.bridge ?? null}
+                      classroomSlug={classroom.slug}
+                      embedParentOrigin={embedParentOrigin}
+                      viewportTracking={viewportTracking}
+                      lexicon={editorLexicon}
+                    />
+                  </Suspense>
+                ) : (
+                  /* Until the room arrives: the page as the loader read it, read-only. */
+                  <Suspense
+                    fallback={
+                      <div className="flex items-center justify-center py-12">
+                        <div className="text-gray-500 dark:text-gray-400">Loading content...</div>
+                      </div>
+                    }
+                  >
+                    <div data-testid="live-pre-sync">
+                      <BlockNoteViewer
+                        key={`${page.id}:${assetEpoch}:pre-sync`}
+                        content={content}
+                        darkMode={darkMode}
+                        resolveFileUrl={assets.resolveFileUrl}
+                        srcSets={srcSets}
+                        displayUrl={assets.displayUrl}
+                        pageId={page.id}
+                      />
+                    </div>
+                  </Suspense>
+                )
+              ) : (
+                /* Editor for instructors (a reader is shown by PageReader above) */
                 <Suspense
                   fallback={
                     <div className="flex items-center justify-center py-12">
@@ -1457,79 +1834,33 @@ const PageRoute = () => {
                     </div>
                   }
                 >
-                  {agentTouchStyles && (
-                    <style data-testid="agent-touch-styles">{agentTouchStyles}</style>
-                  )}
                   <PageEditor
-                    key={session.room}
+                    key={`${page.id}:${editorEpoch}`}
                     ref={editorRef}
-                    initialContent={null}
+                    initialContent={editorDoc}
                     pageId={page.id}
                     darkMode={darkMode}
-                    resolveFileUrl={liveResolveFileUrl}
+                    onChange={handleEditorChange}
+                    onReady={handleEditorReady}
+                    resolveFileUrl={assets.resolveFileUrl}
                     srcSets={srcSets}
                     displayUrl={assets.displayUrl}
                     onAssetUploaded={assets.remember}
                     uploadCapability={uploadCapability}
-                    editable={liveEditable}
-                    collab={{ doc: session.doc, provider: session.provider, user: collab.user }}
+                    // P5: block editing while the save-merge chooser is open so no
+                    // edits are silently discarded when the resolved merge remounts
+                    // the editor. The chooser is the way forward (Apply / Reload).
+                    editable={!saveMergeReport}
                     sectionStats={sectionStats ?? null}
                     comments={comments?.bridge ?? null}
+                    classroomSlug={classroom.slug}
+                    embedParentOrigin={embedParentOrigin}
+                    viewportTracking={viewportTracking}
+                    lexicon={editorLexicon}
                   />
                 </Suspense>
-              ) : (
-                /* Until the room arrives: the page as the loader read it, read-only. */
-                <Suspense
-                  fallback={
-                    <div className="flex items-center justify-center py-12">
-                      <div className="text-gray-500 dark:text-gray-400">Loading content...</div>
-                    </div>
-                  }
-                >
-                  <div data-testid="live-pre-sync">
-                    <BlockNoteViewer
-                      key={`${page.id}:${assetEpoch}:pre-sync`}
-                      content={content}
-                      darkMode={darkMode}
-                      resolveFileUrl={assets.resolveFileUrl}
-                      srcSets={srcSets}
-                      displayUrl={assets.displayUrl}
-                      pageId={page.id}
-                    />
-                  </div>
-                </Suspense>
-              )
-            ) : (
-              /* Editor for instructors (a reader is shown by PageReader above) */
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center py-12">
-                    <div className="text-gray-500 dark:text-gray-400">Loading editor...</div>
-                  </div>
-                }
-              >
-                <PageEditor
-                  key={`${page.id}:${editorEpoch}`}
-                  ref={editorRef}
-                  initialContent={editorDoc}
-                  pageId={page.id}
-                  darkMode={darkMode}
-                  onChange={handleEditorChange}
-                  onReady={handleEditorReady}
-                  resolveFileUrl={assets.resolveFileUrl}
-                  srcSets={srcSets}
-                  displayUrl={assets.displayUrl}
-                  onAssetUploaded={assets.remember}
-                  uploadCapability={uploadCapability}
-                  // P5: block editing while the save-merge chooser is open so no
-                  // edits are silently discarded when the resolved merge remounts
-                  // the editor. The chooser is the way forward (Apply / Reload).
-                  editable={!saveMergeReport}
-                  sectionStats={sectionStats ?? null}
-                  comments={comments?.bridge ?? null}
-                />
-              </Suspense>
-            )}
+              )}
+            </div>
           </div>
         </div>
       </ReaderSurfaceContext.Provider>

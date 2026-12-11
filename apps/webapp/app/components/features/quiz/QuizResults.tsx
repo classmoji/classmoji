@@ -1,4 +1,4 @@
-import { Alert, Card, Space, Tag, Tooltip, Typography } from 'antd';
+import { Alert, Card, Space, Tooltip, Typography } from 'antd';
 import {
   BulbOutlined,
   CheckCircleOutlined,
@@ -10,6 +10,7 @@ import {
   QUIZ_MESSAGE_LIMIT_COPY,
   type QuizEvaluationRecordView,
 } from '@classmoji/utils/quiz-agent';
+import { Pill } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 import { formatDuration } from '~/utils/quizUtils';
 import { QuizGradeHero, effectiveBand, useQuizResultSlots } from './QuizResultContext';
@@ -78,11 +79,12 @@ export function QuestionCounts({ result }: { result: QuestionResultView }) {
       className="mt-1 text-xs text-gray-500 dark:text-gray-400"
       data-testid="quiz-result-question-counts"
     >
-      {items.map(([label, value], i) => (
-        <span key={label} className="whitespace-nowrap">
-          {i > 0 ? ' · ' : ''}
+      {/* One count per line, with no separators: a question card is about
+          140px wide, too narrow for two counts side by side. */}
+      {items.map(([label, value]) => (
+        <div key={label} className="whitespace-nowrap">
           {label} {value}
-        </span>
+        </div>
       ))}
     </div>
   );
@@ -138,6 +140,15 @@ function QuizResults({
           )
         }
         extra={slots?.headerExtra}
+        // antd cuts a card title to one line; this one wraps, so a narrow
+        // drawer still shows the whole band. The header row wraps too, so the
+        // student's regrade control moves under the title instead of past the
+        // card's edge.
+        classNames={{ header: '[&>.ant-card-head-wrapper]:flex-wrap' }}
+        styles={{
+          title: { whiteSpace: 'normal', overflow: 'visible', paddingBlock: 8 },
+          extra: { paddingBlock: 8 },
+        }}
         style={{ marginBottom: 16 }}
       >
         <QuizGradeHero band={band} />
@@ -216,24 +227,19 @@ function QuizResults({
                   <ClockCircleOutlined style={{ marginRight: 4 }} />
                   Time:
                 </Text>
-                <Tag style={{ fontSize: 12, margin: 0 }}>
-                  Total: {formatDuration(focusMetrics.totalMs)}
-                </Tag>
-                <Tag color="green" style={{ fontSize: 12, margin: 0 }}>
-                  Focused: {formatDuration(focusMetrics.focusedMs)}
-                </Tag>
-                <Tag
-                  color={
+                <Pill hue="neutral">Total: {formatDuration(focusMetrics.totalMs)}</Pill>
+                <Pill hue="mint">Focused: {formatDuration(focusMetrics.focusedMs)}</Pill>
+                <Pill
+                  hue={
                     focusMetrics.percentage > 98
-                      ? 'green'
+                      ? 'mint'
                       : focusMetrics.percentage >= 90
-                        ? 'orange'
-                        : 'red'
+                        ? 'amber'
+                        : 'rose'
                   }
-                  style={{ fontSize: 12, margin: 0 }}
                 >
                   {focusMetrics.percentage}% Time on Page
-                </Tag>
+                </Pill>
               </Space>
             </Tooltip>
           </div>

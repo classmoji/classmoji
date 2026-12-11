@@ -42,7 +42,8 @@ vi.mock('react-router', async importOriginal => ({
     reset: () => {},
   }),
 }));
-vi.mock('@classmoji/ui-components', () => ({
+vi.mock('@classmoji/ui-components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
   useCallout: () => ({ show: vi.fn(), update: vi.fn(), dismiss: vi.fn() }),
 }));
 
@@ -371,7 +372,6 @@ describe('grading page: the feedback button', () => {
     );
     expect(feedbackButton()!.getAttribute('data-has-feedback')).toBe('false');
     expect(feedbackButton()!.getAttribute('aria-label')).toBe('Add feedback for Ada');
-    expect(feedbackButton()!.getAttribute('title')).toBe('Add feedback');
   });
 
   it("shows nothing on the viewer's own unreleased submission", async () => {
@@ -700,5 +700,17 @@ describe('student: the feedback reader', () => {
     expect(link.textContent).toBe('Feedback on the issue');
     expect(link.getAttribute('href')).toBe('https://github.com/org/lab-ada/issues/3');
     expect(link.getAttribute('target')).toBe('_blank');
+  });
+
+  it('compact: the issue icon reads "Read feedback on the issue", parallel to the in-app icon', async () => {
+    await mount(
+      <StudentFeedbackLine
+        title="Lab 1"
+        feedback={{ place: 'ISSUE', url: 'https://github.com/org/lab-ada/issues/3' }}
+        compact
+      />
+    );
+    const icon = document.querySelector('[data-testid="student-feedback-issue-icon"]')!;
+    expect(icon.getAttribute('aria-label')).toBe('Read feedback on the issue');
   });
 });

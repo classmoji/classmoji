@@ -25,8 +25,11 @@ import { describe, expect, it, vi } from 'vitest';
 // vitest.config.ts.
 vi.mock('~/components', async () => ({
   TableActionButtons: (await import('../../../components/ui/buttons/TableActionButtons')).default,
+  RowActionButton: (await import('../../../components/ui/buttons/RowActionButton')).default,
   UserThumbnailView: (await import('../../../components/features/profile/UserThumbnailView'))
     .default,
+  InlineNotice: (await import('../../../components/ui/feedback/InlineNotice')).default,
+  PageTitle: (await import('../../../components/ui/display/PageTitle')).default,
   SearchInput: () => null,
   ButtonNew: ({ children }: { children?: React.ReactNode }) =>
     createElement('button', { type: 'button' }, children),
@@ -41,7 +44,10 @@ vi.mock('~/constants', () => ({
   ActionTypes: { SAVE_USER: 'save-user', REMOVE_USER: 'remove-user' },
 }));
 
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => {
+  const actual = await importOriginal<typeof import('@classmoji/ui-components')>();
+  return { ...actual, useCallout: () => ({ show: vi.fn() }) };
+});
 
 vi.mock('@classmoji/auth/client', () => ({
   authClient: { admin: { impersonateUser: vi.fn() } },
@@ -183,15 +189,15 @@ describe('Teaching Staff screen with canManage=true', () => {
     const html = renderScreen({ staff: [OWNER_ROW], canManage: true });
 
     expect(html).toContain('Remove');
-    expect(html).not.toContain('data-testid="table-action-view"');
+    expect(html).not.toContain('data-testid="user-thumbnail-view"');
   });
 
   it('offers the grading drawer on the roles that grade', () => {
     expect(renderScreen({ staff: [ASSISTANT_ROW], canManage: true })).toContain(
-      'data-testid="table-action-view"'
+      'data-testid="user-thumbnail-view"'
     );
     expect(renderScreen({ staff: [TEACHER_ROW], canManage: true })).toContain(
-      'data-testid="table-action-view"'
+      'data-testid="user-thumbnail-view"'
     );
   });
 

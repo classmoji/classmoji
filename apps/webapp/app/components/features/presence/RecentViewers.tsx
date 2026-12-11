@@ -1,4 +1,7 @@
-import { Avatar, Tooltip, Dropdown } from 'antd';
+import { Avatar, Pill } from '@classmoji/ui-components';
+import { Dropdown } from 'antd';
+import AvatarStack from '~/components/ui/display/AvatarStack';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 
 interface ViewerUser {
   id: string;
@@ -76,12 +79,12 @@ const getRoleCategory = (role: string): RoleCategoryKey => {
 const ViewerRow = ({ user, lastViewedAt }: { user: ViewerUser; lastViewedAt: string | Date }) => (
   <div className="flex items-center gap-3">
     <Avatar
-      src={user.avatar_url}
+      login={user.login}
+      name={user.name}
+      image={user.avatar_url}
       size={28}
       className="shrink-0 border border-gray-200 dark:border-gray-600"
-    >
-      {!user.avatar_url && (user.name?.[0] || user.login?.[0] || '?')}
-    </Avatar>
+    />
     <div className="flex-1 min-w-0">
       <div className="text-sm font-medium text-ink-0 truncate">
         {user.name || user.login || 'Unknown'}
@@ -133,12 +136,12 @@ const RecentViewers = ({
   // Dropdown content - grouped or flat list
   const dropdownContent = (
     <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-lg border border-gray-200 dark:border-neutral-700 p-3 min-w-[280px] max-h-[70vh] overflow-y-auto">
-      <div className="text-xs font-semibold text-ink-3 uppercase tracking-wider mb-3 flex items-center justify-between">
+      <Eyebrow className="mb-3 flex items-center justify-between">
         <span>Last viewed by</span>
-        <span className="bg-gray-100 dark:bg-neutral-700 px-1.5 py-0.5 rounded text-xs font-medium">
+        <Pill hue="neutral">
           {displayTotal} {displayTotal === 1 ? 'viewer' : 'viewers'}
-        </span>
-      </div>
+        </Pill>
+      </Eyebrow>
 
       {groupByRole && groupedViewers ? (
         // Grouped by role category
@@ -187,29 +190,15 @@ const RecentViewers = ({
       placement="bottomRight"
     >
       <div className="flex items-center cursor-pointer">
-        <div className="flex -space-x-2">
-          {displayViewers.map(({ user }, index) => (
-            <Tooltip key={user.id} title={user.name || user.login}>
-              <Avatar
-                src={user.avatar_url}
-                size={28}
-                className="border-2 border-white dark:border-gray-900 shadow-sm hover:z-10 transition-transform hover:scale-110"
-                style={{ zIndex: displayViewers.length - index }}
-              >
-                {!user.avatar_url && (user.name?.[0] || user.login?.[0] || '?')}
-              </Avatar>
-            </Tooltip>
-          ))}
-          {additionalCount > 0 && (
-            <Avatar
-              size={28}
-              className="border-2 border-white dark:border-gray-900 bg-gray-200 dark:bg-neutral-700 text-gray-600 dark:text-gray-300 text-xs font-medium"
-              style={{ zIndex: 0 }}
-            >
-              +{additionalCount}
-            </Avatar>
-          )}
-        </div>
+        <AvatarStack
+          overflow={additionalCount}
+          users={displayViewers.map(({ user }) => ({
+            id: user.id,
+            login: user.login,
+            name: user.name,
+            avatarUrl: user.avatar_url,
+          }))}
+        />
       </div>
     </Dropdown>
   );

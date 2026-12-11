@@ -18,6 +18,8 @@ import type { SubmissionPanelOutletContext } from '../gradingWalk';
 vi.mock('~/components/features/grading/EmojiGrader', () => ({ default: () => null }));
 vi.mock('~/components', () => ({
   UserThumbnailView: ({ user }: { user: { name: string | null } }) => <span>{user.name}</span>,
+  DisclosureChevronButton: () => null,
+  PageTitle: ({ children }: { children?: React.ReactNode }) => <h1>{children}</h1>,
 }));
 vi.mock('~/hooks', () => ({ useDarkMode: () => ({ isDarkMode: false }) }));
 vi.mock('~/components/ui/display/Emoji', () => ({
@@ -189,7 +191,7 @@ describe('gradebook repo cells', () => {
       openRegrades: { submissions: { 'sub-ada': 'req-1' }, quizzes: {} },
     });
 
-    expect(html).toContain('text-violet-700 dark:text-violet-300">Regrade ·<');
+    expect(html).toContain('pill pill-indigo">Regrade ·<');
     expect(html).toContain('1 to grade · Start');
   });
 

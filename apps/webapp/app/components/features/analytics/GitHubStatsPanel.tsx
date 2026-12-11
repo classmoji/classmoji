@@ -1,13 +1,24 @@
-import { Card, Button, Alert, Tag } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { Button, Table } from 'antd';
+import { ReloadOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import StatsCard from '~/components/shared/stats/StatsCard';
-import CommitTimeline, { type CommitRecord } from './CommitTimeline';
+import { Pill } from '@classmoji/ui-components';
 import Anomalies from './Anomalies';
-import ContributorBreakdown, { type EligibleStudent } from './ContributorBreakdown';
 import HeuristicsChips from './HeuristicsChips';
-import PullRequestPills from './PullRequestPills';
-import { useGitWeb } from '~/hooks/useGitWeb';
+import CommitCount from './CommitCount';
+import type { CommitRecord } from './CommitTimeline';
+import { useGitWeb } from '~/hooks';
+
+/** Keep in sync with SubmissionsTable.tsx's own `latestCommitSha`. */
+function latestCommitSha(commits: CommitRecord[]): string | null {
+  let best: { sha: string; t: number } | null = null;
+  for (const c of commits) {
+    if (typeof c?.sha !== 'string') continue;
+    const t = new Date(String(c.ts ?? '')).getTime();
+    if (!best || (Number.isFinite(t) && t > best.t))
+      best = { sha: c.sha, t: Number.isFinite(t) ? t : -1 };
+  }
+  return best?.sha ?? null;
+}
 
 export type ContributorRecord = {
   login: string;
@@ -39,71 +50,18 @@ export interface GitHubStatsPanelProps {
   deadline: string | null;
   onRefresh?: () => void;
   refreshing?: boolean;
-  /** Repository.id — forwarded to ContributorBreakdown for link-to-student. */
+  /** Unused in this condensed view; kept for callers that still pass it. */
   repositoryId?: string;
-  /** Classroom members eligible to be linked. */
-  students?: EligibleStudent[];
-  /** Focus percentage (0-100) from quiz focus tracking. Optional. */
+  /** Unused in this condensed view; kept for callers that still pass it. */
+  students?: unknown[];
+  /** Focus percentage (0-100) from quiz focus tracking. */
   focusPct?: number | null;
+  /** Builds the Commits cell's link to the latest commit, or the commit list with none yet. */
+  repoName?: string;
 }
 
 function formatNumber(n: number): string {
   return n.toLocaleString();
-}
-
-function LanguageBar({ languages }: { languages: Record<string, number> }) {
-  const entries = Object.entries(languages);
-  if (entries.length === 0) return null;
-
-  const total = entries.reduce((sum, [, v]) => sum + v, 0);
-  if (total <= 0) return null;
-
-  const palette = [
-    '#6d5efc',
-    '#8a7afd',
-    '#a89cff',
-    '#c8c0ff',
-    '#dedaff',
-    '#5a4cf0',
-    '#4a3fbb',
-    '#3a3197',
-  ];
-
-  const withPct = entries
-    .map(([name, bytes], i) => ({
-      name,
-      bytes,
-      pct: (bytes / total) * 100,
-      color: palette[i % palette.length],
-    }))
-    .sort((a, b) => b.bytes - a.bytes);
-
-  return (
-    <div className="space-y-2" data-testid="language-breakdown">
-      <div className="text-xs uppercase tracking-wide text-ink-3 font-semibold">Languages</div>
-      <div className="flex h-2 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800">
-        {withPct.map(l => (
-          <div
-            key={l.name}
-            title={`${l.name} · ${l.pct.toFixed(1)}%`}
-            style={{ width: `${l.pct}%`, backgroundColor: l.color }}
-          />
-        ))}
-      </div>
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-300">
-        {withPct.map(l => (
-          <span key={l.name} className="inline-flex items-center gap-1.5">
-            <span
-              className="inline-block h-2 w-2 rounded-full"
-              style={{ backgroundColor: l.color }}
-            />
-            <span className="font-medium">{l.name}</span>
-            <span className="text-ink-4">{l.pct.toFixed(1)}%</span>
-          </span>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 const GitHubStatsPanel = ({
@@ -111,24 +69,19 @@ const GitHubStatsPanel = ({
   deadline,
   onRefresh,
   refreshing = false,
-  repositoryId,
-  students,
   focusPct,
+  repoName,
 }: GitHubStatsPanelProps) => {
   const web = useGitWeb();
+
   if (!snapshot) {
     return (
-      <Card
-        className="border border-gray-100 dark:border-gray-700"
-        data-testid="github-stats-panel-empty"
-      >
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <div className="text-lg font-semibold text-ink-0">{web.label} Activity</div>
-            <div className="text-sm text-ink-3">No snapshot yet for this submission.</div>
-          </div>
+      <div data-testid="github-stats-panel-empty">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm text-ink-3">No {web.label} snapshot yet.</span>
           <Button
-            type="primary"
+            type="text"
+            size="small"
             icon={<ReloadOutlined />}
             onClick={onRefresh}
             disabled={!onRefresh}
@@ -137,7 +90,7 @@ const GitHubStatsPanel = ({
             Refresh
           </Button>
         </div>
-      </Card>
+      </div>
     );
   }
 
@@ -150,26 +103,94 @@ const GitHubStatsPanel = ({
     error,
     commits,
     contributors,
-    languages,
     pr_summary,
   } = snapshot;
 
+  const commitHref = repoName
+    ? (() => {
+        const sha = latestCommitSha(commits);
+        return sha ? web.commit(repoName, sha) : web.commits(repoName);
+      })()
+    : null;
+
+  const statsColumns = [
+    {
+      title: 'Commits',
+      dataIndex: 'commits',
+      key: 'commits',
+      render: (v: number) => (
+        <CommitCount
+          snapshot={{ total_commits: v, fetched_at }}
+          href={commitHref}
+          size="lg"
+          className="text-sm!"
+        />
+      ),
+    },
+    {
+      title: 'Lines Added',
+      dataIndex: 'additions',
+      key: 'additions',
+      render: (v: number) => (
+        <span className="tabular-nums text-green-600 dark:text-green-400">+{formatNumber(v)}</span>
+      ),
+    },
+    {
+      title: 'Lines Deleted',
+      dataIndex: 'deletions',
+      key: 'deletions',
+      render: (v: number) => (
+        <span className="tabular-nums text-red-600 dark:text-red-400">-{formatNumber(v)}</span>
+      ),
+    },
+    {
+      title: 'Contributors',
+      dataIndex: 'contributorCount',
+      key: 'contributorCount',
+      render: (v: number) => <span className="tabular-nums">{formatNumber(v)}</span>,
+    },
+    {
+      title: `${web.terms.prShort}s Merged`,
+      dataIndex: 'prsMerged',
+      key: 'prsMerged',
+      render: (v: number) => <span className="tabular-nums">{formatNumber(v)}</span>,
+    },
+  ];
+  const statsRow = [
+    {
+      key: 'stats',
+      commits: total_commits,
+      additions: total_additions,
+      deletions: total_deletions,
+      contributorCount: contributors.length,
+      prsMerged: pr_summary.merged,
+    },
+  ];
+
   return (
-    <Card className="border border-gray-100 dark:border-gray-700" data-testid="github-stats-panel">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-4 mb-4">
-        <div>
-          <div className="text-lg font-semibold text-ink-0">{web.label} Activity</div>
-          <div className="mt-1 flex items-center gap-2 text-xs text-ink-3">
-            <span data-testid="fetched-at">Updated {dayjs(fetched_at).fromNow()}</span>
-            {stale && (
-              <Tag color="warning" data-testid="stale-badge">
-                Stale
-              </Tag>
-            )}
-          </div>
+    <div data-testid="github-stats-panel">
+      {error && (
+        <div
+          className="flex items-center gap-1.5 text-xs text-red-600 dark:text-red-400 mb-1.5"
+          data-testid="snapshot-error"
+        >
+          <ExclamationCircleOutlined />
+          <span className="truncate">{error}</span>
         </div>
+      )}
+
+      <div className="flex items-center justify-end gap-2 mb-1">
+        {stale && (
+          <Pill hue="amber" data-testid="stale-badge">
+            Stale
+          </Pill>
+        )}
+        <span className="text-xs text-gray-400 dark:text-gray-500" data-testid="fetched-at">
+          Updated {dayjs(fetched_at).fromNow()}
+        </span>
         <Button
+          type="text"
+          size="small"
           icon={<ReloadOutlined />}
           onClick={onRefresh}
           disabled={!onRefresh}
@@ -179,90 +200,30 @@ const GitHubStatsPanel = ({
         </Button>
       </div>
 
-      {error && (
-        <Alert
-          type="error"
-          showIcon
-          className="mb-4"
-          title="Failed to refresh analytics"
-          description={error}
-          data-testid="snapshot-error"
-        />
-      )}
-
-      {/* Summary row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6" data-testid="summary-row">
-        <StatsCard title="Commits">
-          <span data-testid="stat-commits">{formatNumber(total_commits)}</span>
-        </StatsCard>
-        <StatsCard title="Lines Added">
-          <span data-testid="stat-additions" className="text-green-600 dark:text-green-400">
-            +{formatNumber(total_additions)}
-          </span>
-        </StatsCard>
-        <StatsCard title="Lines Deleted">
-          <span data-testid="stat-deletions" className="text-red-600 dark:text-red-400">
-            -{formatNumber(total_deletions)}
-          </span>
-        </StatsCard>
-        <StatsCard title="Contributors">
-          <span data-testid="stat-contributors">{formatNumber(contributors.length)}</span>
-        </StatsCard>
-      </div>
-
-      {/* Commit timeline */}
-      <div className="mb-6">
-        <div className="text-xs uppercase tracking-wide text-ink-3 font-semibold mb-2">
-          Commit Timeline
-        </div>
-        <CommitTimeline commits={commits} deadline={deadline} />
-      </div>
-
-      <HeuristicsChips
-        snapshot={{
-          commits,
-          contributors,
-          total_additions,
-          total_deletions,
-        }}
-        focusPct={focusPct ?? null}
+      {/* analytics-stats-table forces antd's Table layers transparent so the panel's own gray fill shows through. */}
+      <Table
+        className="analytics-stats-table"
+        columns={statsColumns}
+        dataSource={statsRow}
+        rowKey="key"
+        pagination={false}
+        size="middle"
+        rowHoverable={false}
+        data-testid="summary-row"
       />
 
-      <Anomalies
-        snapshot={{
-          commits,
-          contributors,
-          total_additions,
-          total_deletions,
-        }}
-        deadline={deadline}
-      />
-
-      {/* Contributor breakdown (only when >1 contributor) */}
-      {contributors.length > 1 && repositoryId && (
-        <ContributorBreakdown
-          commits={commits}
-          contributors={contributors}
-          unmatched={contributors
-            .filter(c => !c.user_id)
-            .map(c => ({ login: c.login, commits: c.commits }))}
-          repositoryId={repositoryId}
-          students={students ?? []}
+      {/* Anomalies renders nothing when no flag fires. */}
+      <div className="flex flex-col items-start gap-1.5 mt-2">
+        <HeuristicsChips
+          snapshot={{ commits, contributors, total_additions, total_deletions }}
+          focusPct={focusPct ?? null}
         />
-      )}
-
-      {/* Language breakdown */}
-      {Object.keys(languages).length > 0 && (
-        <div className="mb-4">
-          <LanguageBar languages={languages} />
-        </div>
-      )}
-
-      {/* PR summary */}
-      <div data-testid="pr-summary">
-        <PullRequestPills pr_summary={pr_summary} />
+        <Anomalies
+          snapshot={{ commits, contributors, total_additions, total_deletions }}
+          deadline={deadline}
+        />
       </div>
-    </Card>
+    </div>
   );
 };
 

@@ -2,8 +2,9 @@ import { redirect, useFetcher, useNavigate, useSearchParams } from 'react-router
 import { fallbackMode } from '~/utils/sessionMode.server';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Button as AntdButton } from 'antd';
-import { Button, IconGithub, IconX, useCallout } from '@classmoji/ui-components';
+import { Button, IconGithub, useCallout } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import { BannerDismissButton, InlineNotice } from '~/components';
 import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
 } from '~/components/features/plan/ActiveClassLimitNotice';
@@ -19,6 +20,7 @@ import { connectGithub, connectGitlabAt } from '~/utils/connectGitAccount';
 
 import { ClassmojiService, notificationService, pendingSurveyQuestions } from '@classmoji/services';
 import { ActionTypes, roleSettings } from '~/constants';
+import { onePerClass, pickClassMembership } from '~/utils/classMemberships';
 import useStore from '~/store';
 import getPrisma from '@classmoji/database';
 import { tasks } from '@trigger.dev/sdk';
@@ -418,7 +420,19 @@ function formatUpdated(d: Date | string | null | undefined): string {
   return `${years}y ago`;
 }
 
-function buildLandingClasses(memberships: LandingMembership[]): LandingClass[] {
+function buildLandingClasses(allMemberships: LandingMembership[]): LandingClass[] {
+  // One card per class for the roles accepted there, at the highest of them (a
+  // class creator holds every role plus a test student). A pending invite keeps
+  // its own card: it is where the person accepts it. Pinning acts on the card's
+  // own row, so its pin is that row's.
+  const classIdOf = (m: LandingMembership) => String(m.organization.id);
+  const memberships = [
+    ...onePerClass(
+      allMemberships.filter(m => m.has_accepted_invite),
+      classIdOf
+    ),
+    ...allMemberships.filter(m => !m.has_accepted_invite),
+  ];
   const items = memberships.map(m => {
     const org = m.organization as LandingMembership['organization'] & {
       updated_at?: Date | string | null;
@@ -502,18 +516,14 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
           live. Connect your account to create or join a classroom.
         </p>
         {error && (
-          <div className="w-full mb-4 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm px-3 py-2">
+          <InlineNotice tone="error" className="w-full mb-4">
             {error}
-          </div>
+          </InlineNotice>
         )}
-        <button
-          onClick={connect}
-          disabled={busy}
-          className="flex items-center justify-center gap-2 bg-gray-900 hover:bg-gray-800 dark:bg-white dark:hover:bg-gray-100 text-white dark:text-gray-900 disabled:opacity-60 font-medium rounded-lg px-5 py-2.5 transition-colors cursor-pointer"
-        >
-          <img src={GitHubIcon} alt="" className="w-5 h-5 dark:invert" />
+        <Button variant="primary" onClick={connect} disabled={busy}>
+          <img src={GitHubIcon} alt="" className="w-5 h-5" />
           {busy ? 'Redirecting to Github…' : 'Connect Github'}
-        </button>
+        </Button>
         <a
           href="/settings/connections"
           className="mt-3 text-sm text-gray-600 dark:text-gray-400 hover:underline"
@@ -612,7 +622,7 @@ const SelectOrganization = ({
     const cleanup = searchParams.get('cleanup');
     callout.show({
       variant: 'success',
-      title: `Classroom ${removed} removed.${cleanup ? ` ${cleanup}` : ''}`,
+      title: `Classroom ${removed} deleted.${cleanup ? ` ${cleanup}` : ''}`,
       autoDismissMs: 5000,
     });
     // Drop only our own params so a refresh cannot re-toast.
@@ -732,9 +742,11 @@ const SelectOrganization = ({
   // A failed join is often a long explanation with something to act on, so it
   // stays above the cards until dismissed instead of in a corner toast.
   const joinFailureBanner = joinFailure ? (
-    <div
+    <InlineNotice
+      tone="error"
       role="alert"
-      className="flex items-start gap-3 rounded-lg bg-red-50 dark:bg-red-950/40 ring-1 ring-red-200 dark:ring-red-900 px-4 py-3"
+      className="flex items-start gap-3"
+      padding="0.75rem 1rem"
     >
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium text-red-800 dark:text-red-200">
@@ -742,15 +754,11 @@ const SelectOrganization = ({
         </div>
         <div className="mt-0.5 text-sm text-red-700 dark:text-red-300">{joinFailure.message}</div>
       </div>
-      <button
-        type="button"
-        aria-label="Dismiss"
+      <BannerDismissButton
         onClick={() => setJoinFailure(null)}
-        className="shrink-0 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-200"
-      >
-        <IconX size={16} />
-      </button>
-    </div>
+        className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-200"
+      />
+    </InlineNotice>
   ) : null;
 
   const allowance = 'activeClassAllowance' in loaderData ? loaderData.activeClassAllowance : null;
@@ -912,9 +920,9 @@ const SelectOrganization = ({
               : 'Once you accept, Github opens your invitation to join the organization.'}
         </p>
         {connectError && (
-          <p className="mt-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm px-3 py-2">
+          <InlineNotice tone="error" className="mt-3">
             {connectError}
-          </p>
+          </InlineNotice>
         )}
       </Modal>
 
@@ -962,10 +970,15 @@ export const action = checkAuth(
       return { error: 'Classroom not found' };
     }
 
-    const membership = await getPrisma().classroomMembership.findFirst({
+    // The row being accepted: a pending one first, the highest role among them,
+    // so the Github team matches the invite (a person can hold several rows).
+
+    const rows = await getPrisma().classroomMembership.findMany({
       where: { classroom_id, user_id: user.userId },
       include: { classroom: { include: { git_organization: true } } },
     });
+    const pending = rows.filter(r => !r.has_accepted_invite);
+    const membership = pickClassMembership(pending.length ? pending : rows);
 
     if (!membership) {
       return { error: 'Classroom not found' };

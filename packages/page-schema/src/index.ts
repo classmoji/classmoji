@@ -13,7 +13,9 @@ export {
   META_MAP,
   COVER_IMAGE_KEY,
   NAV_GRID_EMPTY_ENTRIES,
+  TERM_STYLE_TYPE,
 } from './constants.ts';
+export { termStyleConfig, withTermMark, pageStyleSpecs } from './term.ts';
 export {
   calloutConfig,
   terminalConfig,
@@ -87,4 +89,5 @@ export {
   type PageBlock,
   type PageContent,
   type PageCoverImage,
+  type PageCoverStyle,
 } from './content.ts';

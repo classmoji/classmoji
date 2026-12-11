@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Form, Link, useActionData, useFetcher, useLoaderData, useNavigation } from 'react-router';
 import { IconAlertTriangle } from '@tabler/icons-react';
-import { FilterChips, SearchBox } from '~/components/ui';
+import { Pill } from '@classmoji/ui-components';
+import { Empty, FilterPills, SearchBox } from '~/components/ui';
 import { useNow } from '~/hooks/useNow';
 import { relativeTime } from '~/utils/time';
 import { contentDeliveryAction, loadContentDelivery } from './route.server';
@@ -181,7 +182,7 @@ const ContentDelivery = () => {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <FilterChips
+        <FilterPills
           param="state"
           options={[
             { value: '', label: 'All', count: baseCount },
@@ -190,7 +191,7 @@ const ContentDelivery = () => {
           ]}
         />
         <div className="flex flex-wrap items-center gap-2">
-          <FilterChips
+          <FilterPills
             param="scope"
             options={[
               { value: '', label: 'Not archived' },
@@ -239,12 +240,10 @@ const ContentDelivery = () => {
         </div>
 
         {rows.length === 0 ? (
-          <div className="text-center py-12 text-gray-500">
-            <div className="font-medium">No classrooms found</div>
-            <div className="text-sm">
-              {query ? 'Try a different search term.' : 'No classrooms exist yet.'}
-            </div>
-          </div>
+          <Empty
+            title="No classrooms found"
+            hint={query ? 'Try a different search term.' : 'No classrooms exist yet.'}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -269,7 +268,9 @@ const ContentDelivery = () => {
                       </Link>{' '}
                       <span className="text-ink-3 text-xs">{row.slug}</span>
                       {row.archived ? (
-                        <span className="chip chip-ghost ml-1.5">archived</span>
+                        <Pill hue="neutral" className="ml-1.5">
+                          Archived
+                        </Pill>
                       ) : null}
                     </td>
                     <td className="py-1.5 pr-4 text-ink-2">{row.orgLogin}</td>
@@ -288,7 +289,7 @@ const ContentDelivery = () => {
                     </td>
                     <td className="py-1.5 pr-4 whitespace-nowrap">
                       {row.checkpointErrors ? (
-                        <span className="chip chip-late">{row.checkpointErrors} failing</span>
+                        <Pill hue="rose">{row.checkpointErrors} Failing</Pill>
                       ) : (
                         <span className={row.collab ? 'text-ink-2' : 'text-ink-4'}>
                           {row.collab ? 'On' : 'Off'}

@@ -1,7 +1,7 @@
 import { Card, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { Avatar } from '@classmoji/ui-components';
 import { CardHeader } from '~/components';
-import UserAvatar from '~/components/shared/UserAvatar';
 
 export interface TaOpsRow {
   taId: string;
@@ -11,20 +11,26 @@ export interface TaOpsRow {
   throughput7d: number;
   overturnRate: number | null;
   gradeDistributionMean: number | null;
+  /** Grading-queue progress (% of assigned rows graded), from gradersProgress. */
+  progress?: number | null;
 }
 
 interface TAOpsTableProps {
   rows: TaOpsRow[];
+  /** No card wrapper, for embedding inside another card's section. */
+  bare?: boolean;
+  /** Adds the Progress column (merged from the grading queue's grader assignments). */
+  showProgress?: boolean;
 }
 
-const TAOpsTable = ({ rows }: TAOpsTableProps) => {
+const TAOpsTable = ({ rows, bare = false, showProgress = false }: TAOpsTableProps) => {
   const columns: ColumnsType<TaOpsRow> = [
     {
       title: 'TA',
       key: 'ta',
       render: (_, r) => (
         <div className="flex items-center gap-2 min-w-0">
-          <UserAvatar login={r.login} image={r.image} name={r.name} seed={r.taId} size={28} />
+          <Avatar login={r.login} image={r.image} name={r.name} seed={r.taId} size={28} />
           <div className="min-w-0">
             <div className="text-sm text-ink-0 truncate">{r.name || r.login || 'Unknown'}</div>
             {r.login && <div className="text-xs text-ink-3 truncate">@{r.login}</div>}
@@ -32,6 +38,21 @@ const TAOpsTable = ({ rows }: TAOpsTableProps) => {
         </div>
       ),
     },
+    ...(showProgress
+      ? [
+          {
+            title: 'Progress',
+            key: 'progress',
+            align: 'right' as const,
+            sorter: (a: TaOpsRow, b: TaOpsRow) => (a.progress ?? -1) - (b.progress ?? -1),
+            render: (_: unknown, r: TaOpsRow) => (
+              <span className="tabular-nums">
+                {r.progress == null ? '—' : `${Math.round(r.progress)}%`}
+              </span>
+            ),
+          },
+        ]
+      : []),
     {
       title: 'Throughput (7d)',
       key: 'throughput7d',
@@ -64,9 +85,9 @@ const TAOpsTable = ({ rows }: TAOpsTableProps) => {
     },
   ];
 
-  return (
-    <Card className="h-full !rounded-2xl" data-testid="ta-ops-table">
-      <CardHeader>TA Operations</CardHeader>
+  const table = (
+    // Overrides antd's default header shading, weight and case to match the other tabs.
+    <div className="[&_.ant-table-thead_th]:!bg-transparent [&_.ant-table-thead_th]:!text-ink-4 [&_.ant-table-thead_th]:!text-xs [&_.ant-table-thead_th]:!font-semibold [&_.ant-table-thead_th]:!uppercase [&_.ant-table-thead_th]:!tracking-[0.08em] [&_.ant-table-thead_th]:!border-b [&_.ant-table-thead_th]:!border-line [&_.ant-table-thead_th]:before:!hidden [&_.ant-table-tbody_td]:!border-line">
       <Table<TaOpsRow>
         rowKey="taId"
         size="small"
@@ -76,6 +97,15 @@ const TAOpsTable = ({ rows }: TAOpsTableProps) => {
         scroll={{ x: true, y: 340 }}
         locale={{ emptyText: 'No TAs yet.' }}
       />
+    </div>
+  );
+
+  if (bare) return table;
+
+  return (
+    <Card className="h-full !rounded-2xl" data-testid="ta-ops-table">
+      <CardHeader>TA Operations</CardHeader>
+      {table}
     </Card>
   );
 };

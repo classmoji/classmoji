@@ -1,10 +1,10 @@
-import { Button, Input, Select, Tag, Tooltip } from 'antd';
+import { Button, Input, Select, Tooltip } from 'antd';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
 import dayjs from 'dayjs';
-import { IconChevronLeft } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { useEffect, useMemo, useState } from 'react';
 
+import { Avatar, Button as ClassmojiButton, Panel, Pill } from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
 import {
   gitUsername,
@@ -23,11 +23,16 @@ import {
   type LetterGradeMappingEntry,
   type OrganizationSettings,
 } from '@classmoji/utils';
-import { LateOverrideButton, QuizLateWaiverButton } from '~/components';
+import {
+  BreadcrumbTrail,
+  Eyebrow,
+  LateOverrideButton,
+  QuizLateWaiverButton,
+  TextLink,
+} from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
-import UserAvatar from '~/components/shared/UserAvatar';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import { addAuditLog, addClassroomAuditLog, type AuditMetadata } from '~/utils/helpers';
 import { requireClassroomStaff, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
@@ -333,6 +338,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   // both staff and a student here), as on the gradebook and the MCP.
   const refuseOwnRow = async () => {
     if (String(enrollment.user.id) !== String(userId)) return null;
+    // A creator may grade their own test student.
+    if (enrollment.is_test_student) return null;
     await recordRefusal(
       request,
       { userId, classroom, role: membership?.role },
@@ -435,34 +442,11 @@ const fmt = (value: string | Date | null | undefined, withTime = false) =>
   value ? dayjs(value).format(withTime ? 'MMM D, h:mm A' : 'MMM D') : null;
 
 const Tile = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-1">
+  <Panel className="px-4 py-3 flex flex-col gap-1">
     <span className="text-xs font-medium text-ink-3">{label}</span>
     <div className="text-xl font-bold text-ink-1 tabular-nums">{children}</div>
-  </div>
+  </Panel>
 );
-
-const Pill = ({
-  tone,
-  children,
-}: {
-  tone: 'green' | 'amber' | 'red' | 'blue' | 'grey';
-  children: React.ReactNode;
-}) => {
-  const cls = {
-    green: 'bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300',
-    amber: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
-    red: 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
-    blue: 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300',
-    grey: 'bg-stone-100 text-stone-600 dark:bg-neutral-800 dark:text-neutral-300',
-  }[tone];
-  return (
-    <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold whitespace-nowrap ${cls}`}
-    >
-      {children}
-    </span>
-  );
-};
 
 /** School id, editable in place by the owner. */
 const SchoolIdField = ({ value, editable }: { value: string | null; editable: boolean }) => {
@@ -482,16 +466,15 @@ const SchoolIdField = ({ value, editable }: { value: string | null; editable: bo
       <span className="inline-flex items-center gap-1.5">
         <span>{value ? `ID ${value}` : 'No school ID'}</span>
         {editable && (
-          <button
-            type="button"
+          <TextLink
+            className="text-xs"
             onClick={() => {
               setDraft(value ?? '');
               setEditing(true);
             }}
-            className="text-xs font-medium text-sky-600 hover:underline"
           >
             Edit
-          </button>
+          </TextLink>
         )}
       </span>
     );
@@ -512,9 +495,9 @@ const SchoolIdField = ({ value, editable }: { value: string | null; editable: bo
       <Button size="small" type="primary" onClick={save} loading={fetcher.state !== 'idle'}>
         Save
       </Button>
-      <Button size="small" type="text" onClick={() => setEditing(false)}>
+      <ClassmojiButton variant="ghost" className="btn-sm" onClick={() => setEditing(false)}>
         Cancel
-      </Button>
+      </ClassmojiButton>
       {fetcher.data?.error && <span className="text-xs text-red-500">{fetcher.data.error}</span>}
     </span>
   );
@@ -668,30 +651,34 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
     if (a.type === 'REPO') {
       const ra = byAssignment[a.id];
       if (!ra) {
-        status = <Pill tone="grey">No {web.terms.repo} yet</Pill>;
+        status = <Pill hue="neutral">No {web.terms.repo} yet</Pill>;
       } else {
         const submitted = ra.status === 'CLOSED';
         const graded = (ra.grades?.length ?? 0) > 0;
         const late = ra.is_late && !ra.is_late_override;
         if (!submitted)
-          status = (
-            <Pill tone={ra.should_be_zero ? 'red' : 'grey'}>
-              {ra.should_be_zero ? 'Missing' : 'Not submitted'}
-            </Pill>
+          status = ra.should_be_zero ? (
+            <Pill hue="rose">Missing</Pill>
+          ) : (
+            // Honey everywhere "Not submitted" shows — see RepositoryAssignmentStatus.tsx,
+            // SubmissionPanel.tsx and CourseworkTags.tsx's same convention.
+            <Pill hue="honey">Not submitted</Pill>
           );
         else if (late)
           status = (
-            <Pill tone="amber">
+            <Pill hue="amber">
               {latePillText(ra.num_late_hours ?? 0, repoPointsLost(ra, mappings, orgSettings))}
             </Pill>
           );
-        else if (ra.is_late_override) status = <Pill tone="grey">Late waived</Pill>;
-        else status = <Pill tone="green">Submitted {fmt(ra.closed_at) ?? ''}</Pill>;
+        else if (ra.is_late_override)
+          // Orchid — the same hue as the quiz system's LateWaivedChip.
+          status = <Pill hue="orchid">Late waived</Pill>;
+        else status = <Pill hue="mint">Submitted {fmt(ra.closed_at) ?? ''}</Pill>;
         if (submitted && !graded)
           status = (
             <span className="inline-flex gap-1.5">
               {status}
-              <Pill tone="blue">To grade</Pill>
+              <Pill hue="indigo">To grade</Pill>
             </span>
           );
 
@@ -732,12 +719,9 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
               />
             )}
             {submitted && !graded && (
-              <Link
-                to={`${base}/assignments/${a.id}`}
-                className="text-xs font-medium text-sky-600 hover:underline"
-              >
+              <TextLink to={`${base}/assignments/${a.id}`} className="text-xs" important>
                 Grade now
-              </Link>
+              </TextLink>
             )}
           </div>
         );
@@ -760,26 +744,28 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
       const waived = quizWaived.has(a.id) || item?.late_waived === true;
       if (item?.counts_as_zero) {
         // Counts 0, whether or not an attempt is still running.
-        status = <Pill tone="red">Missing</Pill>;
+        status = <Pill hue="rose">Missing</Pill>;
       } else if (item && item.late_hours > 0) {
         // Hours only: the points a quiz lost are a number, and quiz grades
         // show as emoji (E1).
-        status = <Pill tone="amber">{latePillText(item.late_hours, 0)}</Pill>;
+        status = <Pill hue="amber">{latePillText(item.late_hours, 0)}</Pill>;
       } else if (waived && q?.completed) {
-        // As a waived repo submission reads in place of "Submitted".
-        status = <Pill tone="grey">Late waived</Pill>;
+        // As a waived repo submission reads in place of "Submitted" — same
+        // Orchid as the quiz system's LateWaivedChip.
+        status = <Pill hue="orchid">Late waived</Pill>;
       } else if (!item && unopened.has(a.id)) {
-        status = <Pill tone="grey">Opens {fmt(a.release_at) ?? ''}</Pill>;
+        // Indigo, matching CourseworkStatusPill's SCHEDULED.
+        status = <Pill hue="indigo">Opens {fmt(a.release_at) ?? ''}</Pill>;
       } else {
         status = !q?.attempted ? (
-          <Pill tone="grey">Not attempted</Pill>
+          <Pill hue="neutral">Not attempted</Pill>
         ) : q.completed ? (
-          <Pill tone="green">Completed</Pill>
+          <Pill hue="mint">Completed</Pill>
         ) : q.inProgress ? (
-          <Pill tone="blue">In progress</Pill>
+          <Pill hue="indigo">In progress</Pill>
         ) : (
           // Only unfinished attempts from the retired ai-agent runtime.
-          <Pill tone="grey">Not finished</Pill>
+          <Pill hue="neutral">Not finished</Pill>
         );
       }
       // The late shield (#813): offered where the counting attempt is late,
@@ -833,11 +819,12 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
       const f = formStatus[a.id];
       href = `${base}/forms${a.form?.slug ? `/${encodeURIComponent(a.form.slug)}` : ''}`;
       status = f?.responded ? (
-        <Pill tone="green">Responded</Pill>
+        <Pill hue="mint">Responded</Pill>
       ) : f?.draft ? (
-        <Pill tone="blue">Draft</Pill>
+        // Honey — matches Draft/started-not-submitted everywhere else.
+        <Pill hue="honey">Draft</Pill>
       ) : (
-        <Pill tone="grey">No response</Pill>
+        <Pill hue="neutral">No response</Pill>
       );
     }
 
@@ -869,24 +856,17 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full relative">
-      <nav aria-label="Breadcrumb" className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2">
-        <button
-          type="button"
-          onClick={() => navigate(-1)}
-          className="hover:text-ink-1"
-          aria-label="Back"
-        >
-          <IconChevronLeft size={18} />
-        </button>
-        <Link to={`${base}/grades`} className="hover:text-ink-1">
-          Grades
-        </Link>
-        <span className="text-ink-3">/</span>
-        <span className="font-semibold text-ink-1">{student.name ?? student.login}</span>
-      </nav>
+      <BreadcrumbTrail
+        onBack={() => navigate(-1)}
+        backLabel="Back"
+        items={[
+          { key: 'grades', label: 'Grades', to: `${base}/grades` },
+          { key: 'current', label: student.name ?? student.login },
+        ]}
+      />
 
       <div className="flex items-center gap-4 mb-4 flex-wrap">
-        <UserAvatar
+        <Avatar
           image={student.image}
           name={student.name}
           login={student.login}
@@ -916,9 +896,9 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             <>
               {Math.round(totals.finalNumericGrade * 10) / 10}
               {shownLetter && (
-                <Tag color="green" className="align-middle m-0 ml-2.5 font-bold">
+                <Pill hue="mint" className="align-middle ml-2.5">
                   {shownLetter}
-                </Tag>
+                </Pill>
               )}
             </>
           ) : (
@@ -947,7 +927,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
           )}
         </Tile>
         {!membership.isViewer && (
-          <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-1">
+          <Panel className="px-4 py-3 flex flex-col gap-1">
             <label htmlFor="letter-override" className="text-xs font-medium text-ink-3">
               Final letter override
             </label>
@@ -973,7 +953,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 ? 'Students see this as their final grade'
                 : 'Hidden from students until final grades are released'}
             </span>
-          </div>
+          </Panel>
         )}
       </div>
 
@@ -983,16 +963,14 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         {/* The teams this student is in, beside the assignments (above them on
             narrow screens). No card when they are in none. */}
         {teams.length > 0 && (
-          <aside
+          <Panel
+            as="aside"
             aria-labelledby="teams-heading"
-            className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-3 lg:order-last lg:mt-8"
+            className="px-4 py-3 flex flex-col gap-3 lg:order-last lg:mt-8"
           >
-            <h2
-              id="teams-heading"
-              className="text-xs font-semibold uppercase tracking-wide text-ink-3"
-            >
+            <Eyebrow as="h2" id="teams-heading">
               Teams
-            </h2>
+            </Eyebrow>
             {teams.map((team, i) => (
               <div
                 key={team.id}
@@ -1001,7 +979,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 <div className="text-sm">
                   <span className="font-semibold text-ink-1">{team.name}</span>
                   {team.teamSets.map(set => (
-                    <span key={set} className="text-xs text-sky-ink">
+                    <span key={set} className="text-xs text-indigo-ink">
                       {' '}
                       · {set}
                     </span>
@@ -1046,7 +1024,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 )}
               </div>
             ))}
-          </aside>
+          </Panel>
         )}
 
         <div className="min-w-0">
@@ -1058,16 +1036,16 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             )}
             {sections.map(section => (
               <div key={section.key} className="flex flex-col gap-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-3 pt-3 pb-1">
+                <Eyebrow as="h2" className="pt-3 pb-1">
                   {section.title}
-                </h2>
+                </Eyebrow>
                 <ul className="flex flex-col gap-2">{section.items.map(renderLine)}</ul>
               </div>
             ))}
           </div>
 
           {!membership.isViewer && (
-            <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-2">
+            <Panel className="px-4 py-3 flex flex-col gap-2">
               <label htmlFor="staff-note" className="text-xs font-semibold text-ink-3">
                 Private note (staff only)
               </label>
@@ -1102,7 +1080,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                     : 'Only owners and teachers see this.'}
                 </span>
               </div>
-            </div>
+            </Panel>
           )}
         </div>
       </div>

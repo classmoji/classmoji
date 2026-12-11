@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { Table, Button, Popconfirm, Tag } from 'antd';
+import { Table } from 'antd';
 import { IconGripVertical } from '@tabler/icons-react';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import { Pill } from '@classmoji/ui-components';
 import type { AutogradingTestData } from './FormAutogradingTest';
 
 const METHOD_LABELS: Record<string, string> = {
@@ -29,7 +31,7 @@ const AutogradingTestsTable = ({ tests, onEdit, onRemove, onMove }: AutogradingT
 
   if (!tests.length) {
     return (
-      <div className="text-center py-8 text-gray-500">
+      <div className="text-center py-12 text-gray-500">
         <div className="font-medium">No tests added yet</div>
         <div className="text-sm">Add a test to enable autograding</div>
       </div>
@@ -82,7 +84,7 @@ const AutogradingTestsTable = ({ tests, onEdit, onRemove, onMove }: AutogradingT
       title: 'Method',
       dataIndex: 'method',
       key: 'method',
-      render: (method: string) => <Tag>{METHOD_LABELS[method] ?? method}</Tag>,
+      render: (method: string) => <Pill hue="neutral">{METHOD_LABELS[method] ?? method}</Pill>,
     },
     {
       title: 'Run command',
@@ -94,23 +96,12 @@ const AutogradingTestsTable = ({ tests, onEdit, onRemove, onMove }: AutogradingT
       title: 'Actions',
       key: 'actions',
       render: (_: unknown, __: AutogradingTestData, index: number) => (
-        <div className="flex">
-          <Button type="link" className="pl-0" onClick={() => onEdit(index)}>
-            Edit
-          </Button>
-          <Popconfirm
-            title="Delete test"
-            description="Remove this autograding test?"
-            onConfirm={() => onRemove(index)}
-            okText="Yes"
-            cancelText="No"
-            okButtonProps={{ danger: true }}
-          >
-            <Button type="link" danger className="pl-0">
-              Delete
-            </Button>
-          </Popconfirm>
-        </div>
+        <TableActionButtons
+          onEdit={() => onEdit(index)}
+          onDelete={() => onRemove(index)}
+          deleteConfirmTitle="Delete test"
+          deleteConfirmDescription="Delete this autograding test?"
+        />
       ),
     },
   ];

@@ -39,6 +39,9 @@ export const useNotifiedFetcher = () => {
   // Background work the action handed back. It outlives this response, and the
   // route that started it: OperationProgress watches it from the app root.
   const [operation, setOperation] = useState<ActiveOperation | null>(null);
+  // fetcher.reset() submits a throwaway POST that re-fires this effect with
+  // the same already-handled fetcher.data; track it to skip double-handling.
+  const handledData = useRef<unknown>(undefined);
 
   const finalize = (
     action: string | undefined,
@@ -55,6 +58,9 @@ export const useNotifiedFetcher = () => {
   };
 
   useEffect(() => {
+    if (fetcher.data === handledData.current) return;
+    handledData.current = fetcher.data;
+
     if (fetcher.data?.success) {
       finalize(fetcher.data.action, {
         variant: 'success',

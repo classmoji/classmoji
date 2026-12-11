@@ -18,9 +18,12 @@ export const titleToIdentifier = (title: string): string => {
 
 export * from './csv.ts';
 export * from './grades.ts';
+export * from './graders.ts';
 export * from './emojis.ts';
 export * from './quiz.ts';
 export * from './importQuizzes.ts';
+export * from './importProjectTemplate.ts';
+export * from './importTemplates.ts';
 export * from './content.ts';
 export * from './docs.ts';
 export * from './repoNames.ts';
@@ -39,6 +42,7 @@ export * from './repoLimits.ts';
 export * from './gitIdentity.ts';
 export * from './hiddenRows.ts';
 export * from './assignmentVisibility.ts';
+export * from './repoAssignmentHref.ts';
 export * from './quizAssignment.ts';
 export * from './submissionFeedback.ts';
 export * from './quizScore.ts';
@@ -49,3 +53,4 @@ export * from './lateness.ts';
 export * from './tokenDescription.ts';
 export * from './avatar.ts';
 export * from './proPrice.ts';
+export * from './lexicon.ts';

@@ -66,7 +66,7 @@ describe('assignment.findReadyForRelease', () => {
   it('skips an individual repository in a classroom with no students', async () => {
     expect((await skipped()).OR).toContainEqual({
       type: 'INDIVIDUAL',
-      classroom: { memberships: { none: { role: 'STUDENT' } } },
+      classroom: { memberships: { none: { role: 'STUDENT', is_test_student: false } } },
     });
   });
 

@@ -37,7 +37,7 @@ export const GITLAB_CONNECT_IMPERSONATION_MESSAGE =
   "Connecting Gitlab isn't available while viewing as another user.";
 
 export const CLASSROOM_REMOVE_IMPERSONATION_MESSAGE =
-  "Removing a classroom isn't available while viewing as another user.";
+  "Deleting a classroom isn't available while viewing as another user.";
 
 /**
  * Settings and registration: no password, email or other account detail is

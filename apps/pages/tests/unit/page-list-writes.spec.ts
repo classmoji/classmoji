@@ -1,5 +1,5 @@
 /**
- * The page list's action (create, delete, toggle-menu, update-status) follows
+ * The page list's action (create, delete, update-status) follows
  * the classroom-status rule the single-page action follows: in a LOCKED or
  * UNPUBLISHED classroom only the owner may change anything. Each change writes
  * one audit row.
@@ -37,7 +37,7 @@ test('the rule runs after the role gate and before the body is read', () => {
 test('every intent comes after the rule', () => {
   const rule = action.indexOf('if (blocked) return blocked;');
   expect(rule).toBeGreaterThan(-1);
-  for (const intent of ['create', 'delete', 'toggle-menu', 'update-status']) {
+  for (const intent of ['create', 'delete', 'update-status']) {
     const at = action.indexOf(`intent === '${intent}'`);
     expect(at, intent).toBeGreaterThan(rule);
   }
@@ -54,11 +54,6 @@ test('each intent writes one audit row after its write', () => {
       'delete',
       'await ClassmojiService.page.deletePage(data.pageId);',
       "await audit('DELETE', String(data.pageId), 'pages.list.delete'",
-    ],
-    [
-      'toggle-menu',
-      'await ClassmojiService.page.quickUpdate(data.pageId, {',
-      "await audit('UPDATE', String(data.pageId), 'pages.list.toggle-menu'",
     ],
     [
       'update-status',
@@ -81,9 +76,7 @@ test('each intent writes one audit row after its write', () => {
   expect(helper).toContain("resource_type: 'PAGES',");
 });
 
-test('the status and menu rows record the new values', () => {
-  const toggle = action.slice(action.indexOf("'pages.list.toggle-menu', {"));
-  expect(toggle.slice(0, 200)).toContain('value: data.show,');
+test('the status row records the new values', () => {
   const status = action.slice(action.indexOf("'pages.list.update-status', {"));
   expect(status.slice(0, 300)).toContain('is_draft: updates.is_draft');
   expect(status.slice(0, 300)).toContain('is_public: updates.is_public');

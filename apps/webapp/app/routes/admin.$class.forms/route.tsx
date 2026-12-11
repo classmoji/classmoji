@@ -1,30 +1,39 @@
 import { recordMutationRefusal, refusalRecorded } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher } from 'react-router';
-import { Button, Modal, Select, Table, Tag } from 'antd';
+import { Dropdown, Modal, Select, Table } from 'antd';
+import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import {
-  IconCopy,
   IconExternalLink,
   IconEyeOff,
+  IconLink,
+  IconListDetails,
   IconLock,
-  IconPencil,
   IconPlus,
+  IconTrash,
   IconUsersGroup,
   IconWorld,
 } from '@tabler/icons-react';
 
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, publicFormUrlFor } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Panel, Pill } from '@classmoji/ui-components';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
   assertProTier,
   formMutationBlocked,
 } from '~/utils/helpers';
-import { SearchInput, TableActionButtons } from '~/components';
+import {
+  SearchInput,
+  TableActionButtons,
+  IconMore,
+  RowTitleLink,
+  RowActionAnchor,
+  PageTitle,
+} from '~/components';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 
@@ -406,12 +415,17 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       width: 200,
       render: (title: string, record: FormRow) => (
         <div className="flex flex-col gap-0.5 min-w-0">
-          <a
+          {/* The row's own name is the Edit action (matching Quizzes/Pages/
+              Repositories' own RowTitleLink convention) — ink, not TextLink's
+              accent, and there's no separate Edit button left to be redundant
+              with it. */}
+          <RowTitleLink
             href={`${formsUrl}/${record.slug}/edit`}
-            className="font-medium !text-gray-600 dark:!text-gray-100 hover:!text-blue-600 dark:hover:!text-blue-400 no-underline truncate"
+            important
+            className="font-medium truncate"
           >
             {title}
-          </a>
+          </RowTitleLink>
           {/* `text-ink-3`, not `text-gray-400`: the slug has to stay legible on
               the dark card too, and a fixed grey is only ever tuned for one of
               the two themes. */}
@@ -425,9 +439,9 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       key: 'access',
       width: 95,
       render: (access: FormAccess) => (
-        <Tag color={access === 'PUBLIC' ? 'green' : 'blue'}>
+        <Pill hue={access === 'PUBLIC' ? 'mint' : 'indigo'}>
           {access === 'PUBLIC' ? 'Public' : 'Classroom'}
-        </Tag>
+        </Pill>
       ),
     },
     {
@@ -456,17 +470,10 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       key: 'responses',
       width: 90,
       render: (_: unknown, record: FormRow) => (
-        // Styled as a link at rest, not on hover: a bare "0" that only reveals
-        // itself when the pointer happens to cross it is exactly the state in
-        // which staff most need to reach this page.
-        <a
-          href={`${formsUrl}/${record.slug}/responses`}
-          title={`Responses to ${record.title}`}
-          className="!text-blue-600 dark:!text-blue-400 hover:underline"
-        >
+        <span className="text-sm text-ink-1 tabular-nums">
           {record.responses}
           {record.responseCap ? <span className="text-ink-3"> / {record.responseCap}</span> : null}
-        </a>
+        </span>
       ),
     },
     {
@@ -494,73 +501,86 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
     {
       title: 'Actions',
       key: 'actions',
-      width: 280,
+      width: 320,
       /**
-       * No Responses action. It was dropped from this column because the
-       * Responses COUNT is already a link at rest — a second door to the same
-       * page, three columns away, was the whole reason this column ran to 370px
-       * against the slides list's 220. Delete drops its label the way
-       * RepoActions and the assignment table do; the red trash is unambiguous.
+       * No Edit action: the Title column's own name is the edit link (see
+       * above), so a separate button here would just be a second door to the
+       * same place.
        *
-       * Teams appears on CLASSROOM forms only: team sets are made from the
-       * classroom roster's answers, and a PUBLIC form's respondents are not a
-       * roster. It comes after Edit, so Copy link, Open and Edit sit in the
-       * same place on every row whether or not it is there.
+       * Preview and View responses are the two actions every row offers, so
+       * they stay inline as real anchors (right/middle-click, new tab); Copy
+       * link, Teams (CLASSROOM forms with team sets only — team sets are made
+       * from the classroom roster's answers, and a PUBLIC form's respondents
+       * are not a roster) and Delete move into the overflow menu, matching
+       * RepositoriesTable's own rule for a row with more than two actions.
        */
-      render: (_: unknown, record: FormRow) => (
-        <TableActionButtons
-          onDelete={() => setPendingDelete(record)}
-          hideDeleteText
-          // The confirmation is the Modal below, which names the form and says
-          // what else goes with it. A popconfirm reading "Are you sure?" would
-          // not mention the responses.
-          skipDeleteConfirm
-        >
-          <button
-            type="button"
-            onClick={() => copyLink(record)}
-            title="Copy the public link to this form"
-            aria-label={`Copy link to ${record.title}`}
-            className="flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 cursor-pointer bg-transparent border-0 p-0"
-          >
-            <IconCopy size={17} />
-            {/* "Copy link", not "Copy": next to Open and Edit, a bare verb reads
-                as "copy the form". */}
-            <span>Copy link</span>
-          </button>
-          {/* The one link that opens a tab of its own: this is the respondent's
-              view on the course's public address, not a step in the staff task. */}
-          <a
-            href={record.publicUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Open the form as a respondent sees it"
-            aria-label={`Open ${record.title} as a respondent sees it`}
-            className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
-          >
-            <IconExternalLink size={17} />
-            <span>Open</span>
-          </a>
-          <FormActionLink href={`${formsUrl}/${record.slug}/edit`} icon={<IconPencil size={17} />}>
-            Edit
-          </FormActionLink>
-          {record.teamSets && (
-            <FormActionLink
-              href={`${formsUrl}/${record.slug}/teams`}
-              icon={<IconUsersGroup size={17} />}
+      render: (_: unknown, record: FormRow) => {
+        const menuItems: MenuProps['items'] = [
+          { key: 'copy-link', label: 'Copy link', icon: <IconLink size={15} /> },
+          ...(record.teamSets
+            ? [{ key: 'teams', label: 'Teams', icon: <IconUsersGroup size={15} /> }]
+            : []),
+          { type: 'divider' as const },
+          { key: 'delete', label: 'Delete', danger: true, icon: <IconTrash size={15} /> },
+        ];
+        const onMenuClick: MenuProps['onClick'] = ({ key, domEvent }) => {
+          domEvent.stopPropagation();
+          switch (key) {
+            case 'copy-link':
+              return copyLink(record);
+            case 'teams':
+              // A same-tab navigation to the pages app's own origin — a real
+              // internal route there, not this app's.
+              window.location.href = `${formsUrl}/${record.slug}/teams`;
+              return;
+            case 'delete':
+              // The confirmation is the Modal below, which names the form and
+              // says what else goes with it, so this skips TableActionButtons'
+              // own Popconfirm (it would only read "Are you sure?", never
+              // mentioning the responses).
+              return setPendingDelete(record);
+          }
+        };
+        return (
+          <TableActionButtons>
+            {/* The one link that opens a tab of its own: this is the respondent's
+                view on the course's public address, not a step in the staff task.
+                Kept a real anchor (not RowActionButton, which always renders a
+                div) so right-click/middle-click/new-tab keep working; styled to
+                match RowActionButton's look — the `!important` colors are
+                required for an anchor here, same reasoning as RowActionAnchor
+                below. Not RowActionAnchor itself: this one also needs its own
+                title/aria-label, since "Preview" alone doesn't say whose. */}
+            <a
+              href={record.publicUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Preview the form as a respondent sees it"
+              aria-label={`Preview ${record.title} as a respondent sees it`}
+              className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
             >
-              Teams
-            </FormActionLink>
-          )}
-        </TableActionButtons>
-      ),
+              <IconExternalLink size={17} />
+              <span>Preview</span>
+            </a>
+            <RowActionAnchor
+              href={`${formsUrl}/${record.slug}/responses`}
+              icon={<IconListDetails size={17} />}
+            >
+              View responses
+            </RowActionAnchor>
+            <Dropdown trigger={['click']} menu={{ items: menuItems, onClick: onMenuClick }}>
+              <IconMore label={`Form actions: ${record.title}`} />
+            </Dropdown>
+          </TableActionButtons>
+        );
+      },
     },
   ];
 
   return (
     <div className="min-h-full relative">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1 shrink-0">Forms</h1>
+        <PageTitle className="shrink-0">Forms</PageTitle>
 
         <div className="flex gap-3 min-w-0">
           <SearchInput
@@ -569,26 +589,23 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
             placeholder="Search forms..."
             className="min-w-0 flex-1 sm:flex-initial sm:w-80"
           />
-          {/* antd's Button renders an `<a>` when given `href`, which is what
-              this needs: the new-form drawer is on the pages app, so the
-              control has to be a real link — middle-clickable and copyable,
-              not a scripted navigation.
+          {/* A real anchor, not ButtonNew (it can't render <a>): the new-form
+              drawer is on the pages app, so this needs to be a real link —
+              middle-clickable and copyable, not a scripted navigation.
               NOT `<a><ButtonNew/></a>`: a `<button>` nested inside an `<a>` is
               invalid interactive nesting, and the browser does not follow the
               link when the button is clicked. Verified in Chrome: the first
-              version of this rendered correctly and did nothing. */}
-          <Button
-            type="primary"
-            href={`${formsUrl}/new`}
-            icon={<IconPlus size={16} />}
-            className="shrink-0"
-          >
-            New Form
-          </Button>
+              version of this rendered correctly and did nothing. .btn/
+              .btn-primary are the shared classes, same technique
+              FeedbackLaunchBanner's and GradesTable's Export CSV links use. */}
+          <a href={`${formsUrl}/new`} className="btn btn-primary shrink-0">
+            <IconPlus size={16} />
+            New form
+          </a>
         </div>
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <Table
           columns={columns as Parameters<typeof Table>[0]['columns']}
           dataSource={visible}
@@ -615,7 +632,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
             ),
           }}
         />
-      </div>
+      </Panel>
 
       <Modal
         open={pendingDelete !== null}
@@ -631,33 +648,5 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
         </p>
       </Modal>
     </div>
-  );
-}
-
-/**
- * One action in a row, as a real link to the pages app — same tab.
- *
- * Every colour is `!important` for the reason `SlideActionLink` documents: an
- * `<a>` is styled by unlayered global/antd CSS, which beats Tailwind's
- * `utilities` layer whatever the source order, so a plain `hover:text-gray-800`
- * next to an `!text-gray-600` never applies.
- */
-function FormActionLink({
-  href,
-  icon,
-  children,
-}: {
-  href: string;
-  icon: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <a
-      href={href}
-      className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
-    >
-      {icon}
-      <span>{children}</span>
-    </a>
   );
 }

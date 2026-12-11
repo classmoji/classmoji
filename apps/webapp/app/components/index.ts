@@ -1,28 +1,45 @@
 // UI Components
-import ButtonFilter from './ui/buttons/ButtonFilter';
+import BackButton from './ui/buttons/BackButton';
+import BannerDismissButton from './ui/buttons/BannerDismissButton';
 import ButtonNew from './ui/buttons/ButtonNew';
+import DisclosureChevronButton from './ui/buttons/DisclosureChevronButton';
 import ExternalLink from './ui/buttons/ExternalLink';
+import IconButtonSquare from './ui/buttons/IconButtonSquare';
+import IconMore from './ui/buttons/IconMore';
 import LateOverrideButton, { QuizLateWaiverButton } from './ui/buttons/LateOverrideButton';
+import ModalCloseButton from './ui/buttons/ModalCloseButton';
+import RowActionAnchor from './ui/buttons/RowActionAnchor';
+import RowActionButton from './ui/buttons/RowActionButton';
 import TableActionButtons from './ui/buttons/TableActionButtons';
 
-import CardContainer from './ui/cards/CardContainer';
+import BackNavLink from './ui/links/BackNavLink';
+import BreadcrumbTrail from './ui/links/BreadcrumbTrail';
+import RowTitleLink from './ui/links/RowTitleLink';
+import SeeAllLink from './ui/links/SeeAllLink';
+import TextLink from './ui/links/TextLink';
+
 import CardHeader from './ui/cards/CardHeader';
 
 import Error from './ui/feedback/Error';
 import ErrorMessage from './ui/feedback/ErrorMessage';
 import TypingIndicator from './ui/feedback/TypingIndicator';
+import InlineNotice from './ui/feedback/InlineNotice';
 
 import MultiSelect from './ui/inputs/MultiSelect';
 import SearchInput from './ui/inputs/SearchInput';
 
+import SegmentedControl from './ui/SegmentedControl';
+
+import AvatarStack from './ui/display/AvatarStack';
 import Countdown from './ui/display/Countdown';
 import Emoji from './ui/display/Emoji';
+import Eyebrow from './ui/display/Eyebrow';
 import InfoTooltip from './ui/display/InfoTooltip';
 import RepositoryAssignmentStatus from './ui/display/RepositoryAssignmentStatus';
 import Label from './ui/display/Label';
-import PageHeader from './ui/display/PageHeader';
+import PageTitle from './ui/display/PageTitle';
 import SectionHeader from './ui/display/SectionHeader';
-import StatCard from './ui/display/StatCard';
+import SectionRule from './ui/display/SectionRule';
 import TableOfContents, { useActiveHeading } from './ui/display/TableOfContents';
 
 import QuizEvaluation from './ui/display/QuizEvaluation';
@@ -31,11 +48,11 @@ import QuizEvaluation from './ui/display/QuizEvaluation';
 import SettingSection from './layout/containers/SettingSection';
 
 import CommonLayout from './layout/navigation/CommonLayout';
+import NavIconButton from './layout/navigation/NavIconButton';
+import ProfilePillTrigger from './layout/navigation/ProfilePillTrigger';
 import UserHeader from './layout/navigation/UserHeader';
 
 // Feature Components
-import TextEditor from './features/editor/text-editor';
-
 import EmojiGrader from './features/grading/EmojiGrader';
 import EmojisDisplay from './features/grading/EmojisDisplay';
 import GradeBadge from './features/grading/GradeBadge';
@@ -69,45 +86,61 @@ import RequireRole from './utils/hocs/RequireRole';
 
 export {
   // UI Components - Buttons
-  ButtonFilter,
+  BackButton,
+  BannerDismissButton,
   ButtonNew,
+  DisclosureChevronButton,
   ExternalLink,
+  IconButtonSquare,
+  IconMore,
   LateOverrideButton,
+  ModalCloseButton,
   QuizLateWaiverButton,
+  RowActionAnchor,
+  RowActionButton,
   TableActionButtons,
 
+  // UI Components - Links
+  BackNavLink,
+  BreadcrumbTrail,
+  RowTitleLink,
+  SeeAllLink,
+  TextLink,
+
   // UI Components - Cards
-  CardContainer,
   CardHeader,
 
   // UI Components - Feedback
   Error,
   ErrorMessage,
   TypingIndicator,
+  InlineNotice,
 
   // UI Components - Inputs
   MultiSelect,
   SearchInput,
+  SegmentedControl,
 
   // UI Components - Display
+  AvatarStack,
   Countdown,
   Emoji,
+  Eyebrow,
   InfoTooltip,
   RepositoryAssignmentStatus,
   Label,
-  PageHeader,
+  PageTitle,
   SectionHeader,
-  StatCard,
+  SectionRule,
   TableOfContents,
   useActiveHeading,
 
   // Layout Components
   CommonLayout,
+  NavIconButton,
+  ProfilePillTrigger,
   SettingSection,
   UserHeader,
-
-  // Feature Components - Editor
-  TextEditor,
 
   // Feature Components - Grading
   EmojiGrader,

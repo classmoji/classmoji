@@ -185,7 +185,6 @@ const ACTIONS: Record<string, Entry> = {
   // ── content ──
   'admin.$class.pages#delete': 'route:web:pages.delete',
   'admin.$class.pages#status': 'route:web:pages.status',
-  'admin.$class.pages#show_in_student_menu': 'route:web:pages.show_in_student_menu',
   'admin.$class.pages#*': REFUSES,
   'admin.$class.pages.new#import': 'route:web:pages.create_import',
   'admin.$class.pages.new#*': 'route:web:pages.create_blank',
@@ -248,8 +247,8 @@ const ACTIONS: Record<string, Entry> = {
   'api.gitRepoAssignment.$class#deleteSubmission': 'service:HelperService.deleteSubmission',
   'api.gitRepoAssignment.$class#saveFeedback': 'service:submissionFeedback.setForSubmission',
   'api.gitRepoAssignment.$class#updateGradeRelease': 'service:assignment.setGradesReleased',
-  'admin.$class.assignments_.$id#addGrader': 'service:HelperService.addGraderInClassroom',
-  'admin.$class.assignments_.$id#removeGrader': 'service:HelperService.removeGraderInClassroom',
+  'api.gitRepoAssignment.$class#addGrader': 'service:HelperService.addGraderInClassroom',
+  'api.gitRepoAssignment.$class#removeGrader': 'service:HelperService.removeGraderInClassroom',
   'admin.$class.assignments_.$id.assign-graders#*':
     'service:gitRepoAssignmentGrader.assignGradersToAssignment',
   'admin.$class.repos_.$title.assign-graders#*':

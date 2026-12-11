@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Button, Modal } from 'antd';
+import { Modal } from 'antd';
+import { Button } from '@classmoji/ui-components';
+import PageTitle from '~/components/ui/display/PageTitle';
 import { PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import invariant from 'tiny-invariant';
@@ -677,21 +679,21 @@ const AdminCalendar = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Calendar</h1>
+        <PageTitle>Calendar</PageTitle>
         <div className="flex gap-2">
           <span data-tour="calendar-subscribe">
             <CalendarSubscriptionCard subscriptionUrl={subscriptionUrl} />
           </span>
           {canEdit && (
             <Button
-              type="primary"
-              icon={<PlusOutlined />}
+              variant="primary"
               onClick={() => {
                 setAddEventDefaults(null);
                 setAddModalOpen(true);
               }}
               data-tour="calendar-add-event"
             >
+              <PlusOutlined />
               Add Event
             </Button>
           )}

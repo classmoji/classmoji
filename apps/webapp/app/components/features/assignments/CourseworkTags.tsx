@@ -1,4 +1,7 @@
+import { forwardRef, type ComponentPropsWithoutRef } from 'react';
 import { IconCheck } from '@tabler/icons-react';
+import { Pill } from '@classmoji/ui-components';
+import type { PillHue } from '@classmoji/ui-components';
 import type { CourseworkStatus, CourseworkType } from '@classmoji/services';
 
 /**
@@ -7,18 +10,17 @@ import type { CourseworkStatus, CourseworkType } from '@classmoji/services';
  * design tokens, which carry their own dark-mode values.
  */
 
-const TYPE_TAG_STYLE: Record<CourseworkType, string> = {
-  REPO: 'bg-peach-bg text-peach-ink border-peach-bord',
-  QUIZ: 'bg-mint-bg text-mint-ink border-mint-bord',
-  FORM: 'bg-lilac-bg text-lilac-ink border-lilac-bord',
+// The hues match the assignments table's own type column.
+const TYPE_PILL: Record<CourseworkType, { hue: PillHue; label: string }> = {
+  REPO: { hue: 'amber', label: 'Repo' },
+  QUIZ: { hue: 'mint', label: 'Quiz' },
+  FORM: { hue: 'orchid', label: 'Form' },
 };
 
 export const CourseworkTypeTag = ({ type }: { type: CourseworkType }) => (
-  <span
-    className={`inline-flex justify-center min-w-[3.25rem] px-1.5 py-0.5 rounded-md border text-[11px] font-bold tracking-[0.06em] ${TYPE_TAG_STYLE[type]}`}
-  >
-    {type}
-  </span>
+  <Pill hue={TYPE_PILL[type].hue} className="min-w-[3.25rem] justify-center">
+    {TYPE_PILL[type].label}
+  </Pill>
 );
 
 export const COURSEWORK_STATUS_LABEL: Record<CourseworkStatus, string> = {
@@ -29,40 +31,48 @@ export const COURSEWORK_STATUS_LABEL: Record<CourseworkStatus, string> = {
   SUBMITTED: 'Submitted',
   NOT_STARTED: 'Not started',
   IN_PROGRESS: 'In progress',
-  COMPLETED: 'Completed',
   CLOSED: 'Closed',
+  DRAFT: 'Draft',
+  PUBLISHED: 'Open',
 };
 
-const STATUS_PILL_STYLE: Record<CourseworkStatus, string> = {
-  SCHEDULED: 'bg-indigo-500/10 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300',
-  PREPARING: 'bg-stone-500/15 text-stone-600 dark:bg-stone-400/15 dark:text-stone-300',
-  NOT_SUBMITTED: 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]',
-  NOT_STARTED: 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]',
-  IN_PROGRESS: 'bg-sky-500/15 text-sky-700 dark:bg-sky-400/20 dark:text-sky-300',
-  SUBMITTED: 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]',
-  COMPLETED: 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]',
-  CLOSED: 'bg-stone-500/15 text-stone-600 dark:bg-stone-400/15 dark:text-stone-300',
+// Submitted=Mint, Not submitted/Not started/Draft=Honey, In review=Indigo,
+// Preparing/Scheduled=Indigo, inactive (Closed)=Neutral. Published ("Open")
+// is Mint too — it means the same active/positive thing as Submitted, not
+// an informational/scheduled state.
+const STATUS_PILL_HUE: Record<CourseworkStatus, PillHue> = {
+  SCHEDULED: 'indigo',
+  PREPARING: 'indigo',
+  NOT_SUBMITTED: 'honey',
+  NOT_STARTED: 'honey',
+  IN_PROGRESS: 'indigo',
+  SUBMITTED: 'mint',
+  CLOSED: 'neutral',
+  DRAFT: 'honey',
+  PUBLISHED: 'mint',
 };
 
-export const CourseworkStatusPill = ({
-  status,
-  label,
-}: {
+interface CourseworkStatusPillProps extends Omit<ComponentPropsWithoutRef<typeof Pill>, 'hue'> {
   status: CourseworkStatus;
   /** Shown in place of the status's own label (a scheduled row's "Opens Tue 2:00 PM"). */
   label?: string;
-}) => (
-  <span
-    className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${STATUS_PILL_STYLE[status]}`}
-  >
-    {(status === 'SUBMITTED' || status === 'COMPLETED') && <IconCheck size={12} stroke={3} />}
-    {label ?? COURSEWORK_STATUS_LABEL[status]}
-  </span>
+}
+
+/** Passes its ref and the rest of its props to the Pill, so a Tooltip around it opens. */
+export const CourseworkStatusPill = forwardRef<HTMLSpanElement, CourseworkStatusPillProps>(
+  function CourseworkStatusPill({ status, label, ...rest }, ref) {
+    return (
+      <Pill ref={ref} hue={STATUS_PILL_HUE[status]} {...rest}>
+        {status === 'SUBMITTED' && <IconCheck size={12} stroke={3} />}
+        {label ?? COURSEWORK_STATUS_LABEL[status]}
+      </Pill>
+    );
+  }
 );
 
 /**
  * "Opens Tue, Nov 10, 2:00 PM": when a scheduled assignment opens, in the
- * reader's own time zone. The Assignments and Modules pages both use it.
+ * reader's own time zone.
  */
 export const opensLabel = (opensAt: string | Date | null | undefined, now = new Date()) => {
   if (!opensAt) return 'Scheduled';

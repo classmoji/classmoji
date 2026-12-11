@@ -16,6 +16,7 @@
   "exports": {
     ".": "./index.ts",
     "./gitIdentity": "./gitIdentity.ts",
+    "./text-match": "./textMatch.ts",
     "./seed-fixtures": "./scripts/seed-fixtures.js",
     "./pg-adapter": "./pgAdapter.ts",
     "./pg-client": "./pgClient.ts",

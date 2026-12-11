@@ -45,6 +45,8 @@ const INTENTIONALLY_NO_ACTION: Record<string, Record<string, string>> = {
       'roster mutation (add/remove students) stays on the owner-only /admin route',
     'teacher.$class_.staff':
       'staff mutation (add/update/remove teaching staff) stays on the owner-only /admin route',
+    'teacher.$class_.assignments':
+      'read-only, classroom-wide view with no mutation UI of its own; assignment create/update/delete stays on the Modules page, posted to the owner-only /admin route',
   },
   assistant: {
     'assistant.$class_.modules':

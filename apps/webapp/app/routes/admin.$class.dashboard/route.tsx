@@ -1,15 +1,15 @@
 import dayjs from 'dayjs';
-import { Suspense, useEffect, useState } from 'react';
-import { animate, motion, useReducedMotion } from 'framer-motion';
+import { Suspense, useState } from 'react';
 import { Await, Link, useParams } from 'react-router';
 import { Skeleton } from 'antd';
-import { IconAlertCircle, IconX } from '@tabler/icons-react';
+import { IconAlertCircle } from '@tabler/icons-react';
 import getPrisma from '@classmoji/database';
+import { Panel } from '@classmoji/ui-components';
 
 import { ClassmojiService, getGitProvider } from '@classmoji/services';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
-import { EASE_OUT_QUINT } from '~/utils/motion';
+import { BannerDismissButton, PageTitle } from '~/components';
 import InstallAppBanner from '~/components/features/InstallAppBanner';
 import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
@@ -17,7 +17,13 @@ import ActiveClassLimitNotice, {
 import SubmissionChart from './SubmissionChart';
 import Leaderboard from './Leaderboard';
 import GradingTabsCard from './GradingTabsCard';
-import { AssignmentHeatmap, TAOpsTable, AtRiskStudents } from '~/components/features/dashboard';
+import {
+  AssignmentHeatmap,
+  TAOpsTable,
+  AtRiskStudents,
+  StatItem,
+  RingChart,
+} from '~/components/features/dashboard';
 import type { Route } from './+types/route';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
@@ -67,7 +73,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const lateCountPromise = ClassmojiService.gitRepoAssignment.getLateCount(classSlug!);
 
   const dataPromise = Promise.all([
-    ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT'),
+    // Real students only: the test student is not counted.
+    ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT', {
+      is_test_student: false,
+    }),
     ClassmojiService.helper.calculateClassLeaderboard(classSlug!),
     ClassmojiService.gitRepoAssignment.getGradingProgress(classSlug!),
     ClassmojiService.gitRepoAssignment.getCompletionProgress(classSlug!),
@@ -128,124 +137,6 @@ const STATS_DURATION_MIN = 1.3;
 const statsDurationFor = (studentCount: number) =>
   Math.max(STATS_DURATION_MIN, STATS_DURATION_BASE - studentCount * 0.01);
 
-// Counts a number up from 0 to `value` on mount; static when reduced motion is on.
-const AnimatedNumber = ({
-  value,
-  suffix,
-  duration = STATS_DURATION_BASE,
-}: {
-  value: number;
-  suffix?: string;
-  duration?: number;
-}) => {
-  const reduced = useReducedMotion();
-  const [display, setDisplay] = useState(reduced ? value : 0);
-
-  useEffect(() => {
-    if (reduced) {
-      setDisplay(value);
-      return;
-    }
-    const controls = animate(0, value, {
-      duration,
-      ease: EASE_OUT_QUINT,
-      onUpdate: latest => setDisplay(Math.round(latest)),
-    });
-    return () => controls.stop();
-  }, [value, reduced, duration]);
-
-  return (
-    <>
-      {display}
-      {suffix}
-    </>
-  );
-};
-
-interface StatItemProps {
-  label: string;
-  value: number;
-  suffix?: string;
-  subtitle?: string;
-  valueColor?: string;
-  accent?: React.ReactNode;
-  statKey?: string;
-  duration?: number;
-}
-
-const StatItem = ({
-  label,
-  value,
-  suffix,
-  subtitle,
-  valueColor,
-  accent,
-  statKey,
-  duration,
-}: StatItemProps) => (
-  <div
-    className="min-w-0 flex items-start justify-between gap-3 rounded-2xl bg-panel ring-1 ring-line px-4 sm:px-5 py-4"
-    data-stat={statKey}
-  >
-    <div className="min-w-0">
-      <div className="text-xs font-medium text-ink-3">{label}</div>
-      <div
-        className="mt-1 text-2xl sm:text-3xl font-semibold tracking-tight leading-tight"
-        style={valueColor ? { color: valueColor } : undefined}
-        data-testid={statKey ? `stat-value-${statKey}` : undefined}
-      >
-        <AnimatedNumber value={value} suffix={suffix} duration={duration} />
-      </div>
-      {subtitle && <div className="mt-0.5 text-xs text-ink-3 truncate">{subtitle}</div>}
-    </div>
-    {accent && <div className="shrink-0 self-center">{accent}</div>}
-  </div>
-);
-
-const RingChart = ({
-  pct,
-  color,
-  duration = STATS_DURATION_BASE,
-}: {
-  pct: number;
-  color: string;
-  duration?: number;
-}) => {
-  const reduced = useReducedMotion();
-  const size = 44;
-  const stroke = 5;
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const dash = (pct / 100) * c;
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke="#F1F0EC"
-        strokeWidth={stroke}
-        className="dark:stroke-gray-800"
-      />
-      <motion.circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth={stroke}
-        strokeLinecap="round"
-        strokeDasharray={c}
-        initial={reduced ? false : { strokeDashoffset: c }}
-        animate={{ strokeDashoffset: c - dash }}
-        transition={reduced ? undefined : { duration, ease: EASE_OUT_QUINT }}
-        transform={`rotate(-90 ${size / 2} ${size / 2})`}
-      />
-    </svg>
-  );
-};
-
 const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
   const {
     data,
@@ -274,7 +165,7 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full flex flex-col gap-4">
-      <h1 className="mt-2 mb-1 text-lg font-semibold text-ink-0">Dashboard</h1>
+      <PageTitle className="mt-2 mb-1">Dashboard</PageTitle>
 
       {activeClassAllowance && <ActiveClassLimitNotice allowance={activeClassAllowance} />}
 
@@ -293,20 +184,16 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
             Students can see each other&apos;s repositories.{' '}
             <Link
               to={`/admin/${classSlug}/settings/repos`}
-              className="font-semibold underline underline-offset-2"
+              className="font-semibold text-ink-1 underline underline-offset-2 hover:text-ink-0"
             >
               Go to Settings
             </Link>{' '}
             to disable.
           </div>
-          <button
-            type="button"
-            aria-label="Dismiss"
+          <BannerDismissButton
             onClick={() => setBannerDismissed(true)}
-            className="shrink-0 p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          >
-            <IconX size={16} />
-          </button>
+            className="hover:bg-black/5 dark:hover:bg-white/10"
+          />
         </div>
       )}
 
@@ -390,7 +277,7 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <section className="rounded-2xl bg-panel ring-1 ring-line p-4 sm:p-5">
+                  <Panel as="section" className="p-4 sm:p-5">
                     <div className="flex items-center justify-between mb-2">
                       <h3 className="text-sm font-semibold text-ink-0">Submissions</h3>
                       <span className="text-xs text-ink-3">Last 10 days</span>
@@ -400,7 +287,7 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
                         recentRepositoryAssignments={recentRepositoryAssignments || []}
                       />
                     </div>
-                  </section>
+                  </Panel>
                   <Leaderboard students={leaderbord} />
                 </div>
 

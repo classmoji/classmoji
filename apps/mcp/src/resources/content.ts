@@ -1,13 +1,16 @@
 /**
  * Curriculum-content read surfaces:
- *   pages           — any member. There is no student-facing "list pages" web
- *                     loader; students only ever see the nav menu
- *                     (page.findForStudentMenu: is_draft=false +
- *                     show_in_student_menu). Staff pages listing
- *                     (admin.$class.pages) is OWNER+TEACHER and returns every
- *                     page. Mirrored: OWNER/TEACHER → full list;
- *                     ASSISTANT/STUDENT → student-menu list; students get
- *                     {enabled:false} when show_pages=false (nav parity).
+ *   pages           — any member. The student Pages view
+ *                     (student.$class.pages) lists the class's published
+ *                     pages when it has no front page to dock
+ *                     (page.findPublishedForClassroom: is_draft=false, by
+ *                     title). The staff pages listing (admin.$class.pages,
+ *                     and its teacher and assistant routes) returns every
+ *                     page. Here: OWNER/TEACHER → full list, each page with the
+ *                     editor's Copy link address (`share_url`, null for a
+ *                     draft); ASSISTANT/STUDENT → the published pages, id
+ *                     and title; students get {enabled:false} when
+ *                     show_pages=false (nav parity).
  *   modules         — any member (mirrors student.$class.modules, which the
  *                     assistant route re-exports): show_modules=false →
  *                     {enabled:false}; staff see unpublished, students see
@@ -55,7 +58,7 @@
  */
 
 import getPrisma from '@classmoji/database';
-import { ClassmojiService } from '@classmoji/services';
+import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
 import {
   countingQuizScore,
   effectiveDeadline,
@@ -99,8 +102,6 @@ interface PageRow {
   slug?: string | null;
   is_draft?: boolean;
   is_public?: boolean;
-  show_in_student_menu?: boolean;
-  menu_order?: number | null;
   created_at?: Date;
   updated_at?: Date;
 }
@@ -110,16 +111,29 @@ export const pagesResource: ResourceDefinition = {
   uriTemplate: 'classmoji://{org}/{slug}/pages',
   title: 'Pages',
   description:
-    'Course pages. OWNER/TEACHER see every page incl. drafts; assistants and students see the ' +
-    'published student-menu list, as the web app does.',
+    'Course pages. OWNER/TEACHER see every page incl. drafts, each with `share_url`, the ' +
+    "address the editor's Copy link gives (the class site's when it is live, else the pages " +
+    "app's; members-only for a private page; null for a draft). Assistants and students see " +
+    'the published pages (id and title, by title).',
   scope: 'read',
   roles: MEMBER,
   handler: async (_vars, ctx) => {
-    const { classroomId, role } = classroomCtx(ctx);
+    const { classroomId, role, status, classroom } = classroomCtx(ctx);
 
     // Full listing mirrors admin.$class.pages: OWNER + TEACHER (ASSISTANT excluded).
     if (role === 'OWNER' || role === 'TEACHER') {
-      const pages = (await ClassmojiService.page.findByClassroomId(classroomId)) as PageRow[];
+      const { slug: classroomSlug, is_archived } = classroom as unknown as {
+        slug?: string | null;
+        is_archived?: boolean;
+      };
+      const [pages, shareUrlFor] = await Promise.all([
+        ClassmojiService.page.findByClassroomId(classroomId) as Promise<PageRow[]>,
+        // The editor's Copy link rule (`pageShareUrlFor`), resolved once for
+        // the classroom and applied per row.
+        classroomSlug
+          ? pageShareUrlFor({ id: classroomId, status, is_archived }, classroomSlug)
+          : null,
+      ]);
       return {
         enabled: true,
         pages: pages.map(p => ({
@@ -128,9 +142,15 @@ export const pagesResource: ResourceDefinition = {
           slug: p.slug ?? null,
           is_draft: p.is_draft ?? false,
           is_public: p.is_public ?? false,
-          show_in_student_menu: p.show_in_student_menu ?? false,
-          menu_order: p.menu_order ?? null,
           updated_at: p.updated_at ?? null,
+          share_url: shareUrlFor
+            ? shareUrlFor({
+                id: p.id,
+                slug: p.slug ?? null,
+                is_draft: p.is_draft ?? false,
+                is_public: p.is_public ?? false,
+              })
+            : null,
         })),
       };
     }
@@ -138,11 +158,11 @@ export const pagesResource: ResourceDefinition = {
     if (role === 'STUDENT' && sanitizedSettings(ctx).show_pages === false) {
       return { enabled: false, pages: [] };
     }
-    // Students + assistants: the published student-menu list (id/title/menu_order).
-    const pages = (await ClassmojiService.page.findForStudentMenu(classroomId)) as PageRow[];
+    // Students + assistants: the published pages (id and title, by title).
+    const pages = await ClassmojiService.page.findPublishedForClassroom(classroomId);
     return {
       enabled: true,
-      pages: pages.map(p => ({ id: p.id, title: p.title, menu_order: p.menu_order ?? null })),
+      pages: pages.map(p => ({ id: p.id, title: p.title })),
     };
   },
 };
@@ -238,15 +258,38 @@ function moduleItemSummary(item: ModuleItemRow, position: number) {
  * module row shows them; staff get every one, each saying whether it is a
  * draft. One that belongs to another classroom is never listed, whatever row
  * it hangs off.
+ *
+ * A REPO assignment's resolved instructions page (lowest link order — the
+ * explicit pin, when `assignment.service.pinInstructionsPage` set one, else
+ * first created; the same ordering `page.findFirstLinkedByAssignmentIds` and
+ * `student.$class.assignments_.$id` read) carries `primary: true` for
+ * whichever page that is, draft or not: a teacher's pin is a promise about
+ * one specific page, not "whichever page is published", so this never
+ * substitutes a different, lower-priority linked page in its place. A
+ * student whose pinned page is still a draft is not handed it marked
+ * primary, nor handed a substitute — `shown` below already keeps a draft out
+ * of a student's own `materials` list entirely, so a pinned draft simply
+ * carries no `primary` item for them, exactly matching the "no instructions
+ * yet" the web page shows. Not computed for QUIZ/FORM: this feature is
+ * REPO-only, and a flag here would wrongly imply such a screen exists for
+ * those too.
  */
 function assignmentMaterials(assignment: ModuleAssignmentRow, staff: boolean, classroomId: string) {
   const shown = (doc: LinkedDoc | null): doc is LinkedDoc =>
     doc !== null && doc.classroom_id === classroomId && (staff || !doc.is_draft);
+  const primaryPageId =
+    assignment.type === 'REPO'
+      ? ((assignment.pages ?? [])
+          .map(link => link.page)
+          .find((doc): doc is LinkedDoc => doc !== null && doc.classroom_id === classroomId)?.id ??
+        null)
+      : null;
   const entry = (type: 'PAGE' | 'SLIDE', doc: LinkedDoc) => ({
     type,
     id: doc.id,
     title: doc.title,
     ...(staff ? { is_draft: doc.is_draft } : {}),
+    ...(type === 'PAGE' && doc.id === primaryPageId ? { primary: true } : {}),
   });
   return [
     ...(assignment.pages ?? [])

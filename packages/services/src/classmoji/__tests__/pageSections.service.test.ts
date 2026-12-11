@@ -188,6 +188,84 @@ describe('sectionViewer (the one reader rule)', () => {
   });
 });
 
+describe('sectionViewer: roleCeiling (same identity, never a higher effective role)', () => {
+  const row = (role: string, accepted = true) => ({ role, has_accepted_invite: accepted });
+  const viewerOf = async (rows: unknown[], roleCeiling: 'ASSISTANT' | 'STUDENT') => {
+    db.membershipFindMany.mockResolvedValue(rows);
+    return sections.sectionViewer({ userId: 'u-1', classroomId: 'c-1', roleCeiling });
+  };
+
+  it('an accepted OWNER ceilinged to ASSISTANT: no edit, reveals all as teaching team', async () => {
+    expect(await viewerOf([row('OWNER')], 'ASSISTANT')).toEqual({
+      role: 'ASSISTANT',
+      acceptedRole: 'ASSISTANT',
+      teachingTeam: true,
+      student: false,
+      canEditAnyState: false,
+      revealAll: true,
+      canUnlock: false,
+      canSeeActivity: false,
+      canViewDrafts: true,
+    });
+  });
+
+  it('an accepted OWNER ceilinged to STUDENT: unlocks, reveals nothing, sees no activity', async () => {
+    expect(await viewerOf([row('OWNER')], 'STUDENT')).toEqual({
+      role: 'STUDENT',
+      acceptedRole: 'STUDENT',
+      teachingTeam: false,
+      student: true,
+      canEditAnyState: false,
+      revealAll: false,
+      canUnlock: true,
+      canSeeActivity: false,
+      canViewDrafts: false,
+    });
+  });
+
+  it('every membership row is clamped, so the highest-role rule still applies after clamping', async () => {
+    expect(
+      await viewerOf([row('STUDENT'), row('TEACHER', false)], 'ASSISTANT')
+    ).toMatchObject({
+      role: 'ASSISTANT',
+      acceptedRole: 'STUDENT',
+      student: true,
+      canEditAnyState: false,
+      revealAll: false,
+      canViewDrafts: true,
+    });
+  });
+
+  it('a real STUDENT or ASSISTANT is never raised by a ceiling at or above their role', async () => {
+    expect(await viewerOf([row('STUDENT')], 'ASSISTANT')).toMatchObject({
+      role: 'STUDENT',
+      student: true,
+      canUnlock: true,
+    });
+    expect(await viewerOf([row('ASSISTANT')], 'ASSISTANT')).toMatchObject({
+      role: 'ASSISTANT',
+      teachingTeam: true,
+    });
+  });
+
+  it('omitted or null is a no-op: the same query, the real role through unchanged', async () => {
+    db.membershipFindMany.mockResolvedValue([row('OWNER')]);
+    const withoutCeiling = await sections.sectionViewer({ userId: 'u-1', classroomId: 'c-1' });
+    const withNullCeiling = await sections.sectionViewer({
+      userId: 'u-1',
+      classroomId: 'c-1',
+      roleCeiling: null,
+    });
+    expect(withoutCeiling).toMatchObject({ role: 'OWNER', canEditAnyState: true });
+    expect(withoutCeiling).toEqual(withNullCeiling);
+    expect(db.membershipFindMany).toHaveBeenCalledTimes(2);
+    expect(db.membershipFindMany).toHaveBeenNthCalledWith(1, {
+      where: { user_id: 'u-1', classroom_id: 'c-1' },
+      select: { role: true, has_accepted_invite: true },
+    });
+  });
+});
+
 describe('readerState', () => {
   it('reads this user on this page only', async () => {
     db.checkFindMany.mockResolvedValue([{ block_id: 'h-1' }]);

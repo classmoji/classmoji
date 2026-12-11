@@ -166,7 +166,7 @@ function LegacyQuizTranscript({
 
       {!completed && (
         <div
-          className="mt-4 border-t border-gray-100 pt-4 text-sm text-gray-500 dark:border-gray-700 dark:text-gray-400"
+          className="mt-4 border-t border-line pt-4 text-sm text-gray-500 dark:text-gray-400"
           data-testid="legacy-quiz-closed"
         >
           {LEGACY_ATTEMPT_CLOSED_LINE}

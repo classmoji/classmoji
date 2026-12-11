@@ -10,6 +10,7 @@ import {
   SUBMISSION_DELETE_TX,
   deletedSubmissionRowsAuditData,
 } from './gitRepoAssignment.service.ts';
+import { isScopedId } from './scopedId.ts';
 
 interface RepositoryCreatePayload {
   repositoryId: string;
@@ -56,11 +57,67 @@ export const recordPushTime = async (gitRepoId: string, pushedAt: Date) => {
   });
 };
 
-export const findByRepository = async (classroomSlug: string, repositoryId: string) => {
+/**
+ * Repos whose submissions count for staff: every team repo, and an individual
+ * repo only while its student holds a STUDENT membership in the classroom.
+ * Removing a student deletes that membership but leaves their repos and
+ * submission rows in place, so without this a removed student kept showing in
+ * submission lists and counts and was handed a grader by bulk assignment
+ * (#927). Their rows are kept, not deleted: re-adding the student brings them
+ * back. Any STUDENT membership counts, accepted or not, as on the gradebook and
+ * the dashboard: it is about whose work is graded, not who is counted as a
+ * viewer (that is `currentMembers`, classroomStudents.ts).
+ *
+ * `classroom` names the classroom as the caller's query does (by id or slug).
+ */
+export const onRosterOf = (
+  classroom: { classroom_id: string } | { classroom: { slug: string } },
+  { realOnly = false }: { realOnly?: boolean } = {}
+): Prisma.GitRepoWhereInput => ({
+  OR: [
+    { student_id: null },
+    {
+      student: {
+        classroom_memberships: {
+          some: { ...classroom, role: 'STUDENT', ...(realOnly ? { is_test_student: false } : {}) },
+        },
+      },
+    },
+  ],
+});
+
+/** A classroom's repos, removed students' left out (onRosterOf). */
+export const onRosterRepoWhere = (classroomId: string): Prisma.GitRepoWhereInput => ({
+  classroom_id: classroomId,
+  ...onRosterOf({ classroom_id: classroomId }),
+});
+
+/**
+ * A classroom's repos of REAL students: removed students and the class
+ * creator's test student ("Student view") left out. For stats, counts, grading
+ * queues and random grader assignment; submission lists and the gradebook keep
+ * the test student (onRosterRepoWhere).
+ */
+export const realRosterRepoWhere = (classroomId: string): Prisma.GitRepoWhereInput => ({
+  classroom_id: classroomId,
+  ...onRosterOf({ classroom_id: classroomId }, { realOnly: true }),
+});
+
+/**
+ * Every repo of a repository in a classroom. Sync, creation and release need
+ * them all; the grading page passes `onRosterOnly` to leave removed students
+ * out, as list_submissions does.
+ */
+export const findByRepository = async (
+  classroomSlug: string,
+  repositoryId: string,
+  { onRosterOnly = false }: { onRosterOnly?: boolean } = {}
+) => {
   const repos = await getPrisma().gitRepo.findMany({
     where: {
       classroom: { slug: classroomSlug },
       repository_id: repositoryId,
+      ...(onRosterOnly ? onRosterOf({ classroom: { slug: classroomSlug } }) : {}),
     },
     // Staff-facing: students and team members with the contact columns staff
     // may read, graders as anyone sees them.
@@ -206,9 +263,6 @@ export const deleteById = async (repoId: string) => {
     },
   });
 };
-
-/** A usable id for a scoped `where`: a non-empty string, nothing else. */
-const isScopedId = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
 /**
  * How many student and team repos one Repository has in a classroom: the repos

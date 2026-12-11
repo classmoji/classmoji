@@ -3,6 +3,7 @@ import { gitContextFor } from '~/utils/gitWeb';
 import { Await, useSearchParams } from 'react-router';
 import { Skeleton } from 'antd';
 import { namedAction } from '~/utils/namedAction.server';
+import PageTitle from '~/components/ui/display/PageTitle';
 import {
   ClassmojiService,
   type LinkedMaterial,
@@ -13,14 +14,16 @@ import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/h
 import { auditActor } from '~/utils/auditActor.server';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
-import ProgressSummaryCard, { type BucketCounts } from './ProgressSummaryCard';
-import AssignmentsTabsCard, { type AssignmentRow } from './AssignmentsTabsCard';
+import ProgressStatsRow, { type BucketCounts, type NextDue } from './ProgressStatsRow';
+import AssignmentsTabsCard, {
+  type AssignmentRow,
+} from '~/components/features/assignments/AssignmentsTabsCard';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 interface AssignmentsData {
-  classroomTitle: string;
-  classroomSubtitle: string | null;
   counts: BucketCounts;
+  /** The soonest-due, not-yet-done assignment, or none (studentCoursework.upNext). */
+  nextDue: NextDue | null;
   /** Every row, each with the published pages and decks linked to its assignment. */
   rows: AssignmentRow[];
   balance: number;
@@ -92,6 +95,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
             return new Map();
           })
       : new Map<string, LinkedMaterial[]>();
+    // The soonest-due, not-yet-done assignment, same pick and order as the
+    // dashboard's "Up next" card — before `score` is stripped below, since
+    // upNext only reads `tracked`/`done`/`action`/`deadline`/`title`.
+    const [nextDueRow] = ClassmojiService.studentCoursework.upNext(coursework, 1);
+    const nextDue: NextDue | null = nextDueRow
+      ? { title: nextDueRow.title, deadline: nextDueRow.deadline }
+      : null;
+
     // A quiz row's raw percentage (`score`) stays on the server: the page
     // shows its emoji (`scoreEmoji`), never a number (E1).
     const rows: AssignmentRow[] = coursework.map(({ score: _score, ...row }) => ({
@@ -103,14 +114,21 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // done by this student, so it does not count toward their progress.
     const completed = rows.filter(r => r.tracked && r.done).length;
     const current = rows.filter(r => r.tracked && !r.done).length;
-    const counts: BucketCounts = { completed, current, total: completed + current };
-
-    const subtitleParts = [gitOrgLogin].filter((p): p is string => Boolean(p));
+    // Still-owed work due in the next 7 days — forward-looking, so it isn't
+    // just "current" restated (same count the owner/teacher row's own "Due
+    // this week" widget reads, for consistency across the two views).
+    const now = Date.now();
+    const weekFromNow = now + 7 * 24 * 60 * 60 * 1000;
+    const dueThisWeek = rows.filter(r => {
+      if (!r.tracked || r.done || !r.deadline) return false;
+      const due = new Date(r.deadline).getTime();
+      return due >= now && due <= weekFromNow;
+    }).length;
+    const counts: BucketCounts = { completed, current, total: completed + current, dueThisWeek };
 
     return {
-      classroomTitle: classroom.name ?? 'Class',
-      classroomSubtitle: subtitleParts.length ? subtitleParts.join(' · ') : null,
       counts,
+      nextDue,
       rows,
       balance,
     };
@@ -127,21 +145,18 @@ const StudentAssignments = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full">
-      <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Assignments</h1>
+      <PageTitle className="mt-2 mb-4">Assignments</PageTitle>
 
       <Suspense fallback={<Skeleton active paragraph={{ rows: 6 }} />}>
         <Await resolve={data} errorElement={null}>
           {(d: AssignmentsData) => (
             <div className="flex flex-col gap-5">
-              <ProgressSummaryCard
-                classroomTitle={d.classroomTitle}
-                classroomSubtitle={d.classroomSubtitle}
-                counts={d.counts}
-              />
+              <ProgressStatsRow counts={d.counts} nextDue={d.nextDue} balance={d.balance} />
               <AssignmentsTabsCard
                 rows={d.rows}
                 balance={d.balance}
                 focusAssignmentId={focusAssignmentId}
+                showGraders={false}
               />
             </div>
           )}

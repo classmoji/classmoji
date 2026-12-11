@@ -1,21 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Pill } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { FeedbackPlacePicker } from './SubmissionFeedback';
 import { useFetcher } from 'react-router';
-import {
-  Button,
-  DatePicker,
-  Drawer,
-  Form,
-  Input,
-  InputNumber,
-  Radio,
-  Select,
-  Spin,
-  Tag,
-} from 'antd';
+import { Button, DatePicker, Drawer, Form, Input, InputNumber, Radio, Select, Spin } from 'antd';
 import WithAddon from '~/components/ui/inputs/WithAddon';
-import { IconArrowRight } from '@tabler/icons-react';
+import SectionRule from '~/components/ui/display/SectionRule';
+import { IconAlertTriangle, IconArrowRight } from '@tabler/icons-react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useDebounce } from '@uidotdev/usehooks';
 import {
@@ -54,7 +45,7 @@ export interface AssignmentFormModalProps {
   }>;
   forms: Array<{ id: string; title: string; status: string }>;
   /** Pages / slide decks the assignment can link as its resources. */
-  pages?: Array<{ id: string; title: string | null }>;
+  pages?: Array<{ id: string; title: string | null; is_draft?: boolean }>;
   slides?: Array<{ id: string; title: string | null }>;
   /** Form ids already bound to another assignment (each may bind once). */
   boundFormIds: Set<string>;
@@ -142,15 +133,7 @@ const Section = ({
   n: number;
   title: string;
   className?: string;
-}) => (
-  <div className={`flex items-center gap-2.5 mb-4 ${className}`}>
-    <span className="text-[10px] font-bold tracking-widest text-[#B4552F] dark:text-amber-500">
-      {n}
-    </span>
-    <span className="text-xs font-semibold uppercase tracking-wide text-ink-3">{title}</span>
-    <span className="h-px flex-1 bg-line" />
-  </div>
-);
+}) => <SectionRule step={n} title={title} className={`mb-4 ${className}`} />;
 
 // Same endpoint as the Repositories form: the classroom org's repos (public and
 // private) first, then public templates anywhere, searched with the
@@ -189,9 +172,20 @@ interface FormValues {
   description: string;
   page_ids: string[];
   slide_ids: string[];
+  /**
+   * Which of `page_ids` is pinned as the instructions page. Blank only when
+   * no page is linked at all — the field defaults to the first linked page
+   * otherwise (see the effect that keeps it in sync), so there is one way to
+   * get that default, not two.
+   */
+  instructions_page_id?: string;
 }
 
 const toIso = (value: Dayjs | null | undefined) => (value ? value.toISOString() : null);
+
+// A stable identity for `Form.useWatch('page_ids', form) ?? EMPTY_IDS`, so the
+// "Instructions page" clearing effect below it doesn't re-run every render.
+const EMPTY_IDS: string[] = [];
 
 /**
  * Create / edit one assignment. Pick how students submit (a repository or a
@@ -261,6 +255,15 @@ const AssignmentFormModal = ({
   const isTeam = Form.useWatch('is_team', form) ?? false;
   const teamFormation = (Form.useWatch('team_formation_mode', form) ??
     'INSTRUCTOR') as TeamFormation;
+  // Which pages are currently selected in "Linked pages" — "Instructions
+  // page" can only name one of them.
+  const linkedPageIds = Form.useWatch('page_ids', form) ?? EMPTY_IDS;
+  // The picked instructions page, if it's still a draft — nudges the teacher
+  // to publish it before students rely on this assignment for it.
+  const instructionsPageId = Form.useWatch('instructions_page_id', form) as string | undefined;
+  const instructionsPageIsDraft = Boolean(
+    instructionsPageId && pages.find(p => p.id === instructionsPageId)?.is_draft
+  );
   // Tags the classroom already had, plus any made here without leaving the form.
   const allTags = useMemo(
     () => [...tags, ...createdTags.filter(c => !tags.some(t => t.id === c.id))],
@@ -367,6 +370,9 @@ const AssignmentFormModal = ({
       description: assignment?.description ?? '',
       page_ids: assignment?.pages?.map(l => l.page.id) ?? [],
       slide_ids: assignment?.slides?.map(l => l.slide.id) ?? [],
+      // A pinned link sorts below the column default (0) — see
+      // assignment.service's pinInstructionsPage. At most one.
+      instructions_page_id: assignment?.pages?.find(l => l.order < 0)?.page.id,
     });
   }, [open, assignment, moduleId, form, presetKind, presetRepositoryId]);
 
@@ -376,6 +382,18 @@ const AssignmentFormModal = ({
     if (!open || isEdit || namesItsOwnRepo) return;
     form.setFieldValue('repo_name', title);
   }, [title, open, isEdit, namesItsOwnRepo, form]);
+
+  // "Instructions page" always names one of "Linked pages" (never blank, so
+  // there is exactly one way to get the default — picked for you, not left
+  // unset): whenever the current pick is no longer linked (it was just
+  // removed, or there never was one), default to the first linked page. A
+  // pick still in "Linked pages" is left alone, so a teacher's own choice
+  // sticks across further additions. Empties out only when nothing is linked.
+  useEffect(() => {
+    const current = form.getFieldValue('instructions_page_id') as string | undefined;
+    if (current && linkedPageIds.includes(current)) return;
+    form.setFieldValue('instructions_page_id', linkedPageIds[0]);
+  }, [linkedPageIds, form]);
 
   // A tag made here is selected straight away, so the flow never breaks to go
   // and configure one.
@@ -452,6 +470,7 @@ const AssignmentFormModal = ({
       description: values.description ?? '',
       page_ids: values.page_ids ?? [],
       slide_ids: values.slide_ids ?? [],
+      instructions_page_id: values.instructions_page_id ?? null,
     };
     if (isEdit) {
       payload.id = assignment!.id;
@@ -505,11 +524,7 @@ const AssignmentFormModal = ({
       title={
         <span className="flex items-center gap-2.5">
           <span>{isEdit ? `Edit assignment: ${assignment?.title}` : 'New assignment'}</span>
-          {knownModule && (
-            <span className="rounded-full border border-line bg-stone-100 dark:bg-neutral-800 px-2.5 py-0.5 text-xs font-normal text-ink-3">
-              {knownModule.title}
-            </span>
-          )}
+          {knownModule && <Pill hue="neutral">{knownModule.title}</Pill>}
         </span>
       }
       footer={
@@ -529,6 +544,15 @@ const AssignmentFormModal = ({
         </div>
       )}
       <Form form={form} layout="vertical" className="mt-2">
+        <Form.Item
+          name="title"
+          label="Assignment title"
+          rules={[{ required: true, message: 'Enter a title' }]}
+          extra={namesItsOwnRepo ? undefined : repoNamePreview}
+        >
+          <Input placeholder="Lab 3: Linked lists" />
+        </Form.Item>
+
         {!moduleId && (
           <Form.Item
             name="module_id"
@@ -543,15 +567,6 @@ const AssignmentFormModal = ({
             />
           </Form.Item>
         )}
-
-        <Form.Item
-          name="title"
-          label="Assignment title"
-          rules={[{ required: true, message: 'Enter a title' }]}
-          extra={namesItsOwnRepo ? undefined : repoNamePreview}
-        >
-          <Input placeholder="Lab 3: Linked lists" />
-        </Form.Item>
 
         {kind === 'REPO' && !isEdit && (
           <>
@@ -774,11 +789,7 @@ const AssignmentFormModal = ({
                   <span className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2">
                       <span className="font-medium">{t.full_name}</span>
-                      {t.private && (
-                        <Tag color="gold" className="m-0">
-                          Private
-                        </Tag>
-                      )}
+                      {t.private && <Pill hue="honey">Private</Pill>}
                     </span>
                     <span className="text-xs text-ink-3">
                       {Number(t.stargazers_count) > 0 && `⭐${t.stargazers_count} `}
@@ -894,6 +905,30 @@ const AssignmentFormModal = ({
             />
           </Form.Item>
         </div>
+
+        {kind === 'REPO' && (
+          <>
+            <Form.Item
+              name="instructions_page_id"
+              label="Instructions page"
+              extra="Shown to students as this assignment's instructions. Defaults to the first page linked above; pick a different one if you'd rather show that."
+            >
+              <Select
+                showSearch={{ optionFilterProp: 'label' }}
+                placeholder="Link a page above first"
+                options={pages
+                  .filter(p => linkedPageIds.includes(p.id))
+                  .map(p => ({ value: p.id, label: p.title || 'Untitled' }))}
+              />
+            </Form.Item>
+            {instructionsPageIsDraft && (
+              <div className="flex items-center gap-1.5 -mt-3 mb-4 text-sm text-amber-600 dark:text-amber-400">
+                <IconAlertTriangle size={14} className="shrink-0" />
+                This page is still a draft — students won&apos;t see it until it's published.
+              </div>
+            )}
+          </>
+        )}
       </Form>
     </Drawer>
   );

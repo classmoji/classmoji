@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useFetcher, useParams } from 'react-router';
-import { Button, Input, Popconfirm, Select, Space, Switch, Tooltip } from 'antd';
+import { useFetcher, useParams } from 'react-router';
+import { Button as AntdButton, Input, Popconfirm, Select, Space, Switch, Tooltip } from 'antd';
 import { IconCrown, IconExternalLink } from '@tabler/icons-react';
+import { Button, Pill, type PillHue } from '@classmoji/ui-components';
 import { namedAction } from '~/utils/namedAction.server';
 
 import { ClassmojiService, FlyCertService, isFlyCertsConfigured } from '@classmoji/services';
-import { SettingSection } from '~/components';
+import { SettingSection, TextLink } from '~/components';
 import {
   assertClassroomAccess,
   assertClassroomMutationAllowed,
@@ -430,18 +431,15 @@ const RowError = ({ fetcher }: { fetcher: { state: string; data?: ActionResult }
     <div className="pt-2 text-sm text-red-600 dark:text-red-400">{fetcher.data.error}</div>
   ) : null;
 
-/** Tailwind for each chip tone, light and dark. */
-const CHIP_TONES: Record<string, string> = {
-  active:
-    'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300 ring-green-600/20 dark:ring-green-400/20',
-  issuing:
-    'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300 ring-blue-600/20 dark:ring-blue-400/20',
-  pending:
-    'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 ring-amber-600/20 dark:ring-amber-400/20',
-  unknown:
-    'bg-gray-100 text-gray-700 dark:bg-neutral-800 dark:text-neutral-300 ring-gray-500/20 dark:ring-neutral-400/20',
-  manual:
-    'bg-gray-100 text-gray-700 dark:bg-neutral-800 dark:text-neutral-300 ring-gray-500/20 dark:ring-neutral-400/20',
+/** The chip color system's hue for each cert tone — active=Mint (done),
+ * issuing=Indigo (in progress), pending=Amber (needs the instructor's DNS
+ * edit), unknown/manual=Neutral (nothing to report). */
+const TONE_PILL: Record<string, PillHue> = {
+  active: 'mint',
+  issuing: 'indigo',
+  pending: 'amber',
+  unknown: 'neutral',
+  manual: 'neutral',
 };
 
 /**
@@ -474,12 +472,12 @@ const DnsTable = ({ rows }: { rows: DnsRow[] }) => (
   </div>
 );
 
-/** The Pro badge on the locked row. */
+/** The Pro badge on the locked row — Orchid, the "Pro"/"Maintainer" marker. */
 const ProPill = () => (
-  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-600/20 dark:bg-amber-900/40 dark:text-amber-300 dark:ring-amber-400/20">
+  <Pill hue="orchid">
     <IconCrown size={12} />
     Pro
-  </span>
+  </Pill>
 );
 
 const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
@@ -699,17 +697,17 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                     : availability.message}
                 </span>
               )}
-              <Button
+              <AntdButton
                 type="primary"
                 disabled={!claimable}
                 loading={claimFetcher.state !== 'idle'}
                 onClick={claim}
               >
                 Claim
-              </Button>
+              </AntdButton>
               {site && (
                 <Button
-                  type="text"
+                  variant="ghost"
                   onClick={() => {
                     setSubdomain(site.subdomain);
                     setEditing(false);
@@ -732,7 +730,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                 {site!.subdomain}
                 <span className="text-ink-3">.{baseDomain}</span>
               </span>
-              <Button size="small" onClick={() => setEditing(true)}>
+              <Button className="btn-sm" onClick={() => setEditing(true)}>
                 Change
               </Button>
             </div>
@@ -764,7 +762,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
           </Tooltip>
 
           {site?.is_enabled && siteOrigin && (
-            <Button
+            <AntdButton
               size="small"
               href={siteOrigin}
               target="_blank"
@@ -772,7 +770,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
               icon={<IconExternalLink size={14} />}
             >
               View live site
-            </Button>
+            </AntdButton>
           )}
         </div>
         {!enableAllowed && site && (
@@ -838,12 +836,9 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
               </div>
               <div className="pt-2 text-sm text-ink-3">
                 Dates on the public schedule are shown in the course time zone.{' '}
-                <Link
-                  to={`/admin/${classSlug}/settings/general`}
-                  className="text-blue-600 hover:underline dark:text-blue-400"
-                >
+                <TextLink to={`/admin/${classSlug}/settings/general`}>
                   Change it in General settings
-                </Link>
+                </TextLink>
               </div>
             </div>
           )}
@@ -874,12 +869,9 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                 Students reach your course at an address you own instead of your Classmoji
                 subdomain. Your Classmoji address keeps working either way.
               </p>
-              <Link
-                to="/settings/billing"
-                className="mt-3 inline-block text-sm font-medium text-ink-1 underline underline-offset-2 hover:text-ink-0"
-              >
+              <TextLink to="/settings/billing" className="mt-3 inline-block text-sm font-medium">
                 Upgrade to Pro
-              </Link>
+              </TextLink>
             </div>
           )}
 
@@ -895,12 +887,9 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                 changed, and restoring Pro brings the domain straight back.
               </p>
               <div className="flex flex-wrap items-center gap-3 pt-3">
-                <Link
-                  to="/settings/billing"
-                  className="text-sm font-medium text-ink-1 underline underline-offset-2 hover:text-ink-0"
-                >
+                <TextLink to="/settings/billing" className="text-sm font-medium">
                   Restore Pro
-                </Link>
+                </TextLink>
                 <Popconfirm
                   title="Disconnect this domain?"
                   description={
@@ -910,13 +899,14 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                     </span>
                   }
                   okText="Disconnect"
-                  okButtonProps={{ danger: true }}
+                  okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                  cancelButtonProps={{ className: 'btn btn-sm' }}
                   cancelText="Cancel"
                   onConfirm={removeDomain}
                 >
-                  <Button size="small" danger loading={domainRemoveFetcher.state !== 'idle'}>
+                  <AntdButton size="small" danger loading={domainRemoveFetcher.state !== 'idle'}>
                     Disconnect domain
-                  </Button>
+                  </AntdButton>
                 </Popconfirm>
               </div>
               <RowError fetcher={domainRemoveFetcher} />
@@ -938,17 +928,17 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                       aria-label="Custom domain"
                       className="max-w-sm"
                     />
-                    <Button
+                    <AntdButton
                       type="primary"
                       disabled={!canSubmitDomain(domainVerdict, domainSubmitting)}
                       loading={domainSubmitting}
                       onClick={saveDomain}
                     >
                       {claimedDomain ? 'Save' : 'Connect'}
-                    </Button>
+                    </AntdButton>
                     {claimedDomain && (
                       <Button
-                        type="text"
+                        variant="ghost"
                         onClick={() => {
                           setDomainInput(claimedDomain);
                           setEditingDomain(false);
@@ -972,24 +962,20 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
               ) : (
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="font-mono text-base text-ink-0">{claimedDomain}</span>
-                  <span
-                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${CHIP_TONES[chip.tone] ?? CHIP_TONES.unknown}`}
-                  >
-                    {chip.label}
-                  </span>
-                  <Button
+                  <Pill hue={TONE_PILL[chip.tone] ?? TONE_PILL.unknown}>{chip.label}</Pill>
+                  <AntdButton
                     size="small"
                     loading={certFetcher.state !== 'idle'}
                     disabled={!flyConfigured}
                     onClick={checkCert}
                   >
                     Check status
-                  </Button>
-                  <Button size="small" onClick={() => setEditingDomain(true)}>
+                  </AntdButton>
+                  <Button className="btn-sm" onClick={() => setEditingDomain(true)}>
                     Change
                   </Button>
                   {domainState === 'verified' && (
-                    <Button
+                    <AntdButton
                       size="small"
                       href={`https://${claimedDomain}`}
                       target="_blank"
@@ -997,7 +983,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                       icon={<IconExternalLink size={14} />}
                     >
                       Visit
-                    </Button>
+                    </AntdButton>
                   )}
                 </div>
               )}
@@ -1134,13 +1120,18 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                         </span>
                       }
                       okText="Disconnect"
-                      okButtonProps={{ danger: true }}
+                      okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                      cancelButtonProps={{ className: 'btn btn-sm' }}
                       cancelText="Cancel"
                       onConfirm={removeDomain}
                     >
-                      <Button size="small" danger loading={domainRemoveFetcher.state !== 'idle'}>
+                      <AntdButton
+                        size="small"
+                        danger
+                        loading={domainRemoveFetcher.state !== 'idle'}
+                      >
                         Disconnect domain
-                      </Button>
+                      </AntdButton>
                     </Popconfirm>
                     <RowError fetcher={domainRemoveFetcher} />
                   </div>
@@ -1171,7 +1162,8 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                 </span>
               }
               okText="Remove site"
-              okButtonProps={{ danger: true }}
+              okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
               cancelText="Cancel"
               disabled={!site}
               onConfirm={removeSite}
@@ -1181,14 +1173,14 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                   background resolves to the app's green accent — red text on a
                   green fill. Solid is both the readable option and the one that
                   matches the destructive-action language elsewhere. */}
-              <Button
+              <AntdButton
                 type="primary"
                 danger
                 disabled={!site}
                 loading={removeFetcher.state !== 'idle'}
               >
                 Remove (frees the subdomain)
-              </Button>
+              </AntdButton>
             </Popconfirm>
             <RowError fetcher={removeFetcher} />
           </div>

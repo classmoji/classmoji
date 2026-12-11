@@ -93,12 +93,35 @@ vi.mock('@ant-design/icons', () => ({
 }));
 vi.mock('@tabler/icons-react', () => ({
   IconEye: () => null,
-  IconArrowLeft: () => null,
+  IconChevronLeft: () => null,
   IconClock: () => null,
   IconTrophy: () => null,
+  // Pulled in transitively via ~/constants/routes.ts (the quiz page's
+  // breadcrumb reads navFromItem, which imports the nav registry), not used
+  // by this route directly.
+  IconFolder: () => null,
+  IconUsers: () => null,
+  IconUserCheck: () => null,
+  IconSettings: () => null,
+  IconUsersGroup: () => null,
+  IconNumber: () => null,
+  IconCoin: () => null,
+  IconRotate: () => null,
+  IconRobot: () => null,
+  IconPresentation: () => null,
+  IconBook: () => null,
+  IconChecklist: () => null,
+  IconClipboardList: () => null,
+  IconStack2: () => null,
+  IconLifebuoy: () => null,
+  IconForms: () => null,
+  IconMessageChatbot: () => null,
 }));
 vi.mock('~/components/ui/display/tablerIcons', () => ({
   IconChartBar: () => null,
+  // Same transitive pull-in as above.
+  IconCalendar: () => null,
+  IconLayoutDashboard: () => null,
 }));
 vi.mock('react-router', () => ({
   useLocation: () => ({ pathname: '/admin/cs52-26f/quizzes/quiz-1' }),
@@ -106,6 +129,7 @@ vi.mock('react-router', () => ({
   useParams: () => ({ class: 'cs52-26f', quizId: 'quiz-1' }),
   useFetcher: () => ({ submit: vi.fn() }),
   Outlet: () => null,
+  Link: ({ children }: { children?: unknown }) => children,
 }));
 
 const route = await import('../admin.$class.quizzes_.$quizId.tsx');

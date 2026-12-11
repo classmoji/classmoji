@@ -4,7 +4,11 @@ import { reportError } from '@classmoji/utils/error-report';
 export interface JoinSocketData {
   user?: {
     login: string | null;
-    classroom_memberships: Array<{ role: string; classroom: { id: string } | null }>;
+    classroom_memberships: Array<{
+      role: string;
+      has_accepted_invite?: boolean;
+      classroom: { id: string } | null;
+    }>;
   };
   slideId?: string;
   canBroadcast?: boolean;
@@ -86,9 +90,11 @@ export function createJoinHandler(deps: JoinDeps): (payload: unknown) => Promise
         data.canBroadcast = false;
       } else if (data.user) {
         // Authenticated user - verify classroom membership
-        const membership = data.user.classroom_memberships.find(
+        // Every row the user holds here: one person may hold several roles.
+        const rows = data.user.classroom_memberships.filter(
           m => String(m.classroom?.id) === String(slide.classroom_id)
         );
+        const membership = rows[0];
 
         if (!membership) {
           console.log(
@@ -98,7 +104,10 @@ export function createJoinHandler(deps: JoinDeps): (payload: unknown) => Promise
           return;
         }
 
-        data.canBroadcast = membership.role === 'OWNER' || membership.role === 'TEACHER';
+        // An accepted OWNER or TEACHER row drives the session; a pending invite does not.
+        data.canBroadcast = rows.some(
+          m => (m.role === 'OWNER' || m.role === 'TEACHER') && m.has_accepted_invite !== false
+        );
       } else {
         // No auth at all
         socket.emit('join_error', { reason: 'unauthenticated' });

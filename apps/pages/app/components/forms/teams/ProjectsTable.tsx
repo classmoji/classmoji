@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useEffect, useRef, useState } from 'react';
 
 import { OPTION_NOTE_MAX_CHARS } from '@classmoji/services/team-set-config';
@@ -225,14 +226,15 @@ function ProjectRow({
       <td className="px-3 py-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {option.pinned_here.map(pinned => (
-            <span
+            <Pill
               key={pinned.pin_id}
               data-pin-id={pinned.pin_id}
               title={pinnedHereText(pinned)}
-              className="max-w-[16rem] truncate rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-200"
+              hue="neutral"
+              className="max-w-[16rem]"
             >
-              {pinnedHereText(pinned)}
-            </span>
+              <span className="truncate">{pinnedHereText(pinned)}</span>
+            </Pill>
           ))}
           {closed ? null : (
             <button

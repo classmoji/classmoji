@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { useLocation, useNavigate, useRevalidator } from 'react-router';
 import { App } from 'antd';
+import { withNavFrom } from '~/utils/navFrom';
 
 /** What /api/quiz's restartQuiz (and a failed startQuiz) answers with. */
 interface RestartQuizBody {
@@ -44,8 +45,14 @@ const restartFailureCopy = (body: RestartQuizBody | null) =>
  *
  * The attempt page lives under the prefix the viewer arrived on (/student,
  * /assistant, …), taken from the current URL.
+ *
+ * `navFrom` names the nav section to tag the attempt URL with explicitly —
+ * for a caller whose own page carries no `?from=` to forward (the dashboard's
+ * "Up next" card, whose own URL is just `/dashboard`). Omit it to forward
+ * whatever `?from=` the current URL already has, as the quiz landing
+ * screen's own Start Quiz does.
  */
-export const useStartQuiz = (classSlug: string) => {
+export const useStartQuiz = (classSlug: string, { navFrom }: { navFrom?: string } = {}) => {
   const navigate = useNavigate();
   const location = useLocation();
   const revalidator = useRevalidator();
@@ -53,10 +60,18 @@ export const useStartQuiz = (classSlug: string) => {
   const [startingQuizId, setStartingQuizId] = useState<string | null>(null);
 
   const rolePrefix = location.pathname.split('/')[1];
+  // Carries whatever `?from=<section>` the current URL has (if any) onto the
+  // attempt URL, so leaving the attempt can return to the same place the
+  // ready-to-start screen's own "Not yet" already does — the only source of
+  // that context once a quiz is actually started. `navFrom` overrides this
+  // with an explicit tag instead, for a caller with no such URL of its own.
+  const currentSearch = location.search || '';
   const attemptPath = useCallback(
-    (quizId: string, attemptId: string) =>
-      `/${rolePrefix}/${classSlug}/quizzes/${quizId}/attempt/${attemptId}`,
-    [rolePrefix, classSlug]
+    (quizId: string, attemptId: string) => {
+      const base = `/${rolePrefix}/${classSlug}/quizzes/${quizId}/attempt/${attemptId}`;
+      return navFrom ? withNavFrom(base, navFrom) : `${base}${currentSearch}`;
+    },
+    [rolePrefix, classSlug, currentSearch, navFrom]
   );
 
   /**

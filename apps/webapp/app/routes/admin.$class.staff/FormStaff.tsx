@@ -5,9 +5,10 @@ import { useState } from 'react';
 import { IconMail, IconUser, IconBrandGithubCopilot } from '@tabler/icons-react';
 
 import { useGlobalFetcher } from '~/hooks';
-import { useCallout } from '@classmoji/ui-components';
+import { Button as ClassmojiButton, useCallout } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import { InlineNotice } from '~/components';
 
 const { Text } = Typography;
 
@@ -107,16 +108,15 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
   };
 
   const submitButton = (
-    <Button
-      type="primary"
+    <ClassmojiButton
       // A Popconfirm swallows the click to show its popup, so the co-owner
       // path submits from onConfirm instead of from the button itself.
-      htmlType={grantsOwnership ? 'button' : 'submit'}
-      danger={grantsOwnership}
-      icon={<IconUser size={16} />}
+      type={grantsOwnership ? 'button' : 'submit'}
+      variant={grantsOwnership ? 'danger' : 'primary'}
     >
+      <IconUser size={16} />
       {grantsOwnership ? 'Add co-owner' : 'Add staff member'}
-    </Button>
+    </ClassmojiButton>
   );
 
   return (
@@ -154,7 +154,7 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
       </Form.Item>
 
       {grantsOwnership && (
-        <div className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+        <InlineNotice tone="warning" className="mb-4 text-xs" padding="0.75rem">
           <p className="font-medium">A co-owner has full control of this classroom.</p>
           <p className="mt-1">
             That includes changing every setting, managing the whole teaching staff, and deleting
@@ -165,7 +165,7 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
               ? 'Co-owner is a Classmoji role, not a Gitlab group owner. Anything that runs with the requester’s own Gitlab credentials, such as the Gitlab cleanup offered when a classroom is deleted, will fail for a co-owner who is not an owner of the Gitlab group.'
               : 'Co-owner is a Classmoji role, not a GitHub organization admin. Anything that runs with the requester’s own GitHub credentials — such as the GitHub cleanup offered when a classroom is deleted — will fail for a co-owner who is not an admin of the GitHub organization.'}
           </p>
-        </div>
+        </InlineNotice>
       )}
 
       {/* The username is the whole input: everything else about the person is
@@ -247,7 +247,8 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
                 </div>
               }
               onConfirm={() => form.submit()}
-              okButtonProps={{ danger: true }}
+              okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
               okText="Add co-owner"
               cancelText="Cancel"
               placement="topRight"

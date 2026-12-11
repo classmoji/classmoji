@@ -601,18 +601,24 @@ export class GitHubProvider extends GitProvider {
    * Get repository details
    * @param {string} org - Organization login
    * @param {string} name - Repository name
-   * @returns {Promise<{id: string, name: string, url: string, node_id: string}>}
+   * @returns {Promise<{id: string, name: string, url: string, node_id: string, is_template: boolean}>}
    */
   async getRepository(
     org: string,
     name: string
-  ): Promise<{ id: string; name: string; url: string; node_id: string }> {
+  ): Promise<{ id: string; name: string; url: string; node_id: string; is_template: boolean }> {
     const octokit = await this.#getOctokit();
     const { data } = await octokit.request('GET /repos/{owner}/{repo}', {
       owner: org,
       repo: name,
     });
-    return { id: String(data.id), name: data.name, url: data.html_url, node_id: data.node_id };
+    return {
+      id: String(data.id),
+      name: data.name,
+      url: data.html_url,
+      node_id: data.node_id,
+      is_template: data.is_template === true,
+    };
   }
 
   /**
@@ -630,6 +636,20 @@ export class GitHubProvider extends GitProvider {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Mark the repository as a template. It only ever sets the mark: there is no
+   * way to clear it through here, and setting it again is a no-op on Github.
+   * The same endpoint `updateRepo` calls to rename a repository.
+   */
+  async markAsTemplate(org: string, name: string): Promise<void> {
+    const octokit = await this.#getOctokit();
+    await octokit.request('PATCH /repos/{owner}/{repo}', {
+      owner: org,
+      repo: name,
+      is_template: true,
+    });
   }
 
   /**

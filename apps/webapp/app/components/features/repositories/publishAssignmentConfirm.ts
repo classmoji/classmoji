@@ -9,6 +9,13 @@ export interface PublishAssignmentConfirmInput {
   kind?: string;
   /** Opens (`release_at`): a date still ahead is when students get it. */
   opensAt?: string | Date | null;
+  /**
+   * REPO only: its resolved instructions page (the pin, or the first linked
+   * page), when that page is still a draft. Named here so a teacher who
+   * publishes doesn't find out from a student that nobody can see it — this
+   * only warns, it never blocks the publish.
+   */
+  instructionsPageDraft?: { title: string };
 }
 
 /**
@@ -21,12 +28,14 @@ export const publishAssignmentConfirm = (
   opts: PublishAssignmentConfirmInput,
   now: Date = new Date()
 ): { title: string; content: string; okText: string } => {
+  const draftNote = opts.instructionsPageDraft
+    ? ` Its instructions page, "${opts.instructionsPageDraft.title}," is still a draft — students won't see it until it's published.`
+    : '';
   // Already open to students, but nobody has repositories yet.
   if (opts.assignmentPublished) {
     return {
       title: 'Create student repositories',
-      content:
-        'This assignment is already open to students, but its repositories have not been created. This creates them.',
+      content: `This assignment is already open to students, but its repositories have not been created. This creates them.${draftNote}`,
       okText: 'Create',
     };
   }
@@ -34,9 +43,11 @@ export const publishAssignmentConfirm = (
   if (kind === 'REPO') {
     return {
       title: 'Publish assignment',
-      content: opts.needsRepo
-        ? 'This creates the student repositories first, then opens the assignment to students.'
-        : 'This opens the assignment to students. Its repository is already published.',
+      content:
+        (opts.needsRepo
+          ? 'This creates the student repositories first, then opens the assignment to students.'
+          : 'This opens the assignment to students. Its repository is already published.') +
+        draftNote,
       okText: 'Publish',
     };
   }

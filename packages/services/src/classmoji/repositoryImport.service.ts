@@ -110,6 +110,10 @@ export const cloneAssignment = async (
     feedback_place: sourceAssignment.feedback_place,
     repository_id: targetRepositoryId,
     title: sourceAssignment.title,
+    // The source's, as every other import of an assignment keeps it (a slug
+    // is set once, at creation; nothing makes it unique). A source with none
+    // gives none.
+    slug: sourceAssignment.slug,
     weight: sourceAssignment.weight,
     is_extra_credit: sourceAssignment.is_extra_credit,
     is_published: false,
@@ -301,6 +305,7 @@ export const copyQuizzesInNoModule = async ({
  * the target classroom's counterpart), its schedule and its weight.
  */
 export const SOURCE_QUIZ_ASSIGNMENT_SELECT = {
+  slug: true,
   weight: true,
   is_extra_credit: true,
   tokens_per_hour: true,
@@ -351,7 +356,9 @@ export const cloneQuizAssignment = async (
       type: 'QUIZ',
       quiz_id: target.quizId,
       title: target.name,
-      slug: titleToIdentifier(target.name),
+      // The source assignment's slug; one that has none gets the title's, as
+      // creating an assignment does.
+      slug: source.slug ?? titleToIdentifier(target.name),
       position: last ? last.position + 1 : 0,
       weight: source.weight,
       is_extra_credit: source.is_extra_credit,

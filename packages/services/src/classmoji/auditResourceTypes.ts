@@ -22,6 +22,7 @@ export const AUDIT_RESOURCE_TYPES = [
   'ASSIGNMENT',
   'CALENDAR',
   'FORMS',
+  'LEXICON',
   'MEDIA',
   'MODULES',
   'MODULE_ITEM',

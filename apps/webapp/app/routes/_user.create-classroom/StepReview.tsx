@@ -1,4 +1,5 @@
-import { Card, Tag, Avatar } from 'antd';
+import { Pill } from '@classmoji/ui-components';
+import { Card, Avatar } from 'antd';
 import {
   CheckCircleOutlined,
   BookOutlined,
@@ -12,6 +13,8 @@ import type {
   ModuleConfig,
   ImportableClassroom,
 } from './types';
+import { projectTemplateNotes, titleToIdentifier } from '@classmoji/utils';
+import { importPlanLines } from '@classmoji/services/import-plan-lines';
 import FreePlanCopyNotice from './FreePlanCopyNotice';
 import { quizzesToImport } from './utils';
 
@@ -26,6 +29,8 @@ interface StepReviewProps {
   importSelections?: ImportSelections;
   /** Quiz import is offered wherever the quiz runtime is configured; otherwise quizzes go unmentioned. */
   quizzesOffered: boolean;
+  /** The background service is configured here: the template copies run in it. */
+  backgroundAvailable: boolean;
   /** The creator is on Pro (so is the new class). Off: the Free-plan notice shows. */
   onPro: boolean;
 }
@@ -59,6 +64,8 @@ const copySummaryParts = (
   if (selections.slides && (counts?.slides ?? 0) > 0) parts.push(`slide decks (${counts?.slides})`);
   if (selections.modules && (counts?.modules ?? 0) > 0) parts.push(`modules (${counts?.modules})`);
   if (selections.forms && (counts?.forms ?? 0) > 0) parts.push(`forms (${counts?.forms})`);
+  if (selections.lexicon && (counts?.lexicon_terms ?? 0) > 0)
+    parts.push(`lexicon terms (${counts?.lexicon_terms})`);
   if (selections.duplicateTemplates && templateCount > 0)
     parts.push(`private template copies (${templateCount})`);
   if (selections.calendar && (counts?.calendar_events ?? 0) > 0)
@@ -76,6 +83,7 @@ const StepReview = ({
   selectedModules,
   importSelections,
   quizzesOffered,
+  backgroundAvailable,
   onPro,
 }: StepReviewProps) => {
   const { git_org_id, name } = formValues;
@@ -100,6 +108,61 @@ const StepReview = ({
     modulesSelected: !!importSelections?.modules,
     featuresSelected: !!importSelections?.features,
   });
+
+  // A picked team repository's Github Project template is copied as it is,
+  // and may not work in another organization: the rule the import's plan and
+  // its job's warnings read (`projectTemplateNotes`), under the titles the
+  // copies take. At most one note.
+  const templateNotes =
+    importEnabled && sourceClassroom
+      ? projectTemplateNotes({
+          sourceOrganizationId: sourceClassroom.git_organization?.id ?? null,
+          target: { provider: 'GITHUB', organizationId: git_org_id || null },
+          repositories: (sourceClassroom.repositories ?? [])
+            .filter(m => selectedModules.has(m.id))
+            .map(m => ({
+              title: titleToIdentifier(m.title),
+              type: m.type,
+              hasProjectTemplate: m.has_project_template === true,
+            })),
+        })
+      : [];
+
+  // The plan's other lines for this selection, from the function the dry run
+  // reads (`importPlanLines`): the quizzes it leaves behind and what would
+  // bring them, and which templates no installation of the import reads.
+  const planLines =
+    importEnabled && sourceClassroom
+      ? importPlanLines({
+          source: sourceClassroom,
+          selectedModules,
+          quizzesOffered,
+          backgroundAvailable,
+          featuresSelected: !!importSelections?.features,
+          modulesSelected: !!importSelections?.modules,
+          pagesSelected: !!importSelections?.pages,
+          lexiconSelected: !!importSelections?.lexicon,
+          // No organization picked yet: nowhere for the copies to go.
+          duplicateTemplates: !!importSelections?.duplicateTemplates && !!selectedOrg,
+          sourceOrg: sourceClassroom.git_organization
+            ? {
+                provider: sourceClassroom.git_organization.provider ?? '',
+                login: sourceClassroom.git_organization.login,
+              }
+            : null,
+          targetOrg: { provider: 'GITHUB', login: selectedOrg?.login ?? '' },
+        })
+      : { quizzesLeft: null, lexiconLeft: null, templateNote: null, templateLines: [] };
+  // In the plan's order: the project template note, the quizzes, the lexicon
+  // left behind (its term marks dropped from the copied pages), each template
+  // no installation reads. Not the plan's general template line
+  // (`planLines.templateNote`): it gives a person nothing to act on.
+  const reviewNotes = [
+    ...templateNotes,
+    ...(planLines.quizzesLeft ? [planLines.quizzesLeft] : []),
+    ...(planLines.lexiconLeft ? [planLines.lexiconLeft] : []),
+    ...planLines.templateLines,
+  ];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -143,6 +206,17 @@ const StepReview = ({
 
       {importEnabled && sourceClassroom && !onPro && (
         <FreePlanCopyNotice quizzesOffered={quizzesOffered} />
+      )}
+
+      {reviewNotes.length > 0 && (
+        <div
+          data-testid="review-notes"
+          className="max-h-48 min-w-0 space-y-1 overflow-y-auto break-words rounded-lg border border-amber-bord bg-amber-bg px-3 py-2 text-xs text-amber-ink"
+        >
+          {reviewNotes.map(note => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>
       )}
 
       {importEnabled && sourceClassroom && importSelections && (
@@ -201,25 +275,28 @@ const StepReview = ({
             </div>
             <div className="flex justify-between items-center">
               <span className="text-gray-500">Repositories</span>
-              <Tag color="blue" icon={<BookOutlined />}>
+              <Pill hue="indigo">
+                <BookOutlined />
                 {selectedModules.size}
-              </Tag>
+              </Pill>
             </div>
             <div className="flex justify-between items-center">
               <span className="text-gray-500">Assignments</span>
-              <Tag color="green" icon={<FileTextOutlined />}>
+              <Pill hue="mint">
+                <FileTextOutlined />
                 {totalAssignments}
-              </Tag>
+              </Pill>
             </div>
             {quizzesOffered && (
               <div className="flex justify-between items-center">
                 <span className="text-gray-500">Quizzes</span>
-                <Tag color="purple" icon={<QuestionCircleOutlined />}>
+                <Pill hue="orchid">
+                  <QuestionCircleOutlined />
                   {totalQuizzes}
-                </Tag>
+                </Pill>
               </div>
             )}
-            <div className="pt-2 border-t border-gray-200 dark:border-neutral-700 text-sm text-gray-500">
+            <div className="pt-2 border-t border-line text-sm text-gray-500">
               All deadlines will be cleared.{' '}
               {quizzesOffered ? 'Repositories and quizzes' : 'Repositories'} will start unpublished.
             </div>
@@ -243,9 +320,10 @@ const StepReview = ({
           {totalQuizzes > 0 && (
             <div className="flex justify-between items-center mt-3">
               <span className="text-gray-500">Quizzes</span>
-              <Tag color="purple" icon={<QuestionCircleOutlined />}>
+              <Pill hue="orchid">
+                <QuestionCircleOutlined />
                 {totalQuizzes}
-              </Tag>
+              </Pill>
             </div>
           )}
         </Card>

@@ -1,11 +1,12 @@
 import { namedAction } from '~/utils/namedAction.server';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
-import { IconChevronLeft, IconFolder } from '@tabler/icons-react';
+import { IconFolder } from '@tabler/icons-react';
 
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
 import { classroomForClient } from '~/utils/classroomForClient';
+import { BackButton } from '~/components';
 import FormModule from './FormModule';
 import { ClassmojiService, getGitProvider, type GitLabProvider } from '@classmoji/services';
 import getPrisma from '@classmoji/database';
@@ -149,14 +150,7 @@ const ModuleForm = ({ loaderData }: Route.ComponentProps) => {
     <div className="min-h-full relative">
       {/* Breadcrumb header */}
       <div className="flex items-center gap-2 text-ink-2 mt-2 mb-4">
-        <button
-          type="button"
-          onClick={goBack}
-          className="hover:text-ink-1"
-          aria-label={`Back to ${terms.repos}`}
-        >
-          <IconChevronLeft size={18} />
-        </button>
+        <BackButton onClick={goBack} label={`Back to ${terms.repos}`} />
         <IconFolder size={18} className="text-gray-400" />
         <button type="button" onClick={goBack} className="hover:text-ink-1">
           {terms.Repos}
@@ -223,12 +217,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       : [];
 
   /** A tag id is usable only if it is one of this classroom's tags (or absent). */
-  const isClassroomTag = async (tagId: unknown) => {
-    if (!tagId) return true;
-    if (typeof tagId !== 'string') return false;
-    const tags = await ClassmojiService.organizationTag.findByClassroomId(classroom.id);
-    return tags.some(t => t.id === tagId);
-  };
+  const isClassroomTag = async (tagId: unknown) =>
+    !tagId || ClassmojiService.organizationTag.isClassroomTag(tagId, classroom.id);
 
   /** Repository titles are unique per classroom ([classroom_id, title]). */
   const isTitleTaken = (error: unknown) => (error as { code?: unknown } | null)?.code === 'P2002';

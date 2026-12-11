@@ -59,7 +59,9 @@ import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition, ToolResult } from '../mcp/registry.ts';
 import { renderAfterPageApply } from './pageRender.ts';
 import {
+  assertTermMarksAddable,
   assertWritablePageContent,
+  termRefusal,
   invalidContentError,
   newContentProblems,
 } from './pageContentRules.ts';
@@ -649,6 +651,9 @@ async function applyLive(
   const priorBlocks = ClassmojiService.pageContent.ensureBlockIds(
     snapshot.content.blocks as BlockNode[]
   ) as BlockNode[];
+  // A term mark the live page does not hold that is no term of the page's
+  // classroom is refused before anything is sent.
+  await assertTermMarksAddable(args.ops, priorBlocks, page.classroom_id);
   const idRemints: Array<{ op_index: number; from: string; to: string }> = [];
   const structureRepairs: Array<{ kind: string; id?: string }> = [];
   let newBlocks: unknown[];
@@ -744,24 +749,26 @@ export const pageContentApplyTool: ToolDefinition<PageContentApplyArgs> = {
   annotations: { destructive: true, openWorld: true },
   title: 'Apply page content edits',
   description:
-    'Applies granular block operations (update / insert / move / delete / replace_all) to a ' +
+    'Applies block operations (update / insert / move / delete / replace_all) to a ' +
     "page's BlockNote content. Pass expected_sha from page_content_get or " +
     'page_content_outline, or the new_sha of your last apply; CONTENT_CONFLICT means that sha ' +
-    "is stale or unknown — re-read for a fresh one. In live mode it is the version ('live:E.V'), " +
+    "is stale or unknown: re-read for a fresh one. In live mode it is the version ('live:E.V'), " +
     'required except for pure inserts (their new_sha covers only what they add); edits ' +
     'elsewhere since do not block you, but ops on ' +
     'blocks someone changed since are refused (BLOCK_CHANGED, ids named). ' +
-    "mode: 'live' edits the page itself (with live editing on, people in the editor " +
-    "see it at once); mode: 'preview' stages the edits — students never see them — for review " +
-    'as a rendered page with the changed blocks highlighted (the preview_url the result ' +
-    'returns), then page_preview_accept. Default: ' +
+    "mode: 'live' edits the page itself (with live editing on, people in the editor see it " +
+    "at once); mode: 'preview' stages the edits, hidden from students, for review as a " +
+    "rendered page with the changed blocks highlighted (the result's preview_url), then " +
+    'page_preview_accept. Default: ' +
     'live for drafts, preview for published pages. Use preview for big edits: many blocks, ' +
     'restructuring, rewrites. When a preview already exists, preview applies STACK onto it ' +
     "and expected_sha must come from a read at: 'preview' (main's sha will conflict). " +
-    'render: true also returns images of the page around the changed blocks (see page_render). ' +
-    'Inline code takes no other formatting and cannot sit inside a link; content the page ' +
-    'editor cannot open is refused (INVALID_CONTENT, nothing written). Step numbers in page ' +
-    'text ("3. Run it") are generated, not part of the heading: never write them into it.',
+    'render: true also returns images around the changed blocks (see page_render). ' +
+    "Mark a lexicon term with styles: { term: '<id from lexicon_list>' } (UNKNOWN_TERM if " +
+    "not this class's). Inline code takes no other formatting and cannot sit inside a link; " +
+    'content the page editor cannot open is refused (INVALID_CONTENT, nothing written). Step ' +
+    'numbers in page text ("3. Run it") are generated, not part of the heading: never write ' +
+    'them into it.',
   scope: 'write',
   roles: OWNER_TEACHER,
   inputSchema: {
@@ -884,6 +891,11 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
       : [];
   const priorCount = countBlocks(priorBlocks);
 
+  // A term mark the document read above does not hold that is no term of the
+  // page's classroom is refused before a preview branch is made; the save
+  // service checks the whole document again.
+  await assertTermMarksAddable(args.ops, priorBlocks, page.classroom_id);
+
   // Client-supplied ids that collide with existing ids (or each other) are
   // re-minted deterministically inside applyBlockOps — collected here so the
   // result/audit report the re-mints.
@@ -959,9 +971,15 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
     });
   } catch (error) {
     const status = (error as { status?: number }).status;
+    // The save refused a lexicon term mark it adds that is no term of the
+    // page's classroom (a 422 too), decided against the version this apply's
+    // sha names: a file that moved since answers 409 first. Nothing was
+    // written; answered as UNKNOWN_TERM, like the check above.
+    const termsRefused = termRefusal(error) !== error;
     // 409 = optimistic-lock loss; 422 on a create = a concurrent creator won
     // the sha-less create race — both mean "re-read for a fresh sha".
-    if (status === 409 || (isCreate && status === 422)) {
+    const conflict = status === 409 || (isCreate && status === 422 && !termsRefused);
+    if (conflict || termsRefused) {
       // The branch was created by THIS apply and the save failed — delete
       // the fresh (empty) branch so it doesn't strand the page in preview
       // mode with no pending edits. Best-effort.
@@ -976,9 +994,9 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
           );
         }
       }
-      throw contentConflict(conflictAt);
+      if (conflict) throw contentConflict(conflictAt);
     }
-    throw error;
+    throw termRefusal(error);
   }
 
   const applied = summarizeOps(args.ops);
@@ -1650,11 +1668,14 @@ interface PageCoverSetArgs {
  */
 async function planCover(
   page: PageWithRepoRecord,
-  current: { url?: string; position?: number } | null | undefined,
+  current: { url?: string; position?: number; style?: 'glass' | 'inset' } | null | undefined,
   args: PageCoverSetArgs
 ): Promise<
   | { kind: 'unchanged'; result: ReturnType<typeof ok> }
-  | { kind: 'write'; nextCover: { url: string; position: number } | null }
+  | {
+      kind: 'write';
+      nextCover: { url: string; position: number; style?: 'glass' | 'inset' } | null;
+    }
 > {
   // Removing a cover that isn't there changed nothing, and committing an
   // identical content.json to say so would still bump the sha under every
@@ -1702,7 +1723,17 @@ async function planCover(
     nextUrl = canonical;
   }
 
-  const nextCover = args.url === null ? null : { url: nextUrl, position: nextPosition };
+  // This tool has no way to set a style — a cover's presentation (full-bleed
+  // behind the windowed host, or the traditional inset) is an instructor's
+  // choice made in the editor — so whatever the page already had is kept.
+  const nextCover =
+    args.url === null
+      ? null
+      : {
+          url: nextUrl,
+          position: nextPosition,
+          ...(current?.style ? { style: current.style } : {}),
+        };
 
   // Asking for the cover the page already has is a legitimate call — a retry,
   // or an agent re-asserting state it cannot see. Committing it would bump

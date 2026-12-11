@@ -1,11 +1,12 @@
-import { Table, Tag } from 'antd';
+import { Table } from 'antd';
 import { IconDownload, IconExternalLink, IconEyeOff } from '@tabler/icons-react';
 import getPrisma from '@classmoji/database';
 import { slideKindLabel, slideLinkHost } from '@classmoji/services';
+import { Panel, Pill } from '@classmoji/ui-components';
 import type { Route } from './+types/route';
 import { assertClassroomAccess } from '~/utils/helpers';
-import { TableActionButtons } from '~/components';
-import { SlideActionLink, SlideKindChip } from '~/components/features/slides';
+import { TableActionButtons, RowActionAnchor, PageTitle } from '~/components';
+import { SlideKindPill } from '~/components/features/slides';
 import { useGitWeb } from '~/hooks/useGitWeb';
 
 /**
@@ -108,13 +109,13 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
       render: (title: string, record: SlideRow) => (
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
-            <SlideKindChip label={record.kindLabel} />
+            <SlideKindPill label={record.kindLabel} />
             <span className="font-medium">{title}</span>
             {record.is_draft && (
-              <Tag color="default" className="flex items-center gap-1 w-fit m-0">
+              <Pill hue="honey">
                 <IconEyeOff size={12} />
                 Draft
-              </Tag>
+              </Pill>
             )}
           </div>
           {record.linkHost && (
@@ -144,9 +145,9 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'FILE') {
           return (
             <TableActionButtons>
-              <SlideActionLink href={href} icon={<IconDownload size={17} />}>
+              <RowActionAnchor newTab href={href} icon={<IconDownload size={17} />}>
                 Download
-              </SlideActionLink>
+              </RowActionAnchor>
             </TableActionButtons>
           );
         }
@@ -154,9 +155,9 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'LINK') {
           return (
             <TableActionButtons>
-              <SlideActionLink href={href} icon={<IconExternalLink size={17} />}>
+              <RowActionAnchor newTab href={href} icon={<IconExternalLink size={17} />}>
                 Open
-              </SlideActionLink>
+              </RowActionAnchor>
             </TableActionButtons>
           );
         }
@@ -169,10 +170,10 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
   return (
     <div className="min-h-full relative">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Slides</h1>
+        <PageTitle>Slides</PageTitle>
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <Table
           columns={columns}
           dataSource={slides}
@@ -193,7 +194,7 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
             ),
           }}
         />
-      </div>
+      </Panel>
     </div>
   );
 }

@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useFetcher, useLocation, useNavigate, useRouteLoaderData } from 'react-router';
 import { Tour, Button } from 'antd';
+import { Button as ClassmojiButton } from '@classmoji/ui-components';
 import type { TourProps } from 'antd';
 import { useUser } from '~/hooks';
 import useStore from '~/store';
@@ -63,7 +64,7 @@ const LANDING_STEPS: LandingStep[] = [
     link: SELECT_ORG,
     title: 'Welcome to Classmoji',
     description:
-      'Classmoji is a Git-native learning platform for CS courses, similar to GitHub Classroom but built around how programming is actually taught and graded. This quick tour covers your account and this screen first, then walks you through a sample course twice, once as the instructor and once as a student, so you see both sides.',
+      'Classmoji is a Git-native learning platform for CS courses, similar to Github Classroom but built around how programming is actually taught and graded. This quick tour covers your account and this screen first, then walks you through a sample course twice, once as the instructor and once as a student, so you see both sides.',
     tip: (
       <>
         <strong>Tip:</strong> use the <kbd className="cm-tour-key">←</kbd> and{' '}
@@ -77,7 +78,7 @@ const LANDING_STEPS: LandingStep[] = [
     placement: 'bottom',
     title: 'Create a classroom',
     description:
-      'A classroom is backed by a GitHub organization, and you can run several classrooms (for example, different semesters of the same course) under one org. To create one you pick an org where you are an admin and have the Classmoji GitHub app installed, then name the class; the URL slug is generated from the name and cannot be changed later.',
+      'A classroom is backed by a Github organization, and you can run several classrooms (for example, different semesters of the same course) under one org. To create one you pick an org where you are an admin and have the Classmoji Github app installed, then name the class; the URL slug is generated from the name and cannot be changed later.',
   },
   {
     link: SELECT_ORG,
@@ -108,7 +109,7 @@ const LANDING_STEPS: LandingStep[] = [
     placement: 'right',
     title: 'Your account',
     description:
-      'Your profile basics, name, email, and GitHub username, live on the General tab. They are synced from GitHub and shown read-only here.',
+      'Your profile basics, name, email, and Github username, live on the General tab. They are synced from Github and shown read-only here.',
   },
   {
     link: '/settings/notifications',
@@ -344,9 +345,9 @@ export function OnboardingTour() {
       actionsRender={(origin, info) =>
         info.current === lastStep ? (
           <div style={{ display: 'flex', gap: 8 }}>
-            <Button size="small" onClick={endTour}>
+            <ClassmojiButton className="btn-sm" onClick={endTour}>
               Skip for now
-            </Button>
+            </ClassmojiButton>
             <Button size="small" type="primary" onClick={finishLanding} loading={provisioning}>
               {provisioning ? 'Setting up your example course…' : 'Let’s go!'}
             </Button>

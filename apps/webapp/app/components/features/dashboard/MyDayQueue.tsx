@@ -1,6 +1,6 @@
-import { Card, Empty, Tag } from 'antd';
+import { Card, Empty } from 'antd';
+import { Avatar, Pill, type PillHue } from '@classmoji/ui-components';
 import { CardHeader } from '~/components';
-import UserAvatar from '~/components/shared/UserAvatar';
 
 export interface MyDayQueueRow {
   repositoryAssignmentId: string;
@@ -15,10 +15,11 @@ interface MyDayQueueProps {
   queue: MyDayQueueRow[];
 }
 
-function slaColor(ageDays: number): { color: string; label: string } {
-  if (ageDays > 7) return { color: 'red', label: `${ageDays}d` };
-  if (ageDays > 3) return { color: 'orange', label: `${ageDays}d` };
-  return { color: 'default', label: `${ageDays}d` };
+// >7d waiting = Rose (danger), >3d = Amber (warning), else Neutral.
+function slaColor(ageDays: number): { hue: PillHue; label: string } {
+  if (ageDays > 7) return { hue: 'rose', label: `${ageDays}d` };
+  if (ageDays > 3) return { hue: 'amber', label: `${ageDays}d` };
+  return { hue: 'neutral', label: `${ageDays}d` };
 }
 
 const MyDayQueue = ({ queue }: MyDayQueueProps) => {
@@ -41,7 +42,7 @@ const MyDayQueue = ({ queue }: MyDayQueueProps) => {
                 className="flex items-center gap-3 py-2 min-w-0"
                 data-testid="my-day-row"
               >
-                <UserAvatar
+                <Avatar
                   login={row.studentLogin}
                   image={row.studentImage}
                   name={row.studentName}
@@ -52,9 +53,9 @@ const MyDayQueue = ({ queue }: MyDayQueueProps) => {
                   <div className="text-sm text-ink-0 truncate">{displayName}</div>
                   <div className="text-xs text-ink-3 truncate">{row.assignmentTitle}</div>
                 </div>
-                <Tag color={sla.color} className="flex-shrink-0 tabular-nums">
+                <Pill hue={sla.hue} className="flex-shrink-0 tabular-nums">
                   {sla.label}
-                </Tag>
+                </Pill>
               </li>
             );
           })}

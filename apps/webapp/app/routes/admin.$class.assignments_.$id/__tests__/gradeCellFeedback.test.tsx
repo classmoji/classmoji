@@ -7,7 +7,8 @@
  *     of its own), filled when a text exists and empty when none; none on
  *     the viewer's own unreleased row; read-only (only where a text exists)
  *     when the viewer cannot write.
- *   - On the issue: `#N`, linking to the row's issue.
+ *   - On the issue: a message-bubble icon, linking to the row's issue (no
+ *     visible #N — the roster's own Issue column already names it).
  *   - On the pull request (not offered yet): nothing.
  */
 
@@ -19,18 +20,28 @@ vi.mock('react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('react-router')>()),
   useParams: () => ({ class: 'cs52' }),
   useFetcher: () => ({ submit: vi.fn(), state: 'idle', data: undefined }),
+  useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: '/admin/cs52/assignments/a-1' }),
 }));
-vi.mock('@classmoji/ui-components', () => ({
-  useCallout: () => ({ show: vi.fn(), update: vi.fn(), dismiss: vi.fn() }),
-}));
+vi.mock('@classmoji/ui-components', async importOriginal => {
+  const actual = await importOriginal<typeof import('@classmoji/ui-components')>();
+  return { ...actual, useCallout: () => ({ show: vi.fn(), update: vi.fn(), dismiss: vi.fn() }) };
+});
 vi.mock('~/hooks', () => ({
   useGlobalFetcher: () => ({ fetcher: { submit: vi.fn(), state: 'idle' }, notify: vi.fn() }),
+  useEvenColumnSpacing: (columns: unknown) => ({
+    columns,
+    scrollX: undefined,
+    tableLayout: 'auto' as const,
+    containerRef: { current: null },
+  }),
 }));
-vi.mock('~/components', () => ({
+vi.mock('~/components', async () => ({
   UserThumbnailView: ({ user }: { user: { name?: string } }) => <span>{user.name}</span>,
   TeamThumbnailView: () => null,
   RepositoryAssignmentStatus: () => <span>status</span>,
   EmojiGrader: () => <span>grader</span>,
+  TextLink: (await import('~/components/ui/links/TextLink')).default,
 }));
 vi.mock('~/components/features/grading/GradeBadges', () => ({
   default: () => <span data-testid="grade-badges" />,
@@ -130,7 +141,7 @@ const render = async (place: string, canWriteFeedback = true) => {
 const rowEl = (id: string) => container.querySelector(`tr[data-row-key="${id}"]`)!;
 const button = (id: string) =>
   rowEl(id).querySelector<HTMLButtonElement>('[data-testid="submission-feedback-button"]');
-const issueLink = (id: string) => rowEl(id).querySelector('[data-testid="issue-feedback-link"] a');
+const issueLink = (id: string) => rowEl(id).querySelector('[data-testid="issue-feedback-icon"] a');
 /** The index of the Grade column among the header cells. */
 const gradeColumn = () =>
   [...container.querySelectorAll('thead th')].findIndex(th => th.textContent === 'Grade');
@@ -169,10 +180,10 @@ describe('the Grade cell: feedback In Classmoji', () => {
 });
 
 describe('the Grade cell: other places', () => {
-  it('on the issue: #N, linking to the issue', async () => {
+  it('on the issue: an icon, linking to the issue, no second #N', async () => {
     await render('ISSUE');
     const link = issueLink('ada')!;
-    expect(link.textContent).toBe('#7');
+    expect(link.textContent).toBe('');
     expect(link.getAttribute('href')).toBe('https://github.com/acme/lab-ada/issues/7');
     expect(link.getAttribute('aria-label')).toBe('Feedback on issue #7');
     expect(button('ada')).toBeNull();

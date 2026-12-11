@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher, useRevalidator } from 'react-router';
-import { Button, Input, Modal } from 'antd';
-import { IconSearch } from '@tabler/icons-react';
+import { Button, Modal } from 'antd';
+import { Button as ClassmojiButton } from '@classmoji/ui-components';
+import SearchInput from '~/components/ui/inputs/SearchInput';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 import {
   ResponsiveContainer,
   PieChart,
@@ -138,9 +140,7 @@ const ContributorBreakdown = ({
     <div className="mb-6 space-y-6" data-testid="contributor-breakdown">
       {/* Pies */}
       <div>
-        <div className="text-xs uppercase tracking-wide text-ink-3 font-semibold mb-2">
-          Contribution Share
-        </div>
+        <Eyebrow className="mb-2">Contribution Share</Eyebrow>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div data-testid="commits-pie">
             <div className="text-xs text-ink-3 mb-1 text-center">Commits</div>
@@ -207,9 +207,7 @@ const ContributorBreakdown = ({
 
       {/* Stacked bar of commits per day by contributor */}
       <div>
-        <div className="text-xs uppercase tracking-wide text-ink-3 font-semibold mb-2">
-          Commits per Day by Contributor
-        </div>
+        <Eyebrow className="mb-2">Commits per Day by Contributor</Eyebrow>
         <div style={{ width: '100%', height: 220 }} data-testid="contributor-stacked-bar">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={perDay} margin={{ top: 12, right: 24, left: 0, bottom: 8 }}>
@@ -246,11 +244,11 @@ const ContributorBreakdown = ({
         data-testid="link-contributor-modal"
       >
         <div className="space-y-3">
-          <Input
-            prefix={<IconSearch size={16} />}
+          <SearchInput
+            query={search}
+            setQuery={setSearch}
             placeholder={`Search by name or ${web.isGitLab ? 'Gitlab username' : 'Github login'}`}
-            value={search}
-            onChange={e => setSearch(e.target.value)}
+            className=""
             allowClear
             data-testid="link-contributor-search"
           />
@@ -299,9 +297,9 @@ const ContributorBreakdown = ({
       {/* Unmatched contributors */}
       {unmatched.length > 0 && (
         <div data-testid="unmatched-contributors">
-          <div className="text-xs uppercase tracking-wide text-ink-3 font-semibold mb-2">
+          <Eyebrow className="mb-2">
             Unmatched {web.isGitLab ? 'commit authors' : 'Github logins'}
-          </div>
+          </Eyebrow>
           <div className="rounded-lg border border-gray-100 dark:border-gray-700 divide-y divide-gray-100 dark:divide-gray-700">
             {unmatched.map(u => (
               <div
@@ -319,13 +317,13 @@ const ContributorBreakdown = ({
                     · {u.commits} commit{u.commits === 1 ? '' : 's'}
                   </span>
                 </div>
-                <Button
-                  size="small"
+                <ClassmojiButton
+                  className="btn-sm"
                   onClick={() => setLinkTarget(u.login)}
                   data-testid={`link-student-${u.login}`}
                 >
                   Link to student
-                </Button>
+                </ClassmojiButton>
               </div>
             ))}
           </div>

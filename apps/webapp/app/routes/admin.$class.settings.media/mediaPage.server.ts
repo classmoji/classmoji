@@ -87,7 +87,7 @@ export interface MediaPageData {
    * What Pro would give this classroom. Sent from the loader rather than read
    * from the constant in the component, because importing the services barrel
    * into component code would drag Prisma and the S3 client into the browser
-   * bundle — the same rule `SlideKindChip` is written to.
+   * bundle — the same rule `SlideKindPill` is written to.
    */
   proQuotaBytes: number;
   items: MediaListItem[];

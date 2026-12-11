@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { createPortal } from 'react-dom';
 import type { EditorView } from 'prosemirror-view';
 
 import type { CommentsBridge } from './commentsBridge.ts';
@@ -13,6 +12,7 @@ import {
 } from './commentsPlugin.ts';
 import { occurrenceAt, quoteForSelection } from './quoteAnchor.ts';
 import { QUOTE_MAX, type NewThreadDraft } from './types.ts';
+import { buildScrollMessage } from '../../routes/$classroomSlug/embedBridge.ts';
 
 import './comments.css';
 
@@ -43,13 +43,24 @@ interface CommentsHostProps {
    * positioning of its own.
    */
   container: HTMLElement | null;
+  /**
+   * Same values `$classroomSlug/route.tsx` hands every embedded descendant
+   * via outlet context — passed down as plain props here, never read with
+   * `useOutletContext` directly: this component (reachable from `PageReader`,
+   * and so from the reader island and the class site, none of them a React
+   * Router app) must stay router-free. Omitted/false: the click-to-focus
+   * scroll below is a no-op, same as before this existed.
+   */
+  classroomSlug?: string;
+  embedParentOrigin?: string | null;
+  viewportTracking?: boolean;
 }
 
 const BLOCK_OUTER = '.bn-block-outer[data-id]';
 
 interface SelectionTarget {
   draft: NewThreadDraft;
-  /** Viewport position for the button. */
+  /** Position relative to `anchorRef`'s top-left — see `hover`'s same math. */
   x: number;
   y: number;
 }
@@ -146,7 +157,14 @@ export function selectionDraft(view: EditorView, range: Range): NewThreadDraft |
   };
 }
 
-export function CommentsHost({ editor, bridge, container }: CommentsHostProps) {
+export function CommentsHost({
+  editor,
+  bridge,
+  container,
+  classroomSlug,
+  embedParentOrigin = null,
+  viewportTracking = false,
+}: CommentsHostProps) {
   const snapshot = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot, bridge.getSnapshot);
   const { input, canWrite } = snapshot;
 
@@ -190,6 +208,17 @@ export function CommentsHost({ editor, bridge, container }: CommentsHostProps) {
     return () => container.removeEventListener('click', onClick);
   }, [container, bridge, editor]);
 
+  // Overlays are placed relative to this (zero-height, at the container's top-left)
+  // — DOCUMENT coordinates, not viewport ones: in the autoHeight embed (the webapp's
+  // own card, or the owner/teacher editor window) nothing inside this iframe actually
+  // scrolls — the HOST scrolls the whole (tall) iframe instead — so `position: fixed`
+  // plus `getBoundingClientRect()`/`window.innerWidth` math pins an overlay to
+  // wherever that spot happens to sit in the iframe's own (never-moving) box, which
+  // is usually off whatever slice of it the host currently has on screen. Anchor-
+  // relative `position: absolute` has no such assumption: it just stays where the
+  // content is, in both this mode and the peek drawer's genuinely-scrolling one.
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+
   // "Comment" under a selection inside one block.
   const [selection, setSelection] = useState<SelectionTarget | null>(null);
   useEffect(() => {
@@ -217,10 +246,11 @@ export function CommentsHost({ editor, bridge, container }: CommentsHostProps) {
         setSelection(null);
         return;
       }
+      const box = (anchorRef.current ?? container).getBoundingClientRect();
       setSelection({
         draft,
-        x: Math.min(Math.max(rect.left + rect.width / 2, 48), window.innerWidth - 48),
-        y: Math.min(rect.bottom + 8, window.innerHeight - 40),
+        x: rect.left + rect.width / 2 - box.left,
+        y: rect.bottom + 8 - box.top,
       });
     };
     const schedule = () => {
@@ -238,8 +268,6 @@ export function CommentsHost({ editor, bridge, container }: CommentsHostProps) {
     };
   }, [container, canWrite, editor]);
 
-  // Overlays are placed relative to this (zero-height, at the container's top-left).
-  const anchorRef = useRef<HTMLDivElement | null>(null);
   // Bubbles and the block button in the right margin (room for them) or in
   // the block's top-right corner (phones, full-width pages): see `relayout`.
   const outsideRef = useRef(false);
@@ -314,7 +342,27 @@ export function CommentsHost({ editor, bridge, container }: CommentsHostProps) {
     (blockId: string) => {
       const content = blockContentEl(blockId);
       if (!content) return false;
+      // A no-op in the auto-height embed (nothing in here scrolls; the host
+      // does — below), useful everywhere else: the canonical editor, the
+      // reader, a non-tracking embed with its own internal scrollbar.
       content.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      // `scrollIntoView` cannot reach across the cross-origin frame boundary
+      // into the host's own scroll container, which is what actually needs
+      // to move once the host owns scrolling (`viewportTracking`) — without
+      // this, only a thread whose block already happened to be on screen
+      // (typically the first one, read top to bottom) visibly jumps to.
+      // `content`'s own top, in this document's pixel coordinates, is
+      // exactly what nothing here has moved out from under it in that case.
+      if (viewportTracking && embedParentOrigin && classroomSlug && window.parent !== window) {
+        window.parent.postMessage(
+          buildScrollMessage({
+            classroomSlug,
+            top: content.getBoundingClientRect().top,
+            align: 'center',
+          }),
+          embedParentOrigin
+        );
+      }
       setFlash(previous => ({
         key: (previous?.key ?? 0) + 1,
         blockId,
@@ -324,7 +372,7 @@ export function CommentsHost({ editor, bridge, container }: CommentsHostProps) {
       flashTimer.current = window.setTimeout(() => setFlash(null), 1800);
       return true;
     },
-    [blockContentEl, flashBox]
+    [blockContentEl, flashBox, viewportTracking, embedParentOrigin, classroomSlug]
   );
   useEffect(() => bridge.attachHost({ focusBlock }), [bridge, focusBlock]);
 
@@ -434,34 +482,36 @@ export function CommentsHost({ editor, bridge, container }: CommentsHostProps) {
           </svg>
         </button>
       )}
-      {selection &&
-        createPortal(
-          <button
-            type="button"
-            // Keep the selection while the button is pressed.
-            onMouseDown={event => event.preventDefault()}
-            onClick={startFromSelection}
-            className="fixed z-[60] -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-gray-900 px-3 py-1.5 text-xs font-medium text-white shadow-lg ring-1 ring-black/10 hover:bg-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-white dark:text-gray-900 dark:ring-white/20 dark:hover:bg-gray-200"
-            style={{ left: selection.x, top: selection.y }}
-            aria-label="Comment on the selected text"
+      {selection && (
+        <button
+          type="button"
+          // Keep the selection while the button is pressed.
+          onMouseDown={event => event.preventDefault()}
+          onClick={startFromSelection}
+          // Over the page's own sticky chrome (z-30 to z-[45]), which would
+          // cover it when a selection sits near it. That is also over
+          // BlockNote's block menu, which portals into the side menu's own
+          // z-index 20 wrapper, so the button goes away while that menu is open.
+          className="[body:has(.bn-drag-handle-menu)_&]:hidden absolute z-50 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-gray-900 px-3 py-1.5 text-xs font-medium text-white shadow-lg ring-1 ring-black/10 hover:bg-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-white dark:text-gray-900 dark:ring-white/20 dark:hover:bg-gray-200"
+          style={{ left: selection.x, top: selection.y }}
+          aria-label="Comment on the selected text"
+        >
+          <svg
+            aria-hidden="true"
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           >
-            <svg
-              aria-hidden="true"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M3 20l1.3 -3.9a9 8 0 1 1 3.4 2.9l-4.7 1" />
-            </svg>
-            Comment
-          </button>,
-          document.body
-        )}
+            <path d="M3 20l1.3 -3.9a9 8 0 1 1 3.4 2.9l-4.7 1" />
+          </svg>
+          Comment
+        </button>
+      )}
     </div>
   );
 }

@@ -11,9 +11,9 @@ import {
  * Assistant Grading Queue Tests
  *
  * Covers /assistant/$class/grading: header, search, the "My assigned only" Ant
- * Switch (checked by default), and the role="tab" <button>s (Overview,
- * Submitted, Unsubmitted, Needs grading, Graded, Overdue, All) — the active tab
- * carries aria-selected="true" / data-active="true". Includes empty-state
+ * Switch (checked by default), and the role="tab" <button>s (Needs attention,
+ * Submitted, Ungraded, Graded, Late, Not submitted, All) — the active
+ * tab carries aria-selected="true" / data-active="true". Includes empty-state
  * fallbacks.
  */
 
@@ -44,15 +44,7 @@ test.describe('Grading Queue Tabs', () => {
   });
 
   test('displays all grading queue tabs', async ({ authenticatedPage: page }) => {
-    for (const key of [
-      'overview',
-      'submitted',
-      'unsubmitted',
-      'ungraded',
-      'graded',
-      'overdue',
-      'all',
-    ]) {
+    for (const key of ['overview', 'submitted', 'ungraded', 'graded', 'late', 'missing', 'all']) {
       await expect(page.getByTestId(`grading-tab-${key}`)).toBeVisible();
     }
   });
@@ -62,7 +54,7 @@ test.describe('Grading Queue Tabs', () => {
   });
 
   // Each non-default tab: clicking it marks it active and the previous one inactive.
-  for (const key of ['submitted', 'unsubmitted', 'ungraded', 'graded', 'overdue', 'all']) {
+  for (const key of ['submitted', 'ungraded', 'graded', 'late', 'missing', 'all']) {
     test(`can switch to the ${key} tab`, async ({ authenticatedPage: page }) => {
       await page.getByTestId(`grading-tab-${key}`).click();
       await expect(page.getByTestId(`grading-tab-${key}`)).toHaveAttribute('aria-selected', 'true');

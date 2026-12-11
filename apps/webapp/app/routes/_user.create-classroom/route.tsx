@@ -1,14 +1,17 @@
 import { redirect, useNavigate, useFetcher, useSearchParams, useRevalidator } from 'react-router';
 import { GithubOutlined } from '@ant-design/icons';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import SegmentedControl from '~/components/ui/SegmentedControl';
 import { fallbackMode } from '~/utils/sessionMode.server';
 import { useState, useEffect, useRef } from 'react';
 import { useForm, FormProvider } from 'react-hook-form';
 import { App, Button, Card, Alert, Steps, Spin } from 'antd';
+import { Button as AppButton } from '@classmoji/ui-components';
 
 import { getAuthSession, clearRevokedToken } from '@classmoji/auth/server';
 import { useGlobalFetcher, useGitHubAppInstallPopup } from '~/hooks';
 import { ClassmojiService, GitHubProvider } from '@classmoji/services';
+import { isTriggerConfigured } from '@classmoji/services/trigger-config';
 import { ActionTypes } from '~/constants';
 import getPrisma from '@classmoji/database';
 import { defaultContentRepoName, suggestContentNamespace } from '@classmoji/utils';
@@ -209,6 +212,9 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   // and off it the wizard says what needs Pro. The action re-decides the quiz
   // copy on the created classroom (`classroomImport.quizzesCopyable`).
   const quizzesOffered = ClassmojiService.entitlement.isQuizRuntimeConfigured();
+  // Where the template copies run: the Review step shows their lines only
+  // where they would (the plan's rule, `importPlanLines`).
+  const backgroundAvailable = isTriggerConfigured();
   const onPro =
     subscription.tier === 'PRO' && ClassmojiService.subscription.isSubscriptionActive(subscription);
 
@@ -231,6 +237,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     importableClassrooms,
     githubAppName: process.env.GITHUB_APP_NAME,
     quizzesOffered,
+    backgroundAvailable,
     onPro,
   };
 };
@@ -240,36 +247,34 @@ type CreateClassroomData = Extract<Route.ComponentProps['loaderData'], { require
 /** Github / Gitlab: which side the new classroom goes on. */
 const ProviderSwitch = ({ current }: { current: 'github' | 'gitlab' }) => {
   const navigate = useNavigate();
-  // Buttons, not links: the global link color would turn them blue.
-  const option = (value: 'github' | 'gitlab', label: React.ReactNode) => (
-    <button
-      type="button"
-      aria-pressed={current === value}
-      onClick={() => navigate(`/create-classroom?provider=${value}`, { replace: true })}
-      className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
-        current === value
-          ? 'bg-white dark:bg-neutral-800 text-gray-900 dark:text-gray-100 shadow-sm'
-          : 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100'
-      }`}
-    >
-      {label}
-    </button>
-  );
+  // A plain switch between the two providers, not a tablist over page
+  // content: SegmentedControl's 'toggle' look (buttons, not links — the
+  // global link color would turn them blue).
   return (
-    <div className="mb-6 inline-flex gap-1 rounded-lg bg-stone-100 dark:bg-neutral-900 p-1">
-      {option(
-        'github',
-        <>
-          <GithubOutlined className="text-gray-900 dark:text-gray-100" /> Github
-        </>
-      )}
-      {option(
-        'gitlab',
-        <>
-          <GitlabLogo size={14} /> Gitlab
-        </>
-      )}
-    </div>
+    <SegmentedControl
+      variant="toggle"
+      className="mb-6"
+      activeKey={current}
+      onChange={value => navigate(`/create-classroom?provider=${value}`, { replace: true })}
+      items={[
+        {
+          key: 'github',
+          label: (
+            <>
+              <GithubOutlined className="text-gray-900 dark:text-gray-100" /> Github
+            </>
+          ),
+        },
+        {
+          key: 'gitlab',
+          label: (
+            <>
+              <GitlabLogo size={14} /> Gitlab
+            </>
+          ),
+        },
+      ]}
+    />
   );
 };
 
@@ -330,7 +335,14 @@ const CreateClassroomForm = ({
   loaderData: CreateClassroomData;
   providerSwitch: React.ReactNode;
 }) => {
-  const { gitOrgs, importableClassrooms, githubAppName, quizzesOffered, onPro } = loaderData;
+  const {
+    gitOrgs,
+    importableClassrooms,
+    githubAppName,
+    quizzesOffered,
+    backgroundAvailable,
+    onPro,
+  } = loaderData;
   const navigate = useNavigate();
   const { fetcher, notify } = useGlobalFetcher();
   const { message } = App.useApp();
@@ -421,6 +433,7 @@ const CreateClassroomForm = ({
     slides: true,
     modules: true,
     forms: true,
+    lexicon: true,
     duplicateTemplates: true,
   });
 
@@ -524,7 +537,8 @@ const CreateClassroomForm = ({
     let importConfig = null;
     const anySelection = selectedModules.size > 0 || Object.values(importSelections).some(Boolean);
     if (importEnabled && sourceClassroomId && anySelection) {
-      const { pages, slides, modules, forms, duplicateTemplates, ...config } = importSelections;
+      const { pages, slides, modules, forms, lexicon, duplicateTemplates, ...config } =
+        importSelections;
       importConfig = {
         sourceClassroomId,
         repositories: Array.from(selectedModules.entries()).map(([id, cfg]) => ({
@@ -532,7 +546,7 @@ const CreateClassroomForm = ({
           includeQuizzes: cfg.includeQuizzes || false,
         })),
         config,
-        content: { pages, slides, modules, forms, duplicateTemplates },
+        content: { pages, slides, modules, forms, lexicon, duplicateTemplates },
       };
     }
 
@@ -578,11 +592,11 @@ const CreateClassroomForm = ({
         ) : (
           <Alert
             type="warning"
-            title="No GitHub Organizations Available"
+            title="No Github Organizations Available"
             description={
               <div>
                 <p className="mb-4">
-                  You need to install the Classmoji GitHub App on a GitHub organization before you
+                  You need to install the Classmoji Github App on a Github organization before you
                   can create a classroom.
                 </p>
                 <Button
@@ -591,7 +605,7 @@ const CreateClassroomForm = ({
                   loading={isRefreshing}
                   className="p-0"
                 >
-                  Install GitHub App on an Organization
+                  Install Github App on an Organization
                 </Button>
               </div>
             }
@@ -642,24 +656,25 @@ const CreateClassroomForm = ({
                 selectedModules={selectedModules}
                 importSelections={importSelections}
                 quizzesOffered={quizzesOffered}
+                backgroundAvailable={backgroundAvailable}
                 onPro={onPro}
               />
             )}
 
             <div className="flex justify-between mt-8">
-              <div>{currentStep > 0 && <Button onClick={handlePrev}>Previous</Button>}</div>
+              <div>{currentStep > 0 && <AppButton onClick={handlePrev}>Previous</AppButton>}</div>
               <div className="flex gap-3">
                 {currentStep === 0 && (
-                  <Button onClick={() => navigate('/select-organization')}>Cancel</Button>
+                  <AppButton onClick={() => navigate('/select-organization')}>Cancel</AppButton>
                 )}
                 {currentStep < 2 ? (
-                  <Button
-                    type="primary"
+                  <AppButton
+                    variant="primary"
                     onClick={handleNext}
                     disabled={currentStep === 0 && slugIsTaken}
                   >
                     Next
-                  </Button>
+                  </AppButton>
                 ) : (
                   <Button
                     type="primary"
@@ -678,7 +693,7 @@ const CreateClassroomForm = ({
       {gitOrgs.length > 0 && (
         <div className="mt-6 text-center">
           <Button type="link" onClick={openInstallPopup} loading={isRefreshing} className="text-sm">
-            Install GitHub App on another organization
+            Install Github App on another organization
           </Button>
         </div>
       )}

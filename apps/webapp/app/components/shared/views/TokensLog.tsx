@@ -1,16 +1,19 @@
-import { Table, Tag, Button } from 'antd';
+import { Table } from 'antd';
 import dayjs from 'dayjs';
 import { IconCoin } from '@tabler/icons-react';
 import { transactionAssignmentTitle } from '@classmoji/utils';
+import { Avatar, Pill, type PillHue } from '@classmoji/ui-components';
 
 import { useRole, useGlobalFetcher } from '~/hooks';
-import UserAvatar from '~/components/shared/UserAvatar';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
-const colors: Record<string, string> = {
-  PURCHASE: 'red',
-  GAIN: 'green',
-  REMOVAL: 'orange',
-  REFUND: 'blue',
+// GAIN and REFUND both add to the balance (Mint/Indigo); PURCHASE and REMOVAL
+// both spend it (Honey/Rose).
+const HUES: Record<string, PillHue> = {
+  PURCHASE: 'honey',
+  GAIN: 'mint',
+  REMOVAL: 'rose',
+  REFUND: 'indigo',
 };
 
 interface TokenTransaction {
@@ -78,9 +81,9 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
         const type = record.type as string;
         return (
           <div className="flex items-center gap-2">
-            <Tag color={colors[type]} variant="filled">
+            <Pill hue={HUES[type]}>
               {type.charAt(0).toUpperCase() + type.slice(1).toLowerCase()}
-            </Tag>
+            </Pill>
             {record.is_cancelled && <span className="text-red-500 text-xs">Cancelled</span>}
           </div>
         );
@@ -101,7 +104,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       render: (student: Record<string, unknown>) => {
         return (
           <div className="flex items-center gap-2">
-            <UserAvatar
+            <Avatar
               image={student.avatar_url as string | null}
               name={student.name as string | null}
               login={student.login as string | null}
@@ -126,7 +129,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       width: 100,
       render: (amount: number, record: TokenTransaction) => {
         const isSpent = record.type === 'PURCHASE' || record.type === 'REMOVAL';
-        const color = colors[record.type as string];
+        const color = `var(--${HUES[record.type as string]}-ink)`;
         return (
           <div className="flex items-center gap-1">
             <IconCoin size={16} color={color} />
@@ -167,23 +170,25 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       width: 300,
     },
     {
-      title: 'Action(s)',
+      title: 'Actions',
       key: 'actions',
       hidden: role !== 'STUDENT',
       render: (transaction: TokenTransaction) => {
         if (transaction.is_cancelled) return null;
         if (transaction.type !== 'PURCHASE') return null;
 
+        // Cancelling a purchase is destructive and irreversible, so it uses
+        // the same red Delete slot (with its Popconfirm) as a real delete,
+        // just relabeled.
+        const busy = fetcher!.state === 'loading' || fetcher!.state === 'submitting';
         return (
-          <Button
-            type="link"
-            danger
-            className="pl-0"
-            onClick={() => onCancelTransaction(transaction)}
-            disabled={fetcher!.state === 'loading' || fetcher!.state === 'submitting'}
-          >
-            Cancel
-          </Button>
+          <TableActionButtons
+            onDelete={() => onCancelTransaction(transaction)}
+            deleteLabel="Cancel"
+            deleteConfirmTitle="Cancel purchase"
+            deleteConfirmDescription="Are you sure you want to cancel this purchase? This cannot be undone."
+            disabled={busy}
+          />
         );
       },
     },

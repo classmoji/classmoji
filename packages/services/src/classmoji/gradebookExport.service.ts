@@ -76,7 +76,8 @@ export const buildGradebookExport = async (classroom: {
     assignments,
     quizItems,
   ] = await Promise.all([
-    findRepositoriesPerStudent(classroom),
+    // Real students only: the test student never reaches an export.
+    findRepositoriesPerStudent(classroom, { realOnly: true }),
     findEmojiMappingsByClassroomId(classroom.id) as Promise<Record<string, number>>,
     findLetterGradeMappingsByClassroomId(classroom.id),
     findMembershipsByClassroomId(classroom.id, 'STUDENT'),

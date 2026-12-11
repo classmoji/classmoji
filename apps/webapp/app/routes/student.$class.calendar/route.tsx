@@ -7,6 +7,7 @@ import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { buildCalendarUrl, getCalendarDateRange } from '~/utils/calendar.server';
 import CalendarSubscriptionCard from '~/components/features/calendar/CalendarSubscriptionCard';
+import PageTitle from '~/components/ui/display/PageTitle';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import EventCard from '~/components/features/calendar/EventCard';
 import EventLinks from '~/components/features/calendar/EventLinks';
@@ -126,7 +127,7 @@ const StudentCalendar = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Calendar</h1>
+        <PageTitle>Calendar</PageTitle>
         <span data-tour="calendar-subscribe">
           <CalendarSubscriptionCard subscriptionUrl={subscriptionUrl} />
         </span>

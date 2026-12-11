@@ -67,9 +67,12 @@ describe('UpNextCard', () => {
         type: 'REPO',
         title: 'Lab 2',
         status: 'NOT_SUBMITTED',
-        href: 'https://github.com/org/lab-2/issues/1',
-        external: true,
-        action: { kind: 'OPEN', href: 'https://github.com/org/lab-2/issues/1' },
+        // The in-app windowed instructions screen, not the git host directly
+        // (resolveRepoAssignmentHref) — so this button navigates in-app now,
+        // unlike the form's (still external, out of scope for this feature).
+        href: '/student/intro-101/assignments/repo',
+        external: false,
+        action: { kind: 'OPEN', href: '/student/intro-101/assignments/repo' },
       }),
       row({
         assignmentId: 'form',
@@ -87,14 +90,48 @@ describe('UpNextCard', () => {
     for (const text of ['Recursion quiz', 'Pointers quiz', 'Lab 2', 'Team sign-up']) {
       expect(html).toContain(text);
     }
-    for (const tag of ['>QUIZ<', '>REPO<', '>FORM<']) expect(html).toContain(tag);
+    for (const tag of ['>Quiz<', '>Repo<', '>Form<']) expect(html).toContain(tag);
     expect(html).toContain('>Start quiz<');
     expect(html).toContain('>Resume<');
-    expect(html).toContain('href="https://github.com/org/lab-2/issues/1"');
+    expect(html).toContain('href="/student/intro-101/assignments/repo"');
     expect(html).toContain('>Open<');
     expect(html).toContain('href="https://pages.test/intro-101/forms/signup"');
     expect(html).toContain('>Fill out<');
     expect(html).toContain('href="/student/intro-101/assignments"');
+  });
+
+  it('opens a REPO row in-app and a FORM row same-tab, neither in a new tab', () => {
+    const html = render([
+      row({
+        assignmentId: 'repo',
+        type: 'REPO',
+        title: 'Lab 2',
+        status: 'NOT_SUBMITTED',
+        href: '/student/intro-101/assignments/repo',
+        external: false,
+        action: { kind: 'OPEN', href: '/student/intro-101/assignments/repo' },
+      }),
+      row({
+        assignmentId: 'form',
+        type: 'FORM',
+        title: 'Team sign-up',
+        status: 'NOT_SUBMITTED',
+        href: 'https://pages.test/intro-101/forms/signup',
+        external: true,
+        action: { kind: 'FILL_OUT', href: 'https://pages.test/intro-101/forms/signup' },
+      }),
+    ]);
+
+    const repoTag = html.match(/<a[^>]*href="\/student\/intro-101\/assignments\/repo"[^>]*>/)?.[0];
+    expect(repoTag).toBeDefined();
+    expect(repoTag).not.toContain('target="_blank"');
+    const formTag = html.match(
+      /<a[^>]*href="https:\/\/pages\.test\/intro-101\/forms\/signup"[^>]*>/
+    )?.[0];
+    expect(formTag).toBeDefined();
+    // A form is still a deliberate, in-place navigation to the one thing
+    // clicked — same tab, like the REPO row, not a popup.
+    expect(formTag).not.toContain('target="_blank"');
   });
 
   it("links a row's pages and decks under its module", () => {

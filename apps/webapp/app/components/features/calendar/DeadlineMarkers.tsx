@@ -235,9 +235,13 @@ export const DeadlinePills = ({ groups, onEventClick }: DeadlinePillsProps) => (
               // reader, in a name that says what kind of thing this is.
               title={label}
               aria-label={`Deadline: ${title}, due ${time}`}
-              className="pointer-events-auto max-w-[70%] truncate rounded-full border border-rose-300 dark:border-rose-700/70 bg-rose-100 dark:bg-rose-900/60 px-1.5 py-0.5 text-[0.65rem] font-medium leading-none text-rose-800 dark:text-rose-200 shadow-sm hover:bg-rose-200 dark:hover:bg-rose-900 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+              // On a solid ground: a dark-mode pill is see-through, and this sits
+              // over the calendar's blocks.
+              className="pointer-events-auto inline-flex max-w-[70%] rounded-full bg-panel shadow-sm"
             >
-              {label}
+              <span className="pill pill-button pill-rose max-w-full">
+                <span className="truncate">{label}</span>
+              </span>
             </button>
           );
         })}

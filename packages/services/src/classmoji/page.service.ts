@@ -1,7 +1,8 @@
 import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, { USER_PUBLIC_SELECT } from '@classmoji/database';
-import { titleToIdentifier, RESERVED_PAGE_SLUGS, withLogins } from '@classmoji/utils';
+import { titleToIdentifier, isUsableSitePageSlug, withLogins } from '@classmoji/utils';
 import { uniqueViolationTarget } from './uniqueViolation.ts';
+import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 import { ContentService } from '../content/ContentService.ts';
 import { getGitProvider } from '../git/index.ts';
 import type { GitLabProvider } from '../git/GitLabProvider.ts';
@@ -11,6 +12,7 @@ import {
   shouldCreatePrivateContentRepo,
 } from './contentDelivery.service.ts';
 import { indexOneFile } from './contentIndex.service.ts';
+import { recordTermUsesFromContent } from './lexicon.service.ts';
 import * as contentManifestService from './contentManifest.service.ts';
 import * as notificationService from './notification.service.ts';
 import { assertCanCreateContent } from './planLimits.ts';
@@ -98,15 +100,43 @@ export function isPageSlugConflict(error: unknown): boolean {
  *
  * A base that lands on a RESERVED_PAGE_SLUGS entry is skipped rather than
  * offered: `{subdomain}/app` and `{subdomain}/schedule` belong to the platform,
- * so a page titled "Schedule" starts at `schedule-2`.
+ * so a page titled "Schedule" starts at `schedule-2`. So is an id-shaped base
+ * (a title that is a uuid): the site reads `/{segment}` slug first, so that
+ * slug would take the address of the page whose id it is. Such a title starts
+ * at `{uuid}-2`. Both are `isUsableSitePageSlug`, the rule site links read.
+ *
+ * `keep` is a slug the page already holds elsewhere: an imported page's
+ * slug in its source classroom. It goes first, so the copy keeps its address
+ * (`{subdomain}/{slug}`) wherever the target leaves it free, and only a taken
+ * one falls back to the title's candidates. A title can differ from the slug
+ * it was created with (a renamed page keeps its slug), so without it a copy
+ * of a renamed page got a new address. Empty, reserved or id-shaped, it is not
+ * offered.
+ *
+ * `avoid` holds the slugs the other pages of the same import keep. The title's
+ * candidates in it go last, so a page that falls back never takes the address
+ * a page imported after it would keep. Last rather than dropped: a title whose
+ * every other candidate is taken still gets one, as it did before.
  */
-export function pageSlugCandidates(title: string): string[] {
+export function pageSlugCandidates(title: string, { keep, avoid }: PageSlugOptions = {}): string[] {
+  const kept = isUsableSitePageSlug(keep) ? keep : null;
   const base = titleToIdentifier(title);
-  if (!base) return [];
+  const fromTitle: string[] = [];
+  if (base) {
+    if (isUsableSitePageSlug(base)) fromTitle.push(base);
+    for (let n = 2; n <= PAGE_SLUG_MAX_SUFFIX; n++) fromTitle.push(`${base}-${n}`);
+  }
+  const rest = fromTitle.filter(slug => slug !== kept);
+  const ordered = avoid
+    ? [...rest.filter(slug => !avoid.has(slug)), ...rest.filter(slug => avoid.has(slug))]
+    : rest;
+  return kept ? [kept, ...ordered] : ordered;
+}
 
-  const candidates = RESERVED_PAGE_SLUGS.has(base) ? [] : [base];
-  for (let n = 2; n <= PAGE_SLUG_MAX_SUFFIX; n++) candidates.push(`${base}-${n}`);
-  return candidates;
+/** What an import passes to the slug walker: see `pageSlugCandidates`. */
+export interface PageSlugOptions {
+  keep?: string | null;
+  avoid?: ReadonlySet<string>;
 }
 
 const CREATE_INCLUDE = {
@@ -140,20 +170,26 @@ const CREATE_INCLUDE = {
  * `createWithUniqueClassroomSlug` in classroomSlug.ts.
  *
  * Callback-shaped rather than a create() wrapper so the import paths — which
- * write columns create() does not carry (width, menu_order, header_image_*) and
+ * write columns create() does not carry (width, header_image_*) and
  * sometimes hold their own PrismaClient — get the identical allocation rule
  * instead of a second, drifting copy.
+ *
+ * `options.keep` is tried first (an import passes the source page's slug),
+ * and the title's candidates in `options.avoid` go last: see
+ * `pageSlugCandidates`. A taken one is walked past like any candidate.
  *
  * @throws an Error with `code = PAGE_SLUG_UNAVAILABLE` when every candidate is taken.
  */
 export async function createWithUniquePageSlug<T>(
   title: string,
-  write: (slug: string | null) => Promise<T>
+  write: (slug: string | null) => Promise<T>,
+  options: PageSlugOptions = {}
 ): Promise<T> {
-  const candidates = pageSlugCandidates(title);
+  const candidates = pageSlugCandidates(title, options);
 
-  // Title with no usable characters (an emoji, punctuation). NULL, not '': the
-  // page simply has no site URL and stays reachable by id.
+  // Title with no usable characters (an emoji, punctuation), and nothing to
+  // keep. NULL, not '': the page simply has no site URL and stays reachable
+  // by id.
   if (candidates.length === 0) return write(null);
 
   for (const candidate of candidates) {
@@ -165,6 +201,10 @@ export async function createWithUniquePageSlug<T>(
       if (!isPageSlugConflict(error)) throw error;
     }
   }
+
+  // Only the kept slug was on offer and it is taken: the title gives no slug,
+  // so the page gets none, as it would have with nothing to keep.
+  if (!titleToIdentifier(title)) return write(null);
 
   throw Object.assign(
     new Error(
@@ -192,7 +232,6 @@ export async function create(values: Prisma.PageUncheckedCreateInput) {
     created_by: safeValues.created_by,
     is_draft: safeValues.is_draft ?? true,
     is_public: safeValues.is_public ?? false,
-    show_in_student_menu: safeValues.show_in_student_menu ?? false,
   };
 
   return withLogins(
@@ -727,6 +766,14 @@ export async function createPage({
       });
     }
 
+    // The lexicon terms the new page marks, from the content.json it
+    // committed. Never throws, so it cannot fail the create.
+    await recordTermUsesFromContent({
+      classroomId: ctx.classroom.id,
+      pageId: page.id,
+      content: bodies.get(jsonPath),
+    });
+
     return page;
   } catch (dbError) {
     console.error('Failed to save page to database:', dbError);
@@ -865,22 +912,35 @@ export async function findByAssignment(assignmentId: string) {
  * Keyed by assignment id; assignments with no linked page are absent. With
  * `classroomId`, only that classroom's pages count (links are not checked
  * against the classroom when they are written), so a valid link lower in the
- * order is still found.
+ * order is still found. Each page carries `is_draft`, so a caller that must
+ * not show a draft (the student-facing instructions screen) can treat its
+ * pick as absent instead of silently falling through to a lower-order link —
+ * a pin is a promise about one specific page, not "whichever page is
+ * published", so this never substitutes a different, lower-priority link.
+ *
+ * Only an explicit pin (`order: -1`) is a real guarantee: with no pin, every
+ * linked page sits at the column default `0` and the pick falls to
+ * `created_at`, which several pages linked in the same save share (`syncContentLinks`'s
+ * `createMany` writes them in one statement, so they share one `now()`). The
+ * final `id` tiebreak below only keeps that case deterministic across reads —
+ * it does not mean the "first" one is the teacher's intended page. A caller
+ * that must promise a specific page needs the pin, not this fallback.
  */
 export async function findFirstLinkedByAssignmentIds(
   assignmentIds: string[],
   { classroomId }: { classroomId?: string } = {}
 ) {
-  const result: Record<string, { id: string; title: string }> = {};
+  const result: Record<string, { id: string; title: string; is_draft: boolean }> = {};
   if (assignmentIds.length === 0) return result;
 
+  const pageFilter = classroomId ? { classroom_id: classroomId } : {};
   const pageLinks = await getPrisma().pageLink.findMany({
     where: {
       assignment_id: { in: assignmentIds },
-      ...(classroomId ? { page: { classroom_id: classroomId } } : {}),
+      ...(Object.keys(pageFilter).length ? { page: pageFilter } : {}),
     },
-    select: { assignment_id: true, page: { select: { id: true, title: true } } },
-    orderBy: [{ order: 'asc' }, { created_at: 'asc' }],
+    select: { assignment_id: true, page: { select: { id: true, title: true, is_draft: true } } },
+    orderBy: LINKED_RESOURCE_ORDER_BY,
   });
 
   for (const link of pageLinks) {
@@ -979,14 +1039,13 @@ export async function unlinkPage(
  */
 export async function update(
   pageId: string,
-  updates: Pick<Prisma.PageUncheckedUpdateInput, 'title' | 'content_path' | 'show_in_student_menu'>
+  updates: Pick<Prisma.PageUncheckedUpdateInput, 'title' | 'content_path'>
 ) {
   const page = await getPrisma().page.update({
     where: { id: pageId },
     data: {
       title: updates.title,
       content_path: updates.content_path,
-      show_in_student_menu: updates.show_in_student_menu,
       updated_at: new Date(),
     },
     include: {
@@ -1127,14 +1186,7 @@ export async function findByContentPath(
 }
 
 /** The metadata fields `quickUpdateRecorded` compares with the values they replace. */
-const RECORDED_PAGE_FIELDS = [
-  'title',
-  'width',
-  'is_draft',
-  'is_public',
-  'show_in_student_menu',
-  'menu_order',
-] as const;
+const RECORDED_PAGE_FIELDS = ['title', 'width', 'is_draft', 'is_public'] as const;
 type RecordedPageField = (typeof RECORDED_PAGE_FIELDS)[number];
 
 /**
@@ -1149,8 +1201,8 @@ const PAGE_UPDATE_TX = {
 };
 
 /**
- * `quickUpdate` of metadata fields (title, width, draft, public, student
- * menu), also answering which of them this write changed: the stored values
+ * `quickUpdate` of metadata fields (title, width, draft, public), also
+ * answering which of them this write changed: the stored values
  * it replaced, read under the page row's lock in the write's own transaction,
  * compared with what it wrote. FOR NO KEY UPDATE, the lock a plain UPDATE of
  * these columns takes: it waits for another write of the page, not for an
@@ -1171,8 +1223,6 @@ export async function quickUpdateRecorded(
         width: true,
         is_draft: true,
         is_public: true,
-        show_in_student_menu: true,
-        menu_order: true,
       },
     });
     const page = await tx.page.update({
@@ -1234,35 +1284,28 @@ export async function quickUpdate(pageId: string, updates: Prisma.PageUncheckedU
 
 /**
  * The page a classroom's student start page names, when students may land on
- * it: a page OF THAT CLASSROOM, in the student menu and published. Read with
- * every condition in the query, so another classroom's page is never read.
- * Null otherwise (the start page then falls back to the dashboard).
+ * it: a page OF THAT CLASSROOM, published. Read with every condition in the
+ * query, so another classroom's page is never read. Null otherwise (the start
+ * page then falls back to the dashboard).
  */
 export async function findStudentStartPage(classroomId: string, pageId: string) {
   return getPrisma().page.findFirst({
-    where: { id: pageId, classroom_id: classroomId, show_in_student_menu: true, is_draft: false },
+    where: { id: pageId, classroom_id: classroomId, is_draft: false },
     select: { id: true },
   });
 }
 
 /**
- * Find pages that should appear in student menu
+ * A classroom's published pages, by title: the list students read (the
+ * student Pages list, the MCP pages listing for students and assistants) and
+ * the choices for the student start page.
  */
-export async function findForStudentMenu(classroomId: string) {
+export async function findPublishedForClassroom(
+  classroomId: string
+): Promise<Array<{ id: string; title: string }>> {
   return getPrisma().page.findMany({
-    where: {
-      classroom_id: classroomId,
-      show_in_student_menu: true,
-      is_draft: false, // Only show published pages
-    },
-    orderBy: [
-      { menu_order: 'asc' }, // Null values go last
-      { title: 'asc' }, // Then alphabetically
-    ],
-    select: {
-      id: true,
-      title: true,
-      menu_order: true,
-    },
+    where: { classroom_id: classroomId, is_draft: false },
+    orderBy: { title: 'asc' },
+    select: { id: true, title: true },
   });
 }

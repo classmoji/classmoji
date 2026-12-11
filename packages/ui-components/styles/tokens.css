@@ -22,16 +22,15 @@
   --accent-soft-2: #c8e6d2;
   --accent-ink: #14532d;
 
+  /* Danger — Button's danger variant (.btn-danger): the same solid-fill
+     shape as primary, antd's own default error red in place of --accent.
+     Same value in both modes, like --accent. */
+  --danger: #ff4d4f;
+  --danger-hover: #d9363e;
+
   /* The click burst's rays (src/clickBurst): the accent; 2px lines need a
      lighter green on a dark page (see .dark). */
   --burst-color: var(--accent);
-
-  /* Legacy aliases — keep working */
-  --violet: var(--accent);
-  --violet-hover: var(--accent-hover);
-  --violet-soft: var(--accent-soft);
-  --violet-soft-2: var(--accent-soft-2);
-  --violet-ink: var(--accent-ink);
 
   /* Light-blue sky neutrals */
   --paper: #eaf0fb;
@@ -45,6 +44,29 @@
   --line-2: #c9d0de;
   --line-strong: #a7afbf;
   --line-cool: #e5e7ef;
+
+  /* .btn's border/text, pinned to antd's real default-button colors
+     (config/antd.ts's defaultBorderColor/defaultColor) rather than
+     --line-2/--ink-0, so the two systems render identically without
+     changing any other surface that reads those shared tokens. .btn itself
+     is transparent now (components.css), so --btn-bg only still matters
+     for a real antd Button on a white card/modal (components.css's
+     .ant-btn-color-default override). */
+  --btn-bg: #ffffff;
+  --btn-border: #d2d9e0;
+  --btn-text: #000000;
+  /* Quiet hover, no color change — now the exact same values as the sign-in
+     page's provider buttons (signInStyles.ts's optionButton:
+     hover:bg-panel-hover hover:border-line-strong), matching dark mode's own
+     --btn-hover-bg/-border below rather than diverging from them. A prior
+     version of this token used its own warm-neutral (stone), near-invisible
+     translucent tint instead, reasoned as friendlier to a button sitting
+     directly on --bg-page — corrected after comparing live against the
+     sign-in buttons' own look, asked for by name as the one to match. The
+     accent still shows up too, but only as the brief click wave
+     (components.css's --burst-color box-shadow). */
+  --btn-hover-bg: var(--panel-hover);
+  --btn-hover-border: var(--line-strong);
 
   --ink-0: #14151a;
   --ink-1: #2b2d35;
@@ -60,6 +82,10 @@
      is, so it stays visible under the background presets and glass mode. */
   --sidebar-hover: rgba(20, 21, 26, 0.08);
   --bar-track: #e4e8f1;
+  /* A fourth, distinct green from --accent/--mint-ink: kept as its own
+     literal (not merged into either) so a "done" progress bar keeps its
+     current look exactly; just moved out of components.css into a token. */
+  --bar-fill-done: #2f9b55;
   --chip-neutral-bg: #eef1f7;
   --chip-neutral-border: #d8dde8;
   --chip-neutral-ink: #5b6272;
@@ -67,36 +93,70 @@
   /* Flat page background (no gradients). */
   --bg-page: #fafaf9;
 
-  --mint-bg: #e3f3e8;
-  --mint-bord: #c1dfcb;
-  --mint-ink: #1a6b3e;
-  --peach-bg: #fdecea;
-  --peach-bord: #f7cfca;
-  --peach-ink: #8a2a16;
-  --sky-bg: #e6effb;
-  --sky-bord: #c9d9ee;
-  --sky-ink: #1d4f8f;
-  --lilac-bg: #ece9ff;
-  --lilac-bord: #d6d0fa;
-  --lilac-ink: #4a3fbb;
-  --amber-bg: #fbf1dc;
-  --amber-bord: #ead8b1;
-  --amber-ink: #8a5a12;
-  --rose-bg: #fde5ea;
-  --rose-bord: #f5c5d0;
-  --rose-ink: #9a1f3a;
+  /* 2026-12-08: matched exactly to antd's own green Tag preset (outlined
+     variant — green-1/green-3/green-6 from @ant-design/colors), per the
+     Quizzes list page's still-unmigrated "Published" tag, which the user
+     preferred over every prior lime value. Measured live: bg #F6FFED,
+     border #B7EB8F, ink #389E0D — three independently-curated steps of
+     antd's ramp (hue drifts ~129→139° across them), not alpha tints of one
+     base, so bg/bord are flat opaque colors here rather than the usual
+     alpha-over-panel recipe. Dark mode below is NOT part of this match (the
+     reference was light-mode only) and keeps the prior alpha-based values. */
+  --mint-bg: oklch(98.84% 0.025 128.7);
+  --mint-bord: oklch(88.27% 0.131 132.5);
+  --mint-ink: oklch(52% 0.165 139.4); /* antd's green-6, darkened to 4.5:1 on a Pill */
+
+  /* ============ CHIP COLOR SYSTEM (7 hues + Teal) ============
+     Tag swatch = bg + ink + bord (border at Tag's 40%/45% opacity); Pill
+     swatch = bg + ink only (borderless).
+     2026-12-08: light-mode bg/bord below are flat opaque colors, not alpha
+     tints — each is its old alpha value (still named in its comment) blended
+     over --panel (#fff), so it reads pixel-identical on the plain app
+     background while matching Mint's own flat-opaque recipe above (every
+     hue now has the same "solid, not translucent" quality in light mode).
+     This trades the old any-backdrop portability for that consistency: one
+     of these would look wrong, not translucent, over a non-white card.
+     Dark mode (below) is untouched and still genuinely alpha-blended — only
+     Mint's dark block changed, and only light mode needed matching to it.
+     The hue/token/meaning reference table lives in
+     packages/ui-components/DESIGN.md on docs/ui-design-language (this
+     branch doesn't carry that file). */
+  --honey-bg: oklch(96.49% 0.046 90.9); /* was 18% alpha */
+  --honey-bord: oklch(92.44% 0.098 90.5); /* was 40% alpha */
+  --honey-ink: oklch(59% 0.15 72);
+  /* Amber's background stays at its original 15% opacity (both modes,
+     matching the real pre-migration LateChip's bg-orange-500/15) rather
+     than the standard 8%/13% — the lighter standard fill read as too faint
+     against the identical, unchanged orange-700 ink text. */
+  --amber-bg: oklch(94.75% 0.032 58.4); /* was 15% alpha */
+  --amber-bord: oklch(86.15% 0.088 56.2); /* was 40% alpha */
+  --amber-ink: oklch(55.3% 0.195 38.402);
+  --rose-bg: oklch(96.15% 0.02 2.3); /* was 8% alpha */
+  --rose-bord: oklch(81.85% 0.108 4.4); /* was 40% alpha */
+  --rose-ink: oklch(51.4% 0.222 16.935);
+  --indigo-bg: oklch(96.49% 0.017 286.1); /* was 8% alpha */
+  --indigo-bord: oklch(82.79% 0.089 285); /* was 40% alpha */
+  --indigo-ink: oklch(45.7% 0.24 277.023);
+  --orchid-bg: oklch(96.45% 0.024 313.1); /* was 8% alpha */
+  --orchid-bord: oklch(82.64% 0.119 311.1); /* was 40% alpha */
+  --orchid-ink: oklch(49.6% 0.285 301.924);
+  /* Teal — EventChip (calendar) only; never offered for Tag/Role/Status use. */
+  --teal-bg: oklch(97.35% 0.016 187.3); /* was 8% alpha */
+  --teal-bord: oklch(86.76% 0.075 187.5); /* was 40% alpha */
+  --teal-ink: oklch(51.1% 0.096 186.391);
 
   /* Legacy aliases for chips that referenced *-soft/*-ink */
   --mint: var(--mint-ink);
   --mint-soft: var(--mint-bg);
-  --peach: var(--peach-ink);
-  --peach-soft: var(--peach-bg);
-  --sky: var(--sky-ink);
-  --sky-soft: var(--sky-bg);
   --rose: var(--rose-ink);
   --rose-soft: var(--rose-bg);
   --amber: var(--amber-ink);
   --amber-soft: var(--amber-bg);
+  /* A brighter amber fill for an emphasized/selected state (EmojiGradeOptions'
+     selected pill) — in dark mode `--amber-bg` alone reads too subtle there.
+     Light mode keeps this component's own original fill (`#ffebc2`), which
+     was never broken, rather than `--amber-bg`'s paler `#fbf1dc`. */
+  --amber-bg-strong: #ffebc2;
 
   /* Background surface aliases — keep utilities like bg-bg-0 working */
   --bg-0: var(--paper);
@@ -140,6 +200,14 @@ html[data-theme='dark'] {
   --line-2: #323648;
   --line-strong: #474c62;
   --line-cool: #262a38;
+  --btn-bg: #262626;
+  --btn-border: #404040;
+  --btn-text: #e5e5e5;
+  /* Dark mode's --bg-page isn't warm (it's blue-black, not stone), so there's
+     no mismatch to fix here — the cool "sky" panel tones stay, unlike light
+     mode's warm stone swap above. */
+  --btn-hover-bg: var(--panel-hover);
+  --btn-hover-border: var(--line-strong);
   --ink-0: #f1f2f6;
   --ink-1: #d9dbe3;
   --ink-2: #a4a9b8;
@@ -149,6 +217,7 @@ html[data-theme='dark'] {
   --nav-hover: #1f2333;
   --sidebar-hover: rgba(241, 242, 246, 0.08);
   --bar-track: #252a3b;
+  --bar-fill-done: #4fd47d;
   --chip-neutral-bg: #242839;
   --chip-neutral-border: #323648;
   --chip-neutral-ink: #a4a9b8;
@@ -157,24 +226,28 @@ html[data-theme='dark'] {
   --accent-soft: #23204a;
   --accent-soft-2: #2e2a5e;
   --accent-ink: #b7b0ff;
-  --mint-bg: #132a1f;
-  --mint-bord: #1f4431;
-  --mint-ink: #6be39b;
-  --peach-bg: #3a1612;
-  --peach-bord: #552520;
-  --peach-ink: #ffab9b;
-  --sky-bg: #112036;
-  --sky-bord: #1e3556;
-  --sky-ink: #8fc0ff;
-  --lilac-bg: #201c3f;
-  --lilac-bord: #342c66;
-  --lilac-ink: #c1b7ff;
-  --amber-bg: #362710;
-  --amber-bord: #523c1b;
-  --amber-ink: #f3c76a;
-  --rose-bg: #3a1222;
-  --rose-bord: #571c36;
-  --rose-ink: #ff9bb8;
+  --mint-bg: oklch(83.23% 0.184 133.5 / 18%);
+  --mint-bord: oklch(83.23% 0.184 133.5 / 45%);
+  --mint-ink: oklch(79.23% 0.195 133.5);
+  --honey-bg: oklch(82% 0.19 85 / 23%);
+  --honey-bord: oklch(82% 0.19 85 / 45%);
+  --honey-ink: oklch(90.5% 0.182 98.111);
+  --amber-bg: oklch(75% 0.183 55.934 / 15%);
+  --amber-bord: oklch(75% 0.183 55.934 / 45%);
+  --amber-ink: oklch(83.7% 0.128 66.29);
+  --amber-bg-strong: var(--amber-bord);
+  --rose-bg: oklch(71.2% 0.194 13.428 / 13%);
+  --rose-bord: oklch(71.2% 0.194 13.428 / 45%);
+  --rose-ink: oklch(81% 0.117 11.638);
+  --indigo-bg: oklch(67.3% 0.182 276.935 / 13%);
+  --indigo-bord: oklch(67.3% 0.182 276.935 / 45%);
+  --indigo-ink: oklch(78.5% 0.115 274.713);
+  --orchid-bg: oklch(71.4% 0.223 305.504 / 13%);
+  --orchid-bord: oklch(71.4% 0.223 305.504 / 45%);
+  --orchid-ink: oklch(82.7% 0.139 306.383);
+  --teal-bg: oklch(77.7% 0.152 181.912 / 13%);
+  --teal-bord: oklch(77.7% 0.152 181.912 / 45%);
+  --teal-ink: oklch(85.5% 0.138 181.071);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
 }
@@ -191,4 +264,17 @@ html.dark .ant-btn-primary:not(.ant-btn-dangerous),
 html[data-theme='dark'] .btn-primary,
 html[data-theme='dark'] .ant-btn-primary:not(.ant-btn-dangerous) {
   --burst-color: #bbf7d0;
+}
+
+/* Same reasoning as .btn-primary above, in the danger-red family instead
+   (a dark ink in light mode, a light one in dark mode, so the rays still
+   read against the page around the button) — antd's own .ant-btn-dangerous
+   still keeps the default per the comment above; only the shared .btn-danger
+   gets its own burst color. */
+.btn-danger {
+  --burst-color: #7f1d1d;
+}
+html.dark .btn-danger,
+html[data-theme='dark'] .btn-danger {
+  --burst-color: #fecaca;
 }

@@ -631,3 +631,61 @@ describe('requestImpersonator — the answer a gate left for its request', () =>
     error.mockRestore();
   });
 });
+
+// ─── Student view: a class creator's test student on /student pages ──────────
+
+describe('assertClassroomAccess — Student view', () => {
+  /** Holding `roles`, the STUDENT row flagged as the creator's test student or not. */
+  function holdingWithStudentRow(roles: Role[], isTestStudent: boolean) {
+    signedInHolding(roles);
+    const base = mocks.findByClassroomAndUser.getMockImplementation()!;
+    mocks.findByClassroomAndUser.mockImplementation(async (...args: unknown[]) => {
+      const row = await base(...args);
+      return row?.role === 'STUDENT' ? { ...row, is_test_student: isTestStudent } : row;
+    });
+  }
+  const memberAt = (path: string) =>
+    assertClassroomAccess({
+      request: new Request(`http://localhost${path}`),
+      classroomSlug: CLASS_SLUG,
+      allowedRoles: ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'],
+      resourceType: 'CLASSROOM_RESOURCE',
+      attemptedAction: 'access',
+    });
+
+  it('resolves the creator as their test student on a /student page', async () => {
+    holdingWithStudentRow(['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'], true);
+    const result = await memberAt(`/student/${CLASS_SLUG}/modules`);
+    expect(result.membership).toMatchObject({ role: 'STUDENT', is_test_student: true });
+  });
+
+  it('does so for the data request too', async () => {
+    holdingWithStudentRow(['OWNER', 'STUDENT'], true);
+    const result = await memberAt(`/student/${CLASS_SLUG}/modules.data`);
+    expect(result.membership).toMatchObject({ role: 'STUDENT' });
+  });
+
+  it('keeps the owner as owner off the /student pages', async () => {
+    holdingWithStudentRow(['OWNER', 'STUDENT'], true);
+    const result = await memberAt(`/admin/${CLASS_SLUG}/modules`);
+    expect(result.membership).toMatchObject({ role: 'OWNER' });
+  });
+
+  it('keeps a TA who is also a real student as a TA on /student pages', async () => {
+    holdingWithStudentRow(['ASSISTANT', 'STUDENT'], false);
+    const result = await memberAt(`/student/${CLASS_SLUG}/modules`);
+    expect(result.membership).toMatchObject({ role: 'ASSISTANT' });
+  });
+
+  it('never applies to a route that does not admit students', async () => {
+    holdingWithStudentRow(['OWNER', 'STUDENT'], true);
+    const result = await assertClassroomAccess({
+      request: new Request(`http://localhost/student/${CLASS_SLUG}/x`),
+      classroomSlug: CLASS_SLUG,
+      allowedRoles: ['OWNER'],
+      resourceType: 'CLASSROOM_RESOURCE',
+      attemptedAction: 'access',
+    });
+    expect(result.membership).toMatchObject({ role: 'OWNER' });
+  });
+});

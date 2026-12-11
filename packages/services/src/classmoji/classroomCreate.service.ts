@@ -64,6 +64,7 @@ import * as gitOrganizationService from './gitOrganization.service.ts';
 import * as pageService from './page.service.ts';
 import type { ActiveClassroomSummary } from './planOwner.service.ts';
 import * as userService from './user.service.ts';
+import { CREATOR_ROLES_AUDIT, creatorMembershipRows } from './classroomStudents.ts';
 
 /** Why a create was refused: one code per distinct refusal, in the order they are listed. */
 export const CREATE_REFUSAL_REASONS = [
@@ -506,6 +507,7 @@ async function dryRunPlan({
   slugOrgLogin,
   slugTakenHint,
   state,
+  target,
   plan,
   subgroup,
 }: {
@@ -521,6 +523,12 @@ async function dryRunPlan({
   slugOrgLogin: string;
   slugTakenHint: string;
   state: classroomImportService.ImportRequestState;
+  /**
+   * The new classroom's provider and organization row (null when the create
+   * would record it), for the import's project template notes, and its login,
+   * for the template copies' warnings.
+   */
+  target: classroomImportService.ImportPlanTarget;
   plan: Omit<
     CreatePlan,
     'slug' | 'import' | 'subgroupPath' | 'checks' | 'refusalsStillPossible'
@@ -535,7 +543,7 @@ async function dryRunPlan({
 }): Promise<CreateDryRunOutcome> {
   const likely = await firstFreeClassroomSlug(slug, slugOrgLogin);
   if (!likely) return refuse('slug_taken', slugTakenMessage(slug, slugTakenHint));
-  const planned = await classroomImportService.planImport(state, userId);
+  const planned = await classroomImportService.planImport(state, userId, target);
   if ('error' in planned) return refuse('import_refused', planned.error);
 
   // The create makes the class subgroup at `<group>/<slug>`, named after the
@@ -589,6 +597,8 @@ const recordCreate = (
       provider: data.provider,
       git_organization_id: data.gitOrganizationId,
       status: data.status,
+      // The creator's memberships (`creatorMembershipRows`).
+      creator_roles: CREATOR_ROLES_AUDIT,
       ...(data.state.importRequested && data.state.sourceClassroomId
         ? { import_source_classroom_id: data.state.sourceClassroomId }
         : {}),
@@ -684,7 +694,7 @@ export async function createGithub({
   // A Github organization row is named by its text id; anything else is
   // answered as a missing one.
   if (typeof gitOrgId !== 'string' || !gitOrgId) {
-    return refuse('git_org_not_found', 'GitHub organization not found');
+    return refuse('git_org_not_found', 'Github organization not found');
   }
 
   // Get GitOrganization. Reassigned by the installation guard below, which may
@@ -695,7 +705,7 @@ export async function createGithub({
 
   // A row that is not a Github organization is answered as a missing one.
   if (!gitOrg || gitOrg.provider !== 'GITHUB') {
-    return refuse('git_org_not_found', 'GitHub organization not found');
+    return refuse('git_org_not_found', 'Github organization not found');
   }
   // The row's own id from here on: the one the lookup above matched.
   const orgId = gitOrg.id;
@@ -742,7 +752,7 @@ export async function createGithub({
       if (!repair.org?.github_installation_id) {
         return refuse(
           'github_app_not_connected',
-          `Connect the Classmoji GitHub app to ${gitOrg.login} before creating a classroom.`
+          `Connect the Classmoji Github app to ${gitOrg.login} before creating a classroom.`
         );
       }
 
@@ -754,7 +764,7 @@ export async function createGithub({
       if (repair.org.login !== gitOrg.login) {
         return refuse(
           'github_org_renamed',
-          'The GitHub organization for this classroom has changed name; reload and try again.'
+          'The Github organization for this classroom has changed name; reload and try again.'
         );
       }
 
@@ -765,12 +775,12 @@ export async function createGithub({
       // is allowed to name GitHub — which is what it always claimed.
       return refuse(
         'github_rate_limited',
-        `GitHub is rate limiting installation checks; try again in ${repair.retryAfterSeconds} seconds.`
+        `Github is rate limiting installation checks; try again in ${repair.retryAfterSeconds} seconds.`
       );
     } else {
       return refuse(
         'github_app_not_connected',
-        `Connect the Classmoji GitHub app to ${gitOrg.login} before creating a classroom.`
+        `Connect the Classmoji Github app to ${gitOrg.login} before creating a classroom.`
       );
     }
   }
@@ -867,6 +877,7 @@ export async function createGithub({
       slugOrgLogin: org.login,
       slugTakenHint: 'pick a different slug',
       state: prepared.state,
+      target: { provider: 'GITHUB', organizationId: orgId, login: org.login },
       plan: {
         provider: 'GITHUB',
         organization: org.login,
@@ -919,13 +930,9 @@ export async function createGithub({
             data: { classroom_id: row.id, timezone: initialTimeZone },
           });
 
-          await tx.classroomMembership.create({
-            data: {
-              classroom_id: row.id,
-              user_id: user.id,
-              role: 'OWNER',
-              has_accepted_invite: true,
-            },
+          await tx.classroomMembership.createMany({
+            // Every role, plus their test student ("Student view").
+            data: creatorMembershipRows(row.id, user.id),
           });
 
           return row;
@@ -973,6 +980,7 @@ export async function createGithub({
     state: prepared.state,
     classroom,
     gitOrgLogin: org.login,
+    target: { provider: 'GITHUB', organizationId: orgId },
     // The creator is OWNER of the classroom just made.
     actor: { ...actor, tool: tools.import },
     beforeBackground: async () => {
@@ -1146,6 +1154,8 @@ export async function createGitlab({
       slugOrgLogin: groupShortName,
       slugTakenHint: 'pick another name',
       state: prepared.state,
+      // The login the create records for the group (`group.full_path`).
+      target: { provider: 'GITLAB', organizationId: existing?.id ?? null, login: group.full_path },
       plan: {
         provider: 'GITLAB',
         organization: group.full_path,
@@ -1193,13 +1203,9 @@ export async function createGitlab({
           await tx.classroomSettings.create({
             data: { classroom_id: row.id, timezone: canonicalTimeZone(timezone) },
           });
-          await tx.classroomMembership.create({
-            data: {
-              classroom_id: row.id,
-              user_id: userId,
-              role: 'OWNER',
-              has_accepted_invite: true,
-            },
+          await tx.classroomMembership.createMany({
+            // Every role, plus their test student ("Student view").
+            data: creatorMembershipRows(row.id, userId),
           });
           return row;
         })
@@ -1309,6 +1315,7 @@ export async function createGitlab({
     state: prepared.state,
     classroom,
     gitOrgLogin: gitOrg.login,
+    target: { provider: 'GITLAB', organizationId: gitOrg.id },
     // The creator is OWNER of the classroom just made.
     actor: { ...actor, tool: tools.import },
   });

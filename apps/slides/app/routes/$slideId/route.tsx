@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { gitWeb } from '@classmoji/utils';
@@ -4297,22 +4298,15 @@ export default function SlideViewer() {
             )}
             {/* Status badges */}
             {!collabMode && isEditing && (
-              <span className="px-2 py-0.5 text-xs bg-yellow-100 text-yellow-800 rounded-full">
+              <Pill hue="honey">
                 {savingInFlight ? 'Saving…' : hasChanges ? 'Unsaved' : 'Editing'}
-              </span>
+              </Pill>
             )}
-            {saveSuccess && !hasChanges && !isEditing && (
-              <span className="px-2 py-0.5 text-xs bg-green-100 text-green-800 rounded-full">
-                Saved
-              </span>
-            )}
+            {saveSuccess && !hasChanges && !isEditing && <Pill hue="mint">Saved</Pill>}
             {saveError && (
-              <span
-                className="px-2 py-0.5 text-xs bg-red-100 text-red-800 rounded-full"
-                title={saveError}
-              >
+              <Pill hue="rose" title={saveError}>
                 Error
-              </span>
+              </Pill>
             )}
 
             {/* Action buttons */}
@@ -4326,7 +4320,8 @@ export default function SlideViewer() {
                   onConfirm={handleDoneEditing}
                   okText="Discard"
                   cancelText="Keep editing"
-                  okButtonProps={{ danger: true }}
+                  okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                  cancelButtonProps={{ className: 'btn btn-sm' }}
                 >
                   <Tooltip title="Cancel editing">
                     <button className="p-2 text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-gray-700 rounded-md hover:bg-gray-200 dark:hover:bg-gray-600">

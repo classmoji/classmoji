@@ -1,14 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useFetcher, Link, Outlet, useSearchParams, useNavigate, useLocation } from 'react-router';
-import { Table, Button, Input, Select, Switch, Tooltip } from 'antd';
-import {
-  IconPlus,
-  IconEyeOff,
-  IconLock,
-  IconWorld,
-  IconMenu2,
-  IconSearch,
-} from '@tabler/icons-react';
+import { Table, Select } from 'antd';
+import { IconPlus, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
@@ -16,9 +9,11 @@ import {
   type AuditMetadata,
 } from '~/utils/helpers';
 import { ClassmojiService } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Button } from '@classmoji/ui-components';
 import getPrisma from '@classmoji/database';
-import { TableActionButtons, RecentViewers } from '~/components';
+import { TableActionButtons, RecentViewers, RowTitleLink, PageTitle } from '~/components';
+import { LexiconLink } from '~/components/features/pages';
+import SearchInput from '~/components/ui/inputs/SearchInput';
 import { closeLivePageForDelete } from '~/utils/collab.server';
 import { useGitWeb } from '~/hooks';
 import { adminLoader } from './loader.server';
@@ -27,8 +22,8 @@ import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 export const loader = adminLoader;
 
-/** A page toggle's transaction (`updatePageInClassroom` in the action). */
-const PAGE_TOGGLE_TX = {
+/** A page status change's transaction (`updatePageInClassroom` in the action). */
+const PAGE_STATUS_TX = {
   isolationLevel: 'ReadCommitted' as const,
   maxWait: 5_000,
   timeout: 15_000,
@@ -102,7 +97,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         WHERE id = ${pageId} AND classroom_id = ${classroom.id} FOR NO KEY UPDATE`;
       const before = await tx.page.findFirst({
         where: { id: pageId, classroom_id: classroom.id },
-        select: { is_draft: true, is_public: true, show_in_student_menu: true },
+        select: { is_draft: true, is_public: true },
       });
       const { count } = await tx.page.updateMany({
         where: { id: pageId, classroom_id: classroom.id },
@@ -114,7 +109,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       )
         ? 'changed'
         : 'unchanged';
-    }, PAGE_TOGGLE_TX);
+    }, PAGE_STATUS_TX);
 
   // Handle delete action
   if (intent === 'delete') {
@@ -171,21 +166,6 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     return { success: true };
   }
 
-  // Handle boolean toggles (show_in_student_menu)
-  if (field === 'show_in_student_menu') {
-    const show_in_student_menu = value === 'true';
-    const outcome = await updatePageInClassroom({ show_in_student_menu });
-    if (outcome === 'not_found') return { error: 'Page not found' };
-    if (outcome === 'changed') {
-      await audit('UPDATE', pageId, {
-        tool: 'web:pages.show_in_student_menu',
-        field: 'show_in_student_menu',
-        value: show_in_student_menu,
-      });
-    }
-    return { success: true };
-  }
-
   return { error: 'Invalid action' };
 };
 
@@ -195,7 +175,6 @@ interface PageRecord {
   title: string;
   is_draft: boolean;
   is_public: boolean;
-  show_in_student_menu: boolean;
   updated_at: string;
   links?: Array<{ repository?: { title: string } | null; [key: string]: unknown }>;
   [key: string]: unknown;
@@ -214,7 +193,7 @@ function getPageStatus(page: PageRecord) {
 }
 
 export default function AdminPages({ loaderData }: Route.ComponentProps) {
-  const { classSlug, pages, pageViewers } = loaderData;
+  const { classSlug, pages, pageViewers, hasLexicon, pagesUrl } = loaderData;
   const fetcher = useFetcher();
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchText, setSearchText] = useState('');
@@ -226,7 +205,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
   // prefix the user actually arrived on rather than a hardcoded '/admin'.
   const rolePrefix = useLocation().pathname.split('/')[1];
   // The assistant section serves this same list read-only: they open a page to
-  // read it, but its status, menu visibility, creation and deletion belong to
+  // read it, but its status, creation and deletion belong to
   // the people who own the class. /admin and /teacher are gated in the loader,
   // so being under one of them is the permission.
   const canEdit = rolePrefix === 'admin' || rolePrefix === 'teacher';
@@ -293,12 +272,13 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       width: 300,
       sorter: (a: PageRecord, b: PageRecord) => a.title.localeCompare(b.title),
       render: (title: string, record: PageRecord) => (
-        <Link
+        <RowTitleLink
           to={`/${rolePrefix}/${classSlug}/pages/${record.id}`}
-          className="font-medium !text-gray-600 dark:!text-gray-100 hover:!text-gray-900 dark:hover:!text-white"
+          important
+          className="font-medium"
         >
           {title}
-        </Link>
+        </RowTitleLink>
       ),
     },
     {
@@ -374,29 +354,6 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       },
     },
     {
-      title: (
-        <Tooltip title="Show this page in the student navigation menu">
-          <span className="flex items-center gap-1 cursor-help">
-            <IconMenu2 size={14} />
-            Menu
-          </span>
-        </Tooltip>
-      ),
-      key: 'show_in_student_menu',
-      width: 80,
-      align: 'center',
-      render: (_: unknown, record: PageRecord) =>
-        canEdit ? (
-          <Switch
-            size="small"
-            checked={record.show_in_student_menu}
-            onChange={checked => updatePageField(record.id, 'show_in_student_menu', checked)}
-          />
-        ) : (
-          <span className="text-sm text-ink-3">{record.show_in_student_menu ? 'Yes' : 'No'}</span>
-        ),
-    },
-    {
       title: 'Updated',
       dataIndex: 'updated_at',
       key: 'updated_at',
@@ -422,15 +379,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
             deleteConfirmTitle="Delete page?"
             deleteConfirmDescription={`This will delete the page record. The content in ${web.label} will remain.`}
           />
-        ) : (
-          <button
-            type="button"
-            onClick={() => navigate(`/${rolePrefix}/${classSlug}/pages/${record.id}`)}
-            className="text-sm font-medium text-ink-2! hover:text-ink-1! hover:underline underline-offset-2"
-          >
-            View
-          </button>
-        ),
+        ) : null, // the Title column's own link is this row's View action
     },
   ];
 
@@ -439,19 +388,29 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       <Outlet />
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Pages</h1>
+        <PageTitle>Pages</PageTitle>
         <div className="flex items-center gap-2">
-          <Input
-            prefix={<IconSearch size={16} />}
+          {hasLexicon && classSlug ? (
+            <LexiconLink
+              pagesUrl={pagesUrl}
+              classSlug={classSlug}
+              // The assistant view reads the class as an assistant, as its
+              // pages open; /admin and /teacher read it as themselves.
+              roleCeiling={rolePrefix === 'assistant' ? 'ASSISTANT' : undefined}
+            />
+          ) : null}
+          <SearchInput
+            query={searchText}
+            setQuery={setSearchText}
             placeholder="Search page..."
-            value={searchText}
-            onChange={e => setSearchText(e.target.value)}
-            style={{ width: 260 }}
+            className=""
+            width="260px"
           />
           {canEdit && (
             <Link to={`/${rolePrefix}/${classSlug}/pages/new`} data-tour="pages-new">
-              <Button type="primary" icon={<IconPlus size={16} />}>
-                New Page
+              <Button variant="primary">
+                <IconPlus size={16} />
+                New page
               </Button>
             </Link>
           )}

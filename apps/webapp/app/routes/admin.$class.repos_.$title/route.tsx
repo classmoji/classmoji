@@ -1,7 +1,10 @@
-import { Tag, Button, Tooltip } from 'antd';
-import { IconFolder, IconChevronLeft, IconRobot } from '@tabler/icons-react';
+import { Button, Tooltip, Select } from 'antd';
+import { IconFolder, IconRobot, IconEyeOff, IconWorld, IconLoader2 } from '@tabler/icons-react';
 import { useParams, useNavigate, useLocation, Outlet } from 'react-router';
 import { useState } from 'react';
+import { Panel, Pill } from '@classmoji/ui-components';
+import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
+import { BackButton } from '~/components';
 
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -47,6 +50,12 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
   // in the loader, so being under it is the permission.
   const canEdit = location.pathname.split('/')[1] === 'admin';
   const rolePrefix = canEdit ? 'admin' : location.pathname.split('/')[1];
+  // Publish and unpublish are the Repositories list's own: same action, same
+  // confirmation, same audit rows. Publishing provisions the student repos in
+  // the background, so `pending` covers the job, not just the request.
+  const { confirmPublish, confirmUnpublish, pending } = useRepositoryActions(
+    `/admin/${classSlug}/repos`
+  );
 
   const gitOrgLogin = classroom.git_organization?.login;
   const rows = repos as unknown as SubmissionsRepo[];
@@ -98,14 +107,10 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
       {/* Header */}
       <div className="flex items-center justify-between mt-2 mb-3 gap-3 flex-wrap">
         <div className="flex items-center gap-2 text-ink-2">
-          <button
-            type="button"
+          <BackButton
             onClick={() => navigate(`/${rolePrefix}/${classSlug}/repos`)}
-            className="hover:text-ink-1"
-            aria-label={`Back to ${terms.repos}`}
-          >
-            <IconChevronLeft size={18} />
-          </button>
+            label={`Back to ${terms.repos}`}
+          />
           <IconFolder size={18} className="text-gray-400" />
           <button
             type="button"
@@ -116,12 +121,9 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
           </button>
           <span className="text-ink-3">/</span>
           <span className="font-semibold text-ink-1">{repository!.title}</span>
-          <Tag
-            color={repository!.is_published ? 'green' : 'orange'}
-            className="m-0 ml-1 font-medium"
-          >
+          <Pill hue={repository!.is_published ? 'mint' : 'honey'} className="ml-1">
             {repository!.is_published ? 'Published' : 'Draft'}
-          </Tag>
+          </Pill>
         </div>
 
         {canEdit && (
@@ -168,6 +170,49 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
             {isIndividual ? ` of ${studentCount}` : ''}
           </span>
         </span>
+        {canEdit && (
+          <span className="inline-flex items-center gap-2">
+            Status
+            {pending?.id === repository!.id ? (
+              <span className="inline-flex items-center gap-1.5 text-ink-3">
+                <IconLoader2 size={14} className="animate-spin" />
+                {pending.label}
+              </span>
+            ) : (
+              <Select
+                value={repository!.is_published ? 'published' : 'draft'}
+                size="small"
+                aria-label={`${terms.Repo} status`}
+                style={{ width: 120 }}
+                // Controlled: the value changes only once the action has landed,
+                // so cancelling the confirmation leaves it where it was.
+                onChange={value =>
+                  value === 'published'
+                    ? confirmPublish(repository!.id)
+                    : confirmUnpublish(repository!.id)
+                }
+                options={[
+                  {
+                    value: 'draft',
+                    label: (
+                      <span className="flex items-center gap-1">
+                        <IconEyeOff size={14} /> Draft
+                      </span>
+                    ),
+                  },
+                  {
+                    value: 'published',
+                    label: (
+                      <span className="flex items-center gap-1">
+                        <IconWorld size={14} /> Published
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+            )}
+          </span>
+        )}
       </div>
 
       <div className="flex flex-col gap-4">
@@ -188,7 +233,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
           canEdit={canEdit}
         />
 
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-2 sm:p-3">
+        <Panel className="p-2 sm:p-3">
           <SubmissionsTable
             repositoryType={repository!.type}
             assignments={assignmentRows}
@@ -199,7 +244,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
             org={gitOrgLogin ?? ''}
             contributors={contributors}
           />
-        </div>
+        </Panel>
       </div>
 
       <LinkedPages classSlug={classSlug} pages={linkedPages} />

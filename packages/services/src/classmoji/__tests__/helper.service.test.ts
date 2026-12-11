@@ -114,7 +114,9 @@ describe('calculateClassLeaderboard', () => {
     // Downstream services are keyed off the resolved classroom id, not the slug.
     expect(findEmojiMappingsMock).toHaveBeenCalledWith('class-1');
     expect(getSettingsMock).toHaveBeenCalledWith('class-1');
-    expect(findReposPerStudentMock).toHaveBeenCalledWith(classroom);
+    expect(findReposPerStudentMock).toHaveBeenCalledWith(classroom, {
+      realOnly: true,
+    });
     // The grade calculator receives each student's repos plus the shared mappings/settings.
     expect(calcGradeMock).toHaveBeenCalledTimes(3);
     expect(calcGradeMock).toHaveBeenCalledWith(

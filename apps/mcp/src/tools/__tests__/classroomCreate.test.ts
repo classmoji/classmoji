@@ -64,6 +64,7 @@ vi.mock('@classmoji/services', async () => {
       classroomImport: {
         toAgentJobView: actual.ClassmojiService.classroomImport.toAgentJobView,
         agentText: actual.ClassmojiService.classroomImport.agentText,
+        agentWarnings: actual.ClassmojiService.classroomImport.agentWarnings,
         prepare: mocks.prepare,
         planImport: mocks.planImport,
       },
@@ -101,7 +102,7 @@ const PLANNED_IMPORT = {
   repositories: [{ id: REPO_1, title: 'Lab 1', quizzes: true }],
   repositoriesOutsideSource: 0,
   settings: { grading: true, apiKeys: false },
-  content: { pages: true },
+  content: { pages: true, lexicon: true },
   counts: {
     repositories: 1,
     repositoryAssignments: 2,
@@ -109,6 +110,7 @@ const PLANNED_IMPORT = {
     forms: 1,
     pages: 4,
     slides: 0,
+    lexiconTerms: 7,
     mediaFiles: 3,
     modules: 1,
     calendarEvents: 0,
@@ -379,12 +381,19 @@ describe('classroom_create on Github', () => {
       'user-A',
       expect.objectContaining({ sourceClassroomId: 'x' })
     );
-    expect(mocks.planImport).toHaveBeenCalledWith({ preparedFor: 'user-A' }, 'user-A');
+    // An organization not recorded is not the source's (project template
+    // notes); its login is where the template copies go.
+    expect(mocks.planImport).toHaveBeenCalledWith({ preparedFor: 'user-A' }, 'user-A', {
+      provider: 'GITHUB',
+      organizationId: null,
+      login: 'org-new',
+    });
     expect(result).toMatchObject({
       would_create: null,
       import: {
         source: { classroom: 'org-a/x', name: 'X' },
-        counts: { repositories: 1, quizzes: 2, media_files: 3 },
+        content: { pages: true, lexicon: true },
+        counts: { repositories: 1, quizzes: 2, media_files: 3, lexicon_terms: 7 },
         warnings: ['a note'],
       },
     });
@@ -470,6 +479,30 @@ describe('classroom_create on Github', () => {
     const result = await callThroughRegistry(classroomCreateTool, github(), 'user-A');
     expect(result.isError).toBeFalsy();
     expect(resultJson(result)).toMatchObject({ created: true, audit_incomplete: true });
+  });
+
+  it("bounds the dry run's and the commit's warnings alike: at most 50, each cut", async () => {
+    // 60 warnings of 400 characters, one with a line break in it.
+    const many = Array.from({ length: 60 }, (_, n) => `w${n}\n${'x'.repeat(398)}`);
+    const bounded = (warnings: string[]) => {
+      expect(warnings).toHaveLength(50);
+      for (const warning of warnings) {
+        expect(Array.from(warning).length).toBeLessThanOrEqual(300);
+        expect(warning).not.toContain('\n');
+      }
+      expect(warnings[0].startsWith('w0 ')).toBe(true);
+    };
+    mocks.createGithub.mockResolvedValue({
+      ok: true,
+      dryRun: true,
+      plan: { ...plan, import: { ...PLANNED_IMPORT, warnings: many } },
+    });
+    bounded(
+      (await call('user-A', github({ dry_run: true, import: { source: 'org-a/x' } }))).import
+        .warnings
+    );
+    mocks.createGithub.mockResolvedValue(created({ importWarnings: many }));
+    bounded((await call('user-A', github({ import: { source: 'org-a/x' } }))).import.warnings);
   });
 
   it('a committed import answers its job, and what to poll', async () => {
@@ -575,7 +608,14 @@ describe('classroom_create resolves every id for the caller', () => {
         apiKeys: false,
         calendar: false,
       },
-      content: { pages: true, slides: true, modules: true, forms: true, duplicateTemplates: true },
+      content: {
+        pages: true,
+        slides: true,
+        modules: true,
+        forms: true,
+        duplicateTemplates: true,
+        lexicon: true,
+      },
     });
 
     await call(
@@ -679,7 +719,7 @@ describe('classroom_create resolves every id for the caller', () => {
         import: {
           source: 'org-a/x',
           settings: off(['grading', 'grade_scales', 'tokens', 'features', 'ai_config']),
-          content: off(['pages', 'slides', 'modules', 'forms', 'duplicate_templates']),
+          content: off(['pages', 'slides', 'modules', 'forms', 'duplicate_templates', 'lexicon']),
         },
       })
     );
@@ -1069,7 +1109,7 @@ describe('classroom_create, Ask Moji and View as', () => {
 });
 
 describe('classroom_create in a nested Gitlab group', () => {
-  it('does not offer a reference the job tools cannot take yet', async () => {
+  it('offers the nested group reference to poll the import with', async () => {
     mocks.findConnection.mockResolvedValue(null);
     mocks.createGitlab.mockResolvedValue(created({ importJobId: 'job-1' }));
     setPrismaRows({
@@ -1103,7 +1143,8 @@ describe('classroom_create in a nested Gitlab group', () => {
     });
     expect(result.classroom.classroom).toBe('school/dept/intro');
     expect(result.import.job).toMatchObject({ id: 'job-1', status: 'RUNNING' });
-    expect(result.next).not.toContain('import_job_get');
-    expect(result.next).toMatch(/web app/);
+    expect(result.next).toBe(
+      "Poll import_job_get with classroom 'school/dept/intro' until its status is COMPLETED or FAILED."
+    );
   });
 });

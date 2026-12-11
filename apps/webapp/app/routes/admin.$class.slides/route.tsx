@@ -1,8 +1,7 @@
 import { useEffect } from 'react';
 import { useFetcher } from 'react-router';
-import { Table, Button, Tag, Select, Switch, Tooltip } from 'antd';
+import { Table, Select, Switch, Tooltip } from 'antd';
 import {
-  IconPlus,
   IconPresentation,
   IconEyeOff,
   IconLock,
@@ -15,7 +14,7 @@ import {
   IconReplace,
 } from '@tabler/icons-react';
 import getPrisma from '@classmoji/database';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Panel } from '@classmoji/ui-components';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
@@ -23,8 +22,14 @@ import {
 } from '~/utils/helpers';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { ClassmojiService, isDeckSlide, slideKindLabel, slideLinkHost } from '@classmoji/services';
-import { TableActionButtons, RecentViewers } from '~/components';
-import { SlideActionLink, SlideKindChip } from '~/components/features/slides';
+import {
+  TableActionButtons,
+  RowActionAnchor,
+  RecentViewers,
+  ButtonNew,
+  PageTitle,
+} from '~/components';
+import { SlideKindPill } from '~/components/features/slides';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
@@ -248,22 +253,6 @@ function getSlideStatus(slide: { is_draft: boolean; is_public: boolean }) {
   return 'private';
 }
 
-// Status badge component (currently unused - kept for reference)
-function _StatusBadge({ status }: { status: 'draft' | 'private' | 'public' }) {
-  const config: Record<string, { color: string; icon: typeof IconEyeOff; label: string }> = {
-    draft: { color: 'default', icon: IconEyeOff, label: 'Draft' },
-    private: { color: 'blue', icon: IconLock, label: 'Private' },
-    public: { color: 'green', icon: IconWorld, label: 'Public' },
-  };
-  const { color, icon: Icon, label } = config[status];
-  return (
-    <Tag color={color} className="flex items-center gap-1 w-fit">
-      <Icon size={12} />
-      {label}
-    </Tag>
-  );
-}
-
 export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
   const { slides, org, slidesUrl, slideViewers } = loaderData;
   const fetcher = useFetcher();
@@ -324,12 +313,12 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
       render: (title: string, record: Slide) => (
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
-            <SlideKindChip label={record.kindLabel} />
+            <SlideKindPill label={record.kindLabel} />
             <a
               href={`${slidesUrl}/${record.id}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-medium !text-gray-600 dark:!text-gray-100 hover:!text-blue-600 dark:hover:!text-blue-400"
+              className="font-medium !text-ink-1 hover:!underline underline-offset-2"
             >
               {title}
             </a>
@@ -466,15 +455,20 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'FILE') {
           return (
             <TableActionButtons onDelete={deleteSlide} skipDeleteConfirm>
-              <SlideActionLink href={`${slidesUrl}/${record.id}`} icon={<IconDownload size={16} />}>
+              <RowActionAnchor
+                newTab
+                href={`${slidesUrl}/${record.id}`}
+                icon={<IconDownload size={16} />}
+              >
                 Download
-              </SlideActionLink>
-              <SlideActionLink
+              </RowActionAnchor>
+              <RowActionAnchor
+                newTab
                 href={`${slidesUrl}/${org.slug}/${record.id}/replace`}
                 icon={<IconReplace size={16} />}
               >
                 Replace
-              </SlideActionLink>
+              </RowActionAnchor>
             </TableActionButtons>
           );
         }
@@ -482,35 +476,42 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'LINK') {
           return (
             <TableActionButtons onDelete={deleteSlide} skipDeleteConfirm>
-              <SlideActionLink
+              <RowActionAnchor
+                newTab
                 href={`${slidesUrl}/${record.id}`}
                 icon={<IconExternalLink size={16} />}
               >
                 Open
-              </SlideActionLink>
-              <SlideActionLink
+              </RowActionAnchor>
+              <RowActionAnchor
+                newTab
                 href={`${slidesUrl}/${org.slug}/${record.id}/link`}
                 icon={<IconPencil size={16} />}
               >
                 Edit link
-              </SlideActionLink>
+              </RowActionAnchor>
             </TableActionButtons>
           );
         }
 
         return (
+          // No onView: the Title column's own link already opens this exact
+          // address (view mode) — unlike Download/Open above, a deck's View
+          // isn't self-describing a different destination, so it's the
+          // redundant button the View-unification rule removes, not a third
+          // action needing an overflow menu.
           <TableActionButtons
-            onView={() => window.open(`${slidesUrl}/${record.id}`, '_blank')}
             onEdit={() => window.open(`${slidesUrl}/${record.id}?mode=edit`, '_blank')}
             onDelete={deleteSlide}
             skipDeleteConfirm
           >
-            <SlideActionLink
+            <RowActionAnchor
+              newTab
               href={`${slidesUrl}/${record.id}/present`}
               icon={<IconPresentation size={16} />}
             >
               Present
-            </SlideActionLink>
+            </RowActionAnchor>
           </TableActionButtons>
         );
       },
@@ -520,22 +521,18 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
   return (
     <div className="min-h-full relative">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Slides</h1>
+        <PageTitle>Slides</PageTitle>
         <div className="flex items-center gap-3">
           {/* One button, because there is one screen behind it: the slides
               app's New Slide page is the source picker — start a blank deck,
               upload a file, or paste a link. */}
-          <Button
-            type="primary"
-            icon={<IconPlus size={16} />}
-            onClick={() => window.open(`${slidesUrl}/${org.slug}/new`, '_blank')}
-          >
-            New Slide
-          </Button>
+          <ButtonNew action={() => window.open(`${slidesUrl}/${org.slug}/new`, '_blank')}>
+            New slide
+          </ButtonNew>
         </div>
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <Table
           columns={columns as Parameters<typeof Table>[0]['columns']}
           dataSource={slides}
@@ -557,7 +554,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
             ),
           }}
         />
-      </div>
+      </Panel>
     </div>
   );
 }

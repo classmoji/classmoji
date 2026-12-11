@@ -11,6 +11,7 @@
  */
 
 import type { PrismaClient } from '@classmoji/database/client';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { parseGitlabId, scopeGitlabId } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 
@@ -61,7 +62,7 @@ export async function mapGitHubProfile(
           where: {
             provider_id: 'github',
             account_id: { startsWith: UNRESOLVED_ACCOUNT_PREFIX },
-            username: { equals: note.username, mode: 'insensitive' },
+            username: equalsIgnoringCase(note.username),
           },
           select: { id: true },
         });
@@ -196,7 +197,7 @@ async function writeProfile(
       where: {
         provider_id: providerId,
         gitlab_instance_id: gitlabInstanceId,
-        username: { equals: profile.username, mode: 'insensitive' },
+        username: equalsIgnoringCase(profile.username),
         NOT: { id: account.id },
       },
       data: { username: null },

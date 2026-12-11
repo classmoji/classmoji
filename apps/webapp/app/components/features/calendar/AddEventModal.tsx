@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { ModalCloseButton } from '~/components';
 import { Modal, Form, Input, Select, DatePicker, TimePicker, Checkbox, Button, Radio } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import {
@@ -12,8 +13,8 @@ import {
 } from '@tabler/icons-react';
 import {
   buildEventWindow,
-  getEventTypeDotColor,
   getEventTypeLabel,
+  getEventTypePillClass,
   meetingLinkRule,
 } from './utils';
 import {
@@ -80,13 +81,20 @@ interface AddEventModalProps {
 
 const InlineRow = ({
   icon: Icon,
+  iconMarginTop = 'mt-2.5',
   children,
 }: {
   icon: React.ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
+  /**
+   * The icon's `mt-*` class, tuned per-row against its content's actual
+   * rendered height: plain text/inputs line up at the default `mt-2.5`, but
+   * the event-type row's pill badge is taller, so its icon needs less.
+   */
+  iconMarginTop?: string;
   children: React.ReactNode;
 }) => (
   <div className="flex items-start gap-3 py-1.5">
-    <Icon size={18} strokeWidth={1.75} className="shrink-0 mt-2.5 text-ink-4" />
+    <Icon size={18} strokeWidth={1.75} className={`shrink-0 ${iconMarginTop} text-ink-4`} />
     <div className="flex-1 min-w-0">{children}</div>
   </div>
 );
@@ -229,21 +237,7 @@ const AddEventModal = ({
         {/* Gmail-style header */}
         <div className="flex items-center justify-between gap-3 px-5 py-3 bg-stone-50 dark:bg-neutral-800/60 border-b border-line">
           <span className="text-sm font-semibold text-ink-0">New event</span>
-          <button
-            type="button"
-            onClick={handleCancel}
-            aria-label="Close"
-            className="p-1 rounded hover:bg-line text-ink-3 transition-colors"
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M4 4l8 8M12 4l-8 8"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
+          <ModalCloseButton onClick={handleCancel} />
         </div>
 
         {/* Body */}
@@ -264,7 +258,7 @@ const AddEventModal = ({
 
           <div className="h-px bg-line" />
 
-          <InlineRow icon={IconCalendarEvent}>
+          <InlineRow icon={IconCalendarEvent} iconMarginTop="mt-[7px]">
             <Form.Item
               name="event_type"
               rules={[{ required: true, message: 'Please select an event type' }]}
@@ -276,8 +270,7 @@ const AddEventModal = ({
                 options={eventTypes.map(type => ({
                   value: type,
                   label: (
-                    <span className="inline-flex items-center gap-2">
-                      <span className={`w-2 h-2 rounded-full ${getEventTypeDotColor(type)}`} />
+                    <span className={`pill ${getEventTypePillClass(type)}`}>
                       {getEventTypeLabel(type)}
                     </span>
                   ),
@@ -286,7 +279,7 @@ const AddEventModal = ({
             </Form.Item>
           </InlineRow>
 
-          <InlineRow icon={IconClock}>
+          <InlineRow icon={IconClock} iconMarginTop="mt-[7px]">
             <div className="grid grid-cols-[1fr_auto_auto] gap-2 items-center">
               <Form.Item
                 name="date"
@@ -485,12 +478,7 @@ const AddEventModal = ({
           <Button onClick={handleCancel} type="text">
             Discard
           </Button>
-          <Button
-            type="primary"
-            loading={loading}
-            onClick={handleSubmit}
-            style={{ backgroundColor: '#1f883d', borderColor: '#1f883d' }}
-          >
+          <Button type="primary" loading={loading} onClick={handleSubmit}>
             Save
           </Button>
         </div>

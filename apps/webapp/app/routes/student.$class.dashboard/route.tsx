@@ -14,6 +14,9 @@ import type { Route } from './+types/route';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
+import PageTitle from '~/components/ui/display/PageTitle';
+import { retagNavFrom } from '~/utils/navFrom';
+import { retagPagesBackLink } from '~/utils/pagesBackLink';
 import WeeklyCalendarCard, { type WeekEvent } from './WeeklyCalendarCard';
 import UpNextCard, { type ComingUpRow, type DashboardRepoRow, type UpNextRow } from './UpNextCard';
 import { eventFetchWindow, startOfWeek } from './week';
@@ -200,7 +203,36 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         .slice(0, 5);
     }
 
-    const upNextRows = ClassmojiService.studentCoursework.upNext(coursework);
+    // Up next/Recent grades reuse the Assignments tab's own rows, already
+    // tagged `from=assignments` (forms: `fromLabel=Assignments&fromUrl=...`)
+    // by the shared service. Shown on the dashboard instead, that tag is
+    // wrong — retargeted here so each leads back to the dashboard.
+    const dashboardUrl = `${process.env.WEBAPP_URL ?? new URL(request.url).origin}/student/${classSlug}/dashboard`;
+    const retagForDashboard = (row: StudentCourseworkRow): StudentCourseworkRow => {
+      if (row.type === 'FORM') {
+        return {
+          ...row,
+          href: row.href ? retagPagesBackLink(row.href, 'Dashboard', dashboardUrl) : row.href,
+          action:
+            row.action && row.action.kind === 'FILL_OUT'
+              ? {
+                  ...row.action,
+                  href: retagPagesBackLink(row.action.href, 'Dashboard', dashboardUrl),
+                }
+              : row.action,
+        };
+      }
+      return {
+        ...row,
+        href: row.href ? retagNavFrom(row.href, 'dashboard') : row.href,
+        action:
+          row.action && row.action.kind === 'OPEN'
+            ? { ...row.action, href: retagNavFrom(row.action.href, 'dashboard') }
+            : row.action,
+      };
+    };
+
+    const upNextRows = ClassmojiService.studentCoursework.upNext(coursework).map(retagForDashboard);
     // The pages and decks linked to each Up next assignment, so a row leads to
     // what the work is about as well as to where it is done. Published ones
     // only, whoever is looking. A failed read is logged and leaves the rows
@@ -285,7 +317,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         adjusted: row.adjusted ?? false,
         countedScoreEmoji: row.countedScoreEmoji ?? null,
         lateHours: row.numLateHours,
-        href: row.href,
+        href: row.href ? retagNavFrom(row.href, 'dashboard') : row.href,
       }));
     const feedback: FeedbackItem[] = [...repoFeedback, ...quizFeedback]
       .sort((a, b) => {
@@ -379,7 +411,7 @@ const StudentDashboard = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full">
-      <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Dashboard</h1>
+      <PageTitle className="mt-2 mb-4">Dashboard</PageTitle>
 
       <Suspense fallback={<Skeleton active paragraph={{ rows: 8 }} />}>
         <Await resolve={data} errorElement={null}>

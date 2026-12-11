@@ -18,6 +18,8 @@ import {
   withLogins,
 } from '@classmoji/utils';
 import { findClassroomGitProvider } from './classroomGitProvider.ts';
+import { isScopedId } from './scopedId.ts';
+import { onRosterOf, onRosterRepoWhere, realRosterRepoWhere } from './gitRepo.service.ts';
 import type { GitProvider, IssueStatus, Prisma } from '@classmoji/database/client';
 import { getGitProvider } from '../git/index.ts';
 import {
@@ -29,6 +31,9 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { auditLabel, auditSender } from './auditLabel.ts';
+
+// The roster rule lives with the repos; re-exported for the callers that had it here.
+export { onRosterRepoWhere };
 
 /** The Prisma client, or an interactive transaction's client. */
 type Db = Prisma.TransactionClient;
@@ -111,9 +116,6 @@ export const findById = async (id: string) => {
     })
   );
 };
-
-/** A usable id for a scoped `where`: a non-empty string, nothing else. */
-const isScopedId = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
 /**
  * Find one submission (GitRepoAssignment) of a classroom, through its git
@@ -216,18 +218,15 @@ export const findFirst = async (query: Prisma.GitRepoAssignmentWhereInput) => {
 };
 
 /**
- * Find all GitRepoAssignments for a classroom
+ * Find all GitRepoAssignments for a classroom, removed students' left out
+ * (onRosterRepoWhere).
  * @param {string} classroomId - UUID of the Classroom
  * @returns {Promise<Object[]>}
  */
 export const findByClassroomId = async (classroomId: string) => {
   return withLogins(
     await getPrisma().gitRepoAssignment.findMany({
-      where: {
-        git_repo: {
-          classroom_id: classroomId,
-        },
-      },
+      where: { git_repo: onRosterRepoWhere(classroomId) },
       include: {
         assignment: true,
         // Commit count for the repository column, as of the last refresh.
@@ -273,14 +272,25 @@ export const findByClassroomId = async (classroomId: string) => {
 export const findByAssignmentId = async (
   assignmentId: string,
   classroomSlug: string | null = null,
-  classroomId: string | null = null
+  classroomId: string | null = null,
+  /**
+   * Leave out removed students' repos (onRosterRepoWhere); needs classroomId.
+   * `realOnly` also leaves out the test student's (realRosterRepoWhere).
+   */
+  { onRosterOnly = false, realOnly = false }: { onRosterOnly?: boolean; realOnly?: boolean } = {}
 ) => {
   const where: Prisma.GitRepoAssignmentWhereInput = { assignment_id: assignmentId };
 
   if (classroomSlug || classroomId) {
     where.git_repo = {
       ...(classroomSlug ? { classroom: { slug: classroomSlug } } : {}),
-      ...(classroomId ? { classroom_id: classroomId } : {}),
+      ...(classroomId
+        ? realOnly
+          ? realRosterRepoWhere(classroomId)
+          : onRosterOnly
+            ? onRosterRepoWhere(classroomId)
+            : { classroom_id: classroomId }
+        : {}),
     };
   }
 
@@ -1311,7 +1321,11 @@ export const deleteForDeletedIssue = async (id: string, system: SubmissionSystem
 export const getGradingProgress = async (classroomSlug: string) => {
   let totalNum = await getPrisma().gitRepoAssignment.count({
     where: {
-      git_repo: { classroom: { slug: classroomSlug } },
+      git_repo: {
+        classroom: { slug: classroomSlug },
+        // Real students only (no removed or test students).
+        ...onRosterOf({ classroom: { slug: classroomSlug } }, { realOnly: true }),
+      },
       assignment: { is_extra_credit: false },
     },
   });
@@ -1320,7 +1334,11 @@ export const getGradingProgress = async (classroomSlug: string) => {
   const numExtraCredit = await getPrisma().gitRepoAssignment.count({
     where: {
       status: 'CLOSED',
-      git_repo: { classroom: { slug: classroomSlug } },
+      git_repo: {
+        classroom: { slug: classroomSlug },
+        // Real students only (no removed or test students).
+        ...onRosterOf({ classroom: { slug: classroomSlug } }, { realOnly: true }),
+      },
       assignment: { is_extra_credit: true },
     },
   });
@@ -1329,7 +1347,11 @@ export const getGradingProgress = async (classroomSlug: string) => {
 
   let numUngraded = await getPrisma().gitRepoAssignment.count({
     where: {
-      git_repo: { classroom: { slug: classroomSlug } },
+      git_repo: {
+        classroom: { slug: classroomSlug },
+        // Real students only (no removed or test students).
+        ...onRosterOf({ classroom: { slug: classroomSlug } }, { realOnly: true }),
+      },
       assignment: { is_extra_credit: false },
       grades: { none: {} },
     },
@@ -1339,7 +1361,11 @@ export const getGradingProgress = async (classroomSlug: string) => {
   const numExtraCreditUngraded = await getPrisma().gitRepoAssignment.count({
     where: {
       status: 'CLOSED',
-      git_repo: { classroom: { slug: classroomSlug } },
+      git_repo: {
+        classroom: { slug: classroomSlug },
+        // Real students only (no removed or test students).
+        ...onRosterOf({ classroom: { slug: classroomSlug } }, { realOnly: true }),
+      },
       assignment: { is_extra_credit: true },
       grades: { none: {} },
     },
@@ -1360,7 +1386,11 @@ export const getGradingProgress = async (classroomSlug: string) => {
 export const getCompletionProgress = async (classroomSlug: string) => {
   const totalNum = await getPrisma().gitRepoAssignment.count({
     where: {
-      git_repo: { classroom: { slug: classroomSlug } },
+      git_repo: {
+        classroom: { slug: classroomSlug },
+        // Real students only (no removed or test students).
+        ...onRosterOf({ classroom: { slug: classroomSlug } }, { realOnly: true }),
+      },
       assignment: { is_extra_credit: false },
     },
   });
@@ -1368,7 +1398,11 @@ export const getCompletionProgress = async (classroomSlug: string) => {
   const numCompleted = await getPrisma().gitRepoAssignment.count({
     where: {
       status: 'CLOSED',
-      git_repo: { classroom: { slug: classroomSlug } },
+      git_repo: {
+        classroom: { slug: classroomSlug },
+        // Real students only (no removed or test students).
+        ...onRosterOf({ classroom: { slug: classroomSlug } }, { realOnly: true }),
+      },
       assignment: { is_extra_credit: false },
     },
   });
@@ -1403,7 +1437,12 @@ export const isCountedLate = (row: CountedLateRow) =>
 export const getLateCount = async (classroomSlug: string) => {
   const repoAssignments = await getPrisma().gitRepoAssignment.findMany({
     where: {
-      git_repo: { classroom: { slug: classroomSlug } },
+      // Removed students left out, as the submission lists do (#927).
+      git_repo: {
+        classroom: { slug: classroomSlug },
+        // Real students only: the test student is no late submission.
+        ...onRosterOf({ classroom: { slug: classroomSlug } }, { realOnly: true }),
+      },
     },
     select: {
       closed_at: true,

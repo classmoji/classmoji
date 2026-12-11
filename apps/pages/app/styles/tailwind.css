@@ -65,7 +65,7 @@
   /* The click burst's rays (@classmoji/ui-components/click-burst): the tick
      burst's green where page-sections.css is loaded (--pg-burst), the same
      values without it. */
-  --burst-color: var(--pg-burst, var(--color-primary, #1f883d));
+  --burst-color: var(--pg-burst, var(--color-primary, #21883d));
 }
 
 .dark {
@@ -116,17 +116,17 @@
   --radius-lg: 8px;
 
   /* Primary color palette (matching webapp) */
-  --color-primary: #1f883d;
+  --color-primary: #21883d;
   --color-primary-50: #e6f4ea;
-  --color-primary-100: #1f883d;
-  --color-primary-200: #1f883d;
-  --color-primary-300: #1f883d;
-  --color-primary-400: #1f883d;
-  --color-primary-500: #1f883d;
-  --color-primary-600: #1f883d;
-  --color-primary-700: #1f883d;
-  --color-primary-800: #1f883d;
-  --color-primary-900: #1f883d;
+  --color-primary-100: var(--color-primary);
+  --color-primary-200: var(--color-primary);
+  --color-primary-300: var(--color-primary);
+  --color-primary-400: var(--color-primary);
+  --color-primary-500: var(--color-primary);
+  --color-primary-600: var(--color-primary);
+  --color-primary-700: var(--color-primary);
+  --color-primary-800: var(--color-primary);
+  --color-primary-900: var(--color-primary);
 }
 
 /* Global styles - exactly match webapp */
@@ -185,3 +185,278 @@ html.dark body {
 
 @import './blocknote-overrides.css';
 @import './page-viewer.css';
+
+/* A page framed by the webapp (its editor window, the docked reader) scrolls
+   with the webapp's own scrollbar: 10px, transparent track, a pale thumb.
+   `data-embedded` is set by the classroom route on a framed document. */
+/* The scrollbar's space is always there, so the text doesn't move sideways when
+   the page grows tall enough to need it (the editor loads after the frame opens). */
+:root[data-embedded] {
+  overflow-y: scroll;
+}
+:root[data-embedded] ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+:root[data-embedded] ::-webkit-scrollbar-track {
+  background: transparent;
+  /* Stops the bar short of the host card's rounded corners. */
+  margin-block: 14px;
+}
+:root[data-embedded] ::-webkit-scrollbar-thumb {
+  background: rgba(10, 10, 10, 0.08);
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+:root[data-embedded] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(10, 10, 10, 0.16);
+  background-clip: padding-box;
+}
+/* The thumb above is near-invisible on a dark card; lift it there. */
+:root[data-embedded].dark ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  background-clip: padding-box;
+}
+:root[data-embedded].dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+  background-clip: padding-box;
+}
+
+/* The host sizes its iframe to this document's content (`data-auto-height`,
+   set alongside `data-embedded`): no internal scrollbar at all — the document
+   grows to its true height, which is what gets reported to the host, and the
+   host's own window scrolls it instead. Two attribute selectors beat the one
+   above, so this wins without `!important`.
+   `hidden`, not `visible`: on the ROOT element specifically, the CSS spec has
+   the UA treat a computed `visible` as `auto` for the viewport's own
+   scrolling box, so it does NOT actually suppress a scrollbar once content
+   truly exceeds this (still iframe-sized) box — only clipping is suppressed.
+   That gap showed up for real: opening or closing the comments panel narrows
+   (or widens) the available text width a moment before the host's resize of
+   the iframe catches up with the taller (or shorter) reflow, so a real,
+   if brief, scrollbar flashed in — nudging every `position: fixed`/`absolute`
+   control anchored to the window's right edge by its width for that one
+   tick, then snapping back once the host caught up (the "overshoot" in the
+   panel's open/close animation, and the comments button's own jump on
+   close). `hidden` clips that one tick's transient overflow instead of
+   showing it — harmless, since the host's resize follows within the same
+   tick or the next. */
+:root[data-embedded][data-auto-height] {
+  overflow-y: hidden;
+}
+
+/* A dialog's layer (`cm-dialog-layer`: ConfirmDialog, the Lexicon page's
+   term dialog) inside the auto-height frame, where "fixed" is the whole tall
+   document: the box goes where the host shows it. */
+:root[data-auto-height] .cm-dialog-layer {
+  align-items: flex-start;
+  padding-top: calc(var(--embed-viewport-top, 0px) + 48px);
+}
+
+/* react-toastify's container is `position: fixed`, pinned to a spot in THIS
+   document's own (now very tall) box — not the browser's viewport, which
+   the host's own scrolling now carries this box within, the same problem
+   the floating toolbar has (embedViewport.ts, which this reads too). A
+   toast that pops up here otherwise shows wherever the top of the full
+   document happens to be, which can be well off whatever part of the card
+   the user is actually looking at. */
+:root[data-embedded][data-auto-height] .Toastify__toast-container {
+  position: absolute;
+}
+:root[data-embedded][data-auto-height] {
+  --toastify-toast-top: var(
+    --embed-viewport-top,
+    max(var(--toastify-toast-offset), env(safe-area-inset-top))
+  );
+}
+
+/* The cover controls in the webapp's editor window, where the host draws the
+   image: quiet text buttons in a row above the page. */
+/* Same ink as the metadata labels in the host's header (its dark translucent
+   gray over the cover; the dark theme's light gray). */
+.hosted-cover-row {
+  color: rgba(10, 10, 10, 0.7);
+}
+.dark .hosted-cover-row {
+  color: #9398a6;
+}
+.hosted-cover-btn {
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.375rem;
+  transition: background-color 0.15s;
+}
+.hosted-cover-btn:hover {
+  background: rgba(0, 0, 0, 0.05);
+}
+.dark .hosted-cover-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* The webapp's editor window draws the cover, and a glass-to-solid card over
+   it (`coverHost`): the framed document paints no background of its own, so the
+   card's shows through. */
+/* Transparent, but NOT black-transparent: while scrolling fast, Chrome paints the
+   not-yet-drawn tiles with the document's background colour forced opaque, and
+   `transparent` (rgba(0,0,0,0)) becomes black, a flash. A white (dark theme: the
+   window's own dark) with zero alpha is as see-through and flashes the window's colour. */
+html[data-cover-host],
+html[data-cover-host] body {
+  background: rgba(255, 255, 255, 0) !important;
+}
+html[data-cover-host].dark,
+html[data-cover-host].dark body {
+  background: rgba(23, 23, 23, 0) !important;
+}
+/* The title's hover highlight is a soft dark wash, not an opaque gray box, so it
+   blends into the glass (its default `hover:bg-gray-50` is solid). */
+html[data-cover-host] .page-title-editable:hover {
+  background-color: rgba(10, 10, 10, 0.05) !important;
+}
+html[data-cover-host].dark .page-title-editable:hover {
+  background-color: rgba(255, 255, 255, 0.07) !important;
+}
+/* ...including the editor's own text column, or its white block shows as a hard
+   edge on the glass. */
+html[data-cover-host] .bn-editor,
+html[data-cover-host] .bn-container {
+  background: transparent !important;
+}
+
+/* The small secondary-button look (`.btn.btn-sm` in `packages/ui-components/styles/
+   components.css`/`tokens.css`'s --btn-border/--btn-text/--btn-hover-bg/--btn-hover-border),
+   copied here the same way `.page-outline` below copies that package's grays, because this
+   app does not load those tokens. For a toolbar action that needs this exact shared look
+   (the forms responses page's "Export CSV", matching the webapp gradebook's and apps/admin's
+   own `.btn.btn-sm` + IconDownload + "Export CSV"), not a general-purpose button class. */
+.export-btn {
+  --eb-border: #d2d9e0;
+  --eb-text: #000000;
+  --eb-hover-bg: rgb(28 25 23 / 2.5%);
+  --eb-hover-border: rgb(28 25 23 / 30%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem 0.25rem 0.4375rem;
+  min-height: 28px;
+  border-radius: 0.375rem;
+  font-size: 0.8125rem;
+  line-height: 1.4286;
+  font-weight: 500;
+  border: 1px solid var(--eb-border);
+  background: transparent;
+  color: var(--eb-text);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 100ms,
+    border-color 100ms;
+}
+.export-btn:hover {
+  background: var(--eb-hover-bg);
+  border-color: var(--eb-hover-border);
+}
+.dark .export-btn {
+  --eb-border: #404040;
+  --eb-text: #e5e5e5;
+  --eb-hover-bg: #1e2232;
+  --eb-hover-border: #474c62;
+}
+
+/* Pill: the one badge shape (components/ui/Pill.tsx). A copy of `.pill` in
+   packages/ui-components/styles/components.css and the colours it reads from
+   tokens.css, neither of which this app loads: change both together. Named
+   `cm-pill` so a page's own content cannot collide with it. */
+.cm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 10px;
+  border-radius: 9999px;
+  border: none;
+  font-size: 0.7rem;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+.cm-pill-mint {
+  background: oklch(96.5% 0.035 128.7);
+  color: oklch(52% 0.165 139.4);
+}
+.cm-pill-honey {
+  background: oklch(96.49% 0.046 90.9);
+  color: oklch(59% 0.15 72);
+}
+.cm-pill-amber {
+  background: oklch(94.75% 0.032 58.4);
+  color: oklch(55.3% 0.195 38.402);
+}
+.cm-pill-rose {
+  background: oklch(96.15% 0.02 2.3);
+  color: oklch(51.4% 0.222 16.935);
+}
+.cm-pill-indigo {
+  background: oklch(96.49% 0.017 286.1);
+  color: oklch(45.7% 0.24 277.023);
+}
+.cm-pill-orchid {
+  background: oklch(96.45% 0.024 313.1);
+  color: oklch(49.6% 0.285 301.924);
+}
+.cm-pill-neutral {
+  background: #eef1f7;
+  color: #5b6272;
+}
+.dark .cm-pill-mint {
+  background: oklch(78% 0.184 133.5 / 18%);
+  color: oklch(79.23% 0.195 133.5);
+}
+.dark .cm-pill-honey {
+  background: oklch(82% 0.19 85 / 23%);
+  color: oklch(90.5% 0.182 98.111);
+}
+.dark .cm-pill-amber {
+  background: oklch(75% 0.183 55.934 / 15%);
+  color: oklch(83.7% 0.128 66.29);
+}
+.dark .cm-pill-rose {
+  background: oklch(71.2% 0.194 13.428 / 13%);
+  color: oklch(81% 0.117 11.638);
+}
+.dark .cm-pill-indigo {
+  background: oklch(67.3% 0.182 276.935 / 13%);
+  color: oklch(78.5% 0.115 274.713);
+}
+.dark .cm-pill-orchid {
+  background: oklch(71.4% 0.223 305.504 / 13%);
+  color: oklch(82.7% 0.139 306.383);
+}
+.dark .cm-pill-neutral {
+  background: #242839;
+  color: #a4a9b8;
+}
+
+/* The page outline's grays are the Classmoji UI's own (`packages/ui-components/styles/
+   tokens.css`: --panel, --line, --ink-0, --ink-2, --nav-hover, --line-strong), copied
+   here because this app does not load those tokens. */
+.page-outline {
+  --po-panel: #ffffff;
+  --po-line: #dfe4ee;
+  --po-ink-0: #14151a;
+  --po-ink-2: #5b5f69;
+  --po-hover: #eef1f8;
+  --po-bar: rgba(10, 10, 10, 0.15); /* a step darker than the scrollbar thumb (0.08) */
+  --po-bar-active: #8f97a9; /* a step darker than --line-strong */
+}
+.dark .page-outline {
+  --po-panel: #171a25;
+  --po-line: #262a38;
+  --po-ink-0: #f1f2f6;
+  --po-ink-2: #a4a9b8;
+  --po-hover: #1f2333;
+  --po-bar: rgba(255, 255, 255, 0.22);
+  --po-bar-active: #5d637b;
+}

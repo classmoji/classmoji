@@ -69,7 +69,7 @@ vi.mock('@classmoji/database', () => ({
       return fn({
         classroom: { create: (...a: unknown[]) => mocks.classroomCreate(...a) },
         classroomSettings: { create: (...a: unknown[]) => mocks.settingsCreate(...a) },
-        classroomMembership: { create: (...a: unknown[]) => mocks.membershipCreate(...a) },
+        classroomMembership: { createMany: (...a: unknown[]) => mocks.membershipCreate(...a) },
       });
     },
   }),
@@ -291,7 +291,7 @@ describe('createGithub: the installation guard', () => {
         ok: false,
         reason: 'github_org_renamed',
         message:
-          'The GitHub organization for this classroom has changed name; reload and try again.',
+          'The Github organization for this classroom has changed name; reload and try again.',
       });
     }
   );
@@ -301,7 +301,7 @@ describe('createGithub: the installation guard', () => {
     expect(refusal(await guarded())).toEqual({
       ok: false,
       reason: 'github_rate_limited',
-      message: 'GitHub is rate limiting installation checks; try again in 37 seconds.',
+      message: 'Github is rate limiting installation checks; try again in 37 seconds.',
     });
   });
 
@@ -311,7 +311,7 @@ describe('createGithub: the installation guard', () => {
       expect(refusal(await guarded())).toEqual({
         ok: false,
         reason: 'github_app_not_connected',
-        message: 'Connect the Classmoji GitHub app to cs52-org before creating a classroom.',
+        message: 'Connect the Classmoji Github app to cs52-org before creating a classroom.',
       });
     }
   });
@@ -402,7 +402,12 @@ describe('the CREATE row', () => {
       action: 'CREATE',
       resourceType: 'CLASSROOM',
       resourceId: 'class-new',
-      data: { provider: 'GITHUB', git_organization_id: 'org-1', status: 'ACTIVE' },
+      data: {
+        provider: 'GITHUB',
+        git_organization_id: 'org-1',
+        status: 'ACTIVE',
+        creator_roles: 'OWNER,ASSISTANT,STUDENT(test)',
+      },
     });
   });
 
@@ -500,7 +505,12 @@ describe('the CREATE row', () => {
       action: 'CREATE',
       resourceType: 'CLASSROOM',
       resourceId: 'class-new',
-      data: { provider: 'GITLAB', git_organization_id: 'gl-org-1', status: 'ACTIVE' },
+      data: {
+        provider: 'GITLAB',
+        git_organization_id: 'gl-org-1',
+        status: 'ACTIVE',
+        creator_roles: 'OWNER,ASSISTANT,STUDENT(test)',
+      },
     });
   });
 
@@ -554,6 +564,7 @@ describe('the CREATE row', () => {
         provider: 'GITHUB',
         git_organization_id: 'org-1',
         status: 'ACTIVE',
+        creator_roles: 'OWNER,ASSISTANT,STUDENT(test)',
         impersonated_by: 'admin-1',
       },
     });
@@ -634,16 +645,35 @@ describe('the import', () => {
       state: STATE,
       classroom: { id: 'class-new', slug: 'web-dev', status: 'ACTIVE' },
       gitOrgLogin: 'cs52-org',
+      target: { provider: 'GITHUB', organizationId: 'org-1' },
       actor: { ...CREATOR, tool: 'web:classroom.import' },
       beforeBackground: expect.any(Function),
     });
+    // The creator holds every role, plus a test student ("Student view").
     expect(mocks.membershipCreate).toHaveBeenCalledWith({
-      data: {
+      data: [
+        {
         classroom_id: 'class-new',
         user_id: 'user-1',
         role: 'OWNER',
-        has_accepted_invite: true,
-      },
+          has_accepted_invite: true,
+          is_test_student: false,
+        },
+        {
+          classroom_id: 'class-new',
+          user_id: 'user-1',
+          role: 'ASSISTANT',
+          has_accepted_invite: true,
+          is_test_student: false,
+        },
+        {
+          classroom_id: 'class-new',
+          user_id: 'user-1',
+          role: 'STUDENT',
+          has_accepted_invite: true,
+          is_test_student: true,
+        },
+      ],
     });
     expect(mocks.membershipCreate.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.run.mock.invocationCallOrder[0]
@@ -670,6 +700,7 @@ describe('the import', () => {
       state: NO_IMPORT,
       classroom: { id: 'class-new', slug: 'web-dev', status: 'ACTIVE' },
       gitOrgLogin: 'school/cs',
+      target: { provider: 'GITLAB', organizationId: 'gl-org-1' },
       actor: { ...viewedAs, tool: 'web:classroom.import' },
     });
   });
@@ -691,7 +722,7 @@ describe('createGithub refusals', () => {
   it.each([
     ['user_not_found', 'Unauthorized', () => mocks.findUserById.mockResolvedValue(null), {}],
     ['name_required', 'Classroom name is required', () => {}, { name: '' }],
-    ['git_org_not_found', 'GitHub organization not found', () => {}, { gitOrgId: 'nope' }],
+    ['git_org_not_found', 'Github organization not found', () => {}, { gitOrgId: 'nope' }],
     [
       'content_repo_taken',
       "Content repo 'content-web-dev' is already used by classroom 'other' in this organization — pick a different name",
@@ -722,7 +753,7 @@ describe('createGithub refusals', () => {
     expect(refusal(await github())).toEqual({
       ok: false,
       reason: 'git_org_not_found',
-      message: 'GitHub organization not found',
+      message: 'Github organization not found',
     });
     expect(mocks.graphql).not.toHaveBeenCalled();
     expect(mocks.repairInstallation).not.toHaveBeenCalled();
@@ -1176,7 +1207,11 @@ describe('isolation between users', () => {
       plan_owner_id: 'user-a',
       git_org_id: 'org-1',
     });
-    expect(mocks.membershipCreate.mock.calls[0][0].data.user_id).toBe('user-a');
+    expect(
+      mocks.membershipCreate.mock.calls[0][0].data.every(
+        (row: { user_id: string }) => row.user_id === 'user-a'
+      )
+    ).toBe(true);
     expect(mocks.assertCanCreateActive.mock.calls[0][1]).toBe('user-a');
     expect(mocks.recordForActor.mock.calls[0][0]).toBe(A);
   });
@@ -1209,7 +1244,7 @@ describe('createGithub reads each field by its type', () => {
       expect(refusal(await github({ gitOrgId }))).toEqual({
         ok: false,
         reason: 'git_org_not_found',
-        message: 'GitHub organization not found',
+        message: 'Github organization not found',
       });
       expect(mocks.gitOrgFindUnique).not.toHaveBeenCalled();
       expect(mocks.graphql).not.toHaveBeenCalled();

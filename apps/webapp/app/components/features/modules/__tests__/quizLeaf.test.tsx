@@ -2,8 +2,8 @@
 /**
  * A quiz as a module leaf (the student Modules page, and the staff preview of
  * it). Everything the leaf shows is read off the quiz's assignment: whether it
- * is published, its close date and its due date. The leaf opens that quiz on
- * the quiz list.
+ * is published, its close date and its due date. The leaf opens the quiz
+ * itself (its own landing screen), not the quizzes list.
  */
 
 import { act } from 'react';
@@ -51,8 +51,8 @@ afterEach(() => {
 });
 
 describe('quiz module leaf', () => {
-  it('opens the quiz itself on the quiz list', () => {
-    expect(leafFor({}).href).toBe('/student/cs52/quizzes?quiz=quiz-1');
+  it('opens the quiz itself, not the quiz list', () => {
+    expect(leafFor({}).href).toBe('/student/cs52/quizzes/quiz-1?from=modules');
   });
 
   it("shows the assignment's due date, and none without one", () => {

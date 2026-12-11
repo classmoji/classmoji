@@ -470,7 +470,7 @@ describe('student modules loader — work that has not reached the student yet',
     expect(findAllAssignmentsMock).toHaveBeenCalledWith('student-1', CLASS_SLUG);
   });
 
-  it('the teaching team sees neither state', async () => {
+  it('the teaching team sees a scheduled row in full, not "Opens ..."', async () => {
     assertAccessMock.mockResolvedValue({
       userId: 'teacher-1',
       classroom: { id: 'class-1', slug: CLASS_SLUG, settings: {} },
@@ -485,5 +485,25 @@ describe('student modules loader — work that has not reached the student yet',
       expect(byId(data, id)).toMatchObject({ opens_at: null, preparing: false });
     }
     expect(byId(data, 'asg-quiz').quiz).toEqual({ id: 'quiz-1' });
+  });
+
+  it('a released repo row not in the teaching team’s own repo is still being set up', async () => {
+    // Unlike SCHEDULED (staff preview a future row in full, since Modules is
+    // where they check draft/scheduled content before it opens), PREPARING
+    // asks only whether THIS viewer has a repo yet — the same question
+    // studentCoursework.service.ts's PREPARING row asks with no staff
+    // exception. A teacher has no personal repo for most assignments; this
+    // pins that they see the same "being set up" state a student would,
+    // matching the Assignments tab, not a silent "Not submitted".
+    assertAccessMock.mockResolvedValue({
+      userId: 'teacher-1',
+      classroom: { id: 'class-1', slug: CLASS_SLUG, settings: {} },
+      membership: { role: 'TEACHER' },
+    });
+    findAllAssignmentsMock.mockResolvedValue([]);
+
+    const data = await load();
+
+    expect(byId(data, 'asg-repo')).toMatchObject({ opens_at: null, preparing: true });
   });
 });

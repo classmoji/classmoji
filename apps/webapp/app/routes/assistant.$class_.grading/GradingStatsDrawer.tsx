@@ -1,0 +1,194 @@
+import { useState, type ReactNode } from 'react';
+import { ConfigProvider, Drawer, Dropdown, theme } from 'antd';
+import type { MenuProps } from 'antd';
+import { IconChevronDown, IconX } from '@tabler/icons-react';
+import dayjs from 'dayjs';
+
+import { useDarkMode } from '~/hooks';
+import StatsGradingProgress from '~/components/shared/stats/StatsGradingProgress';
+import SectionRule from '~/components/ui/display/SectionRule';
+import AssignmentHeatmap, {
+  medianGradeColorClass,
+  type AssignmentHealthRow,
+} from '~/components/features/dashboard/AssignmentHeatmap';
+import TAOpsTable, { type TaOpsRow } from '~/components/features/dashboard/TAOpsTable';
+import { DistributionChart } from '~/components/features/dashboard/AssignmentGradeDistributionPopover';
+
+interface GradingProgressItem {
+  id?: string;
+  title: string;
+  progress: number;
+  student_deadline: string | Date | null;
+  [key: string]: unknown;
+}
+
+interface GradingStatsDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  gradingProgress: GradingProgressItem[];
+  assignmentHealth: AssignmentHealthRow[];
+  taOpsRows: TaOpsRow[];
+}
+
+// Uses the shared SectionRule, without a step number — this is a flat list, not a sequence of steps.
+const Section = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section className="flex flex-col gap-4">
+    <SectionRule title={title} />
+    {children}
+  </section>
+);
+
+// Applied per section rather than inside `Section` itself, so Grading progress's own "By assignment"/"By TA" sub-rules can stay flush with the section rule above them.
+const Indent = ({ children }: { children: ReactNode }) => <div className="pl-8">{children}</div>;
+
+const GradeDistributionSection = ({
+  assignmentHealth,
+  gradingProgress,
+}: {
+  assignmentHealth: AssignmentHealthRow[];
+  gradingProgress: GradingProgressItem[];
+}) => {
+  const healthById = new Map(assignmentHealth.map(a => [a.assignmentId, a]));
+  // Default to the assignment currently being graded: released, not yet
+  // fully graded, and past its deadline — most recently due first.
+  const inProgress = gradingProgress
+    .filter(
+      g =>
+        g.id &&
+        healthById.has(g.id) &&
+        g.progress > 0 &&
+        g.progress < 100 &&
+        g.student_deadline &&
+        dayjs().isAfter(dayjs(g.student_deadline))
+    )
+    .sort((a, b) => dayjs(b.student_deadline).valueOf() - dayjs(a.student_deadline).valueOf());
+  const defaultId = inProgress[0]?.id ?? assignmentHealth[0]?.assignmentId ?? null;
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const activeId = selectedId ?? defaultId;
+  const selected = healthById.get(activeId ?? '') ?? assignmentHealth[0];
+
+  if (!selected) {
+    return <div className="text-sm text-ink-3">No assignments yet.</div>;
+  }
+
+  const menuItems: MenuProps['items'] = assignmentHealth.map(a => ({
+    key: a.assignmentId,
+    label: a.title,
+  }));
+
+  const total = selected.emojiDistribution.reduce((sum, r) => sum + r.count, 0);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <Dropdown
+        trigger={['click']}
+        placement="bottom"
+        menu={{
+          items: menuItems,
+          selectedKeys: [selected.assignmentId],
+          onClick: ({ key }) => setSelectedId(key),
+        }}
+      >
+        <button
+          type="button"
+          className="flex items-center gap-1 self-start text-sm font-medium text-ink-1 hover:text-ink-0"
+        >
+          <span className="truncate max-w-[16rem]">{selected.title}</span>
+          <IconChevronDown size={14} className="shrink-0" />
+        </button>
+      </Dropdown>
+      {/* `fillWidth`, with Median and the graded total as a sidebar instead of small text under a centered chart, unlike the popover's content-sized version. */}
+      <div className="flex items-stretch gap-8">
+        <div className="flex-1 min-w-0">
+          <DistributionChart
+            emojiDistribution={selected.emojiDistribution}
+            height={200}
+            maxBarSize={32}
+            fillWidth
+            hideTotal
+          />
+        </div>
+        <div className="flex flex-col justify-center gap-5 shrink-0 border-l border-line pl-8">
+          <div>
+            <div className="text-xs text-ink-3">Median</div>
+            <div
+              className={`text-2xl font-semibold tracking-tight tabular-nums ${medianGradeColorClass(selected.medianGrade)}`}
+            >
+              {selected.medianGrade === null ? '—' : selected.medianGrade.toFixed(0)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-ink-3">Graded</div>
+            <div className="text-2xl font-semibold tracking-tight text-ink-0 tabular-nums">
+              {total}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Same drawer width as AssignmentFormModal; gating matches the four-card row above it, done by the caller.
+const GradingStatsDrawer = ({
+  open,
+  onClose,
+  gradingProgress,
+  assignmentHealth,
+  taOpsRows,
+}: GradingStatsDrawerProps) => {
+  const { isDarkMode } = useDarkMode();
+
+  return (
+    <ConfigProvider
+      theme={{ algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm }}
+    >
+      <Drawer
+        title="All grading stats"
+        placement="right"
+        size="min(100vw, 720px)"
+        open={open}
+        onClose={onClose}
+        closeIcon={<IconX className="text-ink-1" size={18} />}
+      >
+        <div className="flex flex-col gap-10">
+          <Section title="Grading progress">
+            <StatsGradingProgress
+              gradingProgress={gradingProgress}
+              bare
+              hideOverall
+              indent
+              byTa={taOpsRows.map(t => ({
+                taId: t.taId,
+                name: t.name,
+                login: t.login,
+                progress: t.progress ?? null,
+              }))}
+            />
+          </Section>
+          <Section title="Assignment health">
+            <Indent>
+              <AssignmentHeatmap rows={assignmentHealth} bare hideDistributionButton />
+            </Indent>
+          </Section>
+          <Section title="TA operations">
+            <Indent>
+              <TAOpsTable rows={taOpsRows} bare />
+            </Indent>
+          </Section>
+          <Section title="Grade distribution">
+            <Indent>
+              <GradeDistributionSection
+                assignmentHealth={assignmentHealth}
+                gradingProgress={gradingProgress}
+              />
+            </Indent>
+          </Section>
+        </div>
+      </Drawer>
+    </ConfigProvider>
+  );
+};
+
+export default GradingStatsDrawer;

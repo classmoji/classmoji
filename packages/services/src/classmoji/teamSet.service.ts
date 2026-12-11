@@ -99,6 +99,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { tasks } from '@trigger.dev/sdk';
 import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, { GIT_IDENTITY, whereGitUsername } from '@classmoji/database';
+import { realStudentMembership } from './classroomStudents.ts';
 import { gitUsername, titleToIdentifier } from '@classmoji/utils';
 import { Prisma } from '@classmoji/database/client';
 import type {
@@ -1292,7 +1293,8 @@ type SetFields = Awaited<ReturnType<typeof loadSetFields>>;
 /** Current STUDENT members, deduped (one person can hold several memberships), sorted. */
 async function loadRosterUserIds(classroomId: string): Promise<string[]> {
   const memberships = await getPrisma().classroomMembership.findMany({
-    where: { classroom_id: classroomId, role: 'STUDENT' },
+    // Real students only: the test student is never placed on a team.
+    where: realStudentMembership(classroomId),
     select: { user_id: true },
   });
   return [...new Set(memberships.map(m => m.user_id))].sort();

@@ -81,8 +81,22 @@ import {
   type ActionFailure,
   type UploadPorts,
 } from './media/uploadRouting.ts';
+import { TermRenderContext, type TermRenderValue } from '~/components/lexicon/termRender.ts';
+import type { EditorLexicon } from '~/components/lexicon/types.ts';
+import {
+  LexiconEditorContext,
+  useLexiconEditorState,
+} from '~/components/lexicon/editor/lexiconEditorContext.ts';
+import { PageFormattingToolbar } from '~/components/lexicon/editor/PageFormattingToolbar.tsx';
+import { LexiconEditorLayer } from '~/components/lexicon/editor/LexiconEditorLayer.tsx';
+import { termPasteExtension } from '~/components/lexicon/editor/termPaste.ts';
+import {
+  useStaleTermRecovery,
+  type RecoverUnknownTerms,
+} from '~/components/lexicon/editor/staleTerms.tsx';
 
 import '~/styles/page-sections.css';
+import '~/styles/lexicon.css';
 
 /** A repository upload refused with nothing more specific to say. */
 const UPLOAD_FAILED = 'The upload could not finish. Try again.';
@@ -121,6 +135,13 @@ const PageSideMenu = () => (
 export interface PageEditorHandle {
   getContent: () => unknown;
   getMarkdown?: () => string;
+  /**
+   * After a save refused for a term mark: find the words this save marks,
+   * against the save baseline given (failing those, every word), with a term
+   * no longer in the class's lexicon and ask whether to unmark them
+   * (`useStaleTermRecovery`). `removed` means save again.
+   */
+  recoverUnknownTerms?: RecoverUnknownTerms;
 }
 
 /**
@@ -201,6 +222,21 @@ interface PageEditorProps {
    * buttons. None: no comment UI.
    */
   comments?: CommentsBridge | null;
+  /**
+   * The embed's scroll bridge, for `CommentsHost`'s click-to-focus when the
+   * host (not this document) owns scrolling — see the matching props on
+   * `BlockNoteViewer`/`CommentsHost`. Omitted outside an auto-height embed:
+   * a click there still scrolls, just within this document's own viewport.
+   */
+  classroomSlug?: string;
+  embedParentOrigin?: string | null;
+  viewportTracking?: boolean;
+  /**
+   * The class's lexicon (`lexicon` from the loader, staff editors only): its
+   * terms draw underlined, and with `canDefine` the toolbar gets Define and a
+   * marked term its menu. None: terms draw as plain text and nothing defines.
+   */
+  lexicon?: EditorLexicon | null;
 }
 
 const PageEditor = forwardRef(function PageEditor(
@@ -219,6 +255,10 @@ const PageEditor = forwardRef(function PageEditor(
     collab = null,
     sectionStats = null,
     comments = null,
+    classroomSlug,
+    embedParentOrigin = null,
+    viewportTracking = false,
+    lexicon = null,
   }: PageEditorProps,
   ref: React.Ref<PageEditorHandle>
 ) {
@@ -347,6 +387,15 @@ const PageEditor = forwardRef(function PageEditor(
     [initialContent]
   );
 
+  // Paste and drop keep a term mark only for the class's loaded terms or an
+  // id this editor's document has held (termPaste.ts). The loaded ids are
+  // read at each paste: the editor is made once, the terms change after.
+  const knownTermIds = useRef<ReadonlySet<string>>(new Set((lexicon?.terms ?? []).map(t => t.id)));
+  const termPaste = useMemo(
+    () => termPasteExtension(id => typeof id === 'string' && knownTermIds.current.has(id)),
+    []
+  );
+
   // The options both modes share.
   const baseOptions = {
     // The shared schema with BlockNote's React file and audio blocks, whose
@@ -362,7 +411,7 @@ const PageEditor = forwardRef(function PageEditor(
     // BlockNote 0.46 it came with the code block's options; 0.55 makes it an
     // editor extension. Page comments draw decorations only (nothing without
     // threads, and never a change to the document).
-    extensions: [syntaxHighlighter, pageCommentsExtension()],
+    extensions: [syntaxHighlighter, pageCommentsExtension(), termPaste],
     // BlockNote 0.55's behaviour, kept: the side menu also shows for a block
     // while the pointer is up to 250px left or right of the editor (0.56 cut
     // that to the editor itself), and Mod+A selects the whole document at once
@@ -398,6 +447,11 @@ const PageEditor = forwardRef(function PageEditor(
 
   editorRef.current = editor;
 
+  // The lexicon: which term ids resolve (their marks draw underlined), and
+  // the Define controls' state.
+  const lexiconEditor = useLexiconEditorState(lexicon, pageId);
+  const staleTerms = useStaleTermRecovery(editor, lexiconEditor.refresh);
+
   // Expose getContent() to parent via ref
   useImperativeHandle(
     ref,
@@ -405,8 +459,9 @@ const PageEditor = forwardRef(function PageEditor(
       getContent: () => editor.document,
       // Plain text a person can paste anywhere (lossy by design).
       getMarkdown: () => editor.blocksToMarkdownLossy(editor.document),
+      recoverUnknownTerms: staleTerms.recover,
     }),
-    [editor]
+    [editor, staleTerms.recover]
   );
 
   // Baseline capture (P2): hand the parent this editor's normalized document
@@ -436,6 +491,14 @@ const PageEditor = forwardRef(function PageEditor(
 
   // The circles and lines of any step headings, read off the live document.
   const stepCss = useEditorStepStyles(editor as never);
+
+  useEffect(() => {
+    knownTermIds.current = new Set(Object.keys(lexiconEditor.terms));
+  }, [lexiconEditor.terms]);
+  const termRender = useMemo<TermRenderValue>(
+    () => ({ mode: 'editor', terms: lexiconEditor.terms }),
+    [lexiconEditor.terms]
+  );
 
   const sectionStatsValue = useMemo(
     () => ({ pageId, stats: sectionStats }),
@@ -512,7 +575,16 @@ const PageEditor = forwardRef(function PageEditor(
       ref={setContainer}
       data-no-burst=""
     >
-      {comments ? <CommentsHost editor={editor} bridge={comments} container={container} /> : null}
+      {comments ? (
+        <CommentsHost
+          editor={editor}
+          bridge={comments}
+          container={container}
+          classroomSlug={classroomSlug}
+          embedParentOrigin={embedParentOrigin}
+          viewportTracking={viewportTracking}
+        />
+      ) : null}
       {stepCss ? <style data-testid="step-styles">{stepCss}</style> : null}
       <style>{`
         /* Editing chrome only. How a block looks (its size, line height,
@@ -537,6 +609,8 @@ const PageEditor = forwardRef(function PageEditor(
       {/* Above the view, not inside it: BlockNote portals every block render
           into this tree (its own file blocks read their dictionary the same
           way), so a provider here is what the image and profile blocks see. */}
+      <LexiconEditorContext.Provider value={lexiconEditor}>
+      <TermRenderContext.Provider value={termRender}>
       <AssetSrcSetContext.Provider value={srcSets ?? NO_SRC_SETS}>
         <AssetDisplayUrlContext.Provider value={displayUrl ?? IDENTITY_DISPLAY_URL}>
           <SectionStatsContext.Provider value={sectionStatsValue}>
@@ -552,12 +626,12 @@ const PageEditor = forwardRef(function PageEditor(
             >
               {/* By reference (see PageSideMenu): never a component written inline. */}
               <AlignedSideMenuController sideMenu={PageSideMenu} />
-              {/* The default toolbar, by reference: a component written inline here
+              {/* The toolbar (BlockNote's, plus the lexicon's Define), by reference: a component written inline here
                   (`formattingToolbar={() => <FormattingToolbar />}`) is a new type on
                   every render of this editor, and in a live classroom the editor
                   re-renders as the click on a toolbar control blurs it, so React
                   rebuilt the toolbar between pointer down and up and it closed. */}
-              <FormattingToolbarController />
+              <FormattingToolbarController formattingToolbar={PageFormattingToolbar} />
               {/* BlockNote's file panel plus a Media tab for file and audio blocks. */}
               <FilePanelController filePanel={MediaFilePanel} />
               <SuggestionMenuController
@@ -567,9 +641,13 @@ const PageEditor = forwardRef(function PageEditor(
               <CheckableBadgeYield />
               <DoneChips editor={editor} />
             </BlockNoteView>
+            {editable ? <LexiconEditorLayer editor={editor} container={container} /> : null}
+            {staleTerms.dialog}
           </SectionStatsContext.Provider>
         </AssetDisplayUrlContext.Provider>
       </AssetSrcSetContext.Provider>
+      </TermRenderContext.Provider>
+      </LexiconEditorContext.Provider>
     </div>
   );
 });

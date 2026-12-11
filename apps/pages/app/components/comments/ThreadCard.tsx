@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { useState } from 'react';
 import { IconCheck, IconArrowBackUp } from '@tabler/icons-react';
 
@@ -18,15 +19,9 @@ export function ThreadAnchor({
   resolution: AnchorResolution | undefined;
 }) {
   const chip = (label: string, tone: 'plain' | 'warn' = 'plain') => (
-    <span
-      className={
-        tone === 'warn'
-          ? 'shrink-0 rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
-          : 'shrink-0 rounded-full bg-stone-100 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-stone-600 dark:bg-neutral-800 dark:text-neutral-300'
-      }
-    >
+    <Pill hue={tone === 'warn' ? 'amber' : 'neutral'} className="shrink-0">
       {label}
-    </span>
+    </Pill>
   );
 
   if (!blockId) return <span className="flex items-center gap-1.5">{chip('Page')}</span>;
@@ -72,6 +67,19 @@ interface ThreadCardProps {
   act: (payload: CommentIntent) => Promise<boolean>;
   onSelect: (thread: CommentThread) => void;
   onRequestDelete: (comment: PageComment, thread: CommentThread) => void;
+  /**
+   * CommentsPanel is fading this card out of the Open list after a resolve
+   * that just landed (`justResolved`), and keeping it mounted there for the
+   * duration of that fade. Without this, the SAME render that starts the
+   * fade is also the first one where `thread.resolvedAt` is already set —
+   * the "Resolve" button would flip to "Reopen" and a new "Resolved by…"
+   * line would appear with no transition of their own, snapping the card's
+   * height right as the fade begins (the reported "jump in spacing"). While
+   * true, this card renders exactly as it did just before the resolve, for
+   * as long as it keeps fading: nothing about its own layout ever needs to
+   * change, since it is about to disappear from this list regardless.
+   */
+  freezeAsOpen?: boolean;
 }
 
 export function ThreadCard({
@@ -84,9 +92,10 @@ export function ThreadCard({
   act,
   onSelect,
   onRequestDelete,
+  freezeAsOpen = false,
 }: ThreadCardProps) {
   const [resolving, setResolving] = useState(false);
-  const resolved = thread.resolvedAt !== null;
+  const resolved = !freezeAsOpen && thread.resolvedAt !== null;
 
   const setResolved = async (value: boolean) => {
     setResolving(true);
@@ -137,7 +146,7 @@ export function ThreadCard({
         {canResolve && (
           <button
             type="button"
-            disabled={resolving}
+            disabled={resolving || freezeAsOpen}
             onClick={() => void setResolved(!resolved)}
             aria-label={resolved ? 'Reopen thread' : 'Resolve thread'}
             title={resolved ? 'Reopen' : 'Resolve'}

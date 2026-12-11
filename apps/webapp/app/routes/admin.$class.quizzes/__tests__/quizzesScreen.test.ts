@@ -40,6 +40,9 @@ vi.mock('react-router', async importOriginal => ({
 // cell and the New button reduced to markers.
 vi.mock('~/components', async () => ({
   TableActionButtons: (await import('../../../components/ui/buttons/TableActionButtons')).default,
+  RowActionButton: (await import('../../../components/ui/buttons/RowActionButton')).default,
+  RowTitleLink: (await import('../../../components/ui/links/RowTitleLink')).default,
+  PageTitle: (await import('../../../components/ui/display/PageTitle')).default,
   EditableCell: () => createElement('span', { 'data-testid': 'weight-editable' }),
   ButtonNew: ({ children }: { children?: React.ReactNode }) =>
     createElement('button', { type: 'button', 'data-testid': 'new-quiz' }, children),
@@ -47,7 +50,10 @@ vi.mock('~/components', async () => ({
 
 // The draft-material warning shows through the app's callout, whose provider
 // sits at the app root; the markup under test does not depend on it.
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => {
+  const actual = await importOriginal<typeof import('@classmoji/ui-components')>();
+  return { ...actual, useCallout: () => ({ show: vi.fn() }) };
+});
 
 vi.mock('~/utils/helpers', () => ({
   assertClassroomAccess: (...a: unknown[]) => mocks.assertClassroomAccess(...a),
@@ -206,7 +212,7 @@ describe.each(['OWNER', 'TEACHER'])('the quiz list for the %s', role => {
 
     it('offers View, Edit and Delete on every quiz', () => {
       const rows = serviceQuizzes().length;
-      expect(count(html, 'data-testid="table-action-view"')).toBe(rows);
+      expect(count(html, 'data-testid="quiz-name-view"')).toBe(rows);
       expect(count(html, 'data-testid="table-action-edit"')).toBe(rows);
       expect(count(html, 'data-testid="table-action-delete"')).toBe(rows);
     });
@@ -230,7 +236,7 @@ describe('the quiz list for a teaching assistant', () => {
 
     it('offers View and Edit on every quiz', () => {
       const rows = serviceQuizzes().length;
-      expect(count(html, 'data-testid="table-action-view"')).toBe(rows);
+      expect(count(html, 'data-testid="quiz-name-view"')).toBe(rows);
       expect(count(html, 'data-testid="table-action-edit"')).toBe(rows);
     });
 

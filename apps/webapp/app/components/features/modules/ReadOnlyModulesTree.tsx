@@ -1,9 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Table, Tag } from 'antd';
+import { Table } from 'antd';
 import {
   IconBrandGithub,
-  IconChevronDown,
-  IconChevronUp,
   IconFileText,
   IconFolder,
   IconFolderOpen,
@@ -12,9 +10,13 @@ import {
   IconRobot,
 } from '@tabler/icons-react';
 import { isClosed } from '@classmoji/utils';
+import { DisclosureChevronButton } from '~/components';
+import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import { PageLink } from '~/components/features/pages';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import { withNavFrom } from '~/utils/navFrom';
+import { withPagesBackLink } from '~/utils/pagesBackLink';
 
 /**
  * Generic, read-only module tree renderer shared by the student and assistant
@@ -128,9 +130,21 @@ export const buildResourceLeaves = (
     pagesUrl: string;
     quizzesHref: string;
     isStaff?: boolean;
+    /** For the quiz/form leaves' "back to Modules" link. Defaults to 'student'. */
+    rolePrefix?: string;
   }
 ): ModuleTreeNode[] => {
   const isStaff = ctx.isStaff === true;
+  const rolePrefix = ctx.rolePrefix ?? 'student';
+  // Built and consumed client-side (this tree is rendered during component
+  // render, never from a loader), and the form leaf's href crosses straight to
+  // the pages app's own origin — so unlike the webapp-internal `withNavFrom`
+  // links below, this one needs an absolute URL back right away; there is no
+  // same-origin hop left to make it absolute later.
+  const modulesUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/${rolePrefix}/${ctx.classSlug}/modules`
+      : `/${rolePrefix}/${ctx.classSlug}/modules`;
   const out: ModuleTreeNode[] = [];
   (input.pages ?? []).forEach(({ page }) =>
     out.push({
@@ -140,7 +154,8 @@ export const buildResourceLeaves = (
       resourceIcon: 'page',
       name: page.title,
       pageId: page.id,
-      statusNode: isStaff && page.is_draft === true ? <Tag color="orange">Draft</Tag> : null,
+      statusNode:
+        isStaff && page.is_draft === true ? <CourseworkStatusPill status="DRAFT" /> : null,
       href: `${ctx.pagesUrl}/${ctx.classSlug}/${page.id}`,
     })
   );
@@ -151,15 +166,16 @@ export const buildResourceLeaves = (
       level,
       resourceIcon: 'slide',
       name: slide.title,
-      statusNode: isStaff && slide.is_draft === true ? <Tag color="orange">Draft</Tag> : null,
+      statusNode:
+        isStaff && slide.is_draft === true ? <CourseworkStatusPill status="DRAFT" /> : null,
       href: `${ctx.slidesUrl}/${slide.id}`,
     })
   );
   // A quiz leaf is read off the quiz's assignment: published, close date and
   // due date. An unpublished one reaches here only in the staff preview, and
   // says so; a closed one (past its close date) takes no new attempt, and says
-  // so to everyone, as a closed form does. The leaf opens the quiz on the quiz
-  // list.
+  // so to everyone, as a closed form does. The leaf opens the quiz itself (its
+  // own landing screen, not the quizzes list).
   (input.quizzes ?? []).forEach(q =>
     out.push({
       key: `${keyPrefix}-quiz-${q.id}`,
@@ -169,12 +185,12 @@ export const buildResourceLeaves = (
       name: q.name,
       statusNode:
         isStaff && q.published === false ? (
-          <Tag color="orange">Draft</Tag>
+          <CourseworkStatusPill status="DRAFT" />
         ) : isClosed(q.closesAt, Date.now()) ? (
-          <Tag>Closed</Tag>
+          <CourseworkStatusPill status="CLOSED" />
         ) : null,
       dueText: q.due ? new Date(q.due).toLocaleDateString() : undefined,
-      href: `${ctx.quizzesHref}?quiz=${encodeURIComponent(q.id)}`,
+      href: withNavFrom(`${ctx.quizzesHref}/${encodeURIComponent(q.id)}`, 'modules'),
     })
   );
   // Forms live in the pages app: /{class}/forms/{slug}. The close time is this
@@ -191,15 +207,19 @@ export const buildResourceLeaves = (
       typeText: form.access === 'PUBLIC' ? 'Public form' : 'Classroom form',
       statusNode:
         form.status === 'DRAFT' ? (
-          <Tag color="orange">Draft</Tag>
+          <CourseworkStatusPill status="DRAFT" />
         ) : isFormClosed(form) ? (
-          <Tag>Closed</Tag>
+          <CourseworkStatusPill status="CLOSED" />
         ) : form.closes_at ? (
           <span className="text-xs text-ink-3 whitespace-nowrap">
             Closes {formatCloseDate(form.closes_at)}
           </span>
         ) : null,
-      href: `${ctx.pagesUrl}/${ctx.classSlug}/forms/${form.slug}`,
+      href: withPagesBackLink(
+        `${ctx.pagesUrl}/${ctx.classSlug}/forms/${form.slug}`,
+        'Modules',
+        modulesUrl
+      ),
     });
   });
   return out;
@@ -295,17 +315,14 @@ const ReadOnlyModulesTree = ({
         return (
           <div className="flex items-center gap-2" style={{ paddingLeft: record.level * 24 }}>
             {hasChildren ? (
-              <button
-                type="button"
-                aria-label={isExpanded ? 'Collapse' : 'Expand'}
+              <DisclosureChevronButton
+                expanded={isExpanded}
+                label={isExpanded ? 'Collapse' : 'Expand'}
                 onClick={e => {
                   e.stopPropagation();
                   toggle();
                 }}
-                className="shrink-0 inline-flex text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-              >
-                {isExpanded ? <IconChevronUp size={16} /> : <IconChevronDown size={16} />}
-              </button>
+              />
             ) : (
               <span className="shrink-0 w-4" />
             )}
@@ -317,17 +334,12 @@ const ReadOnlyModulesTree = ({
                 pageId={record.pageId}
                 title={typeof record.name === 'string' ? record.name : ''}
                 href={record.href}
-                className="text-sky-600 hover:text-sky-700 dark:text-sky-400"
+                className="text-ink-1"
               >
                 {record.name}
               </PageLink>
             ) : record.href ? (
-              <a
-                href={record.href}
-                target="_blank"
-                rel="noreferrer"
-                className="text-sky-600 hover:text-sky-700 dark:text-sky-400"
-              >
+              <a href={record.href} target="_blank" rel="noreferrer" className="text-ink-1">
                 {record.name}
               </a>
             ) : (

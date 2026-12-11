@@ -1,12 +1,13 @@
-import { Modal, Button, Alert, Table, Tag, Input } from 'antd';
+import { Modal, Button, Alert, Table, Input } from 'antd';
 import { useState, useMemo } from 'react';
 import { PlusOutlined, CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import { IconUserPlus } from '@tabler/icons-react';
+import { Pill } from '@classmoji/ui-components';
 
 import { useParams } from 'react-router';
 import { useGlobalFetcher, useRouteDrawer } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
-import { SectionHeader } from '~/components';
+import { ModalCloseButton, SectionHeader } from '~/components';
 import { action } from './action';
 import { parseStudentInput } from './utils';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
@@ -117,9 +118,10 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       title: 'Status',
       width: 80,
       render: () => (
-        <Tag color="green" icon={<CheckCircleOutlined />}>
+        <Pill hue="mint">
+          <CheckCircleOutlined />
           OK
-        </Tag>
+        </Pill>
       ),
     },
   ];
@@ -131,9 +133,10 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'reason',
       width: 180,
       render: (reason: string) => (
-        <Tag color="red" icon={<CloseCircleOutlined />}>
+        <Pill hue="rose" style={{ whiteSpace: 'normal' }}>
+          <CloseCircleOutlined />
           {reason}
-        </Tag>
+        </Pill>
       ),
     },
   ];
@@ -167,21 +170,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
             <div className="text-xs text-ink-3 truncate">Bulk add students to your class</div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={close}
-          aria-label="Close"
-          className="p-1 rounded hover:bg-line text-ink-3 transition-colors"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-            <path
-              d="M4 4l8 8M12 4l-8 8"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
+        <ModalCloseButton onClick={close} />
       </div>
 
       {/* Body */}
@@ -276,7 +265,6 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
             type="primary"
             onClick={handleParse}
             disabled={!inputText.trim()}
-            style={{ backgroundColor: '#1f883d', borderColor: '#1f883d' }}
           >
             Parse students
           </Button>
@@ -288,7 +276,6 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
             onClick={handleSubmit}
             disabled={!canAdd}
             loading={submitting}
-            style={{ backgroundColor: '#1f883d', borderColor: '#1f883d' }}
           >
             Add {categorized.valid.length} student{categorized.valid.length !== 1 && 's'}
           </Button>

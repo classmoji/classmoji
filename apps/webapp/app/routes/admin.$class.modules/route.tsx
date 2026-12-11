@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useFetcher, useLocation, useParams } from 'react-router';
-import { Button } from 'antd';
 import { namedAction } from '~/utils/namedAction.server';
 import { IconPlus } from '@tabler/icons-react';
+import { Button, Panel } from '@classmoji/ui-components';
 
-import { SearchInput, ButtonNew, RequireRole } from '~/components';
+import { SearchInput, ButtonNew, RequireRole, PageTitle } from '~/components';
 import { useDragReorder, dragRowClass } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
+import { isScopedId, isScopedIdList } from '@classmoji/services/scoped-id';
 import type { ModuleItemType } from '@classmoji/database/client';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { assertClassroomMutationAllowed } from '~/utils/helpers';
@@ -89,22 +90,27 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
-  const data = (await request.json()) as {
-    id?: string;
+  // A JSON body can carry any value: each intent checks the ids it uses (a
+  // string id, or a list of them) before it calls a service. A `null` body
+  // reads as an empty one.
+  const data = ((await request.json()) ?? {}) as {
+    id?: unknown;
     title?: string;
     description?: string | null;
     isPublished?: boolean;
     isPublic?: boolean;
-    moduleId?: string;
+    moduleId?: unknown;
     itemType?: ModuleItemType;
-    targetId?: string;
-    moduleItemId?: string;
-    orderedItemIds?: string[];
-    orderedModuleIds?: string[];
-    orderedAssignmentIds?: string[];
-    assignmentId?: string;
-    toModuleId?: string;
+    targetId?: unknown;
+    moduleItemId?: unknown;
+    orderedItemIds?: unknown;
+    orderedModuleIds?: unknown;
+    orderedAssignmentIds?: unknown;
+    assignmentId?: unknown;
+    toModuleId?: unknown;
   };
+  // An ordering left out is an empty one, as before.
+  const orderOf = (value: unknown) => value ?? [];
 
   return namedAction(request, {
     async create() {
@@ -121,9 +127,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async update() {
+      const { id } = data;
+      if (!isScopedId(id)) return { error: 'Failed to update module. Please try again.' };
       try {
         await ClassmojiService.module.updateForClassroom(
-          data.id!,
+          id,
           classroom.id,
           { title: data.title!, description: data.description },
           await auditActor(request, gate, 'web:modules.update')
@@ -135,11 +143,13 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async delete() {
+      const { id } = data;
+      if (!isScopedId(id)) return { error: 'Failed to delete module. Please try again.' };
       try {
         // A module that owns assignments is refused, hidden quiz ones
         // included; the service says why when those are all it holds.
         await ClassmojiService.module.deleteById(
-          data.id!,
+          id,
           classroom.id,
           { quizzesHidden: await quizzesHiddenIn(classroom.id) },
           await auditActor(request, gate, 'web:modules.delete')
@@ -158,7 +168,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         // some the page does not list gets a line naming none.
         try {
           return {
-            error: (await ownsUnlistedAssignments(classroom.id, data.id!))
+            error: (await ownsUnlistedAssignments(classroom.id, id))
               ? 'This module can’t be deleted.'
               : 'Move or delete this module’s assignments first.',
           };
@@ -169,9 +179,13 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async setPublished() {
+      const { id } = data;
+      if (!isScopedId(id)) {
+        return { error: 'Failed to update module visibility. Please try again.' };
+      }
       try {
         await ClassmojiService.module.setPublished(
-          data.id!,
+          id,
           !!data.isPublished,
           classroom.id,
           await auditActor(request, gate, 'web:modules.set_published')
@@ -187,9 +201,13 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async setPublic() {
+      const { id } = data;
+      if (!isScopedId(id)) {
+        return { error: 'Failed to update module site visibility. Please try again.' };
+      }
       try {
         await ClassmojiService.module.setPublic(
-          data.id!,
+          id,
           !!data.isPublic,
           classroom.id,
           await auditActor(request, gate, 'web:modules.set_public')
@@ -210,13 +228,17 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       if (data.itemType === 'QUIZ') {
         return { error: 'Add a quiz from the quiz form.' };
       }
+      const { moduleId, targetId } = data;
+      if (!isScopedId(moduleId) || !isScopedId(targetId)) {
+        return { error: 'Failed to add item. It may already be in this module.' };
+      }
       try {
         await ClassmojiService.module.addItem(
-          data.moduleId!,
+          moduleId,
           // A repository reaches a module only through a REPO assignment, not
           // as an item; the service refuses REPOSITORY at runtime as well.
           data.itemType! as Exclude<ModuleItemType, 'REPOSITORY'>,
-          data.targetId!,
+          targetId,
           classroom.id,
           await auditActor(request, gate, 'web:modules.add_item')
         );
@@ -227,9 +249,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async removeItem() {
+      const { moduleItemId } = data;
+      if (!isScopedId(moduleItemId)) return { error: 'Failed to remove item. Please try again.' };
       try {
         await ClassmojiService.module.removeItem(
-          data.moduleItemId!,
+          moduleItemId,
           classroom.id,
           await auditActor(request, gate, 'web:modules.remove_item')
         );
@@ -240,10 +264,15 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async reorderItems() {
+      const { moduleId } = data;
+      const ordered = orderOf(data.orderedItemIds);
+      if (!isScopedId(moduleId) || !isScopedIdList(ordered)) {
+        return { error: 'Failed to reorder items. Please try again.' };
+      }
       try {
         await ClassmojiService.module.reorderItems(
-          data.moduleId!,
-          await fullItemOrder(classroom.id, data.moduleId!, data.orderedItemIds ?? []),
+          moduleId,
+          await fullItemOrder(classroom.id, moduleId, ordered),
           classroom.id,
           await auditActor(request, gate, 'web:modules.reorder_items')
         );
@@ -254,10 +283,15 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async reorderAssignments() {
+      const { moduleId } = data;
+      const ordered = orderOf(data.orderedAssignmentIds);
+      if (!isScopedId(moduleId) || !isScopedIdList(ordered)) {
+        return { error: 'Failed to reorder assignments. Please try again.' };
+      }
       try {
         await ClassmojiService.assignment.reorderInModule(
-          data.moduleId!,
-          await fullAssignmentOrder(classroom.id, data.moduleId!, data.orderedAssignmentIds ?? []),
+          moduleId,
+          await fullAssignmentOrder(classroom.id, moduleId, ordered),
           classroom.id,
           await auditActor(request, gate, 'web:modules.reorder_assignments')
         );
@@ -268,11 +302,16 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async moveItem() {
+      const { moduleItemId, toModuleId } = data;
+      const ordered = orderOf(data.orderedItemIds);
+      if (!isScopedId(moduleItemId) || !isScopedId(toModuleId) || !isScopedIdList(ordered)) {
+        return { error: 'Failed to move the item. Please try again.' };
+      }
       try {
         await ClassmojiService.module.moveItemToModule(
-          data.moduleItemId!,
-          data.toModuleId!,
-          await fullItemOrder(classroom.id, data.toModuleId!, data.orderedItemIds ?? []),
+          moduleItemId,
+          toModuleId,
+          await fullItemOrder(classroom.id, toModuleId, ordered),
           classroom.id,
           await auditActor(request, gate, 'web:modules.move_item')
         );
@@ -288,15 +327,16 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async moveAssignment() {
+      const { assignmentId, toModuleId } = data;
+      const ordered = orderOf(data.orderedAssignmentIds);
+      if (!isScopedId(assignmentId) || !isScopedId(toModuleId) || !isScopedIdList(ordered)) {
+        return { error: 'Failed to move the assignment. Please try again.' };
+      }
       try {
         await ClassmojiService.assignment.moveToModule(
-          data.assignmentId!,
-          data.toModuleId!,
-          await fullAssignmentOrder(
-            classroom.id,
-            data.toModuleId!,
-            data.orderedAssignmentIds ?? []
-          ),
+          assignmentId,
+          toModuleId,
+          await fullAssignmentOrder(classroom.id, toModuleId, ordered),
           classroom.id,
           await auditActor(request, gate, 'web:modules.move_assignment')
         );
@@ -307,10 +347,13 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async reorderModules() {
+      const ordered = orderOf(data.orderedModuleIds);
+      if (!isScopedIdList(ordered))
+        return { error: 'Failed to reorder modules. Please try again.' };
       try {
         await ClassmojiService.module.reorderModules(
           classroom.id,
-          data.orderedModuleIds ?? [],
+          ordered,
           await auditActor(request, gate, 'web:modules.reorder_modules')
         );
         return { success: 'Modules reordered' };
@@ -457,7 +500,7 @@ const ModulesIndex = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full relative">
       <div className="flex flex-col gap-3 mt-2 mb-4 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="text-base font-semibold text-gray-600 dark:text-gray-400">Modules</h1>
+        <PageTitle>Modules</PageTitle>
 
         <div className="flex items-center gap-3">
           <SearchInput
@@ -510,7 +553,7 @@ const ModulesIndex = ({ loaderData }: Route.ComponentProps) => {
         ))}
 
         {filtered.length === 0 && (
-          <div className="rounded-2xl bg-panel ring-1 ring-line text-center py-12 text-gray-500">
+          <Panel className="text-center py-12 text-gray-500">
             <div className="font-medium">
               {searching ? `Nothing matches '${query.trim()}'` : 'No modules yet'}
             </div>
@@ -521,7 +564,7 @@ const ModulesIndex = ({ loaderData }: Route.ComponentProps) => {
                   }.`
                 : 'A module is a unit of your course. Add one, then add assignments, pages and slides to it.'}
             </div>
-          </div>
+          </Panel>
         )}
 
         <RequireRole roles={['OWNER']}>

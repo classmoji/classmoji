@@ -1,6 +1,6 @@
-import { Card, Tag } from 'antd';
+import { Card } from 'antd';
+import { Avatar, Pill } from '@classmoji/ui-components';
 import { CardHeader } from '~/components';
-import UserAvatar from '~/components/shared/UserAvatar';
 
 export interface AtRiskStudent {
   userId: string;
@@ -20,12 +20,9 @@ const AtRiskStudents = ({ atRiskCount, students }: AtRiskStudentsProps) => {
     <Card className="h-full !rounded-2xl" data-testid="at-risk-students">
       <div className="flex items-center justify-between">
         <CardHeader>At-Risk Students</CardHeader>
-        <Tag
-          className="border-0 bg-rose-bg dark:bg-red-900/30 text-rose-ink dark:text-red-300 font-semibold"
-          data-testid="at-risk-count"
-        >
+        <Pill hue="rose" className="font-semibold" data-testid="at-risk-count">
           {atRiskCount} total
-        </Tag>
+        </Pill>
       </div>
       {students.length === 0 ? (
         <div className="text-sm text-ink-3 py-6 text-center">No at-risk students. Nice work!</div>
@@ -37,13 +34,7 @@ const AtRiskStudents = ({ atRiskCount, students }: AtRiskStudentsProps) => {
               className="flex items-center justify-between p-2 rounded-lg hover:bg-paper dark:hover:bg-gray-800 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
-                <UserAvatar
-                  login={s.login}
-                  image={s.image}
-                  name={s.name}
-                  seed={s.userId}
-                  size={32}
-                />
+                <Avatar login={s.login} image={s.image} name={s.name} seed={s.userId} size={32} />
                 <div className="min-w-0">
                   <div className="text-sm text-ink-0 truncate">
                     {s.name || s.login || 'Unknown'}
@@ -51,9 +42,9 @@ const AtRiskStudents = ({ atRiskCount, students }: AtRiskStudentsProps) => {
                   {s.login && <div className="text-xs text-ink-3 truncate">@{s.login}</div>}
                 </div>
               </div>
-              <Tag className="border-0 bg-amber-bg dark:bg-yellow-900/30 text-amber-ink dark:text-yellow-300 font-medium">
+              <Pill hue="amber" className="font-medium">
                 {s.missedDeadlines} missed
-              </Tag>
+              </Pill>
             </div>
           ))}
         </div>

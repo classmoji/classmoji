@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import type { ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { ConfigProvider, Drawer, theme } from 'antd';
@@ -5,6 +6,8 @@ import { IconX } from '@tabler/icons-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 
 import { ClassmojiService } from '@classmoji/services';
+import TextLink from '~/components/ui/links/TextLink';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 import { useDarkMode } from '~/hooks';
 import {
   INSIGHT_AUDIT_TOOLS,
@@ -49,17 +52,15 @@ const markdown: Components = {
   p: ({ children }) => <p className="my-2 leading-relaxed">{children}</p>,
   ul: ({ children }) => <ul className="my-2 list-disc pl-5 space-y-1">{children}</ul>,
   ol: ({ children }) => <ol className="my-2 list-decimal pl-5 space-y-1">{children}</ol>,
-  a: ({ children, href }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-    >
-      {children}
-    </a>
-  ),
-  img: ({ alt }) => <span className="italic text-gray-500">{alt}</span>,
+  a: ({ children, href }) =>
+    href ? (
+      <TextLink href={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </TextLink>
+    ) : (
+      <>{children}</>
+    ),
+  img: ({ alt }) => <Pill hue="neutral">{alt}</Pill>,
   pre: ({ children }) => (
     <pre className="my-2 overflow-x-auto rounded-lg bg-stone-100 p-3 text-xs dark:bg-neutral-800">
       {children}
@@ -87,9 +88,9 @@ const markdown: Components = {
 
 const Block = ({ label, children }: { label: string; children: ReactNode }) => (
   <section className="mb-6">
-    <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+    <Eyebrow as="h3" className="mb-2">
       {label}
-    </h3>
+    </Eyebrow>
     {children}
   </section>
 );
@@ -154,14 +155,9 @@ const AskMojiExchange = ({ loaderData }: Route.ComponentProps) => {
               {exchange.sources.map(source => (
                 <li key={`${source.title}\n${source.url ?? ''}`}>
                   {source.url ? (
-                    <a
-                      href={source.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-                    >
+                    <TextLink href={source.url} target="_blank" rel="noopener noreferrer">
                       {source.title}
-                    </a>
+                    </TextLink>
                   ) : (
                     <span className="text-gray-700 dark:text-gray-300">{source.title}</span>
                   )}

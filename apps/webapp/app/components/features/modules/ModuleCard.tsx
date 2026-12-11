@@ -1,10 +1,11 @@
-import { forwardRef, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useFetcher, useLocation, useNavigate } from 'react-router';
+import { Pill } from '@classmoji/ui-components';
 import {
   useOrphanedRepositoryPrompt,
   type OrphanedRepository,
 } from '~/components/features/assignments/useOrphanedRepositoryPrompt';
-import { App, Dropdown, Switch, Tag, Tooltip } from 'antd';
+import { App, Dropdown, Switch, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   IconArrowDown,
@@ -12,11 +13,11 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconClipboardList,
-  IconDotsVertical,
   IconFileText,
   IconPencil,
   IconPlus,
   IconPresentation,
+  IconSend,
   IconTrash,
   IconWorld,
   type Icon,
@@ -40,9 +41,15 @@ import {
   assignmentTypeName,
   type AssignmentRowData,
 } from '~/components/features/assignments/AssignmentsTable';
+import Eyebrow from '~/components/ui/display/Eyebrow';
+import IconMore from '~/components/ui/buttons/IconMore';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import AddContentItemModal from './AddContentItemModal';
 import { mergeDragProps, type CourseworkCardDrag } from './useCourseworkDrag';
 import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
+import { withNavFrom } from '~/utils/navFrom';
+import { withPagesBackLink } from '~/utils/pagesBackLink';
 import {
   TYPE_META,
   describeItem,
@@ -127,29 +134,6 @@ interface ModuleCardProps {
   moveResult?: WriteResult;
 }
 
-// antd's Dropdown clones its trigger child to attach its own onClick and ref,
-// so the button must forward both; a bare component that ignores them never
-// opens the menu. The click still stops at the row so the card doesn't toggle.
-const IconMore = forwardRef<
-  HTMLButtonElement,
-  { label: string } & React.ButtonHTMLAttributes<HTMLButtonElement>
->(({ label, onClick, className: _className, ...rest }, ref) => (
-  <button
-    {...rest}
-    ref={ref}
-    type="button"
-    aria-label={label}
-    onClick={e => {
-      e.stopPropagation();
-      onClick?.(e);
-    }}
-    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-gray-200"
-  >
-    <IconDotsVertical size={16} />
-  </button>
-));
-IconMore.displayName = 'IconMore';
-
 /**
  * The grip that arms a drag. Dragging is armed from here rather than from the
  * whole row, so the links, menus and switches inside a row keep working.
@@ -180,9 +164,9 @@ const DragHandle = ({
 
 /** A small heading that splits the card's rows into Assignments and Content. */
 const GroupHeading = ({ children }: { children: string }) => (
-  <li className="pt-5 pb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-3 first:pt-3">
+  <Eyebrow as="li" className="pt-5 pb-1.5 first:pt-3">
     {children}
-  </li>
+  </Eyebrow>
 );
 
 /**
@@ -215,8 +199,10 @@ const ItemRow = ({
   published: boolean;
   onOpen: () => void;
   onEdit: () => void;
-  /** An extra inline action beside Edit (a REPO assignment's Publish). */
-  action?: { label: string; onClick: () => void };
+  /** An extra action beside Edit (a REPO assignment's Sync/Publish), styled
+   * and ordered like TableActionButtons' own children (after Edit, before
+   * the overflow menu). */
+  action?: { label: string; icon: Icon; onClick: () => void };
   /** Set while that action's background work runs; it replaces the action. */
   busyLabel?: string;
   menuItems: MenuProps['items'];
@@ -246,49 +232,35 @@ const ItemRow = ({
         {note && <span className="ml-2 text-xs text-ink-3">{note}</span>}
       </span>
     </button>
-    <Tag color={published ? 'green' : 'orange'} className="m-0 shrink-0 font-medium">
+    <Pill hue={published ? 'mint' : 'honey'} className="shrink-0 mr-2">
       {published ? 'Published' : 'Draft'}
-    </Tag>
-    {canEdit &&
-      (busyLabel ? (
-        <span className="inline-flex items-center gap-1.5 text-sm text-ink-3 whitespace-nowrap">
-          <IconLoader2 size={14} className="animate-spin" />
-          {busyLabel}
-        </span>
-      ) : (
-        action && (
-          <button
-            type="button"
-            onClick={action.onClick}
-            className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-          >
-            {action.label}
-          </button>
-        )
-      ))}
+    </Pill>
     {canEdit && (
-      <button
-        type="button"
-        onClick={onEdit}
-        className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-      >
-        Edit
-      </button>
-    )}
-    {canEdit && (
-      <Dropdown
-        trigger={['click']}
-        placement="bottomRight"
-        menu={{
-          items: menuItems,
-          onClick: ({ key, domEvent }) => {
-            domEvent.stopPropagation();
-            onMenuClick(String(key));
-          },
-        }}
-      >
-        <IconMore label={`Actions: ${title}`} />
-      </Dropdown>
+      <TableActionButtons onEdit={onEdit}>
+        {busyLabel ? (
+          <span className="inline-flex items-center gap-1.5 text-sm text-ink-3 whitespace-nowrap">
+            <IconLoader2 size={14} className="animate-spin" />
+            {busyLabel}
+          </span>
+        ) : (
+          action && (
+            <RowActionButton icon={action.icon} label={action.label} onClick={action.onClick} />
+          )
+        )}
+        <Dropdown
+          trigger={['click']}
+          placement="bottomRight"
+          menu={{
+            items: menuItems,
+            onClick: ({ key, domEvent }) => {
+              domEvent.stopPropagation();
+              onMenuClick(String(key));
+            },
+          }}
+        >
+          <IconMore label={`Actions: ${title}`} />
+        </Dropdown>
+      </TableActionButtons>
     )}
   </li>
 );
@@ -328,7 +300,7 @@ const ModuleCard = ({
   // Publish acts on the repository a REPO assignment submits through, via the
   // repositories route's action — the same one the Repositories page posts to,
   // so the two surfaces cannot drift.
-  const { confirmPublishAssignment, confirmSync, pending } = useRepositoryActions(
+  const { confirmPublishAssignment, pending } = useRepositoryActions(
     `/${rolePrefix}/${classSlug}/repos`
   );
   const { modal } = App.useApp();
@@ -445,7 +417,7 @@ const ModuleCard = ({
   const confirmDelete = () =>
     modal.confirm({
       title: 'Delete module',
-      content: `This removes the module. Its content items (${
+      content: `This deletes the module. Its content items (${
         quizzesVisible ? 'pages, quizzes, slides, forms' : 'pages, slides, forms'
       }) are kept.`,
       okText: 'Delete',
@@ -554,15 +526,15 @@ const ModuleCard = ({
     // so every kind resolves to the assignment page — which is the one they
     // came for: the roster with each submission's state and grade.
     if (!canEdit) {
-      navigate(`/${rolePrefix}/${classSlug}/assignments/${a.id}`);
+      navigate(withNavFrom(`/${rolePrefix}/${classSlug}/assignments/${a.id}`, 'modules'));
       return;
     }
     if (a.type === 'REPO' && a.repository) {
-      navigate(`/${rolePrefix}/${classSlug}/assignments/${a.id}`);
+      navigate(withNavFrom(`/${rolePrefix}/${classSlug}/assignments/${a.id}`, 'modules'));
     } else if (a.type === 'QUIZ' && a.quiz && quizzesVisible) {
-      navigate(`/${rolePrefix}/${classSlug}/quizzes/${a.quiz.id}`);
+      navigate(withNavFrom(`/${rolePrefix}/${classSlug}/quizzes/${a.quiz.id}`, 'modules'));
     } else if (a.type === 'FORM') {
-      navigate(formHref(a));
+      navigate(withPagesBackLink(formHref(a), 'Modules', `/${rolePrefix}/${classSlug}/modules`));
     } else {
       openAssignmentModal(undefined, a);
     }
@@ -680,9 +652,9 @@ const ModuleCard = ({
           // Read-only: the state still matters to an assistant (a draft module
           // is one students cannot see yet), so it reads as a tag, not a switch.
           !module.is_published && (
-            <Tag color="orange" className="m-0 shrink-0 font-medium">
+            <Pill hue="honey" className="shrink-0">
               Hidden
-            </Tag>
+            </Pill>
           )
         )}
         {canEdit && (
@@ -718,7 +690,13 @@ const ModuleCard = ({
               const { label, published } = describeItem(item);
               const edit = () => {
                 if (item.item_type === 'PAGE' && item.page) {
-                  navigate(`/${rolePrefix}/${classSlug}/pages/${item.page.id}`);
+                  // `moduleId` lets the page's breadcrumb say "Modules /
+                  // {this module}" instead of falling back to generic
+                  // "Pages" — same treatment as StudentModuleCard's own
+                  // page rows.
+                  navigate(
+                    `/${rolePrefix}/${classSlug}/pages/${item.page.id}?moduleId=${encodeURIComponent(module.id)}`
+                  );
                 } else if (item.item_type === 'SLIDE' && item.slide) {
                   window.open(`${slidesUrl}/${item.slide.id}`, '_blank');
                 } else if (item.item_type === 'QUIZ' && quizzesVisible) {
@@ -779,6 +757,15 @@ const ModuleCard = ({
               const needsRepo = repoId
                 ? !(repositories.find(r => r.id === repoId)?.is_published ?? false)
                 : false;
+              // The resolved instructions page (the pin, else the first
+              // linked page) sorts first already — `pages` carries the full
+              // page row here, unlike the flat Assignments list's. Named in
+              // the Publish confirm only when it's still a draft.
+              const instructionsPage = a.type === 'REPO' ? a.pages?.[0]?.page : undefined;
+              const instructionsPageDraft =
+                instructionsPage?.is_draft && instructionsPage.title
+                  ? { title: instructionsPage.title }
+                  : undefined;
               return (
                 <ItemRow
                   key={`assignment-${a.id}`}
@@ -800,23 +787,26 @@ const ModuleCard = ({
                   action={
                     // Something outstanding — the assignment is a draft, or its
                     // repositories do not exist — offers Publish. Once both are
-                    // done the row offers Sync, as the Repositories page does.
+                    // done there is nothing left at the assignment level; Sync
+                    // (pushing updated repo content) lives only on the
+                    // Repositories page, where it actually operates — the
+                    // repository, not the assignment, is what it acts on.
                     !a.is_published || needsRepo
                       ? {
                           label: a.is_published
                             ? `Create ${web.isGitLab ? 'projects' : 'repos'}`
                             : 'Publish',
+                          icon: IconSend,
                           onClick: () =>
                             confirmPublishAssignment(a.id, {
                               needsRepo,
                               assignmentPublished: a.is_published,
                               kind: a.type,
                               opensAt: a.release_at,
+                              instructionsPageDraft,
                             }),
                         }
-                      : repoId
-                        ? { label: 'Sync', onClick: () => confirmSync(repoId) }
-                        : undefined
+                      : undefined
                   }
                   menuItems={[
                     ...(editTargetHref(a)

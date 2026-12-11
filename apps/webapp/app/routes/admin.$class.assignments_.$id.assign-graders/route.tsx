@@ -10,7 +10,7 @@ import { AssignGradersError, ClassmojiService } from '@classmoji/services';
 import { useCallout } from '@classmoji/ui-components';
 import { assignGradersToAssignmentsHandler } from './utils';
 import { auditActor } from '~/utils/auditActor.server';
-import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
+import { requireClassroomStaff, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
@@ -22,7 +22,7 @@ import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { class: classSlug, id } = params;
 
-  const { classroom } = await requireClassroomAdmin(request, classSlug!, {
+  const { classroom } = await requireClassroomStaff(request, classSlug!, {
     resourceType: 'ASSIGNMENT',
     action: 'view_grader_assignment',
   });
@@ -107,7 +107,7 @@ const AssignGraders = ({ loaderData }: Route.ComponentProps) => {
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const { class: classSlug } = params;
 
-  const gate = await requireClassroomAdmin(request, classSlug!, {
+  const gate = await requireClassroomStaff(request, classSlug!, {
     resourceType: 'ASSIGNMENT',
     action: 'assign_graders',
   });

@@ -227,6 +227,7 @@ describe('root loader payload', () => {
       'classroom',
       'has_accepted_invite',
       'id',
+      'is_test_student',
       'role',
     ]);
     expect(membershipSelect.classroom.include.git_organization).toEqual({
@@ -242,6 +243,7 @@ describe('root loader payload', () => {
       'classroom',
       'has_accepted_invite',
       'id',
+      'is_test_student',
       'organization',
       'role',
     ]);

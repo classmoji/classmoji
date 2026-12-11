@@ -3,9 +3,10 @@ import { namedAction } from '~/utils/namedAction.server';
 import invariant from 'tiny-invariant';
 import { tasks } from '@trigger.dev/sdk';
 import { useState, useMemo, useId } from 'react';
-import { Button } from 'antd';
-import { LinkOutlined, PlusCircleOutlined } from '@ant-design/icons';
+import { LinkOutlined } from '@ant-design/icons';
+import { IconPlus } from '@tabler/icons-react';
 
+import { Button } from '@classmoji/ui-components';
 import { buildRemoveUserPayload, ClassmojiService } from '@classmoji/services';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { gitUsername } from '@classmoji/utils';
@@ -19,7 +20,7 @@ import {
   requireClassroomTeachingTeam,
   assertClassroomMutationAllowed,
 } from '~/utils/routeAuth.server';
-import { SearchInput } from '~/components';
+import { SearchInput, PageTitle } from '~/components';
 import { pickOwnerOnlyContactFields } from '~/utils/studentFields.server';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
@@ -59,9 +60,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     action: 'view_roster',
   });
 
+  // Real students only: the creator's test student ("Student view") is not
+  // on the roster.
+
   const students = await ClassmojiService.classroomMembership.findUsersByRole(
     classroom.id,
-    'STUDENT'
+    'STUDENT',
+    { is_test_student: false }
   );
   invariant(students, 'Error fetching students');
 
@@ -210,7 +215,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
     <div className="min-h-full relative">
       <Outlet />
       <div className="flex flex-col gap-3 mt-2 mb-4 sm:flex-row sm:items-start sm:justify-between">
-        <h1 className="text-lg font-semibold text-ink-1 sm:leading-8">Students</h1>
+        <PageTitle className="sm:leading-8">Students</PageTitle>
 
         {/* items-start keeps the button level with the input, not the input + hint. */}
         <div className="flex flex-wrap items-start gap-3 w-full sm:w-auto">
@@ -230,19 +235,20 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
           </div>
 
           {canManage && joinLink && (
-            <Button icon={<LinkOutlined />} onClick={() => setInviteLinkOpen(true)}>
+            <Button onClick={() => setInviteLinkOpen(true)}>
+              <LinkOutlined />
               Invite link
             </Button>
           )}
 
           {canManage && (
             <Button
-              icon={<PlusCircleOutlined />}
               onClick={() => navigate(`/admin/${classSlug}/students/add`)}
-              type="primary"
+              variant="primary"
               data-tour="students-add"
             >
-              Add Students
+              <IconPlus size={16} />
+              Add students
             </Button>
           )}
         </div>

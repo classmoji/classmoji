@@ -1,6 +1,8 @@
 import getPrisma from '@classmoji/database';
 import { openToStudents, scheduledForStudents, titleToIdentifier } from '@classmoji/utils';
 import { uniqueViolationTarget } from './uniqueViolation.ts';
+import { isScopedId, isScopedIdList } from './scopedId.ts';
+import { LINKED_RESOURCE_ORDER_BY } from './resourceLinkOrder.ts';
 import { ModuleItemType, type Prisma } from '@classmoji/database/client';
 import {
   NO_SERVICE_AUDIT,
@@ -65,10 +67,22 @@ const ASSIGNMENT_INCLUDE = {
   // assignment's own columns.
   quiz: { select: { id: true, name: true } },
   form: { select: { id: true, title: true, slug: true, status: true } },
-  // Links made from the assignment form all sit at order 0: creation order
-  // breaks the tie, as the dashboard and Assignments page list them.
-  pages: { include: { page: true }, orderBy: [{ order: 'asc' }, { created_at: 'asc' }] },
-  slides: { include: { slide: true }, orderBy: [{ order: 'asc' }, { created_at: 'asc' }] },
+  // A page the form pinned as the assignment's instructions page (see
+  // assignment.service's pinInstructionsPage) sorts first at order -1;
+  // everything else sits at the column default 0 and ties break on creation
+  // order, as the dashboard and Assignments page list them. A final `id`
+  // tiebreak makes the query itself deterministic (several pages linked in
+  // one save share the same `created_at`, since `createMany` writes them in
+  // a single statement) — it carries no meaning of its own, it only keeps
+  // repeat reads from reordering an unpinned tie.
+  pages: {
+    include: { page: true },
+    orderBy: LINKED_RESOURCE_ORDER_BY,
+  },
+  slides: {
+    include: { slide: true },
+    orderBy: LINKED_RESOURCE_ORDER_BY,
+  },
   _count: { select: { git_repo_assignments: true } },
 } satisfies Prisma.AssignmentInclude;
 
@@ -216,6 +230,7 @@ export const findByClassroomSlug = async (classroomSlug: string) => {
  * scoped to the classroom.
  */
 export const listModuleContents = async (moduleId: string, classroomId: string) => {
+  if (!isScopedId(moduleId) || !isScopedId(classroomId)) return null;
   const module = await getPrisma().module.findFirst({
     where: { id: moduleId, classroom_id: classroomId },
     include: DETAIL_INCLUDE,
@@ -430,6 +445,9 @@ const lockModuleTx = (tx: Prisma.TransactionClient, moduleId: string) =>
   tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM modules WHERE id = ${moduleId} FOR UPDATE`;
 
 const assertModuleInClassroom = async (moduleId: string, classroomId: string) => {
+  if (!isScopedId(moduleId) || !isScopedId(classroomId)) {
+    throw new Error('Module not found in classroom');
+  }
   const module = await getPrisma().module.findFirst({
     where: { id: moduleId, classroom_id: classroomId },
     select: { id: true },
@@ -442,6 +460,7 @@ const assertTargetInClassroom = async (
   targetId: string,
   classroomId: string
 ) => {
+  if (!isScopedId(targetId)) throw new Error('Module item target not found in classroom');
   const prisma = getPrisma();
   const select = { id: true };
   let target: { id: string } | null = null;
@@ -762,6 +781,9 @@ export const removeItem = async (
   classroomId: string,
   actor: AuditActor | null
 ) => {
+  if (!isScopedId(moduleItemId) || !isScopedId(classroomId)) {
+    throw new Error('Module item not found in classroom');
+  }
   const moduleItem = await getPrisma().moduleItem.findFirst({
     where: { id: moduleItemId, module: { classroom_id: classroomId } },
     select: { id: true },
@@ -813,6 +835,7 @@ export const reorderItems = async (
   classroomId: string,
   actor: AuditActor | null
 ) => {
+  if (!isScopedIdList(orderedItemIds)) throw new Error('Ordered item ids must match module items');
   await assertModuleInClassroom(moduleId, classroomId);
 
   const before = await getPrisma().$transaction(async tx => {
@@ -910,6 +933,8 @@ export const moveItemToModule = async (
   actor: AuditActor | null
 ): Promise<{ audit: ServiceAudit }> => {
   const prisma = getPrisma();
+  if (!isScopedId(moduleItemId)) throw new Error('Module item not found in classroom');
+  if (!isScopedIdList(orderedItemIds)) throw new Error('Ordered item ids must match module items');
   await assertModuleInClassroom(toModuleId, classroomId);
 
   const item = await prisma.moduleItem.findFirst({
@@ -985,6 +1010,7 @@ export const moveItemToModuleEnd = async (
   classroomId: string,
   actor: AuditActor | null
 ) => {
+  if (!isScopedId(moduleItemId)) throw new Error('Module item not found in classroom');
   await assertModuleInClassroom(toModuleId, classroomId);
 
   let item: { id: string; item_type: ModuleItemType; position: number; from_module_id: string };
@@ -1068,6 +1094,9 @@ export const reorderModules = async (
   orderedModuleIds: string[],
   actor: AuditActor | null
 ) => {
+  if (!isScopedId(classroomId) || !isScopedIdList(orderedModuleIds)) {
+    throw new Error('Ordered module ids must match the classroom modules');
+  }
   const prisma = getPrisma();
 
   const existing = await prisma.module.findMany({

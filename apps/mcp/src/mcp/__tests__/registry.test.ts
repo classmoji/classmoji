@@ -1110,18 +1110,23 @@ describe('coded service refusals are reported, not swallowed (S5)', () => {
   // `FileRefusedError` (a content-repo upload's type, extension or name) and
   // `RepoFileTooLargeError` — the refusals the HTTP routes answer 415/400/413.
   // …and `MediaRoutingError` (`USE_MEDIA`), a file the storage router sends to media,
-  // and `PageContentFormatError` (`PAGE_CONTENT_UNREADABLE`), a page whose
-  // saved content.json does not parse.
-  it.each(['FILE_REFUSED', 'REPO_FILE_TOO_LARGE', 'USE_MEDIA', 'PAGE_CONTENT_UNREADABLE'])(
-    'maps a refused content upload (%s) to invalid_params',
-    async code => {
-      const client = await connectClient(makeViewer(['read']));
+  // `PageContentFormatError` (`PAGE_CONTENT_UNREADABLE`), a page whose
+  // saved content.json does not parse, and `PageTermNotInClassroomError`
+  // (`UNKNOWN_TERM`), a page save adding a lexicon term mark that is no term
+  // of the page's classroom.
+  it.each([
+    'FILE_REFUSED',
+    'REPO_FILE_TOO_LARGE',
+    'USE_MEDIA',
+    'PAGE_CONTENT_UNREADABLE',
+    'UNKNOWN_TERM',
+  ])('maps a refused content upload (%s) to invalid_params', async code => {
+    const client = await connectClient(makeViewer(['read']));
 
-      const parsed = parseErrorResult(await callTool(client, 't_service_refusal', { code }));
-      expect(parsed.error).toBe('invalid_params');
-      expect(parsed.code).toBe(code);
-    }
-  );
+    const parsed = parseErrorResult(await callTool(client, 't_service_refusal', { code }));
+    expect(parsed.error).toBe('invalid_params');
+    expect(parsed.code).toBe(code);
+  });
 
   it('finds the refusal when a service wrapped it as a cause', async () => {
     const client = await connectClient(makeViewer(['read']));
@@ -1137,5 +1142,36 @@ describe('coded service refusals are reported, not swallowed (S5)', () => {
     const parsed = parseErrorResult(await callTool(client, 't_service_refusal', { code: 'P2002' }));
     expect(parsed.error).toBe('internal');
     expect(parsed.message).toBe('Internal server error');
+  });
+});
+
+// ─── Gitlab nested groups (#1141) ────────────────────────────────────────────
+
+describe('a classroom in a Gitlab nested group', () => {
+  const nestedLookup = {
+    slug: 'cs101-fall-2025',
+    git_organization: { login: { equals: 'school/dept', mode: 'insensitive' } },
+  };
+
+  it('a tool resolves the reference school/dept/slug', async () => {
+    mockClassroom({ memberRole: 'TEACHER' });
+    const client = await connectClient(makeViewer(['read']));
+
+    const result = await callTool(client, 't_read_classroom', {
+      classroom: 'school/dept/cs101-fall-2025',
+    });
+    expect(result.isError).toBeFalsy();
+    expect(findAll).toHaveBeenCalledWith(nestedLookup);
+  });
+
+  it('a resource URI carrying the group path encoded (as template.expand writes it) resolves the same classroom', async () => {
+    mockClassroom({ memberRole: 'TEACHER' });
+    const client = await connectClient(makeViewer(['read']));
+
+    const result = await client.readResource({
+      uri: 'classmoji-test://school%2Fdept/cs101-fall-2025/staff',
+    });
+    expect(JSON.parse(String((result.contents[0] as { text: string }).text)).role).toBe('TEACHER');
+    expect(findAll).toHaveBeenCalledWith(nestedLookup);
   });
 });

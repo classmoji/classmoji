@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, data, redirect, useLoaderData } from 'react-router';
-import { BellIcon, BellRingIcon, ChevronDownIcon, ChevronLeftIcon, Trash2Icon } from 'lucide-react';
+import { data, redirect, useLoaderData } from 'react-router';
+import { BellIcon, BellRingIcon, ChevronDownIcon, Trash2Icon } from 'lucide-react';
 import { ClassmojiService } from '@classmoji/services';
+import { BackNavLink } from '~/components';
 import { FeedbackAvatar } from '~/components/features/feedback/FeedbackAvatar';
 import { LinkedText } from '~/components/features/feedback/LinkedText';
 import { MaintainerBadge } from '~/components/features/feedback/MaintainerBadge';
@@ -118,13 +119,9 @@ export default function FeedbackPostPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1396px] px-4 pb-24 pt-8 sm:px-6">
-      <Link
-        to="/feedback"
-        className="-ml-1 inline-flex items-center gap-1 rounded-md px-1 text-[13px] font-medium text-ink-3! no-underline transition-colors duration-150 hover:text-ink-0!"
-      >
-        <ChevronLeftIcon className="h-4 w-4" aria-hidden />
+      <BackNavLink to="/feedback" important>
         Back to feedback
-      </Link>
+      </BackNavLink>
 
       <article>
         <div className="mt-4 grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-4">

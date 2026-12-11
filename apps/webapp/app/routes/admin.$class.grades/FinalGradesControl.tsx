@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import { Popconfirm, Tooltip } from 'antd';
 import { IconCheck } from '@tabler/icons-react';
 import { useFetcher } from 'react-router';
@@ -47,10 +48,10 @@ const FinalGradesControl = ({
   return (
     <div className="flex items-center gap-2 shrink-0">
       {shownReleased && (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300">
-          <IconCheck size={14} />
+        <Pill hue="mint">
+          <IconCheck size={12} />
           Final grades released
-        </span>
+        </Pill>
       )}
       {canRelease && (
         <Tooltip
@@ -72,11 +73,14 @@ const FinalGradesControl = ({
               okText={shownReleased ? 'Hide' : 'Release'}
               cancelText="Cancel"
               placement="bottomRight"
+              styles={{ root: { maxWidth: 300 } }}
+              okButtonProps={{ className: 'btn btn-sm btn-primary' }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
             >
               <button
                 type="button"
                 disabled={fetcher.state !== 'idle' || releaseBlocked}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-sm font-medium whitespace-nowrap text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-100 ring-1 ring-line hover:bg-nav-hover transition-colors disabled:opacity-60 disabled:pointer-events-none"
+                className="btn btn-sm disabled:opacity-60 disabled:pointer-events-none"
               >
                 {shownReleased ? 'Hide final grades' : 'Release final grades'}
               </button>

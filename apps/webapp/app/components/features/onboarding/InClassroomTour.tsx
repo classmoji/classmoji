@@ -16,8 +16,9 @@
 
 import { useEffect, useState } from 'react';
 import { useNavigate, useLocation, useFetcher, useRouteLoaderData } from 'react-router';
-import { Tour, Button } from 'antd';
+import { Tour } from 'antd';
 import type { TourProps } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import useStore from '~/store';
 
 type Placement = NonNullable<TourProps['steps']>[number]['placement'];
@@ -445,7 +446,7 @@ const STUDENT_STEPS: FeatureStep[] = [
     placement: 'bottom',
     title: 'Your progress',
     description:
-      'This bar shows at a glance how much of your work is finished or closed and how much is still to do, and the tabs below switch between the two. Where a repository assignment has a GitHub issue, you submit it by closing that issue.',
+      'These show your soonest deadline, how much of your work is finished or closed, how much is still to do, and your extension token balance; the tabs below switch between finished and not. Where a repository assignment has a GitHub issue, you submit it by closing that issue.',
   },
   {
     link: '/assignments',
@@ -775,10 +776,10 @@ export function InClassroomTour() {
       actionsRender={(origin, info) =>
         tourPhase === 'instructor' && info.current === info.total - 1 ? (
           <div style={{ display: 'flex', gap: 8 }}>
-            <Button size="small" onClick={skip}>
+            <Button className="btn-sm" onClick={skip}>
               Skip
             </Button>
-            <Button size="small" type="primary" onClick={finishPhase}>
+            <Button className="btn-sm" variant="primary" onClick={finishPhase}>
               Next
             </Button>
           </div>

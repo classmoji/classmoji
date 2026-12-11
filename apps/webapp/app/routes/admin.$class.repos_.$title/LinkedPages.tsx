@@ -1,7 +1,8 @@
-import { Tag } from 'antd';
 import dayjs from 'dayjs';
 import { IconBook, IconArrowRight } from '@tabler/icons-react';
 import { useNavigate } from 'react-router';
+import RowTitleLink from '~/components/ui/links/RowTitleLink';
+import { Panel, Pill } from '@classmoji/ui-components';
 
 export interface LinkedPage {
   id: string;
@@ -24,7 +25,7 @@ const LinkedPages = ({ classSlug, pages }: LinkedPagesProps) => {
   const goToPages = () => navigate(`/admin/${classSlug}/pages`);
 
   return (
-    <div className="mt-6 rounded-2xl bg-white dark:bg-neutral-900 ring-1 ring-stone-200 dark:ring-neutral-800 p-5 sm:p-6">
+    <Panel className="mt-6 p-5 sm:p-6">
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2">
           <IconBook size={18} className="text-sky-500" />
@@ -50,28 +51,24 @@ const LinkedPages = ({ classSlug, pages }: LinkedPagesProps) => {
                 <IconBook size={16} className="text-sky-500" />
               </div>
               <div className="min-w-0">
-                <div className="font-medium text-ink-1 truncate">{p.title}</div>
+                <RowTitleLink
+                  onClick={() => navigate(`/admin/${classSlug}/pages/${p.pageId}`)}
+                  className="font-medium truncate w-fit block"
+                >
+                  {p.title}
+                </RowTitleLink>
                 <div className="text-xs text-ink-3 truncate">
                   {p.linkedTo} · updated {dayjs(p.updatedAt).format('M/D/YYYY')}
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-3 shrink-0">
-              <Tag color={p.isDraft ? 'orange' : 'green'} className="font-semibold m-0">
-                {p.isDraft ? 'Draft' : 'Published'}
-              </Tag>
-              <button
-                type="button"
-                onClick={() => navigate(`/admin/${classSlug}/pages/${p.pageId}`)}
-                className="flex items-center gap-1 text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-              >
-                Open <IconArrowRight size={14} />
-              </button>
+              <Pill hue={p.isDraft ? 'honey' : 'mint'}>{p.isDraft ? 'Draft' : 'Published'}</Pill>
             </div>
           </div>
         ))}
       </div>
-    </div>
+    </Panel>
   );
 };
 

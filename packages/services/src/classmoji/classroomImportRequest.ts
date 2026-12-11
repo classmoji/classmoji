@@ -33,6 +33,7 @@ export const CONTENT_SWITCHES = [
   'modules',
   'forms',
   'duplicateTemplates',
+  'lexicon',
 ] as const satisfies ReadonlyArray<keyof NonNullable<ImportJobSelections['content']>>;
 
 /** The longest id read (a classroom or repository id is a 36-character uuid). */

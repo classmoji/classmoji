@@ -1,5 +1,6 @@
 import { useParams } from 'react-router';
-import { App, Button, Form, Switch } from 'antd';
+import { App, Form, Switch } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import { IconExternalLink } from '@tabler/icons-react';
 
 import { namedAction } from '~/utils/namedAction.server';
@@ -7,7 +8,7 @@ import { namedAction } from '~/utils/namedAction.server';
 import { ClassmojiService, ClassroomSettingsEntitlementError } from '@classmoji/services';
 import getPrisma from '@classmoji/database';
 import { getContentRepoName } from '@classmoji/utils';
-import { SettingSection } from '~/components';
+import { SettingSection, TextLink } from '~/components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -173,15 +174,15 @@ const SettingsContent = ({ loaderData }: Route.ComponentProps) => {
             : 'Your course content (slides, pages, syllabus) is stored in a Github repository.'
         }
       >
-        <a
+        <TextLink
           href={repoUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-2 text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+          className="inline-flex items-center gap-2"
         >
           <span className="font-mono text-sm">{repoName}</span>
           <IconExternalLink size={16} />
-        </a>
+        </TextLink>
       </SettingSection>
 
       {/* Content cache bust */}

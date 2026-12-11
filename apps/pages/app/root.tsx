@@ -28,6 +28,7 @@ import { prisma, getAuthSession, GIT_IDENTITY } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
 import { isImpersonatedSession } from '~/utils/pageSections.server.ts';
 import { classifyFormsPath } from '~/utils/formsPaths.ts';
+import { LEXICON_SEGMENT } from '~/routes/$classroomSlug/embedBridge.ts';
 import { VIEW_PENDING_ATTRIBUTE } from '@classmoji/services/render-contract';
 import { isRenderDataRequest, renderDataRequestRefusal } from '~/render/headers.server.ts';
 import useStore from '~/store';
@@ -179,7 +180,9 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
   // Allow public pages to be viewed without authentication
   const pageViewMatch = formsRoute === null ? url.pathname.match(/^\/([^/]+)\/([^/]+)$/) : null;
 
-  if (pageViewMatch) {
+  // `/{class}/lexicon` has that shape too, but it is no page: members only,
+  // through the standard check below.
+  if (pageViewMatch && pageViewMatch[2] !== LEXICON_SEGMENT) {
     const [, , pageId] = pageViewMatch;
 
     try {
@@ -315,7 +318,18 @@ const DARK_MODE_SCRIPT = `
 const APP_DARK_MODE_SCRIPT = `
               (function() {
                 try {
-                  var forced = new URLSearchParams(window.location.search).get('theme');
+                  // Framed documents mark themselves before first paint (the route sets
+                  // the same flags after hydration): their scrollbar style and transparent
+                  // background change the page's width, and applying them late shifts the
+                  // text sideways.
+                  var q = new URLSearchParams(window.location.search);
+                  if (q.get('embed') === 'true' || window.self !== window.top) {
+                    document.documentElement.dataset.embedded = 'true';
+                  }
+                  if (q.get('coverHost') === 'true') {
+                    document.documentElement.dataset.coverHost = 'true';
+                  }
+                  var forced = q.get('theme');
                   if (forced === 'dark' || forced === 'light') {
                     if (forced === 'dark') {
                       document.documentElement.classList.remove('light');

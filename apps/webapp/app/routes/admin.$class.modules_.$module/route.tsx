@@ -4,9 +4,8 @@ import {
 } from '~/components/features/assignments/useOrphanedRepositoryPrompt';
 import { useEffect, useState } from 'react';
 import { data, useFetcher, useNavigate, useParams } from 'react-router';
-import { Button, Tag, Popconfirm, Switch, Tooltip } from 'antd';
+import { Popconfirm, Switch, Tooltip } from 'antd';
 import {
-  IconChevronLeft,
   IconStack2,
   IconPencil,
   IconTrash,
@@ -14,8 +13,10 @@ import {
   IconArrowDown,
   IconPlus,
 } from '@tabler/icons-react';
+import { Button, Panel, Pill } from '@classmoji/ui-components';
 
 import { ClassmojiService } from '@classmoji/services';
+import { BackButton } from '~/components';
 import FolderTabs from '~/components/ui/FolderTabs';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import AddContentItemModal from '~/components/features/modules/AddContentItemModal';
@@ -177,7 +178,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
               with this module chosen. */}
           {quizzesVisible && (
             <Button
-              icon={<IconPlus size={16} />}
+              variant="primary"
               onClick={() =>
                 navigate(
                   `/admin/${classSlug}/quizzes/form?moduleId=${encodeURIComponent(module.id)}`
@@ -185,16 +186,18 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
               }
               data-testid="module-new-quiz"
             >
+              <IconPlus size={16} />
               New quiz
             </Button>
           )}
           <Button
-            icon={<IconPlus size={16} />}
+            variant="primary"
             onClick={() => {
               setEditingAssignment(null);
               setAssignmentModalOpen(true);
             }}
           >
+            <IconPlus size={16} />
             New assignment
           </Button>
         </div>
@@ -224,13 +227,14 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
       key: 'content',
       label: 'Content',
       extra: (
-        <Button icon={<IconPlus size={16} />} onClick={() => setAddOpen(true)}>
+        <Button onClick={() => setAddOpen(true)}>
+          <IconPlus size={16} />
           Add item
         </Button>
       ),
       children:
         items.length === 0 ? (
-          <div className="text-center py-10 text-gray-500">
+          <div className="text-center py-12 text-gray-500">
             <div className="font-medium">No content in this module</div>
             <div className="text-sm">
               Use “Add item” to place pages, slides or forms in reading order.
@@ -271,10 +275,12 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                   {note && (
                     <span className="shrink-0 text-xs text-ink-3 whitespace-nowrap">{note}</span>
                   )}
-                  <Tag className="shrink-0">{typeLabel(item.item_type)}</Tag>
-                  <Tag color={published ? 'green' : 'orange'} className="shrink-0">
+                  <Pill hue={meta.hue} className="shrink-0">
+                    {typeLabel(item.item_type)}
+                  </Pill>
+                  <Pill hue={published ? 'mint' : 'honey'} className="shrink-0">
                     {published ? 'Published' : 'Draft'}
-                  </Tag>
+                  </Pill>
 
                   <Popconfirm
                     title="Remove from module"
@@ -282,8 +288,14 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                     okText="Remove"
                     cancelText="Cancel"
                     onConfirm={() => removeItem(item.id)}
+                    styles={{ root: { maxWidth: 300 } }}
+                    okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                    cancelButtonProps={{ className: 'btn btn-sm' }}
                   >
-                    <Button type="text" size="small" danger icon={<IconTrash size={15} />} />
+                    <Button variant="danger" className="btn-sm">
+                      <IconTrash size={15} />
+                      Remove
+                    </Button>
                   </Popconfirm>
                 </li>
               );
@@ -304,14 +316,10 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
       {/* Header */}
       <div className="flex items-center justify-between mt-2 mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-2 text-ink-2">
-          <button
-            type="button"
+          <BackButton
             onClick={() => navigate(`/admin/${classSlug}/modules`)}
-            className="hover:text-ink-1"
-            aria-label="Back to modules"
-          >
-            <IconChevronLeft size={18} />
-          </button>
+            label="Back to modules"
+          />
           <IconStack2 size={18} className="text-gray-400" />
           <button
             type="button"
@@ -336,7 +344,8 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
               Visible to students
             </label>
           </Tooltip>
-          <Button icon={<IconPencil size={16} />} onClick={() => setEditOpen(true)}>
+          <Button onClick={() => setEditOpen(true)}>
+            <IconPencil size={16} />
             Edit
           </Button>
           {canOfferDelete && (
@@ -345,14 +354,21 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
               description={
                 ownsCoursework
                   ? 'Move or delete its assignments first; a module that still owns coursework cannot be deleted.'
-                  : 'This removes the module. Its content items (pages, slides, forms) are kept.'
+                  : 'This deletes the module. Its content items (pages, slides, forms) are kept.'
               }
               okText="Delete"
-              okButtonProps={{ danger: true, disabled: ownsCoursework }}
+              okButtonProps={{
+                danger: true,
+                disabled: ownsCoursework,
+                className: 'btn btn-sm btn-danger',
+              }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
               cancelText="Cancel"
               onConfirm={deleteModule}
+              styles={{ root: { maxWidth: 300 } }}
             >
-              <Button danger icon={<IconTrash size={16} />}>
+              <Button variant="danger" className="btn-sm">
+                <IconTrash size={16} />
                 Delete
               </Button>
             </Popconfirm>
@@ -367,9 +383,9 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
       )}
 
       {module.description && (
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 mb-4 text-sm text-ink-2 whitespace-pre-wrap">
+        <Panel className="p-5 sm:p-6 mb-4 text-sm text-ink-2 whitespace-pre-wrap">
           {module.description}
-        </div>
+        </Panel>
       )}
 
       <FolderTabs items={tabItems} defaultActiveKey="assignments" panelClassName="min-h-[300px]" />

@@ -1,8 +1,11 @@
 import { Fragment } from 'react';
-import { Tag } from 'antd';
+import { useNavigate } from 'react-router';
 import { IconChevronDown, IconChevronRight, type Icon } from '@tabler/icons-react';
+import { Panel } from '@classmoji/ui-components';
 
-import { usePagePeek } from '~/components/features/pages';
+import { inAppPageUrl } from '~/components/features/pages';
+import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 import { TYPE_META, typeLabel } from './moduleItemMeta';
 import type { ModuleTreeNode } from './ReadOnlyModulesTree';
 
@@ -22,6 +25,9 @@ interface StudentModuleCardProps {
   onToggle: () => void;
   /** Staff preview drafts; the card chips them instead of hiding them. */
   isStaff: boolean;
+  classSlug: string;
+  /** 'student' or 'assistant' — which Modules a page row's breadcrumb leads back to. */
+  rolePrefix: string;
 }
 
 /** The kind a leaf reads as, and its icon, mirroring the admin card's rows. */
@@ -69,23 +75,21 @@ const StudentModuleCard = ({
   expanded,
   onToggle,
   isStaff,
+  classSlug,
+  rolePrefix,
 }: StudentModuleCardProps) => {
-  const peek = usePagePeek();
+  const navigate = useNavigate();
   // Content reads first, then what is due; each group keeps the module's order.
   const ordered = [
     ...leaves.filter(n => groupOf(n) === 'Content'),
     ...leaves.filter(n => groupOf(n) === 'Assignments'),
   ];
   return (
-    <div className="rounded-2xl bg-panel ring-1 ring-line" data-testid={`module-card-${module.id}`}>
-      <div
-        role="button"
-        tabIndex={0}
+    <Panel data-testid={`module-card-${module.id}`}>
+      <button
+        type="button"
         onClick={onToggle}
-        onKeyDown={e => {
-          if (e.key === 'Enter' || e.key === ' ') onToggle();
-        }}
-        className="flex items-center gap-3 px-4 sm:px-5 py-3.5 cursor-pointer select-none"
+        className="flex w-full items-center gap-3 px-4 sm:px-5 py-3.5 text-left cursor-pointer select-none"
       >
         <span className="text-ink-3">
           {expanded ? <IconChevronDown size={18} /> : <IconChevronRight size={18} />}
@@ -93,11 +97,11 @@ const StudentModuleCard = ({
         <span className="w-6 text-right tabular-nums text-ink-3 font-semibold">{index + 1}</span>
         <span className="h-5 border-l border-line" />
         <span className="min-w-0 flex-1 truncate font-semibold text-ink-1">{module.title}</span>
-        {isStaff && !module.is_published && <Tag color="orange">Draft</Tag>}
+        {isStaff && !module.is_published && <CourseworkStatusPill status="DRAFT" />}
         <span className="text-xs text-ink-3 whitespace-nowrap">
           {leaves.length} item{leaves.length === 1 ? '' : 's'}
         </span>
-      </div>
+      </button>
 
       {expanded && (
         <div className="border-t border-line px-4 sm:px-5 pb-3">
@@ -112,9 +116,9 @@ const StudentModuleCard = ({
                 const group = groupOf(node);
                 const startsGroup = i === 0 || groupOf(ordered[i - 1]) !== group;
                 const heading = startsGroup ? (
-                  <li className="pt-5 pb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-3 first:pt-3">
+                  <Eyebrow as="li" className="pt-5 pb-1.5 first:pt-3">
                     {group}
-                  </li>
+                  </Eyebrow>
                 ) : null;
                 // Assignments read as a table: a header row, then one row per
                 // assignment with its status, due date, grade and action in
@@ -136,15 +140,31 @@ const StudentModuleCard = ({
                     </li>
                   ) : null;
                 const { label, icon: RowIcon } = kindOf(node);
-                const titleText = typeof node.name === 'string' ? node.name : '';
-                // The whole row is the link: pages peek in place, everything
-                // else opens its own app. Repository rows keep their team action.
+                // The whole row is the link. A page opens in the same docked
+                // view its own "Open"/"Continue" CTA opens it in (so the
+                // breadcrumb there can name this module) — never a new tab. An
+                // assignment or quiz is just as much an in-app webapp route as
+                // a page is (`resolveRepoAssignmentHref` and the quiz leaf's
+                // href are both always same-origin), so those navigate too.
+                // Only a genuinely different app's screen leaves this one: a
+                // form (same tab — a real cross-origin page load, not a popup)
+                // or a slide deck (kept as a new tab on purpose, so it can run
+                // alongside the module tree rather than replacing it).
                 const open =
-                  node.pageId && peek
-                    ? () => peek.openPeek({ pageId: node.pageId!, title: titleText })
-                    : node.href
-                      ? () => window.open(node.href, '_blank', 'noreferrer')
-                      : undefined;
+                  node.pageId && classSlug
+                    ? () =>
+                        navigate(
+                          `${inAppPageUrl(rolePrefix, classSlug, node.pageId!)}?moduleId=${encodeURIComponent(module.id)}`
+                        )
+                    : !node.href
+                      ? undefined
+                      : node.resourceIcon === 'slide'
+                        ? () => window.open(node.href, '_blank', 'noreferrer')
+                        : node.resourceIcon === 'form'
+                          ? () => {
+                              window.location.href = node.href!;
+                            }
+                          : () => navigate(node.href!);
                 const rowProps = {
                   role: open ? ('link' as const) : undefined,
                   tabIndex: open ? 0 : undefined,
@@ -156,11 +176,10 @@ const StudentModuleCard = ({
                     }
                   },
                 };
-                // `group` lets the title underline on hover, the usual "this opens
-                // something" cue; without it a row only shifts background and
-                // reads as decoration.
+                // The row background shift is the "this opens something" cue,
+                // matching the owner's own module card — no title underline.
                 const hover = open
-                  ? 'group cursor-pointer hover:bg-stone-50 dark:hover:bg-neutral-800'
+                  ? 'cursor-pointer hover:bg-stone-50 dark:hover:bg-neutral-800'
                   : '';
                 const action = node.actionNode && (
                   <span role="presentation" onClick={e => e.stopPropagation()}>
@@ -178,12 +197,8 @@ const StudentModuleCard = ({
                           className={`${ASSIGNMENT_GRID} py-2.5 px-2 -mx-2 rounded-lg transition-colors ${hover}`}
                         >
                           <RowIcon size={18} className="text-gray-400" />
-                          <span className="min-w-0 truncate text-ink-1 group-hover:underline underline-offset-2 decoration-ink-3">
-                            {/* The "Assignments" section heading already says what these
-                                are; only a quiz or form row needs its kind spelled out. */}
-                            {label !== 'Assignment' && (
-                              <span className="font-semibold mr-2">{label}:</span>
-                            )}
+                          <span className="min-w-0 truncate text-ink-1">
+                            <span className="font-semibold">{label}: </span>
                             {node.name}
                           </span>
                           <span className="min-w-0">{node.submissionNode ?? node.statusNode}</span>
@@ -199,8 +214,8 @@ const StudentModuleCard = ({
                           className={`flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-lg transition-colors ${hover}`}
                         >
                           <RowIcon size={18} className="text-gray-400 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate text-ink-1 group-hover:underline underline-offset-2 decoration-ink-3">
-                            <span className="font-semibold mr-2">{label}:</span>
+                          <span className="min-w-0 flex-1 truncate text-ink-1">
+                            <span className="font-semibold">{label}: </span>
                             {node.name}
                           </span>
                           {node.statusNode}
@@ -215,7 +230,7 @@ const StudentModuleCard = ({
           )}
         </div>
       )}
-    </div>
+    </Panel>
   );
 };
 

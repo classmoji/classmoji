@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { IconSearch } from '@tabler/icons-react';
+import { Pill } from '@classmoji/ui-components';
 import { Avatar } from '~/components/ui';
 import { useViewAs } from '~/hooks/useViewAs';
 
@@ -163,7 +164,11 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
           <span className="truncate">
             {c.name}
             {c.owner ? <span className="text-ink-3"> · {c.owner}</span> : null}
-            {c.archived ? <span className="chip chip-ghost ml-2">archived</span> : null}
+            {c.archived ? (
+              <Pill hue="neutral" className="ml-2">
+                Archived
+              </Pill>
+            ) : null}
           </span>
         ),
         hint: c.slug,
@@ -250,7 +255,10 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
             className="flex-1 bg-transparent text-base text-ink-0 placeholder:text-ink-4 focus:outline-none"
           />
           {loading ? (
-            <span className="w-3 h-3 rounded-full border-2 border-line-strong border-t-transparent animate-spin" />
+            <span
+              aria-hidden
+              className="w-3 h-3 rounded-full border-2 border-line-strong border-t-transparent animate-spin"
+            />
           ) : null}
         </div>
         {failed ? (

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, Input, Modal } from 'antd';
-import { useCallout } from '@classmoji/ui-components';
+import { Button as ClassmojiButton, useCallout } from '@classmoji/ui-components';
 import { CopyOutlined, CheckOutlined, CalendarOutlined } from '@ant-design/icons';
 
 interface CalendarSubscriptionCardProps {
@@ -30,9 +30,10 @@ const CalendarSubscriptionCard = ({ subscriptionUrl }: CalendarSubscriptionCardP
 
   return (
     <>
-      <Button icon={<CalendarOutlined />} onClick={() => setModalOpen(true)}>
+      <ClassmojiButton onClick={() => setModalOpen(true)}>
+        <CalendarOutlined />
         Subscribe
-      </Button>
+      </ClassmojiButton>
 
       <Modal
         title="Subscribe to Calendar"

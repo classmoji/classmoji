@@ -1,6 +1,9 @@
-import { Tag } from 'antd';
+import { Pill } from '@classmoji/ui-components';
 import { Link } from 'react-router';
+import { IconUsers } from '@tabler/icons-react';
 import Emoji from '~/components/ui/display/Emoji';
+import TextLink from '~/components/ui/links/TextLink';
+import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import {
   type ModuleTreeNode,
   type QuizLeafInput,
@@ -8,6 +11,8 @@ import {
   prettyType,
 } from '~/components/features/modules/ReadOnlyModulesTree';
 import { gitContextFor, gitWeb, type ClassroomLike, type GitWebContext } from '~/utils/gitWeb';
+import { resolveRepoAssignmentHref } from '@classmoji/utils';
+import { withNavFrom } from '~/utils/navFrom';
 
 /**
  * Links for a repo row: the repo's own classroom when the row carries it (so a
@@ -74,21 +79,17 @@ export interface StudentTreeCtx {
   isStaff?: boolean;
 }
 
-/** Marks content students cannot see yet. Matches the module row's own chip. */
-const DRAFT_TAG = <Tag color="orange">Draft</Tag>;
+/**
+ * Marks content students cannot see yet. Honey, like every other
+ * draft/not-submitted state — the shared `CourseworkStatusPill` reused here
+ * instead of an inline-duplicated antd `<Tag>`.
+ */
+const DRAFT_TAG = <CourseworkStatusPill status="DRAFT" />;
 
 export const submittedPill = (status?: string) => {
   const submitted = status === 'CLOSED';
   return (
-    <span
-      className={`inline-flex items-center text-xs font-semibold px-2 py-0.5 rounded-full ${
-        submitted
-          ? 'bg-[#619462]/15 text-[#3f6a40] dark:bg-[#619462]/20 dark:text-[#9BC39C]'
-          : 'bg-[#D4A289]/15 text-[#8a5b3a] dark:bg-[#D4A289]/20 dark:text-[#E8C4AC]'
-      }`}
-    >
-      {submitted ? 'Submitted' : 'Not submitted'}
-    </span>
+    <Pill hue={submitted ? 'mint' : 'honey'}>{submitted ? 'Submitted' : 'Not submitted'}</Pill>
   );
 };
 
@@ -156,8 +157,12 @@ export const buildAssignmentLeaf = (
     : null;
   const teamAction =
     selfFormed && teamHref && !(selfFormed.deadlinePassed && !selfFormed.hasTeam) ? (
-      <Link to={teamHref} className="btn btn-sm text-ink-0! hover:text-ink-0!">
-        {selfFormed.hasTeam ? 'View team' : 'Join a team'}
+      <Link
+        to={teamHref}
+        className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100"
+      >
+        <IconUsers size={17} />
+        <span>{selfFormed.hasTeam ? 'View team' : 'Join a team'}</span>
       </Link>
     ) : null;
   const teamStatus =
@@ -174,7 +179,22 @@ export const buildAssignmentLeaf = (
     name: a.title,
     typeText: typeText ?? (a.repository?.type ? prettyType(a.repository.type) : undefined),
     weightText: a.weight != null ? `${a.weight}%` : undefined,
-    href: selfFormed && !selfFormed.hasTeam ? undefined : (issueUrl ?? ownRepoUrl ?? undefined),
+    // The row now opens the in-app windowed instructions screen, same as
+    // every other REPO click choke point (resolveRepoAssignmentHref) — never
+    // the git host directly. The actionNode below keeps its own explicit
+    // "Open issue" link to the git host.
+    href:
+      selfFormed && !selfFormed.hasTeam
+        ? undefined
+        : (() => {
+            const href = resolveRepoAssignmentHref(
+              ctx.classSlug,
+              String(a.id),
+              Boolean(issueUrl || ownRepoUrl),
+              ctx.rolePrefix
+            ).href;
+            return href ? withNavFrom(href, 'modules') : undefined;
+          })(),
     // The same three facts split out, so the student card can put each in its
     // own column; statusNode below keeps them together for the staff tree.
     submissionNode: teamStatus ?? submittedPill(ra?.status),
@@ -210,14 +230,9 @@ export const buildAssignmentLeaf = (
     actionNode:
       teamAction ??
       (issueUrl ? (
-        <a
-          href={issueUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-        >
+        <TextLink href={issueUrl} target="_blank" rel="noreferrer" className="text-sm font-medium">
           Open {rowWeb.terms.issue}
-        </a>
+        </TextLink>
       ) : null),
     children: resourceLeaves({ pages: a.pages, slides: a.slides }, level + 1, `a-${a.id}`, ctx),
   };
