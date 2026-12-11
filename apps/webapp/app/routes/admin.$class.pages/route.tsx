@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useFetcher, Link, Outlet, useSearchParams, useNavigate, useLocation } from 'react-router';
-import { Table, Input, Select } from 'antd';
-import { IconPlus, IconEyeOff, IconLock, IconWorld, IconSearch } from '@tabler/icons-react';
+import { Table, Select } from 'antd';
+import { IconPlus, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
@@ -13,6 +13,7 @@ import { useCallout, Button } from '@classmoji/ui-components';
 import getPrisma from '@classmoji/database';
 import { TableActionButtons, RecentViewers, RowTitleLink } from '~/components';
 import { LexiconLink } from '~/components/features/pages';
+import SearchInput from '~/components/ui/inputs/SearchInput';
 import { closeLivePageForDelete } from '~/utils/collab.server';
 import { useGitWeb } from '~/hooks';
 import { adminLoader } from './loader.server';
@@ -398,12 +399,12 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
               roleCeiling={rolePrefix === 'assistant' ? 'ASSISTANT' : undefined}
             />
           ) : null}
-          <Input
-            prefix={<IconSearch size={16} />}
+          <SearchInput
+            query={searchText}
+            setQuery={setSearchText}
             placeholder="Search page..."
-            value={searchText}
-            onChange={e => setSearchText(e.target.value)}
-            style={{ width: 260 }}
+            className=""
+            width="260px"
           />
           {canEdit && (
             <Link to={`/${rolePrefix}/${classSlug}/pages/new`} data-tour="pages-new">

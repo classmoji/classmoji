@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher, useRevalidator } from 'react-router';
-import { Button, Input, Modal } from 'antd';
+import { Button, Modal } from 'antd';
 import { Button as ClassmojiButton } from '@classmoji/ui-components';
-import { IconSearch } from '@tabler/icons-react';
+import SearchInput from '~/components/ui/inputs/SearchInput';
 import {
   ResponsiveContainer,
   PieChart,
@@ -247,11 +247,11 @@ const ContributorBreakdown = ({
         data-testid="link-contributor-modal"
       >
         <div className="space-y-3">
-          <Input
-            prefix={<IconSearch size={16} />}
+          <SearchInput
+            query={search}
+            setQuery={setSearch}
             placeholder={`Search by name or ${web.isGitLab ? 'Gitlab username' : 'Github login'}`}
-            value={search}
-            onChange={e => setSearch(e.target.value)}
+            className=""
             allowClear
             data-testid="link-contributor-search"
           />
