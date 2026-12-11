@@ -299,6 +299,10 @@ const REASON_COPY = (label: string): Record<string, { title: string; fix?: strin
     title: 'Student account suspended',
     fix: 'The student must sign in with an account in good standing, then Sync.',
   },
+  repo_name_taken: {
+    title: 'Name already in use',
+    fix: 'Another student, team or class has a repository of this name.',
+  },
   timed_out: { title: 'Took too long' },
   unknown: { title: 'Something went wrong' },
 });

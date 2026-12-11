@@ -21,29 +21,93 @@ interface RepositoryCreatePayload {
   providerId: string;
 }
 
-export const create = async (payload: RepositoryCreatePayload) => {
-  const { repositoryId, classroom, repoName, student, team, providerId } = payload;
-  const provider = classroom.git_organization.provider as GitProvider;
+/**
+ * A repo on the git provider whose row already belongs to another classroom,
+ * repository, student or team. Matched by `code` where the class is not
+ * imported (packages/tasks).
+ */
+export class GitRepoOwnerConflictError extends Error {
+  readonly code = 'GIT_REPO_OWNER_CONFLICT';
+  constructor(readonly repoName: string) {
+    super(`${repoName} already belongs to another student, team or classroom`);
+    this.name = 'GitRepoOwnerConflictError';
+  }
+}
 
-  // Upsert (not create) keyed on the @@unique([provider, provider_id]) constraint so
-  // re-runs heal the row instead of crashing. The GitHub side of repo creation is already
-  // idempotent (existing repos are detected and reused / Sync routes them back through), so
-  // a repo can exist before this row does — e.g. a retry, a Sync, or a run cancelled after
-  // the repo was created but before this insert. A plain create() collides in those cases
-  // with "Unique constraint failed on the fields: (provider, provider_id)".
-  const mutableFields = {
-    name: repoName,
-    classroom_id: classroom.id,
-    repository_id: repositoryId,
-    team_id: team?.id ?? null,
-    student_id: student?.id ?? null,
-  };
+type GitRepoOwner = Pick<
+  Prisma.GitRepoUncheckedCreateInput,
+  'classroom_id' | 'repository_id' | 'student_id' | 'team_id'
+>;
 
-  return getPrisma().gitRepo.upsert({
-    where: { provider_provider_id: { provider, provider_id: providerId } },
-    create: { ...mutableFields, provider, provider_id: providerId },
-    update: mutableFields,
+const ownerOf = ({ classroom, repositoryId, student, team }: RepositoryCreatePayload) => ({
+  classroom_id: classroom.id,
+  repository_id: repositoryId,
+  student_id: student?.id ?? null,
+  team_id: team?.id ?? null,
+});
+
+const isSameOwner = (row: GitRepoOwner, owner: GitRepoOwner): boolean =>
+  row.classroom_id === owner.classroom_id &&
+  row.repository_id === owner.repository_id &&
+  (row.student_id ?? null) === (owner.student_id ?? null) &&
+  (row.team_id ?? null) === (owner.team_id ?? null);
+
+const findByProviderId = ({ classroom, providerId }: RepositoryCreatePayload) =>
+  getPrisma().gitRepo.findUnique({
+    where: {
+      provider_provider_id: {
+        provider: classroom.git_organization.provider as GitProvider,
+        provider_id: providerId,
+      },
+    },
   });
+
+/**
+ * Refuses (GitRepoOwnerConflictError) a repo whose row belongs to another
+ * classroom, repository, student or team. A repo with no row, or a row of the
+ * same owner, may be reused: a retry, or a run stopped between creating the
+ * repo and saving its row.
+ */
+export const assertReusable = async (payload: RepositoryCreatePayload): Promise<void> => {
+  const existing = await findByProviderId(payload);
+  if (existing && !isSameOwner(existing, ownerOf(payload))) {
+    throw new GitRepoOwnerConflictError(payload.repoName);
+  }
+};
+
+/**
+ * The row for a repo that now exists on the git provider. A repo can exist
+ * before its row (a retry, a Sync, a run stopped after creating it), so an
+ * existing row of the same owner is returned (its name healed), never
+ * duplicated. A row is never moved to another owner: one of another
+ * classroom, repository, student or team is refused (GitRepoOwnerConflictError)
+ * and left as it is.
+ */
+export const create = async (payload: RepositoryCreatePayload) => {
+  const { repoName, providerId } = payload;
+  const provider = payload.classroom.git_organization.provider as GitProvider;
+  const owner = ownerOf(payload);
+
+  const existing = await findByProviderId(payload);
+  if (existing) {
+    if (!isSameOwner(existing, owner)) throw new GitRepoOwnerConflictError(repoName);
+    if (existing.name === repoName) return existing;
+    return getPrisma().gitRepo.update({ where: { id: existing.id }, data: { name: repoName } });
+  }
+
+  try {
+    return await getPrisma().gitRepo.create({
+      data: { ...owner, name: repoName, provider, provider_id: providerId },
+    });
+  } catch (error: unknown) {
+    // Another run saved this repo between the read and the insert: the same
+    // rule decides on the row it saved.
+    if ((error as { code?: unknown })?.code !== 'P2002') throw error;
+    const saved = await findByProviderId(payload);
+    if (!saved) throw error;
+    if (!isSameOwner(saved, owner)) throw new GitRepoOwnerConflictError(repoName);
+    return saved;
+  }
 };
 
 /**

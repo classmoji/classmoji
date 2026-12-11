@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   addAssignment: vi.fn(),
   addCollaborator: vi.fn(),
   gitRepoCreate: vi.fn(),
+  assertReusable: vi.fn(),
 }));
 
 vi.mock('@trigger.dev/sdk', () => {
@@ -67,7 +68,10 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
     team: { findByClassroomId: (...a: unknown[]) => mocks.findTeamsByClassroomId(...a) },
     assignment: { update: (...a: unknown[]) => mocks.assignmentUpdate(...a) },
-    gitRepo: { create: (...a: unknown[]) => mocks.gitRepoCreate(...a) },
+    gitRepo: {
+      create: (...a: unknown[]) => mocks.gitRepoCreate(...a),
+      assertReusable: (...a: unknown[]) => mocks.assertReusable(...a),
+    },
     // No stored Github id: the add is not cross-checked.
     user: { githubAccountId: async () => null },
   },
@@ -138,6 +142,7 @@ vi.mock('../autograde.ts', () => ({
 }));
 
 const gitRepo = await import('../gitRepo.ts');
+const { metadata } = await import('@trigger.dev/sdk');
 
 // The per-repo run is fanned out through its trigger handle.
 (gitRepo.createRepositoryTask as unknown as { batchTriggerAndWait: unknown }).batchTriggerAndWait =
@@ -227,6 +232,7 @@ beforeEach(() => {
   mocks.addAssignment.mockResolvedValue(undefined);
   mocks.addCollaborator.mockResolvedValue(undefined);
   mocks.gitRepoCreate.mockResolvedValue({ id: 'gitrepo-1', project_id: null });
+  mocks.assertReusable.mockResolvedValue(undefined);
 });
 
 describe('create_git_repos — repository publish side effect', () => {
@@ -448,6 +454,146 @@ describe('gh-create_git_repo — repository deleted meanwhile', () => {
     await expect(runCreateRepository([assignment('a-1', true)], true)).rejects.toThrow(
       'unique constraint'
     );
+  });
+});
+
+/**
+ * A repository of this name already exists in the organization. It is reused
+ * only while its row is missing or belongs to this same student or team, in
+ * this repository and classroom; another owner's is left as it is.
+ */
+describe('gh-create_git_repo — a name that is already taken', () => {
+  const ownerConflict = () =>
+    Object.assign(new Error('lab-1-student-a already belongs to another owner'), {
+      code: 'GIT_REPO_OWNER_CONFLICT',
+    });
+
+  /** The helper meeting an existing repository: it asks the workflow first. */
+  const existingRepo = (id: string) =>
+    mocks.createRepository.mockImplementationOnce(
+      async (
+        _payload: unknown,
+        { beforeReuse }: { beforeReuse: (id: string) => Promise<void> }
+      ) => {
+        await beforeReuse(id);
+        return id;
+      }
+    );
+
+  it("refuses another owner's repository and changes nothing", async () => {
+    existingRepo('gh-old-9');
+    mocks.assertReusable.mockRejectedValueOnce(ownerConflict());
+
+    await expect(runCreateRepository([assignment('a-1', true)])).rejects.toMatchObject({
+      name: 'AbortTaskRunError',
+      message: expect.stringContaining('lab-1-student-a already exists and belongs to another'),
+    });
+
+    expect(mocks.assertReusable).toHaveBeenCalledWith({
+      repositoryId: 'repo-1',
+      classroom: classroomRow,
+      repoName: 'lab-1-student-a',
+      student: { id: 'u-1', login: 'student-a' },
+      team: null,
+      providerId: 'gh-old-9',
+    });
+    expect(metadata.set).toHaveBeenCalledWith('reason', 'repo_name_taken');
+    expect(mocks.provisionAutograde).not.toHaveBeenCalled();
+    expect(mocks.addCollaborator).not.toHaveBeenCalled();
+    expect(mocks.gitRepoCreate).not.toHaveBeenCalled();
+    expect(mocks.addAssignment).not.toHaveBeenCalled();
+    expect(mocks.assignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('checks a team repository against its team', async () => {
+    existingRepo('gh-old-9');
+    mocks.assertReusable.mockRejectedValueOnce(ownerConflict());
+    const teamRepository = { ...repositoryRow([]), type: 'GROUP' };
+
+    await expect(
+      (
+        createRepositoryTask as unknown as {
+          run: (p: Record<string, unknown>, c: unknown) => Promise<unknown>;
+        }
+      ).run(
+        {
+          repoName: 'lab-1-team-a',
+          classroom: classroomRow,
+          repository: teamRepository,
+          templateOwner: 'dev-org',
+          templateRepo: 'template',
+          organizationGithubPlan: 'free',
+          team: { id: 'team-1', slug: 'team-a' },
+        },
+        { ctx: { run: { tags: [] } } }
+      )
+    ).rejects.toMatchObject({ name: 'AbortTaskRunError' });
+
+    expect(mocks.assertReusable).toHaveBeenCalledWith(
+      expect.objectContaining({ student: null, team: { id: 'team-1', slug: 'team-a' } })
+    );
+    expect(mocks.gitRepoCreate).not.toHaveBeenCalled();
+  });
+
+  it('checks a self-managed Gitlab project by its stored, instance-scoped id', async () => {
+    existingRepo('55');
+    mocks.assertReusable.mockRejectedValueOnce(ownerConflict());
+    const gitlabClassroom = {
+      ...classroomRow,
+      git_namespace: 'cs52/26f',
+      git_organization: { login: 'cs52', provider: 'GITLAB', gitlab_instance_id: 'inst-1' },
+    };
+
+    await expect(
+      (
+        createRepositoryTask as unknown as {
+          run: (p: Record<string, unknown>, c: unknown) => Promise<unknown>;
+        }
+      ).run(
+        {
+          repoName: 'lab-1-student-a',
+          classroom: gitlabClassroom,
+          repository: repositoryRow([]),
+          templateOwner: 'cs52',
+          templateRepo: 'template',
+          organizationGithubPlan: 'free',
+          student: { id: 'u-1', login: 'student-a', git_login: 'student-a' },
+        },
+        { ctx: { run: { tags: [] } } }
+      )
+    ).rejects.toMatchObject({ name: 'AbortTaskRunError' });
+
+    expect(mocks.assertReusable).toHaveBeenCalledWith(
+      expect.objectContaining({ providerId: 'inst-1:55' })
+    );
+  });
+
+  it('adopts a repository with no row, or heals one of the same owner', async () => {
+    existingRepo('gh-old-9');
+
+    await runCreateRepository([assignment('a-1', true)]);
+
+    expect(mocks.assertReusable).toHaveBeenCalledTimes(1);
+    expect(mocks.addCollaborator).toHaveBeenCalled();
+    expect(mocks.gitRepoCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        student: { id: 'u-1', login: 'student-a' },
+        team: null,
+        providerId: 'gh-old-9',
+      })
+    );
+    expect(mocks.addAssignment).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops the same way when the row write finds another owner', async () => {
+    mocks.gitRepoCreate.mockRejectedValueOnce(ownerConflict());
+
+    await expect(runCreateRepository([assignment('a-1', true)])).rejects.toMatchObject({
+      name: 'AbortTaskRunError',
+      message: expect.stringContaining('lab-1-student-a already exists'),
+    });
+    expect(metadata.set).toHaveBeenCalledWith('reason', 'repo_name_taken');
+    expect(mocks.addAssignment).not.toHaveBeenCalled();
   });
 });
 

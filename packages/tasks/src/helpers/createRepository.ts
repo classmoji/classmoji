@@ -256,7 +256,19 @@ const isAlreadyExistsError = (error: unknown): error is { status: number; messag
   return typeof error === 'object' && error !== null && 'status' in error;
 };
 
-export const createRepository = async (payload: CreateRepositoryPayload): Promise<string> => {
+export interface CreateRepositoryChecks {
+  /**
+   * Called with the provider's id of a repository that already had this name,
+   * before anything touches it. It throws to leave that repository alone (its
+   * row belongs to another owner); otherwise the repository is reused.
+   */
+  beforeReuse: (existingRepoId: string) => Promise<void>;
+}
+
+export const createRepository = async (
+  payload: CreateRepositoryPayload,
+  { beforeReuse }: CreateRepositoryChecks
+): Promise<string> => {
   const { classroom, repoName, templateOwner, templateRepo, organizationGithubPlan } = payload;
   const gitProvider = getGitProvider(classroom.git_organization);
   // The org on Github; the class subgroup on GitLab. Named for the Github case
@@ -281,6 +293,8 @@ export const createRepository = async (payload: CreateRepositoryPayload): Promis
     ) {
       logger.info(`GitRepo ${gitOrgLogin}/${repoName} already exists, fetching existing repo`);
       const existingRepo = await gitProvider.getRepository(gitOrgLogin, repoName);
+      // Before the set-up below can push to it or anyone is added to it.
+      await beforeReuse(existingRepo.id);
       repoId = existingRepo.id;
     } else {
       throw error;

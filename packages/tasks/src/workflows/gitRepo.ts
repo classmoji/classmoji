@@ -33,6 +33,8 @@ import {
   isUserSuspended,
   isForeignKeyViolation,
   isRepoNotFound,
+  isRepoOwnerConflict,
+  repoNameTakenMessage,
   repositoryDeletedMessage,
   templateNotFoundMessage,
 } from '../helpers/gitErrors.ts';
@@ -468,12 +470,18 @@ export const createRepositoryTask = task({
 
       await reportStatus(`Creating ${normalizedPayload.repoName}`);
 
-      // A self-managed GitLab's project ids are stored instance-scoped.
-      const createdRepoId = await createRepository(normalizedPayload);
-      const repoId =
-        classroom.git_organization.provider === 'GITLAB'
-          ? scopeGitlabId(classroom.git_organization.gitlab_instance_id, createdRepoId)
-          : createdRepoId;
+      // A repository of this name that already exists is reused only while its
+      // row is missing or belongs to this same student or team, in this
+      // repository and classroom; any other owner's is left alone.
+      const createdRepoId = await createRepository(normalizedPayload, {
+        beforeReuse: existingRepoId =>
+          withDatabaseRetry(() =>
+            ClassmojiService.gitRepo.assertReusable(
+              gitRepoRecord(normalizedPayload, storedRepoId(classroom, existingRepoId))
+            )
+          ),
+      });
+      const repoId = storedRepoId(classroom, createdRepoId);
 
       // GitLab: pushes reach Classmoji through a project hook (Github's come
       // through the App). Added after the template setup pushes above, so
@@ -599,6 +607,12 @@ export const createRepositoryTask = task({
       }
     } catch (error: unknown) {
       logger.error('Error creating gitRepo', { error });
+      // The name is another owner's repository: nothing was changed, and no
+      // retry changes that.
+      if (isRepoOwnerConflict(error)) {
+        await reportFailureReason('repo_name_taken');
+        throw new AbortTaskRunError(repoNameTakenMessage(payload.repoName));
+      }
       // The template is gone or unreadable: the instructor's to fix, and no
       // retry changes it. Only when git named the template: the student
       // repository can be "not found" too, just after it was created.
@@ -754,20 +768,32 @@ export const addCollaboratorsToRepoTask = task({
   run: addCollaboratorsToRepo,
 });
 
+/** A self-managed GitLab's project ids are stored instance-scoped. */
+const storedRepoId = (classroom: ClassroomRecord, providerRepoId: string): string =>
+  classroom.git_organization.provider === 'GITLAB'
+    ? scopeGitlabId(classroom.git_organization.gitlab_instance_id, providerRepoId)
+    : providerRepoId;
+
+/**
+ * Who a repo's row is for: the student of an individual repository, the team
+ * of a team one. The reuse check and the write read the same record.
+ */
+const gitRepoRecord = (payload: StandardCreateRepositoryTaskPayload, providerId: string) => {
+  const isIndividualModule = payload.repository.type === 'INDIVIDUAL';
+  return {
+    repositoryId: payload.repository.id,
+    classroom: payload.classroom,
+    repoName: payload.repoName,
+    student: isIndividualModule ? payload.student : null,
+    team: isIndividualModule ? null : payload.team,
+    providerId,
+  };
+};
+
 /** The Classmoji row for a repo that now exists on the git provider. */
 export const createRepoInDatabase = async (payload: CreateRepoInDatabaseTaskPayload) => {
   try {
-    const { repository, classroom, repoName } = payload;
-    const isIndividualModule = repository.type === 'INDIVIDUAL';
-
-    return ClassmojiService.gitRepo.create({
-      repositoryId: repository.id,
-      classroom,
-      repoName,
-      student: isIndividualModule ? payload.student : null,
-      team: isIndividualModule ? null : payload.team,
-      providerId: payload.repoId,
-    });
+    return await ClassmojiService.gitRepo.create(gitRepoRecord(payload, payload.repoId));
   } catch (error: unknown) {
     console.error('Error creating gitRepo in database', error);
     throw error;

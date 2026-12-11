@@ -80,6 +80,23 @@ export const repositoryDeletedMessage = (title: string, repoName: string): strin
   `The repository "${title}" was deleted in Classmoji while ${repoName} was being created, ` +
   `so it was not saved. If ${repoName} exists in the Git organization, it can be deleted there.`;
 
+/**
+ * The repo of that name is, in Classmoji, another student's, team's or
+ * classroom's (`GitRepoOwnerConflictError` in the gitRepo service), matched by
+ * code (the class isn't imported here).
+ */
+export const isRepoOwnerConflict = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  (error as { code?: unknown }).code === 'GIT_REPO_OWNER_CONFLICT';
+
+/** What to tell the instructor when the repo's name is already another owner's repo. */
+export const repoNameTakenMessage = (repoName: string): string =>
+  `${repoName} already exists and belongs to another student, team or classroom in ` +
+  `Classmoji, so it was not saved for this one and stays with its owner. A repository's ` +
+  `name comes from its title and the student or team, so classes sharing an organization ` +
+  `need repositories with different titles.`;
+
 /** What to tell the instructor when a repository's template cannot be read. */
 export const templateNotFoundMessage = (template: string): string =>
   `The template repository ${template} was not found, or the Classmoji app cannot read it. ` +

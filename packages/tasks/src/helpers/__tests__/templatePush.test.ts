@@ -30,6 +30,9 @@ const provider = vi.hoisted(() => ({
   getOctokit: vi.fn(),
 }));
 
+/** The workflow's check on a repository that already had the name. */
+const beforeReuse = vi.hoisted(() => vi.fn(async (_existingRepoId: string) => {}));
+
 vi.mock('@trigger.dev/sdk', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
@@ -246,13 +249,16 @@ describe('usesLfs', () => {
 
 describe('createRepository', () => {
   const create = (repoName: string, templateRepo: string) =>
-    createRepository({
-      classroom: { git_organization: { login: ORG, provider: 'GITHUB' } as never },
-      repoName,
-      templateOwner: 'instructor',
-      templateRepo,
-      organizationGithubPlan: 'team',
-    });
+    createRepository(
+      {
+        classroom: { git_organization: { login: ORG, provider: 'GITHUB' } as never },
+        repoName,
+        templateOwner: 'instructor',
+        templateRepo,
+        organizationGithubPlan: 'team',
+      },
+      { beforeReuse }
+    );
 
   it('copies the template and sets up main, feedback and updates', async () => {
     const { dir, git } = await makeTemplate('lab', [1000, 1000]);
@@ -418,13 +424,16 @@ describe('createRepository', () => {
  */
 describe('createRepository on a half-initialised repository', () => {
   const create = (repoName: string, templateRepo: string) =>
-    createRepository({
-      classroom: { git_organization: { login: ORG, provider: 'GITHUB' } as never },
-      repoName,
-      templateOwner: 'instructor',
-      templateRepo,
-      organizationGithubPlan: 'team',
-    });
+    createRepository(
+      {
+        classroom: { git_organization: { login: ORG, provider: 'GITHUB' } as never },
+        repoName,
+        templateOwner: 'instructor',
+        templateRepo,
+        organizationGithubPlan: 'team',
+      },
+      { beforeReuse }
+    );
 
   /** A template copied as far as `main` and `feedback`, both at its tip. */
   const halfInitialised = async (name: string, extra?: (dir: string) => void) => {
@@ -521,5 +530,76 @@ describe('createRepository on a half-initialised repository', () => {
 
     expect(provider.createPullRequest).not.toHaveBeenCalled();
     expect((await remoteHeads(target)).has('updates')).toBe(true);
+  });
+});
+
+/**
+ * A name the provider says is taken: the existing repository is reused only
+ * once the workflow's check allows it, and left untouched when it refuses (the
+ * repository is, in Classmoji, another student's, team's or classroom's).
+ */
+describe('createRepository on a name that is already taken', () => {
+  const create = (repoName: string, templateRepo: string) =>
+    createRepository(
+      {
+        classroom: { git_organization: { login: ORG, provider: 'GITHUB' } as never },
+        repoName,
+        templateOwner: 'instructor',
+        templateRepo,
+        organizationGithubPlan: 'team',
+      },
+      { beforeReuse }
+    );
+
+  const nameTaken = (message: string) => Object.assign(new Error(message), { status: 422 });
+
+  /** A repository part-way set up: a reuse would finish it. */
+  const halfMade = async (name: string) => {
+    const template = await makeTemplate(name, [1000]);
+    await publish(template.dir, 'instructor', name);
+    const target = await emptyStudentRepo(`${name}-student`);
+    await template.git.push(target, '+master:refs/heads/main');
+    await template.git.push(target, '+master:refs/heads/feedback');
+    return { target, repoName: `${name}-student` };
+  };
+
+  it('leaves the repository alone when the check refuses it', async () => {
+    const { target, repoName } = await halfMade('taken1');
+    const before = await remoteHeads(target);
+    provider.createRepository.mockRejectedValueOnce(
+      nameTaken('Repository creation failed: name already exists on this account')
+    );
+    provider.getRepository.mockResolvedValueOnce({ id: '77' });
+    const conflict = Object.assign(new Error('taken'), { code: 'GIT_REPO_OWNER_CONFLICT' });
+    beforeReuse.mockRejectedValueOnce(conflict);
+
+    await expect(create(repoName, 'taken1')).rejects.toBe(conflict);
+
+    expect(beforeReuse).toHaveBeenCalledWith('77');
+    expect(provider.getAccessToken).not.toHaveBeenCalled();
+    expect(provider.createPullRequest).not.toHaveBeenCalled();
+    expect(provider.protectBranch).not.toHaveBeenCalled();
+    expect(await remoteHeads(target)).toEqual(before);
+  });
+
+  it('reuses it when the check allows it (Gitlab wording too)', async () => {
+    const { target, repoName } = await halfMade('taken2');
+    provider.createRepository.mockRejectedValueOnce(nameTaken('path has already been taken'));
+    provider.getRepository.mockResolvedValueOnce({ id: '78' });
+
+    await expect(create(repoName, 'taken2')).resolves.toBe('78');
+
+    expect(beforeReuse).toHaveBeenCalledWith('78');
+    // The half-made repository is finished, as before the check existed.
+    expect((await remoteHeads(target)).has('updates')).toBe(true);
+  });
+
+  it('is not asked about a repository this run created', async () => {
+    const { dir } = await makeTemplate('fresh1', [1000]);
+    await publish(dir, 'instructor', 'fresh1');
+    await emptyStudentRepo('fresh1-ada');
+
+    await expect(create('fresh1-ada', 'fresh1')).resolves.toBe('42');
+    expect(beforeReuse).not.toHaveBeenCalled();
   });
 });

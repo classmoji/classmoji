@@ -32,7 +32,8 @@ export type FailureReason =
   | 'github_unreachable'
   | 'repository_deleted'
   | 'github_account_gone'
-  | 'github_account_suspended';
+  | 'github_account_suspended'
+  | 'repo_name_taken';
 
 export const reportFailureReason = async (reason: FailureReason) => {
   try {
