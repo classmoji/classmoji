@@ -16,7 +16,7 @@ import {
 } from '~/components';
 import RepoProjectLink from '~/components/features/repositories/RepoProjectLink';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
-import UserAvatar from '~/components/shared/UserAvatar';
+import { Avatar } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 import { useEvenColumnSpacing, useGlobalFetcher } from '~/hooks';
 import useStore from '~/store';
@@ -720,7 +720,7 @@ const SubmissionsTable = ({
               const first = assigned[0].grader;
               return (
                 <div className="flex items-center gap-2 min-w-0">
-                  <UserAvatar
+                  <Avatar
                     login={first.login}
                     image={(first as { image?: string | null }).image ?? null}
                     name={first.name}

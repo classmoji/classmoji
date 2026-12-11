@@ -2,10 +2,9 @@ import { Table } from 'antd';
 import dayjs from 'dayjs';
 import { IconCoin } from '@tabler/icons-react';
 import { transactionAssignmentTitle } from '@classmoji/utils';
-import { Pill, type PillHue } from '@classmoji/ui-components';
+import { Avatar, Pill, type PillHue } from '@classmoji/ui-components';
 
 import { useRole, useGlobalFetcher } from '~/hooks';
-import UserAvatar from '~/components/shared/UserAvatar';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
 // GAIN and REFUND both add to the balance (Mint/Indigo); PURCHASE and REMOVAL
@@ -105,7 +104,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       render: (student: Record<string, unknown>) => {
         return (
           <div className="flex items-center gap-2">
-            <UserAvatar
+            <Avatar
               image={student.avatar_url as string | null}
               name={student.name as string | null}
               login={student.login as string | null}

@@ -19,7 +19,7 @@ import {
   IconUserCircle,
 } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
-import { Button } from '@classmoji/ui-components';
+import { Avatar, Button } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
@@ -43,7 +43,6 @@ import { EmojiGrader, SearchInput, UserThumbnailView } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
-import UserAvatar from '~/components/shared/UserAvatar';
 import GradingStatsRow, { type ClassGradeSummary } from './GradingStatsRow';
 import GradingStatsDrawer from './GradingStatsDrawer';
 import type { TaOpsRow } from '~/components/features/dashboard/TAOpsTable';
@@ -866,7 +865,7 @@ const RepositoryAssignmentsTable = ({
               const first = assigned[0].grader;
               return (
                 <div className="flex items-center gap-2 min-w-0">
-                  <UserAvatar
+                  <Avatar
                     login={first.login}
                     image={first.image}
                     name={first.name}
@@ -959,10 +958,7 @@ const RepositoryAssignmentsTable = ({
   // label ("Student" vs "Team") only affects each group's own header text,
   // not a column's measured content width, so one fixed label is enough here.
   const MEASURE_SAMPLE_SIZE = 100;
-  const measureSample = useMemo(
-    () => displayedRows.slice(0, MEASURE_SAMPLE_SIZE),
-    [displayedRows]
-  );
+  const measureSample = useMemo(() => displayedRows.slice(0, MEASURE_SAMPLE_SIZE), [displayedRows]);
   const measuringColumns = buildColumns('Student');
   const {
     columns: hiddenMeasuringColumns,

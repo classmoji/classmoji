@@ -4,9 +4,8 @@ import dayjs from 'dayjs';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { useEffect, useMemo, useState } from 'react';
 
-import { Button as ClassmojiButton } from '@classmoji/ui-components';
+import { Avatar, Button as ClassmojiButton, Pill } from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
-import { Pill } from '@classmoji/ui-components';
 import {
   gitUsername,
   calculateAssignmentGrade,
@@ -28,7 +27,6 @@ import { BackButton, LateOverrideButton, QuizLateWaiverButton, TextLink } from '
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
-import UserAvatar from '~/components/shared/UserAvatar';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import { addAuditLog, addClassroomAuditLog, type AuditMetadata } from '~/utils/helpers';
 import { requireClassroomStaff, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
@@ -862,7 +860,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
       </nav>
 
       <div className="flex items-center gap-4 mb-4 flex-wrap">
-        <UserAvatar
+        <Avatar
           image={student.image}
           name={student.name}
           login={student.login}

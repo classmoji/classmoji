@@ -456,22 +456,6 @@ html[data-theme='dark'] .evt:hover {
   border-top: 1px solid var(--line-cool);
 }
 
-/* Avatar — 28px circle */
-.avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  font-size: 0.75rem;
-  font-weight: 600;
-  font-family: var(--font-sans);
-  letter-spacing: 0;
-  color: #ffffff;
-  flex-shrink: 0;
-}
-
 /* Row hover */
 .row-hover {
   transition: background 100ms;

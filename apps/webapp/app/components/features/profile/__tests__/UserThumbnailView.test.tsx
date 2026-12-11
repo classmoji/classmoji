@@ -3,8 +3,9 @@
  * Issue #374: the example students (and any user whose avatar URL 404s, e.g.
  * a deleted GitHub account) showed the browser's broken-image icon forever,
  * because the bare <img> had no error handling. UserThumbnailView now
- * delegates to UserAvatar, which tracks load failures and swaps to an
- * initials bubble — this asserts that swap actually happens on a real
+ * delegates to the shared Avatar (`@classmoji/ui-components`), which tracks
+ * load failures and swaps to an initials bubble — this asserts that swap
+ * actually happens on a real
  * `error` event, and that a user with no avatar_url never gets an <img> at
  * all (so the broken-image icon can't appear either way).
  */
