@@ -19,6 +19,8 @@
  * the repo-URL and media rewrites.
  */
 import { remapPageReferences } from '@classmoji/page-schema/references';
+import { isTermId, remapTermMarks, termIdsInBlocks } from '@classmoji/utils';
+import { parseBlocksStrict } from './pageContentJson.ts';
 
 export interface ImportLinkContext {
   /**
@@ -38,6 +40,17 @@ export interface ImportLinkContext {
   pages: ReadonlyMap<string, string>;
   /** Source slide id → the target slide's id (lowercase uuids). */
   slides: ReadonlyMap<string, string>;
+  /**
+   * Source lexicon term id → the term the copy's marks name (lowercase
+   * uuids). Set, every page's term marks are rewritten: a mark naming a term
+   * in it is repointed, every other mark (a term not copied, a malformed
+   * value) is dropped and its text kept, since a term id resolves only in its
+   * own classroom. Empty drops every mark (pages copied without the lexicon,
+   * or from a source with no terms).
+   * Absent: marks are pushed as they were (a job made before the lexicon was
+   * copied).
+   */
+  terms?: ReadonlyMap<string, string>;
 }
 
 const UUID_SOURCE = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
@@ -353,6 +366,9 @@ export function importLinkFileKind(repoPath: string): ImportLinkFileKind | null 
   return null;
 }
 
+/** A `"term"` key in JSON text: the cheap gate before parsing a page for its marks. */
+const TERM_KEY_RE = /"term"\s*:/;
+
 /** Does the text name any id the import copies? The cheap gate before parsing. */
 function mentionsMappedId(text: string, ctx: ImportLinkContext): boolean {
   if (ctx.pages.size === 0 && ctx.slides.size === 0) return false;
@@ -401,8 +417,14 @@ function rewritePageContent(text: string, ctx: ImportLinkContext): string | null
     pageId: id => mapped(ctx.pages, id),
     url: href => remapInternalUrl(href, ctx),
   });
-  if (!result.changed) return null;
-  const next = isObject(parsed) ? { ...parsed, blocks: result.blocks } : result.blocks;
+  const terms = ctx.terms;
+  const marks = terms
+    ? remapTermMarks(result.blocks, raw =>
+        isTermId(raw) ? (terms.get(raw.toLowerCase()) ?? null) : null
+      )
+    : { blocks: result.blocks, changed: false };
+  if (!result.changed && !marks.changed) return null;
+  const next = isObject(parsed) ? { ...parsed, blocks: marks.blocks } : marks.blocks;
   return stringifyLike(text, next);
 }
 
@@ -471,8 +493,9 @@ function rewriteDeckJson(text: string, ctx: ImportLinkContext): string | null {
  * or nothing in it changed (write nothing then).
  *
  * - `pages/<slug>/content.json`: the blocks, through `remapPageReferences`
- *   (raw JSON: never `parsePageContent`, which normalises code blocks),
- *   written back with the file's own indent and trailing newline.
+ *   (raw JSON: never `parsePageContent`, which normalises code blocks), and
+ *   with `ctx.terms` set their term marks through `remapTermMarks`, written
+ *   back with the file's own indent and trailing newline.
  * - `slides/<slug>/deck.json`: each slide's `html` and `notes` (HTML) and the
  *   string values of its `attrs`, parsed, never regexed in the escaped JSON
  *   text.
@@ -485,7 +508,10 @@ export function rewriteImportedLinks(
   ctx: ImportLinkContext
 ): string | null {
   const kind = importLinkFileKind(repoPath);
-  if (!kind || !(mentionsMappedId(text, ctx) || mentionsSourceScreen(text, ctx))) return null;
+  if (!kind) return null;
+  // A page is also read for its term marks when the context carries terms.
+  const marked = kind === 'page-content' && ctx.terms !== undefined && TERM_KEY_RE.test(text);
+  if (!marked && !mentionsMappedId(text, ctx) && !mentionsSourceScreen(text, ctx)) return null;
   switch (kind) {
     case 'page-content':
       return rewritePageContent(text, ctx);
@@ -493,5 +519,24 @@ export function rewriteImportedLinks(
       return rewriteDeckJson(text, ctx);
     case 'deck-html':
       return rewriteHtmlUrlAttributes(text, ctx);
+  }
+}
+
+/**
+ * The term ids a pushed page document marks (`termIdsInBlocks` over its
+ * blocks, the `{ blocks }` wrapper or a bare array, read by
+ * `parseBlocksStrict`), as written. None for text that is not a page
+ * document, and none for one too deeply nested to walk: never throws. What
+ * the import records as the copied page's term uses.
+ */
+export function termIdsInPageContent(text: string): string[] {
+  if (!TERM_KEY_RE.test(text)) return [];
+  const blocks = parseBlocksStrict(text);
+  if (!blocks) return [];
+  try {
+    return termIdsInBlocks(blocks);
+  } catch {
+    // Nested past the stack: no uses, and the page is copied as it is.
+    return [];
   }
 }

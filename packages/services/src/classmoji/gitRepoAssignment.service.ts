@@ -18,6 +18,7 @@ import {
   withLogins,
 } from '@classmoji/utils';
 import { findClassroomGitProvider } from './classroomGitProvider.ts';
+import { isScopedId } from './scopedId.ts';
 import { onRosterOf, onRosterRepoWhere, realRosterRepoWhere } from './gitRepo.service.ts';
 import type { GitProvider, IssueStatus, Prisma } from '@classmoji/database/client';
 import { getGitProvider } from '../git/index.ts';
@@ -115,9 +116,6 @@ export const findById = async (id: string) => {
     })
   );
 };
-
-/** A usable id for a scoped `where`: a non-empty string, nothing else. */
-const isScopedId = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
 /**
  * Find one submission (GitRepoAssignment) of a classroom, through its git

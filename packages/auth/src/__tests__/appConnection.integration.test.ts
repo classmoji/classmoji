@@ -26,8 +26,8 @@
  *     re-dispatch carries is read first);
  *   - a viewing-as session presented through the cookie cache is refused too.
  * And client registration is open registration, signed in or not, with no
- * back-channel logout, at /oauth2/register and at the 1.4 path the webapp
- * maps to it.
+ * back-channel logout, at /oauth2/register; the better-auth 1.4 path
+ * /mcp/register registers nothing (404).
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -209,7 +209,6 @@ const {
   VIEW_AS_WHILE_CONNECTING_MESSAGE,
   verifiedAuthorizationQuery,
 } = await import('../server.ts');
-const { withLegacyMcpPathMapped } = await import('../oauthHttp.ts');
 
 const BASE = 'http://localhost:3000/api/auth';
 const SECRET = process.env.BETTER_AUTH_SECRET!;
@@ -665,27 +664,33 @@ describe('starting to view as someone in the middle of connecting an app', () =>
   });
 });
 
-describe.each([
-  ['/oauth2/register'],
-  // The 1.4 path, which the webapp maps to it (../oauthHttp.ts).
-  ['/mcp/register'],
-])('client registration at %s', path => {
-  const register = async (body: Record<string, unknown>, cookie?: string) =>
+describe('client registration', () => {
+  const register = async (
+    body: Record<string, unknown>,
+    cookie?: string,
+    path = '/oauth2/register'
+  ) =>
     auth.handler(
-      await withLegacyMcpPathMapped(
-        new Request(`${BASE}${path}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
-          body: JSON.stringify({
-            client_name: 'Some MCP client',
-            redirect_uris: ['http://127.0.0.1:33418/callback'],
-            token_endpoint_auth_method: 'none',
-            grant_types: ['authorization_code'],
-            ...body,
-          }),
-        })
-      )
+      new Request(`${BASE}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+        body: JSON.stringify({
+          client_name: 'Some MCP client',
+          redirect_uris: ['http://127.0.0.1:33418/callback'],
+          token_endpoint_auth_method: 'none',
+          grant_types: ['authorization_code'],
+          ...body,
+        }),
+      })
     );
+
+  it('registers nothing at the better-auth 1.4 path /mcp/register (404), signed in or not', async () => {
+    for (const cookie of [undefined, await signIn('owner-1')]) {
+      const res = await register({}, cookie, '/mcp/register');
+      expect(res.status).toBe(404);
+    }
+    expect(mocks.client.oauthClient.create).not.toHaveBeenCalled();
+  });
 
   it('registers an open client, signed in or not, owned by no one', async () => {
     for (const cookie of [undefined, await signIn('owner-1')]) {

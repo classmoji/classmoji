@@ -209,6 +209,7 @@ describe('classroomImport.run: the state belongs to the user it was prepared for
         state: prepared.state,
         classroom: { id: 'class-new', slug: 'new' },
         gitOrgLogin: 'org',
+        target: { provider: 'GITHUB', organizationId: null },
         actor: { userId: 'user-a', role: 'OWNER', tool: 'web:classroom.import' },
       })
     ).rejects.toThrow('classroomImport.run: the state was prepared for another user');

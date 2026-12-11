@@ -9,6 +9,7 @@ import {
   type CourseworkType,
   type LinkedMaterial,
 } from '@classmoji/services';
+import { assignmentCreateIdsRefusal, isScopedId } from '@classmoji/services/scoped-id';
 import {
   requireClassroomAdmin,
   requireClassroomStaff,
@@ -260,7 +261,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const terms = gitTerms(classroom.git_organization?.provider === 'GITLAB');
 
-  const data = await request.json();
+  // A null body reads as an empty one; any other non-object has none of these
+  // fields.
+  const data = (await request.json()) ?? {};
 
   return namedAction(request, {
     // Tags are made where they are needed. A name that exists simply hands
@@ -290,6 +293,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         // creation, so update needs no matching check.
         if (assignmentData.type === 'QUIZ') {
           return { error: 'Add a quiz from the quiz form.' };
+        }
+        // An id that is not a string is refused before a repository is made
+        // below; the service checks the same rule again.
+        if (assignmentCreateIdsRefusal(assignmentData)) {
+          return { error: 'Failed to create assignment. Please try again.' };
         }
         // A feedback place the assignment cannot have is refused before
         // anything is made: a template or repository created below would
@@ -323,6 +331,24 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
               error: `A ${terms.repo} named "${repoTitle}" already exists. Pick it under "Existing ${terms.repo}", or use another name.`,
             };
           }
+          // Team config comes from the assignment form; provisioning is
+          // per-repository, so it has to land on the repository we create here.
+          // The tag is checked before the blank template is made: instructor-
+          // assigned teams (the default mode) need one, and it must be one of
+          // this classroom's tags (the repository service checks again at the
+          // write).
+          const isTeam = repository_type === 'GROUP';
+          const teamMode = team_formation_mode ?? 'INSTRUCTOR';
+          const tagId = isTeam && tag_id ? tag_id : null;
+          if (isTeam && teamMode === 'INSTRUCTOR' && !tagId) {
+            return { error: `Pick the team tag whose teams each get a ${terms.repo}.` };
+          }
+          if (
+            tagId !== null &&
+            !(await ClassmojiService.organizationTag.isClassroomTag(tagId, classroom.id))
+          ) {
+            return { error: 'Please choose a team tag from this classroom.' };
+          }
           // No template picked: make a blank one in the classroom's own org
           // rather than refusing or reaching for a shared default. It is the
           // instructor's to fill in before the assignment is published.
@@ -349,12 +375,6 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
               };
             }
           }
-          // Team config comes from the assignment form; provisioning is
-          // per-repository, so it has to land on the repository we create here.
-          const isTeam = repository_type === 'GROUP';
-          if (isTeam && team_formation_mode === 'INSTRUCTOR' && !tag_id) {
-            return { error: `Pick the team tag whose teams each get a ${terms.repo}.` };
-          }
           // The repository service records the repository it made; the
           // assignment's own row below names it (repository_id).
           const { repository } = await ClassmojiService.repository.create(
@@ -364,9 +384,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
               type: isTeam ? 'GROUP' : 'INDIVIDUAL',
               classroom_id: classroom.id,
               ...(isTeam && {
-                team_formation_mode: team_formation_mode ?? 'INSTRUCTOR',
+                team_formation_mode: teamMode,
                 max_team_size: max_team_size ?? null,
-                tag_id: tag_id ?? null,
+                tag_id: tagId,
               }),
             },
             await auditActor(request, gate, 'web:assignments.create')
@@ -415,8 +435,10 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async update() {
+      // A JSON body can carry any value here; an assignment id is a string.
+      const id: unknown = data?.id;
+      if (!isScopedId(id)) return { error: 'Assignment not found.' };
       try {
-        const { id } = data;
         const updates = pickFields(data, UPDATE_FIELDS);
         // A quiz's assignment is written only where the classroom shows
         // quizzes; elsewhere this page lists none, so there is none to write.
@@ -467,9 +489,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
     },
     async delete() {
+      const id: unknown = data?.id;
+      if (!isScopedId(id)) return { error: 'Assignment not found.' };
       try {
-        const target = await ClassmojiService.assignment.findByIdInClassroom(data.id, classroom.id);
-        await ClassmojiService.assignment.deleteInClassroom(data.id, classroom.id);
+        const target = await ClassmojiService.assignment.findByIdInClassroom(id, classroom.id);
+        await ClassmojiService.assignment.deleteInClassroom(id, classroom.id);
         await addClassroomAuditLog({
           request,
           classroomId: classroom.id,
@@ -477,7 +501,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           role: membership!.role,
           action: 'DELETE',
           resourceType: 'ASSIGNMENT',
-          resourceId: data.id,
+          resourceId: id,
           metadata: {
             tool: 'web:assignments.delete',
             title: target?.title ?? null,

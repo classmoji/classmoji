@@ -1025,11 +1025,82 @@ describe('page.pageSlugCandidates', () => {
     expect(pageSlugCandidates('Schedule')[0]).toBe('schedule-2');
     expect(pageSlugCandidates('App')[0]).toBe('app-2');
     expect(pageSlugCandidates('Schedule')).not.toContain('schedule');
+    // `/health` and `/assets` are answered by the pages server itself.
+    expect(pageSlugCandidates('Health')[0]).toBe('health-2');
+    expect(pageSlugCandidates('Assets')[0]).toBe('assets-2');
+    expect(pageSlugCandidates('Health', { keep: 'health' })[0]).toBe('health-2');
+  });
+
+  it('skips an id-shaped base: a title that is a uuid starts at `-2`', () => {
+    // The site reads `/{segment}` slug first, so this slug would take the
+    // address of the page whose id it is.
+    const id = '0b6f3c2a-5d1e-4f7a-9c2b-8e4d1a7f3b90';
+    const candidates = pageSlugCandidates(id);
+    expect(candidates[0]).toBe(`${id}-2`);
+    expect(candidates).not.toContain(id);
+    expect(pageSlugCandidates(id.toUpperCase())[0]).toBe(`${id}-2`);
+    // Only the exact shape: a title that merely contains one keeps its slug.
+    expect(pageSlugCandidates(`${id} notes`)[0]).toBe(`${id}-notes`);
   });
 
   it('returns nothing for a title with no slug-usable characters', () => {
     expect(pageSlugCandidates('!!!')).toEqual([]);
     expect(pageSlugCandidates('')).toEqual([]);
+  });
+
+  it("offers a kept slug first, then the title's candidates", () => {
+    // An imported page renamed since it was made: its source slug, then the
+    // slugs its title gives (what the import wrote before).
+    const candidates = pageSlugCandidates('SA Wordle Part 2 API', { keep: 'sa-wordle-api' });
+    expect(candidates.slice(0, 3)).toEqual([
+      'sa-wordle-api',
+      'sa-wordle-part-2-api',
+      'sa-wordle-part-2-api-2',
+    ]);
+    expect(candidates).toHaveLength(PAGE_SLUG_MAX_SUFFIX + 1);
+  });
+
+  it('offers a kept slug the title also gives only once', () => {
+    const candidates = pageSlugCandidates('Lab 1', { keep: 'lab-1' });
+    expect(candidates.filter(slug => slug === 'lab-1')).toHaveLength(1);
+    expect(candidates).toEqual(pageSlugCandidates('Lab 1'));
+  });
+
+  it('offers nothing to keep when it is empty or reserved', () => {
+    expect(pageSlugCandidates('Lab 1', { keep: null })).toEqual(pageSlugCandidates('Lab 1'));
+    expect(pageSlugCandidates('Lab 1', { keep: '' })).toEqual(pageSlugCandidates('Lab 1'));
+    expect(pageSlugCandidates('Lab 1', { keep: 'schedule' })).toEqual(pageSlugCandidates('Lab 1'));
+    expect(pageSlugCandidates('Lab 1', { keep: 'Forms' })).toEqual(pageSlugCandidates('Lab 1'));
+  });
+
+  it('offers nothing to keep when it is id-shaped, in any case', () => {
+    const id = '0b6f3c2a-5d1e-4f7a-9c2b-8e4d1a7f3b90';
+    expect(pageSlugCandidates('Lab 1', { keep: id })).toEqual(pageSlugCandidates('Lab 1'));
+    expect(pageSlugCandidates('Lab 1', { keep: id.toUpperCase() })).toEqual(
+      pageSlugCandidates('Lab 1')
+    );
+    expect(pageSlugCandidates('!!!', { keep: id })).toEqual([]);
+    // A kept `{uuid}-2` is an ordinary slug.
+    expect(pageSlugCandidates('Lab 1', { keep: `${id}-2` })[0]).toBe(`${id}-2`);
+  });
+
+  it('offers the kept slug alone when the title gives none', () => {
+    expect(pageSlugCandidates('!!!', { keep: 'week-1' })).toEqual(['week-1']);
+  });
+
+  it("puts the title's candidates another page keeps last, dropping none", () => {
+    // Its own slug unusable (reserved), a page titled "Lab 1" must not take
+    // `lab-1` from the page of the same import that keeps it.
+    const avoid = new Set(['lab-1', 'lab-1-2', 'week']);
+    const candidates = pageSlugCandidates('Lab 1', { keep: 'schedule', avoid });
+    expect(candidates.slice(0, 2)).toEqual(['lab-1-3', 'lab-1-4']);
+    expect(candidates.slice(-2)).toEqual(['lab-1', 'lab-1-2']);
+    expect([...candidates].sort()).toEqual([...pageSlugCandidates('Lab 1')].sort());
+  });
+
+  it('still offers its own kept slug first when another page keeps it too', () => {
+    const avoid = new Set(['week']);
+    expect(pageSlugCandidates('Notes', { keep: 'week', avoid })[0]).toBe('week');
   });
 });
 

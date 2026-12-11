@@ -118,7 +118,7 @@ const ImportClassroom = () => {
   return (
     <div className="max-w-4xl mx-auto">
       <h1 className="text-xl font-semibold mb-6 dark:text-gray-100">
-        Import from GitHub Classroom
+        Import from Github Classroom
       </h1>
 
       <Card>

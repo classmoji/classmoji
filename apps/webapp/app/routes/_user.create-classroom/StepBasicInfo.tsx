@@ -88,17 +88,17 @@ const StepBasicInfo = ({
       <div className="space-y-4">
         <div>
           <p className="block text-sm font-medium mb-1">
-            <span className="text-red-500">*</span> GitHub Organization
+            <span className="text-red-500">*</span> Github Organization
           </p>
           <Controller
             name="git_org_id"
             control={control}
-            rules={{ required: 'Please select a GitHub organization' }}
+            rules={{ required: 'Please select a Github organization' }}
             render={({ field }) => (
               <span data-onboarding="create-class">
                 <Select
                   {...field}
-                  placeholder="Select GitHub Organization"
+                  placeholder="Select Github Organization"
                   className="w-full"
                   status={errors.git_org_id ? 'error' : ''}
                   popupRender={popupRender}
@@ -299,7 +299,7 @@ const StepBasicInfo = ({
               )}
             </div>
             <div className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-              The GitHub repository that will store this classroom&rsquo;s pages &amp; slides
+              The Github repository that will store this classroom&rsquo;s pages &amp; slides
               content. It must not already exist.
             </div>
           </div>

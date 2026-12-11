@@ -195,14 +195,22 @@ export function refuseAgentOrViewAs(ctx: ToolContext): void {
       }
     );
   }
+  refuseViewAs(ctx);
+}
+
+/**
+ * Refuse a call made with a token minted while a platform admin views as the
+ * user (`IMPERSONATED`, recorded `impersonating` in a classroom, as the
+ * registry's role). `message` says what is refused.
+ */
+export function refuseViewAs(
+  ctx: ToolContext,
+  message = 'This tool is not available while a platform admin views as you.'
+): void {
   if (ctx.viewer.impersonatedBy) {
-    throw new ToolError(
-      'forbidden',
-      'This tool is not available while a platform admin views as you.',
-      'IMPERSONATED',
-      undefined,
-      { refusal: 'impersonating' }
-    );
+    throw new ToolError('forbidden', message, 'IMPERSONATED', undefined, {
+      refusal: 'impersonating',
+    });
   }
 }
 

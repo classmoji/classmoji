@@ -63,7 +63,7 @@ const LANDING_STEPS: LandingStep[] = [
     link: SELECT_ORG,
     title: 'Welcome to Classmoji',
     description:
-      'Classmoji is a Git-native learning platform for CS courses, similar to GitHub Classroom but built around how programming is actually taught and graded. This quick tour covers your account and this screen first, then walks you through a sample course twice, once as the instructor and once as a student, so you see both sides.',
+      'Classmoji is a Git-native learning platform for CS courses, similar to Github Classroom but built around how programming is actually taught and graded. This quick tour covers your account and this screen first, then walks you through a sample course twice, once as the instructor and once as a student, so you see both sides.',
     tip: (
       <>
         <strong>Tip:</strong> use the <kbd className="cm-tour-key">←</kbd> and{' '}
@@ -77,7 +77,7 @@ const LANDING_STEPS: LandingStep[] = [
     placement: 'bottom',
     title: 'Create a classroom',
     description:
-      'A classroom is backed by a GitHub organization, and you can run several classrooms (for example, different semesters of the same course) under one org. To create one you pick an org where you are an admin and have the Classmoji GitHub app installed, then name the class; the URL slug is generated from the name and cannot be changed later.',
+      'A classroom is backed by a Github organization, and you can run several classrooms (for example, different semesters of the same course) under one org. To create one you pick an org where you are an admin and have the Classmoji Github app installed, then name the class; the URL slug is generated from the name and cannot be changed later.',
   },
   {
     link: SELECT_ORG,
@@ -108,7 +108,7 @@ const LANDING_STEPS: LandingStep[] = [
     placement: 'right',
     title: 'Your account',
     description:
-      'Your profile basics, name, email, and GitHub username, live on the General tab. They are synced from GitHub and shown read-only here.',
+      'Your profile basics, name, email, and Github username, live on the General tab. They are synced from Github and shown read-only here.',
   },
   {
     link: '/settings/notifications',

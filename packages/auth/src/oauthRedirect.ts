@@ -43,10 +43,9 @@ export function isAllowedRedirectTarget(target: unknown): target is string {
 
 /**
  * Dynamic Client Registration (oauth-provider's `/oauth2/register`), as the
- * request reaches the webapp. The webapp maps the 1.4 path
- * (`/api/auth/mcp/register`) here before this guard runs (./oauthHttp.ts).
- * better-auth routes a path exactly (no decoding, no case folding; a trailing
- * slash answers 404), so an exact match covers every request it registers.
+ * request reaches the webapp. better-auth routes a path exactly (no decoding,
+ * no case folding; a trailing slash answers 404), so an exact match covers
+ * every request it registers.
  */
 export const DCR_REGISTER_PATH = '/api/auth/oauth2/register';
 

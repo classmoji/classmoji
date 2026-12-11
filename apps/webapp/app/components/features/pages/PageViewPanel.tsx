@@ -6,8 +6,10 @@ import { nearestScroller } from './domScroll';
 import {
   buildEmbedUrl,
   buildViewportMessage,
+  LEXICON_TITLE,
   originOf,
   readPagesMessage,
+  type LexiconNavMessage,
   type PageNavMessage,
 } from './pageLinks';
 
@@ -33,7 +35,11 @@ export interface PageViewPanelProps {
   classSlug: string;
   /** Page id (or site slug) the panel opens on. */
   pageRef: string;
-  /** Header title. Updated by nav pings from the embedded document. */
+  /**
+   * Header title. Updated by nav pings from the embedded document; while the
+   * frame shows the class's Lexicon page (`lexicon-nav`) the header names it
+   * instead, and ↗ is hidden until the next page.
+   */
   title: string;
   /** Where ↗ opens. Omit to hide the button entirely (no site, no fallback). */
   openTarget?: { url: string; isSite: boolean } | null;
@@ -41,6 +47,12 @@ export interface PageViewPanelProps {
   onClose?: () => void;
   /** The embedded document navigated itself. */
   onNav?: (message: PageNavMessage) => void;
+  /**
+   * The embedded document is showing the class's Lexicon page, which is no
+   * page: a container that names what is on screen (its own breadcrumb, Ask
+   * Moji's viewing entry) names the Lexicon instead until the next `onNav`.
+   */
+  onLexicon?: (message: LexiconNavMessage) => void;
   /** Escape pressed while focus was inside the iframe. */
   onEsc?: () => void;
   /**
@@ -77,6 +89,9 @@ export interface PageViewPanelProps {
   comments?: boolean;
 }
 
+/** `currentRef` while the frame shows the Lexicon page: no page id is this. */
+const LEXICON_REF = '#lexicon';
+
 const PageViewPanel = ({
   pagesUrl,
   classSlug,
@@ -85,6 +100,7 @@ const PageViewPanel = ({
   openTarget,
   onClose,
   onNav,
+  onLexicon,
   onEsc,
   homeRef = null,
   homeTitle = null,
@@ -122,12 +138,16 @@ const PageViewPanel = ({
   // Bumped to force a reload when the src string would be unchanged (sending a
   // wandered-off reader back to a home page it was originally opened on).
   const [reloadNonce, setReloadNonce] = useState(0);
+  // Set while the frame shows the class's Lexicon page, which is no page:
+  // the header names it and ↗ (a page's link) is hidden until a page again.
+  const [lexiconTitle, setLexiconTitle] = useState<string | null>(null);
 
   // Re-point when the container asks for a different page (a second link
   // clicked while the drawer is open, or a deep-link navigation).
   useEffect(() => {
     setTargetRef(pageRef);
     setCurrentRef(pageRef);
+    setLexiconTitle(null);
     setLoaded(false);
   }, [pageRef]);
 
@@ -198,14 +218,21 @@ const PageViewPanel = ({
         scroller.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
         return;
       }
+      if (message.type === 'classmoji:lexicon-nav') {
+        setCurrentRef(LEXICON_REF);
+        setLexiconTitle(message.title || LEXICON_TITLE);
+        onLexicon?.(message);
+        return;
+      }
       // Only a nav ping moves the header; a cover message is for hosts that ask for it.
       if (message.type !== 'classmoji:page-nav') return;
       setCurrentRef(message.pageId);
+      setLexiconTitle(null);
       onNav?.(message);
     };
     window.addEventListener('message', handle);
     return () => window.removeEventListener('message', handle);
-  }, [pagesOrigin, classSlug, onNav, onEsc]);
+  }, [pagesOrigin, classSlug, onNav, onLexicon, onEsc]);
 
   // Tell the embedded (autoHeight) page where this panel's own scrolling
   // currently puts its box in the browser's viewport, so its floating
@@ -242,6 +269,7 @@ const PageViewPanel = ({
     if (!homeRef) return;
     setTargetRef(homeRef);
     setCurrentRef(homeRef);
+    setLexiconTitle(null);
     // The reader wandered off inside the iframe, so `src` may already be the
     // home URL. Changing the iframe's key is what actually re-mounts it.
     setReloadNonce(n => n + 1);
@@ -254,7 +282,11 @@ const PageViewPanel = ({
   // control needs to appear.
   const canGoHome = isDocked && !!homeRef && currentRef !== homeRef;
 
-  const hasActions = Boolean(openTarget?.url || onClose);
+  const showingLexicon = lexiconTitle !== null;
+  const shownTitle = lexiconTitle ?? title;
+  const shownOpenTarget = showingLexicon ? null : openTarget;
+
+  const hasActions = Boolean(shownOpenTarget?.url || onClose);
   // Nothing to show at all: a container that supplies its own title (a
   // breadcrumb) AND has no ↗/✕ for this panel to carry (the docked
   // deep-link page, once its caller passes `showTitle={false}`) gets no bar,
@@ -294,26 +326,28 @@ const PageViewPanel = ({
               aria-current="page"
               className="truncate font-semibold text-gray-700 dark:text-gray-200"
             >
-              {title}
+              {shownTitle}
             </span>
           </nav>
         ) : (
           <h2 className="truncate text-sm font-semibold text-gray-700 dark:text-gray-200">
-            {title}
+            {shownTitle}
           </h2>
         )}
 
         <div className="ml-auto flex flex-none items-center gap-1.5">
-          {openTarget?.url ? (
+          {shownOpenTarget?.url ? (
             <Tooltip
-              title={openTarget.isSite ? 'Open on the course website' : 'Open full page'}
+              title={shownOpenTarget.isSite ? 'Open on the course website' : 'Open full page'}
               placement="bottom"
             >
               <a
-                href={openTarget.url}
+                href={shownOpenTarget.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={openTarget.isSite ? 'Open on the course website' : 'Open full page'}
+                aria-label={
+                  shownOpenTarget.isSite ? 'Open on the course website' : 'Open full page'
+                }
                 className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-stone-200 text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-800 dark:border-neutral-700 dark:text-gray-400 dark:hover:bg-neutral-800 dark:hover:text-gray-100"
               >
                 <IconExternalLink size={15} strokeWidth={1.9} />
@@ -360,7 +394,7 @@ const PageViewPanel = ({
             key={`${targetRef}:${theme}:${reloadNonce}`}
             ref={frameRef}
             src={src}
-            title={title || 'Page'}
+            title={shownTitle || 'Page'}
             // Cross-origin frames need this for the code blocks' Copy buttons.
             allow="clipboard-write"
             onLoad={() => setLoaded(true)}

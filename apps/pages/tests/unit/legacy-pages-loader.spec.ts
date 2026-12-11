@@ -90,6 +90,7 @@ export const ClassmojiService = {
   },
   contentDelivery: { tierFor: () => 'week' },
   media: { uploadCapabilityFor: async () => null },
+  lexicon: { listCards: async () => [] },
 };
 `),
   '@classmoji/services': stubModule('export const uploadRefusalStatus = () => null;'),

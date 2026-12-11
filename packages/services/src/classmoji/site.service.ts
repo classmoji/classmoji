@@ -975,12 +975,12 @@ export async function getHomePageForViewer(
 /**
  * Resolve one URL segment to a page: SLUG FIRST, then id.
  *
- * The order is the whole point. A page's slug is author-controlled text, so
- * nothing stops someone titling a page after another page's uuid; if ids were
- * tried first, that page would shadow the slug and the same URL would resolve
- * differently depending on which rows exist. Slug wins, always; the id lookup
- * is the fallback for pages whose title reduced to nothing (slug NULL) and for
- * links minted before slugs existed.
+ * Slug wins, always; the id lookup is the fallback for pages whose title
+ * reduced to nothing (slug NULL), whose slug is no page address (reserved or
+ * id-shaped: `sitePageSegment` in @classmoji/utils), and for links minted
+ * before slugs existed. No page holds an id-shaped slug (`pageSlugCandidates`
+ * never offers one), so a slug and an id never name two different pages and
+ * a segment names at most one page.
  */
 export async function getPageBySlugForSite(classroomId: string, slugOrId: string) {
   const prisma = getPrisma();

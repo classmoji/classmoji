@@ -79,6 +79,23 @@ export const studentReposDue = (
 ) => assignments.length === 0 || assignments.some(a => releasedToRepos(a, now));
 
 /**
+ * Whether publish and sync refuse a repository for its missing team tag: an
+ * instructor-assigned team repository makes one repository per team carrying
+ * its tag, so one with no tag and no team repositories yet has none to make.
+ * With team repositories it still republishes and syncs (released assignments
+ * reach them; no new ones are made). `countTeamRepositories` is asked only
+ * when the tag is missing.
+ */
+export const needsTeamTag = async (
+  repository: { type: string; team_formation_mode: string | null; tag_id: string | null },
+  countTeamRepositories: () => number | Promise<number>
+): Promise<boolean> => {
+  if (repository.type === 'INDIVIDUAL') return false;
+  if (repository.team_formation_mode === 'SELF_FORMED' || repository.tag_id) return false;
+  return (await countTeamRepositories()) === 0;
+};
+
+/**
  * Whether a close date has passed: from `closes_at` on, no new attempt can
  * start. An empty one means "never closes".
  */

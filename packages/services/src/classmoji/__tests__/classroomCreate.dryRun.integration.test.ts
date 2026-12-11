@@ -306,7 +306,13 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
       const prepared = await classroomImport.prepare(ownerA, importConfig(X));
       if ('error' in prepared) throw new Error(prepared.error);
 
-      expect(await classroomImport.planImport(prepared.state, ownerA)).toEqual({
+      expect(
+        await classroomImport.planImport(prepared.state, ownerA, {
+          provider: 'GITHUB',
+          organizationId: null,
+          login: 'another-org',
+        })
+      ).toEqual({
         plan: {
           source: {
             id: X,
@@ -326,14 +332,16 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
             forms: 0,
             pages: 0,
             slides: 0,
+            lexiconTerms: 0,
             // Neither pages nor decks: no media library.
             mediaFiles: 0,
             modules: 1,
             calendarEvents: 0,
             gradeMappings: 0,
           },
-          // User A is on the Free plan, and quizzes are copied.
-          warnings: [FREE_PLAN_COPY_NOTE],
+          // User A is on the Free plan, and quizzes are copied; the
+          // repository outside the source is skipped, as the commit says.
+          warnings: [FREE_PLAN_COPY_NOTE, classroomImport.REPOSITORIES_OUTSIDE_SOURCE_WARNING],
           runsInBackground: true,
           backgroundAvailable: true,
         },
@@ -348,14 +356,22 @@ describe.skipIf(!RUN)('a dry run of the create, against the database', () => {
       const prepared = await classroomImport.prepare(ownerA, importConfig(X));
       if ('error' in prepared) throw new Error(prepared.error);
       expect(
-        await classroomImport.planImport({ ...prepared.state, preparedFor: ownerB }, ownerB)
+        await classroomImport.planImport({ ...prepared.state, preparedFor: ownerB }, ownerB, {
+          provider: 'GITHUB',
+          organizationId: null,
+          login: 'another-org',
+        })
       ).toEqual({
         error: 'You must own or teach the source classroom to import from it',
       });
       // A state handed in for another user than the one it was checked for.
-      await expect(classroomImport.planImport(prepared.state, ownerB)).rejects.toThrow(
-        'the state was prepared for another user'
-      );
+      await expect(
+        classroomImport.planImport(prepared.state, ownerB, {
+          provider: 'GITHUB',
+          organizationId: null,
+          login: 'another-org',
+        })
+      ).rejects.toThrow('the state was prepared for another user');
     });
 
     it('a dry run with an import writes no job and no row', async () => {

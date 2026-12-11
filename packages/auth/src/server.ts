@@ -902,14 +902,8 @@ async function getValidGitHubToken(
  * already issued. Run when the user's password is reset or changed with
  * other sessions signed out, and when the user is banned: each of those means
  * someone else may have been using the account. One PlatformAuditLog row
- * (`oauth_grants.revoke`) when anything was deleted; counts only.
- *
- * The user's rows in the better-auth 1.4 tables go too (`oauth_access_tokens`,
- * which hold the 1.4 refresh tokens, and `oauth_consents`), while those tables
- * exist: the previous release still reads them after a rollback, and the
- * catch-up script (packages/database/scripts/catchUpOauth2Grants.ts) copies
- * what it finds there, so a connection ended here must not be left in them.
- * All in one transaction.
+ * (`oauth_grants.revoke`) when anything was deleted; counts only. The three
+ * deletions run in one transaction.
  *
  * Throws if a deletion fails, so the request reports the failure rather than
  * leaving connections in place unnoticed. The row is written after the
@@ -925,20 +919,12 @@ export async function revokeOAuthGrants(
   }: { actorId?: string | null; path?: string | null } = {},
 ): Promise<void> {
   const prisma = getPrisma();
-  const [refreshTokens, accessTokens, consents, legacyTokens, legacyConsents] =
-    await prisma.$transaction([
-      prisma.oauthRefreshToken.deleteMany({ where: { userId } }),
-      prisma.oauthAccessToken.deleteMany({ where: { userId } }),
-      prisma.oauthConsent.deleteMany({ where: { userId } }),
-      prisma.legacyOauthAccessToken.deleteMany({ where: { userId } }),
-      prisma.legacyOauthConsent.deleteMany({ where: { userId } }),
-    ]);
-  const deleted =
-    refreshTokens.count +
-    accessTokens.count +
-    consents.count +
-    legacyTokens.count +
-    legacyConsents.count;
+  const [refreshTokens, accessTokens, consents] = await prisma.$transaction([
+    prisma.oauthRefreshToken.deleteMany({ where: { userId } }),
+    prisma.oauthAccessToken.deleteMany({ where: { userId } }),
+    prisma.oauthConsent.deleteMany({ where: { userId } }),
+  ]);
+  const deleted = refreshTokens.count + accessTokens.count + consents.count;
   if (deleted === 0) return;
   // After the deletions have committed: a failed write is tried once more and
   // then logged (`audit_miss`), never thrown, so the request still answers as
@@ -956,8 +942,6 @@ export async function revokeOAuthGrants(
       refreshTokens: refreshTokens.count,
       accessTokens: accessTokens.count,
       consents: consents.count,
-      legacyTokens: legacyTokens.count,
-      legacyConsents: legacyConsents.count,
     },
   });
 }

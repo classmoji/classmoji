@@ -12,7 +12,7 @@
     "dev": "./scripts/dev.sh",
     "devport": "./scripts/devport.sh",
     "typecheck": "turbo run typecheck",
-    "lint": "oxlint --disable-nested-config",
+    "lint": "node scripts/check-text-match.mjs && oxlint --disable-nested-config",
     "lint:fix": "oxlint --disable-nested-config --fix; code=$?; oxfmt --disable-nested-config && exit $code",
     "format": "oxfmt --disable-nested-config",
     "format:check": "oxfmt --disable-nested-config --check",
