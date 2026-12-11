@@ -43,10 +43,15 @@ const RowActionButton = ({
     <div
       onClick={disabled ? undefined : onClick}
       onKeyDown={e => {
-        if (!disabled && onClick && (e.key === 'Enter' || e.key === ' ')) {
+        if (!disabled && (e.key === 'Enter' || e.key === ' ')) {
           // Space would otherwise scroll the page.
           e.preventDefault();
-          onClick();
+          // A real DOM click, not a direct onClick() call: when this sits
+          // inside a Popconfirm (below), antd clones its own onClick onto
+          // this element to open the confirm, which a caller passing only
+          // popconfirmProps (no onClick of its own) never sees in props —
+          // only a real click reaches it.
+          e.currentTarget.click();
         }
       }}
       role="button"
@@ -65,13 +70,16 @@ const RowActionButton = ({
     // Same width cap and shared small-button classes as TableActionButtons'
     // own delete Popconfirm, merged under whatever the caller passes (a
     // caller's own styles/okButtonProps/cancelButtonProps win on conflict).
-    // okButtonProps's className defaults to primary unless the caller's own
-    // okButtonProps already flags `danger`.
+    // okButtonProps's className defaults to primary unless this action's own
+    // color is danger (or the caller's own okButtonProps already flags it) —
+    // tied to `color` so a destructive color="danger" action can't end up
+    // with a green confirm button just because its caller forgot to also
+    // set okButtonProps.danger.
     const callerOkButtonProps = popconfirmProps.okButtonProps as Record<string, unknown> | undefined;
     const callerCancelButtonProps = popconfirmProps.cancelButtonProps as
       | Record<string, unknown>
       | undefined;
-    const danger = Boolean(callerOkButtonProps?.danger);
+    const danger = color === 'danger' || Boolean(callerOkButtonProps?.danger);
     return (
       <Popconfirm
         styles={{ root: { maxWidth: 300 } }}
