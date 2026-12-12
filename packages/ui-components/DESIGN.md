@@ -61,10 +61,8 @@ token/class/utility, never the literal hex, so dark mode comes free.
   computed background reliably tracks `--bg-page`, `#fafaf9`/`#0a0d17`, so migrating is a safe,
   if not yet done, token swap). `text-mist` (`#656d76`) has exactly one real call site
   (`UserThumbnailView.tsx`).
-- **Progress bars**: `.bar`/`.bar .fill`/`.fill.done`; `--bar-track` is the track. `.fill` is
-  `--accent`. **Open drift**: `.fill.done` is a literal, untokenized `#2f9b55` (light) / `#4fd47d`
-  (dark) — a fourth green, distinct from both `--accent` and `--mint-ink`; should reuse
-  an existing green token or get a real one. Same look inside a callout:
+- **Progress bars**: `.bar`/`.bar .fill`/`.fill.done`; `--bar-track` is the track, `.fill` is
+  `--accent`, `.fill.done` its own distinct green token. Same look inside a callout:
   `.cm-callout-track`/`.cm-callout-fill`.
 - **Shadows & radius**: `--shadow-card` (resting surfaces), `--shadow-float` (popovers/floating
   callouts, aliased `--shadow-lg`); `--r-sm`(4)/`-md`(8)/`-lg`(12)/`-xl`(14)/`-2xl`(16).
@@ -98,8 +96,9 @@ tailwind.css`) — change both together.
 | Orchid | `--orchid-bg/-bord/-ink` | special / Pro / adjusted / late-waived; Form content; Teacher role; (EventChip) Office Hours |
 | Teal | `--teal-bg/-bord/-ink` | `EventChip`'s month view only — Lab, Section. Never offered elsewhere. |
 
-Content-type coursework tags (`CourseworkTypeTag`, Components below) read only three of these hues
-— `REPO`/`QUIZ`/`FORM` are the only real assignment types. The EventChip column is a separate
+Content-type coursework tags (`CourseworkTypeTag`/`CourseworkStatusPill`, Components below) read
+only three of these hues — `REPO`/`QUIZ`/`FORM` are the only real assignment types. The EventChip
+column is a separate
 taxonomy (calendar event kinds, not coursework); its "Lecture" and coursework's own
 "scheduled/in-progress" meaning both happen to live on Indigo without naming the same category.
 
@@ -150,8 +149,10 @@ classes and styling detail.
   for any new panel/card-like area, including in `apps/slides`. A cluster of dashboard/analytics
   widgets still renders via antd `Card` instead — don't copy that for new work.
 - **`Pill`** (`packages/ui-components/src/Pill`) — the one badge shape, for every status, role,
-  type and count label. See the hue table above for what each hue means. `apps/pages` keeps its
-  own CSS-mirroring copy since it can't load `components.css`.
+  type and count label. See the hue table above for what each hue means;
+  `CourseworkTypeTag`/`CourseworkStatusPill` (`apps/webapp/app/components/features/assignments/
+  CourseworkTags.tsx`) are its content-type and status wrappers for student coursework rows.
+  `apps/pages` keeps its own CSS-mirroring copy since it can't load `components.css`.
 - **`RolePill`** (`packages/ui-components/src/RolePill`) — a membership role as a `Pill`, with the
   role→hue mapping built in. A handful of admin screens use a generic categorical pill instead,
   with their own per-screen hue lookup.
@@ -185,9 +186,16 @@ classes and styling detail.
   wrapping antd `Input`.
 - **`ImportedBadge`** (`apps/webapp/app/components/features/repositories/ImportedBadge.tsx`) — a
   read-only badge for coursework imported from GitHub Classroom, never a live Classmoji grade.
+- **Grading status** (`EmojisDisplay`/`GradeBadges`,
+  `apps/webapp/app/components/features/grading/`) — a graded submission's grade(s) as plain emoji,
+  growing slightly on hover; staff additionally see a small numbered corner badge. No pill, no
+  percentage.
+- **Emoji grading picker** (`EmojiGradeOptions`/`EmojiGrader`, same folder) — the classroom's
+  emoji scale as a row of clickable options, shared by the hover-triggered popover (`EmojiGrader`)
+  and the gradebook's own inline picker.
 - **`PageFramePlaceholder`** (`apps/webapp/app/components/features/pages/PageFramePlaceholder.tsx`)
   — a loading skeleton drawn over an embedded page iframe before it reports loaded.
-- **`Spinner`** (`apps/slides/app/components/Spinner.tsx`, apps/slides-local) — a small
+- **`Spinner`** (`apps/slides/app/components/Spinner.tsx`, not in the shared package) — a small
   spinning-icon loading indicator; the webapp has no shared equivalent.
 - **`TableActionButtons`** (`apps/webapp/app/components/ui/buttons/TableActionButtons.tsx`) — a
   table row's trailing action column (View/Edit/Delete/Autograde); Delete alone is red and goes
@@ -223,8 +231,6 @@ classes and styling detail.
 - **`Callout`** (`CalloutProvider`/`CalloutSlot`/`useCallout`) — the app's one transient
   notification surface (toasts, save confirmations, background-job progress). Never build a second
   one.
-- **`.cm-banner` / `.cm-banner-{amber,accent,rose}`** — a standing, page-level condition, not a
-  transient one. Distinct from `InlineNotice` above, which is smaller and form/page-local.
 - **Icon library** (`IconHome`, `IconCalendar`, …) — use for new UI. `@tabler/icons-react` is still
   used directly across most of the existing app — don't mix the two within one view.
 - **`Logo`** / **`LogoIcon`** — brand mark only, deliberately off the app's font stack. Don't "fix"
@@ -246,3 +252,5 @@ classes and styling detail.
 - `.sep` / `.sep-dashed` — horizontal rules between list rows/sections.
 - `.row-hover` — hover background for a clickable table/list row.
 - `.dot` — a small status dot.
+- `.cm-banner` / `.cm-banner-{amber,accent,rose}` — a standing, page-level condition, not a
+  transient one. Distinct from `InlineNotice` above, which is smaller and form/page-local.
