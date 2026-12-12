@@ -1,6 +1,6 @@
 import dayjs, { type Dayjs } from 'dayjs';
 import type { StudentCourseworkRow } from '@classmoji/services';
-import { startOfWeek } from './week';
+import { dayOf, relativeDayPhrase, startOfWeek } from './week';
 import type { WeekEvent } from './WeeklyCalendarCard';
 
 /**
@@ -66,17 +66,6 @@ const plain = (text: string): WeekSummarySegment => ({ text });
 const strong = (text: string): WeekSummarySegment => ({ text, emphasis: true });
 const clauseLength = (segments: WeekSummarySegment[]) =>
   segments.reduce((sum, s) => sum + s.text.length, 0);
-
-const dayOf = (value: string | Date) => dayjs(value).startOf('day');
-
-/** "today" / "tomorrow" / the weekday name within this week / "next {weekday}" beyond it. */
-const relativeDayPhrase = (day: Dayjs, today: Dayjs): string => {
-  const diff = day.diff(today, 'day');
-  if (diff <= 0) return 'today';
-  if (diff === 1) return 'tomorrow';
-  if (diff <= 6) return day.format('dddd');
-  return `next ${day.format('dddd')}`;
-};
 
 export const generateWeekSummary = (
   coursework: StudentCourseworkRow[],

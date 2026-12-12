@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import dayjs from 'dayjs';
-import { eventFetchWindow, groupByDay, startOfWeek } from '../week';
+import { dayOf, eventFetchWindow, groupByDay, relativeDayPhrase, startOfWeek } from '../week';
 
 // Node re-reads process.env.TZ whenever it is assigned, so each case can run
 // the same instant under a different zone: the server's (UTC on Fly) and a
@@ -117,5 +117,34 @@ describe('groupByDay', () => {
       dayjs('2026-09-20')
     );
     expect(grid[1].map(e => e.id)).toEqual(['early', 'late']);
+  });
+});
+
+describe('relativeDayPhrase', () => {
+  // Set explicitly, like every other test in this file: an ambient/leftover
+  // TZ from a prior test's inZone call (reset via `process.env.TZ =
+  // originalTZ`, which strings "undefined" rather than truly unsetting it
+  // when the suite started with no TZ set at all) is not something to build
+  // a date on. inZone() runs before either date is constructed — a date
+  // passed as a later call argument would otherwise build under whatever TZ
+  // was still active when argument evaluation reached it.
+  it('names today, tomorrow, and weekdays within the next 6 days', () => {
+    inZone('America/New_York');
+    const now = dayjs('2026-12-01');
+    expect(relativeDayPhrase(dayOf('2026-12-01'), now)).toBe('today');
+    expect(relativeDayPhrase(dayOf('2026-12-02'), now)).toBe('tomorrow');
+    expect(relativeDayPhrase(dayOf('2026-12-07'), now)).toBe('Monday');
+  });
+
+  it('prefixes "next" once a date is more than 6 days out', () => {
+    inZone('America/New_York');
+    const now = dayjs('2026-12-01');
+    expect(relativeDayPhrase(dayOf('2026-12-08'), now)).toBe('next Tuesday');
+  });
+
+  it('treats a date already in the past as "today" rather than a negative phrase', () => {
+    inZone('America/New_York');
+    const now = dayjs('2026-12-01');
+    expect(relativeDayPhrase(dayOf('2026-11-28'), now)).toBe('today');
   });
 });

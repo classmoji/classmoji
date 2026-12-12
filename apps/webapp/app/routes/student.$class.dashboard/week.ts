@@ -46,3 +46,19 @@ export const groupByDay = <T extends { start_time: string | Date }>(
   );
   return grid;
 };
+
+/** Start-of-day for an arbitrary value, for same-day comparisons. */
+export const dayOf = (value: string | Date) => dayjs(value).startOf('day');
+
+/**
+ * "today" / "tomorrow" / the weekday name within six days / "next {weekday}"
+ * beyond that — shared by the weekly summary and the daybook spine, both of
+ * which need the same relative-day wording for a due/opens date.
+ */
+export const relativeDayPhrase = (day: Dayjs, today: Dayjs): string => {
+  const diff = day.diff(today, 'day');
+  if (diff <= 0) return 'today';
+  if (diff === 1) return 'tomorrow';
+  if (diff <= 6) return day.format('dddd');
+  return `next ${day.format('dddd')}`;
+};
