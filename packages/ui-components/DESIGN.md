@@ -38,8 +38,10 @@ Every family has a light and dark value (`tokens.css` `:root` vs `html.dark`); u
 token/class/utility, never the literal hex, so dark mode comes free.
 
 - **`--accent`** (and `-hover`) — the brand green, user-configurable per classroom (Tweaks panel).
-  Solid accent is for primary actions and active/positive states only; links stay neutral ink, and
-  it's never reused as decoration. **Soft variant** (`--accent-soft`/`-soft-2`/`-ink`) has its own
+  Solid accent is for primary actions, active/positive states, and plain text links (`TextLink`,
+  Components below); it's never reused as decoration. A row's own name/title (`RowTitleLink`) and
+  nav chrome (`BackButton`, `BackNavLink`, `BreadcrumbTrail`) stay on ink tokens instead — only a
+  genuine stand-alone link uses accent. **Soft variant** (`--accent-soft`/`-soft-2`/`-ink`) has its own
   real usage beyond buttons/callouts: the calendar's `.evt-{lect,quiz,asgn,proj,oh}` week-strip
   event chips (all five still render identically — the per-type classes exist for when that stops
   being true) and `.cm-banner-accent` — neither belongs to a content-type family below.
