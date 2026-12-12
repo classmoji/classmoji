@@ -14,7 +14,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const show = vi.hoisted(() => vi.fn());
 
 vi.mock('~/hooks', () => ({ useDarkMode: () => ({ isDarkMode: false }) }));
-vi.mock('~/components', () => ({ RecentViewers: () => null }));
+vi.mock('~/components', async () => ({
+  RecentViewers: () => null,
+  BreadcrumbTrail: (await import('~/components/ui/links/BreadcrumbTrail')).default,
+}));
 vi.mock('~/components/layout/navigation/CommonLayout', async () => {
   const { createContext } = await import('react');
   return { RecentViewersContext: createContext(null) };

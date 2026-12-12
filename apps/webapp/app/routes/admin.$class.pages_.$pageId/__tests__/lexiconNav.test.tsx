@@ -18,7 +18,10 @@ const viewing = vi.hoisted(() => vi.fn());
 vi.mock('~/hooks', () => ({ useDarkMode: () => ({ isDarkMode: false }) }));
 vi.mock('~/components', async () => {
   const { createElement } = await import('react');
-  return { RecentViewers: () => createElement('div', { 'data-recent-viewers': '' }) };
+  return {
+    RecentViewers: () => createElement('div', { 'data-recent-viewers': '' }),
+    BreadcrumbTrail: (await import('~/components/ui/links/BreadcrumbTrail')).default,
+  };
 });
 vi.mock('~/components/layout/navigation/CommonLayout', async () => {
   const { createContext } = await import('react');

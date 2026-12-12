@@ -338,6 +338,7 @@ const CommonLayout = ({
     if (item.link === '/quizzes' && !isProTier && !isDemoClassroom) return false;
     if (item.link === '/quizzes' && classroom?.settings?.quizzes_enabled === false) return false;
     if (item.link === '/quizzes' && !quizzesAvailable) return false;
+    if (item.link === '/slides' && classroom?.settings?.slides_enabled === false) return false;
     if (item.link === '/slides' && role === 'STUDENT' && hasModules) return false;
 
     // Student navigation visibility toggles (OWNER always retains access).

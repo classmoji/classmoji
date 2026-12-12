@@ -26,12 +26,13 @@ export interface AvatarStackProps {
 const AvatarStack = ({ users, overflow = 0, size = 28 }: AvatarStackProps) => (
   <div className="flex -space-x-2">
     {users.map((user, index) => (
-      <div
-        key={user.id}
-        className="relative hover:z-10 transition-transform hover:scale-110"
-        style={{ zIndex: users.length - index }}
-      >
-        <Tooltip title={user.tooltip || user.name || user.login || undefined}>
+      // The Tooltip wraps the plain div, not Avatar: antd attaches its hover
+      // handlers and ref to its child, and Avatar doesn't take either.
+      <Tooltip key={user.id} title={user.tooltip || user.name || user.login || undefined}>
+        <div
+          className="relative hover:z-10 transition-transform hover:scale-110"
+          style={{ zIndex: users.length - index }}
+        >
           <Avatar
             login={user.login}
             name={user.name}
@@ -39,8 +40,8 @@ const AvatarStack = ({ users, overflow = 0, size = 28 }: AvatarStackProps) => (
             size={size}
             className="border-2 border-white dark:border-gray-900 shadow-sm"
           />
-        </Tooltip>
-      </div>
+        </div>
+      </Tooltip>
     ))}
     {overflow > 0 && (
       <div
