@@ -8,6 +8,7 @@ import {
   revealThemeUrl,
 } from '@classmoji/services/slides/reveal-assets';
 import QRCodeOverlay from './QRCodeOverlay';
+import { Spinner } from '~/components/Spinner';
 import { deckSlidesFragment, hasVisibleSlides, renderSpeakerNotes } from '~/utils/presenterMarkup';
 import { mountLegacyHtmlBlocks } from '~/utils/legacyHtmlBlocks';
 import { keepRefusedAutoplayPaused } from '~/utils/previewMedia';
@@ -575,7 +576,7 @@ export default function RevealPresenter({
     return (
       <div className="fixed inset-0 bg-black flex items-center justify-center">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-white mx-auto" />
+          <Spinner className="h-12 w-12 block mx-auto text-white" label={null} />
           <p className="mt-4 text-white/60">Loading presentation...</p>
         </div>
       </div>

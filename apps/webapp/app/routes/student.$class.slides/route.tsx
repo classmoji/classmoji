@@ -2,10 +2,10 @@ import { Table } from 'antd';
 import { IconDownload, IconExternalLink, IconEyeOff } from '@tabler/icons-react';
 import getPrisma from '@classmoji/database';
 import { slideKindLabel, slideLinkHost } from '@classmoji/services';
-import { Pill } from '@classmoji/ui-components';
+import { Panel, Pill } from '@classmoji/ui-components';
 import type { Route } from './+types/route';
 import { assertClassroomAccess } from '~/utils/helpers';
-import { TableActionButtons, RowActionAnchor } from '~/components';
+import { TableActionButtons, RowActionAnchor, PageTitle } from '~/components';
 import { SlideKindPill } from '~/components/features/slides';
 import { useGitWeb } from '~/hooks/useGitWeb';
 
@@ -170,10 +170,10 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
   return (
     <div className="min-h-full relative">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Slides</h1>
+        <PageTitle>Slides</PageTitle>
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <Table
           columns={columns}
           dataSource={slides}
@@ -194,7 +194,7 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
             ),
           }}
         />
-      </div>
+      </Panel>
     </div>
   );
 }

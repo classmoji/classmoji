@@ -22,6 +22,7 @@ vi.mock('../loader.server', () => ({ adminLoader: vi.fn() }));
 vi.mock('~/components', async () => ({
   TableActionButtons: () => null,
   RecentViewers: () => null,
+  PageTitle: ({ children }: { children?: React.ReactNode }) => <h1>{children}</h1>,
   RowTitleLink: (await import('~/components/ui/links/RowTitleLink')).default,
 }));
 vi.mock('~/hooks', () => ({ useGitWeb: () => null, useDarkMode: () => ({ isDarkMode: false }) }));

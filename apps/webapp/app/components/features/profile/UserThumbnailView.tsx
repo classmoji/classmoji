@@ -1,4 +1,4 @@
-import UserAvatar from '~/components/shared/UserAvatar';
+import { Avatar } from '@classmoji/ui-components';
 import { rowClickProps } from '~/components/ui/links/RowTitleLink';
 
 interface UserThumbnailViewProps {
@@ -20,7 +20,7 @@ const UserThumbnailView = ({ user, truncate = false, onClick }: UserThumbnailVie
       className={`flex items-center gap-3 ${truncate ? 'min-w-0 flex-1' : 'w-full'} ${onClick ? 'cursor-pointer' : ''}`}
       {...(onClick && { ...rowClickProps(onClick), 'data-testid': 'user-thumbnail-view' })}
     >
-      <UserAvatar
+      <Avatar
         image={user?.avatar_url}
         name={user?.name}
         login={user?.login || user?.slug}

@@ -41,6 +41,7 @@ import {
   assignmentTypeName,
   type AssignmentRowData,
 } from '~/components/features/assignments/AssignmentsTable';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 import IconMore from '~/components/ui/buttons/IconMore';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
@@ -163,9 +164,9 @@ const DragHandle = ({
 
 /** A small heading that splits the card's rows into Assignments and Content. */
 const GroupHeading = ({ children }: { children: string }) => (
-  <li className="pt-5 pb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-3 first:pt-3">
+  <Eyebrow as="li" className="pt-5 pb-1.5 first:pt-3">
     {children}
-  </li>
+  </Eyebrow>
 );
 
 /**

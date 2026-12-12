@@ -1,7 +1,8 @@
-import { Pill, type PillHue } from '@classmoji/ui-components';
+import { Panel, Pill, type PillHue } from '@classmoji/ui-components';
 import { Button, DatePicker, Form, InputNumber, Select, Switch } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { Link } from 'react-router';
+import { InlineNotice } from '~/components';
 
 /**
  * The quiz form's Assignment panel (boards I1 and I3): where the quiz sits in
@@ -243,9 +244,6 @@ export const tokensPerHourLabel = (tokensPerHour: number | null, classroomTokens
       ? 'No extensions'
       : String(tokensPerHour);
 
-const PANEL_CLASS =
-  'rounded-2xl bg-white dark:bg-neutral-900 ring-1 ring-stone-200 dark:ring-neutral-800 p-5 flex flex-col gap-3';
-
 /** The panel for the owner and teachers: every field editable. */
 export const EditableAssignmentPanel = ({
   modules,
@@ -275,7 +273,7 @@ export const EditableAssignmentPanel = ({
   const moduleTitle = modules.find(m => m.id === moduleId)?.title ?? null;
 
   return (
-    <section className={PANEL_CLASS} data-testid="quiz-assignment-panel">
+    <Panel as="section" className="p-5 flex flex-col gap-3" data-testid="quiz-assignment-panel">
       <div className="flex items-center justify-between">
         <h2 className="m-0 text-[15px] font-semibold text-gray-900 dark:text-gray-100">
           Assignment
@@ -284,10 +282,7 @@ export const EditableAssignmentPanel = ({
       </div>
 
       {modules.length === 0 ? (
-        <div
-          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-800/50 dark:bg-amber-900/20 dark:text-amber-200"
-          data-testid="quiz-no-modules-note"
-        >
+        <InlineNotice tone="warning" data-testid="quiz-no-modules-note">
           {isOwner ? (
             <>
               A quiz lives in a module.{' '}
@@ -305,7 +300,7 @@ export const EditableAssignmentPanel = ({
           ) : (
             'A quiz lives in a module. The class owner has to add a module before a quiz can be saved.'
           )}
-        </div>
+        </InlineNotice>
       ) : (
         <Form.Item
           name={['assignment', 'moduleId']}
@@ -393,7 +388,7 @@ export const EditableAssignmentPanel = ({
           releaseAt,
         })}
       />
-    </section>
+    </Panel>
   );
 };
 
@@ -418,7 +413,11 @@ export const ReadOnlyAssignmentPanel = ({
     ['Published', data.isPublished ? 'Yes' : 'No'],
   ];
   return (
-    <section className={PANEL_CLASS} data-testid="quiz-assignment-panel-readonly">
+    <Panel
+      as="section"
+      className="p-5 flex flex-col gap-3"
+      data-testid="quiz-assignment-panel-readonly"
+    >
       <div className="flex items-center justify-between">
         <h2 className="m-0 text-[15px] font-semibold text-gray-900 dark:text-gray-100">
           Assignment
@@ -426,10 +425,10 @@ export const ReadOnlyAssignmentPanel = ({
         <StatusPill status={panelStatus(data.isPublished, data.closesAt, data.releaseAt)} />
       </div>
       {!data.moduleId && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 dark:border-amber-800/50 dark:bg-amber-900/20 dark:text-amber-200">
+        <InlineNotice tone="warning">
           {/* eslint-disable-next-line react/no-unescaped-entities -- pre-existing, kept as found when lint moved to oxlint */}
           The class owner or a teacher chooses this quiz's module.
-        </div>
+        </InlineNotice>
       )}
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
         {rows.map(([label, value]) => (
@@ -448,6 +447,6 @@ export const ReadOnlyAssignmentPanel = ({
           releaseAt: data.releaseAt,
         })}
       />
-    </section>
+    </Panel>
   );
 };

@@ -5,7 +5,7 @@
  */
 
 // Logo components
-export { Logo, LogoIcon } from './Logo/index.ts';
+export { Logo } from './Logo/index.ts';
 
 // Sandpack components
 export {
@@ -33,8 +33,8 @@ export type {
 } from './upload/index.ts';
 
 // Design-system primitives (Phase 2 redesign)
-export { Card } from './Card/index.ts';
-export type { CardProps } from './Card/index.ts';
+export { Panel } from './Panel/index.ts';
+export type { PanelProps } from './Panel/index.ts';
 
 export { RolePill } from './RolePill/index.ts';
 export type { RolePillProps, MembershipRole } from './RolePill/index.ts';
@@ -47,15 +47,6 @@ export type { ButtonProps, ButtonVariant } from './Button/index.ts';
 
 export { Avatar } from './Avatar/index.ts';
 export type { AvatarProps } from './Avatar/index.ts';
-
-export { Breadcrumb } from './Breadcrumb/index.ts';
-export type { BreadcrumbProps } from './Breadcrumb/index.ts';
-
-export { StatusBadge } from './StatusBadge/index.ts';
-export type { StatusBadgeProps, StatusState } from './StatusBadge/index.ts';
-
-export { EmojiScale } from './EmojiScale/index.ts';
-export type { EmojiScaleProps, EmojiGrade } from './EmojiScale/index.ts';
 
 // Callout system
 export { CalloutProvider, CalloutSlot, useCallout } from './Callout/index.ts';

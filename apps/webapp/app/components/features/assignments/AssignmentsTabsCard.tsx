@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { motion, useReducedMotion } from 'framer-motion';
 import { IconClipboardList, IconExternalLink, IconRotate } from '@tabler/icons-react';
 import type { StudentCourseworkRow } from '@classmoji/services';
-import { Pill } from '@classmoji/ui-components';
+import { Panel, Pill } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import SegmentedControl from '~/components/ui/SegmentedControl';
@@ -280,7 +280,7 @@ const AssignmentsTabsCard = ({
         dataTour="assignments-tabs"
       />
 
-      <section className="flex-1 rounded-2xl bg-panel ring-1 ring-line min-h-[calc(100vh-22rem)] flex flex-col">
+      <Panel as="section" className="flex-1 min-h-[calc(100vh-22rem)] flex flex-col">
         {filtered.length === 0 ? (
           <div className="flex-1 flex items-center justify-center py-16 text-sm text-ink-3">
             {copy[active]}
@@ -566,7 +566,7 @@ const AssignmentsTabsCard = ({
             </table>
           </div>
         )}
-      </section>
+      </Panel>
     </div>
   );
 };

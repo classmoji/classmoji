@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
-import { ConfigProvider, Input, Popover, Segmented, Select, Table, Tooltip } from 'antd';
+import { ConfigProvider, Popover, Segmented, Select, Table, Tooltip } from 'antd';
 import type { TableProps } from 'antd';
-import { IconAdjustmentsHorizontal, IconDownload, IconSearch } from '@tabler/icons-react';
+import { IconAdjustmentsHorizontal, IconDownload } from '@tabler/icons-react';
+import SearchInput from '~/components/ui/inputs/SearchInput';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
 import { mean } from 'simple-statistics';
 import { Pill } from '@classmoji/ui-components';
 
-import { UserThumbnailView, DisclosureChevronButton } from '~/components';
+import { UserThumbnailView, DisclosureChevronButton, PageTitle } from '~/components';
 import GradeSettings from './GradeSettings';
 import FinalGradesControl from './FinalGradesControl';
 import LetterOverrideCell from './LetterOverrideCell';
@@ -1307,7 +1308,7 @@ const GradesTable = (props: GradesTableProps) => {
       )}
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <div className="flex items-center gap-3 shrink-0">
-          <h1 className="text-lg font-semibold text-ink-1">Gradebook</h1>
+          <PageTitle>Gradebook</PageTitle>
           {(searchQuery || rowFilter !== 'all') && (
             <Pill hue="neutral">
               {rows.length} of {viewRows.length}
@@ -1337,15 +1338,14 @@ const GradesTable = (props: GradesTableProps) => {
             ]}
             data-testid="gradebook-display-toggle"
           />
-          <Input
-            placeholder={isTeams ? 'Search teams' : 'Search students'}
-            prefix={<IconSearch size={16} />}
-            value={searchQuery}
-            onChange={e => {
+          <SearchInput
+            query={searchQuery}
+            setQuery={value => {
               unfreeze();
               setPage(1);
-              setSearchQuery(e.target.value);
+              setSearchQuery(value);
             }}
+            placeholder={isTeams ? 'Search teams' : 'Search students'}
             className="w-52"
             data-tour="grades-search"
           />

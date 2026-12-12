@@ -15,6 +15,7 @@ import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useState, type FormEvent } from 'react';
 import { useLoaderData, useNavigation, Form, redirect, useActionData, data } from 'react-router';
 import getPrisma from '@classmoji/database';
+import { Panel } from '@classmoji/ui-components';
 import { reportError } from '@classmoji/utils/error-report';
 import { assertSlideAccess } from '@classmoji/auth/server';
 import { recordAudit } from '~/utils/audit.server';
@@ -189,7 +190,7 @@ export default function EditSlideLinkPage() {
           />
         </div>
 
-        <div className="card p-5 sm:p-6">
+        <Panel className="p-5 sm:p-6">
           {actionData?.error && (
             <div
               role="alert"
@@ -232,7 +233,7 @@ export default function EditSlideLinkPage() {
               </PendingSubmitButton>
             </div>
           </Form>
-        </div>
+        </Panel>
       </div>
     </div>
   );

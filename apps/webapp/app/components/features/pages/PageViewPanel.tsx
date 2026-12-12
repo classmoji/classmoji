@@ -3,6 +3,7 @@ import { IconExternalLink, IconX } from '@tabler/icons-react';
 import { Tooltip } from 'antd';
 import { IconButtonSquare } from '~/components/ui/buttons/IconButtonSquare';
 import { useDarkMode } from '~/hooks';
+import PageFramePlaceholder from './PageFramePlaceholder';
 import { nearestScroller } from './domScroll';
 import {
   buildEmbedUrl,
@@ -368,18 +369,7 @@ const PageViewPanel = ({
       {/* Body: the page itself — autoHeight grows the card to fit it instead
           of scrolling inside a fixed box. */}
       <div className={autoHeight ? 'relative' : 'relative min-h-0 flex-1'}>
-        {(!loaded || (autoHeight && frameHeight === null)) && (
-          <div
-            className="absolute inset-0 z-10 animate-pulse space-y-3 bg-white p-6 dark:bg-neutral-900"
-            aria-hidden="true"
-          >
-            <div className="h-28 w-full rounded-xl bg-gray-100 dark:bg-neutral-800" />
-            <div className="h-6 w-2/3 rounded-md bg-gray-100 dark:bg-neutral-800" />
-            <div className="h-3 w-full rounded bg-gray-100 dark:bg-neutral-800" />
-            <div className="h-3 w-5/6 rounded bg-gray-100 dark:bg-neutral-800" />
-            <div className="h-3 w-4/6 rounded bg-gray-100 dark:bg-neutral-800" />
-          </div>
-        )}
+        {(!loaded || (autoHeight && frameHeight === null)) && <PageFramePlaceholder />}
         {src ? (
           <iframe
             // Theme is in the key so a live light/dark toggle re-mounts the

@@ -1,26 +1,21 @@
-import type { CSSProperties } from 'react';
 import { Outlet, useNavigate, useParams, useLocation } from 'react-router';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
+import PageTitle from '~/components/ui/display/PageTitle';
 
-interface TabDef {
-  key: string;
-  label: string;
-  danger?: boolean;
-}
-
-const ALL_TABS: TabDef[] = [
-  { key: 'general', label: 'General' },
+const ALL_TABS: FolderTabDef[] = [
+  { key: 'general', label: 'General', dataTour: 'settings-tab-general' },
   { key: 'repos', label: 'Repositories' },
-  { key: 'grades', label: 'Grades' },
-  { key: 'ai', label: 'AI' },
+  { key: 'grades', label: 'Grades', dataTour: 'settings-tab-grades' },
+  { key: 'ai', label: 'AI', dataTour: 'settings-tab-ai' },
   { key: 'content', label: 'Content' },
   // Next to Content on purpose: both are about what the classroom stores, and
   // the split between them is only where the bytes live.
   { key: 'media', label: 'Media' },
   { key: 'website', label: 'Website' },
-  { key: 'team', label: 'Team' },
-  { key: 'extension', label: 'Extension' },
-  { key: 'danger-zone', label: 'Danger Zone', danger: true },
+  { key: 'team', label: 'Team', dataTour: 'settings-tab-team' },
+  { key: 'extension', label: 'Extension', dataTour: 'settings-tab-extension' },
+  { key: 'danger-zone', label: 'Danger Zone', danger: true, dataTour: 'settings-tab-danger-zone' },
 ];
 
 const OrgSettings = () => {
@@ -37,44 +32,15 @@ const OrgSettings = () => {
 
   return (
     <div className="min-h-full flex flex-col">
-      <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Settings</h1>
+      <PageTitle className="mt-2 mb-4">Settings</PageTitle>
 
       <div className="flex-1 flex flex-col">
-        <div className="flex -mb-px relative overflow-x-auto">
-          {tabs.map((tab, idx) => {
-            const isActive = tab.key === currentTab;
-            const baseZ = tabs.length - idx;
-            const zStyle = { zIndex: isActive ? 10 : baseZ };
-            const inactiveTextColor = tab.danger
-              ? 'text-red-500/80 dark:text-red-400/80 hover:text-red-600 dark:hover:text-red-400'
-              : 'text-ink-3 hover:text-gray-800 dark:hover:text-gray-200';
-            const activeStyle: CSSProperties = isActive
-              ? tab.danger
-                ? { ...zStyle }
-                : { ...zStyle, color: 'var(--accent)', borderTopColor: 'var(--accent)' }
-              : zStyle;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                data-tour={`settings-tab-${tab.key}`}
-                onClick={() => navigate(`/admin/${classSlug}/settings/${tab.key}`)}
-                style={activeStyle}
-                className={`relative px-4 py-2 text-sm font-medium rounded-t-2xl border whitespace-nowrap transition-colors ${
-                  idx > 0 ? '-ml-2' : ''
-                } ${
-                  isActive
-                    ? `bg-panel ${
-                        tab.danger ? 'text-red-600 dark:text-red-400' : ''
-                      } border-line border-b-transparent`
-                    : `bg-nav-hover ${inactiveTextColor} border-line`
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+        <FolderTabBar
+          tabs={tabs}
+          activeKey={currentTab}
+          onChange={key => navigate(`/admin/${classSlug}/settings/${key}`)}
+          className="overflow-x-auto"
+        />
 
         <section className="flex-1 rounded-2xl rounded-tl-none bg-panel border border-line min-h-[calc(100vh-10rem)] p-5 sm:p-6 overflow-auto">
           <Outlet />

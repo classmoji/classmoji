@@ -59,6 +59,7 @@ import { requireClassroomTeachingTeam } from '@classmoji/auth/server';
 import { auditActor } from '@classmoji/auth/audit-actor';
 import { auditLabel } from '@classmoji/services/audit-label';
 import type { Role } from '@classmoji/database/client';
+import { Panel } from '@classmoji/ui-components';
 import { recordAudit } from '~/utils/audit.server';
 import { ClassmojiService } from '@classmoji/services';
 import {
@@ -810,7 +811,7 @@ function NewSlideForm() {
         </div>
 
         {/* Source picker */}
-        <div className="card p-4 sm:p-5">
+        <Panel className="p-4 sm:p-5">
           <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-[var(--ink-3)]">
             Where do these slides come from?
           </p>
@@ -837,10 +838,10 @@ function NewSlideForm() {
               disabled={isSubmitting}
             />
           </div>
-        </div>
+        </Panel>
 
         {/* The chosen form */}
-        <div className="card mt-4 p-5 sm:p-6">
+        <Panel className="mt-4 p-5 sm:p-6">
           {alertError && (
             <div
               role="alert"
@@ -1032,7 +1033,7 @@ function NewSlideForm() {
               </div>
             </Form>
           )}
-        </div>
+        </Panel>
       </div>
     </div>
   );

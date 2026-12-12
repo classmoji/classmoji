@@ -41,8 +41,10 @@ vi.mock('~/hooks', () => ({
   useDarkMode: () => ({ isDarkMode: false }),
 }));
 vi.mock('~/components', () => ({ StatsCard: () => null, Emoji: () => null }));
-vi.mock('~/components/shared/UserAvatar', () => ({ default: () => null }));
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: () => {} }) }));
+vi.mock('@classmoji/ui-components', () => ({
+  useCallout: () => ({ show: () => {} }),
+  Avatar: () => null,
+}));
 vi.mock('@classmoji/auth/client', () => ({
   authClient: { admin: { impersonateUser: () => {} } },
 }));

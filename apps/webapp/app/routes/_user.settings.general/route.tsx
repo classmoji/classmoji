@@ -295,7 +295,7 @@ const SettingsGeneral = () => {
           </div>
         </div>
 
-        <div className="border-t border-gray-200 dark:border-neutral-700 my-8"></div>
+        <div className="border-t border-line my-8"></div>
 
         {/* Form Section */}
         <div>
@@ -458,7 +458,7 @@ const SettingsGeneral = () => {
           )}
         </div>
 
-        <div className="border-t border-gray-200 dark:border-neutral-700 my-8"></div>
+        <div className="border-t border-line my-8"></div>
 
         <PasswordSection />
       </div>

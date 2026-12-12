@@ -28,6 +28,8 @@ vi.mock('~/components', async () => ({
   RowActionButton: (await import('../../../components/ui/buttons/RowActionButton')).default,
   UserThumbnailView: (await import('../../../components/features/profile/UserThumbnailView'))
     .default,
+  InlineNotice: (await import('../../../components/ui/feedback/InlineNotice')).default,
+  PageTitle: (await import('../../../components/ui/display/PageTitle')).default,
   SearchInput: () => null,
   ButtonNew: ({ children }: { children?: React.ReactNode }) =>
     createElement('button', { type: 'button' }, children),

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Button as AntdButton } from 'antd';
 import { Button, IconGithub, useCallout } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
-import { BannerDismissButton } from '~/components';
+import { BannerDismissButton, InlineNotice } from '~/components';
 import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
 } from '~/components/features/plan/ActiveClassLimitNotice';
@@ -516,9 +516,9 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
           live. Connect your account to create or join a classroom.
         </p>
         {error && (
-          <div className="w-full mb-4 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm px-3 py-2">
+          <InlineNotice tone="error" className="w-full mb-4">
             {error}
-          </div>
+          </InlineNotice>
         )}
         <Button variant="primary" onClick={connect} disabled={busy}>
           <img src={GitHubIcon} alt="" className="w-5 h-5" />
@@ -742,9 +742,11 @@ const SelectOrganization = ({
   // A failed join is often a long explanation with something to act on, so it
   // stays above the cards until dismissed instead of in a corner toast.
   const joinFailureBanner = joinFailure ? (
-    <div
+    <InlineNotice
+      tone="error"
       role="alert"
-      className="flex items-start gap-3 rounded-lg bg-red-50 dark:bg-red-950/40 ring-1 ring-red-200 dark:ring-red-900 px-4 py-3"
+      className="flex items-start gap-3"
+      padding="0.75rem 1rem"
     >
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium text-red-800 dark:text-red-200">
@@ -756,7 +758,7 @@ const SelectOrganization = ({
         onClick={() => setJoinFailure(null)}
         className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-200"
       />
-    </div>
+    </InlineNotice>
   ) : null;
 
   const allowance = 'activeClassAllowance' in loaderData ? loaderData.activeClassAllowance : null;
@@ -918,9 +920,9 @@ const SelectOrganization = ({
               : 'Once you accept, Github opens your invitation to join the organization.'}
         </p>
         {connectError && (
-          <p className="mt-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-sm px-3 py-2">
+          <InlineNotice tone="error" className="mt-3">
             {connectError}
-          </p>
+          </InlineNotice>
         )}
       </Modal>
 

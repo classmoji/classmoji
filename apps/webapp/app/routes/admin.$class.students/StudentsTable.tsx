@@ -3,7 +3,7 @@ import { Table, Tooltip } from 'antd';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher } from '~/hooks';
-import { useCallout, Pill } from '@classmoji/ui-components';
+import { useCallout, Panel, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 
 interface Student {
@@ -211,7 +211,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
   ];
 
   return (
-    <div className="rounded-2xl bg-panel ring-1 ring-line shadow-sm p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+    <Panel className="shadow-sm p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
       <Table
         columns={columns}
         dataSource={students}
@@ -227,19 +227,21 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
         }}
         locale={{
           emptyText: query ? (
-            <div className="text-center py-8 text-ink-3">
-              <div className="font-medium">No students found matching &apos;{query}&apos;</div>
-              <div className="text-sm">Try adjusting your search terms.</div>
+            <div className="text-center py-8">
+              <div className="font-medium text-ink-3">
+                No students found matching &apos;{query}&apos;
+              </div>
+              <div className="text-sm text-ink-4">Try adjusting your search terms.</div>
             </div>
           ) : (
-            <div className="text-center py-8 text-ink-3">
-              <div className="font-medium">No students enrolled yet</div>
-              <div className="text-sm">Add your first student to get started.</div>
+            <div className="text-center py-8">
+              <div className="font-medium text-ink-3">No students enrolled yet</div>
+              <div className="text-sm text-ink-4">Add your first student to get started.</div>
             </div>
           ),
         }}
       />
-    </div>
+    </Panel>
   );
 };
 

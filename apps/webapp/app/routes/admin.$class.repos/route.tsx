@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { IconFolder, IconFileText } from '@tabler/icons-react';
 
 import RepositoriesTable from '~/components/features/repositories/RepositoriesTable';
-import { SearchInput, ButtonNew, RequireRole } from '~/components';
+import { SearchInput, ButtonNew, RequireRole, PageTitle } from '~/components';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -60,7 +60,7 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
       <Outlet />
       <div className="flex flex-col gap-3 mt-2 mb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-baseline gap-4">
-          <h1 className="text-lg font-semibold text-ink-1">{terms.Repos}</h1>
+          <PageTitle>{terms.Repos}</PageTitle>
           {/* Key for the tree: a folder row is a repository, a file row under it
               is an issue students receive in their copy of that repository. */}
           <div className="flex items-center gap-4 text-sm text-ink-3" aria-label="Legend">

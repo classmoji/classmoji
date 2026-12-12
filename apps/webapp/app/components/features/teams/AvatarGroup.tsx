@@ -1,7 +1,8 @@
-import { Tooltip, Avatar } from 'antd';
+import AvatarStack from '~/components/ui/display/AvatarStack';
 
 interface AvatarGroupUser {
   login: string | null;
+  name?: string | null;
   avatar_url?: string | null;
   avatarUrl?: string | null;
   [key: string]: unknown;
@@ -13,28 +14,21 @@ interface AvatarGroupProps {
 
 const AvatarGroup = ({ users }: AvatarGroupProps) => {
   const slicedUsers = users.length > 20 ? users.slice(0, 20) : users;
+  const overflow = users.length - slicedUsers.length;
 
-  const tooltips = slicedUsers.map(user => {
-    return (
-      <Tooltip title={`@${user.login}`} key={user.login}>
-        <Avatar
-          src={user.avatar_url || user.avatarUrl}
-          shape="circle"
-          className="w-[40px] h-[40px] relative"
-        />
-      </Tooltip>
-    );
-  });
-
-  if (users.length > 20) {
-    tooltips.push(
-      <Avatar shape="circle" className="w-[40px] h-[40px]">
-        +{users.length - 20}
-      </Avatar>
-    );
-  }
-
-  return <div className="">{tooltips}</div>;
+  return (
+    <AvatarStack
+      size={40}
+      overflow={overflow}
+      users={slicedUsers.map((user, index) => ({
+        id: user.login ?? String(index),
+        login: user.login,
+        name: user.name,
+        avatarUrl: user.avatar_url || user.avatarUrl,
+        tooltip: `@${user.login}`,
+      }))}
+    />
+  );
 };
 
 export default AvatarGroup;

@@ -5,6 +5,7 @@ import dayjs from 'dayjs';
 import { Button as ClassmojiButton, useCallout, Pill } from '@classmoji/ui-components';
 import type { StaffAttemptGradePanel } from '~/utils/quizPayloads';
 import Emoji from '~/components/ui/display/Emoji';
+import InlineNotice from '~/components/ui/feedback/InlineNotice';
 import { LateChip, LateWaivedChip, NeedsRemapChip } from './QuizGradeEmoji';
 import { QuizLateWaiverButton } from '~/components/ui/buttons/LateOverrideButton';
 import { QuizEmojiPicker } from './QuizEmojiPicker';
@@ -186,10 +187,7 @@ export function QuizRegradeRequestBanner({
   panel?: StaffAttemptGradePanel | null;
 }) {
   return (
-    <div
-      data-testid="quiz-regrade-banner"
-      className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/40 dark:bg-amber-500/10"
-    >
+    <InlineNotice tone="warning" data-testid="quiz-regrade-banner" className="mb-4" padding="1rem">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="font-semibold text-amber-800 dark:text-amber-300">
           Regrade/resubmit request
@@ -219,7 +217,7 @@ export function QuizRegradeRequestBanner({
         </Link>
       </div>
       {panel && <ResolveInBanner requestId={request.id} panel={panel} />}
-    </div>
+    </InlineNotice>
   );
 }
 

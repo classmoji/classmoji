@@ -13,7 +13,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useFetcher } from 'react-router';
-import { Button } from '@classmoji/ui-components';
+import { Button, Panel } from '@classmoji/ui-components';
 import { SURVEY_SKIPPED, type SurveyQuestion } from '@classmoji/utils';
 
 interface SurveyPromptProps {
@@ -68,11 +68,12 @@ export function SurveyPrompt({ questions }: SurveyPromptProps) {
           entered ? 'opacity-100' : 'opacity-0'
         }`}
       />
-      <div
+      <Panel
+        elevated
         role="dialog"
         aria-modal="true"
         aria-labelledby="survey-prompt-title"
-        className={`card relative w-full max-w-[460px] max-h-[calc(100vh-2rem)] overflow-y-auto p-6 transition-all duration-200 ease-out motion-reduce:transition-none ${
+        className={`relative w-full max-w-[460px] max-h-[calc(100vh-2rem)] overflow-y-auto p-6 transition-all duration-200 ease-out motion-reduce:transition-none ${
           entered ? 'translate-y-0 opacity-100' : 'translate-y-2 opacity-0'
         }`}
       >
@@ -162,7 +163,7 @@ export function SurveyPrompt({ questions }: SurveyPromptProps) {
             {busy ? 'Saving…' : 'Continue'}
           </Button>
         </div>
-      </div>
+      </Panel>
     </div>,
     document.body
   );

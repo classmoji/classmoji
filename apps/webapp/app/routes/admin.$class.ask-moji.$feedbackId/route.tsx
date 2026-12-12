@@ -7,6 +7,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 
 import { ClassmojiService } from '@classmoji/services';
 import TextLink from '~/components/ui/links/TextLink';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 import { useDarkMode } from '~/hooks';
 import {
   INSIGHT_AUDIT_TOOLS,
@@ -87,9 +88,9 @@ const markdown: Components = {
 
 const Block = ({ label, children }: { label: string; children: ReactNode }) => (
   <section className="mb-6">
-    <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+    <Eyebrow as="h3" className="mb-2">
       {label}
-    </h3>
+    </Eyebrow>
     {children}
   </section>
 );

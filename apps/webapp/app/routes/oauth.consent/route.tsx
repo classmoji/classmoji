@@ -37,6 +37,7 @@ import { auth, isViewingAsAnotherUser, verifiedAuthorizationQuery } from '@class
 import { isAllowedRedirectTarget } from '@classmoji/auth/oauth-redirect';
 import getPrisma from '@classmoji/database';
 import { CONNECT_APP_IMPERSONATION_MESSAGE } from '~/utils/impersonationSession';
+import InlineNotice from '~/components/ui/feedback/InlineNotice';
 import type { LoaderFunctionArgs } from 'react-router';
 
 /**
@@ -210,12 +211,9 @@ const ConsentForm = ({
       )}
 
       {error && (
-        <div
-          role="alert"
-          className="mb-4 rounded-md bg-red-50 dark:bg-red-900/30 px-3 py-2 text-sm text-red-700 dark:text-red-300"
-        >
+        <InlineNotice tone="error" role="alert" className="mb-4">
           {error}
-        </div>
+        </InlineNotice>
       )}
 
       <div className="flex gap-3">

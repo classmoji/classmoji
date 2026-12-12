@@ -20,7 +20,7 @@ vi.mock('~/components', async () => {
   const { createElement } = await import('react');
   return {
     RecentViewers: () => createElement('div', { 'data-recent-viewers': '' }),
-    BackButton: (await import('~/components/ui/buttons/BackButton')).default,
+    BreadcrumbTrail: (await import('~/components/ui/links/BreadcrumbTrail')).default,
   };
 });
 vi.mock('~/components/layout/navigation/CommonLayout', async () => {

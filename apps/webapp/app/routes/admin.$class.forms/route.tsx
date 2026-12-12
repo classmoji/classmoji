@@ -19,7 +19,7 @@ import {
 
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, publicFormUrlFor } from '@classmoji/services';
-import { useCallout, Pill } from '@classmoji/ui-components';
+import { useCallout, Panel, Pill } from '@classmoji/ui-components';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
@@ -32,6 +32,7 @@ import {
   IconMore,
   RowTitleLink,
   RowActionAnchor,
+  PageTitle,
 } from '~/components';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
@@ -582,7 +583,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
   return (
     <div className="min-h-full relative">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1 shrink-0">Forms</h1>
+        <PageTitle className="shrink-0">Forms</PageTitle>
 
         <div className="flex gap-3 min-w-0">
           <SearchInput
@@ -607,7 +608,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
         </div>
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <Table
           columns={columns as Parameters<typeof Table>[0]['columns']}
           dataSource={visible}
@@ -634,7 +635,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
             ),
           }}
         />
-      </div>
+      </Panel>
 
       <Modal
         open={pendingDelete !== null}

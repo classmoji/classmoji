@@ -1,7 +1,6 @@
 import { Card } from 'antd';
-import { Pill } from '@classmoji/ui-components';
+import { Avatar, Pill } from '@classmoji/ui-components';
 import { CardHeader } from '~/components';
-import UserAvatar from '~/components/shared/UserAvatar';
 
 export interface AtRiskStudent {
   userId: string;
@@ -35,13 +34,7 @@ const AtRiskStudents = ({ atRiskCount, students }: AtRiskStudentsProps) => {
               className="flex items-center justify-between p-2 rounded-lg hover:bg-paper dark:hover:bg-gray-800 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
-                <UserAvatar
-                  login={s.login}
-                  image={s.image}
-                  name={s.name}
-                  seed={s.userId}
-                  size={32}
-                />
+                <Avatar login={s.login} image={s.image} name={s.name} seed={s.userId} size={32} />
                 <div className="min-w-0">
                   <div className="text-sm text-ink-0 truncate">
                     {s.name || s.login || 'Unknown'}

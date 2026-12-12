@@ -31,7 +31,7 @@ const AutogradingTestsTable = ({ tests, onEdit, onRemove, onMove }: AutogradingT
 
   if (!tests.length) {
     return (
-      <div className="text-center py-8 text-gray-500">
+      <div className="text-center py-12 text-gray-500">
         <div className="font-medium">No tests added yet</div>
         <div className="text-sm">Add a test to enable autograding</div>
       </div>

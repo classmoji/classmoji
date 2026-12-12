@@ -1,7 +1,20 @@
+import type { ComponentProps } from 'react';
 import { Input } from 'antd';
 import { IconSearch } from '@tabler/icons-react';
 
-interface SearchInputProps {
+type InputRest = Omit<
+  ComponentProps<typeof Input>,
+  | 'className'
+  | 'style'
+  | 'prefix'
+  | 'placeholder'
+  | 'onChange'
+  | 'value'
+  | 'aria-label'
+  | 'aria-describedby'
+>;
+
+interface SearchInputProps extends InputRest {
   query: string;
   setQuery: (value: string) => void;
   placeholder?: string;
@@ -21,9 +34,11 @@ const SearchInput = ({
   className = 'mb-6',
   ariaLabel,
   describedBy,
+  ...rest
 }: SearchInputProps) => {
   return (
     <Input
+      {...rest}
       className={`search-wave ${className}`}
       aria-label={ariaLabel}
       aria-describedby={describedBy}

@@ -6,6 +6,7 @@ import invariant from 'tiny-invariant';
 import { data, useFetcher, useParams } from 'react-router';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
+import PageTitle from '~/components/ui/display/PageTitle';
 // Pure write policy, imported straight from its own module: the decisions the
 // admin action and the MCP calendar tools apply too.
 import {
@@ -574,7 +575,7 @@ const AssistantCalendar = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Calendar</h1>
+        <PageTitle>Calendar</PageTitle>
         <div className="flex gap-2">
           <CalendarSubscriptionCard subscriptionUrl={subscriptionUrl} />
           <Button

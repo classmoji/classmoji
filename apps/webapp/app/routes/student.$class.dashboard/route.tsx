@@ -14,6 +14,7 @@ import type { Route } from './+types/route';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
+import PageTitle from '~/components/ui/display/PageTitle';
 import { retagNavFrom } from '~/utils/navFrom';
 import { retagPagesBackLink } from '~/utils/pagesBackLink';
 import WeeklyCalendarCard, { type WeekEvent } from './WeeklyCalendarCard';
@@ -410,7 +411,7 @@ const StudentDashboard = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full">
-      <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Dashboard</h1>
+      <PageTitle className="mt-2 mb-4">Dashboard</PageTitle>
 
       <Suspense fallback={<Skeleton active paragraph={{ rows: 8 }} />}>
         <Await resolve={data} errorElement={null}>

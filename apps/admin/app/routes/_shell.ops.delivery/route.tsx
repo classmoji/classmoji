@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Form, Link, useActionData, useFetcher, useLoaderData, useNavigation } from 'react-router';
 import { IconAlertTriangle } from '@tabler/icons-react';
 import { Pill } from '@classmoji/ui-components';
-import { FilterPills, SearchBox } from '~/components/ui';
+import { Empty, FilterPills, SearchBox } from '~/components/ui';
 import { useNow } from '~/hooks/useNow';
 import { relativeTime } from '~/utils/time';
 import { contentDeliveryAction, loadContentDelivery } from './route.server';
@@ -240,12 +240,10 @@ const ContentDelivery = () => {
         </div>
 
         {rows.length === 0 ? (
-          <div className="text-center py-12 text-gray-500">
-            <div className="font-medium">No classrooms found</div>
-            <div className="text-sm">
-              {query ? 'Try a different search term.' : 'No classrooms exist yet.'}
-            </div>
-          </div>
+          <Empty
+            title="No classrooms found"
+            hint={query ? 'Try a different search term.' : 'No classrooms exist yet.'}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">

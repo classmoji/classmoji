@@ -1,6 +1,7 @@
 import { Pill, type PillHue } from '@classmoji/ui-components';
 import { Modal } from 'antd';
 import { IconExternalLink, IconMail } from '@tabler/icons-react';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 
 // The feedback board, opened in a new tab so the classroom stays open, with the
 // new-post form already set to the right type. Questions and bugs live there
@@ -25,10 +26,10 @@ const optionClass =
   'flex items-center justify-between gap-3 rounded-lg support-option px-4 py-3 no-underline transition-colors';
 
 const GroupTitle = ({ label, chip, hue }: { label: string; chip: string; hue: PillHue }) => (
-  <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-ink-3">
+  <Eyebrow className="mb-2 flex items-center gap-2">
     {label}
     <Pill hue={hue}>{chip}</Pill>
-  </div>
+  </Eyebrow>
 );
 
 /**
