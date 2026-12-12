@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   addCollaborator: vi.fn(),
   gitRepoClaim: vi.fn(),
   storedNames: vi.fn(),
+  markSetupFinished: vi.fn(),
 }));
 
 vi.mock('@trigger.dev/sdk', () => {
@@ -72,6 +73,7 @@ vi.mock('@classmoji/services', () => ({
     gitRepo: {
       claim: (...a: unknown[]) => mocks.gitRepoClaim(...a),
       storedNames: (...a: unknown[]) => mocks.storedNames(...a),
+      markSetupFinished: (...a: unknown[]) => mocks.markSetupFinished(...a),
     },
     // No Gitlab push webhook configured: the hook step only logs.
     gitlabInstance: { webhookUrl: () => null, webhookSecret: () => null },
@@ -247,6 +249,7 @@ beforeEach(() => {
   mocks.addCollaborator.mockResolvedValue(undefined);
   mocks.gitRepoClaim.mockResolvedValue({ id: 'gitrepo-1', project_id: null });
   mocks.storedNames.mockResolvedValue([]);
+  mocks.markSetupFinished.mockResolvedValue(true);
 });
 
 describe('create_git_repos — repository publish side effect', () => {
@@ -609,11 +612,18 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
     mocks.setUp.mockImplementation(async () => void order.push('set up'));
     mocks.provisionAutograde.mockImplementation(async () => void order.push('autograde'));
     mocks.addCollaborator.mockImplementation(async () => void order.push('invite'));
+    mocks.markSetupFinished.mockImplementation(async () => {
+      order.push('ready');
+      return true;
+    });
     mocks.addAssignment.mockImplementation(async () => void order.push('issue'));
 
     await runWith();
 
-    expect(order).toEqual(['claim', 'set up', 'autograde', 'invite', 'issue']);
+    // Ready once everything the student needs is done, before any assignment
+    // is opened in it.
+    expect(order).toEqual(['claim', 'set up', 'autograde', 'invite', 'ready', 'issue']);
+    expect(mocks.markSetupFinished).toHaveBeenCalledWith('gitrepo-1');
     expect(mocks.gitRepoClaim).toHaveBeenCalledWith(
       {
         repositoryId: 'repo-1',
@@ -644,6 +654,54 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
     );
     expect(new Set(namesTouched())).toEqual(new Set(['lab-1-student-a']));
     expect(mocks.addAssignment).toHaveBeenCalledTimes(1);
+    expect(mocks.markSetupFinished).toHaveBeenCalledWith('gitrepo-1');
+  });
+
+  it('a stop after the claim leaves the repo not ready; the retry Sync queues finishes it', async () => {
+    // The first run claims the row, then the invitation fails.
+    mocks.addCollaborator.mockRejectedValueOnce(new Error('no access'));
+    await expect(runWith()).rejects.toThrow('no access');
+    expect(mocks.gitRepoClaim).toHaveBeenCalledTimes(1);
+    expect(mocks.markSetupFinished).not.toHaveBeenCalled();
+    expect(mocks.addAssignment).not.toHaveBeenCalled();
+
+    // Sync sees the row not set up and runs the create again: the repo is
+    // there, its row is this student's, so it is set up again and marked.
+    mocks.createOrFind.mockResolvedValueOnce({ id: 'gh-repo-1', existed: true });
+    await runWith();
+
+    expect(mocks.gitRepoClaim).toHaveBeenLastCalledWith(
+      expect.objectContaining({ repoName: 'lab-1-student-a', providerId: 'gh-repo-1' }),
+      { createdNow: false }
+    );
+    expect(mocks.setUp).toHaveBeenCalledTimes(2);
+    expect(mocks.provisionAutograde).toHaveBeenCalledTimes(2);
+    expect(mocks.markSetupFinished).toHaveBeenCalledTimes(1);
+    expect(mocks.markSetupFinished).toHaveBeenCalledWith('gitrepo-1');
+    expect(mocks.addAssignment).toHaveBeenCalledTimes(1);
+  });
+
+  it('a stop during set-up leaves the repo not ready, with nothing opened in it', async () => {
+    mocks.setUp.mockRejectedValueOnce(new Error('push failed'));
+
+    await expect(runWith()).rejects.toThrow('push failed');
+
+    expect(mocks.markSetupFinished).not.toHaveBeenCalled();
+    expect(mocks.addAssignment).not.toHaveBeenCalled();
+  });
+
+  it('finishes a repo an older worker made (row there, no mark): set up again, then marked', async () => {
+    // Mid-deploy, the previous worker wrote the row after its own setup but
+    // knew no mark. Sync or the release runs the create for it; the claim
+    // hands back the row, and the setup steps run again over a finished repo.
+    mocks.createOrFind.mockResolvedValueOnce({ id: 'gh-old-1', existed: true });
+    mocks.gitRepoClaim.mockResolvedValueOnce({ id: 'gitrepo-old', project_id: null });
+
+    await runWith();
+
+    expect(mocks.setUp).toHaveBeenCalledTimes(1);
+    expect(mocks.addCollaborator).toHaveBeenCalled();
+    expect(mocks.markSetupFinished).toHaveBeenCalledWith('gitrepo-old');
   });
 
   it("does not adopt a repo that was already there and isn't theirs: the class-specific name is used", async () => {

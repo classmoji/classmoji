@@ -11,6 +11,7 @@ import { parseAuditActor } from '@classmoji/services/audit';
 import {
   GITLAB_PROJECTS_SUBGROUP,
   gitTerms,
+  isRepoSetUp,
   repoNamespace,
   scopeGitlabId,
   titleToIdentifier,
@@ -213,6 +214,7 @@ interface ExistingGitRepoRecord extends StudentRepositoryRecord {
   name: string;
   student_id?: string | null;
   team?: { slug: string } | null;
+  setup_finished_at: Date | string | null;
 }
 
 const getErrorMessage = (error: unknown): string =>
@@ -274,6 +276,11 @@ const repoNamerFor = async (
  * a student who renames on Github gets a new login, so matching by name would
  * miss their repo and make them a second one. The name is the fallback, among
  * this classroom's rows only (`repos`), and never a row of another owner.
+ *
+ * Only a set-up repo is found (`isRepoSetUp`). A row that only claims the
+ * name (its create stopped part way) counts as missing, so the release runs
+ * the create again, which reuses the row and finishes the setup, and no
+ * assignment is opened in a repo the student cannot use yet.
  */
 export const repoFinderFor = async (
   classroom: ClassroomRecord,
@@ -293,14 +300,14 @@ export const repoFinderFor = async (
   return login => {
     const studentId = studentIdByLogin.get(login);
     const byOwner = (studentId ? byStudent.get(studentId) : undefined) ?? byTeam.get(login);
-    if (byOwner) return byOwner;
+    if (byOwner) return isRepoSetUp(byOwner) ? byOwner : undefined;
     const named = byName.get(nameFor(login));
     // A row of another student or team that merely has this name (a login
     // that reads like someone's class-specific name) is theirs, not this one's.
     const ownedByOther = studentId
       ? Boolean(named?.student_id && named.student_id !== studentId) || Boolean(named?.team)
       : Boolean(named?.student_id) || Boolean(named?.team && named.team.slug !== login);
-    return ownedByOther ? undefined : named;
+    return ownedByOther || !named || !isRepoSetUp(named) ? undefined : named;
   };
 };
 

@@ -224,6 +224,7 @@ async function main() {
         provider_id: `fake-repo-${student.login}`,
         name: `${student.login}-hello-world`,
         student_id: student.id,
+        setup_finished_at: new Date(),
       },
     });
 

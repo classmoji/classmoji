@@ -1347,6 +1347,11 @@ model GitRepo {
   last_push_at                DateTime?
   /// When the Gitlab push poll last read this repo (it rotates through all).
   push_polled_at              DateTime?
+  /// When the creating run finished everything the student needs (template,
+  /// Gitlab push hook, autograding, access). Null while the row only claims
+  /// the name: Sync and the release job re-run the create for it, and no
+  /// assignment is opened in it (`isRepoSetUp`, `@classmoji/utils`).
+  setup_finished_at           DateTime?
   created_at                  DateTime    @default(now())
   updated_at                  DateTime    @default(now()) @updatedAt
 

@@ -263,6 +263,7 @@ export async function seedStudentSubmission(
       provider_id: `test-repo-${uniqueSuffix}`,
       name: `${title}-repo`,
       student_id: studentId,
+      setup_finished_at: new Date(),
     },
   });
 

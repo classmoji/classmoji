@@ -4,7 +4,9 @@
  * Asserted per repository kind (individual, self-formed teams,
  * instructor-assigned teams): which repos it queues for creation, which
  * (repo, assignment) runs it queues, with the payloads, tags and concurrency
- * keys these runs have always had, and the real counts it returns. A
+ * keys these runs have always had, and the real counts it returns. A repo
+ * whose create stopped after claiming its name (`setup_finished_at` null) is
+ * created again and gets no assignment run of its own. A
  * repository of another classroom is refused before anything runs; nothing
  * missing queues nothing. A failure after something was queued is thrown as
  * `RepositorySyncPartialError` with the counts queued so far.
@@ -84,10 +86,18 @@ const setRepository = (overrides: Record<string, unknown> = {}) => {
   );
 };
 
-const gitRepo = (id: string, owner: Record<string, string>, assignmentIds: string[]) => ({
+const SET_UP = new Date('2026-01-01T00:00:00Z');
+
+const gitRepo = (
+  id: string,
+  owner: Record<string, string>,
+  assignmentIds: string[],
+  setupFinishedAt: Date | null = SET_UP
+) => ({
   id,
   name: `lab-1-${id}`,
   ...owner,
+  setup_finished_at: setupFinishedAt,
   assignments: assignmentIds.map(assignment_id => ({ assignment_id })),
 });
 
@@ -247,6 +257,65 @@ describe('syncRepository — individual', () => {
     expect(result.sessionId).toEqual(expect.any(String));
     expect(result.sessionId).not.toBe('');
     expect(mocks.reposTrigger.mock.calls[0][0]).toMatchObject({ sessionId: result.sessionId });
+  });
+});
+
+describe('syncRepository — a repo still being set up', () => {
+  beforeEach(() => {
+    mocks.findUsersByRole.mockResolvedValue([
+      { id: 'u-ready', login: 'ready', has_accepted_invite: true },
+      { id: 'u-stuck', login: 'stuck', has_accepted_invite: true },
+    ]);
+    mocks.gitRepoFindByRepository.mockResolvedValue([
+      gitRepo('gr-ready', { student_id: 'u-ready' }, ['asg-1']),
+      // Its create claimed the name, then stopped before the repo was ready.
+      gitRepo('gr-stuck', { student_id: 'u-stuck' }, [], null),
+    ]);
+  });
+
+  it('creates it again, and opens no assignment in it', async () => {
+    const result = await sync();
+
+    expect(mocks.reposTrigger).toHaveBeenCalledWith(
+      { logins: ['stuck'], assignmentTitle: 'Lab 1', org: SLUG, sessionId: 'sess-1' },
+      { concurrencyKey: SLUG }
+    );
+    const [items] = mocks.batchTrigger.mock.calls[0] as [
+      Array<{ payload: { repoName: string; assignment: { id: string } } }>,
+    ];
+    // Only the set-up repo gets the assignment it lacks; the stuck one gets
+    // its assignments from the create run.
+    expect(items.map(i => [i.payload.repoName, i.payload.assignment.id])).toEqual([
+      ['lab-1-gr-ready', 'asg-2'],
+    ]);
+    expect(result).toEqual({ sessionId: 'sess-1', reposToCreate: 1, assignmentsToAdd: 1 });
+  });
+
+  it('a team repo still being set up is created again too', async () => {
+    setRepository({ type: 'GROUP', team_formation_mode: 'INSTRUCTOR', tag_id: 'tag-1' });
+    mocks.teamFindByTagId.mockResolvedValue([{ id: 't-1', slug: 'team-red' }]);
+    mocks.gitRepoFindByRepository.mockResolvedValue([
+      gitRepo('gr-1', { team_id: 't-1' }, [], null),
+    ]);
+
+    const result = await sync();
+
+    expect(mocks.reposTrigger).toHaveBeenCalledWith(
+      expect.objectContaining({ logins: ['team-red'] }),
+      { concurrencyKey: SLUG }
+    );
+    expect(mocks.batchTrigger).not.toHaveBeenCalled();
+    expect(result).toEqual({ sessionId: 'sess-1', reposToCreate: 1, assignmentsToAdd: 0 });
+  });
+
+  it('once set up, it counts as there', async () => {
+    mocks.gitRepoFindByRepository.mockResolvedValue([
+      gitRepo('gr-ready', { student_id: 'u-ready' }, ['asg-1', 'asg-2']),
+      gitRepo('gr-stuck', { student_id: 'u-stuck' }, ['asg-1', 'asg-2']),
+    ]);
+
+    expect(await sync()).toEqual({ sessionId: 'sess-1', reposToCreate: 0, assignmentsToAdd: 0 });
+    expect(mocks.reposTrigger).not.toHaveBeenCalled();
   });
 });
 

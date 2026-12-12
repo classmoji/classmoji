@@ -1,7 +1,7 @@
 import { logger, task } from '@trigger.dev/sdk';
 import { retryOnGitBlip } from '../helpers/gitRetry.ts';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { GITLAB_PROJECTS_SUBGROUP, gitUsername } from '@classmoji/utils';
+import { GITLAB_PROJECTS_SUBGROUP, gitUsername, isRepoSetUp } from '@classmoji/utils';
 import {
   ClassmojiService,
   getGitProvider,
@@ -183,7 +183,9 @@ async function activateMembership(
 
     // Skip repositories whose student repo already exists so re-runs (webhook
     // redelivery, retries, re-joins, users already in the org) don't re-create
-    // repos they already have.
+    // repos they already have. A repo still being set up (`isRepoSetUp`: its
+    // create stopped after claiming the name) is created again, which reuses
+    // the row and finishes it.
     const missingRepositories = [];
     const ownedRepos = [];
     for (const repository of provisionable) {
@@ -191,7 +193,7 @@ async function activateMembership(
         membership.classroom.slug,
         repository.id
       );
-      const own = existingRepos.find(repo => repo.student_id === user.id);
+      const own = existingRepos.find(repo => repo.student_id === user.id && isRepoSetUp(repo));
       if (own) {
         ownedRepos.push({ repository, repoName: own.name });
       } else {
@@ -470,7 +472,8 @@ export const removeUserFromOrganizationTask = task({
       // Removing OWNER takes the ASSISTANT row with it.
       const leaving = ClassmojiService.classroomMembership.rolesLeavingWith(userRole);
       const rolesSharingTeam = (['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'] as const).filter(
-        other => !leaving.includes(other) && getTeamNameForClassroom(classroomData, other) === teamSlug
+        other =>
+          !leaving.includes(other) && getTeamNameForClassroom(classroomData, other) === teamSlug
       );
       const keepsTeam =
         rolesSharingTeam.length > 0 &&

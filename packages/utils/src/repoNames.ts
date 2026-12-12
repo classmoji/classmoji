@@ -36,6 +36,16 @@ export const repoNameMax = (isGitLab: boolean): number =>
   isGitLab ? GITLAB_PROJECT_PATH_MAX : GITHUB_REPO_NAME_MAX;
 
 /**
+ * Whether a student or team repo is ready: the run that created it finished
+ * everything the student needs (template, Gitlab push hook, autograding,
+ * access). A row without the mark only claims the name: Sync and the release
+ * job create it again (the claim gives the row back and set-up resumes), and
+ * no assignment is opened in it until then.
+ */
+export const isRepoSetUp = (repo: { setup_finished_at: Date | string | null }): boolean =>
+  repo.setup_finished_at != null;
+
+/**
  * The name a student or team repo takes when its usual one
  * (`<repository slug>-<login, Gitlab username or team slug>`) is not free in
  * the organization: the classroom's slug goes in between, so another class's

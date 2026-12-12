@@ -3,11 +3,13 @@
  *
  * Two things a repository can be missing after it was published:
  *   - student or team repos: students who joined (and accepted) since, teams
- *     tagged or formed since. These are created through `create_git_repos`,
- *     and only once the repository's first assignment is released (or it has
- *     none): see `studentReposDue`.
+ *     tagged or formed since, and owners whose repo row is not set up
+ *     (`isRepoSetUp`: a create that stopped after claiming the name, retried
+ *     here). These are created through `create_git_repos`, and only once the
+ *     repository's first assignment is released (or it has none): see
+ *     `studentReposDue`.
  *   - assignments: a released assignment (published, or a draft whose
- *     `release_at` has passed) that an existing repo has no submission row for.
+ *     `release_at` has passed) that a set-up repo has no submission row for.
  *     Each is queued as one `gh-create_git_repo_assignment` run (an issue in
  *     ISSUE mode, the submission row alone in REPO mode), and every released
  *     assignment is then marked published.
@@ -38,7 +40,7 @@
 
 import { nanoid } from 'nanoid';
 import { ClassmojiService } from '@classmoji/services';
-import { releasedToRepos, studentReposDue } from '@classmoji/utils';
+import { isRepoSetUp, releasedToRepos, studentReposDue } from '@classmoji/utils';
 import { publishAssignment } from './publishAssignment.ts';
 import { createRepositoriesTask } from '../workflows/gitRepo.ts';
 import {
@@ -92,14 +94,17 @@ type BatchItems = Parameters<typeof createGithubRepositoryAssignmentTask.batchTr
 type BatchOptions = Parameters<typeof createGithubRepositoryAssignmentTask.batchTrigger>[1];
 
 /**
- * The logins (student git usernames or team slugs) that have no repo yet, or
- * null when nobody can have one yet (a self-formed repository before any team).
+ * The logins (student git usernames or team slugs) that have no set-up repo
+ * yet, or null when nobody can have one yet (a self-formed repository before
+ * any team). An owner whose row only claims the name is listed: the create
+ * reuses that row and finishes the setup.
  */
 const missingOwners = async (
   classroom: Classroom,
   repository: Repository,
   existingRepos: GitRepo[]
 ): Promise<string[] | null> => {
+  const readyRepos = existingRepos.filter(isRepoSetUp);
   if (repository.type === 'INDIVIDUAL') {
     const students = await ClassmojiService.classroomMembership.findUsersByRole(
       classroom.id,
@@ -108,7 +113,7 @@ const missingOwners = async (
     return students
       .filter(
         student =>
-          student.has_accepted_invite && !existingRepos.some(repo => repo.student_id === student.id)
+          student.has_accepted_invite && !readyRepos.some(repo => repo.student_id === student.id)
       )
       .map(student => student.login || '')
       .filter(login => login !== '');
@@ -129,7 +134,7 @@ const missingOwners = async (
   }
 
   return teams
-    .filter(team => !existingRepos.some(repo => repo.team_id === team.id))
+    .filter(team => !readyRepos.some(repo => repo.team_id === team.id))
     .map(team => team.slug);
 };
 
@@ -179,13 +184,16 @@ export const syncRepository = async ({
     );
   }
 
-  // 2. Released assignments the existing repos lack. The payload carries the
-  // repository's own assignment row, the shape these runs have always taken.
+  // 2. Released assignments the set-up repos lack. A repo still being set up
+  // gets its assignments from its create run (re-queued in step 1). The
+  // payload carries the repository's own assignment row, the shape these runs
+  // have always taken.
   const releasedAssignments = repository.assignments.filter(assignment =>
     releasedToRepos(assignment, new Date())
   );
   const items = releasedAssignments.flatMap(assignment =>
     existingRepos
+      .filter(isRepoSetUp)
       .filter(repo => !repo.assignments?.some(row => row.assignment_id === assignment.id))
       .map(repo => ({
         payload: {

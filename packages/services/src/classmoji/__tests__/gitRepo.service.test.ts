@@ -5,6 +5,7 @@ const findManyMock = vi.fn();
 const createMock = vi.fn();
 const updateMock = vi.fn();
 const countMock = vi.fn();
+const updateManyMock = vi.fn();
 
 vi.mock('@classmoji/database', () => ({
   default: () => ({
@@ -14,12 +15,20 @@ vi.mock('@classmoji/database', () => ({
       create: createMock,
       update: updateMock,
       count: countMock,
+      updateMany: updateManyMock,
     },
   }),
 }));
 
-const { claim, storedNames, countForRepository, countInClassroom, GitRepoOwnerConflictError } =
-  await import('../gitRepo.service.ts');
+const {
+  claim,
+  storedNames,
+  countForRepository,
+  countInClassroom,
+  findForStudent,
+  markSetupFinished,
+  GitRepoOwnerConflictError,
+} = await import('../gitRepo.service.ts');
 
 describe('gitRepo.countForRepository', () => {
   beforeEach(() => countMock.mockReset());
@@ -219,5 +228,44 @@ describe('gitRepo.claim', () => {
     createMock.mockRejectedValue(fkViolation);
 
     await expect(claim(payload, CREATED)).rejects.toBe(fkViolation);
+  });
+});
+
+describe('gitRepo.markSetupFinished', () => {
+  beforeEach(() => updateManyMock.mockReset());
+
+  it('sets the time only while it is unset', async () => {
+    updateManyMock.mockResolvedValue({ count: 1 });
+
+    await expect(markSetupFinished('gitrepo-1')).resolves.toBe(true);
+    expect(updateManyMock).toHaveBeenCalledWith({
+      where: { id: 'gitrepo-1', setup_finished_at: null },
+      data: { setup_finished_at: expect.any(Date) },
+    });
+  });
+
+  it('leaves a time already set as it is (a retry)', async () => {
+    updateManyMock.mockResolvedValue({ count: 0 });
+
+    await expect(markSetupFinished('gitrepo-1')).resolves.toBe(false);
+  });
+});
+
+describe('gitRepo.findForStudent', () => {
+  beforeEach(() => findManyMock.mockReset());
+
+  it('lists only repos that are set up', async () => {
+    findManyMock.mockResolvedValue([]);
+
+    await findForStudent('classroom-1', 'user-1');
+
+    expect(findManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          classroom_id: 'classroom-1',
+          setup_finished_at: { not: null },
+        }),
+      })
+    );
   });
 });

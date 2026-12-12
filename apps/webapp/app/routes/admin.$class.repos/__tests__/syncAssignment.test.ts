@@ -107,6 +107,8 @@ const gitRepo = (id: string, owner: Record<string, string>, assignmentIds: strin
   id,
   name: `lab-1-${id}`,
   ...owner,
+  // Set up: these repos count as there (`isRepoSetUp`).
+  setup_finished_at: new Date('2026-01-01T00:00:00Z'),
   assignments: assignmentIds.map(assignment_id => ({ assignment_id })),
 });
 

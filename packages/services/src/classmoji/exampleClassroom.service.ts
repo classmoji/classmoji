@@ -354,6 +354,7 @@ function buildExampleSandbox(args: {
             provider_id: `example-repo-${ownerLogin}-${student.login}`,
             name: `${student.login}-hello-world`,
             student_id: student.id,
+            setup_finished_at: new Date(),
           },
         });
         const gitRepoAssignment = await tx.gitRepoAssignment.create({
@@ -407,6 +408,7 @@ function buildExampleSandbox(args: {
           provider_id: `example-repo-${ownerLogin}-self`,
           name: `${ownerLogin}-hello-world`,
           student_id: ownerUserId,
+          setup_finished_at: new Date(),
         },
       });
       const selfPart1 = await tx.gitRepoAssignment.create({

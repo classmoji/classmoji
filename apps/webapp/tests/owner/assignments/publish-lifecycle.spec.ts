@@ -51,6 +51,7 @@ async function attachGitRepo(classroomId: string, repositoryId: string, suffix: 
       provider: 'GITHUB',
       provider_id: `test-publish-repo-${suffix}`,
       name: `publish-lifecycle-${suffix}`,
+      setup_finished_at: new Date(),
     },
   });
 }

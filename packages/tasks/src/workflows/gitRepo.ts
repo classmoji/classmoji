@@ -567,6 +567,13 @@ export const createRepositoryTask = task({
       // Without this the student has a repo they can't open; fail the run.
       await addCollaboratorsToRepo(normalizedPayload);
 
+      // Everything the student needs is done: the repo is ready, and only now
+      // do Sync and the release job count it and open assignments in it. Set
+      // once (a retry leaves the time as it is). The project board below is
+      // optional, and the assignments are opened here or, failing that, by
+      // Sync, in a repo that is ready.
+      await withDatabaseRetry(() => ClassmojiService.gitRepo.markSetupFinished(studentRepo.id));
+
       if (
         normalizedPayload.repository.type === 'GROUP' &&
         // Github Projects boards have no GitLab counterpart.

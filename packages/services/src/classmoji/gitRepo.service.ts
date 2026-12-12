@@ -108,6 +108,19 @@ export const claim = async (
 };
 
 /**
+ * Marks a claimed repo ready (`setup_finished_at`, `isRepoSetUp`) once its
+ * creating run has finished everything the student needs. Only while unset,
+ * so a retry or a re-run never moves the time. Returns whether this call set it.
+ */
+export const markSetupFinished = async (gitRepoId: string): Promise<boolean> => {
+  const { count } = await getPrisma().gitRepo.updateMany({
+    where: { id: gitRepoId, setup_finished_at: null },
+    data: { setup_finished_at: new Date() },
+  });
+  return count > 0;
+};
+
+/**
  * Note a push the provider reported for this repo. Never moves backwards, so
  * a late-delivered older webhook cannot hide a newer push.
  */
@@ -308,13 +321,15 @@ export const findByStudent = async (repositoryId: string, userId: string) => {
  * A student's own repositories in a classroom: their individual repos and their
  * teams' repos, for published repositories only. Listed whether or not an
  * assignment uses them, so a repository handed out without one is still
- * somewhere a student can find it.
+ * somewhere a student can find it; listed only once set up (`isRepoSetUp`),
+ * so a link never leads to a repo they cannot open yet.
  */
 export const findForStudent = async (classroomId: string, userId: string) =>
   getPrisma().gitRepo.findMany({
     where: {
       classroom_id: classroomId,
       repository: { is_published: true },
+      setup_finished_at: { not: null },
       OR: [{ student_id: userId }, { team: { memberships: { some: { user_id: userId } } } }],
     },
     select: {
