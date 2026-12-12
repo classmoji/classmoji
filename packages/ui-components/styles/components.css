@@ -2,16 +2,8 @@
    Moved verbatim from apps/webapp/app/styles/global.css.
 
    These back the class-only shells in ../src (Button -> .btn/.btn-primary/
-   .btn-danger, Card -> .card, Pill -> .pill). Import this wherever those are
-   used or they render unstyled. Depends on ./tokens.css. */
-
-/* Card — the one real card/panel look */
-.card {
-  background: var(--panel);
-  border: 1px solid var(--line-cool);
-  border-radius: var(--r-xl);
-  box-shadow: var(--shadow-card);
-}
+   .btn-danger, Pill -> .pill). Import this wherever those are used or they
+   render unstyled. Depends on ./tokens.css. */
 
 /* Pill: the one badge shape, for every status, role, type and count label.
    Fully rounded, no border, its content's own case. `.pill` + `.pill-<hue>`;
@@ -454,22 +446,6 @@ html[data-theme='dark'] .evt:hover {
 }
 .sep {
   border-top: 1px solid var(--line-cool);
-}
-
-/* Avatar — 28px circle */
-.avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  font-size: 0.75rem;
-  font-weight: 600;
-  font-family: var(--font-sans);
-  letter-spacing: 0;
-  color: #ffffff;
-  flex-shrink: 0;
 }
 
 /* Row hover */

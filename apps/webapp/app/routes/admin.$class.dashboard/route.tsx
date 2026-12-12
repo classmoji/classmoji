@@ -4,11 +4,12 @@ import { Await, Link, useParams } from 'react-router';
 import { Skeleton } from 'antd';
 import { IconAlertCircle } from '@tabler/icons-react';
 import getPrisma from '@classmoji/database';
+import { Panel } from '@classmoji/ui-components';
 
 import { ClassmojiService, getGitProvider } from '@classmoji/services';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
-import { BannerDismissButton } from '~/components';
+import { BannerDismissButton, PageTitle } from '~/components';
 import InstallAppBanner from '~/components/features/InstallAppBanner';
 import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
@@ -164,7 +165,7 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full flex flex-col gap-4">
-      <h1 className="mt-2 mb-1 text-lg font-semibold text-ink-0">Dashboard</h1>
+      <PageTitle className="mt-2 mb-1">Dashboard</PageTitle>
 
       {activeClassAllowance && <ActiveClassLimitNotice allowance={activeClassAllowance} />}
 
@@ -276,7 +277,7 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <section className="rounded-2xl bg-panel ring-1 ring-line p-4 sm:p-5">
+                  <Panel as="section" className="p-4 sm:p-5">
                     <div className="flex items-center justify-between mb-2">
                       <h3 className="text-sm font-semibold text-ink-0">Submissions</h3>
                       <span className="text-xs text-ink-3">Last 10 days</span>
@@ -286,7 +287,7 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
                         recentRepositoryAssignments={recentRepositoryAssignments || []}
                       />
                     </div>
-                  </section>
+                  </Panel>
                   <Leaderboard students={leaderbord} />
                 </div>
 

@@ -4,9 +4,11 @@ import { IconFileText } from '@tabler/icons-react';
 import type { Route } from './+types/route';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
+import { Panel } from '@classmoji/ui-components';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
 import { loadPagesNav } from '~/utils/pagesNav.server';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
+import PageTitle from '~/components/ui/display/PageTitle';
 import {
   LexiconLink,
   PageViewPanel,
@@ -92,7 +94,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
 
   const Title = (
     <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-      <h1 className="text-lg font-semibold text-ink-1">Pages</h1>
+      <PageTitle>Pages</PageTitle>
       {hasLexicon && (
         <LexiconLink pagesUrl={pagesUrl} classSlug={classSlug} roleCeiling={roleCeiling} />
       )}
@@ -109,7 +111,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
     return (
       <div className="min-h-full relative">
         {Title}
-        <div className="min-h-[420px] overflow-hidden rounded-2xl bg-panel ring-1 ring-line">
+        <Panel className="min-h-[420px] overflow-hidden">
           <PageViewPanel
             variant="docked"
             pagesUrl={pagesUrl}
@@ -124,7 +126,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
             autoHeight
             roleCeiling={roleCeiling}
           />
-        </div>
+        </Panel>
       </div>
     );
   }
@@ -132,9 +134,9 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
   return (
     <div className="min-h-full relative">
       {Title}
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         {pages.length === 0 ? (
-          <div className="text-center py-12 text-ink-3">
+          <div className="text-center py-12 text-gray-500">
             <div className="font-medium">No pages yet</div>
             <div className="text-sm">Your instructor hasn&apos;t published any pages.</div>
           </div>
@@ -169,7 +171,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
             </ul>
           </>
         )}
-      </div>
+      </Panel>
     </div>
   );
 };

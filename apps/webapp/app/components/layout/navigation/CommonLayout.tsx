@@ -429,23 +429,20 @@ const CommonLayout = ({
         renderNavItem(item, `${categoryKey}-${index}`)
       );
 
-      // Lean nav is a short, flat list — skip the section labels/spacing that
-      // only make sense when the full set is grouped into sections. Expanded nav
-      // groups each category under a small muted label (no full-width rule);
-      // collapsed (icon-only) mode has no room for a label, so the extra top
-      // spacing alone carries the grouping.
-      // A student's list is short (Modules, Assignments, Regrade/Resubmit, Tokens…),
-      // so it is one flat list with no section labels.
-      const flat = role === 'STUDENT';
+      // Expanded nav groups each category under a small muted label (no
+      // full-width rule); collapsed (icon-only) mode has no room for a
+      // label, so the extra top spacing alone carries the grouping. Every
+      // role gets the same treatment — a student's list used to skip this
+      // (it reads short enough as one flat list), but that read parity with
+      // owner/assistant's own section headers instead.
       return (
-        <div key={categoryKey} className={flat ? '' : collapsed ? 'pt-3' : 'pt-5'}>
-          {!flat && !collapsed && (
+        <div key={categoryKey} className={collapsed ? 'pt-3' : 'pt-5'}>
+          {!collapsed && (
             <div className="px-3.5 mb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-4 select-none">
               {category.label}
             </div>
           )}
-          {/* A flat list gets more breathing room; the grouped full nav stays tight. */}
-          <div className={flat ? 'space-y-1.5' : 'space-y-0.5'}>{categoryItems}</div>
+          <div className="space-y-0.5">{categoryItems}</div>
         </div>
       );
     }),

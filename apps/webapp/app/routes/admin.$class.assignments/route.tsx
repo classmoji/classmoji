@@ -20,7 +20,7 @@ import { gitTerms } from '~/utils/gitWeb';
 import { loadQuizzesVisible, quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import { editMayRelease, openInExistingRepos } from '~/utils/assignmentRelease.server';
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
-import { ButtonNew, RequireRole } from '~/components';
+import { ButtonNew, RequireRole, PageTitle } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import AssignmentsStatsRow from '~/components/features/assignments/AssignmentsStatsRow';
@@ -558,9 +558,11 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
   // from the loader, not the display projection — for a REPO/FORM
   // assignment; a quiz has no such drawer (it's edited in the quiz form), so
   // its Edit still navigates to the per-assignment page, which redirects
-  // there. Publish posts to the repos route's action, OWNER-only
-  // (requireClassroomAdmin) — the teacher re-export of that route carries no
-  // action at all — so only an owner gets it.
+  // there. Both Edit and Publish are owner-only: the modal always posts to
+  // this route's own action (requireClassroomAdmin), and the teacher
+  // re-export carries no action at all — so a non-owner's submit would be
+  // refused server-side either way, but gating the affordance itself keeps
+  // this page's "no mutation UI" promise true for teachers and assistants.
   const rolePrefix = useLocation().pathname.split('/')[1] || 'admin';
   const isOwner = rolePrefix === 'admin';
   const { confirmPublishAssignment, pending } = useRepositoryActions(
@@ -571,7 +573,7 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Assignments</h1>
+        <PageTitle>Assignments</PageTitle>
         <RequireRole roles={['OWNER']}>
           <ButtonNew action={() => setFormOpen(true)}>New assignment</ButtonNew>
         </RequireRole>
@@ -622,7 +624,7 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
                 : false;
             const isDraft = row.status === 'DRAFT';
             return (
-              <TableActionButtons onEdit={editAssignment}>
+              <TableActionButtons onEdit={isOwner ? editAssignment : undefined}>
                 {isOwner && (isDraft || needsRepo) && (
                   <RowActionButton
                     icon={IconSend}

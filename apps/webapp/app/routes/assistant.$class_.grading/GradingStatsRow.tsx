@@ -1,4 +1,4 @@
-import { Pill } from '@classmoji/ui-components';
+import { Panel, Pill } from '@classmoji/ui-components';
 import { StatItem, RingChart, type AssignmentHealthRow } from '~/components/features/dashboard';
 
 interface GradingProgressItem {
@@ -30,7 +30,7 @@ const accuracyColor = (pct: number) => (pct <= 4 ? '#619462' : pct <= 8 ? '#D4A2
 
 /** Mean/median course grade, same pill as the gradebook's own Letter column. */
 const ClassAveragesCard = ({ summary }: { summary: ClassGradeSummary | null }) => (
-  <div className="min-w-0 flex flex-col rounded-2xl bg-panel ring-1 ring-line px-4 sm:px-5 py-4">
+  <Panel className="min-w-0 flex flex-col px-4 sm:px-5 py-4">
     <div className="text-xs font-medium text-ink-3">Class averages</div>
     {summary ? (
       <div className="flex items-start gap-6 mt-1">
@@ -54,7 +54,7 @@ const ClassAveragesCard = ({ summary }: { summary: ClassGradeSummary | null }) =
     ) : (
       <div className="text-xs text-ink-3 mt-1">No grades yet.</div>
     )}
-  </div>
+  </Panel>
 );
 
 // No breakdown popovers here — the "View all stats" drawer covers that detail for every card.

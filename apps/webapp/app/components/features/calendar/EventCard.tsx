@@ -289,7 +289,7 @@ const EventCard = ({
 
           {/* Creator */}
           {showCreator && event.creator && (
-            <div className="text-xs text-gray-500 dark:text-gray-500 pt-1 border-t border-gray-100 dark:border-neutral-700">
+            <div className="text-xs text-gray-500 dark:text-gray-500 pt-1 border-t border-line">
               Created by {event.creator.name || event.creator.login}
             </div>
           )}

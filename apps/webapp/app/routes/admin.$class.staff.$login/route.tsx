@@ -5,9 +5,8 @@ import { IconX, IconUserSearch, IconClock } from '@tabler/icons-react';
 
 import { useRouteDrawer, useDarkMode } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
-import { useCallout, Pill, RolePill } from '@classmoji/ui-components';
+import { Avatar, useCallout, Pill, RolePill } from '@classmoji/ui-components';
 import { StatsCard, Emoji } from '~/components';
-import UserAvatar from '~/components/shared/UserAvatar';
 import { mayViewAs, requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { resolveHighestMembership } from '@classmoji/auth/server';
 import { addAuditLog } from '~/utils/helpers';
@@ -276,7 +275,7 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
         <Card className="mb-4">
           <div className="flex items-start justify-between">
             <div className="flex items-center gap-4">
-              <UserAvatar
+              <Avatar
                 image={staffMember.avatar_url}
                 name={staffMember.name}
                 login={staffMember.login}

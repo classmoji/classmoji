@@ -1,6 +1,7 @@
 import { useOutlet } from 'react-router';
 import type { Route } from './+types/route';
 import { Logo, Button } from '@classmoji/ui-components';
+import InlineNotice from '~/components/ui/feedback/InlineNotice';
 import { requireSetupWizard } from '~/utils/setupWizard.server';
 import { buildManifest } from './manifest.ts';
 
@@ -45,11 +46,9 @@ const SetupPage = ({ loaderData }: Route.ComponentProps) => {
         </div>
 
         {error && (
-          <div className="mb-4 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
-            <p className="text-sm text-red-700 dark:text-red-400">
-              {errorMessages[error] ?? `Error: ${error}`}
-            </p>
-          </div>
+          <InlineNotice tone="error" className="mb-4" padding="0.75rem">
+            {errorMessages[error] ?? `Error: ${error}`}
+          </InlineNotice>
         )}
 
         <form method="POST" action="https://github.com/settings/apps/new" className="w-full">

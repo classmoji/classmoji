@@ -32,6 +32,7 @@ vi.mock('~/components', async () => ({
   IconMore: (await import('~/components/ui/buttons/IconMore')).default,
   RowTitleLink: (await import('~/components/ui/links/RowTitleLink')).default,
   RowActionAnchor: (await import('~/components/ui/buttons/RowActionAnchor')).default,
+  PageTitle: (await import('~/components/ui/display/PageTitle')).default,
 }));
 type MenuItem = { key?: string; type?: string; label?: ReactNode };
 // Same technique as ModuleCard.delete.test.tsx: render the Dropdown's menu

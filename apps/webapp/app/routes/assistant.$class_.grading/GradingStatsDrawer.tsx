@@ -6,6 +6,7 @@ import dayjs from 'dayjs';
 
 import { useDarkMode } from '~/hooks';
 import StatsGradingProgress from '~/components/shared/stats/StatsGradingProgress';
+import SectionRule from '~/components/ui/display/SectionRule';
 import AssignmentHeatmap, {
   medianGradeColorClass,
   type AssignmentHealthRow,
@@ -29,13 +30,10 @@ interface GradingStatsDrawerProps {
   taOpsRows: TaOpsRow[];
 }
 
-// Matches AssignmentFormModal's Section rule style, without the step number — this is a flat list, not a sequence of steps.
+// Uses the shared SectionRule, without a step number — this is a flat list, not a sequence of steps.
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
   <section className="flex flex-col gap-4">
-    <div className="flex items-center gap-2.5">
-      <span className="text-xs font-semibold uppercase tracking-wide text-ink-3">{title}</span>
-      <span className="h-px flex-1 bg-line" />
-    </div>
+    <SectionRule title={title} />
     {children}
   </section>
 );
@@ -143,7 +141,9 @@ const GradingStatsDrawer = ({
   const { isDarkMode } = useDarkMode();
 
   return (
-    <ConfigProvider theme={{ algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm }}>
+    <ConfigProvider
+      theme={{ algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm }}
+    >
       <Drawer
         title="All grading stats"
         placement="right"

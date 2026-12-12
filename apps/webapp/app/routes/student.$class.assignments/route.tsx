@@ -3,6 +3,7 @@ import { gitContextFor } from '~/utils/gitWeb';
 import { Await, useSearchParams } from 'react-router';
 import { Skeleton } from 'antd';
 import { namedAction } from '~/utils/namedAction.server';
+import PageTitle from '~/components/ui/display/PageTitle';
 import {
   ClassmojiService,
   type LinkedMaterial,
@@ -144,7 +145,7 @@ const StudentAssignments = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full">
-      <h1 className="mt-2 mb-4 text-lg font-semibold text-ink-1">Assignments</h1>
+      <PageTitle className="mt-2 mb-4">Assignments</PageTitle>
 
       <Suspense fallback={<Skeleton active paragraph={{ rows: 6 }} />}>
         <Await resolve={data} errorElement={null}>
