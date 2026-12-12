@@ -38,6 +38,11 @@ vi.mock('~/components', async () => ({
 vi.mock('~/hooks', () => ({
   useGlobalFetcher: () => ({ fetcher: { submit: vi.fn() }, notify: vi.fn() }),
   useDisclosure: () => ({ show: vi.fn(), close: vi.fn(), visible: false }),
+  useProportionalTable: ({ weights }: { weights: Record<string, number> }) => ({
+    columnWidths: Object.fromEntries(Object.keys(weights).map(key => [key, '10%'])),
+    containerProps: { ref: { current: null }, className: '', style: {} },
+    overlayProps: { className: '', 'aria-hidden': true },
+  }),
 }));
 
 vi.mock('~/constants', () => ({
