@@ -13,10 +13,10 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 10px;
+  padding: 1px 11px;
   border-radius: 9999px;
   border: none;
-  font-size: 0.7rem;
+  font-size: 0.675rem;
   font-weight: 500;
   line-height: 1.6;
   letter-spacing: normal;
