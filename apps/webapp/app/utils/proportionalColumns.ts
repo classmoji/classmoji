@@ -1,3 +1,5 @@
+import type { Key } from 'react';
+
 /**
  * A list table's columns as plain percentage widths, computed once from a
  * rough weight per column (bigger weight = more room) — pure CSS, no
@@ -49,4 +51,21 @@ export function proportionalTableMinWidth<K extends string>(
   const total = entries.reduce((sum, [, weight]) => sum + weight, 0);
   const required = entries.map(([key, weight]) => (mins[key] ?? 0) / (weight / total));
   return Math.ceil(Math.max(0, ...required));
+}
+
+/**
+ * The real `columns` array for a render, built from the SAME `activeKeys`
+ * passed to `useProportionalTable` — so a column gated on a role/permission
+ * (`canEdit`, `canManage`, a student/staff split) is excluded by naming it
+ * once, in `activeKeys`, rather than a second time by hand in the `columns`
+ * array itself. Two lists that should always agree but are kept in sync by
+ * hand will eventually drift; this is the one place that reads `activeKeys`
+ * to decide what actually renders.
+ */
+export function pickActiveColumns<T extends { key?: Key }>(
+  columns: T[],
+  activeKeys: readonly string[]
+): T[] {
+  const active = new Set(activeKeys);
+  return columns.filter(column => column.key !== undefined && active.has(String(column.key)));
 }

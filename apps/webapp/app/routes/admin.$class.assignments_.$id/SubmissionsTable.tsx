@@ -19,6 +19,7 @@ import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoj
 import { Avatar } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher, useProportionalTable } from '~/hooks';
+import { pickActiveColumns } from '~/utils/proportionalColumns';
 import useStore from '~/store';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import ImportedBadge from '~/components/features/repositories/ImportedBadge';
@@ -535,34 +536,20 @@ const SubmissionsTable = ({
         );
       },
     },
-    ...(autogradingEnabled
-      ? [
-          {
-            title: 'Autograding',
-            key: 'autograding',
-            width: columnWidths.autograding,
-            render: (_: unknown, repo: SubmissionsRepo) => (
-              <AutogradingResultPill
-                result={repo.autograding_result}
-                org={org}
-                repoName={repo.name}
-              />
-            ),
-          },
-        ]
-      : []),
-    ...(anyImported
-      ? [
-          {
-            title: 'Imported',
-            key: 'imported',
-            width: columnWidths.imported,
-            render: (_: unknown, repo: SubmissionsRepo) => (
-              <ImportedBadge metadata={repo.metadata} />
-            ),
-          },
-        ]
-      : []),
+    {
+      title: 'Autograding',
+      key: 'autograding',
+      width: columnWidths.autograding,
+      render: (_: unknown, repo: SubmissionsRepo) => (
+        <AutogradingResultPill result={repo.autograding_result} org={org} repoName={repo.name} />
+      ),
+    },
+    {
+      title: 'Imported',
+      key: 'imported',
+      width: columnWidths.imported,
+      render: (_: unknown, repo: SubmissionsRepo) => <ImportedBadge metadata={repo.metadata} />,
+    },
     {
       title: 'Issue',
       key: 'issue',
@@ -865,27 +852,20 @@ const SubmissionsTable = ({
         return <CenteredCell main={main} />;
       },
     },
-    ...(canDeleteSubmissions
-      ? [
-          {
-            title: '',
-            key: 'delete',
-            width: columnWidths.delete,
-            align: 'right' as const,
-            onCell: () => ({ style: { paddingLeft: 24 } }),
-            render: (_: unknown, repo: SubmissionsRepo) => {
-              const s = repo.submission;
-              if (!s) return null;
-              return (
-                <TableActionButtons
-                  onDelete={() => confirmDeleteSubmission(repo, s)}
-                  skipDeleteConfirm
-                />
-              );
-            },
-          },
-        ]
-      : []),
+    {
+      title: '',
+      key: 'delete',
+      width: columnWidths.delete,
+      align: 'right' as const,
+      onCell: () => ({ style: { paddingLeft: 24 } }),
+      render: (_: unknown, repo: SubmissionsRepo) => {
+        const s = repo.submission;
+        if (!s) return null;
+        return (
+          <TableActionButtons onDelete={() => confirmDeleteSubmission(repo, s)} skipDeleteConfirm />
+        );
+      },
+    },
   ];
 
   // Must match rowKey below.
@@ -960,7 +940,7 @@ const SubmissionsTable = ({
       <Table<SubmissionsRepo>
         dataSource={repos}
         rowKey="id"
-        columns={columns}
+        columns={pickActiveColumns(columns, activeColumnKeys)}
         tableLayout="fixed"
         rowHoverable={false}
         size="middle"

@@ -21,6 +21,7 @@ import FormStaff from './FormStaff';
 import UngradedChoice from './UngradedChoice';
 
 import { useGlobalFetcher, useDisclosure, useProportionalTable } from '~/hooks';
+import { pickActiveColumns } from '~/utils/proportionalColumns';
 import { ActionTypes } from '~/constants';
 import { mayViewAs, requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
@@ -403,55 +404,52 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
         );
       },
     },
-    // The whole actions column is dropped for a viewer who may not act: every
-    // control in it posts to this route's OWNER-only action or opens the
-    // OWNER-only detail drawer.
-    ...(canManage
-      ? [
-          {
-            title: 'Actions',
-            dataIndex: 'actions',
-            key: 'actions',
-            width: columnWidths.actions,
-            render: (_: unknown, member: StaffMember) => {
-              // With ungraded submissions at stake the removal needs a
-              // decision, which a popover has no room for — open the
-              // dialog instead. Otherwise TableActionButtons' own Popconfirm
-              // handles the confirm.
-              const atStake = ungradedAtStake(member, staff, ungradedByUser);
-              return (
-                <TableActionButtons
-                  onDelete={atStake > 0 ? undefined : () => removeStaffMember(member)}
-                  deleteLabel="Remove"
-                  deleteConfirmTitle={`Remove ${ROLE_LABEL[member.role].label}`}
-                  deleteConfirmDescription={removalDescription(member)}
-                >
-                  {/* Same roles the drawer offers it for: an owner viewing as
-                      another owner would be looking at their own shell, and
-                      the impersonation prefix only has an assistant and a
-                      teacher form. Platform admins only (canViewAs). */}
-                  {canViewAs && member.role !== 'OWNER' && (
-                    <RowActionButton
-                      icon={IconUserSearch}
-                      label="View as"
-                      onClick={() => handleImpersonate(member)}
-                      disabled={impersonating}
-                    />
-                  )}
-                  {atStake > 0 && (
-                    <RowActionButton
-                      icon={IconTrash}
-                      label="Remove"
-                      color="danger"
-                      onClick={() => openRemovalDialog(member, atStake)}
-                    />
-                  )}
-                </TableActionButtons>
-              );
-            },
-          },
-        ]
-      : []),
+    // The whole actions column is dropped for a viewer who may not act (see
+    // `activeStaffColumnKeys` above, which pickActiveColumns reads below):
+    // every control in it posts to this route's OWNER-only action or opens
+    // the OWNER-only detail drawer.
+    {
+      title: 'Actions',
+      dataIndex: 'actions',
+      key: 'actions',
+      width: columnWidths.actions,
+      render: (_: unknown, member: StaffMember) => {
+        // With ungraded submissions at stake the removal needs a
+        // decision, which a popover has no room for — open the
+        // dialog instead. Otherwise TableActionButtons' own Popconfirm
+        // handles the confirm.
+        const atStake = ungradedAtStake(member, staff, ungradedByUser);
+        return (
+          <TableActionButtons
+            onDelete={atStake > 0 ? undefined : () => removeStaffMember(member)}
+            deleteLabel="Remove"
+            deleteConfirmTitle={`Remove ${ROLE_LABEL[member.role].label}`}
+            deleteConfirmDescription={removalDescription(member)}
+          >
+            {/* Same roles the drawer offers it for: an owner viewing as
+                another owner would be looking at their own shell, and
+                the impersonation prefix only has an assistant and a
+                teacher form. Platform admins only (canViewAs). */}
+            {canViewAs && member.role !== 'OWNER' && (
+              <RowActionButton
+                icon={IconUserSearch}
+                label="View as"
+                onClick={() => handleImpersonate(member)}
+                disabled={impersonating}
+              />
+            )}
+            {atStake > 0 && (
+              <RowActionButton
+                icon={IconTrash}
+                label="Remove"
+                color="danger"
+                onClick={() => openRemovalDialog(member, atStake)}
+              />
+            )}
+          </TableActionButtons>
+        );
+      },
+    },
   ];
 
   return (
@@ -522,7 +520,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <div {...containerProps}>
           <Table
-            columns={columns}
+            columns={pickActiveColumns(columns, activeStaffColumnKeys)}
             dataSource={filteredStaff}
             // A person holding two roles here has one row per role, so the user id
             // alone is not unique across the table.

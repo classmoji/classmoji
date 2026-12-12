@@ -6,6 +6,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { IconCheck, IconEye } from '@tabler/icons-react';
 import { useGitContext } from '~/hooks/useGitWeb';
 import { useGlobalFetcher, useRole, useProportionalTable } from '~/hooks';
+import { pickActiveColumns } from '~/utils/proportionalColumns';
 import Emoji from '~/components/ui/display/Emoji';
 import EmojiGrader from '~/components/features/grading/EmojiGrader';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
@@ -130,9 +131,9 @@ const RegradeRequestsTable = ({
   const staffCanResolve = !isStudent && canResolve;
 
   // Student and Requests are a staff-only view of who else is asking —
-  // hidden for a student's own list, same as the columns array's own
-  // `hidden` below. Left out of `activeKeys` entirely so their width goes
-  // back to the rest instead of a column rendering as 0px.
+  // left out entirely for a student's own list (pickActiveColumns drops
+  // them below), so their width goes back to the rest instead of a column
+  // rendering as 0px.
   const activeRegradeColumnKeys: RegradeColumnKey[] = [
     ...(isStudent ? [] : (['student', 'student_count'] as const)),
     'assignment',
@@ -187,7 +188,6 @@ const RegradeRequestsTable = ({
       dataIndex: 'student',
       key: 'student',
       width: columnWidths.student,
-      hidden: isStudent,
       render: (student: RegradeRequestRowData['student']) => (
         <UserThumbnailView user={{ ...student, avatar_url: student.image ?? null }} />
       ),
@@ -198,7 +198,6 @@ const RegradeRequestsTable = ({
       key: 'student_count',
       width: columnWidths.student_count,
       align: 'center' as const,
-      hidden: isStudent,
       render: (student: RegradeRequestRowData['student']) => (
         <span className="font-semibold text-gray-700 dark:text-gray-300">
           {student._count.regrade_requests}
@@ -446,7 +445,7 @@ const RegradeRequestsTable = ({
           <Table
             rowKey="id"
             dataSource={requests}
-            columns={columns.filter(col => !col.hidden)}
+            columns={pickActiveColumns(columns, activeRegradeColumnKeys)}
             size="middle"
             rowHoverable={false}
             tableLayout="fixed"

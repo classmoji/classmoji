@@ -17,6 +17,7 @@ import { LexiconLink } from '~/components/features/pages';
 import SearchInput from '~/components/ui/inputs/SearchInput';
 import { closeLivePageForDelete } from '~/utils/collab.server';
 import { useGitWeb, useProportionalTable } from '~/hooks';
+import { pickActiveColumns } from '~/utils/proportionalColumns';
 import { adminLoader } from './loader.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
@@ -417,7 +418,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
         />
       ),
     },
-  ].filter(column => (activePagesColumnKeys as string[]).includes(column.key));
+  ];
 
   return (
     <div className="min-h-full">
@@ -456,7 +457,12 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       <div className="rounded-2xl overflow-hidden bg-panel ring-1 ring-line min-h-[calc(100vh-10rem)] p-5 sm:p-6">
         <div {...containerProps}>
           <Table
-            columns={columns as Parameters<typeof Table>[0]['columns']}
+            columns={
+              pickActiveColumns(
+                columns,
+                activePagesColumnKeys
+              ) as Parameters<typeof Table>[0]['columns']
+            }
             dataSource={filteredPages}
             rowKey="id"
             rowHoverable={false}

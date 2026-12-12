@@ -7,6 +7,7 @@ import type { PillHue } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { useProportionalTable } from '~/hooks';
 import { gitTerms } from '~/utils/gitWeb';
+import { pickActiveColumns } from '~/utils/proportionalColumns';
 import { withNavFrom } from '~/utils/navFrom';
 import { withPagesBackLink } from '~/utils/pagesBackLink';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
@@ -119,9 +120,11 @@ const ASSIGNMENT_COLUMN_WEIGHTS: Record<AssignmentColumnKey, number> = {
   // Weight's own sort arrows need noticeably more room than its one short
   // word alone would suggest, or "Weight" wraps mid-word.
   weight: 0.95,
-  release: 0.8,
-  due: 1.0,
-  graderDue: 0.8,
+  // Weight scaled up with each one's min below, so a longer date format
+  // doesn't also inflate the table's floor width.
+  release: 0.85,
+  due: 1.35,
+  graderDue: 0.85,
   status: 0.8,
   grades: 0.8,
   actions: 1.3,
@@ -134,9 +137,12 @@ const ASSIGNMENT_COLUMN_MINS: Partial<Record<AssignmentColumnKey, number>> = {
   target: 120,
   module: 120,
   weight: 90,
-  release: 90,
-  due: 120,
-  graderDue: 90,
+  // Measured at this table's font: the date-only format's worst case
+  // ("Wed May 31") is ~78px, the date-and-time one's ("Wed May 31, 12:00 AM")
+  // ~143px; both plus the cell's own padding, rounded up.
+  release: 95,
+  due: 160,
+  graderDue: 95,
   status: 90,
   grades: 90,
   actions: 140,
@@ -356,7 +362,7 @@ const AssignmentsTable = ({
   return (
     <div {...containerProps}>
       <Table
-        columns={columns.filter(c => c.key !== 'module' || showModuleColumn)}
+        columns={pickActiveColumns(columns, activeColumnKeys)}
         dataSource={assignments}
         rowKey="id"
         rowHoverable={false}

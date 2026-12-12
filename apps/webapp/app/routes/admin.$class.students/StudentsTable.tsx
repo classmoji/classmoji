@@ -3,6 +3,7 @@ import { Table, Tooltip } from 'antd';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher, useProportionalTable } from '~/hooks';
+import { pickActiveColumns } from '~/utils/proportionalColumns';
 import { useCallout, Panel, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 
@@ -81,9 +82,9 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
   const { fetcher, notify } = useGlobalFetcher();
   const callout = useCallout();
 
-  // Mirrors the columns array's own conditions below — a column left out of
-  // BOTH goes away cleanly (its width goes back to the rest) instead of
-  // rendering empty.
+  // The one place that decides which columns actually render (pickActiveColumns,
+  // below, reads this) — a column left out goes away cleanly (its width goes
+  // back to the rest) instead of rendering empty.
   const activeStudentsColumnKeys: StudentsColumnKey[] = [
     'name',
     ...(isOwner ? (['school_id', 'email'] as const) : []),
@@ -132,30 +133,27 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
     }
   };
 
-  // Contact columns are OWNER-only and are simply not built for anyone else —
-  // the underlying values are absent from the loader payload as well.
-  const contactColumns = isOwner
-    ? [
-        {
-          title: 'School ID',
-          dataIndex: 'school_id',
-          key: 'school_id',
-          width: columnWidths.school_id,
-          render: (id: string | null) => (
-            <span className="font-mono text-sm text-gray-700">{id}</span>
-          ),
-        },
-        {
-          title: 'Email',
-          dataIndex: 'email',
-          key: 'email',
-          width: columnWidths.email,
-          render: (email: string | null) => (
-            <span className="text-gray-700 truncate block">{email}</span>
-          ),
-        },
-      ]
-    : [];
+  // Contact columns are OWNER-only (see `activeStudentsColumnKeys` above,
+  // which pickActiveColumns reads below) — the underlying values are absent
+  // from the loader payload for anyone else as well.
+  const contactColumns = [
+    {
+      title: 'School ID',
+      dataIndex: 'school_id',
+      key: 'school_id',
+      width: columnWidths.school_id,
+      render: (id: string | null) => <span className="font-mono text-sm text-gray-700">{id}</span>,
+    },
+    {
+      title: 'Email',
+      dataIndex: 'email',
+      key: 'email',
+      width: columnWidths.email,
+      render: (email: string | null) => (
+        <span className="text-gray-700 truncate block">{email}</span>
+      ),
+    },
+  ];
 
   const statusColumn = {
     title: 'Status',
@@ -220,50 +218,47 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
       },
     },
     ...contactColumns,
-    ...(isGitLab ? [] : [statusColumn]),
+    statusColumn,
     // Every action here is OWNER-only AND admin-prefix-only: remove/revoke
     // post to the OWNER-gated action with a relative action path. Under the
     // assistant prefix none of those targets exist, so `canManage` — not
-    // `isOwner` — decides, and the column is left out entirely rather than
-    // rendered empty (its width goes back to the rest).
-    ...(canManage
-      ? [
-          {
-            title: 'Actions',
-            key: 'actions',
-            width: columnWidths.actions,
-            render: (_: unknown, student: Student) => {
-              // For invites, only show Remove action
-              if (student._isInvite) {
-                return (
-                  <TableActionButtons
-                    onDelete={() => removeStudent(student)}
-                    deleteLabel="Remove"
-                    deleteConfirmTitle="Remove Invite"
-                    deleteConfirmDescription="Are you sure you want to remove this invite?"
-                  />
-                );
-              }
+    // `isOwner` — decides (see `activeStudentsColumnKeys` above), and the
+    // column is left out entirely rather than rendered empty (its width
+    // goes back to the rest).
+    {
+      title: 'Actions',
+      key: 'actions',
+      width: columnWidths.actions,
+      render: (_: unknown, student: Student) => {
+        // For invites, only show Remove action
+        if (student._isInvite) {
+          return (
+            <TableActionButtons
+              onDelete={() => removeStudent(student)}
+              deleteLabel="Remove"
+              deleteConfirmTitle="Remove Invite"
+              deleteConfirmDescription="Are you sure you want to remove this invite?"
+            />
+          );
+        }
 
-              return (
-                <TableActionButtons
-                  onDelete={() => removeStudent(student)}
-                  deleteLabel="Remove"
-                  deleteConfirmTitle="Remove Student"
-                  deleteConfirmDescription="Are you sure you want to remove this student? This action cannot be undone."
-                />
-              );
-            },
-          },
-        ]
-      : []),
+        return (
+          <TableActionButtons
+            onDelete={() => removeStudent(student)}
+            deleteLabel="Remove"
+            deleteConfirmTitle="Remove Student"
+            deleteConfirmDescription="Are you sure you want to remove this student? This action cannot be undone."
+          />
+        );
+      },
+    },
   ];
 
   return (
     <Panel className="shadow-sm p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
       <div {...containerProps}>
         <Table
-          columns={columns}
+          columns={pickActiveColumns(columns, activeStudentsColumnKeys)}
           dataSource={students}
           rowKey={student => student.id}
           rowHoverable={false}

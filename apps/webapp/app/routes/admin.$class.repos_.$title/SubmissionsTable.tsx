@@ -28,6 +28,7 @@ import { ActionTypes } from '~/constants';
 import { CommitCount } from '~/components/features/analytics';
 import { Avatar, useCallout } from '@classmoji/ui-components';
 import { useGlobalFetcher, useProportionalTable } from '~/hooks';
+import { pickActiveColumns } from '~/utils/proportionalColumns';
 import useStore from '~/store';
 import ImportedBadge from '~/components/features/repositories/ImportedBadge';
 import ContributionsCell, {
@@ -130,15 +131,15 @@ const FIXED_COLUMN_WEIGHTS: Record<string, number> = {
   // without a matching weight bump its min/weight ratio would overtake the
   // per-assignment Grade column's as the table's binding (floor-setting)
   // column, ballooning the floor just to fit one date. At 1.4, lastPush
-  // (165/1.4 ≈ 118) still binds behind Grade (170/1.4 ≈ 121), so the floor
-  // is unchanged; confirmed live.
+  // (165/1.4 ≈ 118) still binds behind Grade (130/1.07 ≈ 121.5, below), so
+  // the floor is unchanged; confirmed live.
   lastPush: 1.4,
   // 0.85, not 0.7: its min had to grow for the header text (below), and
   // without a matching weight bump its min/weight ratio would overtake the
   // per-assignment Grade column's as the table's binding (floor-setting)
   // column — ballooning the whole table's floor width just to fit the word
-  // "Commits". At 0.85 Grade (170/1.4 ≈ 121) still binds ahead of Commits
-  // (100/0.85 ≈ 118), so the floor is unchanged; confirmed live.
+  // "Commits". At 0.85 Grade (130/1.07 ≈ 121.5, below) still binds ahead of
+  // Commits (100/0.85 ≈ 118), so the floor is unchanged; confirmed live.
   commits: 0.85,
   autograding: 1.0,
   contributions: 1.6,
@@ -314,9 +315,11 @@ const SubmissionsTable = ({
     if (!isIndividual) keys.push('contributions');
     if (anyImported) keys.push('imported');
     for (const a of assignments) keys.push(`s-${a.id}`, `g-${a.id}`, `gr-${a.id}`);
-    keys.push('actions');
+    // Its only control, Delete, is owner-only — left out entirely for a
+    // read-only viewer (assistant) rather than rendered as an empty cell.
+    if (canEdit) keys.push('actions');
     return keys;
-  }, [hasAssignments, isPushOnly, isIndividual, anyImported, assignments]);
+  }, [hasAssignments, isPushOnly, isIndividual, anyImported, assignments, canEdit]);
 
   const columnWeights = useMemo(() => {
     const weights: Record<string, number> = { ...FIXED_COLUMN_WEIGHTS, actions: ACTIONS_WEIGHT };
@@ -413,76 +416,52 @@ const SubmissionsTable = ({
         );
       },
     },
-    ...(!hasAssignments
-      ? []
-      : [
-          {
-            title: 'Commits',
-            key: 'commits',
-            width: columnWidths.commits,
-            render: (_: unknown, repo: SubmissionsRepo) => {
-              // The snapshot hangs off the submission row, so take the first one this
-              // repo has — every assignment on it shares the same git history.
-              const snapshot = assignments
-                .map(a => rowFor(repo, a.id)?.analytics_snapshot)
-                .find(sn => sn?.total_commits != null);
-              if (!snapshot) return <span className="text-ink-3">—</span>;
-              return (
-                <CommitCount
-                  snapshot={snapshot}
-                  href={web.commits(repo.name)}
-                  size="lg"
-                  className="text-sm!"
-                />
-              );
-            },
-          },
-        ]),
-    ...(isPushOnly || !hasAssignments
-      ? []
-      : [
-          {
-            title: 'Autograding',
-            key: 'autograding',
-            width: columnWidths.autograding,
-            render: (_: unknown, repo: SubmissionsRepo) => (
-              <AutogradingResultPill
-                result={repo.autograding_result}
-                org={org}
-                repoName={repo.name}
-              />
-            ),
-          },
-        ]),
-    ...(isIndividual
-      ? []
-      : [
-          {
-            title: 'Contributions',
-            key: 'contributions',
-            width: columnWidths.contributions,
-            render: (_: unknown, repo: SubmissionsRepo) => (
-              <ContributionsCell
-                stats={repo.contribution_stats ?? null}
-                error={repo.contributions_error ?? null}
-                calculatedAt={repo.contributions_calculated_at ?? null}
-                names={contributors}
-              />
-            ),
-          },
-        ]),
-    ...(anyImported
-      ? [
-          {
-            title: 'Imported',
-            key: 'imported',
-            width: columnWidths.imported,
-            render: (_: unknown, repo: SubmissionsRepo) => (
-              <ImportedBadge metadata={repo.metadata} />
-            ),
-          },
-        ]
-      : []),
+    // Whether each of these actually shows is decided once, in
+    // `activeColumnKeys` above — `pickActiveColumns` (below, at the real
+    // `columns` prop) is what drops it, not a second condition here.
+    {
+      title: 'Commits',
+      key: 'commits',
+      width: columnWidths.commits,
+      render: (_: unknown, repo: SubmissionsRepo) => {
+        // The snapshot hangs off the submission row, so take the first one this
+        // repo has — every assignment on it shares the same git history.
+        const snapshot = assignments
+          .map(a => rowFor(repo, a.id)?.analytics_snapshot)
+          .find(sn => sn?.total_commits != null);
+        if (!snapshot) return <span className="text-ink-3">—</span>;
+        return (
+          <CommitCount snapshot={snapshot} href={web.commits(repo.name)} size="lg" className="text-sm!" />
+        );
+      },
+    },
+    {
+      title: 'Autograding',
+      key: 'autograding',
+      width: columnWidths.autograding,
+      render: (_: unknown, repo: SubmissionsRepo) => (
+        <AutogradingResultPill result={repo.autograding_result} org={org} repoName={repo.name} />
+      ),
+    },
+    {
+      title: 'Contributions',
+      key: 'contributions',
+      width: columnWidths.contributions,
+      render: (_: unknown, repo: SubmissionsRepo) => (
+        <ContributionsCell
+          stats={repo.contribution_stats ?? null}
+          error={repo.contributions_error ?? null}
+          calculatedAt={repo.contributions_calculated_at ?? null}
+          names={contributors}
+        />
+      ),
+    },
+    {
+      title: 'Imported',
+      key: 'imported',
+      width: columnWidths.imported,
+      render: (_: unknown, repo: SubmissionsRepo) => <ImportedBadge metadata={repo.metadata} />,
+    },
   ];
 
   // Row-level actions. A row IS one student's (or team's) git repo, so these
@@ -833,7 +812,10 @@ const SubmissionsTable = ({
       <Table<SubmissionsRepo>
         dataSource={repos}
         rowKey="id"
-        columns={[...fixedColumns, ...assignmentColumns, actionsColumn]}
+        columns={pickActiveColumns(
+          [...fixedColumns, ...assignmentColumns, actionsColumn],
+          activeColumnKeys
+        )}
         rowHoverable={false}
         tableLayout="fixed"
         pagination={{ pageSize: 100, hideOnSinglePage: true }}

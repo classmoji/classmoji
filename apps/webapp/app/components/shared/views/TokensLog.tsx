@@ -6,6 +6,7 @@ import { transactionAssignmentTitle } from '@classmoji/utils';
 import { Avatar, Pill, type PillHue } from '@classmoji/ui-components';
 
 import { useRole, useGlobalFetcher, useProportionalTable } from '~/hooks';
+import { pickActiveColumns } from '~/utils/proportionalColumns';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
 /** A transaction's description, icon-only — same filled-bubble treatment as
@@ -310,7 +311,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
     <div {...containerProps} className={`${containerProps.className} cm-proportional-table--no-sticky`}>
       <Table
         dataSource={transactions}
-        columns={columns.filter(c => (activeColumnKeys as string[]).includes(c.key))}
+        columns={pickActiveColumns(columns, activeColumnKeys)}
         rowHoverable={false}
         size="small"
         tableLayout="fixed"
