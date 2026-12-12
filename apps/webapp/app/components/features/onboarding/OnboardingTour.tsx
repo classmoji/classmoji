@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useFetcher, useLocation, useNavigate, useRouteLoaderData } from 'react-router';
 import { Tour, Button } from 'antd';
+import { Button as ClassmojiButton } from '@classmoji/ui-components';
 import type { TourProps } from 'antd';
 import { useUser } from '~/hooks';
 import useStore from '~/store';
@@ -344,9 +345,9 @@ export function OnboardingTour() {
       actionsRender={(origin, info) =>
         info.current === lastStep ? (
           <div style={{ display: 'flex', gap: 8 }}>
-            <Button size="small" onClick={endTour}>
+            <ClassmojiButton className="btn-sm" onClick={endTour}>
               Skip for now
-            </Button>
+            </ClassmojiButton>
             <Button size="small" type="primary" onClick={finishLanding} loading={provisioning}>
               {provisioning ? 'Setting up your example course…' : 'Let’s go!'}
             </Button>

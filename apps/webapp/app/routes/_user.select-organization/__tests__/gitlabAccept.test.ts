@@ -86,6 +86,7 @@ vi.mock('~/hooks', () => ({ useUser: vi.fn(), useDisclosure: vi.fn(), useGlobalF
 vi.mock('~/store', () => ({ default: vi.fn() }));
 vi.mock('~/components/features/landing', () => ({ ClassroomsLandingScreen: () => null }));
 vi.mock('~/components/features/survey', () => ({ SurveyPrompt: () => null }));
+vi.mock('~/components', () => ({ BannerDismissButton: () => null }));
 
 const { loader } = await import('../route.tsx');
 

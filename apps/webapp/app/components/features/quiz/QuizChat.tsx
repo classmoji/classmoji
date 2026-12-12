@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRevalidator } from 'react-router';
-import { Avatar, Button, Skeleton, Space, Typography } from 'antd';
+import { Avatar, Skeleton, Space, Typography } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import { UserOutlined } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
@@ -1908,7 +1909,7 @@ export function QuizTranscript({
             <Bubble variant="assistant">
               <p className="my-1">{errorLine}</p>
               {onRetryStart && (
-                <Button size="small" className="mt-2" onClick={onRetryStart}>
+                <Button className="btn-sm mt-2" onClick={onRetryStart}>
                   Start again
                 </Button>
               )}

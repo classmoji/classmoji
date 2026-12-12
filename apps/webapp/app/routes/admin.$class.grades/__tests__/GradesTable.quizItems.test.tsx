@@ -22,6 +22,7 @@ import type { GradedItem } from '@classmoji/utils';
 vi.mock('~/components/features/grading/EmojiGrader', () => ({ default: () => null }));
 vi.mock('~/components', () => ({
   UserThumbnailView: ({ user }: { user: { name: string | null } }) => <span>{user.name}</span>,
+  DisclosureChevronButton: () => null,
 }));
 vi.mock('~/hooks', () => ({ useDarkMode: () => ({ isDarkMode: false }) }));
 vi.mock('~/components/ui/display/Emoji', () => ({

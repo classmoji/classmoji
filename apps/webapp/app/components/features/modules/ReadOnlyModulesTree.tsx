@@ -2,8 +2,6 @@ import { useMemo, useState } from 'react';
 import { Table } from 'antd';
 import {
   IconBrandGithub,
-  IconChevronDown,
-  IconChevronUp,
   IconFileText,
   IconFolder,
   IconFolderOpen,
@@ -12,6 +10,7 @@ import {
   IconRobot,
 } from '@tabler/icons-react';
 import { isClosed } from '@classmoji/utils';
+import { DisclosureChevronButton } from '~/components';
 import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import { PageLink } from '~/components/features/pages';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
@@ -316,17 +315,14 @@ const ReadOnlyModulesTree = ({
         return (
           <div className="flex items-center gap-2" style={{ paddingLeft: record.level * 24 }}>
             {hasChildren ? (
-              <button
-                type="button"
-                aria-label={isExpanded ? 'Collapse' : 'Expand'}
+              <DisclosureChevronButton
+                expanded={isExpanded}
+                label={isExpanded ? 'Collapse' : 'Expand'}
                 onClick={e => {
                   e.stopPropagation();
                   toggle();
                 }}
-                className="shrink-0 inline-flex text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-              >
-                {isExpanded ? <IconChevronUp size={16} /> : <IconChevronDown size={16} />}
-              </button>
+              />
             ) : (
               <span className="shrink-0 w-4" />
             )}
@@ -338,17 +334,12 @@ const ReadOnlyModulesTree = ({
                 pageId={record.pageId}
                 title={typeof record.name === 'string' ? record.name : ''}
                 href={record.href}
-                className="text-sky-600 hover:text-sky-700 dark:text-sky-400"
+                className="text-ink-1"
               >
                 {record.name}
               </PageLink>
             ) : record.href ? (
-              <a
-                href={record.href}
-                target="_blank"
-                rel="noreferrer"
-                className="text-sky-600 hover:text-sky-700 dark:text-sky-400"
-              >
+              <a href={record.href} target="_blank" rel="noreferrer" className="text-ink-1">
                 {record.name}
               </a>
             ) : (

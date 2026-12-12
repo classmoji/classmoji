@@ -363,8 +363,8 @@ describe('ResourceLink', () => {
     // layered utility, so the three rows read as two colours without the `!`.
     for (const resource of [page, deck, assignment]) {
       const html = render(resource, STAFF, 'list');
-      expect(html).toContain('text-blue-600!');
-      expect(html).toContain('dark:text-blue-400!');
+      expect(html).toContain('text-ink-1!');
+      expect(html).toContain('hover:text-ink-0!');
     }
   });
 

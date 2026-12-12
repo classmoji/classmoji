@@ -1,14 +1,13 @@
 import { useMemo, useState } from 'react';
-import { useLocation, useParams } from 'react-router';
-import { IconLoader2 } from '@tabler/icons-react';
+import { useLocation, useNavigate, useParams } from 'react-router';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
+import { IconLoader2, IconSend } from '@tabler/icons-react';
+import { useGitWeb } from '~/hooks/useGitWeb';
 import { namedAction } from '~/utils/namedAction.server';
 import { feedbackPlaceRefusal, openToStudents, titleToIdentifier } from '@classmoji/utils';
 
-import {
-  ClassmojiService,
-  type CourseworkType,
-  type LinkedMaterial,
-} from '@classmoji/services';
+import { ClassmojiService, type CourseworkType, type LinkedMaterial } from '@classmoji/services';
 import { assignmentCreateIdsRefusal, isScopedId } from '@classmoji/services/scoped-id';
 import {
   requireClassroomAdmin,
@@ -23,6 +22,7 @@ import { editMayRelease, openInExistingRepos } from '~/utils/assignmentRelease.s
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import { ButtonNew, RequireRole } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
+import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import AssignmentsStatsRow from '~/components/features/assignments/AssignmentsStatsRow';
 import AssignmentsTabsCard, {
   type AssignmentRow,
@@ -178,6 +178,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       dueThisWeek,
     },
     rows,
+    // The raw rows (not the display projection above), so Edit can open the
+    // same AssignmentFormModal drawer in place for a REPO/FORM assignment
+    // instead of navigating away first (a quiz's own form has no such
+    // drawer, so its Edit still navigates — see the component below).
+    assignments: visible as unknown as AssignmentRowData[],
     // For the "New assignment" drawer (owner only): the same shape ModuleCard
     // feeds AssignmentFormModal, but with no module preset, so it shows the
     // module picker.
@@ -534,6 +539,7 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
   const {
     counts,
     rows,
+    assignments,
     modules,
     repositories,
     pages,
@@ -544,17 +550,23 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
   } = loaderData;
   const { class: classSlug } = useParams();
   const [formOpen, setFormOpen] = useState(false);
+  const [editingAssignment, setEditingAssignment] = useState<AssignmentRowData | null>(null);
   const formSet = useMemo(() => new Set(boundFormIds), [boundFormIds]);
 
-  // Sync acts on the repository a REPO assignment submits through, via the
-  // repositories route's action — the same one the Repositories page and
-  // Modules' per-assignment Sync post to (ModuleCard), so the surfaces cannot
-  // drift. That action is OWNER-only (requireClassroomAdmin): the teacher
-  // re-export of the repos route carries no action at all, so the button only
-  // renders under /admin, same as Modules' canEdit.
+  const navigate = useNavigate();
+  // Edit opens the same AssignmentFormModal drawer in place — the raw row
+  // from the loader, not the display projection — for a REPO/FORM
+  // assignment; a quiz has no such drawer (it's edited in the quiz form), so
+  // its Edit still navigates to the per-assignment page, which redirects
+  // there. Publish posts to the repos route's action, OWNER-only
+  // (requireClassroomAdmin) — the teacher re-export of that route carries no
+  // action at all — so only an owner gets it.
   const rolePrefix = useLocation().pathname.split('/')[1] || 'admin';
   const isOwner = rolePrefix === 'admin';
-  const { confirmSync, pending } = useRepositoryActions(`/${rolePrefix}/${classSlug}/repos`);
+  const { confirmPublishAssignment, pending } = useRepositoryActions(
+    `/${rolePrefix}/${classSlug}/repos`
+  );
+  const web = useGitWeb();
 
   return (
     <div className="min-h-full">
@@ -579,24 +591,55 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
           showGraders={false}
           showActions
           narrowDue
-          renderRowAction={row =>
-            isOwner && row.type === 'REPO' && row.repositoryId ? (
-              pending?.id === row.repositoryId ? (
+          renderRowAction={row => {
+            const editAssignment = () => {
+              const found = assignments.find(a => a.id === row.assignmentId && a.type !== 'QUIZ');
+              if (found) {
+                setEditingAssignment(found);
+                return;
+              }
+              navigate(
+                withNavFrom(
+                  `/${rolePrefix}/${classSlug}/assignments/${row.assignmentId}?edit=1`,
+                  'assignments'
+                )
+              );
+            };
+            if (pending && (pending.id === row.assignmentId || pending.id === row.repositoryId)) {
+              return (
                 <span className="inline-flex items-center gap-1.5 text-sm text-ink-3">
                   <IconLoader2 size={14} className="animate-spin" />
                   {pending.label}
                 </span>
-              ) : (
-                <button
-                  type="button"
-                  className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-                  onClick={() => confirmSync(row.repositoryId!)}
-                >
-                  Sync
-                </button>
-              )
-            ) : null
-          }
+              );
+            }
+            // Sync (pushing updated repo content) acts on the repository,
+            // not the assignment, and lives only on the Repositories page
+            // now — nothing to offer here once published.
+            const needsRepo =
+              row.type === 'REPO' && row.repositoryId
+                ? !(repositories.find(r => r.id === row.repositoryId)?.is_published ?? false)
+                : false;
+            const isDraft = row.status === 'DRAFT';
+            return (
+              <TableActionButtons onEdit={editAssignment}>
+                {isOwner && (isDraft || needsRepo) && (
+                  <RowActionButton
+                    icon={IconSend}
+                    label={isDraft ? 'Publish' : `Create ${web.isGitLab ? 'projects' : 'repos'}`}
+                    onClick={() =>
+                      confirmPublishAssignment(row.assignmentId, {
+                        needsRepo,
+                        assignmentPublished: !isDraft,
+                        kind: row.type,
+                        opensAt: row.opensAt,
+                      })
+                    }
+                  />
+                )}
+              </TableActionButtons>
+            );
+          }}
         />
       </div>
 
@@ -611,6 +654,20 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
         slides={slides}
         boundFormIds={formSet}
         assignment={null}
+        tags={tags}
+      />
+
+      <AssignmentFormModal
+        open={editingAssignment !== null}
+        onClose={() => setEditingAssignment(null)}
+        classSlug={classSlug!}
+        modules={modules}
+        repositories={repositories}
+        forms={forms}
+        pages={pages}
+        slides={slides}
+        boundFormIds={formSet}
+        assignment={editingAssignment}
         tags={tags}
       />
     </div>

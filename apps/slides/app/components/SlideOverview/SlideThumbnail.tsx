@@ -114,7 +114,8 @@ export default function SlideThumbnail({
             <Popconfirm
               title="Delete this slide?"
               okText="Delete"
-              okButtonProps={{ danger: true }}
+              okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
               cancelText="Cancel"
               placement="bottom"
               onConfirm={() => onDelete?.()}

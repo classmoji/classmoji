@@ -1,14 +1,30 @@
 import { Link, useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
-import { App, Table, Button, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
-import { useCallout, Pill } from '@classmoji/ui-components';
-import { IconEye, IconClock, IconTrophy, IconChevronLeft } from '@tabler/icons-react';
+import {
+  App,
+  Table,
+  Tooltip,
+  Badge,
+  Space,
+  Modal,
+  Select,
+  Spin,
+  Button as AntButton,
+} from 'antd';
+import { useCallout, Button, Pill } from '@classmoji/ui-components';
+import { IconEye, IconClock, IconTrophy } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { TrophyOutlined, PlayCircleOutlined, ClearOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
-import { UserThumbnailView, SectionHeader, QuizLateWaiverButton } from '~/components';
+import {
+  BackButton,
+  RowActionButton,
+  UserThumbnailView,
+  SectionHeader,
+  QuizLateWaiverButton,
+} from '~/components';
 import Emoji from '~/components/ui/display/Emoji';
 import {
   CountedEmoji,
@@ -696,16 +712,11 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       title: 'Actions',
       width: 120,
       render: (_: unknown, record: QuizAttempt) => (
-        <Tooltip title="View Attempt">
-          <Button
-            type="default"
-            size="small"
-            icon={<IconEye size={18} />}
-            onClick={() => handleViewAttempt(record.id)}
-          >
-            View
-          </Button>
-        </Tooltip>
+        <RowActionButton
+          icon={IconEye}
+          label="View"
+          onClick={() => handleViewAttempt(record.id)}
+        />
       ),
     },
   ];
@@ -885,12 +896,9 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <div className="flex items-center gap-2 min-w-0">
-          <Button
-            type="text"
-            className="text-gray-600! hover:text-gray-900! dark:text-gray-100! dark:hover:text-white!"
-            icon={<IconChevronLeft size={20} />}
+          <BackButton
             onClick={() => navigate(backTo)}
-            aria-label={`Back to ${backLabel.toLowerCase()}`}
+            label={`Back to ${backLabel.toLowerCase()}`}
           />
           <Link to={backTo} className="text-sm text-ink-2 hover:text-ink-1 shrink-0">
             {backLabel}
@@ -902,7 +910,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
         <Space>
           {adminAttempt && (
             <Tooltip title="Clear all your preview attempts for this quiz">
-              <Button
+              <AntButton
                 icon={<ClearOutlined />}
                 onClick={handleClearMyAttempts}
                 loading={
@@ -910,11 +918,12 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
                 }
               >
                 Clear My Attempts
-              </Button>
+              </AntButton>
             </Tooltip>
           )}
           <Tooltip title="Preview this quiz as a student">
-            <Button type="primary" icon={<PlayCircleOutlined />} onClick={handlePreviewQuiz}>
+            <Button variant="primary" onClick={handlePreviewQuiz}>
+              <PlayCircleOutlined />
               Preview Quiz
             </Button>
           </Tooltip>

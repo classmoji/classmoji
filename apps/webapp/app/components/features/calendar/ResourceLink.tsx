@@ -291,9 +291,7 @@ export type ResourceLinkVariant = 'list' | 'row' | 'chip';
  * `<button>` there (the peek drawer) while a deck and an assignment are
  * anchors, so the three rows of one list read as two different colours.
  */
-export const LIST_LINK_CLASS =
-  'flex items-center gap-2 text-sm text-blue-600! hover:text-blue-800! ' +
-  'dark:text-blue-400! dark:hover:text-blue-300!';
+export const LIST_LINK_CLASS = 'flex items-center gap-2 text-sm text-ink-1! hover:text-ink-0!';
 
 const VARIANT_CLASS: Record<ResourceLinkVariant, string> = {
   list: LIST_LINK_CLASS,

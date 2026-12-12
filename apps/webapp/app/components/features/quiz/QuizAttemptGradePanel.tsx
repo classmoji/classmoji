@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useFetcher, useLocation } from 'react-router';
 import { App, Button, Input } from 'antd';
 import dayjs from 'dayjs';
-import { useCallout, Pill } from '@classmoji/ui-components';
+import { Button as ClassmojiButton, useCallout, Pill } from '@classmoji/ui-components';
 import type { StaffAttemptGradePanel } from '~/utils/quizPayloads';
 import Emoji from '~/components/ui/display/Emoji';
 import { LateChip, LateWaivedChip, NeedsRemapChip } from './QuizGradeEmoji';
@@ -289,9 +289,9 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
     <div className="flex items-center justify-between border-b border-stone-200 px-4 py-2.5 dark:border-neutral-800">
       <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">Instructor</span>
       {canEdit && !editing && (grade?.adjusted || panel.comment) && (
-        <Button size="small" onClick={() => setEditing(true)}>
+        <ClassmojiButton className="btn-sm" onClick={() => setEditing(true)}>
           Edit
-        </Button>
+        </ClassmojiButton>
       )}
     </div>
   );
@@ -346,7 +346,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
           />
         </div>
         <div className="mt-3 flex justify-end gap-2">
-          <Button
+          <ClassmojiButton
             onClick={() => {
               setEditing(false);
               setPick(savedPick);
@@ -355,7 +355,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
             disabled={busy}
           >
             Cancel
-          </Button>
+          </ClassmojiButton>
           <Button type="primary" onClick={save} loading={busy} data-testid="quiz-adjust-save">
             Save
           </Button>
@@ -422,10 +422,10 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
         </span>
         {canEdit && (
           <div className="flex gap-2">
-            <Button onClick={() => setEditing(true)} data-testid="quiz-adjust-open">
+            <ClassmojiButton onClick={() => setEditing(true)} data-testid="quiz-adjust-open">
               Adjust score
-            </Button>
-            <Button onClick={() => setEditing(true)}>Add comment</Button>
+            </ClassmojiButton>
+            <ClassmojiButton onClick={() => setEditing(true)}>Add comment</ClassmojiButton>
           </div>
         )}
       </div>

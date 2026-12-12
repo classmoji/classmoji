@@ -49,10 +49,20 @@ const darkTheme = {
       colorBgContainer: BRAND,
       colorText: BRAND_TEXT,
       colorBorder: BRAND,
+      // Button's `algorithm: true` derives its real hover colour straight
+      // from colorPrimary with antd's own lighten/darken, ignoring these
+      // keys entirely (see config/antd.ts) — the real fix is antd.css's CSS
+      // variable override, not a token here.
       colorBgContainerHover: BRAND_LIGHT,
       colorTextHover: BRAND_TEXT,
       colorBorderHover: BRAND_LIGHT,
       primaryColor: BRAND_TEXT,
+      // Without this, a solid primary button's own text renders in
+      // primaryColor (BRAND_TEXT, black — meant for type="text" buttons and
+      // FloatButton's bright-lime launcher) on the dark green fill: black on
+      // green, a real contrast bug. config/antd.ts's light theme already
+      // sets this to counteract the same thing; dark never did.
+      colorTextLightSolid: '#ffffff',
       defaultHoverColor: BRAND_TEXT,
       defaultBg: '#262626',
       defaultBorderColor: '#404040',

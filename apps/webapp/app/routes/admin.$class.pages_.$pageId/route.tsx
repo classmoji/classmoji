@@ -1,12 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import {
-  IconChevronDown,
-  IconChevronLeft,
-  IconEyeOff,
-  IconLink,
-  IconLock,
-  IconWorld,
-} from '@tabler/icons-react';
+import { IconChevronDown, IconEyeOff, IconLink, IconLock, IconWorld } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { Dropdown, Select } from 'antd';
 import dayjs from 'dayjs';
@@ -14,7 +7,7 @@ import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
 import { Pill, useCallout } from '@classmoji/ui-components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
-import { RecentViewers } from '~/components';
+import { BackButton, RecentViewers } from '~/components';
 import { RecentViewersContext } from '~/components/layout/navigation/CommonLayout';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import {
@@ -494,16 +487,12 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               aria-label="Breadcrumb"
               className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
             >
-              <button
-                type="button"
+              <BackButton
                 onClick={() => navigate(crumbPath)}
-                className="hover:text-ink-1"
-                aria-label={
+                label={
                   assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'
                 }
-              >
-                <IconChevronLeft size={18} />
-              </button>
+              />
               <Link to={crumbPath} className="hover:text-ink-1 truncate max-w-[16rem]">
                 {assignment ? assignment.title : module ? 'Modules' : 'Pages'}
               </Link>

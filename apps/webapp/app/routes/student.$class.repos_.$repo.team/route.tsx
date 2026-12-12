@@ -1,11 +1,13 @@
-import { Button, Card, Input, Avatar, Empty } from 'antd';
+import { Button as AntdButton, Card, Input, Avatar, Empty } from 'antd';
 import { IconUsers, IconUserPlus, IconLogout, IconPlus } from '@tabler/icons-react';
 import { useState, useEffect, useContext } from 'react';
-import { useFetcher, Link } from 'react-router';
+import { useFetcher } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
 import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider, isReservedSlug } from '@classmoji/services';
-import { useCallout, Pill } from '@classmoji/ui-components';
+import { Button, useCallout, Pill } from '@classmoji/ui-components';
+import BackNavLink from '~/components/ui/links/BackNavLink';
+import { ButtonNew } from '~/components';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
@@ -471,12 +473,9 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <Link
-        to={`/student/${classSlug}/dashboard`}
-        className="text-blue-600 hover:underline mb-4 inline-block"
-      >
-        ← Back to dashboard
-      </Link>
+      <BackNavLink to={`/student/${classSlug}/dashboard`} className="mb-4">
+        Back to dashboard
+      </BackNavLink>
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <h1 className="text-lg font-semibold text-ink-1 truncate">
@@ -528,15 +527,16 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
               </div>
             </div>
             {!deadlinePassed && (
-              <Button
+              <AntdButton
                 type="primary"
                 danger
+                className="btn btn-danger"
                 icon={<IconLogout size={16} />}
                 onClick={handleLeaveTeam}
                 loading={isSubmitting}
               >
                 Leave Team
-              </Button>
+              </AntdButton>
             )}
           </div>
         </Card>
@@ -565,21 +565,15 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                   onPressEnter={handleCreateTeam}
                   disabled={isSubmitting}
                 />
-                <Button type="primary" onClick={handleCreateTeam} loading={isSubmitting}>
+                <AntdButton type="primary" onClick={handleCreateTeam} loading={isSubmitting}>
                   Create
-                </Button>
+                </AntdButton>
                 <Button onClick={() => setShowCreateForm(false)} disabled={isSubmitting}>
                   Cancel
                 </Button>
               </div>
             ) : (
-              <Button
-                type="primary"
-                icon={<IconPlus size={16} />}
-                onClick={() => setShowCreateForm(true)}
-              >
-                Create New Team
-              </Button>
+              <ButtonNew action={() => setShowCreateForm(true)}>New team</ButtonNew>
             )}
           </Card>
 
@@ -605,14 +599,14 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
                     key={team.id}
                     title={team.name}
                     action={
-                      <Button
+                      <AntdButton
                         type="primary"
                         onClick={() => handleJoinTeam(team.id)}
                         loading={isSubmitting}
                         disabled={isFull(team)}
                       >
                         {isFull(team) ? 'Full' : 'Join'}
-                      </Button>
+                      </AntdButton>
                     }
                     description={
                       <div className="flex items-center gap-3">

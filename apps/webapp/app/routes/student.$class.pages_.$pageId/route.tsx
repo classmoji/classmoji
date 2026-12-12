@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
-import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
+import { useLocation, useNavigate } from 'react-router';
+import { IconChevronRight } from '@tabler/icons-react';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
 import { loadPagesNav } from '~/utils/pagesNav.server';
+import { BackButton, TextLink } from '~/components';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import {
   LEXICON_TITLE,
@@ -111,7 +112,8 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
     ? `/${rolePrefix}/${classSlug}/assignments/${assignment.id}${assignment.from ? `?from=${assignment.from}` : ''}`
     : null;
   const crumbPath =
-    assignmentPath ?? (module ? `/${rolePrefix}/${classSlug}/modules` : `/${rolePrefix}/${classSlug}/pages`);
+    assignmentPath ??
+    (module ? `/${rolePrefix}/${classSlug}/modules` : `/${rolePrefix}/${classSlug}/pages`);
 
   const [current, setCurrent] = useState({ pageId: page.id, title: page.title });
   // Set while the frame shows the class's Lexicon page, which is no page: the
@@ -146,17 +148,15 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
         aria-label="Breadcrumb"
         className="flex items-center gap-1.5 mt-2 mb-4 text-sm text-gray-500 dark:text-gray-400 flex-wrap"
       >
-        <button
-          type="button"
+        <BackButton
           onClick={() => navigate(crumbPath)}
-          className="hover:text-gray-800 dark:hover:text-gray-200"
-          aria-label={assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'}
-        >
-          <IconChevronLeft size={16} className="shrink-0" />
-        </button>
-        <Link to={crumbPath} className="hover:text-gray-800 dark:hover:text-gray-200 truncate max-w-[16rem]">
+          label={assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'}
+          size={16}
+          className="hover:text-accent"
+        />
+        <TextLink to={crumbPath} className="truncate max-w-[16rem]">
           {assignment ? assignment.title : module ? 'Modules' : 'Pages'}
-        </Link>
+        </TextLink>
         {!assignment && module && (
           <>
             <IconChevronRight size={14} className="shrink-0 text-gray-400 dark:text-gray-600" />

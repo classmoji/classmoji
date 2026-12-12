@@ -19,9 +19,16 @@ vi.mock('~/utils/helpers', () => ({
 }));
 vi.mock('~/utils/collab.server', () => ({ closeLivePageForDelete: vi.fn() }));
 vi.mock('../loader.server', () => ({ adminLoader: vi.fn() }));
-vi.mock('~/components', () => ({ TableActionButtons: () => null, RecentViewers: () => null }));
+vi.mock('~/components', async () => ({
+  TableActionButtons: () => null,
+  RecentViewers: () => null,
+  RowTitleLink: (await import('~/components/ui/links/RowTitleLink')).default,
+}));
 vi.mock('~/hooks', () => ({ useGitWeb: () => null, useDarkMode: () => ({ isDarkMode: false }) }));
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: () => {} }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
+  useCallout: () => ({ show: () => {} }),
+}));
 
 import AdminPages from '../route';
 

@@ -1,9 +1,10 @@
-import { Button, Form, Input } from 'antd';
+import { Form, Input } from 'antd';
 import { useState } from 'react';
 
 import { namedAction } from '~/utils/namedAction.server';
 
 import { ClassmojiService } from '@classmoji/services';
+import { Button } from '@classmoji/ui-components';
 import { SettingSection } from '~/components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher } from '~/hooks';
@@ -75,7 +76,7 @@ const SettingsExtensions = ({ loaderData }: Route.ComponentProps) => {
       </SettingSection>
 
       <div className="flex justify-end">
-        <Button type="primary" onClick={saveExtensionSettings}>
+        <Button variant="primary" onClick={saveExtensionSettings}>
           Save
         </Button>
       </div>

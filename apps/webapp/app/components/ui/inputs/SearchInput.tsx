@@ -24,7 +24,7 @@ const SearchInput = ({
 }: SearchInputProps) => {
   return (
     <Input
-      className={className}
+      className={`search-wave ${className}`}
       aria-label={ariaLabel}
       aria-describedby={describedBy}
       style={width ? { width } : undefined}

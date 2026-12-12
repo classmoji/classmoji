@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useFetcher, useLocation, data } from 'react-router';
+import { ModalCloseButton } from '~/components';
 import { Form, Button, Alert, Modal, Tabs } from 'antd';
 import { FileTextOutlined, UploadOutlined } from '@ant-design/icons';
 import {
@@ -538,22 +539,7 @@ function NewPageForm({ loaderData }: Route.ComponentProps) {
               : 'Create a blank page.'}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={close}
-          aria-label="Close"
-          disabled={isCreating}
-          className="p-1 rounded hover:bg-line text-ink-3 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-            <path
-              d="M4 4l8 8M12 4l-8 8"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
+        <ModalCloseButton onClick={close} disabled={isCreating} />
       </div>
 
       <div className="max-h-[75vh] overflow-y-auto px-6 py-5">

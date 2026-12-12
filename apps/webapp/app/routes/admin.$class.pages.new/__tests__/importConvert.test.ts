@@ -72,6 +72,7 @@ vi.mock('~/hooks', () => ({ useRouteDrawer: () => ({}) }));
 vi.mock('../ImportTab', () => ({ default: () => null }));
 vi.mock('../CreateBlankTab', () => ({ default: () => null }));
 vi.mock('../BatchImportTab', () => ({ default: () => null }));
+vi.mock('~/components', () => ({ ModalCloseButton: () => null }));
 vi.mock('antd', () => ({
   Form: { useForm: () => [{}] },
   Button: () => null,

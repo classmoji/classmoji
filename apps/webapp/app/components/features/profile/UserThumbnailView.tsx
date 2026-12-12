@@ -1,4 +1,5 @@
 import UserAvatar from '~/components/shared/UserAvatar';
+import { rowClickProps } from '~/components/ui/links/RowTitleLink';
 
 interface UserThumbnailViewProps {
   user?: {
@@ -8,11 +9,17 @@ interface UserThumbnailViewProps {
     slug?: string | null;
   };
   truncate?: boolean;
+  /** When passed, the whole thumbnail acts as the row's View action (the
+   * name reads as a link) instead of plain text. */
+  onClick?: () => void;
 }
 
-const UserThumbnailView = ({ user, truncate = false }: UserThumbnailViewProps) => {
+const UserThumbnailView = ({ user, truncate = false, onClick }: UserThumbnailViewProps) => {
   return (
-    <div className={`flex items-center gap-3 ${truncate ? 'min-w-0 flex-1' : 'w-full'}`}>
+    <div
+      className={`flex items-center gap-3 ${truncate ? 'min-w-0 flex-1' : 'w-full'} ${onClick ? 'cursor-pointer' : ''}`}
+      {...(onClick && { ...rowClickProps(onClick), 'data-testid': 'user-thumbnail-view' })}
+    >
       <UserAvatar
         image={user?.avatar_url}
         name={user?.name}

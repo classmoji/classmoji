@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher, useRevalidator } from 'react-router';
 import { Button, Input, Modal } from 'antd';
+import { Button as ClassmojiButton } from '@classmoji/ui-components';
 import { IconSearch } from '@tabler/icons-react';
 import {
   ResponsiveContainer,
@@ -319,13 +320,13 @@ const ContributorBreakdown = ({
                     · {u.commits} commit{u.commits === 1 ? '' : 's'}
                   </span>
                 </div>
-                <Button
-                  size="small"
+                <ClassmojiButton
+                  className="btn-sm"
                   onClick={() => setLinkTarget(u.login)}
                   data-testid={`link-student-${u.login}`}
                 >
                   Link to student
-                </Button>
+                </ClassmojiButton>
               </div>
             ))}
           </div>

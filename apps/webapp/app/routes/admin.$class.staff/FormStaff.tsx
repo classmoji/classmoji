@@ -247,7 +247,8 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
                 </div>
               }
               onConfirm={() => form.submit()}
-              okButtonProps={{ danger: true }}
+              okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
               okText="Add co-owner"
               cancelText="Cancel"
               placement="topRight"

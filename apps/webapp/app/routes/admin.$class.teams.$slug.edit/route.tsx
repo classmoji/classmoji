@@ -183,9 +183,16 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       render: (name: string) => <Pill hue="indigo">#{name}</Pill>,
     },
     {
-      title: 'Action(s)',
+      title: 'Actions',
       render: (tag: { id: string }) => {
-        return <TableActionButtons onDelete={() => onRemoveTag(tag.id)} />;
+        return (
+          <TableActionButtons
+            onDelete={() => onRemoveTag(tag.id)}
+            deleteLabel="Remove"
+            deleteConfirmTitle="Remove tag"
+            deleteConfirmDescription="Remove this tag from the team? The tag itself is kept."
+          />
+        );
       },
     },
   ];
@@ -204,10 +211,17 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       },
     },
     {
-      title: 'Action(s)',
+      title: 'Actions',
 
       render: (_: unknown, student: { login: string | null }) => {
-        return <TableActionButtons onDelete={() => onRemoveStudent(student.login ?? '')} />;
+        return (
+          <TableActionButtons
+            onDelete={() => onRemoveStudent(student.login ?? '')}
+            deleteLabel="Remove"
+            deleteConfirmTitle="Remove student"
+            deleteConfirmDescription="Are you sure you want to remove this student from the team?"
+          />
+        );
       },
     },
   ];

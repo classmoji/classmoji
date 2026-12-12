@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Table, Button } from 'antd';
+import { Table } from 'antd';
+import { Button, Pill, type PillHue } from '@classmoji/ui-components';
 import dayjs from 'dayjs';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { IconEye } from '@tabler/icons-react';
-import { Pill, type PillHue } from '@classmoji/ui-components';
+import { IconCheck, IconEye } from '@tabler/icons-react';
 import { useGitContext } from '~/hooks/useGitWeb';
 import { useGlobalFetcher, useRole } from '~/hooks';
 import Emoji from '~/components/ui/display/Emoji';
 import EmojiGrader from '~/components/features/grading/EmojiGrader';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
+import { ROW_ACTION_COLOR_CLASSES } from '~/components/ui/buttons/rowActionColors';
 import UserThumbnailView from '~/components/features/profile/UserThumbnailView';
 import { openRepositoryAssignmentInGithub } from '~/utils/helpers.client';
 import GradeBadges from '~/components/features/grading/GradeBadges';
@@ -47,11 +49,11 @@ const STATUS_PILL_HUE: Record<string, PillHue> = {
   DENIED: 'rose',
 };
 
-/** The text-link style of the repo row's own actions (View, Resolve). */
-const viewLinkClass =
-  'flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 cursor-pointer';
-const resolveLinkClass =
-  'flex items-center gap-1 text-green-600 hover:text-green-700 dark:text-green-500 dark:hover:text-green-400 cursor-pointer whitespace-nowrap';
+/** The real anchor's style for the quiz row's View — a true navigable link,
+ * so it needs its own classes rather than RowActionButton (which always
+ * renders a div); reuses RowActionButton's own default (gray) color classes
+ * rather than a second, hand-duplicated copy of them. */
+const viewLinkClass = `flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES.default}`;
 
 const fmtDate = (value: string | Date | null | undefined) =>
   value ? dayjs(value).format('MMM D') : null;
@@ -274,7 +276,11 @@ const RegradeRequestsTable = ({
         if (request.quiz) {
           const quiz = request.quiz;
           return (
-            <div className="flex gap-3 items-center whitespace-nowrap">
+            <TableActionButtons>
+              {/* A real anchor, not TableActionButtons' onView (which always
+                  renders a div) or RowActionButton: this is the attempt
+                  drawer under the viewer's own prefix, a true navigable
+                  route. */}
               <Link
                 to={attemptHref(quiz)}
                 className={viewLinkClass}
@@ -284,24 +290,15 @@ const RegradeRequestsTable = ({
                 <span>View</span>
               </Link>
               {staffCanResolve && request.status === 'IN_REVIEW' && (
-                <div
-                  role="button"
-                  tabIndex={0}
-                  data-testid="regrade-quiz-resolve"
+                <RowActionButton
+                  icon={IconCheck}
+                  label="Resolve"
+                  color="positive"
                   onClick={() => setResolving(request)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      // Space would otherwise scroll the page.
-                      e.preventDefault();
-                      setResolving(request);
-                    }
-                  }}
-                  className={resolveLinkClass}
-                >
-                  <span>Resolve</span>
-                </div>
+                  testId="regrade-quiz-resolve"
+                />
               )}
-            </div>
+            </TableActionButtons>
           );
         }
 
@@ -349,23 +346,14 @@ const RegradeRequestsTable = ({
               />
             )}
             {request.status === 'IN_REVIEW' && staffCanResolve && submission && (
-              <div
-                role="button"
-                tabIndex={0}
-                aria-disabled={repoBusy}
-                data-testid="regrade-repo-resolve"
+              <RowActionButton
+                icon={IconCheck}
+                label={repoResolving === request.id && repoBusy ? 'Resolving…' : 'Resolve'}
+                color="positive"
                 onClick={resolveRepo}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    // Space would otherwise scroll the page.
-                    e.preventDefault();
-                    resolveRepo();
-                  }
-                }}
-                className={`${resolveLinkClass} ${repoBusy ? 'pointer-events-none opacity-50' : ''}`}
-              >
-                <span>{repoResolving === request.id && repoBusy ? 'Resolving…' : 'Resolve'}</span>
-              </div>
+                testId="regrade-repo-resolve"
+                disabled={repoBusy}
+              />
             )}
           </TableActionButtons>
         );
@@ -380,7 +368,7 @@ const RegradeRequestsTable = ({
         {isStudent && (
           <Button
             onClick={() => navigate(`/student/${classSlug}/regrade-requests/new`)}
-            type="primary"
+            variant="primary"
             data-tour="regrade-new"
           >
             Request regrade/resubmit

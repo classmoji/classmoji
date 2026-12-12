@@ -22,6 +22,12 @@
   --accent-soft-2: #c8e6d2;
   --accent-ink: #14532d;
 
+  /* Danger — Button's danger variant (.btn-danger): the same solid-fill
+     shape as primary, antd's own default error red in place of --accent.
+     Same value in both modes, like --accent. */
+  --danger: #ff4d4f;
+  --danger-hover: #d9363e;
+
   /* The click burst's rays (src/clickBurst): the accent; 2px lines need a
      lighter green on a dark page (see .dark). */
   --burst-color: var(--accent);
@@ -39,6 +45,29 @@
   --line-strong: #a7afbf;
   --line-cool: #e5e7ef;
 
+  /* .btn's border/text, pinned to antd's real default-button colors
+     (config/antd.ts's defaultBorderColor/defaultColor) rather than
+     --line-2/--ink-0, so the two systems render identically without
+     changing any other surface that reads those shared tokens. .btn itself
+     is transparent now (components.css), so --btn-bg only still matters
+     for a real antd Button on a white card/modal (components.css's
+     .ant-btn-color-default override). */
+  --btn-bg: #ffffff;
+  --btn-border: #d2d9e0;
+  --btn-text: #000000;
+  /* Quiet hover, no color change — now the exact same values as the sign-in
+     page's provider buttons (signInStyles.ts's optionButton:
+     hover:bg-panel-hover hover:border-line-strong), matching dark mode's own
+     --btn-hover-bg/-border below rather than diverging from them. A prior
+     version of this token used its own warm-neutral (stone), near-invisible
+     translucent tint instead, reasoned as friendlier to a button sitting
+     directly on --bg-page — corrected after comparing live against the
+     sign-in buttons' own look, asked for by name as the one to match. The
+     accent still shows up too, but only as the brief click wave
+     (components.css's --burst-color box-shadow). */
+  --btn-hover-bg: var(--panel-hover);
+  --btn-hover-border: var(--line-strong);
+
   --ink-0: #14151a;
   --ink-1: #2b2d35;
   --ink-2: #5b5f69;
@@ -53,6 +82,10 @@
      is, so it stays visible under the background presets and glass mode. */
   --sidebar-hover: rgba(20, 21, 26, 0.08);
   --bar-track: #e4e8f1;
+  /* A fourth, distinct green from --accent/--mint-ink: kept as its own
+     literal (not merged into either) so a "done" progress bar keeps its
+     current look exactly; just moved out of components.css into a token. */
+  --bar-fill-done: #2f9b55;
   --chip-neutral-bg: #eef1f7;
   --chip-neutral-border: #d8dde8;
   --chip-neutral-ink: #5b6272;
@@ -167,6 +200,14 @@ html[data-theme='dark'] {
   --line-2: #323648;
   --line-strong: #474c62;
   --line-cool: #262a38;
+  --btn-bg: #262626;
+  --btn-border: #404040;
+  --btn-text: #e5e5e5;
+  /* Dark mode's --bg-page isn't warm (it's blue-black, not stone), so there's
+     no mismatch to fix here — the cool "sky" panel tones stay, unlike light
+     mode's warm stone swap above. */
+  --btn-hover-bg: var(--panel-hover);
+  --btn-hover-border: var(--line-strong);
   --ink-0: #f1f2f6;
   --ink-1: #d9dbe3;
   --ink-2: #a4a9b8;
@@ -176,6 +217,7 @@ html[data-theme='dark'] {
   --nav-hover: #1f2333;
   --sidebar-hover: rgba(241, 242, 246, 0.08);
   --bar-track: #252a3b;
+  --bar-fill-done: #4fd47d;
   --chip-neutral-bg: #242839;
   --chip-neutral-border: #323648;
   --chip-neutral-ink: #a4a9b8;
@@ -222,4 +264,17 @@ html.dark .ant-btn-primary:not(.ant-btn-dangerous),
 html[data-theme='dark'] .btn-primary,
 html[data-theme='dark'] .ant-btn-primary:not(.ant-btn-dangerous) {
   --burst-color: #bbf7d0;
+}
+
+/* Same reasoning as .btn-primary above, in the danger-red family instead
+   (a dark ink in light mode, a light one in dark mode, so the rays still
+   read against the page around the button) — antd's own .ant-btn-dangerous
+   still keeps the default per the comment above; only the shared .btn-danger
+   gets its own burst color. */
+.btn-danger {
+  --burst-color: #7f1d1d;
+}
+html.dark .btn-danger,
+html[data-theme='dark'] .btn-danger {
+  --burst-color: #fecaca;
 }

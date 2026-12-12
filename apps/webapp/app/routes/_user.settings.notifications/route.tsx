@@ -1,4 +1,5 @@
 import { useFetcher, useRouteLoaderData } from 'react-router';
+import { Switch } from 'antd';
 import { requireAuth } from '@classmoji/auth/server';
 import { notificationService } from '@classmoji/services';
 import type { NotificationPreference } from '@classmoji/database/client';
@@ -75,24 +76,15 @@ const Toggle = ({
   return (
     <label className="flex items-center justify-between py-3 cursor-pointer border-b border-stone-100 dark:border-neutral-800 last:border-b-0">
       <span className="text-sm text-ink-1">{label}</span>
-      <fetcher.Form method="post">
-        <input type="hidden" name="key" value={prefKey} />
-        <input type="hidden" name="value" value={String(!optimistic)} />
-        <button
-          type="submit"
-          aria-pressed={optimistic}
-          data-onboarding={onboardingKey}
-          className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-            optimistic ? 'bg-[var(--accent)]' : 'bg-stone-300 dark:bg-neutral-700'
-          }`}
-        >
-          <span
-            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-              optimistic ? 'translate-x-4' : 'translate-x-0.5'
-            }`}
-          />
-        </button>
-      </fetcher.Form>
+      <Switch
+        size="small"
+        checked={optimistic}
+        aria-label={label}
+        data-onboarding={onboardingKey}
+        onChange={value =>
+          fetcher.submit({ key: prefKey, value: String(value) }, { method: 'post' })
+        }
+      />
     </label>
   );
 };

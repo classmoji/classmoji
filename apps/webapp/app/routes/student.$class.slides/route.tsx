@@ -5,8 +5,8 @@ import { slideKindLabel, slideLinkHost } from '@classmoji/services';
 import { Pill } from '@classmoji/ui-components';
 import type { Route } from './+types/route';
 import { assertClassroomAccess } from '~/utils/helpers';
-import { TableActionButtons } from '~/components';
-import { SlideActionLink, SlideKindPill } from '~/components/features/slides';
+import { TableActionButtons, RowActionAnchor } from '~/components';
+import { SlideKindPill } from '~/components/features/slides';
 import { useGitWeb } from '~/hooks/useGitWeb';
 
 /**
@@ -145,9 +145,9 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'FILE') {
           return (
             <TableActionButtons>
-              <SlideActionLink href={href} icon={<IconDownload size={17} />}>
+              <RowActionAnchor newTab href={href} icon={<IconDownload size={17} />}>
                 Download
-              </SlideActionLink>
+              </RowActionAnchor>
             </TableActionButtons>
           );
         }
@@ -155,9 +155,9 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
         if (record.kind === 'LINK') {
           return (
             <TableActionButtons>
-              <SlideActionLink href={href} icon={<IconExternalLink size={17} />}>
+              <RowActionAnchor newTab href={href} icon={<IconExternalLink size={17} />}>
                 Open
-              </SlideActionLink>
+              </RowActionAnchor>
             </TableActionButtons>
           );
         }

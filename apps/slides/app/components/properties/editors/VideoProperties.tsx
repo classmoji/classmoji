@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { Input, Switch, Button } from 'antd';
+import { Input, Switch, Button as AntdButton } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import type { MultipartUploadResult } from '@classmoji/ui-components/upload';
 
 import { useToast } from '~/hooks';
@@ -294,7 +295,7 @@ export default function VideoProperties({ element }: { element: HTMLVideoElement
                   void handleFileChosen(file);
                 }}
               />
-              <Button
+              <AntdButton
                 icon={<CloudUploadOutlined />}
                 onClick={() => fileInputRef.current?.click()}
                 loading={repoUploading}
@@ -302,14 +303,10 @@ export default function VideoProperties({ element }: { element: HTMLVideoElement
                 className="w-full mt-2"
               >
                 {repoUploading ? 'Uploading…' : 'Upload video'}
-              </Button>
+              </AntdButton>
               {uploadCapability?.media && classroomId && (
-                <Button
-                  icon={<FolderOpenOutlined />}
-                  onClick={() => setPickerOpen(true)}
-                  size="small"
-                  className="w-full mt-2"
-                >
+                <Button onClick={() => setPickerOpen(true)} className="btn-sm w-full mt-2">
+                  <FolderOpenOutlined />
                   Choose from media
                 </Button>
               )}

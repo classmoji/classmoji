@@ -1062,7 +1062,9 @@ export default function SlidesIndex() {
                     onConfirm={() => handleDelete(slide)}
                     okText="Yes, delete"
                     cancelText="No"
-                    okButtonProps={{ danger: true }}
+                    okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                    cancelButtonProps={{ className: 'btn btn-sm' }}
+                    styles={{ root: { maxWidth: 300 } }}
                     disabled={progressModal.open}
                   >
                     <Tooltip title="Delete">

@@ -32,6 +32,7 @@
  */
 import { useState, type ReactNode } from 'react';
 import { redirect, useLoaderData } from 'react-router';
+import { Button } from '@classmoji/ui-components';
 import { auth, isViewingAsAnotherUser, verifiedAuthorizationQuery } from '@classmoji/auth/server';
 import { isAllowedRedirectTarget } from '@classmoji/auth/oauth-redirect';
 import getPrisma from '@classmoji/database';
@@ -218,20 +219,17 @@ const ConsentForm = ({
       )}
 
       <div className="flex gap-3">
-        <button
-          onClick={() => respond(false)}
-          disabled={submitting}
-          className="flex-1 rounded-md px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 ring-1 ring-stone-300 dark:ring-neutral-600 hover:bg-stone-50 dark:hover:bg-neutral-700 disabled:opacity-50 cursor-pointer"
-        >
+        <Button onClick={() => respond(false)} disabled={submitting} className="flex-1">
           Deny
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="primary"
           onClick={() => respond(true)}
           disabled={submitting || viewingAsAnotherUser}
-          className="flex-1 rounded-md bg-black dark:bg-gray-200 px-4 py-2 text-sm font-bold text-white dark:text-black hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          className="flex-1"
         >
           Approve
-        </button>
+        </Button>
       </div>
     </Card>
   );

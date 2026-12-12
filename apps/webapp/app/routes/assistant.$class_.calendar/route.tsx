@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Button, Modal } from 'antd';
+import { Modal } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import invariant from 'tiny-invariant';
@@ -17,7 +17,7 @@ import {
   scopeCarriesLinks,
   toFeaturedLinkRef,
 } from '@classmoji/services/calendar-policy';
-import { useCallout } from '@classmoji/ui-components';
+import { Button, useCallout } from '@classmoji/ui-components';
 import getPrisma from '@classmoji/database';
 import {
   addClassroomAuditLog,
@@ -578,13 +578,13 @@ const AssistantCalendar = ({ loaderData }: Route.ComponentProps) => {
         <div className="flex gap-2">
           <CalendarSubscriptionCard subscriptionUrl={subscriptionUrl} />
           <Button
-            type="primary"
-            icon={<PlusOutlined />}
+            variant="primary"
             onClick={() => {
               setAddEventDefaults(null);
               setAddModalOpen(true);
             }}
           >
+            <PlusOutlined />
             Add Event
           </Button>
         </div>
