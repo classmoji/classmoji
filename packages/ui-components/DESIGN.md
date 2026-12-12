@@ -225,7 +225,8 @@ classes and styling detail.
   naming the destination.
 - **`BackNavLink`** (`apps/webapp/app/components/ui/links/BackNavLink.tsx`) — a standalone "← Back
   to X" link, chevron and label together, for when nothing else names the destination.
-- **`BannerDismissButton`** (same folder) — a banner or toast's dismiss "X".
+- **`BannerDismissButton`** (`apps/webapp/app/components/ui/buttons/BannerDismissButton.tsx`) — a banner
+  or toast's dismiss "X".
 - **`Avatar`** (`packages/ui-components/src/Avatar`) — user avatars, initials or image,
   color-hashed from login/name. Admin and the quiz chat each keep their own separate avatar
   component.
@@ -238,7 +239,7 @@ classes and styling detail.
   one.
 - **Icon library** (`IconHome`, `IconCalendar`, …) — use for new UI. `@tabler/icons-react` is still
   used directly across most of the existing app — don't mix the two within one view.
-- **`Logo`** / **`LogoIcon`** — brand mark only, deliberately off the app's font stack. Don't "fix"
+- **`Logo`** — brand mark only, deliberately off the app's font stack. Don't "fix"
   it to match body type.
 - **antd `Tooltip`** — a short, one-line hover hint. Use `Popover` instead if the content needs
   more than one line or its own controls.
