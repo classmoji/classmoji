@@ -107,6 +107,7 @@ Three things shape every change:
   - The pages server and collab never import it, jsdom or `@blocknote/server-util` at runtime: their image builds fail on it (`scripts/check-no-dom-runtime.mjs`).
 - packages/ui-components: Shared React UI components, plus the shared design system in `packages/ui-components/styles/` (`theme.css` Tailwind `@theme`, `tokens.css` raw CSS vars, `fonts.css`, `components.css` for `.btn` / `.card` / `.chip`). The webapp and admin import all of it; slides takes only `tokens.css` and `components.css`, and pages none of the four. Never fork these into an app.
   - `html { font-size: 17px }` and the `@fontsource-variable/mona-sans` import are per-app and must be repeated in each.
+  - `packages/ui-components/DESIGN.md` is the token/component reference and known-drift list. Read it into context only when a change touches UI (a token, component, class or visible styling) — skip it otherwise.
 
 Monorepo via npm workspaces + Turbo; Node 24+ required.
 
