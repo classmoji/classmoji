@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 
@@ -18,7 +18,8 @@ import type { ColumnsType } from 'antd/es/table';
  * to its true content. A `useLayoutEffect` reads those widths off the first
  * body row before the browser paints, then a width is set per column and
  * `scroll.x` is turned back on — both renders settle within one paint, so
- * there's no visible flash on mount. Remeasures only when `measureKey`
+ * there's no visible flash on mount. Remeasures when the container's parent
+ * changes width, and when `measureKey`
  * changes (pass something that captures a real content-shape change, e.g.
  * `data.length` or a hash of what's shown — not `data` itself, since a new
  * array reference every render would remeasure constantly for no reason).
@@ -55,6 +56,31 @@ export function useEvenColumnSpacing<RecordType>(
   useLayoutEffect(() => {
     setWidths(null);
   }, [measureKey]);
+
+  // So does a change in the space the table has: measured widths include
+  // the stretch to fill the container at measure time, so a resize would
+  // otherwise leave a stale scroll width (dead space, or a needless
+  // horizontal scroll). Watches the container's parent, since a hidden
+  // measuring container (see below) can be absolutely positioned and sized
+  // by its own content rather than by the space it sits in.
+  useEffect(() => {
+    const target = containerRef.current?.parentElement;
+    if (!target || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = target.getBoundingClientRect().width;
+    let frame = 0;
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0]?.contentRect.width ?? lastWidth;
+      if (Math.abs(width - lastWidth) < 1) return;
+      lastWidth = width;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setWidths(null));
+    });
+    observer.observe(target);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, []);
 
   // Runs after every commit, including the reset above's: a no-op once
   // `widths` is already set for this shape, so the only real work happens

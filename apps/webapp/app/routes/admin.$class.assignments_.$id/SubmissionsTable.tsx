@@ -841,7 +841,7 @@ const SubmissionsTable = ({
     containerRef,
   } = useEvenColumnSpacing(
     columns,
-    `${repos.length}:${autogradingEnabled}:${isIndividual}:${anyImported}:${canDeleteSubmissions}`
+    `${repos.map(repo => repo.id).join(',')}:${autogradingEnabled}:${isIndividual}:${anyImported}:${canDeleteSubmissions}`
   );
 
   // Must match rowKey below.

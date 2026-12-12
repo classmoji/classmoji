@@ -93,12 +93,14 @@ const render = (forms: ReturnType<typeof row>[]) =>
     />
   );
 
-const teamsMenuEntry = '<button type="button" data-menu-key="teams">Teams</button>';
+const teamsHref = (slug: string) => `href="${PAGES_URL}/${CLASS_SLUG}/forms/${slug}/teams"`;
+const teamsMenuEntry = (slug: string) =>
+  `<button type="button" data-menu-key="teams"><a ${teamsHref(slug)}>Teams</a></button>`;
 
 describe('forms list Teams link', () => {
   it('offers a CLASSROOM form its team sets on the pages app', () => {
     const html = render([row('project-bids', 'CLASSROOM')]);
-    expect(html).toContain(teamsMenuEntry);
+    expect(html).toContain(teamsMenuEntry('project-bids'));
     // The row's other actions are still there, so the Actions column rendered.
     expect(html).toContain(`href="${PAGES_URL}/${CLASS_SLUG}/forms/project-bids/edit"`);
   });
@@ -152,6 +154,8 @@ describe('forms list Teams link', () => {
 
   it('decides per row when both kinds are listed', () => {
     const html = render([row('open-waitlist', 'PUBLIC'), row('project-bids', 'CLASSROOM')]);
+    expect(html).toContain(teamsHref('project-bids'));
+    expect(html).not.toContain(teamsHref('open-waitlist'));
     expect(html.match(/data-menu-key="teams"/g)).toHaveLength(1);
   });
 

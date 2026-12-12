@@ -161,7 +161,7 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
   };
 
   const onRemoveTag = (id: string) => {
-    notify(ActionTypes.REMOVE_TEAM_TAG, 'Deleting tag from team...');
+    notify(ActionTypes.REMOVE_TEAM_TAG, 'Removing tag from team...');
 
     fetcher!.submit(
       { id: id },
@@ -185,7 +185,14 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
     {
       title: 'Actions',
       render: (tag: { id: string }) => {
-        return <TableActionButtons onDelete={() => onRemoveTag(tag.id)} />;
+        return (
+          <TableActionButtons
+            onDelete={() => onRemoveTag(tag.id)}
+            deleteLabel="Remove"
+            deleteConfirmTitle="Remove tag"
+            deleteConfirmDescription="Remove this tag from the team? The tag itself is kept."
+          />
+        );
       },
     },
   ];
