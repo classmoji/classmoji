@@ -8,6 +8,7 @@ import AvatarGroup from './AvatarGroup';
 import TeamThumbnailView from './TeamThumbnailView';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import TreeExpandIcon from '~/components/ui/tables/TreeExpandIcon';
+import { useProportionalTable } from '~/hooks';
 
 export interface TeamsTagTableMember {
   name?: string | null;
@@ -60,6 +61,31 @@ const NO_TAG = '__no_tag__';
 export const TEAMS_PER_TAG = 10;
 
 const plural = (n: number) => `${n} ${n === 1 ? 'team' : 'teams'}`;
+
+type TeamsColumnKey = 'name' | 'tags' | 'members' | 'actions';
+
+/** Weighted proportional to each column's own min (below), at a consistent
+ * ~1:100 scale, so every column's min/weight ratio is equal and the table's
+ * floor (`proportionalTableMinWidth`) comes out to exactly the sum of the
+ * mins — the lowest it can possibly be. */
+const TEAMS_COLUMN_WEIGHTS: Record<TeamsColumnKey, number> = {
+  name: 2.6,
+  tags: 1.5,
+  members: 1.3,
+  actions: 1.0,
+};
+/** Each column's realistic minimum pixel width, below which the table
+ * switches to a real horizontal scroll (no column stays pinned — see the
+ * `--no-sticky` modifier in global.css). */
+const TEAMS_COLUMN_MINS: Record<TeamsColumnKey, number> = {
+  name: 260,
+  // A team can carry more than one tag pill, wrapped.
+  tags: 150,
+  // The avatar group plus its "(N)" count.
+  members: 130,
+  // Delete, the one action here.
+  actions: 100,
+};
 
 const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: TeamsTagTableProps) => {
   const searching = query.length > 0;
@@ -156,12 +182,19 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
     .filter(node => !activeCollapsed.has(node.key))
     .map(node => node.key);
 
+  // No sticky column: not worth pinning on its own.
+  const { columnWidths, containerProps } = useProportionalTable({
+    weights: TEAMS_COLUMN_WEIGHTS,
+    mins: TEAMS_COLUMN_MINS,
+  });
+
   // A team row is the same row the flat list had: thumbnail with its members'
   // names, its tags, the avatar preview and the actions.
   const columns = [
     {
       title: 'Team',
       key: 'name',
+      width: columnWidths.name,
       render: (_: unknown, record: TreeNode) => {
         if (record.kind === 'team')
           return <TeamThumbnailView team={record.team!} onClick={() => onView(record.team!)} />;
@@ -189,7 +222,7 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
     {
       title: 'Tags',
       key: 'tags',
-      width: 200,
+      width: columnWidths.tags,
       render: (_: unknown, record: TreeNode) => {
         if (record.kind !== 'team') return null;
         const tags = record.team!.tags;
@@ -208,7 +241,7 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
     {
       title: 'Members',
       key: 'members',
-      width: 140,
+      width: columnWidths.members,
       render: (_: unknown, record: TreeNode) => {
         if (record.kind === 'more') return null;
         if (record.kind === 'tag') {
@@ -227,7 +260,7 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
     {
       title: 'Actions',
       key: 'actions',
-      width: 200,
+      width: columnWidths.actions,
       render: (_: unknown, record: TreeNode) =>
         record.kind === 'team' ? (
           <TableActionButtons onDelete={() => onDelete(record.team!)} skipDeleteConfirm />
@@ -237,30 +270,35 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
 
   return (
     <>
-      <Table
-        columns={columns}
-        dataSource={treeData}
-        rowKey="key"
-        rowHoverable={false}
-        size="middle"
-        // The same chevron disclosure as the Repositories table. Team rows keep
-        // the spacer so their thumbnails stay aligned.
-        components={{ ExpandIcon: TreeExpandIcon }}
-        expandable={{
-          expandedRowKeys,
-          onExpand: (expanded, record) => {
-            setActiveCollapsed(prev => {
-              const next = new Set(prev);
-              if (expanded) next.delete(record.key);
-              else next.add(record.key);
-              return next;
-            });
-          },
-        }}
-        scroll={{ x: 760 }}
-        pagination={false}
-        locale={{ emptyText }}
-      />
+      <div
+        {...containerProps}
+        className={`${containerProps.className} cm-proportional-table--no-sticky`}
+      >
+        <Table
+          columns={columns}
+          dataSource={treeData}
+          rowKey="key"
+          rowHoverable={false}
+          size="middle"
+          tableLayout="fixed"
+          // The same chevron disclosure as the Repositories table. Team rows keep
+          // the spacer so their thumbnails stay aligned.
+          components={{ ExpandIcon: TreeExpandIcon }}
+          expandable={{
+            expandedRowKeys,
+            onExpand: (expanded, record) => {
+              setActiveCollapsed(prev => {
+                const next = new Set(prev);
+                if (expanded) next.delete(record.key);
+                else next.add(record.key);
+                return next;
+              });
+            },
+          }}
+          pagination={false}
+          locale={{ emptyText }}
+        />
+      </div>
       {teams.length > 0 && (
         // Each team once, however many tags it is under.
         <div data-testid="teams-total" className="mt-3 text-right text-sm text-ink-3">

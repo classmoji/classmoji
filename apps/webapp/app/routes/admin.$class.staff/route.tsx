@@ -20,7 +20,7 @@ export { action } from './action';
 import FormStaff from './FormStaff';
 import UngradedChoice from './UngradedChoice';
 
-import { useGlobalFetcher, useDisclosure } from '~/hooks';
+import { useGlobalFetcher, useDisclosure, useProportionalTable } from '~/hooks';
 import { ActionTypes } from '~/constants';
 import { mayViewAs, requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
@@ -179,6 +179,32 @@ interface PendingRemoval {
   canReassign: boolean;
 }
 
+type StaffColumnKey = 'name' | 'role' | 'is_grader' | 'has_accepted_invite' | 'actions';
+
+/** Weighted proportional to each column's own min (below), at a consistent
+ * ~1:100 scale, so every column's min/weight ratio is equal and the table's
+ * floor (`proportionalTableMinWidth`) comes out to exactly the sum of the
+ * mins — the lowest it can possibly be. */
+const STAFF_COLUMN_WEIGHTS: Record<StaffColumnKey, number> = {
+  name: 2.0,
+  role: 1.1,
+  is_grader: 1.4,
+  has_accepted_invite: 1.0,
+  actions: 1.6,
+};
+/** Each column's realistic minimum pixel width, below which the table
+ * switches to a real horizontal scroll with the staff member's name
+ * (the sticky column) pinned in view. */
+const STAFF_COLUMN_MINS: Record<StaffColumnKey, number> = {
+  name: 200,
+  role: 110,
+  // Two inline radio buttons, each with its own label ("Yes"/"No").
+  is_grader: 140,
+  has_accepted_invite: 100,
+  // Remove, plus View as for a platform admin — both real-word buttons.
+  actions: 160,
+};
+
 const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
   const { staff, canManage, canViewAs = false, ungradedByUser = {} } = loaderData;
   const { fetcher, notify } = useGlobalFetcher();
@@ -190,6 +216,18 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
   const [query, setQuery] = useState('');
   const [impersonating, setImpersonating] = useState(false);
   const callout = useCallout();
+
+  // The Actions column has nothing in it for a role that may not manage
+  // staff — left out of `activeKeys` entirely rather than rendered empty, so
+  // that width goes back to the other columns.
+  const activeStaffColumnKeys: StaffColumnKey[] = canManage
+    ? ['name', 'role', 'is_grader', 'has_accepted_invite', 'actions']
+    : ['name', 'role', 'is_grader', 'has_accepted_invite'];
+  const { columnWidths, containerProps, overlayProps } = useProportionalTable({
+    weights: STAFF_COLUMN_WEIGHTS,
+    mins: STAFF_COLUMN_MINS,
+    activeKeys: activeStaffColumnKeys,
+  });
 
   const handleImpersonate = async (member: StaffMember) => {
     if (!member.login) {
@@ -285,7 +323,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       title: 'Teaching staff',
       dataIndex: 'name',
       key: 'name',
-      width: 220,
+      width: columnWidths.name,
       render: (_: unknown, member: StaffMember) => {
         // The detail drawer is a grading-progress view, offered for the
         // roles that grade only, and only to someone who can manage staff.
@@ -314,7 +352,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       title: 'Role',
       dataIndex: 'role',
       key: 'role',
-      width: 120,
+      width: columnWidths.role,
       render: (_: unknown, member: StaffMember) => {
         const { label } = ROLE_LABEL[member.role];
         return <RolePill role={member.role} label={label} />;
@@ -324,7 +362,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       title: 'Grader Role',
       dataIndex: 'is_grader',
       key: 'is_grader',
-      width: 130,
+      width: columnWidths.is_grader,
       render: (_: unknown, member: StaffMember) => {
         // is_grader is only meaningful for the roles that grade — the RANDOM
         // grader pool draws from ASSISTANT and TEACHER rows, and the service
@@ -356,7 +394,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       title: 'Status',
       dataIndex: 'has_accepted_invite',
       key: 'has_accepted_invite',
-      width: 110,
+      width: columnWidths.has_accepted_invite,
       render: (_: unknown, member: StaffMember) => {
         return member.has_accepted_invite ? (
           <Pill hue="mint">Active</Pill>
@@ -374,7 +412,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
             title: 'Actions',
             dataIndex: 'actions',
             key: 'actions',
-            width: 200,
+            width: columnWidths.actions,
             render: (_: unknown, member: StaffMember) => {
               // With ungraded submissions at stake the removal needs a
               // decision, which a popover has no room for — open the
@@ -482,36 +520,39 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       )}
 
       <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
-        <Table
-          columns={columns}
-          dataSource={filteredStaff}
-          // A person holding two roles here has one row per role, so the user id
-          // alone is not unique across the table.
-          rowKey={(member: StaffMember) => `${member.id}-${member.role}`}
-          rowHoverable={false}
-          pagination={{
-            pageSize: 25,
-            showSizeChanger: true,
-            showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} staff`,
-          }}
-          size="middle"
-          scroll={{ x: 'max-content' }}
-          locale={{
-            emptyText: query ? (
-              <div className="text-center py-12 text-gray-500">
-                <div className="font-medium">
-                  No teaching staff found matching &ldquo;{query}&rdquo;
+        <div {...containerProps}>
+          <Table
+            columns={columns}
+            dataSource={filteredStaff}
+            // A person holding two roles here has one row per role, so the user id
+            // alone is not unique across the table.
+            rowKey={(member: StaffMember) => `${member.id}-${member.role}`}
+            rowHoverable={false}
+            pagination={{
+              pageSize: 25,
+              showSizeChanger: true,
+              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} staff`,
+            }}
+            size="middle"
+            tableLayout="fixed"
+            locale={{
+              emptyText: query ? (
+                <div className="text-center py-12 text-gray-500">
+                  <div className="font-medium">
+                    No teaching staff found matching &ldquo;{query}&rdquo;
+                  </div>
+                  <div className="text-sm">Try adjusting your search terms</div>
                 </div>
-                <div className="text-sm">Try adjusting your search terms</div>
-              </div>
-            ) : (
-              <div className="text-center py-12 text-gray-500">
-                <div className="font-medium">No teaching staff added yet</div>
-                <div className="text-sm">Add your first staff member to get started!</div>
-              </div>
-            ),
-          }}
-        />
+              ) : (
+                <div className="text-center py-12 text-gray-500">
+                  <div className="font-medium">No teaching staff added yet</div>
+                  <div className="text-sm">Add your first staff member to get started!</div>
+                </div>
+              ),
+            }}
+          />
+          <div {...overlayProps} />
+        </div>
       </Panel>
     </div>
   );
