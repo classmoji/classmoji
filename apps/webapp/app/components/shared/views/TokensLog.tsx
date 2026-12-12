@@ -60,9 +60,9 @@ type TokensLogColumnKey =
  * table's real columns are all fairly narrow, so a mismatched column was
  * forcing a wider floor, and so a horizontal scrollbar, than the table
  * actually needs at ordinary widths; confirmed live, 1050px against a
- * 1028px container, now 945px). */
+ * 1028px container, now 935px). */
 const TOKENS_LOG_COLUMN_WEIGHTS: Record<TokensLogColumnKey, number> = {
-  type: 1.0,
+  type: 0.9,
   student: 1.8,
   created_at: 1.85,
   amount: 0.8,
@@ -76,11 +76,14 @@ const TOKENS_LOG_COLUMN_WEIGHTS: Record<TokensLogColumnKey, number> = {
  * switches to a real horizontal scroll (no column stays pinned — see the
  * `--no-sticky` modifier in global.css). */
 const TOKENS_LOG_COLUMN_MINS: Record<TokensLogColumnKey, number> = {
-  type: 100,
+  // 90, not 100: "Purchase" (the longest type word) in its pill plus the
+  // cell's own padding measures ~90px at this font — the real worst case,
+  // not a round guess. The left column holds a short, length-capped word,
+  // never free text, so unlike Student/Assignment it has no real use for
+  // whatever slack a wide window leaves over.
+  type: 90,
   student: 180,
-  // 185, not 150: "Sep 03, 2026 at 02:19 PM" (the longest real format,
-  // measured live) is ~162px at this table's font, which needs more than
-  // 150 once the cell's own padding is added — it wrapped right before "PM".
+  // "Thu Sep 3, 2:19 PM", the longest real value at this table's font.
   created_at: 185,
   amount: 80,
   hours_purchased: 80,
@@ -227,7 +230,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       dataIndex: 'created_at',
       key: 'created_at',
       width: columnWidths.created_at,
-      render: (date: string) => dayjs(date).format('MMM DD, YYYY [at] hh:mm A'),
+      render: (date: string) => dayjs(date).format('ddd MMM D, h:mm A'),
     },
     {
       title: 'Amount',

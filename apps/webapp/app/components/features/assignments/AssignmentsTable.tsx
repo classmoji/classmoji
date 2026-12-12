@@ -91,8 +91,10 @@ export const assignmentTarget = (a: AssignmentRowData): string | null => {
   }
 };
 
+// The same weekday-prefixed format every other date-bearing table in the app
+// uses (see `formatDeadline.ts`): day of week, month as a word, day, time.
 const fmt = (value: string | Date | null, withTime = false) =>
-  value ? dayjs(value).format(withTime ? 'MMM D, h:mm A' : 'MMM D') : '—';
+  value ? dayjs(value).format(withTime ? 'ddd MMM D, h:mm A' : 'ddd MMM D') : '—';
 
 type AssignmentColumnKey =
   | 'title'

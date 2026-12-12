@@ -1,7 +1,7 @@
 import { recordMutationRefusal, refusalRecorded } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher } from 'react-router';
-import { Select, Table } from 'antd';
+import { Select, Table, Typography } from 'antd';
 import dayjs from 'dayjs';
 import {
   IconExternalLink,
@@ -280,6 +280,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
  * two people's tables. The icons also carry the meaning at a glance once the
  * select is closed, which a bare word in a 100px control does not.
  */
+const { Text } = Typography;
+
 type FormsColumnKey = 'title' | 'access' | 'status' | 'responses' | 'closesAt' | 'actions';
 
 /** Weighted proportional to each column's own min (below), at a consistent
@@ -291,7 +293,7 @@ const FORMS_COLUMN_WEIGHTS: Record<FormsColumnKey, number> = {
   access: 1.0,
   status: 1.3,
   responses: 1.0,
-  closesAt: 1.1,
+  closesAt: 1.5,
   actions: 2.6,
 };
 /** Each column's realistic minimum pixel width, below which the table
@@ -303,7 +305,9 @@ const FORMS_COLUMN_MINS: Record<FormsColumnKey, number> = {
   // 100, not the data's own ~90: the HEADER word "Responses" is the wider
   // of the two at this column's font (measured live: 90 wrapped it).
   responses: 100,
-  closesAt: 110,
+  // "Wed Dec 16, 11:59 PM", the longest real value — the weekday-prefixed
+  // format needs more than a bare date did.
+  closesAt: 150,
   // Preview + Copy link + Delete, all inline.
   actions: 260,
 };
@@ -475,11 +479,14 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       dataIndex: 'closesAt',
       key: 'closesAt',
       width: columnWidths.closesAt,
-      render: (closesAt: string | null) => (
-        <span className="text-sm text-ink-2">
-          {closesAt ? dayjs(closesAt).format('MMM D, YYYY') : '—'}
-        </span>
-      ),
+      render: (closesAt: string | null) =>
+        closesAt ? (
+          <span className="text-sm text-ink-2">{dayjs(closesAt).format('ddd MMM D, h:mm A')}</span>
+        ) : (
+          <Text type="secondary" className="text-sm">
+            No close date
+          </Text>
+        ),
     },
     {
       title: 'Actions',

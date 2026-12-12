@@ -305,7 +305,15 @@ const RepositoriesTable = ({
       dataIndex: 'name',
       key: 'name',
       width: columnWidths.name,
-      sorter: (a: TreeNode, b: TreeNode) => a.name.localeCompare(b.name),
+      // No `sorter`: on this table it made the WHOLE column (every row, not
+      // just the header) hit-test as the header's sort control — this
+      // column's own Name link stopped being clickable at all. Confirmed
+      // live: removing just this one prop is what fixes it, on this table
+      // only (no other ported table combines a sorter with tree/expandable
+      // rows and a single unified header+body <table>, the architecture
+      // this table's own proportional-width system needs in place of
+      // antd's `scroll.x`, which used to keep header and body as two
+      // separate tables that could never overlap like this).
       render: (_: unknown, record: TreeNode) => {
         if (record.kind === 'assignment') {
           const a = record.assignment!;

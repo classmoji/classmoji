@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useFetcher } from 'react-router';
 import { Table, Select, Switch, Tooltip } from 'antd';
+import dayjs from 'dayjs';
 import { useProportionalTable } from '~/hooks';
 import {
   IconPresentation,
@@ -492,7 +493,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime(),
       defaultSortOrder: 'descend',
       sortDirections: ['descend', 'ascend', 'descend'],
-      render: (date: string | Date) => new Date(date).toLocaleString(),
+      render: (date: string | Date) => dayjs(date).format('ddd MMM D, h:mm A'),
     },
     {
       title: 'Actions',

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useFetcher, Link, Outlet, useSearchParams, useLocation } from 'react-router';
 import { Table, Select } from 'antd';
+import dayjs from 'dayjs';
 import { IconPlus, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import {
   addClassroomAuditLog,
@@ -212,7 +213,7 @@ const PAGES_COLUMN_MINS: Record<PagesColumnKey, number> = {
   title: 200,
   viewers: 130,
   status: 130,
-  // The full `toLocaleString()` date and time, e.g. "12/12/2026, 4:30:45 PM".
+  // "Sat Dec 12, 4:30 PM", the longest real value.
   updated_at: 170,
   // Delete, the one action here.
   actions: 110,
@@ -398,7 +399,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       sorter: (a: PageRecord, b: PageRecord) => updatedTime(a) - updatedTime(b),
       defaultSortOrder: 'descend',
       sortDirections: ['descend', 'ascend', 'descend'],
-      render: (date: string) => new Date(date).toLocaleString(),
+      render: (date: string) => dayjs(date).format('ddd MMM D, h:mm A'),
     },
     {
       title: 'Actions',

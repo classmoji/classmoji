@@ -126,7 +126,13 @@ interface Assistant {
 const FIXED_COLUMN_WEIGHTS: Record<string, number> = {
   member: 1.8,
   repo: 2.0,
-  lastPush: 1.0,
+  // 1.4, not 1.25: its min below had to grow to fit its own real content, and
+  // without a matching weight bump its min/weight ratio would overtake the
+  // per-assignment Grade column's as the table's binding (floor-setting)
+  // column, ballooning the floor just to fit one date. At 1.4, lastPush
+  // (165/1.4 ≈ 118) still binds behind Grade (170/1.4 ≈ 121), so the floor
+  // is unchanged; confirmed live.
+  lastPush: 1.4,
   // 0.85, not 0.7: its min had to grow for the header text (below), and
   // without a matching weight bump its min/weight ratio would overtake the
   // per-assignment Grade column's as the table's binding (floor-setting)
@@ -141,21 +147,34 @@ const FIXED_COLUMN_WEIGHTS: Record<string, number> = {
 const FIXED_COLUMN_MINS: Record<string, number> = {
   member: 160,
   repo: 180,
-  lastPush: 120,
+  // 165, not 150: "Tue Dec 16, 4:30 PM" (the longest real value) measures
+  // ~129px at this column's font, plus its cell's 16px/side padding —
+  // ~161px, not the ~139px the old min assumed (it didn't account for this
+  // table's wider padding); measured live, not a guess.
+  lastPush: 165,
   // 100, not 80: the header word "Commits" itself (62.75px at header
   // weight, measured live) plus the cell's 16px/side padding wraps onto two
   // lines below that.
   commits: 100,
-  autograding: 100,
+  // 120, not 100: the header word "Autograding" itself (85px at header
+  // weight, measured live, longer than "Commits") plus the cell's 16px/side
+  // padding needs ~117px to stay on one line — 100 already risked wrapping
+  // it at the table's floor, before any cell ever got this wide.
+  autograding: 120,
   contributions: 220,
   imported: 100,
 };
 /** One assignment's own Submission/Graders/Grade trio — the same three
  * weights/mins for every assignment this repository has, keyed per
  * assignment id (`s-<id>`, `g-<id>`, `gr-<id>`) when building this render's
- * full weights object, since the number of assignments varies per repo. */
-const TRIO_WEIGHTS = { submission: 1.0, graders: 1.3, grade: 1.4 };
-const TRIO_MINS = { submission: 110, graders: 150, grade: 170 };
+ * full weights object, since the number of assignments varies per repo.
+ * Grade's real content (a couple of grade emoji plus the feedback icon) is
+ * the narrowest of the three, not the widest its old min implied — shifted
+ * width from Grade to Submission and Graders, whose own real content (a
+ * status pill; an avatar and a grader's name) was sitting flush against the
+ * next column with almost no breathing room. */
+const TRIO_WEIGHTS = { submission: 1.23, graders: 1.43, grade: 1.07 };
+const TRIO_MINS = { submission: 135, graders: 165, grade: 130 };
 const ACTIONS_WEIGHT = 1.3;
 const ACTIONS_MIN = 140;
 
@@ -388,7 +407,7 @@ const SubmissionsTable = ({
       render: (_: unknown, repo) => {
         const at = lastPush(repo);
         return at ? (
-          <span className="text-ink-2">{dayjs(at).format('MMM D, h:mm A')}</span>
+          <span className="text-ink-2">{dayjs(at).format('ddd MMM D, h:mm A')}</span>
         ) : (
           <span className="text-ink-3">—</span>
         );

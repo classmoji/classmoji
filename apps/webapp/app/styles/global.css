@@ -894,6 +894,35 @@ label {
 .cm-proportional-table .ant-table-tbody > tr > td {
   vertical-align: middle;
 }
+/* The same very subtle hover fill every hand-rolled table in the app uses
+   (AssignmentsTabsCard's own `hover:bg-stone-50/70 dark:hover:bg-neutral-800/40`),
+   applied here in plain CSS since antd's own row-hover highlight
+   (`rowHoverable`) is turned off on every one of these tables — its default
+   is a much stronger tint that doesn't match the rest of the design system.
+   Mixed from Tailwind's own `--color-stone-50`/`--color-neutral-800` vars
+   (not a literal rgba guess) so the result is pixel-identical to the
+   `bg-stone-50/70`/`neutral-800/40` utility classes, not just close to them. */
+.cm-proportional-table .ant-table-tbody > tr.ant-table-row {
+  transition: background-color 150ms ease;
+}
+.cm-proportional-table .ant-table-tbody > tr.ant-table-row:hover > td {
+  background: color-mix(in oklab, var(--color-stone-50) 70%, transparent);
+}
+.dark .cm-proportional-table .ant-table-tbody > tr.ant-table-row:hover > td {
+  background: color-mix(in oklab, var(--color-neutral-800) 40%, transparent);
+}
+/* The pinned first column paints its own opaque background (`!important`,
+   above) over whatever this rule sets, so a plain background here would
+   leave it un-tinted while the rest of the hovered row darkens — mixed with
+   that same background color instead, so the sticky cell still visibly
+   joins the row's hover without hard-coding a color that could drift from
+   `--panel`/`--panel-tint`. */
+.cm-proportional-table .ant-table-tbody > tr.ant-table-row:hover > td:first-child {
+  background: color-mix(in srgb, var(--panel), rgba(0, 0, 0, 0.06)) !important;
+}
+.dark .cm-proportional-table .ant-table-tbody > tr.ant-table-row:hover > td:first-child {
+  background: color-mix(in srgb, var(--panel-tint), rgba(255, 255, 255, 0.06)) !important;
+}
 /* A grouped two-row header (admin.$class.repos_.$title's SubmissionsTable,
    one assignment-title row above a Submission/Graders/Grade leaf row once
    there's more than one assignment) gives every other column's `<th>` a

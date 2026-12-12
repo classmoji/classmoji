@@ -2,9 +2,9 @@ import { useEffect } from 'react';
 import { useFetcher, useLocation, useNavigate, useParams, Outlet } from 'react-router';
 import { useCallout, Pill, type PillHue } from '@classmoji/ui-components';
 import { Table, Button, Typography, Space, Popconfirm } from 'antd';
+import dayjs from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
 import { IconSend, IconTrash } from '@tabler/icons-react';
-import { IconCalendar } from '~/components/ui/display/tablerIcons';
 import {
   TableActionButtons,
   RowActionButton,
@@ -54,19 +54,20 @@ const { Text } = Typography;
 const QUIZ_COLUMN_WEIGHTS = {
   name: 2.5,
   weight: 1.0,
-  dueDate: 1.3,
+  dueDate: 2.0,
   status: 1.1,
   attempts: 1.0,
   actions: 2.1,
 };
-/** Each column's realistic minimum (Due Date 130 for its icon + date;
- * Actions 230 for up to three labeled buttons) — below the table's
- * resulting floor, it scrolls horizontally with Quiz Name pinned in view
- * instead of squeezing every column past its own real minimum. */
+/** Each column's realistic minimum (Due Date 200 for its icon plus the full
+ * weekday-prefixed date and time, e.g. "Thu Dec 10, 10:49 AM"; Actions 230
+ * for up to three labeled buttons) — below the table's resulting floor, it
+ * scrolls horizontally with Quiz Name pinned in view instead of squeezing
+ * every column past its own real minimum. */
 const QUIZ_COLUMN_MINS = {
   name: 160,
   weight: 70,
-  dueDate: 130,
+  dueDate: 200,
   status: 110,
   attempts: 90,
   actions: 230,
@@ -744,10 +745,7 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       },
       render: (dueDate: string | null) =>
         dueDate ? (
-          <Space>
-            <IconCalendar size={16} className="text-gray-400" />
-            <Text>{new Date(dueDate).toLocaleDateString()}</Text>
-          </Space>
+          <Text>{dayjs(dueDate).format('ddd MMM D, h:mm A')}</Text>
         ) : (
           <Text type="secondary">No due date</Text>
         ),

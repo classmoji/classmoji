@@ -57,7 +57,7 @@ const STATUS_PILL_HUE: Record<string, PillHue> = {
 const viewLinkClass = `flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES.default}`;
 
 const fmtDate = (value: string | Date | null | undefined) =>
-  value ? dayjs(value).format('MMM D') : null;
+  value ? dayjs(value).format('ddd MMM D') : null;
 
 type RegradeColumnKey =
   | 'student'
