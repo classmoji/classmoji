@@ -77,7 +77,7 @@ const hintButton = () =>
   container.querySelector<HTMLButtonElement>('[data-testid="quiz-try-again"]');
 const nextButton = () => container.querySelector<HTMLButtonElement>('[data-testid="quiz-next"]');
 const isPrimary = (button: HTMLButtonElement | null) =>
-  Boolean(button?.className.includes('ant-btn-primary'));
+  Boolean(button?.classList.contains('btn-primary'));
 const tooltip = () =>
   container.querySelector('[data-testid="tooltip"]')?.getAttribute('data-title');
 

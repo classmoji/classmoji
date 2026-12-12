@@ -406,6 +406,39 @@ html[data-theme='dark'] .evt:hover {
   padding-left: 0.4375rem;
 }
 
+/* Disabled: every variant keeps its own resting look, dimmed, and ignores
+   hover/press. Declared after every variant's hover rule so it wins at
+   equal specificity; danger's hover uses !important (see above), so its
+   reset here does too. */
+.btn:disabled,
+.btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn:disabled:hover,
+.btn:disabled:active,
+.btn[aria-disabled='true']:hover,
+.btn[aria-disabled='true']:active {
+  background: transparent;
+  border-color: var(--btn-border);
+  box-shadow: none;
+}
+.btn-primary:disabled:hover,
+.btn-primary:disabled:active {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.btn-danger:disabled:hover,
+.btn-danger:disabled:active {
+  background: var(--danger) !important;
+  border-color: var(--danger) !important;
+}
+.btn-ghost:disabled:hover,
+.btn-ghost:disabled:active {
+  background: transparent;
+  border-color: transparent;
+}
+
 /* The support modal's own option rows (SupportModal.tsx): a taller, full-
    width, icon-trailing shape .btn itself doesn't cover, but folded into the
    same secondary-button system for border/hover/weight rather than its own

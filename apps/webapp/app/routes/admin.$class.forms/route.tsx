@@ -518,7 +518,15 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
         const menuItems: MenuProps['items'] = [
           { key: 'copy-link', label: 'Copy link', icon: <IconLink size={15} /> },
           ...(record.teamSets
-            ? [{ key: 'teams', label: 'Teams', icon: <IconUsersGroup size={15} /> }]
+            ? [
+                {
+                  key: 'teams',
+                  // A real anchor (a page on the pages app's own origin), so
+                  // middle-click and open-in-new-tab keep working.
+                  label: <a href={`${formsUrl}/${record.slug}/teams`}>Teams</a>,
+                  icon: <IconUsersGroup size={15} />,
+                },
+              ]
             : []),
           { type: 'divider' as const },
           { key: 'delete', label: 'Delete', danger: true, icon: <IconTrash size={15} /> },
@@ -528,11 +536,6 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
           switch (key) {
             case 'copy-link':
               return copyLink(record);
-            case 'teams':
-              // A same-tab navigation to the pages app's own origin — a real
-              // internal route there, not this app's.
-              window.location.href = `${formsUrl}/${record.slug}/teams`;
-              return;
             case 'delete':
               // The confirmation is the Modal below, which names the form and
               // says what else goes with it, so this skips TableActionButtons'

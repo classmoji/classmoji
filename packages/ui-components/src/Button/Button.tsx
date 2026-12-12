@@ -9,7 +9,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'default', className, children, ...rest },
+  { variant = 'default', type = 'button', className, children, ...rest },
   ref
 ) {
   const variantClass =
@@ -22,7 +22,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
           : '';
   const classes = ['btn', variantClass, className].filter(Boolean).join(' ');
   return (
-    <button ref={ref} className={classes} {...rest}>
+    <button ref={ref} type={type} className={classes} {...rest}>
       {children}
     </button>
   );

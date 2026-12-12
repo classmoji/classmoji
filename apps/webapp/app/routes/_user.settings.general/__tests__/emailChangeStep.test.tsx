@@ -41,7 +41,10 @@ vi.mock('react-router', async importOriginal => {
 vi.mock('~/store', () => ({
   default: () => ({ user: { email: 'me@school.edu', name: 'Me' }, setUser: vi.fn() }),
 }));
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
+  useCallout: () => ({ show: vi.fn() }),
+}));
 vi.mock('@classmoji/auth/server', () => ({
   auth: { api: {} },
   requireAuth: vi.fn(),

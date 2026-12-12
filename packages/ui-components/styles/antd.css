@@ -189,11 +189,11 @@
    every bordered surface at rest. :not()s exclude disabled, the
    validation states (error/warning keep their own color) and the focused
    state (antd's own darker active border, --ant-input-active-border-color,
-   stays); the plain selector already beats antd's :where()-wrapped rule
+   stays), plus hover so antd's own hover border still shows; the plain selector already beats antd's :where()-wrapped rule
    regardless. */
 .ant-input-outlined:not(.ant-input-disabled):not([disabled]):not(.ant-input-status-error):not(
     .ant-input-status-warning
-  ):not(.ant-input-focused):not(.ant-input-affix-wrapper-focused):not(:focus) {
+  ):not(.ant-input-focused):not(.ant-input-affix-wrapper-focused):not(:focus):not(:hover) {
   border-color: var(--btn-border);
 }
 
