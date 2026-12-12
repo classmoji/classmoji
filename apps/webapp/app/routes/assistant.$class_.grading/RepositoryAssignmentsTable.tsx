@@ -959,10 +959,7 @@ const RepositoryAssignmentsTable = ({
   // label ("Student" vs "Team") only affects each group's own header text,
   // not a column's measured content width, so one fixed label is enough here.
   const MEASURE_SAMPLE_SIZE = 100;
-  const measureSample = useMemo(
-    () => displayedRows.slice(0, MEASURE_SAMPLE_SIZE),
-    [displayedRows]
-  );
+  const measureSample = useMemo(() => displayedRows.slice(0, MEASURE_SAMPLE_SIZE), [displayedRows]);
   const measuringColumns = buildColumns('Student');
   const {
     columns: hiddenMeasuringColumns,
@@ -970,7 +967,10 @@ const RepositoryAssignmentsTable = ({
     scrollX,
     tableLayout,
     containerRef: measureRef,
-  } = useEvenColumnSpacing(measuringColumns, `${active}:${displayedRows.length}`);
+  } = useEvenColumnSpacing(
+    measuringColumns,
+    `${active}:${measureSample.map(row => row.id).join(',')}`
+  );
 
   // expandedRowKeys is shared mountedIds, so each group's table only expands its own matching rows.
   const expandableConfig = {
@@ -1025,13 +1025,18 @@ const RepositoryAssignmentsTable = ({
         aria-hidden="true"
         className="absolute invisible pointer-events-none h-0 overflow-hidden"
       >
-        <Table
-          columns={hiddenMeasuringColumns}
-          dataSource={measureSample}
-          rowKey="id"
-          tableLayout={tableLayout}
-          pagination={false}
-        />
+        {/* Only while measuring: once widths are known it would just be a
+            second, invisible copy of up to MEASURE_SAMPLE_SIZE rows to
+            re-render on every update. */}
+        {tableLayout === 'auto' && (
+          <Table
+            columns={hiddenMeasuringColumns}
+            dataSource={measureSample}
+            rowKey="id"
+            tableLayout={tableLayout}
+            pagination={false}
+          />
+        )}
       </div>
       <div className="flex items-center justify-between gap-3 mt-2 mb-4 sm:min-h-8">
         <h1 className="text-lg font-semibold text-ink-1 shrink-0">Grading</h1>
