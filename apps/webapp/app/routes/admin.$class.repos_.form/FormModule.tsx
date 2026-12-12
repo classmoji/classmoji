@@ -9,16 +9,17 @@ import {
   InputNumber,
   Select,
   Input,
-  Button,
   Tooltip,
   Modal,
   Alert,
   Card,
   DatePicker,
+  Button as AntButton,
 } from 'antd';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { PlusOutlined } from '@ant-design/icons';
 import { useDisclosure } from '@mantine/hooks';
+import { Button } from '@classmoji/ui-components';
 
 import AsyncAutocomplete from './AsyncAutocomplete';
 import ProjectTemplateSelect from './ProjectTemplateSelect';
@@ -27,7 +28,7 @@ import { useGlobalFetcher } from '~/hooks';
 
 import { useRepositoryFormStore } from './store';
 import { gitTerms } from '~/utils/gitWeb';
-import { SectionHeader } from '~/components';
+import { ModalCloseButton, SectionHeader } from '~/components';
 import AutogradingTestsTable from './AutogradingTestsTable';
 import FormAutogradingTest, {
   emptyAutogradingTest,
@@ -514,18 +515,17 @@ const FormModule = ({
                             placeholder="New tag name"
                             disabled={isCreatingTag}
                           />
-                          <Button
+                          <AntButton
                             type="primary"
                             size="small"
                             onClick={createTag}
                             loading={isCreatingTag}
                           >
                             Create
-                          </Button>
+                          </AntButton>
                           <Button
-                            type="text"
-                            size="small"
-                            className="!text-ink-2 hover:enabled:!text-ink-1"
+                            variant="ghost"
+                            className="btn-sm !text-ink-2 hover:enabled:!text-ink-1"
                             onClick={closeNewTag}
                             disabled={isCreatingTag}
                           >
@@ -648,7 +648,8 @@ const FormModule = ({
                   size="md"
                 />
                 <Tooltip title="Add autograding test">
-                  <Button type="primary" icon={<PlusOutlined />} onClick={openNewTest}>
+                  <Button variant="primary" onClick={openNewTest}>
+                    <PlusOutlined />
                     Add test
                   </Button>
                 </Tooltip>
@@ -747,21 +748,7 @@ const FormModule = ({
             <span className="text-sm font-semibold text-ink-0">
               {editingTestIndex === null ? 'Add autograding test' : 'Edit autograding test'}
             </span>
-            <button
-              type="button"
-              onClick={closeAgModal}
-              aria-label="Close"
-              className="p-1 rounded hover:bg-line text-ink-3 transition-colors"
-            >
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                <path
-                  d="M4 4l8 8M12 4l-8 8"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </button>
+            <ModalCloseButton onClick={closeAgModal} />
           </div>
 
           <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
@@ -769,21 +756,19 @@ const FormModule = ({
           </div>
 
           <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-stone-50/60 dark:bg-neutral-800/40">
-            <Button type="text" onClick={closeAgModal}>
+            <AntButton type="text" onClick={closeAgModal}>
               Discard
-            </Button>
-            <Button type="primary" onClick={saveTest}>
+            </AntButton>
+            <AntButton type="primary" onClick={saveTest}>
               {editingTestIndex === null ? 'Add test' : 'Save changes'}
-            </Button>
+            </AntButton>
           </div>
         </Modal>
 
         {/* Form Actions */}
         <div className="flex justify-end gap-2 pt-5 mt-5 border-t border-line">
-          <Button onClick={close} type="text">
-            Discard
-          </Button>
-          <Button data-tour="repos-form-submit" type="primary" htmlType="submit">
+          <Button onClick={close}>Discard</Button>
+          <Button data-tour="repos-form-submit" variant="primary" type="submit">
             {isNew ? `Create ${terms.repo}` : `Update ${terms.repo}`}
           </Button>
         </div>

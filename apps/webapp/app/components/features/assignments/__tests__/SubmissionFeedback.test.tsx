@@ -42,7 +42,8 @@ vi.mock('react-router', async importOriginal => ({
     reset: () => {},
   }),
 }));
-vi.mock('@classmoji/ui-components', () => ({
+vi.mock('@classmoji/ui-components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
   useCallout: () => ({ show: vi.fn(), update: vi.fn(), dismiss: vi.fn() }),
 }));
 

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Table } from 'antd';
 import { IconHash } from '@tabler/icons-react';
 import { compareNatural } from '@classmoji/utils';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 
 import AvatarGroup from './AvatarGroup';
 import TeamThumbnailView from './TeamThumbnailView';
@@ -163,7 +163,8 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
       title: 'Team',
       key: 'name',
       render: (_: unknown, record: TreeNode) => {
-        if (record.kind === 'team') return <TeamThumbnailView team={record.team!} />;
+        if (record.kind === 'team')
+          return <TeamThumbnailView team={record.team!} onClick={() => onView(record.team!)} />;
         if (record.kind === 'more') {
           return (
             <button
@@ -171,7 +172,7 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
               aria-label={record.label}
               aria-expanded={record.showingAll}
               onClick={() => toggleShowAll(record.tagKey!)}
-              className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
+              className="text-xs text-ink-3 hover:text-ink-1 rounded focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
             >
               {record.name}
             </button>
@@ -196,14 +197,9 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
         return (
           <div className="flex flex-wrap gap-1">
             {tags.map(tag => (
-              <StatusChip
-                key={tag.id}
-                hue="indigo"
-                className="mb-1"
-                style={{ textTransform: 'none' }}
-              >
+              <Pill key={tag.id} hue="indigo" className="mb-1">
                 #{tag.tag.name}
-              </StatusChip>
+              </Pill>
             ))}
           </div>
         );
@@ -234,11 +230,7 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
       width: 200,
       render: (_: unknown, record: TreeNode) =>
         record.kind === 'team' ? (
-          <TableActionButtons
-            onView={() => onView(record.team!)}
-            onDelete={() => onDelete(record.team!)}
-            skipDeleteConfirm
-          />
+          <TableActionButtons onDelete={() => onDelete(record.team!)} skipDeleteConfirm />
         ) : null,
     },
   ];

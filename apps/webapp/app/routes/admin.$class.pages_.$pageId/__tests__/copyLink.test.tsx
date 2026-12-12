@@ -59,7 +59,6 @@ const loaderData = (status: 'draft' | 'private' | 'public') => ({
     title: 'Syllabus',
     status,
     shareUrl: SHARE_URL,
-    showInStudentMenu: true,
     createdBy: null,
     updatedAt: new Date('2026-12-01T12:00:00Z').toISOString(),
     linkedTo: [],

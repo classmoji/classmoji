@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useFetcher, useLocation } from 'react-router';
-import { Alert, Button, Form, Input, Modal } from 'antd';
+import { Alert, Form, Input, Modal } from 'antd';
 import dayjs from 'dayjs';
-import { Pill, useCallout } from '@classmoji/ui-components';
+import { Button, Pill, useCallout } from '@classmoji/ui-components';
 import type { InstructorCommentView, StudentQuizRegradeView } from '~/utils/quizPayloads';
 import { QUIZ_STATUS_LABEL, QuizRemedy } from '~/components/features/regrade/QuizRemedy';
 import { NotCountingNote } from './QuizResultContext';
@@ -162,16 +162,12 @@ export function QuizStudentGradeNotes({
             <span className="font-semibold text-gray-800 dark:text-gray-100">
               Regrade/resubmit request:
             </span>
-            <span
+            <Pill
               data-testid="quiz-regrade-resolved-status"
-              className={`rounded px-1.5 py-0.5 text-xs font-medium ${
-                resolved.status === 'APPROVED'
-                  ? 'bg-green-500/15 text-green-700 dark:text-green-300'
-                  : 'bg-red-500/15 text-red-700 dark:text-red-300'
-              }`}
+              hue={resolved.status === 'APPROVED' ? 'mint' : 'rose'}
             >
               {QUIZ_STATUS_LABEL[resolved.status]}
-            </span>
+            </Pill>
             <span className="text-gray-600 dark:text-gray-300">
               <QuizRemedy
                 status={resolved.status}

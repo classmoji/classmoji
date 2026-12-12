@@ -3,7 +3,8 @@
  * teacher's rows carry `share_url`, the address the web editor's Copy link
  * gives, built by the one shared rule (`pageShareUrlFor`) from the AUTHORIZED
  * classroom's id, status, archive flag and slug, and each row's slug, draft
- * and public flags; null for a draft. Assistant and student rows are unchanged.
+ * and public flags; null for a draft. Assistant and student rows are the
+ * classroom's published pages, id and title only.
  *
  * `pageShareUrlFor` is faked here: what it decides is pinned in
  * packages/services/…/siteLinks.pageShareUrl.test.ts. This file pins the wiring.
@@ -13,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolContext } from '../../mcp/registry.ts';
 
 const findByClassroomId = vi.fn();
-const findForStudentMenu = vi.fn();
+const findPublishedForClassroom = vi.fn();
 const pageShareUrlFor = vi.fn();
 
 vi.mock('@classmoji/database', async () =>
@@ -24,7 +25,7 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     page: {
       findByClassroomId: (...a: unknown[]) => findByClassroomId(...a),
-      findForStudentMenu: (...a: unknown[]) => findForStudentMenu(...a),
+      findPublishedForClassroom: (...a: unknown[]) => findPublishedForClassroom(...a),
     },
   },
   pageShareUrlFor: (...a: unknown[]) => pageShareUrlFor(...a),
@@ -74,7 +75,7 @@ const PAGES = [
 
 beforeEach(() => {
   findByClassroomId.mockReset().mockResolvedValue(PAGES);
-  findForStudentMenu.mockReset().mockResolvedValue([{ id: 'p-pub', title: 'Week 1' }]);
+  findPublishedForClassroom.mockReset().mockResolvedValue([{ id: 'p-pub', title: 'Week 1' }]);
   // The real builder's shape: null for a draft, an address otherwise.
   pageShareUrlFor
     .mockReset()
@@ -121,14 +122,41 @@ describe('pages resource share_url', () => {
     );
   });
 
+  it('gives staff rows no student-menu fields', async () => {
+    findByClassroomId.mockResolvedValue(
+      PAGES.map(p => ({ ...p, show_in_student_menu: true, menu_order: 1 }))
+    );
+    const result = (await pagesResource.handler(VARS, ctxFor('OWNER'), URI)) as {
+      pages: Array<Record<string, unknown>>;
+    };
+    for (const row of result.pages) {
+      expect(row).not.toHaveProperty('show_in_student_menu');
+      expect(row).not.toHaveProperty('menu_order');
+    }
+  });
+
   it.each([['ASSISTANT'], ['STUDENT']] as const)(
-    'leaves a %s row as it was, with no share_url',
+    "gives a %s the authorized classroom's published pages, id and title, no share_url",
     async role => {
+      findPublishedForClassroom.mockResolvedValue([
+        { id: 'p-pub', title: 'Week 1', show_in_student_menu: false, menu_order: 2 },
+      ]);
       const result = (await pagesResource.handler(VARS, ctxFor(role), URI)) as {
         pages: Array<Record<string, unknown>>;
       };
-      expect(result.pages).toEqual([{ id: 'p-pub', title: 'Week 1', menu_order: null }]);
+      expect(findPublishedForClassroom).toHaveBeenCalledExactlyOnceWith('class-1');
+      expect(result).toEqual({ enabled: true, pages: [{ id: 'p-pub', title: 'Week 1' }] });
       expect(pageShareUrlFor).not.toHaveBeenCalled();
     }
   );
+
+  it('gives a student nothing when the class hides pages', async () => {
+    const ctx = ctxFor('STUDENT');
+    (ctx.classroom as unknown as { classroom: { settings: unknown } }).classroom.settings = {
+      show_pages: false,
+    };
+    const result = await pagesResource.handler(VARS, ctx, URI);
+    expect(result).toEqual({ enabled: false, pages: [] });
+    expect(findPublishedForClassroom).not.toHaveBeenCalled();
+  });
 });

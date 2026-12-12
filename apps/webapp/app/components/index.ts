@@ -1,9 +1,20 @@
 // UI Components
-import ButtonFilter from './ui/buttons/ButtonFilter';
+import BackButton from './ui/buttons/BackButton';
+import BannerDismissButton from './ui/buttons/BannerDismissButton';
 import ButtonNew from './ui/buttons/ButtonNew';
+import DisclosureChevronButton from './ui/buttons/DisclosureChevronButton';
 import ExternalLink from './ui/buttons/ExternalLink';
+import IconButtonSquare from './ui/buttons/IconButtonSquare';
+import IconMore from './ui/buttons/IconMore';
 import LateOverrideButton, { QuizLateWaiverButton } from './ui/buttons/LateOverrideButton';
+import ModalCloseButton from './ui/buttons/ModalCloseButton';
+import RowActionAnchor from './ui/buttons/RowActionAnchor';
+import RowActionButton from './ui/buttons/RowActionButton';
 import TableActionButtons from './ui/buttons/TableActionButtons';
+
+import BackNavLink from './ui/links/BackNavLink';
+import RowTitleLink from './ui/links/RowTitleLink';
+import TextLink from './ui/links/TextLink';
 
 import CardContainer from './ui/cards/CardContainer';
 import CardHeader from './ui/cards/CardHeader';
@@ -15,6 +26,8 @@ import TypingIndicator from './ui/feedback/TypingIndicator';
 import MultiSelect from './ui/inputs/MultiSelect';
 import SearchInput from './ui/inputs/SearchInput';
 
+import SegmentedControl from './ui/SegmentedControl';
+
 import Countdown from './ui/display/Countdown';
 import Emoji from './ui/display/Emoji';
 import InfoTooltip from './ui/display/InfoTooltip';
@@ -22,7 +35,6 @@ import RepositoryAssignmentStatus from './ui/display/RepositoryAssignmentStatus'
 import Label from './ui/display/Label';
 import PageHeader from './ui/display/PageHeader';
 import SectionHeader from './ui/display/SectionHeader';
-import StatCard from './ui/display/StatCard';
 import TableOfContents, { useActiveHeading } from './ui/display/TableOfContents';
 
 import QuizEvaluation from './ui/display/QuizEvaluation';
@@ -31,6 +43,8 @@ import QuizEvaluation from './ui/display/QuizEvaluation';
 import SettingSection from './layout/containers/SettingSection';
 
 import CommonLayout from './layout/navigation/CommonLayout';
+import NavIconButton from './layout/navigation/NavIconButton';
+import ProfilePillTrigger from './layout/navigation/ProfilePillTrigger';
 import UserHeader from './layout/navigation/UserHeader';
 
 // Feature Components
@@ -69,12 +83,24 @@ import RequireRole from './utils/hocs/RequireRole';
 
 export {
   // UI Components - Buttons
-  ButtonFilter,
+  BackButton,
+  BannerDismissButton,
   ButtonNew,
+  DisclosureChevronButton,
   ExternalLink,
+  IconButtonSquare,
+  IconMore,
   LateOverrideButton,
+  ModalCloseButton,
   QuizLateWaiverButton,
+  RowActionAnchor,
+  RowActionButton,
   TableActionButtons,
+
+  // UI Components - Links
+  BackNavLink,
+  RowTitleLink,
+  TextLink,
 
   // UI Components - Cards
   CardContainer,
@@ -88,6 +114,7 @@ export {
   // UI Components - Inputs
   MultiSelect,
   SearchInput,
+  SegmentedControl,
 
   // UI Components - Display
   Countdown,
@@ -97,12 +124,13 @@ export {
   Label,
   PageHeader,
   SectionHeader,
-  StatCard,
   TableOfContents,
   useActiveHeading,
 
   // Layout Components
   CommonLayout,
+  NavIconButton,
+  ProfilePillTrigger,
   SettingSection,
   UserHeader,
 

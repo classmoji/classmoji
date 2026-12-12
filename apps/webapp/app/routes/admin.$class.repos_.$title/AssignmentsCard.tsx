@@ -1,5 +1,5 @@
 import dayjs from 'dayjs';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import {
   ASSIGNMENT_TYPE_META,
   type AssignmentRowData,
@@ -8,6 +8,7 @@ import { useGitWeb } from '~/hooks/useGitWeb';
 import GradesReleasedControl, {
   type GradeReleaseChange,
 } from '~/components/features/grading/GradesReleasedControl';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
 interface AssignmentsCardProps {
   assignments: AssignmentRowData[];
@@ -85,18 +86,10 @@ const AssignmentsCard = ({
                 <span className="text-xs text-ink-2 whitespace-nowrap">Grades released</span>
               )
             )}
-            <StatusChip hue={a.is_published ? 'mint' : 'honey'} className="shrink-0">
+            <Pill hue={a.is_published ? 'mint' : 'honey'} className="shrink-0">
               {a.is_published ? 'Published' : 'Draft'}
-            </StatusChip>
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => onEdit(a)}
-                className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-              >
-                Edit
-              </button>
-            )}
+            </Pill>
+            {canEdit && <TableActionButtons onEdit={() => onEdit(a)} />}
           </div>
         ))
       )}

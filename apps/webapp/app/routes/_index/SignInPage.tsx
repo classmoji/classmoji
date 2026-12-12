@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowLeftIcon, EyeIcon, EyeOffIcon, Loader2Icon, MailIcon } from 'lucide-react';
+import { EyeIcon, EyeOffIcon, Loader2Icon, MailIcon } from 'lucide-react';
 import { authClient } from '@classmoji/auth/client';
-import { Emoji } from '~/components';
+import { BackNavLink, Emoji } from '~/components';
 import { captureHandledError } from '~/utils/sentry.client';
 import {
   authServerRedirects,
@@ -427,18 +427,15 @@ const SignInPage = ({
                 </motion.div>
               ) : (
                 <motion.div key={mode} {...motionProps}>
-                  <button
-                    type="button"
+                  <BackNavLink
                     onClick={() =>
                       go(mode === 'reset' || mode === 'forgot' ? 'sign-in' : 'providers')
                     }
-                    className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 text-sm font-medium text-ink-3 transition-colors duration-150 hover:text-ink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
-                    <ArrowLeftIcon className="h-4 w-4" aria-hidden />
                     {mode === 'reset' || mode === 'forgot'
                       ? 'Back to sign in'
                       : 'Other sign-in options'}
-                  </button>
+                  </BackNavLink>
                   <h1 className="mt-4 text-xl font-semibold leading-tight tracking-tight text-ink-0">
                     {title[mode]}
                   </h1>

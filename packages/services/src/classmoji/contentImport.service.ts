@@ -1575,8 +1575,6 @@ async function importPages({
               is_draft: true,
               is_public: false,
               width: item.source.width,
-              show_in_student_menu: item.source.show_in_student_menu,
-              menu_order: item.source.menu_order,
               // Same source→target URL repoint as the file contents get.
               header_image_url: item.source.header_image_url
                 ? rewriteContentUrls(item.source.header_image_url, {

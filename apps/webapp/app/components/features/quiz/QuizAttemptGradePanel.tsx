@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useFetcher, useLocation } from 'react-router';
 import { App, Button, Input } from 'antd';
 import dayjs from 'dayjs';
-import { useCallout } from '@classmoji/ui-components';
+import { Button as ClassmojiButton, useCallout, Pill } from '@classmoji/ui-components';
 import type { StaffAttemptGradePanel } from '~/utils/quizPayloads';
 import Emoji from '~/components/ui/display/Emoji';
 import { LateChip, LateWaivedChip, NeedsRemapChip } from './QuizGradeEmoji';
@@ -194,9 +194,7 @@ export function QuizRegradeRequestBanner({
         <span className="font-semibold text-amber-800 dark:text-amber-300">
           Regrade/resubmit request
         </span>
-        <span className="rounded px-1.5 py-0.5 text-xs font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300">
-          In Review
-        </span>
+        <Pill hue="indigo">In Review</Pill>
       </div>
       {request.comment && (
         <div className="whitespace-pre-wrap rounded-md bg-white px-3 py-2 text-sm text-gray-800 ring-1 ring-amber-200 dark:bg-neutral-900 dark:text-gray-100 dark:ring-amber-500/30">
@@ -291,9 +289,9 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
     <div className="flex items-center justify-between border-b border-stone-200 px-4 py-2.5 dark:border-neutral-800">
       <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">Instructor</span>
       {canEdit && !editing && (grade?.adjusted || panel.comment) && (
-        <Button size="small" onClick={() => setEditing(true)}>
+        <ClassmojiButton className="btn-sm" onClick={() => setEditing(true)}>
           Edit
-        </Button>
+        </ClassmojiButton>
       )}
     </div>
   );
@@ -348,7 +346,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
           />
         </div>
         <div className="mt-3 flex justify-end gap-2">
-          <Button
+          <ClassmojiButton
             onClick={() => {
               setEditing(false);
               setPick(savedPick);
@@ -357,7 +355,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
             disabled={busy}
           >
             Cancel
-          </Button>
+          </ClassmojiButton>
           <Button type="primary" onClick={save} loading={busy} data-testid="quiz-adjust-save">
             Save
           </Button>
@@ -424,10 +422,10 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
         </span>
         {canEdit && (
           <div className="flex gap-2">
-            <Button onClick={() => setEditing(true)} data-testid="quiz-adjust-open">
+            <ClassmojiButton onClick={() => setEditing(true)} data-testid="quiz-adjust-open">
               Adjust score
-            </Button>
-            <Button onClick={() => setEditing(true)}>Add comment</Button>
+            </ClassmojiButton>
+            <ClassmojiButton onClick={() => setEditing(true)}>Add comment</ClassmojiButton>
           </div>
         )}
       </div>

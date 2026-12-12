@@ -62,6 +62,7 @@ vi.mock('@classmoji/services', async () => {
 });
 
 const { pageCreateTool, pageUpdateTool } = await import('../pages.ts');
+const { toolArguments } = await import('../../mcp/toolInputSchema.ts');
 const { PAGE_IMPORT_MESSAGES } =
   await import('../../../../../packages/services/src/classmoji/pageImport.contract.ts');
 
@@ -310,8 +311,6 @@ describe('page_update: a row only for a stored value it changed', () => {
     ...PAGE,
     classroom_id: 'class-1',
     width: 2,
-    show_in_student_menu: false,
-    menu_order: null,
   };
   const ARGS = { classroom: 'org/cs1', page_id: 'page-1', is_draft: false, width: 2 };
   const answer = (result: unknown) =>
@@ -359,6 +358,25 @@ describe('page_update: a row only for a stored value it changed', () => {
 
     expect(repeat).toEqual(first);
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('takes no student-menu arguments and answers no student-menu fields', async () => {
+    const schema = toolArguments(pageUpdateTool.inputSchema);
+    const valid = { ...ARGS, page_id: '11111111-1111-4111-8111-111111111111' };
+    expect(schema.safeParse(valid).success).toBe(true);
+    for (const key of ['show_in_student_menu', 'menu_order']) {
+      const parsed = schema.safeParse({ ...valid, [key]: 1 });
+      expect(parsed.error?.issues, key).toEqual([
+        expect.objectContaining({ code: 'unrecognized_keys', keys: [key] }),
+      ]);
+    }
+    mocks.quickUpdateRecorded.mockResolvedValue({
+      page: { ...STORED, is_draft: false, show_in_student_menu: true, menu_order: 3 },
+      changedFields: ['is_draft'],
+    });
+    const { page } = answer(await pageUpdateTool.handler(ARGS as never, CTX));
+    expect(page).not.toHaveProperty('show_in_student_menu');
+    expect(page).not.toHaveProperty('menu_order');
   });
 
   it("refuses another classroom's page before any write", async () => {

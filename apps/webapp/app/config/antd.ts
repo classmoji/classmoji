@@ -65,10 +65,17 @@ const theme = {
       colorLinkActive: '#14151a',
       // Primary button styling (green background, white text)
       colorPrimary: PRIMARY,
+      // Button's `algorithm: true` derives --ant-color-primary-hover/-active
+      // straight from colorPrimary with antd's own lighten/darken, ignoring
+      // this key entirely (confirmed live: it never changed the rendered
+      // value, flat PRIMARY_600 or not) — the real fix is antd.css's CSS
+      // variable override below, not a token here.
       colorPrimaryHover: PRIMARY_600,
       colorTextLightSolid: '#ffffff',
-      // Default button styling
-      defaultBg: '#F7F8FA',
+      // Default button styling. White rather than a gray tint — clashed
+      // with the page's own background (see .btn's --btn-bg in
+      // packages/ui-components/styles/tokens.css, kept in sync with this).
+      defaultBg: '#ffffff',
       defaultColor: '#000000',
       defaultBorderColor: '#D2D9E0',
       // Remove box shadow

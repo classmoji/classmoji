@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { IconSearch } from '@tabler/icons-react';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import { Avatar } from '~/components/ui';
 import { useViewAs } from '~/hooks/useViewAs';
 
@@ -165,9 +165,9 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
             {c.name}
             {c.owner ? <span className="text-ink-3"> · {c.owner}</span> : null}
             {c.archived ? (
-              <StatusChip hue="neutral" className="ml-2">
+              <Pill hue="neutral" className="ml-2">
                 Archived
-              </StatusChip>
+              </Pill>
             ) : null}
           </span>
         ),

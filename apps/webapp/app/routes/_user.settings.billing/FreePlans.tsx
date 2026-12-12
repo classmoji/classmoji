@@ -1,4 +1,4 @@
-import { Button } from 'antd';
+import { Pill, Button } from '@classmoji/ui-components';
 import { IconCheck } from '@tabler/icons-react';
 
 const formatPrice = (cents: number | null): string =>
@@ -46,9 +46,7 @@ const FreePlans = ({
         <section className="flex flex-col gap-5 md:pr-8">
           <div className="flex items-center justify-between">
             <h3 className="text-lg font-semibold text-ink-0">Free</h3>
-            <span className="rounded-full bg-gray-100 dark:bg-neutral-800 px-2.5 py-0.5 text-xs font-medium text-ink-2">
-              Your plan
-            </span>
+            <Pill hue="neutral">Your plan</Pill>
           </div>
           <p className="flex items-baseline gap-1.5">
             <span className="text-4xl font-bold text-ink-0">$0</span>
@@ -59,7 +57,7 @@ const FreePlans = ({
               <Feature key={line} text={line} />
             ))}
           </ul>
-          <Button disabled className="mt-auto" size="large">
+          <Button disabled className="mt-auto">
             Current plan
           </Button>
         </section>
@@ -67,9 +65,7 @@ const FreePlans = ({
         <section className="flex flex-col gap-5 md:pl-8">
           <div className="flex items-center justify-between">
             <h3 className="text-lg font-semibold text-ink-0">Pro</h3>
-            <span className="rounded-full bg-primary-50 px-2.5 py-0.5 text-xs font-medium text-primary-700 dark:text-primary-100">
-              For instructors
-            </span>
+            <Pill hue="indigo">For instructors</Pill>
           </div>
           <p className="flex items-baseline gap-1.5">
             <span className="text-4xl font-bold text-ink-0">{price || 'Pro'}</span>
@@ -81,7 +77,7 @@ const FreePlans = ({
               <Feature key={line} text={line} accent />
             ))}
           </ul>
-          <Button type="primary" size="large" className="mt-auto" onClick={onUpgrade}>
+          <Button variant="primary" className="mt-auto" onClick={onUpgrade}>
             Upgrade to Pro
           </Button>
         </section>

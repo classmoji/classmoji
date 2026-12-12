@@ -323,51 +323,120 @@ html[data-cover-host] .bn-container {
   background: transparent !important;
 }
 
-/* The chip color system's Orchid, Rose, Mint, Indigo, Honey and
-   chip-neutral (`packages/ui-components/styles/tokens.css`), for the comment RoleBadge,
-   the preview merge-conflict pill and the forms Access/Status badges (list and
-   builder) — copied here, under the same global names the components already
-   reference, because this app does not load those tokens (see the page-outline note
-   just below for why, and keep this block in sync if any hue's value ever changes
-   there). Honey here is the bordered-only lightened fill (components.css's
-   `.chip-pending`/`.pill-honey`, not the shared `--honey-bg` capsules keep). */
-:root {
-  --orchid-bg: oklch(62.7% 0.285 303.9 / 8%);
-  --orchid-bord: oklch(62.7% 0.285 303.9 / 40%);
-  --orchid-ink: oklch(49.6% 0.285 301.924);
-  --rose-bg: oklch(64.5% 0.246 16.439 / 8%);
-  --rose-ink: oklch(51.4% 0.222 16.935);
-  --mint-bg: oklch(98.84% 0.025 128.7);
-  --mint-bord: oklch(88.27% 0.131 132.5);
-  --mint-ink: oklch(52% 0.165 139.4);
-  --indigo-bg: oklch(96.49% 0.017 286.1);
-  --indigo-bord: oklch(82.79% 0.089 285);
-  --indigo-ink: oklch(45.7% 0.24 277.023);
-  --honey-bg: oklch(97.6% 0.036 90.9);
-  --honey-bord: oklch(92.44% 0.098 90.5);
-  --honey-ink: oklch(59% 0.15 72);
-  --chip-neutral-bg: #eef1f7;
-  --chip-neutral-border: #d8dde8;
-  --chip-neutral-ink: #5b6272;
+/* The small secondary-button look (`.btn.btn-sm` in `packages/ui-components/styles/
+   components.css`/`tokens.css`'s --btn-border/--btn-text/--btn-hover-bg/--btn-hover-border),
+   copied here the same way `.page-outline` below copies that package's grays, because this
+   app does not load those tokens. For a toolbar action that needs this exact shared look
+   (the forms responses page's "Export CSV", matching the webapp gradebook's and apps/admin's
+   own `.btn.btn-sm` + IconDownload + "Export CSV"), not a general-purpose button class. */
+.export-btn {
+  --eb-border: #d2d9e0;
+  --eb-text: #000000;
+  --eb-hover-bg: rgb(28 25 23 / 2.5%);
+  --eb-hover-border: rgb(28 25 23 / 30%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem 0.25rem 0.4375rem;
+  min-height: 28px;
+  border-radius: 0.375rem;
+  font-size: 0.8125rem;
+  line-height: 1.4286;
+  font-weight: 500;
+  border: 1px solid var(--eb-border);
+  background: transparent;
+  color: var(--eb-text);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 100ms,
+    border-color 100ms;
 }
-.dark {
-  --orchid-bg: oklch(71.4% 0.223 305.504 / 13%);
-  --orchid-bord: oklch(71.4% 0.223 305.504 / 45%);
-  --orchid-ink: oklch(82.7% 0.139 306.383);
-  --rose-bg: oklch(71.2% 0.194 13.428 / 13%);
-  --rose-ink: oklch(81% 0.117 11.638);
-  --mint-bg: oklch(83.23% 0.184 133.5 / 18%);
-  --mint-bord: oklch(83.23% 0.184 133.5 / 45%);
-  --mint-ink: oklch(79.23% 0.195 133.5);
-  --indigo-bg: oklch(67.3% 0.182 276.935 / 13%);
-  --indigo-bord: oklch(67.3% 0.182 276.935 / 45%);
-  --indigo-ink: oklch(78.5% 0.115 274.713);
-  --honey-bg: oklch(85% 0.19 85 / 26%);
-  --honey-bord: oklch(82% 0.19 85 / 45%);
-  --honey-ink: oklch(90.5% 0.182 98.111);
-  --chip-neutral-bg: #242839;
-  --chip-neutral-border: #323648;
-  --chip-neutral-ink: #a4a9b8;
+.export-btn:hover {
+  background: var(--eb-hover-bg);
+  border-color: var(--eb-hover-border);
+}
+.dark .export-btn {
+  --eb-border: #404040;
+  --eb-text: #e5e5e5;
+  --eb-hover-bg: #1e2232;
+  --eb-hover-border: #474c62;
+}
+
+/* Pill: the one badge shape (components/ui/Pill.tsx). A copy of `.pill` in
+   packages/ui-components/styles/components.css and the colours it reads from
+   tokens.css, neither of which this app loads: change both together. Named
+   `cm-pill` so a page's own content cannot collide with it. */
+.cm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 10px;
+  border-radius: 9999px;
+  border: none;
+  font-size: 0.7rem;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+.cm-pill-mint {
+  background: oklch(96.5% 0.035 128.7);
+  color: oklch(52% 0.165 139.4);
+}
+.cm-pill-honey {
+  background: oklch(96.49% 0.046 90.9);
+  color: oklch(59% 0.15 72);
+}
+.cm-pill-amber {
+  background: oklch(94.75% 0.032 58.4);
+  color: oklch(55.3% 0.195 38.402);
+}
+.cm-pill-rose {
+  background: oklch(96.15% 0.02 2.3);
+  color: oklch(51.4% 0.222 16.935);
+}
+.cm-pill-indigo {
+  background: oklch(96.49% 0.017 286.1);
+  color: oklch(45.7% 0.24 277.023);
+}
+.cm-pill-orchid {
+  background: oklch(96.45% 0.024 313.1);
+  color: oklch(49.6% 0.285 301.924);
+}
+.cm-pill-neutral {
+  background: #eef1f7;
+  color: #5b6272;
+}
+.dark .cm-pill-mint {
+  background: oklch(78% 0.184 133.5 / 18%);
+  color: oklch(79.23% 0.195 133.5);
+}
+.dark .cm-pill-honey {
+  background: oklch(82% 0.19 85 / 23%);
+  color: oklch(90.5% 0.182 98.111);
+}
+.dark .cm-pill-amber {
+  background: oklch(75% 0.183 55.934 / 15%);
+  color: oklch(83.7% 0.128 66.29);
+}
+.dark .cm-pill-rose {
+  background: oklch(71.2% 0.194 13.428 / 13%);
+  color: oklch(81% 0.117 11.638);
+}
+.dark .cm-pill-indigo {
+  background: oklch(67.3% 0.182 276.935 / 13%);
+  color: oklch(78.5% 0.115 274.713);
+}
+.dark .cm-pill-orchid {
+  background: oklch(71.4% 0.223 305.504 / 13%);
+  color: oklch(82.7% 0.139 306.383);
+}
+.dark .cm-pill-neutral {
+  background: #242839;
+  color: #a4a9b8;
 }
 
 /* The page outline's grays are the Classmoji UI's own (`packages/ui-components/styles/

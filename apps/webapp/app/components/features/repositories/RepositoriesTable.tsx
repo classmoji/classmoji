@@ -1,11 +1,10 @@
-import { forwardRef, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Dropdown, Table, Tooltip } from 'antd';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { titleToIdentifier } from '@classmoji/utils';
-import { Chip, StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import type { MenuProps } from 'antd';
 import {
-  IconDotsVertical,
   IconFileText,
   IconGitPullRequest,
   IconRobot,
@@ -13,6 +12,8 @@ import {
   IconFolder,
   IconLoader2,
   IconTrash,
+  IconRefresh,
+  IconSend,
 } from '@tabler/icons-react';
 
 import { useRepositoryActions } from './useRepositoryActions';
@@ -21,6 +22,10 @@ import AssignmentFormModal from '~/components/features/assignments/AssignmentFor
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import { withNavFrom } from '~/utils/navFrom';
 import TreeExpandIcon from '~/components/ui/tables/TreeExpandIcon';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
+import IconMore from '~/components/ui/buttons/IconMore';
+import RowTitleLink from '~/components/ui/links/RowTitleLink';
 
 // An Assignment belongs to a Repository (origin schema: Assignment.repository_id).
 interface AssignmentRow {
@@ -101,35 +106,6 @@ interface RepositoriesTableProps {
 }
 
 const prettyType = (type?: string) => (type ? type.charAt(0) + type.slice(1).toLowerCase() : '');
-
-// forwardRef + prop spread so antd overlays that clone the trigger child (and
-// attach a ref to anchor a popover/tooltip) keep working if one ever wraps it.
-const ActionLink = forwardRef<
-  HTMLButtonElement,
-  {
-    onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
-    danger?: boolean;
-    children: React.ReactNode;
-  } & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'>
->(({ onClick, danger, children, className, ...rest }, ref) => (
-  <button
-    {...rest}
-    ref={ref}
-    type="button"
-    onClick={e => {
-      e.stopPropagation();
-      onClick?.(e);
-    }}
-    className={`text-sm font-medium ${
-      danger
-        ? 'text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300'
-        : 'text-sky-600 hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300'
-    } ${className ?? ''}`}
-  >
-    {children}
-  </button>
-));
-ActionLink.displayName = 'ActionLink';
 
 const RepositoriesTable = ({
   repositories,
@@ -295,11 +271,11 @@ const RepositoriesTable = ({
               <IconFileText size={16} className="text-gray-400 shrink-0" />
               <span className="text-ink-1">{record.name}</span>
               {record.showMode && (
-                <Chip hue={a.submission_mode === 'REPO' ? 'indigo' : 'orchid'}>
+                <Pill hue={a.submission_mode === 'REPO' ? 'indigo' : 'orchid'}>
                   {a.submission_mode === 'REPO' ? 'Push' : terms.Issue}
-                </Chip>
+                </Pill>
               )}
-              {record.is_extra_credit && <Chip hue="mint">Extra credit</Chip>}
+              {record.is_extra_credit && <Pill hue="mint">Extra credit</Pill>}
             </span>
           );
         }
@@ -313,17 +289,24 @@ const RepositoriesTable = ({
         return (
           <span className={NAME_CELL}>
             <IconFolder size={18} className="text-gray-400 shrink-0" />
-            <span className="font-semibold text-ink-1">{record.name}</span>
-            {hasPush && <Chip hue="indigo">Push</Chip>}
-            {record.folded?.is_extra_credit && <Chip hue="mint">Extra credit</Chip>}
-            {issues.length > 0 && <Chip hue="orchid">{terms.Issue}</Chip>}
+            <RowTitleLink
+              onClick={() =>
+                navigate(`/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(r.title)}`)
+              }
+              className="font-semibold"
+            >
+              {record.name}
+            </RowTitleLink>
+            {hasPush && <Pill hue="indigo">Push</Pill>}
+            {record.folded?.is_extra_credit && <Pill hue="mint">Extra credit</Pill>}
+            {issues.length > 0 && <Pill hue="orchid">{terms.Issue}</Pill>}
             {/* Handed out on its own, it reaches students only through their
                 Repositories page: no module, deadline or grade. */}
             {(r.assignments ?? []).length === 0 && (
               <Tooltip
                 title={`Students only find this under ${terms.Repos}. Add it to an assignment in a module to give it a deadline, a grade and a place in their modules.`}
               >
-                <Chip hue="neutral">No assignment</Chip>
+                <Pill hue="neutral">No assignment</Pill>
               </Tooltip>
             )}
           </span>
@@ -362,9 +345,9 @@ const RepositoriesTable = ({
       key: 'status',
       width: 110,
       render: (_: unknown, record: TreeNode) => (
-        <StatusChip hue={record.is_published ? 'mint' : 'honey'}>
+        <Pill hue={record.is_published ? 'mint' : 'honey'}>
           {record.is_published ? 'Published' : 'Draft'}
-        </StatusChip>
+        </Pill>
       ),
     },
     {
@@ -375,17 +358,10 @@ const RepositoriesTable = ({
         if (record.kind === 'repository') {
           const r = record.repository!;
           return (
-            <div className="flex items-center gap-x-4 whitespace-nowrap">
-              {/* The repository's own page: one roster row per student repo,
-                  with a column group per assignment. */}
-              <ActionLink
-                onClick={() =>
-                  navigate(`/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(r.title)}`)
-                }
-              >
-                View
-              </ActionLink>
-              {canEdit && <ActionLink onClick={() => editRepository(r)}>Edit</ActionLink>}
+            // The repository's own page (one roster row per student repo, a
+            // column group per assignment) is this row's Name cell's own
+            // click target now, not a View action here.
+            <TableActionButtons onEdit={canEdit ? () => editRepository(r) : undefined}>
               {canEdit &&
                 (pending?.id === r.id ? (
                   // The job outlives the request, so the row stays busy until the
@@ -395,11 +371,22 @@ const RepositoriesTable = ({
                     {pending.label}
                   </span>
                 ) : r.is_published ? (
-                  <ActionLink onClick={() => confirmSync(r.id)}>Sync</ActionLink>
+                  <RowActionButton
+                    icon={IconRefresh}
+                    label="Sync"
+                    onClick={() => confirmSync(r.id)}
+                  />
                 ) : (
-                  <ActionLink onClick={() => confirmPublish(r.id)}>Publish</ActionLink>
+                  <RowActionButton
+                    icon={IconSend}
+                    label="Publish"
+                    onClick={() => confirmPublish(r.id)}
+                  />
                 ))}
               {canEdit && (
+                // An overflow kebab is an accepted alternative to inline
+                // TableActionButtons/RowActionButton children when a row has
+                // many conditional, role-gated actions — not drift to flatten.
                 <Dropdown
                   trigger={['click']}
                   placement="bottomRight"
@@ -411,24 +398,17 @@ const RepositoriesTable = ({
                     },
                   }}
                 >
-                  <button
-                    type="button"
-                    aria-label="More actions"
-                    onClick={e => e.stopPropagation()}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-gray-200"
-                  >
-                    <IconDotsVertical size={18} />
-                  </button>
+                  <IconMore label="More actions" size={18} />
                 </Dropdown>
               )}
-            </div>
+            </TableActionButtons>
           );
         }
 
         // An assignment row: its only action is editing, so a read-only viewer
         // gets nothing here. The row itself still opens the repository.
         return canEdit ? (
-          <ActionLink onClick={() => editAssignment(record.assignment!.id)}>Edit</ActionLink>
+          <TableActionButtons onEdit={() => editAssignment(record.assignment!.id)} />
         ) : null;
       },
     },

@@ -1,4 +1,5 @@
-import { Result, Button } from 'antd';
+import { Result } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import { IconAlertTriangle } from '@tabler/icons-react';
 import { ErrorBoundary as ReactErrorBoundary, type FallbackProps } from 'react-error-boundary';
 import { captureBoundaryError } from '~/utils/sentry.client';
@@ -34,7 +35,7 @@ function ErrorFallback({ error, resetErrorBoundary }: FallbackProps) {
             : "We're sorry, but something unexpected happened. Please try refreshing the page or contact support if the problem persists."
         }
         extra={[
-          <Button key="retry" type="primary" onClick={handleReset}>
+          <Button key="retry" variant="primary" onClick={handleReset}>
             Try Again
           </Button>,
           <Button key="reload" onClick={handleReload}>

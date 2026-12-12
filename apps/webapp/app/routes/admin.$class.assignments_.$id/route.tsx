@@ -1,14 +1,15 @@
-import { Button, Dropdown, Tooltip } from 'antd';
+import { Dropdown, Tooltip } from 'antd';
+import { Button, Pill } from '@classmoji/ui-components';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconDotsVertical, IconEyeOff, IconRobot } from '@tabler/icons-react';
+import { IconEyeOff, IconRobot } from '@tabler/icons-react';
+import IconMore from '~/components/ui/buttons/IconMore';
 import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { Chip, StatusChip } from '@classmoji/ui-components';
-import { SearchInput } from '~/components';
+import { BackButton, SearchInput, SegmentedControl } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import GradesReleasedControl, {
   pendingGradeRelease,
@@ -28,7 +29,6 @@ import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { withContributions } from '~/utils/repoContributions.server';
 import { recordView } from '~/utils/viewAudit.server';
-import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { canMutate } from '~/utils/mutationRefusal.server';
 import { staffFeedbackView } from '~/utils/submissionFeedback';
 import { navFromItem } from '~/utils/navFrom';
@@ -98,13 +98,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       // Removed students left out, as list_submissions does (#927).
       ClassmojiService.gitRepo.findByRepository(classSlug!, repositoryId, { onRosterOnly: true }),
       ClassmojiService.autogradingTest.findByRepositoryId(repositoryId),
-      // The grader pool spans every staff role that can be flagged as a grader,
-      // ASSISTANT and TEACHER, the same pair the RANDOM bulk assignment draws from.
-      ClassmojiService.classroomMembership.findUsersByRoles(
-        classroom.id,
-        ['ASSISTANT', 'TEACHER'],
-        { is_grader: true }
-      ),
+      // Who can be picked as a grader: the pool the RANDOM bulk assignment
+      // draws from (ASSISTANT and TEACHER marked as graders), plus the owners,
+      // who grade by hand but are never drawn automatically (#1060).
+      ClassmojiService.gitRepoAssignmentGrader.findAssignableGraders(classroom.id),
       ClassmojiService.emojiMapping.findByClassroomId(classroom.id),
       // Only this one number reaches the client — getClassroomSettingsForServer's
       // own result (secrets included) never does.
@@ -198,9 +195,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     })),
     contributors,
     // What the grader picker reads of each grader: id, login and name.
-    assistants: graderPool
-      .filter(({ is_grader }) => is_grader)
-      .map(({ id, login, name }) => ({ id, login, name })),
+    assistants: graderPool.map(({ id, login, name }) => ({ id, login, name })),
     emojiMappings,
     latePenaltyPointsPerHour,
     classroom: classroomForClient(classroom),
@@ -431,14 +426,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
         aria-label="Breadcrumb"
         className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
       >
-        <button
-          type="button"
-          onClick={() => navigate(backTo)}
-          className="hover:text-ink-1"
-          aria-label={`Back to ${backLabel.toLowerCase()}`}
-        >
-          <IconChevronLeft size={18} />
-        </button>
+        <BackButton onClick={() => navigate(backTo)} label={`Back to ${backLabel.toLowerCase()}`} />
         <Link to={backTo} className="hover:text-ink-1">
           {backLabel}
         </Link>
@@ -453,9 +441,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           </>
         )}
         <span className="font-semibold text-ink-1">{assignment.title}</span>
-        <StatusChip hue={assignment.is_published ? 'mint' : 'honey'} className="ml-1">
+        <Pill hue={assignment.is_published ? 'mint' : 'honey'} className="ml-1">
           {assignment.is_published ? 'Published' : 'Draft'}
-        </StatusChip>
+        </Pill>
       </nav>
 
       {/* Header: facts on the left, controls on the right */}
@@ -512,9 +500,9 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             <span>
               Weight <span className="text-ink-1 font-medium">{assignment.weight}%</span>
               {assignment.is_extra_credit && (
-                <Chip hue="mint" className="ml-1">
+                <Pill hue="mint" className="ml-1">
                   EC
-                </Chip>
+                </Pill>
               )}
             </span>
             {
@@ -550,7 +538,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             >
               Assign graders
             </Button>
-            <Button type="primary" onClick={() => setEditing(true)}>
+            <Button variant="primary" onClick={() => setEditing(true)}>
               Edit assignment
             </Button>
             <Dropdown
@@ -558,7 +546,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
               placement="bottomRight"
               menu={{ items: moreItems, onClick: onMoreClick }}
             >
-              <Button aria-label="More actions" icon={<IconDotsVertical size={16} />} />
+              <IconMore label="More actions" />
             </Dropdown>
           </div>
         )}
@@ -590,31 +578,12 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
 
       {/* Toolbar */}
       <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
-        <div
-          role="tablist"
-          aria-label="Filter submissions"
-          className="flex gap-1 p-1 rounded-lg bg-stone-100 dark:bg-neutral-800"
-        >
-          {FILTERS.map(f => (
-            <button
-              key={f.key}
-              type="button"
-              role="tab"
-              aria-selected={filter === f.key}
-              onClick={() => setFilter(f.key)}
-              className={`h-7 px-2.5 rounded-md text-xs font-medium transition-colors ${
-                filter === f.key
-                  ? 'bg-white dark:bg-neutral-900 text-ink-1 ring-1 ring-line'
-                  : 'text-ink-2 hover:text-ink-1'
-              }`}
-            >
-              {f.label}
-              <span className="ml-1.5 tabular-nums text-gray-400 dark:text-gray-500">
-                {filterCounts[f.key]}
-              </span>
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          items={FILTERS.map(f => ({ key: f.key, label: f.label, count: filterCounts[f.key] }))}
+          activeKey={filter}
+          onChange={setFilter}
+          ariaLabel="Filter submissions"
+        />
         <SearchInput
           query={query}
           setQuery={setQuery}

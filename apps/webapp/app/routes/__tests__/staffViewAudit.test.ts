@@ -72,6 +72,7 @@ vi.mock('@classmoji/services', () => ({
     gitRepoAssignmentGrader: {
       findAssignedByGrader: vi.fn(async () => []),
       findGradersProgress: vi.fn(async () => []),
+      findAssignableGraders: vi.fn(async () => []),
     },
     repository: { findByClassroomSlug: vi.fn(async () => []) },
     gitRepoAssignment: {
@@ -82,6 +83,9 @@ vi.mock('@classmoji/services', () => ({
       latePercentage: vi.fn(() => 0),
     },
     submissionFeedback: { findManyForStaff: vi.fn(async () => new Map()) },
+    regradeRequest: {
+      openForGradebook: vi.fn(async () => ({ submissions: {}, quizzes: {} })),
+    },
     classroom: { getClassroomSettingsForServer: vi.fn(async () => ({})) },
     emojiMapping: { findByClassroomId: vi.fn(async () => []) },
     page: { findFirstLinkedByAssignmentIds: vi.fn(async () => new Map()) },

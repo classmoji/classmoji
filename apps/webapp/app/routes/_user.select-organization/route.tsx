@@ -2,8 +2,9 @@ import { redirect, useFetcher, useNavigate, useSearchParams } from 'react-router
 import { fallbackMode } from '~/utils/sessionMode.server';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Button as AntdButton } from 'antd';
-import { Button, IconGithub, IconX, useCallout } from '@classmoji/ui-components';
+import { Button, IconGithub, useCallout } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import { BannerDismissButton } from '~/components';
 import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
 } from '~/components/features/plan/ActiveClassLimitNotice';
@@ -519,14 +520,10 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
             {error}
           </div>
         )}
-        <button
-          onClick={connect}
-          disabled={busy}
-          className="flex items-center justify-center gap-2 bg-gray-900 hover:bg-gray-800 dark:bg-white dark:hover:bg-gray-100 text-white dark:text-gray-900 disabled:opacity-60 font-medium rounded-lg px-5 py-2.5 transition-colors cursor-pointer"
-        >
-          <img src={GitHubIcon} alt="" className="w-5 h-5 dark:invert" />
+        <Button variant="primary" onClick={connect} disabled={busy}>
+          <img src={GitHubIcon} alt="" className="w-5 h-5" />
           {busy ? 'Redirecting to Github…' : 'Connect Github'}
-        </button>
+        </Button>
         <a
           href="/settings/connections"
           className="mt-3 text-sm text-gray-600 dark:text-gray-400 hover:underline"
@@ -625,7 +622,7 @@ const SelectOrganization = ({
     const cleanup = searchParams.get('cleanup');
     callout.show({
       variant: 'success',
-      title: `Classroom ${removed} removed.${cleanup ? ` ${cleanup}` : ''}`,
+      title: `Classroom ${removed} deleted.${cleanup ? ` ${cleanup}` : ''}`,
       autoDismissMs: 5000,
     });
     // Drop only our own params so a refresh cannot re-toast.
@@ -755,14 +752,10 @@ const SelectOrganization = ({
         </div>
         <div className="mt-0.5 text-sm text-red-700 dark:text-red-300">{joinFailure.message}</div>
       </div>
-      <button
-        type="button"
-        aria-label="Dismiss"
+      <BannerDismissButton
         onClick={() => setJoinFailure(null)}
-        className="shrink-0 text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-200"
-      >
-        <IconX size={16} />
-      </button>
+        className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-200"
+      />
     </div>
   ) : null;
 

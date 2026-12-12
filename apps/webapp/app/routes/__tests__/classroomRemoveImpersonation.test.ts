@@ -117,7 +117,7 @@ describe('classroom removal while viewing as another user', () => {
 
     expect(result).toEqual({
       action: 'remove-classroom',
-      error: "Removing a classroom isn't available while viewing as another user.",
+      error: "Deleting a classroom isn't available while viewing as another user.",
     });
     expect(mocks.deleteById).not.toHaveBeenCalled();
   });

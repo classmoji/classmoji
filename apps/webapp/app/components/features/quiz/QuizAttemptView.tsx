@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
-import { Button, Result, Skeleton } from 'antd';
+import { Result, Skeleton } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import { ErrorBoundary } from 'react-error-boundary';
 import { captureBoundaryError } from '~/utils/sentry.client';
 import { isTriggerChatAttempt } from '@classmoji/utils';
@@ -63,7 +64,7 @@ const QuizChatLoadFailed = () => (
       status="warning"
       title="This quiz couldn't load."
       extra={
-        <Button type="primary" onClick={() => window.location.reload()}>
+        <Button variant="primary" onClick={() => window.location.reload()}>
           Reload
         </Button>
       }

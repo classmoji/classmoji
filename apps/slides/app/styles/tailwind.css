@@ -3,7 +3,7 @@
 @import 'tailwindcss/preflight' layer(base);
 
 /* Backs the class-only shells in @classmoji/ui-components (Button -> .btn,
-   Card -> .card, Chip -> .chip). Slides imports those components but had none
+   Card -> .card, Pill -> .pill). Slides imports those components but had none
    of their CSS, so they rendered unstyled.
 
    tokens.css + components.css only — deliberately NOT theme.css or fonts.css.

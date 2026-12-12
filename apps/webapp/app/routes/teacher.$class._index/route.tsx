@@ -13,7 +13,7 @@ import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
  *
  * Dashboard rather than the student index's configurable landing page: that
  * setting (`default_student_page`) is about what STUDENTS see and can point at
- * a student-menu page, which is not the right destination for staff.
+ * a published page, which is not the right destination for staff.
  */
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   try {

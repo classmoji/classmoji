@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLoaderData, Link, useFetcher, data } from 'react-router';
@@ -941,14 +942,14 @@ export default function SlidesIndex() {
                       accentSeed={slide.classroom?.slug || slide.classroom?.name}
                       onNeedsRender={requestThumbnail}
                     />
-                    {/* Badges overlay */}
+                    {/* Badges overlay, on a solid ground: dark-mode pills are see-through. */}
                     <div className="absolute top-2 right-2 flex flex-col items-end gap-1">
-                      <span className="text-xs px-2 py-1 bg-white/90 dark:bg-gray-800/90 text-gray-600 dark:text-gray-300 rounded-sm shadow-sm">
-                        {slide.classroom?.slug || slide.classroom?.name}
+                      <span className="inline-flex rounded-full bg-white shadow-sm dark:bg-gray-800">
+                        <Pill hue="neutral">{slide.classroom?.slug || slide.classroom?.name}</Pill>
                       </span>
                       {slide.is_draft && (
-                        <span className="text-xs px-2 py-0.5 bg-amber-100/90 dark:bg-amber-900/90 text-amber-700 dark:text-amber-400 rounded-sm shadow-sm">
-                          Draft
+                        <span className="inline-flex rounded-full bg-white shadow-sm dark:bg-gray-800">
+                          <Pill hue="honey">Draft</Pill>
                         </span>
                       )}
                     </div>
@@ -1061,7 +1062,9 @@ export default function SlidesIndex() {
                     onConfirm={() => handleDelete(slide)}
                     okText="Yes, delete"
                     cancelText="No"
-                    okButtonProps={{ danger: true }}
+                    okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+                    cancelButtonProps={{ className: 'btn btn-sm' }}
+                    styles={{ root: { maxWidth: 300 } }}
                     disabled={progressModal.open}
                   >
                     <Tooltip title="Delete">

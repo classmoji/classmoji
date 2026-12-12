@@ -2,19 +2,13 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { ConfigProvider, Input, Popover, Segmented, Select, Table, Tooltip } from 'antd';
 import type { TableProps } from 'antd';
-import {
-  IconAdjustmentsHorizontal,
-  IconChevronDown,
-  IconChevronRight,
-  IconDownload,
-  IconSearch,
-} from '@tabler/icons-react';
+import { IconAdjustmentsHorizontal, IconDownload, IconSearch } from '@tabler/icons-react';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
 import { mean } from 'simple-statistics';
 import { Pill } from '@classmoji/ui-components';
 
-import { UserThumbnailView } from '~/components';
+import { UserThumbnailView, DisclosureChevronButton } from '~/components';
 import GradeSettings from './GradeSettings';
 import FinalGradesControl from './FinalGradesControl';
 import LetterOverrideCell from './LetterOverrideCell';
@@ -620,7 +614,7 @@ const GradesTable = (props: GradesTableProps) => {
           body: (
             <span className="inline-flex items-center gap-1.5">
               {cell.body}
-              <Pill hue="orchid">waived</Pill>
+              <Pill hue="orchid">Waived</Pill>
             </span>
           ),
           tint: cell.tint,
@@ -657,11 +651,7 @@ const GradesTable = (props: GradesTableProps) => {
     }
     if (!item && opensLater(assignment)) {
       return {
-        body: (
-          <Pill hue="indigo" style={{ textTransform: 'none' }}>
-            opens {dayjs(assignment.release_at).format('MMM D')}
-          </Pill>
-        ),
+        body: <Pill hue="indigo">Opens {dayjs(assignment.release_at).format('MMM D')}</Pill>,
         tint: '',
       };
     }
@@ -754,7 +744,7 @@ const GradesTable = (props: GradesTableProps) => {
         body = (
           <span className="inline-flex items-center gap-1.5">
             {body}
-            <Pill hue="orchid">waived</Pill>
+            <Pill hue="orchid">Waived</Pill>
           </span>
         );
     } else if (regradeOpen) {
@@ -990,15 +980,11 @@ const GradesTable = (props: GradesTableProps) => {
         return {
           title: (
             <span className="inline-flex items-center gap-1.5 font-semibold">
-              <button
-                type="button"
+              <DisclosureChevronButton
+                expanded={!collapsed}
                 onClick={() => toggleModule(group.id)}
-                aria-expanded={!collapsed}
-                aria-label={collapsed ? `Expand ${group.title}` : `Collapse ${group.title}`}
-                className="inline-flex h-5 w-5 items-center justify-center rounded text-ink-3 hover:bg-nav-hover hover:text-ink-1"
-              >
-                {collapsed ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
-              </button>
+                label={collapsed ? `Expand ${group.title}` : `Collapse ${group.title}`}
+              />
               {group.title}
             </span>
           ),
@@ -1062,13 +1048,9 @@ const GradesTable = (props: GradesTableProps) => {
           if (!letter) return <span className="text-ink-4">–</span>;
           return (
             <Tooltip title={override ? `Students see the override, ${override}` : undefined}>
-              <span
-                className={`px-1.5 py-0.5 rounded text-[11px] font-bold bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300 ${
-                  override ? 'line-through opacity-50' : ''
-                }`}
-              >
+              <Pill hue="mint" className={override ? 'line-through opacity-50' : undefined}>
                 {letter}
-              </span>
+              </Pill>
             </Tooltip>
           );
         },
@@ -1327,9 +1309,9 @@ const GradesTable = (props: GradesTableProps) => {
         <div className="flex items-center gap-3 shrink-0">
           <h1 className="text-lg font-semibold text-ink-1">Gradebook</h1>
           {(searchQuery || rowFilter !== 'all') && (
-            <span className="text-xs text-ink-3 bg-nav-hover px-2.5 py-1 rounded-full">
+            <Pill hue="neutral">
               {rows.length} of {viewRows.length}
-            </span>
+            </Pill>
           )}
         </div>
         <div className="flex items-center gap-3 justify-end min-w-0">
@@ -1384,15 +1366,18 @@ const GradesTable = (props: GradesTableProps) => {
             ]}
           />
           <div className="h-6 w-px bg-line" />
-          {(canReleaseFinalGrades || finalGradesReleased) && (
-            <FinalGradesControl
-              released={finalGradesReleased}
-              canRelease={canReleaseFinalGrades}
-              breakpointsEdited={breakpointsEdited(initialLetterGradeMappings, letterGradeMappings)}
-              actionPath={`${base}/grades`}
-            />
-          )}
           <div className="flex items-center gap-1.5">
+            {(canReleaseFinalGrades || finalGradesReleased) && (
+              <FinalGradesControl
+                released={finalGradesReleased}
+                canRelease={canReleaseFinalGrades}
+                breakpointsEdited={breakpointsEdited(
+                  initialLetterGradeMappings,
+                  letterGradeMappings
+                )}
+                actionPath={`${base}/grades`}
+              />
+            )}
             <Popover
               trigger="click"
               placement="bottomRight"
@@ -1403,11 +1388,7 @@ const GradesTable = (props: GradesTableProps) => {
                 />
               }
             >
-              <button
-                type="button"
-                aria-label="Letter grade breakpoints"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-100 ring-1 ring-line hover:bg-nav-hover transition-colors"
-              >
+              <button type="button" aria-label="Letter grade breakpoints" className="btn btn-sm">
                 <IconAdjustmentsHorizontal size={16} />
                 Breakpoints
               </button>
@@ -1417,7 +1398,7 @@ const GradesTable = (props: GradesTableProps) => {
               href={`${base}/grades/export`}
               download
               data-tour="grades-export"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-sm font-medium whitespace-nowrap text-white bg-accent hover:bg-accent-hover transition-colors"
+              className="btn btn-sm"
             >
               <IconDownload size={16} />
               Export CSV

@@ -1,11 +1,21 @@
-import { Input, InputNumber, Button, Table, Popconfirm, Alert, Select, Space } from 'antd';
+import {
+  Input,
+  InputNumber,
+  Button as AntdButton,
+  Table,
+  Popconfirm,
+  Alert,
+  Select,
+  Space,
+} from 'antd';
 import { useEffect, useRef, useState } from 'react';
 
-import { DeleteOutlined, WarningOutlined } from '@ant-design/icons';
+import { WarningOutlined } from '@ant-design/icons';
 
 import { SettingSection, Emoji } from '~/components';
-import { useCallout } from '@classmoji/ui-components';
+import { Button, useCallout, Pill } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
 import tokenImage from '~/assets/images/token.png';
 import EmojiPicker from './EmojiPicker';
@@ -317,14 +327,12 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
     {
       title: '',
       key: 'actions',
-      width: 48,
+      width: 120,
       render: (_: unknown, record: EmojiMappingRecord) => (
-        <Button
-          type="text"
-          icon={<DeleteOutlined />}
-          onClick={() => deleteMapping(record)}
-          className="text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
-          size="small"
+        <TableActionButtons
+          onDelete={() => deleteMapping(record)}
+          deleteConfirmTitle="Delete mapping"
+          deleteConfirmDescription="Are you sure you want to delete this grade mapping?"
         />
       ),
     },
@@ -386,9 +394,8 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
                   ))}
                 </div>
                 <Button
-                  type="primary"
-                  size="small"
-                  className="mt-4"
+                  variant="primary"
+                  className="mt-4 btn-sm"
                   onClick={remapAllOrphans}
                   disabled={Object.keys(remapSelections).length === 0}
                 >
@@ -404,9 +411,9 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold text-ink-0">Emoji Mappings</span>
-                <span className="text-xs text-ink-3 bg-nav-hover px-2 py-0.5 rounded-full tabular-nums">
+                <Pill hue="neutral" className="tabular-nums">
                   {emojiMappings?.length || 0}
-                </span>
+                </Pill>
               </div>
               <div className="flex items-center gap-2">
                 <Select
@@ -426,8 +433,11 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
                   onConfirm={populateTemplate}
                   okText="Yes, replace"
                   cancelText="Cancel"
+                  styles={{ root: { maxWidth: 300 } }}
+                  okButtonProps={{ className: 'btn btn-sm btn-primary' }}
+                  cancelButtonProps={{ className: 'btn btn-sm' }}
                 >
-                  <Button size="small">Populate</Button>
+                  <AntdButton size="small">Populate</AntdButton>
                 </Popconfirm>
               </div>
             </div>
@@ -465,7 +475,7 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
                 onChange={e => setDescription(e.target.value)}
                 className="flex-1 !min-w-[140px]"
               />
-              <Button type="primary" onClick={createEmojiMapping}>
+              <Button variant="primary" onClick={createEmojiMapping}>
                 Add
               </Button>
             </div>

@@ -1,13 +1,15 @@
 import { forwardRef } from 'react';
 import type { HTMLAttributes, ReactNode } from 'react';
-import type { ChipHue } from '../StatusChip/StatusChip.tsx';
+
+/** The badge hues. Teal exists in components.css for the calendar only. */
+export type PillHue = 'neutral' | 'honey' | 'mint' | 'amber' | 'rose' | 'indigo' | 'orchid';
 
 export interface PillProps extends HTMLAttributes<HTMLSpanElement> {
-  hue: ChipHue;
+  hue: PillHue;
   children?: ReactNode;
 }
 
-const HUE_CLASS: Record<ChipHue, string> = {
+const HUE_CLASS: Record<PillHue, string> = {
   neutral: 'pill-neutral',
   honey: 'pill-honey',
   mint: 'pill-mint',
@@ -18,14 +20,8 @@ const HUE_CLASS: Record<ChipHue, string> = {
 };
 
 /**
- * Pill: the real `.pill` class (components.css) for the box model
- * (borderless, fully rounded) plus the hue's color via a `.pill-<hue>`
- * class — for one student's or one submission's own transient coursework
- * status, several packed densely into one row (an assignment's own Open/
- * Closed/Scheduled, a quiz attempt's state, autograding pass/fail, team
- * capacity). Its counterpart is Chip/StatusChip — the bordered box, for a
- * fixed category or an entity's own configured state. See
- * packages/ui-components/DESIGN.md.
+ * Pill: the app's one badge shape, for every status, role, type and count
+ * label. The look is the `.pill` class in styles/components.css.
  */
 export const Pill = forwardRef<HTMLSpanElement, PillProps>(function Pill(
   { hue, children, className, style, ...rest },

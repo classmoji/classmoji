@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -336,9 +337,9 @@ export function PageReader({
               )}
 
               {page.is_draft && !bodyOnly && (
-                <span className="inline-block px-2 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-200 rounded-full mb-2">
+                <Pill hue="honey" className="mb-2">
                   Draft
-                </span>
+                </Pill>
               )}
 
               {/* The page's own open threads (page-level), above the document. */}

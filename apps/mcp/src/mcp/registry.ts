@@ -549,6 +549,15 @@ function normalizeVars(variables: Record<string, string | string[]>): Record<str
   return vars;
 }
 
+/** A resource URI's org variable, with an encoded nested group path decoded. */
+export function decodeOrg(org: string): string {
+  try {
+    return decodeURIComponent(org);
+  } catch {
+    return org;
+  }
+}
+
 function wrapResourceRead(def: ResourceDefinition, viewer: Viewer) {
   return async (uri: URL, variables: Record<string, string | string[]>) => {
     const ctx: ToolContext = { viewer };
@@ -580,9 +589,16 @@ function wrapResourceRead(def: ResourceDefinition, viewer: Viewer) {
         if (!vars.org || !vars.slug) {
           throw new ToolError('invalid_params', 'Resource URI must include org and slug segments');
         }
-        ctx.classroom = await resolveClassroomContext(viewer, `${vars.org}/${vars.slug}`, {
-          allowedRoles: def.roles,
-        });
+        // A Gitlab nested group's org (`school/dept`) is one URI segment, so
+        // it arrives percent-encoded (`school%2Fdept`, as template.expand
+        // writes it); the reference wants the path itself.
+        ctx.classroom = await resolveClassroomContext(
+          viewer,
+          `${decodeOrg(vars.org)}/${vars.slug}`,
+          {
+            allowedRoles: def.roles,
+          }
+        );
       }
 
       const raw = await def.handler(vars, ctx, uri);

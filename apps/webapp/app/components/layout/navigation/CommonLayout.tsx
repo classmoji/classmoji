@@ -5,7 +5,7 @@ import { createContext, useEffect, useRef, useState } from 'react';
 import { IconMenu2 } from '@tabler/icons-react';
 import { IconApple } from '~/components/ui/display/tablerIcons';
 import useLocalStorageState from 'use-local-storage-state';
-import { Logo } from '@classmoji/ui-components';
+import { Logo, Pill } from '@classmoji/ui-components';
 import { RequireRole, RecentViewers } from '~/components';
 import { useRoleSettings, useSubscription, useRole, useDarkMode } from '~/hooks';
 import { routes, routeCategories, DEMO_ORG_ID, getThemeByKey } from '~/constants';
@@ -278,8 +278,7 @@ const CommonLayout = ({
     // them; students/assistants only when the instructor enables them. Modules
     // also hides when the class has none, so the tab never shows up empty.
     if (item.link === '/modules' && role !== 'OWNER' && (!showModules || !hasModules)) return null;
-    // `show_pages` used to gate the group of per-page links; it now gates the
-    // one Pages entry that replaced them.
+    // `show_pages` gates the one Pages entry.
     if (item.link === '/pages' && role !== 'OWNER' && (!showPages || !hasPages)) return null;
     if (item.link === '/assignments' && role === 'STUDENT' && !hasAssignments) return null;
     // A student's repositories are on their assignments; the list is only for
@@ -321,11 +320,7 @@ const CommonLayout = ({
             <>
               <item.icon size={20} strokeWidth={1.75} className="shrink-0" />
               <span className="flex-1">{displayLabel}</span>
-              {isDemoClassroom && item.isProTier && (
-                <span className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30 px-1.5 py-0.5 rounded-sm">
-                  Pro
-                </span>
-              )}
+              {isDemoClassroom && item.isProTier && <Pill hue="orchid">Pro</Pill>}
             </>
           )}
         </Link>

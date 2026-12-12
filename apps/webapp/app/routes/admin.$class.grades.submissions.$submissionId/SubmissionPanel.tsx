@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, ConfigProvider, Drawer, Input, theme } from 'antd';
+import { Button as AppButton } from '@classmoji/ui-components';
 import { IconX } from '@tabler/icons-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
-import { Pill, type ChipHue } from '@classmoji/ui-components';
+import { Pill, type PillHue } from '@classmoji/ui-components';
 
 import { useDarkMode, useGitWeb, useGlobalFetcher, useUser } from '~/hooks';
 import Emoji from '~/components/ui/display/Emoji';
@@ -127,7 +128,7 @@ const SubmissionPanel = ({ data, context }: SubmissionPanelProps) => {
   // Regrade requested shares Indigo with the quiz system's own
   // RegradeRequestedPill, and "Not submitted" is Honey everywhere it shows —
   // see RepositoryAssignmentStatus.tsx and CourseworkTags.tsx.
-  const status: { hue: ChipHue; text: string } = data.open_regrade
+  const status: { hue: PillHue; text: string } = data.open_regrade
     ? { hue: 'indigo', text: 'Regrade requested' }
     : graded
       ? { hue: 'mint', text: 'Graded' }
@@ -502,14 +503,14 @@ const RegradeBox = ({
             >
               Approve
             </Button>
-            <Button
-              size="small"
+            <AppButton
+              className="btn-sm"
               disabled={busy}
               onClick={() => resolve('DENIED')}
               data-testid="submission-panel-regrade-deny"
             >
               Deny, keep grade
-            </Button>
+            </AppButton>
           </div>
         </>
       )}

@@ -20,6 +20,8 @@ vi.mock('react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('react-router')>()),
   useParams: () => ({ class: 'cs52' }),
   useFetcher: () => ({ submit: vi.fn(), state: 'idle', data: undefined }),
+  useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: '/admin/cs52/assignments/a-1' }),
 }));
 vi.mock('@classmoji/ui-components', async importOriginal => {
   const actual = await importOriginal<typeof import('@classmoji/ui-components')>();
@@ -27,12 +29,19 @@ vi.mock('@classmoji/ui-components', async importOriginal => {
 });
 vi.mock('~/hooks', () => ({
   useGlobalFetcher: () => ({ fetcher: { submit: vi.fn(), state: 'idle' }, notify: vi.fn() }),
+  useEvenColumnSpacing: (columns: unknown) => ({
+    columns,
+    scrollX: undefined,
+    tableLayout: 'auto' as const,
+    containerRef: { current: null },
+  }),
 }));
-vi.mock('~/components', () => ({
+vi.mock('~/components', async () => ({
   UserThumbnailView: ({ user }: { user: { name?: string } }) => <span>{user.name}</span>,
   TeamThumbnailView: () => null,
   RepositoryAssignmentStatus: () => <span>status</span>,
   EmojiGrader: () => <span>grader</span>,
+  TextLink: (await import('~/components/ui/links/TextLink')).default,
 }));
 vi.mock('~/components/features/grading/GradeBadges', () => ({
   default: () => <span data-testid="grade-badges" />,

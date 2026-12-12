@@ -1,4 +1,4 @@
-import { App, Alert, Button, Checkbox, Popover, Skeleton, Table, Tooltip } from 'antd';
+import { App, Alert, Checkbox, Popover, Skeleton, Table, Tooltip } from 'antd';
 import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
@@ -6,17 +6,19 @@ import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { IconAlertTriangle, IconBrandGithub, IconUserCircle } from '@tabler/icons-react';
 import {
-  IconAlertTriangle,
-  IconBrandGithub,
-  IconLayoutKanban,
-  IconTrash,
-} from '@tabler/icons-react';
-import { UserThumbnailView, TeamThumbnailView, EmojiGrader } from '~/components';
+  UserThumbnailView,
+  TeamThumbnailView,
+  EmojiGrader,
+  TableActionButtons,
+  TextLink,
+} from '~/components';
+import RepoProjectLink from '~/components/features/repositories/RepoProjectLink';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import UserAvatar from '~/components/shared/UserAvatar';
 import { ActionTypes } from '~/constants';
-import { useGlobalFetcher } from '~/hooks';
+import { useEvenColumnSpacing, useGlobalFetcher } from '~/hooks';
 import useStore from '~/store';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import ImportedBadge from './ImportedBadge';
@@ -164,10 +166,7 @@ interface SubmissionsTableProps {
   total: number;
 }
 
-/** Matches the Grading table's own action-link style. */
-const textActionClass =
-  'text-sm font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
-/** Smaller variant, for secondary rows like "Show analytics". */
+/** For a secondary row action like "Show analytics". */
 const smallTextActionClass =
   'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
 
@@ -210,21 +209,6 @@ const SubmissionsTable = ({
   );
   // Only surface the "Imported" column when at least one repo carries imported data.
   const anyImported = repos.some(r => r.metadata != null && typeof r.metadata === 'object');
-
-  // Column widths summed, as maxWidth (not width) via scroll.x — a strict
-  // table-layout that a wider container never stretches, while a narrower
-  // one still shrinks it (paired with overflow-x-auto on the wrapping div).
-  const scrollX =
-    185 + // Student/Team
-    215 + // Repository
-    (autogradingEnabled ? 130 : 0) +
-    (!isIndividual ? 280 : 0) + // Contributions
-    (anyImported ? 140 : 0) +
-    80 + // Issue
-    140 + // Submitted (the Late pill/waive button join it on their own line)
-    150 + // Grade
-    125 + // Grader
-    (canDeleteSubmissions ? 66 : 0);
 
   const graderHandler = useCallback(
     (record: SubmissionsRepo, graderId: string, action: 'ADD' | 'REMOVE') => {
@@ -410,7 +394,6 @@ const SubmissionsTable = ({
       title: isIndividual ? 'Student' : 'Team',
       key: 'member',
       fixed: 'left',
-      width: 185,
       render: (_: unknown, repo) =>
         isIndividual ? (
           repo.student ? (
@@ -430,7 +413,6 @@ const SubmissionsTable = ({
     {
       title: terms.Repo,
       key: 'repo',
-      width: 215,
       render: (_: unknown, repo) => {
         const projectUrl = repo.project_number ? web.project(repo.project_number) : null;
         const isAnalyticsOpen = openIds.has(repo.id);
@@ -441,11 +423,11 @@ const SubmissionsTable = ({
             : false;
         const main = (
           <div className="flex items-center gap-1 min-w-0">
-            <a
+            <TextLink
               href={web.repo(repo.name)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 min-w-0 text-ink-1 hover:underline underline-offset-2"
+              className="inline-flex items-center gap-1.5 min-w-0"
             >
               {web.isGitLab ? (
                 <GitlabLogo size={14} />
@@ -453,18 +435,8 @@ const SubmissionsTable = ({
                 <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
               )}
               <span className="truncate">{repo.name}</span>
-            </a>
-            {projectUrl && (
-              <Tooltip title="Open Project">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<IconLayoutKanban size={16} className="text-gray-600 dark:text-gray-300" />}
-                  href={projectUrl}
-                  target="_blank"
-                />
-              </Tooltip>
-            )}
+            </TextLink>
+            <RepoProjectLink projectUrl={projectUrl} />
           </div>
         );
         const extra = repo.submission && (
@@ -505,7 +477,6 @@ const SubmissionsTable = ({
           {
             title: 'Autograding',
             key: 'autograding',
-            width: 130,
             render: (_: unknown, repo: SubmissionsRepo) => (
               <AutogradingResultPill
                 result={repo.autograding_result}
@@ -522,7 +493,6 @@ const SubmissionsTable = ({
           {
             title: 'Contributions',
             key: 'contributions',
-            width: 280,
             render: (_: unknown, repo: SubmissionsRepo) => (
               <ContributionsCell
                 stats={repo.contribution_stats ?? null}
@@ -538,7 +508,6 @@ const SubmissionsTable = ({
           {
             title: 'Imported',
             key: 'imported',
-            width: 140,
             render: (_: unknown, repo: SubmissionsRepo) => (
               <ImportedBadge metadata={repo.metadata} />
             ),
@@ -548,20 +517,19 @@ const SubmissionsTable = ({
     {
       title: 'Issue',
       key: 'issue',
-      width: 80,
       render: (_: unknown, repo) => {
         const n = repo.submission?.provider_issue_number;
         return n == null ? (
           <span className="text-ink-3">—</span>
         ) : (
-          <a
+          <TextLink
             href={web.issue(repo.name, n)}
             target="_blank"
             rel="noreferrer"
-            className="text-ink-1 hover:underline underline-offset-2 tabular-nums"
+            className="tabular-nums"
           >
             #{n}
-          </a>
+          </TextLink>
         );
       },
     },
@@ -572,7 +540,6 @@ const SubmissionsTable = ({
       // actually late. Matches the Grading page's merged Submitted column.
       title: 'Submitted',
       key: 'submission',
-      width: 140,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) {
@@ -647,7 +614,6 @@ const SubmissionsTable = ({
     {
       title: 'Grade',
       key: 'grade',
-      width: 150,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) return null;
@@ -725,7 +691,6 @@ const SubmissionsTable = ({
     {
       title: 'Grader',
       key: 'graders',
-      width: 125,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) return null;
@@ -740,7 +705,16 @@ const SubmissionsTable = ({
         const assigned = s.graders ?? [];
         const names =
           assigned.length === 0 ? (
-            <span className="text-ink-3">—</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <IconUserCircle
+                size={24}
+                stroke={1.75}
+                className="text-gray-300 dark:text-gray-600 shrink-0"
+              />
+              <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                None assigned
+              </span>
+            </div>
           ) : (
             (() => {
               const first = assigned[0].grader;
@@ -828,15 +802,9 @@ const SubmissionsTable = ({
         const main = (
           <div className="flex items-center gap-1.5 min-w-0">
             <Popover trigger="click" placement="bottomLeft" content={picker}>
-              {assigned.length === 0 ? (
-                <button type="button" className={textActionClass}>
-                  Assign
-                </button>
-              ) : (
-                <button type="button" className="cursor-pointer text-left">
-                  {names}
-                </button>
-              )}
+              <button type="button" className="cursor-pointer text-left">
+                {names}
+              </button>
             </Popover>
             {overdueIcon}
           </div>
@@ -849,28 +817,32 @@ const SubmissionsTable = ({
           {
             title: '',
             key: 'delete',
-            width: 66,
             align: 'right' as const,
+            onCell: () => ({ style: { paddingLeft: 24 } }),
             render: (_: unknown, repo: SubmissionsRepo) => {
               const s = repo.submission;
               if (!s) return null;
               return (
-                <Tooltip title="Delete submission">
-                  <button
-                    type="button"
-                    aria-label="Delete submission"
-                    onClick={() => confirmDeleteSubmission(repo, s)}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-900/20"
-                  >
-                    <IconTrash size={18} />
-                  </button>
-                </Tooltip>
+                <TableActionButtons
+                  onDelete={() => confirmDeleteSubmission(repo, s)}
+                  skipDeleteConfirm
+                />
               );
             },
           },
         ]
       : []),
   ];
+
+  const {
+    columns: measuredColumns,
+    scrollX,
+    tableLayout,
+    containerRef,
+  } = useEvenColumnSpacing(
+    columns,
+    `${repos.length}:${autogradingEnabled}:${isIndividual}:${anyImported}:${canDeleteSubmissions}`
+  );
 
   // Must match rowKey below.
   const expandableConfig = {
@@ -920,14 +892,18 @@ const SubmissionsTable = ({
   return (
     // align-middle centers CenteredCell's main+caption block; the measure-row
     // rule keeps antd's hidden sizing row at zero height.
-    <div className="[&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-3 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0">
+    <div
+      ref={containerRef}
+      className="[&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-3 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0"
+    >
       <Table<SubmissionsRepo>
         dataSource={repos}
         rowKey="id"
-        columns={columns}
+        columns={measuredColumns}
+        tableLayout={tableLayout}
         rowHoverable={false}
         size="middle"
-        scroll={{ x: scrollX }}
+        scroll={scrollX ? { x: scrollX } : undefined}
         pagination={{ pageSize: 100, hideOnSinglePage: true }}
         expandable={expandableConfig}
         footer={() => (

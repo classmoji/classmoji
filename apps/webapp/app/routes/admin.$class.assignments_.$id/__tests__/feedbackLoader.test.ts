@@ -55,10 +55,14 @@ vi.mock('@classmoji/services', () => ({
     autogradingTest: { findByRepositoryId: vi.fn(async () => []) },
     autogradingResult: { findLatestByGitRepoIds: vi.fn(async () => new Map()) },
     classroomMembership: { findUsersByRoles: vi.fn(async () => []) },
+    gitRepoAssignmentGrader: { findAssignableGraders: vi.fn(async () => []) },
     emojiMapping: { findByClassroomId: vi.fn(async () => []) },
     classroom: { getClassroomSettingsForServer: vi.fn(async () => ({})) },
     submissionFeedback: {
       findManyForStaff: (...a: unknown[]) => mocks.findManyForStaff(...a),
+    },
+    regradeRequest: {
+      openForGradebook: vi.fn(async () => ({ submissions: {}, quizzes: {} })),
     },
   },
   HelperService: {},

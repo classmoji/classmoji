@@ -120,14 +120,17 @@ describe('list_teaching_team (teaching team; NEW capability)', () => {
       grader_eligible: boolean;
     }>;
     // fake-ta is listed with an id; whether it can be a grader_id for
-    // grader_assign is reported by grader_eligible (ASSISTANT/TEACHER + is_grader).
+    // grader_assign is reported by grader_eligible (an OWNER, or ASSISTANT/TEACHER
+    // + is_grader).
     const taRow = members.find(m => m.id === fx.users['fake-ta'].id);
     expect(taRow).toBeDefined();
     expect(taRow!.roles).toContain('ASSISTANT');
     expect(typeof taRow!.grader_eligible).toBe('boolean');
-    // An owner-only member is never grader-eligible.
+    // An owner can always be picked by hand (#1060): eligible once they have a login.
     const ownerOnly = members.filter(m => m.roles.length === 1 && m.roles[0] === 'OWNER');
-    for (const m of ownerOnly) expect(m.grader_eligible).toBe(false);
+    for (const m of ownerOnly) {
+      expect(m.grader_eligible).toBe(Boolean((m as { login?: string | null }).login));
+    }
     // No STUDENT appears in the teaching-team listing.
     const studentRow = members.find(m => m.id === fx.users['fake-student-1'].id);
     expect(studentRow).toBeUndefined();

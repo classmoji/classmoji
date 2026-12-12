@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLoaderData } from 'react-router';
 import { signOut } from '@classmoji/auth/client';
@@ -167,12 +168,9 @@ const AdminShell = () => {
                 >
                   {tab.label}
                   {tab.badge && count > 0 ? (
-                    <span
-                      title={BADGE_TITLE[tab.badge]}
-                      className="rounded-full border border-rose-bord bg-rose-bg text-rose-ink px-1.5 text-[11px] font-semibold leading-[1.5] tabular-nums"
-                    >
+                    <Pill title={BADGE_TITLE[tab.badge]} hue="rose" className="tabular-nums">
                       {count}
-                    </span>
+                    </Pill>
                   ) : null}
                 </NavLink>
               );

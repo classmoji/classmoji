@@ -1,11 +1,11 @@
 /**
  * Building blocks every admin screen shares, on the shared design system
- * (packages/ui-components/styles: `.chip`, `.btn`, ink/line/panel tokens).
+ * (packages/ui-components/styles: `.pill`, `.btn`, ink/line/panel tokens).
  * Lists follow one pattern: filters and sort live in the URL, the server pages.
  */
 import { Form, Link, useLocation, useSearchParams } from 'react-router';
-import { IconInfoCircle, IconSearch } from '@tabler/icons-react';
-import { RoleChip as SharedRoleChip, StatusChip } from '@classmoji/ui-components';
+import { IconDownload, IconInfoCircle, IconSearch } from '@tabler/icons-react';
+import { RolePill as SharedRolePill, Pill } from '@classmoji/ui-components';
 import type { MembershipRole } from '@classmoji/ui-components';
 import { useDebouncedSearch } from '~/hooks/useDebouncedSearch';
 import { formatNumber } from '~/utils/time';
@@ -111,14 +111,14 @@ export const InfoTip = ({ text }: { text: string }) => (
 
 // ───────── list controls ─────────
 
-export interface ChipOption {
+export interface PillOption {
   value: string;
   label: string;
   count?: number;
 }
 
-/** One URL param, one chip per value; `''` is the default (no param). */
-export const FilterChips = ({ param, options }: { param: string; options: ChipOption[] }) => {
+/** One URL param, one pill per value; `''` is the default (no param). */
+export const FilterPills = ({ param, options }: { param: string; options: PillOption[] }) => {
   const [params] = useSearchParams();
   const current = params.get(param) ?? '';
   return (
@@ -131,17 +131,11 @@ export const FilterChips = ({ param, options }: { param: string; options: ChipOp
             to={withParams(params, { [param]: o.value || null })}
             preventScrollReset
             aria-current={on ? 'true' : undefined}
-            className={`rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap transition-colors ${
-              on
-                ? 'bg-ink-0 text-panel border-ink-0'
-                : 'border-line text-ink-2 bg-panel hover:text-ink-0 hover:border-line-strong'
-            }`}
+            className={`pill pill-button ${on ? 'pill-indigo' : 'pill-neutral'}`}
           >
             {o.label}
             {o.count !== undefined ? (
-              <span className={`ml-1 tabular-nums ${on ? 'opacity-70' : 'text-ink-4'}`}>
-                {formatNumber(o.count)}
-              </span>
+              <span className="tabular-nums opacity-70">{formatNumber(o.count)}</span>
             ) : null}
           </Link>
         );
@@ -273,7 +267,8 @@ export const ExportLink = () => {
   const [params] = useSearchParams();
   const href = withParams(params, { format: 'csv' });
   return (
-    <a href={href} download className={BTN_XS}>
+    <a href={href} download className="btn btn-sm">
+      <IconDownload size={16} />
       Export CSV
     </a>
   );
@@ -334,20 +329,20 @@ const isKnownRole = (value: string): value is MembershipRole => KNOWN_ROLES.has(
 
 /**
  * Owner=Rose, Teacher=Orchid, Assistant=Indigo, Student=Mint, Pending=Honey —
- * the 5 membership roles delegate to the shared `RoleChip` (packages/
- * ui-components, imported here as `SharedRoleChip` to avoid colliding with
- * this file's own exported `RoleChip`), which already encodes that color
- * mapping (matches the webapp's RoleChip and pages' comment RoleBadge). Any
- * other value keeps the old neutral chip fallback.
+ * the 5 membership roles delegate to the shared `RolePill` (packages/
+ * ui-components, imported here as `SharedRolePill` to avoid colliding with
+ * this file's own exported `RolePill`), which already encodes that color
+ * mapping (matches the webapp's RolePill and pages' comment RoleBadge). Any
+ * other value is a neutral pill.
  */
-export const RoleChip = ({ of }: { of: string }) =>
+export const RolePill = ({ of }: { of: string }) =>
   isKnownRole(of) ? (
-    <SharedRoleChip role={of} label={ROLE_LABEL[of]} />
+    <SharedRolePill role={of} label={ROLE_LABEL[of]} />
   ) : (
-    <span className="chip chip-ghost">{ROLE_LABEL[of] ?? of}</span>
+    <Pill hue="neutral">{ROLE_LABEL[of] ?? of}</Pill>
   );
 
-export const StatusChips = ({
+export const StatusPills = ({
   status,
   isArchived,
   isExample,
@@ -357,10 +352,10 @@ export const StatusChips = ({
   isExample?: boolean;
 }) => (
   <>
-    {isArchived ? <StatusChip hue="neutral">Archived</StatusChip> : null}
-    {status === 'LOCKED' ? <StatusChip hue="neutral">Locked</StatusChip> : null}
-    {status === 'UNPUBLISHED' ? <StatusChip hue="neutral">Unpublished</StatusChip> : null}
-    {isExample ? <StatusChip hue="neutral">Example</StatusChip> : null}
+    {isArchived ? <Pill hue="neutral">Archived</Pill> : null}
+    {status === 'LOCKED' ? <Pill hue="neutral">Locked</Pill> : null}
+    {status === 'UNPUBLISHED' ? <Pill hue="neutral">Unpublished</Pill> : null}
+    {isExample ? <Pill hue="neutral">Example</Pill> : null}
   </>
 );
 

@@ -1,3 +1,4 @@
+import { Pill } from '~/components/ui/Pill.tsx';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -795,10 +796,10 @@ function ExportButton({
         className={
           small
             ? 'flex items-center gap-1.5 rounded-md border border-blue-300 bg-white px-2.5 py-1 text-xs font-medium text-blue-900 dark:border-blue-800 dark:bg-blue-900 dark:text-blue-100'
-            : 'flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800'
+            : 'export-btn'
         }
       >
-        <IconDownload size={small ? 13 : 15} /> {label}
+        <IconDownload size={small ? 13 : 16} /> {label}
       </button>
     </form>
   );
@@ -1084,7 +1085,7 @@ function StatusCell({
       aria-label={value ? `Status: ${value}. Change it.` : 'Set a status'}
       className={
         value
-          ? 'rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200'
+          ? 'cm-pill cm-pill-indigo'
           : 'text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'
       }
     >
@@ -1210,13 +1211,13 @@ function ResponseTableRow({
             {row.name || '—'}
           </span>
           {chip ? (
-            <span
+            <Pill
               title={chipTitle(chip, row)}
               data-testid={`forms-state-chip-${row.id}`}
-              className="rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+              hue="neutral"
             >
               {chip.label}
-            </span>
+            </Pill>
           ) : null}
           {/* SOMEBODY ELSE TYPED THIS IN.
               A staff-added row reads exactly like a submission otherwise, and
@@ -1226,13 +1227,14 @@ function ResponseTableRow({
               which is where a reader is already looking to decide whose record
               this is. */}
           {row.addedBy ? (
-            <span
+            <Pill
               title="A member of staff created this record; the person did not fill the form in."
               data-testid={`forms-added-by-chip-${row.id}`}
-              className="max-w-40 truncate rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-medium text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+              hue="neutral"
+              className="max-w-40"
             >
-              Added by {row.addedByName ?? 'staff'}
-            </span>
+              <span className="truncate">Added by {row.addedByName ?? 'staff'}</span>
+            </Pill>
           ) : null}
           {/* WE NEVER REACHED THEM, ON THE ROW.
               An Unverified chip says somebody did not finish; this says we were
@@ -1249,17 +1251,17 @@ function ResponseTableRow({
               "Bounced" would send staff to correct an address that was never
               wrong. */}
           {row.delivery && UNREACHED.has(row.delivery.state) ? (
-            <span
+            <Pill
               title={row.delivery.detail ?? DELIVERY_LABEL[row.delivery.state]}
               data-testid={`forms-bounce-chip-${row.id}`}
-              className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-red-700 dark:bg-red-950 dark:text-red-300"
+              hue="rose"
             >
               {row.delivery.state === 'BOUNCED'
                 ? 'Bounced'
                 : row.delivery.state === 'FAILED'
                   ? 'Not sent'
                   : 'Spam'}
-            </span>
+            </Pill>
           ) : null}
         </div>
       </td>

@@ -1,4 +1,3 @@
-import { Button, Tooltip } from 'antd';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { IconLayoutKanban } from '@tabler/icons-react';
 import { TableActionButtons } from '~/components';
@@ -37,22 +36,20 @@ const RowActions = ({ repo, org: _org }: RowActionsProps) => {
   const projectUrl = repo.project_number ? web.project(repo.project_number) : null;
 
   return (
-    <TableActionButtons
-      onView={() => window.open(repoUrl, '_blank')}
-      onDelete={() => deleteRepo()}
-      hideViewText
-      hideDeleteText
-    >
+    <TableActionButtons onView={() => window.open(repoUrl, '_blank')} onDelete={() => deleteRepo()}>
       {projectUrl && (
-        <Tooltip title="Open Project">
-          <Button
-            type="text"
-            size="small"
-            icon={<IconLayoutKanban size={16} className="text-gray-600 dark:text-gray-300" />}
-            href={projectUrl}
-            target="_blank"
-          />
-        </Tooltip>
+        // A real anchor (not RowActionButton, which always renders a div) so
+        // right-click/middle-click/new-tab keep working on this external link.
+        <a
+          href={projectUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Open Project"
+          className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
+        >
+          <IconLayoutKanban size={17} />
+          <span>Open Project</span>
+        </a>
       )}
     </TableActionButtons>
   );

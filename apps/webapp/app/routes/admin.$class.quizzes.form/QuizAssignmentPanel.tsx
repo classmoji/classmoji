@@ -1,3 +1,4 @@
+import { Pill, type PillHue } from '@classmoji/ui-components';
 import { Button, DatePicker, Form, InputNumber, Select, Switch } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { Link } from 'react-router';
@@ -198,23 +199,20 @@ export const panelStatus = (
   return closes && !closes.isAfter(now) ? 'Closed' : 'Published';
 };
 
-const StatusPill = ({ status }: { status: string }) =>
-  status === 'Published' ? (
-    <span
-      className="inline-flex items-center gap-2 text-[13px] font-semibold text-green-700 dark:text-green-400"
-      data-testid="quiz-assignment-status"
-    >
-      <span className="h-2 w-2 rounded-full bg-green-600 dark:bg-green-400" />
-      Published
-    </span>
-  ) : (
-    <span
-      className="rounded-md border border-stone-200 bg-stone-100 px-2.5 py-0.5 text-xs font-semibold text-gray-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-gray-300"
-      data-testid="quiz-assignment-status"
-    >
-      {status}
-    </span>
-  );
+const statusHue = (status: string): PillHue =>
+  status === 'Published'
+    ? 'mint'
+    : status === 'Draft'
+      ? 'honey'
+      : status === 'Closed'
+        ? 'neutral'
+        : 'indigo';
+
+const StatusPill = ({ status }: { status: string }) => (
+  <Pill hue={statusHue(status)} data-testid="quiz-assignment-status">
+    {status}
+  </Pill>
+);
 
 const Chips = ({ places }: { places: string[] }) =>
   places.length === 0 ? null : (
@@ -224,12 +222,9 @@ const Chips = ({ places }: { places: string[] }) =>
       </span>
       <div className="flex flex-wrap gap-1.5" data-testid="quiz-students-see-it-in">
         {places.map(place => (
-          <span
-            key={place}
-            className="rounded-md border border-stone-200 bg-stone-100 px-2.5 py-1 text-xs font-semibold text-gray-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-gray-300"
-          >
+          <Pill key={place} hue="neutral">
             {place}
-          </span>
+          </Pill>
         ))}
       </div>
     </div>
@@ -300,7 +295,7 @@ export const EditableAssignmentPanel = ({
                 to={`/admin/${classSlug}/modules`}
                 target="_blank"
                 rel="noreferrer"
-                className="font-semibold text-blue-700 underline underline-offset-2 hover:text-blue-800 dark:text-blue-300 dark:hover:text-blue-200"
+                className="font-semibold text-ink-1 underline underline-offset-2 hover:text-ink-0"
                 data-testid="quiz-add-module-link"
               >
                 Add a module

@@ -21,7 +21,10 @@ const fetcher = vi.hoisted(() => ({
 vi.mock('@classmoji/services', () => ({ ClassmojiService: {}, getExamplePrompts: () => [] }));
 vi.mock('~/utils/helpers', () => ({ assertClassroomAccess: vi.fn() }));
 vi.mock('~/utils/classroomProFlag.server', () => ({ quizzesVisibleOrThrow: vi.fn() }));
-vi.mock('@classmoji/ui-components', () => ({ useCallout: () => ({ show: vi.fn() }) }));
+vi.mock('@classmoji/ui-components', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
+  useCallout: () => ({ show: vi.fn() }),
+}));
 vi.mock('~/hooks', () => ({
   useRouteDrawer: () => ({ opened: true, close: vi.fn() }),
   useDarkMode: () => ({ isDarkMode: false }),

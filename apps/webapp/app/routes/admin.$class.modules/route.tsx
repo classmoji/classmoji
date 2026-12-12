@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useFetcher, useLocation, useParams } from 'react-router';
-import { Button } from 'antd';
 import { namedAction } from '~/utils/namedAction.server';
 import { IconPlus } from '@tabler/icons-react';
+import { Button } from '@classmoji/ui-components';
 
 import { SearchInput, ButtonNew, RequireRole } from '~/components';
 import { useDragReorder, dragRowClass } from '~/hooks';

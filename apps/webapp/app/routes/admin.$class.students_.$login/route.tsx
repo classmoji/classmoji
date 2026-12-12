@@ -1,10 +1,10 @@
 import { Button, Input, Select, Tooltip } from 'antd';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
 import dayjs from 'dayjs';
-import { IconChevronLeft } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { useEffect, useMemo, useState } from 'react';
 
+import { Button as ClassmojiButton } from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
 import { Pill } from '@classmoji/ui-components';
 import {
@@ -24,7 +24,7 @@ import {
   type LetterGradeMappingEntry,
   type OrganizationSettings,
 } from '@classmoji/utils';
-import { LateOverrideButton, QuizLateWaiverButton } from '~/components';
+import { BackButton, LateOverrideButton, QuizLateWaiverButton, TextLink } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
@@ -462,16 +462,15 @@ const SchoolIdField = ({ value, editable }: { value: string | null; editable: bo
       <span className="inline-flex items-center gap-1.5">
         <span>{value ? `ID ${value}` : 'No school ID'}</span>
         {editable && (
-          <button
-            type="button"
+          <TextLink
+            className="text-xs"
             onClick={() => {
               setDraft(value ?? '');
               setEditing(true);
             }}
-            className="text-xs font-medium text-sky-600 hover:underline"
           >
             Edit
-          </button>
+          </TextLink>
         )}
       </span>
     );
@@ -492,9 +491,9 @@ const SchoolIdField = ({ value, editable }: { value: string | null; editable: bo
       <Button size="small" type="primary" onClick={save} loading={fetcher.state !== 'idle'}>
         Save
       </Button>
-      <Button size="small" type="text" onClick={() => setEditing(false)}>
+      <ClassmojiButton variant="ghost" className="btn-sm" onClick={() => setEditing(false)}>
         Cancel
-      </Button>
+      </ClassmojiButton>
       {fetcher.data?.error && <span className="text-xs text-red-500">{fetcher.data.error}</span>}
     </span>
   );
@@ -670,12 +669,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         else if (ra.is_late_override)
           // Orchid — the same hue as the quiz system's LateWaivedChip.
           status = <Pill hue="orchid">Late waived</Pill>;
-        else
-          status = (
-            <Pill hue="mint" style={{ textTransform: 'none' }}>
-              submitted {fmt(ra.closed_at) ?? ''}
-            </Pill>
-          );
+        else status = <Pill hue="mint">Submitted {fmt(ra.closed_at) ?? ''}</Pill>;
         if (submitted && !graded)
           status = (
             <span className="inline-flex gap-1.5">
@@ -721,12 +715,9 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
               />
             )}
             {submitted && !graded && (
-              <Link
-                to={`${base}/assignments/${a.id}`}
-                className="text-xs font-medium text-sky-600 hover:underline"
-              >
+              <TextLink to={`${base}/assignments/${a.id}`} className="text-xs" important>
                 Grade now
-              </Link>
+              </TextLink>
             )}
           </div>
         );
@@ -759,13 +750,8 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         // Orchid as the quiz system's LateWaivedChip.
         status = <Pill hue="orchid">Late waived</Pill>;
       } else if (!item && unopened.has(a.id)) {
-        // Indigo, matching CourseworkStatusPill's SCHEDULED; date casing
-        // preserved the same way opensLabel()'s pill is.
-        status = (
-          <Pill hue="indigo" style={{ textTransform: 'none' }}>
-            opens {fmt(a.release_at) ?? ''}
-          </Pill>
-        );
+        // Indigo, matching CourseworkStatusPill's SCHEDULED.
+        status = <Pill hue="indigo">Opens {fmt(a.release_at) ?? ''}</Pill>;
       } else {
         status = !q?.attempted ? (
           <Pill hue="neutral">Not attempted</Pill>
@@ -867,14 +853,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full relative">
       <nav aria-label="Breadcrumb" className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2">
-        <button
-          type="button"
-          onClick={() => navigate(-1)}
-          className="hover:text-ink-1"
-          aria-label="Back"
-        >
-          <IconChevronLeft size={18} />
-        </button>
+        <BackButton onClick={() => navigate(-1)} label="Back" />
         <Link to={`${base}/grades`} className="hover:text-ink-1">
           Grades
         </Link>
@@ -913,7 +892,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             <>
               {Math.round(totals.finalNumericGrade * 10) / 10}
               {shownLetter && (
-                <Pill hue="mint" className="align-middle ml-2.5" style={{ textTransform: 'none' }}>
+                <Pill hue="mint" className="align-middle ml-2.5">
                   {shownLetter}
                 </Pill>
               )}

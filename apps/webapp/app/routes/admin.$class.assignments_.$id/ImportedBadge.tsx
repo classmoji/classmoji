@@ -1,4 +1,5 @@
-import { Tooltip, Tag } from 'antd';
+import { Pill } from '@classmoji/ui-components';
+import { Tooltip } from 'antd';
 import { IconBrandGithub } from '@tabler/icons-react';
 
 interface ImportedMeta {
@@ -32,7 +33,7 @@ export default function ImportedBadge({ metadata }: { metadata: unknown }) {
       ? `${m.points_awarded}/${m.points_available}`
       : m.commit_count != null
         ? `${m.commit_count} commit${m.commit_count === 1 ? '' : 's'}`
-        : 'imported';
+        : 'Imported';
 
   return (
     <Tooltip
@@ -51,17 +52,10 @@ export default function ImportedBadge({ metadata }: { metadata: unknown }) {
         </div>
       }
     >
-      <Tag
-        icon={
-          <IconBrandGithub
-            size={12}
-            className="inline -mt-0.5 mr-0.5 text-gray-900 dark:text-gray-100"
-          />
-        }
-        className="cursor-default text-gray-600 dark:text-gray-300"
-      >
+      <Pill hue="neutral" className="cursor-default">
+        <IconBrandGithub size={12} />
         {primary}
-      </Tag>
+      </Pill>
     </Tooltip>
   );
 }

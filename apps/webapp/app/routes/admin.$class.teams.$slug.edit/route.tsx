@@ -3,7 +3,7 @@ import _ from 'lodash';
 import { useEffect, useRef, useState } from 'react';
 
 import { Card, Button, Drawer, Input, Modal, Table, Select } from 'antd';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 
 import { useRouteDrawer, useGlobalFetcher } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
@@ -161,7 +161,7 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
   };
 
   const onRemoveTag = (id: string) => {
-    notify(ActionTypes.REMOVE_TEAM_TAG, 'Removing tag from team...');
+    notify(ActionTypes.REMOVE_TEAM_TAG, 'Deleting tag from team...');
 
     fetcher!.submit(
       { id: id },
@@ -180,14 +180,10 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       key: 'name',
       width: 200,
 
-      render: (name: string) => (
-        <StatusChip hue="indigo" style={{ textTransform: 'none' }}>
-          #{name}
-        </StatusChip>
-      ),
+      render: (name: string) => <Pill hue="indigo">#{name}</Pill>,
     },
     {
-      title: 'Action(s)',
+      title: 'Actions',
       render: (tag: { id: string }) => {
         return <TableActionButtons onDelete={() => onRemoveTag(tag.id)} />;
       },
@@ -208,10 +204,17 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       },
     },
     {
-      title: 'Action(s)',
+      title: 'Actions',
 
       render: (_: unknown, student: { login: string | null }) => {
-        return <TableActionButtons onDelete={() => onRemoveStudent(student.login ?? '')} />;
+        return (
+          <TableActionButtons
+            onDelete={() => onRemoveStudent(student.login ?? '')}
+            deleteLabel="Remove"
+            deleteConfirmTitle="Remove student"
+            deleteConfirmDescription="Are you sure you want to remove this student from the team?"
+          />
+        );
       },
     },
   ];

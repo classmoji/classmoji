@@ -1,3 +1,4 @@
+import { Pill } from '@classmoji/ui-components';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { Modal, Slider, Button, Spin } from 'antd';
 
@@ -279,11 +280,7 @@ export default function ImageUploadModal({ open, onClose, onUpload }: ImageUploa
                   </span>
                 )}
                 <span>{formatFileSize(file.size)}</span>
-                {isGif && (
-                  <span className="px-2 py-0.5 bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 rounded-sm text-xs">
-                    Animated GIF
-                  </span>
-                )}
+                {isGif && <Pill hue="orchid">Animated GIF</Pill>}
               </div>
             </div>
 

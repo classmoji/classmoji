@@ -1,12 +1,14 @@
-import { Popconfirm, Table } from 'antd';
+import { Table } from 'antd';
 import { Link } from 'react-router';
 import dayjs from 'dayjs';
-import { Chip, Pill, StatusChip } from '@classmoji/ui-components';
-import type { ChipHue } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
+import type { PillHue } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { gitTerms } from '~/utils/gitWeb';
 import { withNavFrom } from '~/utils/navFrom';
 import { withPagesBackLink } from '~/utils/pagesBackLink';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowTitleLink from '~/components/ui/links/RowTitleLink';
 import {
   IconFileText,
   IconFolder,
@@ -63,7 +65,7 @@ export const assignmentTypeLabel = (a: AssignmentRowData, isGitLab = false): str
 
 // Repo=Amber, Quiz=Mint, Form=Orchid — the same hues CourseworkTypeTag uses
 // for this exact meaning.
-export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; hue: ChipHue }> = {
+export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; hue: PillHue }> = {
   REPO: { label: 'Repo', icon: IconFolder, hue: 'amber' },
   QUIZ: { label: 'Quiz', icon: IconHelpCircle, hue: 'mint' },
   FORM: { label: 'Form', icon: IconForms, hue: 'orchid' },
@@ -126,34 +128,37 @@ const AssignmentsTable = ({
         <div className="flex items-center gap-2 min-w-0">
           <IconFileText size={16} className="text-gray-400 shrink-0" />
           {a.type === 'REPO' ? (
-            <Link
+            <RowTitleLink
               to={withNavFrom(`/admin/${classSlug}/assignments/${a.id}`, 'modules')}
-              className="text-ink-1 truncate hover:underline underline-offset-2"
+              important
+              className="truncate"
             >
               {a.title}
-            </Link>
+            </RowTitleLink>
           ) : a.type === 'QUIZ' && a.quiz && quizzesVisible ? (
-            <Link
+            <RowTitleLink
               to={withNavFrom(`/admin/${classSlug}/quizzes/${a.quiz.id}`, 'modules')}
-              className="text-ink-1 truncate hover:underline underline-offset-2"
+              important
+              className="truncate"
             >
               {a.title}
-            </Link>
+            </RowTitleLink>
           ) : a.type === 'FORM' ? (
-            <Link
+            <RowTitleLink
               to={withPagesBackLink(
                 `/admin/${classSlug}/forms${a.form?.slug ? `/${encodeURIComponent(a.form.slug)}` : ''}`,
                 'Modules',
                 `/admin/${classSlug}/modules`
               )}
-              className="text-ink-1 truncate hover:underline underline-offset-2"
+              important
+              className="truncate"
             >
               {a.title}
-            </Link>
+            </RowTitleLink>
           ) : (
             <span className="text-ink-1 truncate">{a.title}</span>
           )}
-          {a.is_extra_credit && <Chip hue="mint">EC</Chip>}
+          {a.is_extra_credit && <Pill hue="mint">EC</Pill>}
         </div>
       ),
     },
@@ -163,7 +168,7 @@ const AssignmentsTable = ({
       width: 120,
       render: (_: unknown, a: AssignmentRowData) => {
         const meta = ASSIGNMENT_TYPE_META[a.type];
-        return <Chip hue={meta?.hue ?? 'neutral'}>{assignmentTypeLabel(a, web.isGitLab)}</Chip>;
+        return <Pill hue={meta?.hue ?? 'neutral'}>{assignmentTypeLabel(a, web.isGitLab)}</Pill>;
       },
     },
     {
@@ -227,9 +232,9 @@ const AssignmentsTable = ({
       key: 'status',
       width: 110,
       render: (_: unknown, a: AssignmentRowData) => (
-        <StatusChip hue={a.is_published ? 'mint' : 'honey'}>
+        <Pill hue={a.is_published ? 'mint' : 'honey'}>
           {a.is_published ? 'Published' : 'Draft'}
-        </StatusChip>
+        </Pill>
       ),
     },
     {
@@ -250,40 +255,19 @@ const AssignmentsTable = ({
       key: 'actions',
       width: 130,
       render: (_: unknown, a: AssignmentRowData) => (
-        <div className="flex items-center gap-4 whitespace-nowrap">
-          <button
-            type="button"
-            className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-            onClick={() => onEdit(a)}
-            disabled={busy}
-          >
-            Edit
-          </button>
-          {/* A quiz's assignment goes with the quiz: delete the quiz, or move
-              it to another module in the quiz form. */}
-          {a.type !== 'QUIZ' && (
-            <Popconfirm
-              title="Delete assignment"
-              description={
-                a.type === 'REPO'
-                  ? 'This deletes the assignment and every student submission and grade under it.'
-                  : 'This removes the assignment from its module. The form itself is kept.'
-              }
-              okText="Delete"
-              okButtonProps={{ danger: true }}
-              cancelText="Cancel"
-              onConfirm={() => onDelete(a)}
-            >
-              <button
-                type="button"
-                className="text-sm font-medium text-rose-600 hover:text-rose-700 dark:text-rose-400"
-                disabled={busy}
-              >
-                Delete
-              </button>
-            </Popconfirm>
-          )}
-        </div>
+        <TableActionButtons
+          onEdit={() => onEdit(a)}
+          // A quiz's assignment goes with the quiz: delete the quiz, or
+          // move it to another module in the quiz form.
+          onDelete={a.type !== 'QUIZ' ? () => onDelete(a) : undefined}
+          deleteConfirmTitle="Delete assignment"
+          deleteConfirmDescription={
+            a.type === 'REPO'
+              ? 'This deletes the assignment and every student submission and grade under it.'
+              : 'This deletes the assignment. The form itself is kept.'
+          }
+          disabled={busy}
+        />
       ),
     },
   ];

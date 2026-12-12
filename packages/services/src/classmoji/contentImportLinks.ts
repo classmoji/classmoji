@@ -9,8 +9,11 @@
  *
  * A reference is changed ONLY when it has an exact known shape AND its id is
  * one the import copies (and, where the shape names a classroom, that
- * classroom is the source). Everything else stays byte for byte: a link into
- * another classroom, an item past the plan limit, a uuid in prose or in code.
+ * classroom is the source). The one shape without an id is a classroom-level
+ * screen of the source (`/student/<sourceSlug>/calendar`), which is repointed
+ * at the target's slug. Everything else stays byte for byte: a link into
+ * another classroom, an item past the plan limit, a screen that takes an id
+ * the import does not map, a uuid in prose or in code.
  *
  * Read by `cloneContentRepo` (packages/tasks) in its one per-file pass, after
  * the repo-URL and media rewrites.
@@ -56,6 +59,33 @@ const UUID_SCAN_RE = new RegExp(UUID_SOURCE, 'g');
 
 /** The webapp's role namespaces that carry `/<role>/<slug>/pages/<id>`. */
 const ROLE_PREFIXES = new Set(['student', 'assistant', 'teacher', 'admin']);
+/**
+ * The webapp's classroom-level screens that name no item:
+ * `/<role>/<slug>/<screen>`. A link to one of these in the source classroom
+ * (a "see the calendar" link on a welcome page) means the same screen of the
+ * class it now sits in. A screen that takes an id (a quiz, a module, a
+ * repository, a student) is not here: the import has no map for those ids.
+ */
+const CLASSROOM_SCREENS = new Set([
+  'assignments',
+  'ask-moji',
+  'calendar',
+  'dashboard',
+  'forms',
+  'grades',
+  'grading',
+  'modules',
+  'pages',
+  'quizzes',
+  'regrade-requests',
+  'repos',
+  'settings',
+  'slides',
+  'staff',
+  'students',
+  'teams',
+  'tokens',
+]);
 /** The slides app's per-deck routes: `/<slideId>/<action>`. */
 const DECK_ACTIONS = new Set(['present', 'speaker', 'follow', 'download']);
 
@@ -143,6 +173,16 @@ function remapPath(path: string, ctx: ImportLinkContext): string | null {
     if (next) return build([segs[0], ctx.targetSlug, 'pages', next]);
   }
 
+  // Classroom screens: /<role>/<slug> and /<role>/<slug>/<screen>, no id.
+  if (
+    slugged &&
+    (segs.length === 2 || (segs.length === 3 && CLASSROOM_SCREENS.has(segs[2]))) &&
+    ROLE_PREFIXES.has(segs[0]) &&
+    segs[1] === ctx.sourceSlug
+  ) {
+    return build([segs[0], ctx.targetSlug, ...segs.slice(2)]);
+  }
+
   // Decks: /<slideId>, /<slideId>/<action>.
   if (segs.length === 1) {
     const next = mapped(ctx.slides, segs[0]);
@@ -178,6 +218,9 @@ function remapQuery(query: string, ctx: ImportLinkContext): string | null {
  * Scheme, host, hash and the rest of the query are kept as they were. Shapes:
  * - `/<sourceSlug>/pages/<pageId>`, `/<sourceSlug>/<pageId>` (pages app) and
  *   `/(student|assistant|teacher|admin)/<sourceSlug>/pages/<pageId>`
+ * - `/(student|assistant|teacher|admin)/<sourceSlug>` and
+ *   `/(student|…|admin)/<sourceSlug>/<screen>` for a screen in
+ *   `CLASSROOM_SCREENS` (calendar, dashboard, modules, …): no id, only the slug
  * - `/<slideId>` and `/<slideId>/(present|speaker|follow|download)`
  * - a `slideId=<slideId>` query parameter
  * Only a relative URL (no scheme, no `//host`) or one on `ctx.ownHosts` is
@@ -336,6 +379,15 @@ function mentionsMappedId(text: string, ctx: ImportLinkContext): boolean {
   return false;
 }
 
+/** Whether `text` may name a screen of the source classroom (`/student/<sourceSlug>…`). */
+function mentionsSourceScreen(text: string, ctx: ImportLinkContext): boolean {
+  if (ctx.sourceSlug === '' || ctx.targetSlug === '') return false;
+  for (const role of ROLE_PREFIXES) {
+    if (text.includes(`/${role}/${ctx.sourceSlug}`)) return true;
+  }
+  return false;
+}
+
 /** JSON written back the way the file stored it: its indent, and its trailing newline. */
 function stringifyLike(original: string, value: unknown): string {
   const indent = /^\s*[[{]\r?\n([ \t]+)/.exec(original)?.[1];
@@ -459,7 +511,7 @@ export function rewriteImportedLinks(
   if (!kind) return null;
   // A page is also read for its term marks when the context carries terms.
   const marked = kind === 'page-content' && ctx.terms !== undefined && TERM_KEY_RE.test(text);
-  if (!marked && !mentionsMappedId(text, ctx)) return null;
+  if (!marked && !mentionsMappedId(text, ctx) && !mentionsSourceScreen(text, ctx)) return null;
   switch (kind) {
     case 'page-content':
       return rewritePageContent(text, ctx);

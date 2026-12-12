@@ -1,7 +1,11 @@
 import { Outlet, useNavigate, useLocation } from 'react-router';
 import { useEffect, useState } from 'react';
-import { App, Table, Badge, Typography, Button, Modal, Tooltip, Space, Select, Spin } from 'antd';
-import { CheckCircleOutlined, PlayCircleOutlined, TrophyOutlined } from '@ant-design/icons';
+import { App, Table, Badge, Typography, Modal, Tooltip, Space, Select, Spin } from 'antd';
+import { TrophyOutlined } from '@ant-design/icons';
+import { IconCheck, IconEye, IconPlayerPlay } from '@tabler/icons-react';
+import { Button as ClassmojiButton, Pill } from '@classmoji/ui-components';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import dayjs from 'dayjs';
 import type { Route } from './+types/route';
 import { Countdown } from '~/components';
@@ -16,7 +20,6 @@ import {
   studentQuizScoring,
 } from '~/utils/quizPayloads';
 import { effectiveDeadline } from '@classmoji/utils';
-import { Pill, StatusChip } from '@classmoji/ui-components';
 import { useStartQuiz } from '~/components/features/quiz/useStartQuiz';
 import { CountedEmoji, LateChip, QuizGradeEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import { navFromItem } from '~/utils/navFrom';
@@ -455,14 +458,14 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           if (status === 'completed') {
             return (
               <Space size="small">
-                <Badge status="success" text="Completed" />
+                <Pill hue="mint">Completed</Pill>
                 {record.lateHours > 0 && <LateTag hours={record.lateHours} />}
               </Space>
             );
           }
-          if (status === 'in_progress') return <Badge status="processing" text="In Progress" />;
+          if (status === 'in_progress') return <Pill hue="indigo">In progress</Pill>;
           // An unfinished attempt from the retired ai-agent runtime: read-only.
-          return <Badge status="default" text="Not finished" />;
+          return <Pill hue="neutral">Not finished</Pill>;
         },
       },
       {
@@ -547,24 +550,27 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
         render: (_: unknown, record: QuizAttempt) => {
           // Resume only a running attempt; an unfinished one from the retired
           // ai-agent runtime opens its read-only transcript.
-          const buttonText =
+          const buttonLabel =
             record.status === 'completed'
               ? 'Review'
               : record.status === 'in_progress'
                 ? 'Resume'
                 : 'View';
           const buttonIcon =
-            record.status === 'in_progress' ? <PlayCircleOutlined /> : <CheckCircleOutlined />;
+            record.status === 'in_progress'
+              ? IconPlayerPlay
+              : record.status === 'completed'
+                ? IconCheck
+                : IconEye;
 
           return (
-            <Button
-              type="link"
-              size="small"
-              icon={buttonIcon}
-              onClick={() => handleAttemptClick(quiz, record)}
-            >
-              {buttonText}
-            </Button>
+            <TableActionButtons>
+              <RowActionButton
+                icon={buttonIcon}
+                label={buttonLabel}
+                onClick={() => handleAttemptClick(quiz, record)}
+              />
+            </TableActionButtons>
           );
         },
       },
@@ -592,12 +598,12 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           <span className="font-medium text-ink-1">{name}</span>
           {record.closed && (
             <Tooltip title="This quiz takes no new attempts">
-              <StatusChip hue="neutral">Closed</StatusChip>
+              <Pill hue="neutral">Closed</Pill>
             </Tooltip>
           )}
           {record.weight === 0 && (
             <Tooltip title="This quiz won't affect your grade">
-              <StatusChip hue="honey">Practice</StatusChip>
+              <Pill hue="honey">Practice</Pill>
             </Tooltip>
           )}
           {record.attemptCount > 0 && (
@@ -658,9 +664,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
           {/* Under staff's late waiver the hours bought change nothing: no
               note, as on a repo submission with a late override. */}
           {dueDate && record.extensionHours > 0 && !record.attemptsSummary.lateWaived && (
-            <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
-              +{record.extensionHours}h applied
-            </span>
+            <Pill hue="indigo">+{record.extensionHours}h applied</Pill>
           )}
         </div>
       ),
@@ -684,15 +688,15 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
 
         return (
           <Tooltip title={tooltipTitle}>
-            <Button
-              type="primary"
-              size="small"
-              icon={<PlayCircleOutlined />}
+            <ClassmojiButton
+              variant="primary"
+              className="btn-sm"
               disabled={!isOpen || !canCreateNew}
               onClick={() => handleNewAttempt(record)}
             >
-              New Attempt
-            </Button>
+              <IconPlayerPlay size={16} />
+              New attempt
+            </ClassmojiButton>
           </Tooltip>
         );
       },

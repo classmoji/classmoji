@@ -1,16 +1,10 @@
 import { Button, Tooltip, Select } from 'antd';
-import {
-  IconFolder,
-  IconChevronLeft,
-  IconRobot,
-  IconEyeOff,
-  IconWorld,
-  IconLoader2,
-} from '@tabler/icons-react';
+import { IconFolder, IconRobot, IconEyeOff, IconWorld, IconLoader2 } from '@tabler/icons-react';
 import { useParams, useNavigate, useLocation, Outlet } from 'react-router';
 import { useState } from 'react';
-import { StatusChip } from '@classmoji/ui-components';
+import { Pill } from '@classmoji/ui-components';
 import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
+import { BackButton } from '~/components';
 
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -113,14 +107,10 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
       {/* Header */}
       <div className="flex items-center justify-between mt-2 mb-3 gap-3 flex-wrap">
         <div className="flex items-center gap-2 text-ink-2">
-          <button
-            type="button"
+          <BackButton
             onClick={() => navigate(`/${rolePrefix}/${classSlug}/repos`)}
-            className="hover:text-ink-1"
-            aria-label={`Back to ${terms.repos}`}
-          >
-            <IconChevronLeft size={18} />
-          </button>
+            label={`Back to ${terms.repos}`}
+          />
           <IconFolder size={18} className="text-gray-400" />
           <button
             type="button"
@@ -131,9 +121,9 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
           </button>
           <span className="text-ink-3">/</span>
           <span className="font-semibold text-ink-1">{repository!.title}</span>
-          <StatusChip hue={repository!.is_published ? 'mint' : 'honey'} className="ml-1">
+          <Pill hue={repository!.is_published ? 'mint' : 'honey'} className="ml-1">
             {repository!.is_published ? 'Published' : 'Draft'}
-          </StatusChip>
+          </Pill>
         </div>
 
         {canEdit && (

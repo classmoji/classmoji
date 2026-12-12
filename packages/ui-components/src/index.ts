@@ -36,17 +36,11 @@ export type {
 export { Card } from './Card/index.ts';
 export type { CardProps } from './Card/index.ts';
 
-export { StatusChip } from './StatusChip/index.ts';
-export type { StatusChipProps, ChipHue } from './StatusChip/index.ts';
-
-export { Chip } from './Chip/index.ts';
-export type { ChipProps } from './Chip/index.ts';
-
-export { RoleChip } from './RoleChip/index.ts';
-export type { RoleChipProps, MembershipRole } from './RoleChip/index.ts';
+export { RolePill } from './RolePill/index.ts';
+export type { RolePillProps, MembershipRole } from './RolePill/index.ts';
 
 export { Pill } from './Pill/index.ts';
-export type { PillProps } from './Pill/index.ts';
+export type { PillProps, PillHue } from './Pill/index.ts';
 
 export { Button } from './Button/index.ts';
 export type { ButtonProps, ButtonVariant } from './Button/index.ts';
@@ -62,9 +56,6 @@ export type { StatusBadgeProps, StatusState } from './StatusBadge/index.ts';
 
 export { EmojiScale } from './EmojiScale/index.ts';
 export type { EmojiScaleProps, EmojiGrade } from './EmojiScale/index.ts';
-
-export { IconButton } from './IconButton/index.ts';
-export type { IconButtonProps } from './IconButton/index.ts';
 
 // Callout system
 export { CalloutProvider, CalloutSlot, useCallout } from './Callout/index.ts';

@@ -60,20 +60,14 @@ export const buildLoader =
     const autogradingTestCount = (
       await ClassmojiService.autogradingTest.findByRepositoryId(repository!.id)
     ).length;
-    // The grader pool spans every staff role that can be flagged as a grader —
-    // ASSISTANT and TEACHER — the same pair the RANDOM bulk assignment draws from.
-    // Listing only assistants here would offer a narrower set of options than the
-    // graders actually assigned to these repos.
+    // Who can be picked as a grader: the pool the RANDOM bulk assignment draws
+    // from (ASSISTANT and TEACHER marked as graders), plus the owners, who grade
+    // by hand but are never drawn automatically (#1060). Listing fewer would
+    // offer a narrower set of options than the graders actually assigned here.
     // What the grader picker reads of each grader: id, login and name.
     const assistants = (
-      await ClassmojiService.classroomMembership.findUsersByRoles(
-        classroom.id,
-        ['ASSISTANT', 'TEACHER'],
-        { is_grader: true }
-      )
-    )
-      .filter(({ is_grader }) => is_grader)
-      .map(({ id, login, name }) => ({ id, login, name }));
+      await ClassmojiService.gitRepoAssignmentGrader.findAssignableGraders(classroom.id)
+    ).map(({ id, login, name }) => ({ id, login, name }));
 
     const emojiMappings = await ClassmojiService.emojiMapping.findByClassroomId(classroom.id);
 
