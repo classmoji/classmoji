@@ -73,7 +73,9 @@ token/class/utility, never the literal hex, so dark mode comes free.
 
 Every status, role and content-type badge reads one of a 7-hue token set (Neutral, Honey, Mint,
 Amber, Rose, Indigo, Orchid), each a light/dark `bg`/`ink` pair in `tokens.css` as a literal
-`oklch()` (copy values verbatim — never reconvert or approximate). Teal is an 8th hue scoped to
+`oklch()`. Reference the named variable (`var(--mint-bg)`) or its Tailwind utility
+(`bg-mint-bg`/`text-mint-ink`) — never copy the raw `oklch()` value into component code. Teal is an
+8th hue scoped to
 `EventChip`'s month view (Lab/Section) and never offered elsewhere. A hue says **what kind of thing
 or state** something is, never how urgent it is; a new status or kind with no fit here is a real
 gap — extend the token file, don't borrow an unrelated hue or a raw hex.
