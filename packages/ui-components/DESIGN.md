@@ -12,7 +12,9 @@ new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
 
 ## Decision order
 
-1. Does `@classmoji/ui-components` export a component for this? Use it (Components below).
+1. Does `@classmoji/ui-components`, or an app-local component the Components section below lists
+   (each tagged `app-local` with its own path — `apps/webapp/app/components/ui/`,
+   `components/features/`, and similar), cover this? Use it.
 2. Does a CSS class in `components.css` cover it with no React wrapper yet (`.bar`,
    `.sep`, `.row-hover`, `.dot`, `.evt`, `.cm-banner`)? Apply the class directly.
 3. Is it a modal, drawer, dropdown, tooltip, form control, table, or anything else in antd's
