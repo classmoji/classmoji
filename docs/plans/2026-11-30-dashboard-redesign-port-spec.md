@@ -57,13 +57,19 @@ No week-strip, agenda, or "this week" text exists anywhere on the owner/teacher
 dashboards (confirmed by reading both routes) — only the student page has any of
 this surface today.
 
-**Known bug, independent of this redesign:** an abandoned branch,
-`origin/hotfix/student-dashboard-dates` (3 commits, never merged to main or staging),
-fixes DST-unsafe week-strip day offsets, computes the dashboard week in the browser's
-time zone instead of the server's, and stops marking submitted assignments overdue.
-Review those 3 commits as reference before rebuilding `week.ts`'s date math for the
-new week-strip and daybook — don't re-discover the same bugs from scratch. The branch
-itself is stale against current `main` in unrelated ways; don't merge it wholesale.
+**Already fixed, independent of this redesign:** an abandoned branch,
+`origin/hotfix/student-dashboard-dates` (3 commits, never merged), fixed DST-unsafe
+week-strip day offsets, computed the dashboard week in the browser's time zone instead
+of the server's, and stopped marking submitted assignments overdue. All three landed on
+`main` anyway, through other commits, independent of that branch — `week.ts`'s
+`groupByDay`/`startOfWeek`/`eventFetchWindow` already round day offsets across a DST
+jump and split the server/hydration frame correctly
+(`WeeklyCalendarCard.tsx`'s `useHydrated` + `EMPTY_GRID` pattern), and `UpNextCard.tsx`
+already excludes purchased-extension-hours time from "overdue". The abandoned branch is
+now fully superseded — nothing to port or review from it. **Don't re-harden this before
+building on it**; `week.ts`'s existing exports (`startOfWeek`, `eventFetchWindow`,
+`groupByDay`) are the foundation the new week-strip and daybook spine should reuse
+directly.
 
 ## Target (mockup, Iteration 2)
 
