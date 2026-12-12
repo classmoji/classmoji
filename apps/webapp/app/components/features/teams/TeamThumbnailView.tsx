@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import _ from 'lodash';
 import { isPlaceholderAvatar } from '@classmoji/utils';
+import { rowClickProps } from '~/components/ui/links/RowTitleLink';
 
 interface TeamThumbnailViewProps {
   team: {
@@ -9,11 +10,14 @@ interface TeamThumbnailViewProps {
     /** When present, the members are listed under the name instead of a handle. */
     memberships?: Array<{ user: { name?: string | null; login?: string | null } }>;
   };
+  /** When passed, the whole thumbnail acts as the row's View action (the name
+   * reads as a link) instead of plain text. */
+  onClick?: () => void;
 }
 
 const SHOWN_MEMBERS = 2;
 
-const TeamThumbnailView = ({ team }: TeamThumbnailViewProps) => {
+const TeamThumbnailView = ({ team, onClick }: TeamThumbnailViewProps) => {
   const { avatar_url, name, memberships } = team;
   // The team's initial stands in for a missing, generic or unloadable picture.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -24,7 +28,10 @@ const TeamThumbnailView = ({ team }: TeamThumbnailViewProps) => {
   const shown = members.slice(0, SHOWN_MEMBERS).join(', ');
   const more = members.length - SHOWN_MEMBERS;
   return (
-    <div className="flex gap-3 min-w-0 max-w-[18rem]">
+    <div
+      className={`flex gap-3 min-w-0 max-w-[18rem] ${onClick ? 'cursor-pointer' : ''}`}
+      {...(onClick && { ...rowClickProps(onClick), 'data-testid': 'team-thumbnail-view' })}
+    >
       {src && failedSrc !== src ? (
         <img
           className="w-[37px] h-[37px] rounded-full shrink-0"

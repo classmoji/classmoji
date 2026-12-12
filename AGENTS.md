@@ -105,8 +105,9 @@ Three things shape every change:
 - packages/page-html (`@classmoji/page-html`): Node only (jsdom, `@blocknote/server-util`): HTML → blocks and the legacy-page converter.
   - Its runtime users are the `page-import-convert` Trigger task (so page imports on the web and the MCP need Trigger configured) and `packages/tasks/src/scripts/convertLegacyPages.ts` (the only way a legacy page is converted). Services and pages use it in tests only.
   - The pages server and collab never import it, jsdom or `@blocknote/server-util` at runtime: their image builds fail on it (`scripts/check-no-dom-runtime.mjs`).
-- packages/ui-components: Shared React UI components, plus the shared design system in `packages/ui-components/styles/` (`theme.css` Tailwind `@theme`, `tokens.css` raw CSS vars, `fonts.css`, `components.css` for `.btn` / `.card` / `.chip`). The webapp and admin import all of it; slides takes only `tokens.css` and `components.css`, and pages none of the four. Never fork these into an app.
+- packages/ui-components: Shared React UI components, plus the shared design system in `packages/ui-components/styles/` (`theme.css` Tailwind `@theme`, `tokens.css` raw CSS vars, `fonts.css`, `components.css` for `.btn` / `.pill`). The webapp and admin import all of it; slides takes only `tokens.css` and `components.css`, and pages none of the four. Never fork these into an app.
   - `html { font-size: 17px }` and the `@fontsource-variable/mona-sans` import are per-app and must be repeated in each.
+  - `packages/ui-components/DESIGN.md` is the token/component reference and known-drift list. Read it into context only when a change touches UI (a token, component, class or visible styling) — skip it otherwise.
 
 Monorepo via npm workspaces + Turbo; Node 24+ required.
 
@@ -194,8 +195,8 @@ These are the maintainers' steps: an agent takes one only when a maintainer asks
 
 ### Standard Page Layout
 List and index pages (a header over a table or list) copy the reference route, `apps/webapp/app/routes/admin.$class.staff/route.tsx`:
-- The title sits outside the card: a one-line `h1` (`text-ink-1`) with the page's actions (search, buttons) to its right. Don't use the webapp's `PageHeader` component (an icon and a much larger heading); apps/admin has its own.
-- The table or list sits in a floating card (`rounded-2xl bg-panel ring-1 ring-line`, `p-5 sm:p-6`, and `min-h-[calc(100vh-10rem)]` so a near-empty page still fills the viewport).
+- The title sits outside the card: `PageTitle` (`apps/webapp/app/components/ui/display/PageTitle.tsx`, a one-line `h1` at `text-ink-1`) with the page's actions (search, buttons) to its right; apps/admin has its own.
+- The table or list sits in a `Panel` (`@classmoji/ui-components`, `className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]"` so a near-empty page still fills the viewport). `Panel` owns the resting-surface look (rounded corners, token-backed background and ring); it carries no padding of its own, so every caller sets its own via `className` or the `padding` prop.
 - Empty states: centred `py-12` text, a `font-medium` line over a `text-sm` line. No large decorative emoji; functional ones (chat avatars, icons in info banners) are fine.
 - `apps/webapp/app/components/layout/navigation/CommonLayout.tsx` wraps a route in its own white card unless its path segment is in the bare-canvas chain (`pathname.includes(...)`). Add a new top-level list page's segment there, or it gets a card inside a card.
 

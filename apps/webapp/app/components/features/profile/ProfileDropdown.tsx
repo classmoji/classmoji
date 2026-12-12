@@ -27,7 +27,7 @@ const ProfileDropdown = ({ children, placement = 'bottomRight' }: ProfileDropdow
 
   const dropdownContent = (
     <div className="w-[220px]">
-      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-gray-200 dark:border-neutral-700">
+      <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-line">
         <Avatar
           src={user?.avatar_url}
           className="border border-gray-300 dark:border-gray-600 flex-shrink-0"
@@ -43,7 +43,7 @@ const ProfileDropdown = ({ children, placement = 'bottomRight' }: ProfileDropdow
         <MenuItem label="Usage & Billing" path="/settings/billing" />
       </div>
 
-      <div className="border-t border-gray-200 dark:border-neutral-700 p-1.5">
+      <div className="border-t border-line p-1.5">
         <button
           type="button"
           onClick={async () => {

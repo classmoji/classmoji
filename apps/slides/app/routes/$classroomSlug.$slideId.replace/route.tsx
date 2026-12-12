@@ -27,6 +27,7 @@ import {
 } from 'react-router';
 import getPrisma from '@classmoji/database';
 import type { Role } from '@classmoji/database/client';
+import { Panel } from '@classmoji/ui-components';
 import { reportError } from '@classmoji/utils/error-report';
 import { assertSlideAccess } from '@classmoji/auth/server';
 import { recordAudit } from '~/utils/audit.server';
@@ -477,7 +478,7 @@ export default function ReplaceSlideFilePage() {
           />
         </div>
 
-        <div className="card p-5 sm:p-6">
+        <Panel className="p-5 sm:p-6">
           {formError && (
             <div
               role="alert"
@@ -548,7 +549,7 @@ export default function ReplaceSlideFilePage() {
               </PendingSubmitButton>
             </div>
           </Form>
-        </div>
+        </Panel>
       </div>
     </div>
   );

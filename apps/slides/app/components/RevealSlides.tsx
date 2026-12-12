@@ -24,6 +24,7 @@ import {
 } from '~/utils/revealHardening';
 import { isAskMojiTarget } from '~/components/askMoji/askMojiProtocol';
 import { hashForSlide, scrollToSlidePage, slideForHash } from '~/utils/scrollViewHash';
+import { Spinner } from '~/components/Spinner';
 
 /**
  * In reveal's scroll view (phones), scroll to the slide `hash` names (#763).
@@ -733,7 +734,7 @@ const RevealSlides = forwardRef(function RevealSlides(
   if (!isClient || loading) {
     return (
       <div className="reveal-loading">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 dark:border-white" />
+        <Spinner className="h-8 w-8 block mx-auto text-gray-900 dark:text-white" label={null} />
         <p className="mt-4 text-gray-500 dark:text-gray-400">Loading slides...</p>
       </div>
     );

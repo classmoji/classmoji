@@ -5,7 +5,8 @@ import { MailOutlined, UserOutlined } from '@ant-design/icons';
 import { IconId } from '@tabler/icons-react';
 
 import useStore from '~/store';
-import { useCallout } from '@classmoji/ui-components';
+import { TextLink } from '~/components';
+import { useCallout, Button as AppButton } from '@classmoji/ui-components';
 import { auth, isViewingAsAnotherUser, requireAuth } from '@classmoji/auth/server';
 import { authClient } from '@classmoji/auth/client';
 import getPrisma from '@classmoji/database';
@@ -165,8 +166,6 @@ const FieldRow = ({
   </div>
 );
 
-const linkButton = 'text-xs font-medium text-accent hover:underline cursor-pointer';
-
 const SettingsGeneral = () => {
   const { user, setUser } = useStore();
 
@@ -296,7 +295,7 @@ const SettingsGeneral = () => {
           </div>
         </div>
 
-        <div className="border-t border-gray-200 dark:border-neutral-700 my-8"></div>
+        <div className="border-t border-line my-8"></div>
 
         {/* Form Section */}
         <div>
@@ -336,9 +335,9 @@ const SettingsGeneral = () => {
               label="Email Address"
               aside={
                 !editing && (
-                  <button type="button" onClick={() => setEditing(true)} className={linkButton}>
+                  <TextLink className="text-xs font-medium" onClick={() => setEditing(true)}>
                     Change
-                  </button>
+                  </TextLink>
                 )
               }
             >
@@ -445,21 +444,21 @@ const SettingsGeneral = () => {
                 )}
 
                 <div>
-                  <Button
-                    type="text"
-                    size="small"
+                  <AppButton
+                    variant="ghost"
+                    className="btn-sm"
                     onClick={cancelEdit}
                     disabled={sending || saving}
                   >
                     Cancel
-                  </Button>
+                  </AppButton>
                 </div>
               </div>
             </div>
           )}
         </div>
 
-        <div className="border-t border-gray-200 dark:border-neutral-700 my-8"></div>
+        <div className="border-t border-line my-8"></div>
 
         <PasswordSection />
       </div>

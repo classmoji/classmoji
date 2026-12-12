@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { GITLAB_ANTD_BUTTON } from '~/components/ui/gitlabButton';
 import { useSearchParams } from 'react-router';
 import { Alert, Button, Input } from 'antd';
+import { Button as AppButton } from '@classmoji/ui-components';
 import { GithubOutlined } from '@ant-design/icons';
 
 import { requireAuth } from '@classmoji/auth/server';
@@ -149,9 +150,9 @@ const GitLabConnectChooser = ({
   return (
     <div className="pb-5 flex flex-col gap-2">
       {defaultHost && (
-        <Button onClick={connectDefault} disabled={busy} className="self-start">
+        <AppButton onClick={connectDefault} disabled={busy} className="self-start">
           {new URL(defaultHost).host}
-        </Button>
+        </AppButton>
       )}
       <div className="flex gap-2">
         <Input
@@ -163,9 +164,9 @@ const GitLabConnectChooser = ({
         <Button type="primary" onClick={connectHost} loading={busy}>
           Connect
         </Button>
-        <Button onClick={onCancel} disabled={busy}>
+        <AppButton onClick={onCancel} disabled={busy}>
           Cancel
-        </Button>
+        </AppButton>
       </div>
       {message && <p className="text-xs text-red-600 dark:text-red-400">{message}</p>}
       {unknownHost && (
@@ -231,22 +232,22 @@ const SettingsConnections = ({ loaderData }: Route.ComponentProps) => {
           status={github ? `Connected as @${github}` : 'Not connected'}
         >
           {!github && (
-            <Button type="primary" onClick={connectGithub}>
+            <AppButton variant="primary" onClick={connectGithub}>
               Connect Github
-            </Button>
+            </AppButton>
           )}
         </ConnectionRow>
 
         <div>
           <ConnectionRow icon={<GitlabLogo size={18} />} name="Gitlab" status={gitlabStatus}>
             {!gitlab && gitlabAvailable && (
-              <Button
+              <AppButton
                 className={GITLAB_ANTD_BUTTON}
                 onClick={() => setChoosingGitLab(true)}
                 disabled={choosingGitLab}
               >
                 Connect Gitlab
-              </Button>
+              </AppButton>
             )}
           </ConnectionRow>
           {!gitlab && choosingGitLab && (

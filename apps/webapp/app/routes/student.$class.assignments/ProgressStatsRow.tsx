@@ -1,5 +1,6 @@
 import { AnimatedNumber, RingChart, StatItem } from '~/components/features/dashboard';
 import { formatDeadline } from '~/components/features/assignments/formatDeadline';
+import { Panel } from '@classmoji/ui-components';
 import tokenImage from '~/assets/images/token.png';
 
 /**
@@ -29,7 +30,7 @@ interface ProgressStatsRowProps {
 }
 
 const NextDueTile = ({ next }: { next: NextDue | null }) => (
-  <div className="min-w-0 flex flex-col rounded-2xl bg-panel ring-1 ring-line px-4 sm:px-5 py-4">
+  <Panel className="min-w-0 flex flex-col px-4 sm:px-5 py-4">
     <div className="text-xs font-medium text-ink-3">Next due</div>
     {next ? (
       <div className="mt-1 min-w-0">
@@ -43,12 +44,12 @@ const NextDueTile = ({ next }: { next: NextDue | null }) => (
     ) : (
       <div className="mt-1 text-base sm:text-lg font-semibold text-ink-0">All caught up</div>
     )}
-  </div>
+  </Panel>
 );
 
 /** The token count with its coin icon right beside the digits, not pushed to the tile's far edge. */
 const BalanceTile = ({ balance }: { balance: number }) => (
-  <div className="min-w-0 flex flex-col rounded-2xl bg-panel ring-1 ring-line px-4 sm:px-5 py-4">
+  <Panel className="min-w-0 flex flex-col px-4 sm:px-5 py-4">
     <div className="text-xs font-medium text-ink-3">Token balance</div>
     <div className="mt-1 flex items-center gap-1.5">
       <span
@@ -59,7 +60,7 @@ const BalanceTile = ({ balance }: { balance: number }) => (
       </span>
       <img src={tokenImage} alt="token" className="h-5 w-5" />
     </div>
-  </div>
+  </Panel>
 );
 
 const ProgressStatsRow = ({ counts, nextDue, balance }: ProgressStatsRowProps) => {

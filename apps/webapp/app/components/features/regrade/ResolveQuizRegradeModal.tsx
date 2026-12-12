@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Button, Modal } from 'antd';
 import { useFetcher, useLocation } from 'react-router';
-import { useCallout } from '@classmoji/ui-components';
+import { Avatar, useCallout } from '@classmoji/ui-components';
 import { countedQuizEmoji } from '@classmoji/utils';
 
-import UserAvatar from '~/components/shared/UserAvatar';
 import { quizRequestLabel, type RegradeRequestRowData } from './types';
 import { QuizResolveFields, useQuizResolveForm } from './QuizResolveForm';
 
@@ -97,7 +96,7 @@ const ResolveQuizRegradeModal = ({
       {request && quiz && (
         <div className="flex flex-col gap-4 pt-1">
           <div className="flex items-center gap-2.5">
-            <UserAvatar
+            <Avatar
               image={request.student.image}
               name={request.student.name}
               login={request.student.login}

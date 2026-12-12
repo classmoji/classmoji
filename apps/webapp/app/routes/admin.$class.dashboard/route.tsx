@@ -2,12 +2,14 @@ import dayjs from 'dayjs';
 import { Suspense, useState } from 'react';
 import { Await, Link, useParams } from 'react-router';
 import { Skeleton } from 'antd';
-import { IconAlertCircle, IconX } from '@tabler/icons-react';
+import { IconAlertCircle } from '@tabler/icons-react';
 import getPrisma from '@classmoji/database';
+import { Panel } from '@classmoji/ui-components';
 
 import { ClassmojiService, getGitProvider } from '@classmoji/services';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
+import { BannerDismissButton, PageTitle } from '~/components';
 import InstallAppBanner from '~/components/features/InstallAppBanner';
 import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
@@ -163,7 +165,7 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full flex flex-col gap-4">
-      <h1 className="mt-2 mb-1 text-lg font-semibold text-ink-0">Dashboard</h1>
+      <PageTitle className="mt-2 mb-1">Dashboard</PageTitle>
 
       {activeClassAllowance && <ActiveClassLimitNotice allowance={activeClassAllowance} />}
 
@@ -182,20 +184,16 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
             Students can see each other&apos;s repositories.{' '}
             <Link
               to={`/admin/${classSlug}/settings/repos`}
-              className="font-semibold underline underline-offset-2"
+              className="font-semibold text-ink-1 underline underline-offset-2 hover:text-ink-0"
             >
               Go to Settings
             </Link>{' '}
             to disable.
           </div>
-          <button
-            type="button"
-            aria-label="Dismiss"
+          <BannerDismissButton
             onClick={() => setBannerDismissed(true)}
-            className="shrink-0 p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-          >
-            <IconX size={16} />
-          </button>
+            className="hover:bg-black/5 dark:hover:bg-white/10"
+          />
         </div>
       )}
 
@@ -279,7 +277,7 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <section className="rounded-2xl bg-panel ring-1 ring-line p-4 sm:p-5">
+                  <Panel as="section" className="p-4 sm:p-5">
                     <div className="flex items-center justify-between mb-2">
                       <h3 className="text-sm font-semibold text-ink-0">Submissions</h3>
                       <span className="text-xs text-ink-3">Last 10 days</span>
@@ -289,7 +287,7 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
                         recentRepositoryAssignments={recentRepositoryAssignments || []}
                       />
                     </div>
-                  </section>
+                  </Panel>
                   <Leaderboard students={leaderbord} />
                 </div>
 

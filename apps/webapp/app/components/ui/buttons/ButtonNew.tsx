@@ -1,4 +1,4 @@
-import { Button } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import { IconPlus } from '@tabler/icons-react';
 
 interface ButtonNewProps {
@@ -8,7 +8,8 @@ interface ButtonNewProps {
 
 const ButtonNew = ({ action, children }: ButtonNewProps) => {
   return (
-    <Button type="primary" onClick={action ? action : () => {}} icon={<IconPlus size={16} />}>
+    <Button variant="primary" onClick={action ? action : () => {}}>
+      <IconPlus size={16} />
       {children}
     </Button>
   );

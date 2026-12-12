@@ -2,8 +2,9 @@ import { Outlet, useNavigate } from 'react-router';
 import { Checkbox, Modal } from 'antd';
 import { useDeferredValue, useMemo, useState } from 'react';
 
-import { ButtonNew, SearchInput } from '~/components';
+import { ButtonNew, SearchInput, PageTitle } from '~/components';
 import TeamsTagTable from '~/components/features/teams/TeamsTagTable';
+import { Panel } from '@classmoji/ui-components';
 import { ClassmojiService, TeamServiceError } from '@classmoji/services';
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -81,7 +82,7 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
         onCancel={() => setPendingDelete(null)}
       >
         <p className="text-sm text-ink-2">
-          Removes the team from Classmoji, with its memberships and its {web.terms.repo} records
+          Deletes the team from Classmoji, with its memberships and its {web.terms.repo} records
           (submissions, grades and analytics). The {web.label} {web.isGitLab ? 'subgroup' : 'team'}{' '}
           and the {web.terms.repos} stay in the {web.terms.org} unless you choose otherwise.
         </p>
@@ -94,7 +95,7 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
         </Checkbox>
       </Modal>
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1 shrink-0">Teams</h1>
+        <PageTitle className="shrink-0">Teams</PageTitle>
 
         <div className="flex gap-3 min-w-0">
           <SearchInput
@@ -112,7 +113,7 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
         </div>
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <TeamsTagTable
           teams={filteredTeams}
           query={deferredQuery}
@@ -120,19 +121,21 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
           onDelete={onDeleteTeam}
           emptyText={
             deferredQuery ? (
-              <div className="text-center py-8 text-ink-3">
-                <div className="font-medium">No teams found matching &quot;{deferredQuery}&quot;</div>
-                <div className="text-sm">Try adjusting your search terms.</div>
+              <div className="text-center py-8">
+                <div className="font-medium text-ink-3">
+                  No teams found matching &quot;{deferredQuery}&quot;
+                </div>
+                <div className="text-sm text-ink-4">Try adjusting your search terms.</div>
               </div>
             ) : (
-              <div className="text-center py-8 text-ink-3">
-                <div className="font-medium">No teams created yet</div>
-                <div className="text-sm">Create your first team to get started.</div>
+              <div className="text-center py-8">
+                <div className="font-medium text-ink-3">No teams created yet</div>
+                <div className="text-sm text-ink-4">Create your first team to get started.</div>
               </div>
             )
           }
         />
-      </div>
+      </Panel>
     </div>
   );
 };

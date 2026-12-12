@@ -44,6 +44,14 @@ const StaffNoteButton = ({ student, membershipId, note, actionPath }: StaffNoteB
 
   const hasNote = Boolean(note);
   const label = hasNote ? 'Edit private note' : 'Add private note';
+  // The same informal "info" blue EventCard's meeting-link indicator and
+  // RecentViewers already use (no dedicated token for it - not drift, just
+  // was repeated here across both button states with a slightly different
+  // literal each time; named once as a full class string per state instead,
+  // since Tailwind needs the whole utility name present, not assembled).
+  const noteButtonColor = hasNote
+    ? 'text-blue-600 dark:text-blue-400'
+    : 'text-ink-4 hover:text-blue-600 dark:hover:text-blue-400';
 
   return (
     <>
@@ -55,11 +63,7 @@ const StaffNoteButton = ({ student, membershipId, note, actionPath }: StaffNoteB
           type="button"
           onClick={openModal}
           aria-label={label}
-          className={`shrink-0 cursor-pointer p-1 rounded transition-colors hover:bg-nav-hover ${
-            hasNote
-              ? 'text-blue-600 dark:text-blue-400'
-              : 'text-ink-4 hover:text-blue-600 dark:hover:text-blue-400'
-          }`}
+          className={`shrink-0 cursor-pointer p-1 rounded transition-colors hover:bg-nav-hover ${noteButtonColor}`}
         >
           {hasNote ? <IconMessage size={16} /> : <IconMessagePlus size={16} />}
         </button>

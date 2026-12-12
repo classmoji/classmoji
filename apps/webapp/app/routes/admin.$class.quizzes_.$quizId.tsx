@@ -1,14 +1,21 @@
 import { Link, useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
-import { App, Table, Button, Tooltip, Badge, Space, Modal, Select, Spin } from 'antd';
-import { useCallout, Pill } from '@classmoji/ui-components';
-import { IconEye, IconClock, IconTrophy, IconChevronLeft } from '@tabler/icons-react';
+import { App, Table, Tooltip, Badge, Space, Modal, Select, Spin, Button as AntButton } from 'antd';
+import { useCallout, Button, Panel, Pill } from '@classmoji/ui-components';
+import { IconEye, IconClock, IconTrophy } from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { TrophyOutlined, PlayCircleOutlined, ClearOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
-import { UserThumbnailView, SectionHeader, QuizLateWaiverButton } from '~/components';
+import {
+  BackButton,
+  RowActionButton,
+  UserThumbnailView,
+  SectionHeader,
+  QuizLateWaiverButton,
+  PageTitle,
+} from '~/components';
 import Emoji from '~/components/ui/display/Emoji';
 import {
   CountedEmoji,
@@ -696,16 +703,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       title: 'Actions',
       width: 120,
       render: (_: unknown, record: QuizAttempt) => (
-        <Tooltip title="View Attempt">
-          <Button
-            type="default"
-            size="small"
-            icon={<IconEye size={18} />}
-            onClick={() => handleViewAttempt(record.id)}
-          >
-            View
-          </Button>
-        </Tooltip>
+        <RowActionButton icon={IconEye} label="View" onClick={() => handleViewAttempt(record.id)} />
       ),
     },
   ];
@@ -885,24 +883,21 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <div className="flex items-center gap-2 min-w-0">
-          <Button
-            type="text"
-            className="text-gray-600! hover:text-gray-900! dark:text-gray-100! dark:hover:text-white!"
-            icon={<IconChevronLeft size={20} />}
+          <BackButton
             onClick={() => navigate(backTo)}
-            aria-label={`Back to ${backLabel.toLowerCase()}`}
+            label={`Back to ${backLabel.toLowerCase()}`}
           />
           <Link to={backTo} className="text-sm text-ink-2 hover:text-ink-1 shrink-0">
             {backLabel}
           </Link>
           <span className="text-ink-3 shrink-0">/</span>
-          <h1 className="text-lg font-semibold text-ink-1 truncate">Quiz: {quiz.name}</h1>
+          <PageTitle className="truncate">Quiz: {quiz.name}</PageTitle>
         </div>
 
         <Space>
           {adminAttempt && (
             <Tooltip title="Clear all your preview attempts for this quiz">
-              <Button
+              <AntButton
                 icon={<ClearOutlined />}
                 onClick={handleClearMyAttempts}
                 loading={
@@ -910,11 +905,12 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
                 }
               >
                 Clear My Attempts
-              </Button>
+              </AntButton>
             </Tooltip>
           )}
           <Tooltip title="Preview this quiz as a student">
-            <Button type="primary" icon={<PlayCircleOutlined />} onClick={handlePreviewQuiz}>
+            <Button variant="primary" onClick={handlePreviewQuiz}>
+              <PlayCircleOutlined />
               Preview Quiz
             </Button>
           </Tooltip>
@@ -922,7 +918,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       </div>
 
       <div className="space-y-6">
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6">
+        <Panel className="p-5 sm:p-6">
           <SectionHeader
             title="Quiz Statistics"
             subtitle="Performance overview across all attempts"
@@ -953,9 +949,9 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             <StatCard value={statEmoji(stats.highestEmoji)} label="Highest Score" color="green" />
             <StatCard value={statEmoji(stats.lowestEmoji)} label="Lowest Score" color="red" />
           </div>
-        </div>
+        </Panel>
 
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6">
+        <Panel className="p-5 sm:p-6">
           <SectionHeader
             title="Student Attempts"
             subtitle={`${students.length} students, ${allAttempts.length} total attempts`}
@@ -977,7 +973,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             }}
             scroll={{ x: 1200 }}
           />
-        </div>
+        </Panel>
       </div>
     </div>
   );

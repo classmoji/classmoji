@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, ConfigProvider, Drawer, Input, theme } from 'antd';
+import { Button as AppButton } from '@classmoji/ui-components';
 import { IconX } from '@tabler/icons-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
@@ -502,14 +503,14 @@ const RegradeBox = ({
             >
               Approve
             </Button>
-            <Button
-              size="small"
+            <AppButton
+              className="btn-sm"
               disabled={busy}
               onClick={() => resolve('DENIED')}
               data-testid="submission-panel-regrade-deny"
             >
               Deny, keep grade
-            </Button>
+            </AppButton>
           </div>
         </>
       )}

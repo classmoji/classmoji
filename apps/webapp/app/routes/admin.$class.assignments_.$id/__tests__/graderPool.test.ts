@@ -74,6 +74,9 @@ vi.mock('@classmoji/services', () => ({
       findAssignableGraders: (...a: unknown[]) => mocks.findAssignableGraders(...a),
     },
     emojiMapping: { findByClassroomId: vi.fn(async () => []) },
+    regradeRequest: {
+      openForGradebook: vi.fn(async () => ({ submissions: {}, quizzes: {} })),
+    },
   },
   HelperService: {},
 }));

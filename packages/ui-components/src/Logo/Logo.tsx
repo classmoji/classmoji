@@ -35,9 +35,10 @@ interface LogoIconProps {
 }
 
 /**
- * LogoIcon - Just the apple emoji
+ * LogoIcon — just the apple emoji. Not exported: nothing outside this file
+ * reaches for it directly, it's only `Logo`'s own `variant="icon"` piece.
  */
-export const LogoIcon = ({ size = 'md', className = '' }: LogoIconProps): React.JSX.Element => {
+const LogoIcon = ({ size = 'md', className = '' }: LogoIconProps): React.JSX.Element => {
   const isCustomSize = typeof size === 'number';
   const sizeClasses = isCustomSize
     ? ''

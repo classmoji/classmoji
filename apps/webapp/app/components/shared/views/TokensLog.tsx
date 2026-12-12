@@ -1,11 +1,11 @@
-import { Table, Button } from 'antd';
+import { Table } from 'antd';
 import dayjs from 'dayjs';
 import { IconCoin } from '@tabler/icons-react';
 import { transactionAssignmentTitle } from '@classmoji/utils';
-import { Pill, type PillHue } from '@classmoji/ui-components';
+import { Avatar, Pill, type PillHue } from '@classmoji/ui-components';
 
 import { useRole, useGlobalFetcher } from '~/hooks';
-import UserAvatar from '~/components/shared/UserAvatar';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
 // GAIN and REFUND both add to the balance (Mint/Indigo); PURCHASE and REMOVAL
 // both spend it (Honey/Rose).
@@ -104,7 +104,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       render: (student: Record<string, unknown>) => {
         return (
           <div className="flex items-center gap-2">
-            <UserAvatar
+            <Avatar
               image={student.avatar_url as string | null}
               name={student.name as string | null}
               login={student.login as string | null}
@@ -170,23 +170,25 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       width: 300,
     },
     {
-      title: 'Action(s)',
+      title: 'Actions',
       key: 'actions',
       hidden: role !== 'STUDENT',
       render: (transaction: TokenTransaction) => {
         if (transaction.is_cancelled) return null;
         if (transaction.type !== 'PURCHASE') return null;
 
+        // Cancelling a purchase is destructive and irreversible, so it uses
+        // the same red Delete slot (with its Popconfirm) as a real delete,
+        // just relabeled.
+        const busy = fetcher!.state === 'loading' || fetcher!.state === 'submitting';
         return (
-          <Button
-            type="link"
-            danger
-            className="pl-0"
-            onClick={() => onCancelTransaction(transaction)}
-            disabled={fetcher!.state === 'loading' || fetcher!.state === 'submitting'}
-          >
-            Cancel
-          </Button>
+          <TableActionButtons
+            onDelete={() => onCancelTransaction(transaction)}
+            deleteLabel="Cancel"
+            deleteConfirmTitle="Cancel purchase"
+            deleteConfirmDescription="Are you sure you want to cancel this purchase? This cannot be undone."
+            disabled={busy}
+          />
         );
       },
     },

@@ -1,20 +1,15 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
-import { ConfigProvider, Input, Popover, Segmented, Select, Table, Tooltip } from 'antd';
+import { ConfigProvider, Popover, Segmented, Select, Table, Tooltip } from 'antd';
 import type { TableProps } from 'antd';
-import {
-  IconAdjustmentsHorizontal,
-  IconChevronDown,
-  IconChevronRight,
-  IconDownload,
-  IconSearch,
-} from '@tabler/icons-react';
+import { IconAdjustmentsHorizontal, IconDownload } from '@tabler/icons-react';
+import SearchInput from '~/components/ui/inputs/SearchInput';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
 import { mean } from 'simple-statistics';
 import { Pill } from '@classmoji/ui-components';
 
-import { UserThumbnailView } from '~/components';
+import { UserThumbnailView, DisclosureChevronButton, PageTitle } from '~/components';
 import GradeSettings from './GradeSettings';
 import FinalGradesControl from './FinalGradesControl';
 import LetterOverrideCell from './LetterOverrideCell';
@@ -986,15 +981,11 @@ const GradesTable = (props: GradesTableProps) => {
         return {
           title: (
             <span className="inline-flex items-center gap-1.5 font-semibold">
-              <button
-                type="button"
+              <DisclosureChevronButton
+                expanded={!collapsed}
                 onClick={() => toggleModule(group.id)}
-                aria-expanded={!collapsed}
-                aria-label={collapsed ? `Expand ${group.title}` : `Collapse ${group.title}`}
-                className="inline-flex h-5 w-5 items-center justify-center rounded text-ink-3 hover:bg-nav-hover hover:text-ink-1"
-              >
-                {collapsed ? <IconChevronRight size={14} /> : <IconChevronDown size={14} />}
-              </button>
+                label={collapsed ? `Expand ${group.title}` : `Collapse ${group.title}`}
+              />
               {group.title}
             </span>
           ),
@@ -1317,7 +1308,7 @@ const GradesTable = (props: GradesTableProps) => {
       )}
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <div className="flex items-center gap-3 shrink-0">
-          <h1 className="text-lg font-semibold text-ink-1">Gradebook</h1>
+          <PageTitle>Gradebook</PageTitle>
           {(searchQuery || rowFilter !== 'all') && (
             <Pill hue="neutral">
               {rows.length} of {viewRows.length}
@@ -1347,15 +1338,14 @@ const GradesTable = (props: GradesTableProps) => {
             ]}
             data-testid="gradebook-display-toggle"
           />
-          <Input
-            placeholder={isTeams ? 'Search teams' : 'Search students'}
-            prefix={<IconSearch size={16} />}
-            value={searchQuery}
-            onChange={e => {
+          <SearchInput
+            query={searchQuery}
+            setQuery={value => {
               unfreeze();
               setPage(1);
-              setSearchQuery(e.target.value);
+              setSearchQuery(value);
             }}
+            placeholder={isTeams ? 'Search teams' : 'Search students'}
             className="w-52"
             data-tour="grades-search"
           />
@@ -1376,15 +1366,18 @@ const GradesTable = (props: GradesTableProps) => {
             ]}
           />
           <div className="h-6 w-px bg-line" />
-          {(canReleaseFinalGrades || finalGradesReleased) && (
-            <FinalGradesControl
-              released={finalGradesReleased}
-              canRelease={canReleaseFinalGrades}
-              breakpointsEdited={breakpointsEdited(initialLetterGradeMappings, letterGradeMappings)}
-              actionPath={`${base}/grades`}
-            />
-          )}
           <div className="flex items-center gap-1.5">
+            {(canReleaseFinalGrades || finalGradesReleased) && (
+              <FinalGradesControl
+                released={finalGradesReleased}
+                canRelease={canReleaseFinalGrades}
+                breakpointsEdited={breakpointsEdited(
+                  initialLetterGradeMappings,
+                  letterGradeMappings
+                )}
+                actionPath={`${base}/grades`}
+              />
+            )}
             <Popover
               trigger="click"
               placement="bottomRight"
@@ -1395,11 +1388,7 @@ const GradesTable = (props: GradesTableProps) => {
                 />
               }
             >
-              <button
-                type="button"
-                aria-label="Letter grade breakpoints"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-sm font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-100 ring-1 ring-line hover:bg-nav-hover transition-colors"
-              >
+              <button type="button" aria-label="Letter grade breakpoints" className="btn btn-sm">
                 <IconAdjustmentsHorizontal size={16} />
                 Breakpoints
               </button>
@@ -1409,7 +1398,7 @@ const GradesTable = (props: GradesTableProps) => {
               href={`${base}/grades/export`}
               download
               data-tour="grades-export"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-sm font-medium whitespace-nowrap text-white bg-accent hover:bg-accent-hover transition-colors"
+              className="btn btn-sm"
             >
               <IconDownload size={16} />
               Export CSV

@@ -5,6 +5,13 @@
    the @theme entries below resolve to raw vars defined there. */
 @import '@classmoji/ui-components/styles/theme.css';
 
+/* The shared components (Panel's bg-[var(--panel)]/ring-[var(--line)],
+   Avatar's hash-color classes, etc.) are styled with Tailwind utilities, and
+   the package lives outside this app, where Tailwind does not look by
+   itself — any class used only there and nowhere in this app's own source
+   silently never gets generated. Same fix as apps/pages uses for Logo. */
+@source '../../../../packages/ui-components/src';
+
 /*
   The default border color has changed to `currentcolor` in Tailwind CSS v4,
   so we've added these compatibility styles to make sure everything still
