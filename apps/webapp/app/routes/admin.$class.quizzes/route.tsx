@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useFetcher, useLocation, useNavigate, useParams, Outlet } from 'react-router';
-import { useCallout, Pill, type PillHue } from '@classmoji/ui-components';
-import { Table, Button, Typography, Space, Popconfirm } from 'antd';
+import { useCallout, Pill, Button, type PillHue } from '@classmoji/ui-components';
+import { Table, Typography, Space, Popconfirm } from 'antd';
 import dayjs from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
 import { IconSend, IconTrash } from '@tabler/icons-react';
@@ -836,7 +836,10 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
             cancelText="Cancel"
             styles={{ root: { maxWidth: 300 } }}
           >
-            <Button icon={<IconTrash size={16} />}>Clear My Attempts</Button>
+            <Button>
+              <IconTrash size={16} />
+              Clear My Attempts
+            </Button>
           </Popconfirm>
 
           {canAuthor && (
