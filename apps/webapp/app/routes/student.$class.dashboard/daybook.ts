@@ -1,0 +1,199 @@
+import dayjs, { type Dayjs } from 'dayjs';
+import type { StudentCourseworkRow } from '@classmoji/services';
+import type { CalendarResource } from '~/components/features/calendar/ResourceLink';
+import { dayOf, relativeDayPhrase } from './week';
+
+/**
+ * The daybook spine: a continuous dated agenda replacing UpNextCard's flat
+ * due-items list. Spec: docs/plans/2026-11-30-dashboard-redesign-port-spec.md
+ * ("Daybook / agenda" row). A date gets a row only if it has something in
+ * Content or Assignments, except today, which is always shown (even with
+ * both columns empty, as two independent quiet cards — never one card
+ * spanning both columns).
+ */
+
+/** A class meeting or assessment on the calendar, forward-looking only. */
+export interface DaybookEvent {
+  id: string;
+  title: string;
+  start_time: string | Date;
+  end_time?: string | Date | null;
+  /** LECTURE/LAB/SECTION become a meeting card, ASSESSMENT an assessment card. OFFICE_HOURS and anything else are left out, same as the week-strip. */
+  event_type: string;
+  location?: string | null;
+  is_virtual?: boolean;
+  /** Linked pages/slides/assignments, already flattened (see resourcesForEvent). */
+  resources: CalendarResource[];
+}
+
+export interface DaybookRepository {
+  id: string;
+  title: string;
+  url: string | null;
+}
+
+export type DaybookContentCard =
+  | {
+      kind: 'meeting';
+      id: string;
+      title: string;
+      meetingType: string;
+      startTime: string | Date;
+      resources: CalendarResource[];
+    }
+  | {
+      kind: 'assessment';
+      id: string;
+      title: string;
+      startTime: string | Date;
+      endTime: string | Date | null;
+      location: string | null;
+      isVirtual: boolean;
+    };
+
+export type DaybookAssignmentCard =
+  | {
+      kind: 'due';
+      assignmentId: string;
+      title: string;
+      href: string | null;
+      relativeDay: string;
+      done: boolean;
+    }
+  | {
+      kind: 'out';
+      assignmentId: string;
+      title: string;
+      href: string | null;
+      opensRelativeDay: string;
+      dueRelativeDay: string | null;
+    }
+  | { kind: 'repository'; id: string; title: string; href: string | null };
+
+export interface DaybookRow {
+  /** YYYY-MM-DD, local. */
+  date: string;
+  isToday: boolean;
+  content: DaybookContentCard[];
+  assignments: DaybookAssignmentCard[];
+}
+
+export interface DaybookResult {
+  rows: DaybookRow[];
+}
+
+const MEETING_TYPES = new Set(['LECTURE', 'LAB', 'SECTION']);
+
+/**
+ * Caps the agenda's total length (including today), the same spirit as the
+ * old UpNextCard's combined "at most 5 due + at most 3 coming up" cap — a
+ * continuous spine has no natural stopping point of its own, since nothing
+ * bounds how far out a fetched event or an assignment's deadline can be.
+ */
+const MAX_ROWS = 8;
+
+const emptyRow = (date: Dayjs, isToday: boolean): DaybookRow => ({
+  date: date.format('YYYY-MM-DD'),
+  isToday,
+  content: [],
+  assignments: [],
+});
+
+export const buildDaybook = (
+  coursework: StudentCourseworkRow[],
+  events: DaybookEvent[],
+  repositories: DaybookRepository[],
+  /** No published assignment exists at all — the class runs on repositories alone. */
+  isRepoOnly: boolean,
+  now: Dayjs = dayjs()
+): DaybookResult => {
+  const today = now.startOf('day');
+  const byDate = new Map<string, DaybookRow>();
+
+  const rowFor = (date: Dayjs): DaybookRow => {
+    const key = date.format('YYYY-MM-DD');
+    let row = byDate.get(key);
+    if (!row) {
+      row = emptyRow(date, date.isSame(today, 'day'));
+      byDate.set(key, row);
+    }
+    return row;
+  };
+
+  // Today always has a row, even if nothing qualifies below.
+  rowFor(today);
+
+  events
+    .filter(e => !dayOf(e.start_time).isBefore(today, 'day'))
+    .forEach(e => {
+      const row = rowFor(dayOf(e.start_time));
+      if (MEETING_TYPES.has(e.event_type)) {
+        row.content.push({
+          kind: 'meeting',
+          id: e.id,
+          title: e.title,
+          meetingType: e.event_type,
+          startTime: e.start_time,
+          resources: e.resources,
+        });
+      } else if (e.event_type === 'ASSESSMENT') {
+        row.content.push({
+          kind: 'assessment',
+          id: e.id,
+          title: e.title,
+          startTime: e.start_time,
+          endTime: e.end_time ?? null,
+          location: e.location ?? null,
+          isVirtual: !!e.is_virtual,
+        });
+      }
+      // OFFICE_HOURS and anything else: left out, same exclusion as the week-strip.
+    });
+
+  coursework.forEach(row => {
+    if (row.deadline && !dayOf(row.deadline).isBefore(today, 'day')) {
+      const spineRow = rowFor(dayOf(row.deadline));
+      spineRow.assignments.push({
+        kind: 'due',
+        assignmentId: row.assignmentId,
+        title: row.title,
+        href: row.href,
+        relativeDay: relativeDayPhrase(dayOf(row.deadline), today),
+        done: row.done,
+      });
+    }
+    if (row.status === 'SCHEDULED' && row.opensAt && !dayOf(row.opensAt).isBefore(today, 'day')) {
+      const spineRow = rowFor(dayOf(row.opensAt));
+      spineRow.assignments.push({
+        kind: 'out',
+        assignmentId: row.assignmentId,
+        title: row.title,
+        href: row.href,
+        opensRelativeDay: relativeDayPhrase(dayOf(row.opensAt), today),
+        dueRelativeDay: row.deadline ? relativeDayPhrase(dayOf(row.deadline), today) : null,
+      });
+    }
+  });
+
+  // Repo-only classes have no assignment dates at all to anchor a card to:
+  // today's row carries the repository list instead of "Nothing new", and no
+  // other day gets an Assignments-column card.
+  if (isRepoOnly && repositories.length > 0) {
+    const todayRow = rowFor(today);
+    todayRow.assignments.push(
+      ...repositories.map((repo): DaybookAssignmentCard => ({
+        kind: 'repository',
+        id: repo.id,
+        title: repo.title,
+        href: repo.url,
+      }))
+    );
+  }
+
+  const rows = [...byDate.values()]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .filter(row => row.isToday || row.content.length > 0 || row.assignments.length > 0)
+    .slice(0, MAX_ROWS);
+
+  return { rows };
+};
