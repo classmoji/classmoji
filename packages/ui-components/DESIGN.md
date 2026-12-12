@@ -1,11 +1,16 @@
 # Classmoji Design Language
 
-Reference, not enforcement — nothing checks it against the code. A
-token, component or variant change updates the matching entry here in the same PR. An illustrated,
-human-readable twin of this content (screenshots, Do/Don't pairs) lives in a separate artifact and
-is not kept in sync word-for-word with this file — this file is the terse agent-facing reference;
-that one is the human-facing docs page. Don't assume the two say the same thing; trust this file
-for exact tokens/classes/props when writing code.
+Reference, not enforcement — nothing checks it against the code. When a change touches a token,
+component or variant, ask whether this file should be updated too; don't update it without asking.
+It is a snapshot of the current design system, not a revision history — describe only what exists
+today, never what changed, replaced, or used to be. The goal is the minimum an agent or person with
+fresh eyes needs to work correctly and consistently within the current system, nothing about how it
+got here.
+
+An illustrated, human-readable twin of this content (screenshots, Do/Don't pairs) lives in a
+separate artifact and is not kept in sync word-for-word with this file — this file is the terse
+agent-facing reference; that one is the human-facing docs page. Don't assume the two say the same
+thing; trust this file for exact tokens/classes/props when writing code.
 
 **The one rule:** if a token already names a color, radius, shadow or type size, use it — never a
 new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
