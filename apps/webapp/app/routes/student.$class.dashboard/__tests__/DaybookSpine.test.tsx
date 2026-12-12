@@ -1,0 +1,105 @@
+/**
+ * Unlike WeeklyCalendarCard's fixed 7-column grid, the daybook's very
+ * structure (which dates get a row) depends on "today" — so the pre-hydration
+ * frame must use the server's own date, never the test runner's ambient
+ * `dayjs()`, or the server and first client render would disagree (React
+ * error #418). `renderToStaticMarkup` only ever sees that pre-hydration
+ * frame, which is exactly what these tests check.
+ */
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import type { StudentCourseworkRow } from '@classmoji/services';
+import DaybookSpine from '../DaybookSpine';
+import type { DaybookEvent, DaybookRepository } from '../daybook';
+
+const row = (overrides: Partial<StudentCourseworkRow> = {}): StudentCourseworkRow => ({
+  assignmentId: 'a1',
+  type: 'REPO',
+  title: 'Assignment',
+  module: { id: 'm1', title: 'Module' },
+  isExtraCredit: false,
+  deadline: null,
+  status: null,
+  tracked: true,
+  done: false,
+  score: null,
+  scoredAt: null,
+  numLateHours: 0,
+  isLateOverride: false,
+  tokensPerHour: 0,
+  extensionHours: 0,
+  submittedAt: null,
+  missing: false,
+  suggestedExtensionHours: 0,
+  extend: null,
+  attemptsUsed: null,
+  maxAttempts: null,
+  href: null,
+  external: false,
+  action: null,
+  ...overrides,
+});
+
+const render = (props: Partial<React.ComponentProps<typeof DaybookSpine>> = {}) =>
+  renderToStaticMarkup(
+    <MemoryRouter>
+      <DaybookSpine
+        coursework={[]}
+        events={[]}
+        repositories={[]}
+        isRepoOnly={false}
+        serverToday="2026-12-01"
+        classSlug="cs31"
+        {...props}
+      />
+    </MemoryRouter>
+  );
+
+describe('DaybookSpine — hydration safety', () => {
+  it("uses serverToday as the agenda's anchor, regardless of the real current date", () => {
+    const html = render({
+      coursework: [row({ title: 'Problem Set 4', deadline: '2026-12-02T23:59:00', href: '/a' })],
+    });
+    // 2026-12-01 is a Tuesday; the due date (Dec 2) is included as "tomorrow".
+    expect(html).toContain('Tue, Dec');
+    expect(html).toContain('Problem Set 4');
+  });
+
+  it('always shows a row for serverToday, even with nothing else', () => {
+    const html = render({ serverToday: '2026-07-04' });
+    expect(html).toContain('Sat, Jul');
+    expect(html).toContain('Nothing new.');
+  });
+});
+
+describe('DaybookSpine — rendering', () => {
+  const events: DaybookEvent[] = [
+    {
+      id: 'e1',
+      title: 'Hash maps',
+      start_time: '2026-12-01T18:00:00',
+      event_type: 'LECTURE',
+      resources: [],
+    },
+  ];
+
+  it("renders a meeting card on today's row", () => {
+    const html = render({ events });
+    expect(html).toContain('Hash maps');
+    expect(html).toContain('Lecture');
+  });
+
+  it('shows a Submitted pill on a done due card', () => {
+    const html = render({
+      coursework: [row({ title: 'Lab 6', deadline: '2026-12-01T23:59:00', done: true })],
+    });
+    expect(html).toContain('Submitted');
+  });
+
+  it("shows the repository list on today's row for a repo-only class", () => {
+    const repositories: DaybookRepository[] = [{ id: 'r1', title: 'cs31-ps4', url: '/repo/r1' }];
+    const html = render({ repositories, isRepoOnly: true });
+    expect(html).toContain('cs31-ps4');
+  });
+});
