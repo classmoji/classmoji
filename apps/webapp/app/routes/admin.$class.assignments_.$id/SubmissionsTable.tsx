@@ -5,7 +5,7 @@ import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { IconAlertTriangle, IconBrandGithub, IconUserCircle } from '@tabler/icons-react';
 import {
   UserThumbnailView,
@@ -18,7 +18,7 @@ import RepoProjectLink from '~/components/features/repositories/RepoProjectLink'
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import { Avatar } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
-import { useEvenColumnSpacing, useGlobalFetcher } from '~/hooks';
+import { useGlobalFetcher, useProportionalTable } from '~/hooks';
 import useStore from '~/store';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import ImportedBadge from '~/components/features/repositories/ImportedBadge';
@@ -169,6 +169,53 @@ interface SubmissionsTableProps {
 /** For a secondary row action like "Show analytics". */
 const smallTextActionClass =
   'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
+
+type SubmissionColumnKey =
+  | 'member'
+  | 'repo'
+  | 'autograding'
+  | 'imported'
+  | 'issue'
+  | 'submission'
+  | 'grade'
+  | 'graders'
+  | 'delete';
+
+/** Each column's rough weight — bigger content need, bigger share. Member,
+ * the sticky first column, is still the anchor against every small/content
+ * column (~2x Grade, Issue, Submission, Graders, Delete), but sits just
+ * under Repo on purpose: repo names run longer than people's names, so Repo
+ * keeps a sliver more room; see `proportionalColumnWidths`. */
+const SUBMISSION_COLUMN_WEIGHTS: Record<SubmissionColumnKey, number> = {
+  member: 1.8,
+  repo: 2.0,
+  autograding: 1.0,
+  imported: 0.9,
+  issue: 0.65,
+  submission: 1.2,
+  grade: 0.8,
+  graders: 1.2,
+  delete: 1.2,
+};
+/** Each column's realistic minimum, in px. Delete is sized to its real
+ * content (an icon + "Delete" label), which was previously under-specified
+ * and clipped once the table neared its floor. Grade and Submission went the
+ * other way: Grade's two icon buttons, and Submitted's two STACKED pills
+ * (read each line's own width, not their stretched wrapper's, which had
+ * inflated both to look far wider than either line actually needs) both need
+ * well under their old minimums, which only stole share from Member for
+ * nothing. */
+const SUBMISSION_COLUMN_MINS: Partial<Record<SubmissionColumnKey, number>> = {
+  member: 140,
+  repo: 160,
+  autograding: 90,
+  imported: 90,
+  issue: 70,
+  submission: 125,
+  grade: 90,
+  graders: 130,
+  delete: 130,
+};
 
 /**
  * The roster for one assignment: every student (or team) repo once, with this
@@ -389,11 +436,26 @@ const SubmissionsTable = ({
     [loadAnalytics]
   );
 
+  const activeColumnKeys = useMemo<SubmissionColumnKey[]>(() => {
+    const keys: SubmissionColumnKey[] = ['member', 'repo'];
+    if (autogradingEnabled) keys.push('autograding');
+    if (anyImported) keys.push('imported');
+    keys.push('issue', 'submission', 'grade', 'graders');
+    if (canDeleteSubmissions) keys.push('delete');
+    return keys;
+  }, [autogradingEnabled, anyImported, canDeleteSubmissions]);
+
+  const { columnWidths, containerProps, overlayProps } = useProportionalTable({
+    weights: SUBMISSION_COLUMN_WEIGHTS,
+    mins: SUBMISSION_COLUMN_MINS,
+    activeKeys: activeColumnKeys,
+  });
+
   const columns: ColumnsType<SubmissionsRepo> = [
     {
       title: isIndividual ? 'Student' : 'Team',
       key: 'member',
-      fixed: 'left',
+      width: columnWidths.member,
       render: (_: unknown, repo) =>
         isIndividual ? (
           repo.student ? (
@@ -413,6 +475,7 @@ const SubmissionsTable = ({
     {
       title: terms.Repo,
       key: 'repo',
+      width: columnWidths.repo,
       render: (_: unknown, repo) => {
         const projectUrl = repo.project_number ? web.project(repo.project_number) : null;
         const isAnalyticsOpen = openIds.has(repo.id);
@@ -477,6 +540,7 @@ const SubmissionsTable = ({
           {
             title: 'Autograding',
             key: 'autograding',
+            width: columnWidths.autograding,
             render: (_: unknown, repo: SubmissionsRepo) => (
               <AutogradingResultPill
                 result={repo.autograding_result}
@@ -487,27 +551,12 @@ const SubmissionsTable = ({
           },
         ]
       : []),
-    ...(isIndividual
-      ? []
-      : [
-          {
-            title: 'Contributions',
-            key: 'contributions',
-            render: (_: unknown, repo: SubmissionsRepo) => (
-              <ContributionsCell
-                stats={repo.contribution_stats ?? null}
-                error={repo.contributions_error ?? null}
-                calculatedAt={repo.contributions_calculated_at ?? null}
-                names={contributors}
-              />
-            ),
-          },
-        ]),
     ...(anyImported
       ? [
           {
             title: 'Imported',
             key: 'imported',
+            width: columnWidths.imported,
             render: (_: unknown, repo: SubmissionsRepo) => (
               <ImportedBadge metadata={repo.metadata} />
             ),
@@ -517,6 +566,7 @@ const SubmissionsTable = ({
     {
       title: 'Issue',
       key: 'issue',
+      width: columnWidths.issue,
       render: (_: unknown, repo) => {
         const n = repo.submission?.provider_issue_number;
         return n == null ? (
@@ -540,6 +590,7 @@ const SubmissionsTable = ({
       // actually late. Matches the Grading page's merged Submitted column.
       title: 'Submitted',
       key: 'submission',
+      width: columnWidths.submission,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) {
@@ -614,6 +665,7 @@ const SubmissionsTable = ({
     {
       title: 'Grade',
       key: 'grade',
+      width: columnWidths.grade,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) return null;
@@ -691,6 +743,7 @@ const SubmissionsTable = ({
     {
       title: 'Grader',
       key: 'graders',
+      width: columnWidths.graders,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) return null;
@@ -817,6 +870,7 @@ const SubmissionsTable = ({
           {
             title: '',
             key: 'delete',
+            width: columnWidths.delete,
             align: 'right' as const,
             onCell: () => ({ style: { paddingLeft: 24 } }),
             render: (_: unknown, repo: SubmissionsRepo) => {
@@ -833,16 +887,6 @@ const SubmissionsTable = ({
         ]
       : []),
   ];
-
-  const {
-    columns: measuredColumns,
-    scrollX,
-    tableLayout,
-    containerRef,
-  } = useEvenColumnSpacing(
-    columns,
-    `${repos.length}:${autogradingEnabled}:${isIndividual}:${anyImported}:${canDeleteSubmissions}`
-  );
 
   // Must match rowKey below.
   const expandableConfig = {
@@ -882,6 +926,17 @@ const SubmissionsTable = ({
                   onRefresh={() => refreshAnalytics(repo.id, s.id)}
                 />
               )}
+              {!isIndividual && (
+                <div className="mt-3 pt-3 border-t border-stone-200 dark:border-neutral-800">
+                  <div className="text-xs font-medium text-ink-2 mb-1.5">Contributions</div>
+                  <ContributionsCell
+                    stats={repo.contribution_stats ?? null}
+                    error={repo.contributions_error ?? null}
+                    calculatedAt={repo.contributions_calculated_at ?? null}
+                    names={contributors}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -890,20 +945,25 @@ const SubmissionsTable = ({
   };
 
   return (
-    // align-middle centers CenteredCell's main+caption block; the measure-row
-    // rule keeps antd's hidden sizing row at zero height.
+    // align-middle centers CenteredCell's main+caption block. The analytics
+    // row's own td stays at zero padding (its panel div supplies its own,
+    // only while open) — the measure-row rule's same exemption, now for a
+    // different row: !py-3's generated selector outranks the plain
+    // `.analytics-expanded-row > td { padding: 0 !important }` rule in
+    // global.css by specificity (two classes beat one, important or not),
+    // so the closed row's td kept ~26px of padding even once its content
+    // had correctly collapsed to zero — confirmed live.
     <div
-      ref={containerRef}
-      className="[&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-3 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0"
+      {...containerProps}
+      className={`${containerProps.className} [&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-3 [&_.ant-table-tbody_.analytics-expanded-row_td]:!p-0`}
     >
       <Table<SubmissionsRepo>
         dataSource={repos}
         rowKey="id"
-        columns={measuredColumns}
-        tableLayout={tableLayout}
+        columns={columns}
+        tableLayout="fixed"
         rowHoverable={false}
         size="middle"
-        scroll={scrollX ? { x: scrollX } : undefined}
         pagination={{ pageSize: 100, hideOnSinglePage: true }}
         expandable={expandableConfig}
         footer={() => (
@@ -926,6 +986,7 @@ const SubmissionsTable = ({
           ),
         }}
       />
+      <div {...overlayProps} />
     </div>
   );
 };

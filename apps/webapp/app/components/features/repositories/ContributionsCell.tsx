@@ -172,14 +172,15 @@ export default function ContributionsCell({
             ) : null;
           })}
         </div>
-        <div className="mt-1.5 flex flex-col gap-0.5 text-xs">
+        <div className="mt-1.5 flex flex-col gap-1.5 text-xs">
           {top.map((author, i) => (
             <span key={i} className="flex items-center gap-1.5 min-w-0 text-ink-2">
               <span className={`size-2 shrink-0 rounded-full ${colorFor(i)}`} />
               <span className="truncate group-hover:underline underline-offset-2">
                 {displayName(author, names).name}
               </span>
-              <span className="ml-auto shrink-0 tabular-nums text-ink-3">
+              <span className="shrink-0 text-ink-3">·</span>
+              <span className="shrink-0 tabular-nums text-ink-3">
                 {lineShare(author, stats.total_lines)}% · {author.commits}{' '}
                 {author.commits === 1 ? 'commit' : 'commits'}
               </span>
@@ -187,7 +188,7 @@ export default function ContributionsCell({
           ))}
           {more > 0 && <span className="text-ink-3">+{more} more</span>}
         </div>
-        {when && <div className="mt-0.5 text-[11px] text-ink-3">Calculated {when}</div>}
+        {when && <div className="mt-1.5 text-[11px] text-ink-3">Calculated {when}</div>}
       </button>
     </Popover>
   );

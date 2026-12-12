@@ -6,39 +6,55 @@ import type { ColumnsType } from 'antd/es/table';
  * Not "give every column the same width" — a table's columns rarely hold
  * comparable content, so equal widths would leave a tiny pill with acres of
  * trailing space next to a column that's packed edge to edge. The actual
- * goal: the gap after each column's content should *look* even, which means
- * sizing every column close to what it really needs, not a hand-guessed
- * number — so when the card is wider than the content needs, that extra
- * space lands in proportion to each column's own real size instead of
- * pooling unevenly wherever a column happened to be given too much room.
+ * goal: every column keeps its own real (content-driven) width, and the
+ * table still spans edge to edge, by handing any surplus beyond that out as
+ * one equal number of extra pixels per column — not a multiplicative scale,
+ * which would hand a wide column (a row of buttons, say) far more absolute
+ * blank space than a narrow one and read as uneven gaps even though the
+ * ratio was "fair".
  *
- * How: render once with `tableLayout="auto"`, no `width` on any column and
- * `scroll={{ x: 'max-content' }}` — not simply no `scroll` at all, which
- * lets the browser's table-layout algorithm stretch the table to fill its
- * container DURING the very measurement meant to be neutral, pooling most
- * of that stretch into whichever column's content is most elastic (a row of
- * buttons, say) rather than spreading it proportionally. `max-content` keeps
- * the table at its true, unstretched natural width while a `useLayoutEffect`
- * reads each column's real minimum width off the first body row before the
- * browser paints. Those natural widths are then scaled by one common ratio
- * (the container's real width over their sum) so they fill the container
- * exactly, each gaining space in proportion to its own real size rather than
- * the browser's own stretch heuristics — the last column absorbs the
- * rounding remainder, so the total always matches the container exactly
- * (never a stray few px of unwanted scroll). A column too far below its
- * `min-width` keeps the smaller, honest share only when the container is
- * actually narrower than that sum — only then is a real horizontal scroll
- * both needed and shown, rather than compressing a column illegibly.
- * `scroll.x` is turned back on, now as that container width (or the natural
- * sum, if there was nothing to fill) — both renders settle within one paint,
- * so there's no visible flash on mount. Remeasures only when `measureKey`
- * changes (pass something that captures a real content-shape change, e.g.
- * `data.length` or a hash of what's shown — not `data` itself, since a new
- * array reference every render would remeasure constantly for no reason).
+ * A name/title column is different: its content length varies by row and by
+ * classroom in a way no single render's measurement should drive the whole
+ * table's layout around, so give it its own explicit `width` in the column
+ * def passed in (a generous, steady pixel budget, with the cell's own
+ * content truncating with an ellipsis past it) rather than leaving it to be
+ * measured. The hook treats any column that already carries an explicit
+ * `width` as pinned: it keeps exactly that width, is left out of the
+ * measuring pass and the natural-content sum, and gets none of the handed-
+ * out surplus — only the unpinned columns are measured and evened out, into
+ * whatever width is left after every pinned column's own share.
  *
- * Owns `width` outright: pass columns with no `width` of their own (a stale
- * one would bias the very measurement it's meant to replace), and the hook
- * fills it in once real widths are known.
+ * How: render once with `tableLayout="auto"`, no `width` on any unpinned
+ * column and `scroll={{ x: 'max-content' }}` — not simply no `scroll` at
+ * all, which lets the browser's table-layout algorithm stretch the table to
+ * fill its container DURING the very measurement meant to be neutral,
+ * pooling most of that stretch into whichever column's content is most
+ * elastic rather than leaving it to be handed out evenly after. `max-
+ * content` keeps the table at its true, unstretched natural width while a
+ * `useLayoutEffect` reads each unpinned column's real minimum width off the
+ * first body row before the browser paints. The container's width, minus
+ * every pinned column's own width, minus that natural sum, is the surplus;
+ * split it into one equal share per unpinned column (the last absorbing the
+ * rounding remainder, so the total always matches the container exactly —
+ * never a stray few px of unwanted scroll) and add it on top of each
+ * unpinned column's own natural width. An unpinned column too far below its
+ * natural share keeps that smaller, honest width only when the container is
+ * actually narrower than pinned-plus-natural — only then is a real
+ * horizontal scroll both needed and shown, rather than compressing a column
+ * illegibly (give the first column `fixed: 'left'` in the caller's own
+ * column def so it stays in view while the rest of the table scrolls, same
+ * as any other antd fixed column).
+ * `scroll.x` is turned back on, now as that container width (or pinned-
+ * plus-natural, if there was nothing to fill) — both renders settle within
+ * one paint, so there's no visible flash on mount. Remeasures only when
+ * `measureKey` changes (pass something that captures a real content-shape
+ * change, e.g. `data.length` or a hash of what's shown — not `data` itself,
+ * since a new array reference every render would remeasure constantly for
+ * no reason).
+ *
+ * Owns `width` outright for every unpinned column: pass no `width` on one
+ * meant to be measured (a stale one would bias the very measurement it's
+ * meant to replace), and the hook fills it in once real widths are known.
  *
  * Needs the table's own row count and shape to match `columns` one-to-one:
  * does not yet account for a selection or expand column antd adds beside it.
@@ -85,24 +101,42 @@ export function useEvenColumnSpacing<RecordType>(
     const cells = Array.from(row.children) as HTMLElement[];
     if (cells.length !== columns.length) return;
 
-    const natural = cells.map(cell => cell.getBoundingClientRect().width);
+    // A column that already named its own (numeric) width is pinned: kept
+    // exactly as given, left out of the natural measurement and the surplus
+    // split below.
+    const pinned = columns.map(col => (typeof col.width === 'number' ? col.width : null));
+    const rendered = cells.map(cell => cell.getBoundingClientRect().width);
+    const unpinnedIdx = pinned.map((p, i) => i).filter(i => pinned[i] === null);
+    const natural = unpinnedIdx.map(i => rendered[i]);
     const naturalSum = natural.reduce((sum, w) => sum + w, 0);
+    const pinnedSum = pinned.reduce<number>((sum, p) => sum + (p ?? 0), 0);
     const containerWidth = container.getBoundingClientRect().width;
+    const availableForRest = containerWidth - pinnedSum;
 
-    if (containerWidth <= naturalSum || naturalSum === 0) {
-      setWidths(natural.map(w => Math.ceil(w)));
+    if (availableForRest <= naturalSum || natural.length === 0) {
+      setWidths(pinned.map((p, i) => p ?? Math.ceil(rendered[i])));
       return;
     }
 
-    // Scale every column up by the same ratio so the real content-width
-    // proportions are kept, then let only the last column absorb whatever
-    // rounding leaves over — every other column's own share is rounded down,
-    // so the sum of all of them never overshoots the container width.
-    const scale = containerWidth / naturalSum;
-    const scaled = natural.map(w => Math.floor(w * scale));
-    const scaledSum = scaled.reduce((sum, w) => sum + w, 0);
-    scaled[scaled.length - 1] += Math.floor(containerWidth) - scaledSum;
-    setWidths(scaled);
+    // Hand out the surplus beyond the natural sum as one equal number of
+    // extra pixels per unpinned column, on top of its own natural width —
+    // every column's blank space grows by the same amount, rather than each
+    // column's share of a common scale factor, which would make a wide
+    // column's blank space grow far more than a narrow one's in absolute
+    // terms. The last unpinned column absorbs the rounding remainder, so
+    // the total always matches the container width exactly.
+    const surplus = availableForRest - naturalSum;
+    const share = Math.floor(surplus / natural.length);
+    const widenedNatural = natural.map(w => Math.floor(w) + share);
+    const widenedNaturalSum = widenedNatural.reduce((sum, w) => sum + w, 0);
+    widenedNatural[widenedNatural.length - 1] += Math.floor(availableForRest) - widenedNaturalSum;
+
+    setWidths(
+      pinned.map((p, i) => {
+        if (p !== null) return p;
+        return widenedNatural[unpinnedIdx.indexOf(i)];
+      })
+    );
   });
 
   const measuredColumns = useMemo(() => {

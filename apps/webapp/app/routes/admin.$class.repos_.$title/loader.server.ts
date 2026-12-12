@@ -14,6 +14,8 @@ import { gitTerms } from '~/utils/gitWeb';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { withContributions } from '~/utils/repoContributions.server';
 import { recordView } from '~/utils/viewAudit.server';
+import { canMutate } from '~/utils/mutationRefusal.server';
+import { staffFeedbackView } from '~/utils/submissionFeedback';
 
 type LoaderArgs = { params: Record<string, string | undefined>; request: Request };
 
@@ -31,7 +33,7 @@ export const buildLoader =
   async ({ params, request }: LoaderArgs) => {
     const { class: classSlug, title } = params;
 
-    const { classroom, userId, membership } = await gate(request, classSlug!, {
+    const { classroom, userId, membership, impersonatedBy } = await gate(request, classSlug!, {
       resourceType: 'REPOSITORIES',
       action: 'view_module',
     });
@@ -74,7 +76,7 @@ export const buildLoader =
     // The assignments that submit through this repository (with their module),
     // plus what the assignment modal needs to edit one, and the roster size so
     // the header can say how many students have a copy.
-    const [allAssignments, modules, repositories, candidates, students, quizzesVisible] =
+    const [allAssignments, modules, repositories, candidates, students, quizzesVisible, classroomSettings] =
       await Promise.all([
         ClassmojiService.assignment.listForClassroom(classroom.id),
         ClassmojiService.module.findByClassroomSlug(classSlug!),
@@ -82,8 +84,38 @@ export const buildLoader =
         ClassmojiService.module.getCandidateContent(classroom.id),
         ClassmojiService.classroomMembership.findUsersByRoles(classroom.id, ['STUDENT']),
         loadQuizzesVisible(classroom.id),
+        // Only this one number reaches the client — getClassroomSettingsForServer's
+        // own result (secrets included) never does.
+        ClassmojiService.classroom.getClassroomSettingsForServer(classroom.id),
       ]);
     const assignments = allAssignments.filter(a => a.repository_id === repository!.id);
+    const latePenaltyPointsPerHour = Number(classroomSettings?.late_penalty_points_per_hour ?? 0);
+    // Feedback is written where the classroom takes changes, never while
+    // viewing as someone (it is shown under its author's name) — same rule
+    // as the assignment page.
+    const canWriteFeedback = canMutate(classroom, membership?.role) && !impersonatedBy;
+
+    // The in-app feedback texts, one request across every assignment this
+    // repo has (`findManyForStaff` itself only returns a text where that
+    // submission's own assignment has feedback going IN_APP, so there's no
+    // need to pre-filter which assignments to ask about).
+    const assignmentById = new Map(assignments.map(a => [a.id, a]));
+    const allRaIds = reposWithAutograding.flatMap(r => (r.assignments ?? []).map(a => a.id));
+    const feedbackReads = await ClassmojiService.submissionFeedback.findManyForStaff({
+      classroomId: classroom.id,
+      gitRepoAssignmentIds: allRaIds,
+      viewerId: userId,
+    });
+    const reposWithFeedback = reposWithAutograding.map(r => ({
+      ...r,
+      assignments: (r.assignments ?? []).map(a => ({
+        ...a,
+        staff_feedback: staffFeedbackView(
+          assignmentById.get(a.assignment_id)?.feedback_place,
+          feedbackReads.get(a.id)
+        ),
+      })),
+    }));
 
     // Linked pages = pages linked to the repository unit + to any of its assignments.
     // PageLink rows carry `.page` (the Page) when includePages is set on the query.
@@ -136,11 +168,13 @@ export const buildLoader =
 
     return {
       repository,
-      repos: reposWithAutograding,
+      repos: reposWithFeedback,
       contributors,
       assignments,
       assistants,
       emojiMappings,
+      latePenaltyPointsPerHour,
+      canWriteFeedback,
       classroom: classroomForClient(classroom),
       linkedPages,
       autogradingTestCount,

@@ -1,9 +1,11 @@
+import { useMemo } from 'react';
 import { Table } from 'antd';
 import { Link } from 'react-router';
 import dayjs from 'dayjs';
 import { Pill } from '@classmoji/ui-components';
 import type { PillHue } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import { useProportionalTable } from '~/hooks';
 import { gitTerms } from '~/utils/gitWeb';
 import { withNavFrom } from '~/utils/navFrom';
 import { withPagesBackLink } from '~/utils/pagesBackLink';
@@ -92,6 +94,52 @@ export const assignmentTarget = (a: AssignmentRowData): string | null => {
 const fmt = (value: string | Date | null, withTime = false) =>
   value ? dayjs(value).format(withTime ? 'MMM D, h:mm A' : 'MMM D') : '—';
 
+type AssignmentColumnKey =
+  | 'title'
+  | 'type'
+  | 'target'
+  | 'module'
+  | 'weight'
+  | 'release'
+  | 'due'
+  | 'graderDue'
+  | 'status'
+  | 'grades'
+  | 'actions';
+
+/** Each column's rough weight — bigger content need, bigger share; see
+ * `proportionalColumnWidths`. */
+const ASSIGNMENT_COLUMN_WEIGHTS: Record<AssignmentColumnKey, number> = {
+  title: 2.2,
+  type: 0.9,
+  target: 1.4,
+  module: 1.3,
+  // Weight's own sort arrows need noticeably more room than its one short
+  // word alone would suggest, or "Weight" wraps mid-word.
+  weight: 0.95,
+  release: 0.8,
+  due: 1.0,
+  graderDue: 0.8,
+  status: 0.8,
+  grades: 0.8,
+  actions: 1.3,
+};
+/** Each column's realistic minimum pixel width, below which the table
+ * switches to a real horizontal scroll with Assignment pinned in view. */
+const ASSIGNMENT_COLUMN_MINS: Partial<Record<AssignmentColumnKey, number>> = {
+  title: 160,
+  type: 100,
+  target: 120,
+  module: 120,
+  weight: 90,
+  release: 90,
+  due: 120,
+  graderDue: 90,
+  status: 90,
+  grades: 90,
+  actions: 140,
+};
+
 interface AssignmentsTableProps {
   assignments: AssignmentRowData[];
   classSlug: string;
@@ -119,10 +167,39 @@ const AssignmentsTable = ({
   quizzesVisible = false,
 }: AssignmentsTableProps) => {
   const web = useGitWeb();
+
+  const activeColumnKeys = useMemo<AssignmentColumnKey[]>(
+    () => [
+      'title',
+      'type',
+      'target',
+      ...(showModuleColumn ? (['module'] as const) : []),
+      'weight',
+      'release',
+      'due',
+      'graderDue',
+      'status',
+      'grades',
+      'actions',
+    ],
+    [showModuleColumn]
+  );
+
+  const { columnWidths, containerProps, overlayProps } = useProportionalTable({
+    weights: ASSIGNMENT_COLUMN_WEIGHTS,
+    activeKeys: activeColumnKeys,
+    mins: ASSIGNMENT_COLUMN_MINS,
+    // Assignment's share once the table's at its floor: close to its own
+    // real minimum, not its usual ~2x-of-the-rest share — see the quiz
+    // list's identical `collapsedWeights` for why.
+    collapsedWeights: { title: 1.3 },
+  });
+
   const columns = [
     {
       title: 'Assignment',
       key: 'title',
+      width: columnWidths.title,
       ellipsis: true,
       render: (_: unknown, a: AssignmentRowData) => (
         <div className="flex items-center gap-2 min-w-0">
@@ -165,7 +242,7 @@ const AssignmentsTable = ({
     {
       title: 'Type',
       key: 'type',
-      width: 120,
+      width: columnWidths.type,
       render: (_: unknown, a: AssignmentRowData) => {
         const meta = ASSIGNMENT_TYPE_META[a.type];
         return <Pill hue={meta?.hue ?? 'neutral'}>{assignmentTypeLabel(a, web.isGitLab)}</Pill>;
@@ -174,6 +251,7 @@ const AssignmentsTable = ({
     {
       title: 'Target',
       key: 'target',
+      width: columnWidths.target,
       ellipsis: true,
       render: (_: unknown, a: AssignmentRowData) => (
         <span className="text-ink-2">{assignmentTarget(a) ?? '—'}</span>
@@ -182,6 +260,7 @@ const AssignmentsTable = ({
     {
       title: 'Module',
       key: 'module',
+      width: columnWidths.module,
       ellipsis: true,
       render: (_: unknown, a: AssignmentRowData) => (
         <Link
@@ -195,7 +274,7 @@ const AssignmentsTable = ({
     {
       title: 'Weight',
       key: 'weight',
-      width: 90,
+      width: columnWidths.weight,
       sorter: (x: AssignmentRowData, y: AssignmentRowData) => x.weight - y.weight,
       render: (_: unknown, a: AssignmentRowData) => (
         <span className="text-ink-2 tabular-nums">{a.weight}%</span>
@@ -204,7 +283,7 @@ const AssignmentsTable = ({
     {
       title: 'Release',
       key: 'release',
-      width: 110,
+      width: columnWidths.release,
       render: (_: unknown, a: AssignmentRowData) => (
         <span className="text-ink-2">{fmt(a.release_at)}</span>
       ),
@@ -212,7 +291,7 @@ const AssignmentsTable = ({
     {
       title: 'Due',
       key: 'due',
-      width: 140,
+      width: columnWidths.due,
       sorter: (x: AssignmentRowData, y: AssignmentRowData) =>
         dayjs(x.student_deadline ?? 0).valueOf() - dayjs(y.student_deadline ?? 0).valueOf(),
       render: (_: unknown, a: AssignmentRowData) => (
@@ -222,7 +301,7 @@ const AssignmentsTable = ({
     {
       title: 'Grader due',
       key: 'graderDue',
-      width: 110,
+      width: columnWidths.graderDue,
       render: (_: unknown, a: AssignmentRowData) => (
         <span className="text-ink-2">{fmt(a.grader_deadline)}</span>
       ),
@@ -230,7 +309,7 @@ const AssignmentsTable = ({
     {
       title: 'Status',
       key: 'status',
-      width: 110,
+      width: columnWidths.status,
       render: (_: unknown, a: AssignmentRowData) => (
         <Pill hue={a.is_published ? 'mint' : 'honey'}>
           {a.is_published ? 'Published' : 'Draft'}
@@ -240,7 +319,7 @@ const AssignmentsTable = ({
     {
       title: 'Grades',
       key: 'grades',
-      width: 100,
+      width: columnWidths.grades,
       render: (_: unknown, a: AssignmentRowData) =>
         a.type === 'REPO' ? (
           <Pill hue={a.grades_released ? 'mint' : 'neutral'}>
@@ -253,7 +332,7 @@ const AssignmentsTable = ({
     {
       title: 'Actions',
       key: 'actions',
-      width: 130,
+      width: columnWidths.actions,
       render: (_: unknown, a: AssignmentRowData) => (
         <TableActionButtons
           onEdit={() => onEdit(a)}
@@ -273,27 +352,30 @@ const AssignmentsTable = ({
   ];
 
   return (
-    <Table
-      columns={columns.filter(c => c.key !== 'module' || showModuleColumn)}
-      dataSource={assignments}
-      rowKey="id"
-      rowHoverable={false}
-      size="middle"
-      scroll={{ x: 'max-content' }}
-      pagination={false}
-      locale={{
-        emptyText: (
-          <div className="text-center py-12 text-gray-500">
-            <div className="font-medium">{emptyText}</div>
-            <div className="text-sm">
-              {`An assignment is a repo issue${
-                quizzesVisible ? ', a quiz,' : ''
-              } or a form, with a weight and a due date.`}
+    <div {...containerProps}>
+      <Table
+        columns={columns.filter(c => c.key !== 'module' || showModuleColumn)}
+        dataSource={assignments}
+        rowKey="id"
+        rowHoverable={false}
+        size="middle"
+        tableLayout="fixed"
+        pagination={false}
+        locale={{
+          emptyText: (
+            <div className="text-center py-12 text-gray-500">
+              <div className="font-medium">{emptyText}</div>
+              <div className="text-sm">
+                {`An assignment is a repo issue${
+                  quizzesVisible ? ', a quiz,' : ''
+                } or a form, with a weight and a due date.`}
+              </div>
             </div>
-          </div>
-        ),
-      }}
-    />
+          ),
+        }}
+      />
+      <div {...overlayProps} />
+    </div>
   );
 };
 

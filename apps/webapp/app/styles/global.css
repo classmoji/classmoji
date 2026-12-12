@@ -859,6 +859,144 @@ label {
 }
 
 /* ============================================================
+   Proportional list table (quiz/submissions/etc. tables that fill the
+   available width without horizontal scroll until a floor is hit)
+   ============================================================ */
+/* A list table whose columns (`apps/webapp/app/utils/proportionalColumns`)
+   are all plain percentages, each a share of one rough weight per column —
+   pure CSS, no JS measurement, so there's no remeasure timing or stale-
+   cache bug to chase. (Not `calc((100% - Npx) * weight)` for a name/title
+   column kept at one literal width: browsers' fixed-table-layout column-
+   sizing pass doesn't reliably resolve a `calc()` mixing `%` and `px` on a
+   `<col>` — confirmed live, every such column silently fell back to
+   equally dividing the leftover space regardless of its own weight.) The
+   table carries its own `min-width` (an inline `--table-min-width` custom
+   property, from `proportionalTableMinWidth`) as the floor below which it
+   switches to a real horizontal scroll with its first column pinned in
+   view — deliberately NOT antd's own `scroll.x`/`fixed` column system,
+   which pins the table to one literal pixel width and never grows past it. */
+.cm-proportional-table {
+  display: grid;
+  grid-template-columns: 1fr;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+/* Stacks the table and the shadow overlay below into the same grid cell,
+   so the overlay's height tracks the table's real (content-driven) height
+   automatically — no JS measurement needed. */
+.cm-proportional-table > * {
+  grid-area: 1 / 1;
+}
+.cm-proportional-table table {
+  width: 100%;
+  min-width: var(--table-min-width, 0);
+}
+.cm-proportional-table .ant-table-tbody > tr > td {
+  vertical-align: middle;
+}
+/* A grouped two-row header (admin.$class.repos_.$title's SubmissionsTable,
+   one assignment-title row above a Submission/Graders/Grade leaf row once
+   there's more than one assignment) gives every other column's `<th>` a
+   rowSpan of 2, so it spans both header rows as one cell. The browser's
+   default `vertical-align: middle` on a `<th>` then centers that column's
+   title across the FULL two-row height, floating it between the assignment
+   title above and the Submission/Graders/Grade row below — neither row it
+   actually belongs to. Bottom-aligning instead puts it flush with the leaf
+   row, level with Submission/Graders/Grade, which is the row every other
+   column's own title conceptually belongs to; confirmed live against the
+   un-grouped look (a group title row with nothing below it), where this is
+   a no-op since there's no rowSpan to speak of. */
+.cm-proportional-table .ant-table-thead > tr > th {
+  vertical-align: bottom;
+}
+/* !important on background: antd's own background-color on these cells
+   otherwise wins, leaving the sticky cell transparent and the scrolled-
+   under columns' text showing through it. `will-change` forces its own
+   compositing layer: without it, Chrome has been seen to keep painting a
+   sticky table cell in its normal (unpromoted) position in the paint
+   order while scrolling, so a plain z-index alone doesn't reliably put it
+   above the columns scrolling underneath — confirmed live, where it took
+   either this or a brute-force z-index of several hundred to fix. */
+/* `tbody tr.ant-table-row` (not a bare `tbody tr`): a table with an
+   expandable detail row (SubmissionsTable's analytics panel) renders that
+   row's one full-width cell as `tbody tr`'s first child too — antd's own
+   `ant-table-row` class is only ever on a real data row, so this is what
+   keeps the detail row's cell from being sticky-pinned like the real
+   first column. */
+/* `thead tr:first-child` (not a bare `thead th`): a table with grouped
+   column headers (admin.$class.repos_.$title's SubmissionsTable, one
+   assignment-title row above a Submission/Graders/Grade leaf row once
+   there's more than one assignment) renders TWO header rows, and the leaf
+   row's own last cell would otherwise independently match `:first-child`/
+   `:last-child` too, on top of the real first/last column's own rowSpanned
+   cell in row one — confirmed by reasoning through rc-table's header
+   layout, not live (no grouped-header table existed yet when this was
+   written). Harmless for every other ported table, which only ever has one
+   header row, where `tr:first-child` is simply its only row. */
+.cm-proportional-table thead tr:first-child > th:first-child,
+.cm-proportional-table tbody tr.ant-table-row > td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  will-change: left;
+  background: var(--panel) !important;
+}
+.dark .cm-proportional-table thead tr:first-child > th:first-child {
+  background: var(--panel-tint) !important;
+}
+/* Opt-out for a table whose first column isn't an identity column worth
+   keeping in view while scrolling (TokensLog's Type, a one-word pill) —
+   cancels the pin above instead of duplicating the whole proportional-table
+   wrapper for the sake of one rule. The caller also leaves out the shadow
+   overlay div: without a pinned column for it to cast onto, it would just be
+   a floating, unaligned rectangle once scrolled. */
+.cm-proportional-table.cm-proportional-table--no-sticky thead tr:first-child > th:first-child,
+.cm-proportional-table.cm-proportional-table--no-sticky tbody tr.ant-table-row > td:first-child {
+  position: static;
+  background: none !important;
+  z-index: auto;
+  will-change: auto;
+}
+/* The pinned column's own "there's more, scrolled under me" cue — only
+   while actually scrolled (the `is-scrolled` class `useStickyColumnShadow`
+   toggles). One continuous overlay spanning the whole table (its width set
+   from the same `--sticky-col-width` the pinned column itself uses), not a
+   box-shadow on each cell: a per-cell shadow reads as broken at every row
+   divider, since that border paints on top of the shadow right at the
+   boundary — confirmed live. A real (non-inset) drop shadow, cast onto the
+   columns scrolling underneath, so the pinned column reads as floating
+   above them — not antd's own inset version, which draws inward from the
+   cell's own edge and reads as a recessed highlight; confirmed live, with
+   a positive x-offset landing correctly on the right edge only once
+   `inset` was dropped (with it, the same offset's shadow showed on the
+   left instead). */
+.cm-proportional-table-shadow {
+  position: sticky;
+  left: 0;
+  top: 0;
+  width: var(--sticky-col-width, 0);
+  height: var(--table-height, 100%);
+  pointer-events: none;
+  /* Below the pinned column's own z-index (2) — hidden behind its opaque
+     background for a real data row, so the background this gets while
+     scrolled (below) only ever shows through where a row has no pinned cell
+     of its own: a table with an expandable detail row (SubmissionsTable's
+     analytics panel), whose one full-width cell would otherwise show
+     whatever it renders exactly where every other row's pinned column
+     visually sits, rather than reading as the same blank, out-of-view strip.
+     Still above ordinary (unpositioned) cells, so the shadow below still
+     casts over them as before. */
+  z-index: 1;
+}
+.cm-proportional-table.is-scrolled .cm-proportional-table-shadow {
+  box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.15);
+  background: var(--panel);
+}
+.dark .cm-proportional-table.is-scrolled .cm-proportional-table-shadow {
+  box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.45);
+}
+
+/* ============================================================
    Tweaks FAB + Panel (accent + theme picker)
    ============================================================ */
 .tweaks-fab {

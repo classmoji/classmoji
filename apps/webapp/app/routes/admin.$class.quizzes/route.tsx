@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useFetcher, useLocation, useNavigate, useParams, Outlet } from 'react-router';
 import { useCallout, Pill, type PillHue } from '@classmoji/ui-components';
 import { Table, Button, Typography, Space, Popconfirm } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import { IconSend, IconTrash } from '@tabler/icons-react';
 import { IconCalendar } from '~/components/ui/display/tablerIcons';
 import {
@@ -13,7 +14,7 @@ import {
   PageTitle,
 } from '~/components';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
-import { useEvenColumnSpacing } from '~/hooks';
+import { useProportionalTable } from '~/hooks';
 import { ClassmojiService, QuizAccessError } from '@classmoji/services';
 import {
   canAuthorQuiz,
@@ -45,6 +46,31 @@ import type React from 'react';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 const { Text } = Typography;
+
+/** Each column's rough weight — bigger content need, bigger share. Quiz
+ * Name's is roughly 2x the others' own average, so its title and module
+ * caption (ellipsizing past it) get noticeably more room without it ever
+ * being a rigid, non-shrinking width; see `proportionalColumnWidths`. */
+const QUIZ_COLUMN_WEIGHTS = {
+  name: 2.5,
+  weight: 1.0,
+  dueDate: 1.3,
+  status: 1.1,
+  attempts: 1.0,
+  actions: 2.1,
+};
+/** Each column's realistic minimum (Due Date 130 for its icon + date;
+ * Actions 230 for up to three labeled buttons) — below the table's
+ * resulting floor, it scrolls horizontally with Quiz Name pinned in view
+ * instead of squeezing every column past its own real minimum. */
+const QUIZ_COLUMN_MINS = {
+  name: 160,
+  weight: 70,
+  dueDate: 130,
+  status: 110,
+  attempts: 90,
+  actions: 230,
+};
 
 /**
  * Said alongside a successful save that leaves a quiz published while every
@@ -650,11 +676,22 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
     navigate(`/${rolePrefix}/${classSlug}/quizzes/${quiz.id}`);
   };
 
-  const columns = [
+  const { columnWidths, containerProps, overlayProps } = useProportionalTable({
+    weights: QUIZ_COLUMN_WEIGHTS,
+    mins: QUIZ_COLUMN_MINS,
+    // Quiz Name's share once the table's at its floor: close to its own
+    // real minimum, not its usual ~2x-of-the-rest share — that extra share
+    // only makes sense as a slice of room to spread around, which there's
+    // none of left once every column is already down at its own floor.
+    collapsedWeights: { name: 1.6 },
+  });
+
+  const columns: ColumnsType<AdminQuiz> = [
     {
       title: 'Quiz Name',
       dataIndex: 'name',
       key: 'name',
+      width: columnWidths.name,
       sorter: (a: AdminQuiz, b: AdminQuiz) => a.name.localeCompare(b.name),
       render: (name: string, record: AdminQuiz) => (
         <CenteredCell
@@ -662,14 +699,14 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
             <RowTitleLink
               data-testid="quiz-name-view"
               onClick={() => handleViewQuiz(record)}
-              className="font-medium"
+              className="font-medium truncate min-w-0"
             >
               {name}
             </RowTitleLink>
           }
           extra={
             record.moduleTitle ? (
-              <span className="text-xs text-ink-3">{record.moduleTitle}</span>
+              <span className="text-xs text-ink-3 truncate min-w-0">{record.moduleTitle}</span>
             ) : undefined
           }
         />
@@ -678,6 +715,7 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
     {
       title: 'Weight',
       key: 'weight',
+      width: columnWidths.weight,
       sorter: (a: AdminQuiz, b: AdminQuiz) => a.weight - b.weight,
       // The weight is the assignment's: editable once the quiz is in a module,
       // by the owner or a teacher.
@@ -698,6 +736,7 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       title: 'Due Date',
       dataIndex: 'dueDate',
       key: 'dueDate',
+      width: columnWidths.dueDate,
       sorter: (a: AdminQuiz, b: AdminQuiz) => {
         if (!a.dueDate) return 1;
         if (!b.dueDate) return -1;
@@ -717,6 +756,7 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
+      width: columnWidths.status,
       sorter: (a: AdminQuiz, b: AdminQuiz) => a.status.localeCompare(b.status),
       render: (status: QuizListStatus, record: AdminQuiz) => {
         const config = STATUS_TAGS[status] ?? STATUS_TAGS.DRAFT;
@@ -729,6 +769,7 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
     {
       title: 'Attempts',
       key: 'attempts',
+      width: columnWidths.attempts,
       // Shown wherever there are attempts: a quiz unpublished or taken out
       // of its module keeps the attempts already made.
       render: (_: unknown, record: AdminQuiz) =>
@@ -750,6 +791,7 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
     {
       title: 'Actions',
       key: 'actions',
+      width: columnWidths.actions,
       render: (_: unknown, record: AdminQuiz) => (
         <TableActionButtons
           onEdit={() => handleEditQuiz(record)}
@@ -777,13 +819,6 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       ),
     },
   ];
-
-  const {
-    columns: measuredColumns,
-    scrollX,
-    tableLayout,
-    containerRef,
-  } = useEvenColumnSpacing(columns, `${quizzes.length}:${canAuthor}`);
 
   return (
     <div className="min-h-full relative">
@@ -815,20 +850,19 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       </div>
 
       <div className="rounded-2xl overflow-hidden bg-panel ring-1 ring-line min-h-[calc(100vh-10rem)] p-5 sm:p-6">
-        {/* align-middle centers CenteredCell's main+caption block; the
-            measure-row rule keeps antd's hidden sizing row at zero height. */}
-        <div
-          ref={containerRef}
-          className="[&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0"
-        >
+        {/* Quiz Name keeps a generous share (ellipsis past it) — collapsing
+            to close to its own minimum once the table's at its floor, where
+            there's no extra room left to spread around — while every other
+            column takes its own fixed share of what's left. See
+            .cm-proportional-table in global.css. */}
+        <div {...containerProps}>
           <Table
-            columns={measuredColumns}
+            columns={columns}
             dataSource={quizzes as readonly AdminQuiz[]}
             rowKey={record => record.id}
             rowHoverable={false}
             size="middle"
-            tableLayout={tableLayout}
-            scroll={scrollX ? { x: scrollX } : undefined}
+            tableLayout="fixed"
             pagination={{
               pageSize: 25,
               showSizeChanger: true,
@@ -846,6 +880,7 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
               ),
             }}
           />
+          <div {...overlayProps} />
         </div>
       </div>
     </div>

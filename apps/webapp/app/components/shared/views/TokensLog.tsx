@@ -1,11 +1,95 @@
-import { Table } from 'antd';
+import { useMemo, useState } from 'react';
+import { Button, Modal, Table, Tooltip } from 'antd';
 import dayjs from 'dayjs';
-import { IconCoin } from '@tabler/icons-react';
+import { IconCoin, IconMessageFilled } from '@tabler/icons-react';
 import { transactionAssignmentTitle } from '@classmoji/utils';
 import { Avatar, Pill, type PillHue } from '@classmoji/ui-components';
 
-import { useRole, useGlobalFetcher } from '~/hooks';
+import { useRole, useGlobalFetcher, useProportionalTable } from '~/hooks';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
+
+/** A transaction's description, icon-only — same filled-bubble treatment as
+ * a submission's in-app feedback — opening a read-only popup with the text;
+ * nothing shown without one. */
+const DescriptionButton = ({ description }: { description: string }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Tooltip title="Read note">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Read note"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-(--accent) transition-colors hover:bg-stone-100 dark:hover:bg-neutral-800"
+        >
+          <IconMessageFilled size={17} />
+        </button>
+      </Tooltip>
+      <Modal
+        title="Note"
+        open={open}
+        onCancel={() => setOpen(false)}
+        footer={<Button onClick={() => setOpen(false)}>Close</Button>}
+      >
+        <p className="m-0 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-1">
+          {description}
+        </p>
+      </Modal>
+    </>
+  );
+};
+
+type TokensLogColumnKey =
+  | 'type'
+  | 'student'
+  | 'created_at'
+  | 'amount'
+  | 'hours_purchased'
+  | 'balance_after'
+  | 'assignment'
+  | 'description'
+  | 'actions';
+
+/** Each column's rough weight — bigger content need, bigger share; see
+ * `proportionalColumnWidths`. Every column here is weighted proportional to
+ * its own min (below) at the same ~1:100 scale, not just "roughly bigger for
+ * bigger content" like most ported tables: with every column's min/weight
+ * ratio equal, the table's floor (`proportionalTableMinWidth`) comes out to
+ * exactly the sum of the mins — the lowest it can possibly be — rather than
+ * being set by whichever one column happens to have the worst ratio (this
+ * table's real columns are all fairly narrow, so a mismatched column was
+ * forcing a wider floor, and so a horizontal scrollbar, than the table
+ * actually needs at ordinary widths; confirmed live, 1050px against a
+ * 1028px container, now 945px). */
+const TOKENS_LOG_COLUMN_WEIGHTS: Record<TokensLogColumnKey, number> = {
+  type: 1.0,
+  student: 1.8,
+  created_at: 1.85,
+  amount: 0.8,
+  hours_purchased: 0.8,
+  balance_after: 0.7,
+  assignment: 1.8,
+  description: 0.7,
+  actions: 1.2,
+};
+/** Each column's realistic minimum pixel width, below which the table
+ * switches to a real horizontal scroll (no column stays pinned — see the
+ * `--no-sticky` modifier in global.css). */
+const TOKENS_LOG_COLUMN_MINS: Record<TokensLogColumnKey, number> = {
+  type: 100,
+  student: 180,
+  // 185, not 150: "Sep 03, 2026 at 02:19 PM" (the longest real format,
+  // measured live) is ~162px at this table's font, which needs more than
+  // 150 once the cell's own padding is added — it wrapped right before "PM".
+  created_at: 185,
+  amount: 80,
+  hours_purchased: 80,
+  balance_after: 70,
+  assignment: 180,
+  // 70, not 180: one 28px icon button, not a full description's worth of text.
+  description: 70,
+  actions: 120,
+};
 
 // GAIN and REFUND both add to the balance (Mint/Indigo); PURCHASE and REMOVAL
 // both spend it (Honey/Rose).
@@ -44,6 +128,30 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
   const { role } = useRole();
   const { fetcher, notify } = useGlobalFetcher();
 
+  const activeColumnKeys = useMemo<TokensLogColumnKey[]>(
+    () => [
+      'type',
+      ...(role === 'STUDENT' ? [] : (['student'] as const)),
+      'created_at',
+      'amount',
+      'hours_purchased',
+      'balance_after',
+      'assignment',
+      'description',
+      ...(role === 'STUDENT' ? (['actions'] as const) : []),
+    ],
+    [role]
+  );
+
+  // No `overlayProps`/pinned-column shadow here: Type (the first column) is
+  // a one-word pill, not an identity column worth keeping in view while
+  // scrolling — see the `--no-sticky` modifier in global.css.
+  const { columnWidths, containerProps } = useProportionalTable({
+    weights: TOKENS_LOG_COLUMN_WEIGHTS,
+    activeKeys: activeColumnKeys,
+    mins: TOKENS_LOG_COLUMN_MINS,
+  });
+
   const onCancelTransaction = (transaction: TokenTransaction) => {
     notify('CANCEL_TOKEN_TRANSACTION', 'Cancelling transaction...');
 
@@ -69,7 +177,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
     {
       title: 'Type',
       key: 'type',
-      width: 120,
+      width: columnWidths.type,
       filters: [
         { text: 'Purchase', value: 'PURCHASE' },
         { text: 'Gain', value: 'GAIN' },
@@ -93,8 +201,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       title: 'Student',
       dataIndex: 'student',
       key: 'student',
-      hidden: role === 'STUDENT',
-      width: 250,
+      width: columnWidths.student,
       filters: (students || []).map((student: { id: string; name: string | null }) => ({
         text: student.name,
         value: student.id,
@@ -119,14 +226,14 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       title: 'Request Date',
       dataIndex: 'created_at',
       key: 'created_at',
-      width: 200,
+      width: columnWidths.created_at,
       render: (date: string) => dayjs(date).format('MMM DD, YYYY [at] hh:mm A'),
     },
     {
       title: 'Amount',
       dataIndex: 'amount',
       key: 'amount',
-      width: 100,
+      width: columnWidths.amount,
       render: (amount: number, record: TokenTransaction) => {
         const isSpent = record.type === 'PURCHASE' || record.type === 'REMOVAL';
         const color = `var(--${HUES[record.type as string]}-ink)`;
@@ -144,12 +251,13 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       title: 'Hours',
       dataIndex: 'hours_purchased',
       key: 'hours_purchased',
-      width: 100,
+      width: columnWidths.hours_purchased,
     },
     {
       title: 'Balance',
       dataIndex: 'balance_after',
       key: 'balance_after',
+      width: columnWidths.balance_after,
     },
     {
       // The quiz assignment a row names, else its repo submission's; a quiz
@@ -157,22 +265,23 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       // under. A grant or removal names none, whatever its text says.
       title: 'Assignment',
       key: 'assignment',
-      width: 300,
+      width: columnWidths.assignment,
       render: (_: unknown, record: TokenTransaction) =>
         transactionAssignmentTitle(record) ?? (
           <span className="text-gray-400 dark:text-gray-500">—</span>
         ),
     },
     {
-      title: 'Description',
-      dataIndex: 'description',
+      title: 'Note',
       key: 'description',
-      width: 300,
+      width: columnWidths.description,
+      render: (_: unknown, record: TokenTransaction) =>
+        record.description ? <DescriptionButton description={record.description} /> : null,
     },
     {
       title: 'Actions',
       key: 'actions',
-      hidden: role !== 'STUDENT',
+      width: columnWidths.actions,
       render: (transaction: TokenTransaction) => {
         if (transaction.is_cancelled) return null;
         if (transaction.type !== 'PURCHASE') return null;
@@ -195,25 +304,27 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
   ];
 
   return (
-    <Table
-      dataSource={transactions}
-      columns={columns}
-      rowHoverable={false}
-      size="small"
-      scroll={{ x: 'max-content' }}
-      pagination={{ defaultPageSize: 20 }}
-      rowKey={record => (record as unknown as Record<string, string>).id}
-      locale={{
-        emptyText: (
-          <div className="text-center py-12 text-gray-500">
-            <div className="font-medium">No Extension Token activity yet</div>
-            <div className="text-sm">
-              Activity will appear here once students receive or spend Extension Tokens
+    <div {...containerProps} className={`${containerProps.className} cm-proportional-table--no-sticky`}>
+      <Table
+        dataSource={transactions}
+        columns={columns.filter(c => (activeColumnKeys as string[]).includes(c.key))}
+        rowHoverable={false}
+        size="small"
+        tableLayout="fixed"
+        pagination={{ defaultPageSize: 20 }}
+        rowKey={record => (record as unknown as Record<string, string>).id}
+        locale={{
+          emptyText: (
+            <div className="text-center py-12 text-gray-500">
+              <div className="font-medium">No Extension Token activity yet</div>
+              <div className="text-sm">
+                Activity will appear here once students receive or spend Extension Tokens
+              </div>
             </div>
-          </div>
-        ),
-      }}
-    />
+          ),
+        }}
+      />
+    </div>
   );
 };
 

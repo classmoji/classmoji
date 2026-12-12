@@ -15,3 +15,6 @@ export { useGitWeb, useGitContext } from './useGitWeb';
 export { useDragReorder, dragRowClass } from './useDragReorder';
 export type { DropTarget } from './useDragReorder';
 export { useEvenColumnSpacing, withEvenColumnSpacing } from './useEvenColumnSpacing';
+export { useContainerBelowWidth } from './useContainerBelowWidth';
+export { useStickyColumnShadow } from './useStickyColumnShadow';
+export { useProportionalTable, useProportionalTableContainer } from './useProportionalTable';

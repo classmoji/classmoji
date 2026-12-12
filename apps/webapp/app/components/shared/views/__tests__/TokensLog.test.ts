@@ -40,6 +40,11 @@ vi.mock('antd', () => ({
 vi.mock('~/hooks', () => ({
   useRole: () => ({ role: 'STUDENT' }),
   useGlobalFetcher: () => ({ fetcher: null, notify: vi.fn() }),
+  useProportionalTable: ({ weights }: { weights: Record<string, number> }) => ({
+    columnWidths: Object.fromEntries(Object.keys(weights).map(key => [key, '10%'])),
+    containerProps: { ref: { current: null }, className: '', style: {} },
+    overlayProps: { className: '', 'aria-hidden': true },
+  }),
 }));
 
 const { default: TokensLog } = await import('../TokensLog');
