@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useFetcher, useLocation, useNavigate, useParams, Outlet } from 'react-router';
 import { useCallout, Pill, type PillHue } from '@classmoji/ui-components';
 import { Table, Button, Typography, Space, Popconfirm } from 'antd';
-import { IconSend, IconBook, IconTrash } from '@tabler/icons-react';
+import { IconSend, IconTrash } from '@tabler/icons-react';
 import { IconCalendar } from '~/components/ui/display/tablerIcons';
 import {
   TableActionButtons,
@@ -12,6 +12,7 @@ import {
   RowTitleLink,
   PageTitle,
 } from '~/components';
+import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import { ClassmojiService, QuizAccessError } from '@classmoji/services';
 import {
   canAuthorQuiz,
@@ -656,31 +657,23 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       width: 240,
       sorter: (a: AdminQuiz, b: AdminQuiz) => a.name.localeCompare(b.name),
       render: (name: string, record: AdminQuiz) => (
-        <RowTitleLink
-          data-testid="quiz-name-view"
-          onClick={() => handleViewQuiz(record)}
-          className="font-medium"
-        >
-          {name}
-        </RowTitleLink>
+        <CenteredCell
+          main={
+            <RowTitleLink
+              data-testid="quiz-name-view"
+              onClick={() => handleViewQuiz(record)}
+              className="font-medium"
+            >
+              {name}
+            </RowTitleLink>
+          }
+          extra={
+            record.moduleTitle ? (
+              <span className="text-xs text-ink-3">{record.moduleTitle}</span>
+            ) : undefined
+          }
+        />
       ),
-    },
-    {
-      title: 'Module',
-      dataIndex: 'moduleTitle',
-      key: 'module',
-      width: 240,
-      sorter: (a: AdminQuiz, b: AdminQuiz) =>
-        (a.moduleTitle ?? '').localeCompare(b.moduleTitle ?? ''),
-      render: (title: string | null) =>
-        title ? (
-          <Space>
-            <IconBook size={16} className="text-gray-400" />
-            <Text type="secondary">{title}</Text>
-          </Space>
-        ) : (
-          <Text type="secondary">—</Text>
-        ),
     },
     {
       title: 'Weight',
