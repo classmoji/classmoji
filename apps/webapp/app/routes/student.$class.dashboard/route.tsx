@@ -420,6 +420,10 @@ const StudentDashboard = ({ loaderData }: Route.ComponentProps) => {
               <div className="lg:col-span-2">
                 <WeeklyCalendarCard
                   events={d.weekEvents}
+                  // TODO(phase 6): wire from coursework's SCHEDULED rows'
+                  // opensAt, same source the weekly summary's "opens later"
+                  // clause uses.
+                  openings={[]}
                   weekStart={d.weekStart}
                   classSlug={slug}
                 />

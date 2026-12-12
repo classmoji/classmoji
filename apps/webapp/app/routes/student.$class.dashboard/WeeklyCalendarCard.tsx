@@ -1,9 +1,13 @@
 import { Link } from 'react-router';
 import dayjs from 'dayjs';
+import {
+  IconAlarm,
+  IconClipboardCheck,
+  IconListCheck,
+  IconPresentation,
+} from '@tabler/icons-react';
 import { useHydrated } from '~/hooks/useHydrated';
 import { Panel } from '@classmoji/ui-components';
-import SeeAllLink from '~/components/ui/links/SeeAllLink';
-import { getEventTypeLightBg, getEventTypeDarkText } from '~/components/features/calendar/utils';
 import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
 import { groupByDay, startOfWeek } from './week';
 
@@ -21,130 +25,136 @@ export type WeekEvent = Pick<CalendarEventWithLinks, 'start_time' | 'is_deadline
   event_type?: string | null;
 };
 
+/** An assignment/module becoming available this week — the week-strip's "out" icon. */
+export interface WeekOpening {
+  opensAt: string | Date;
+}
+
 interface WeeklyCalendarCardProps {
   events: WeekEvent[];
+  openings: WeekOpening[];
   /** The server's week start as `YYYY-MM-DD`; only the first-render frame. */
   weekStart: string;
   classSlug: string;
 }
 
+const MEETING_TYPES = new Set(['LECTURE', 'LAB', 'SECTION']);
+
 const DAY_LABELS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
-const eventTypeFor = (event: WeekEvent) => {
-  if (event.is_deadline) return 'DEADLINE';
-  return event.event_type ?? 'OTHER';
-};
-
-const formatTime = (date: string | Date) => {
-  const d = dayjs(date);
-  return d.minute() === 0 ? d.format('h A') : d.format('h:mm A');
-};
+interface DayIcons {
+  meeting: boolean;
+  assess: boolean;
+  out: boolean;
+  due: boolean;
+}
 
 const EMPTY_GRID: WeekEvent[][] = Array.from({ length: 7 }, () => []);
+const EMPTY_OPENINGS_GRID: { start_time: string | Date }[][] = Array.from({ length: 7 }, () => []);
+const EMPTY_ICONS: DayIcons = { meeting: false, assess: false, out: false, due: false };
 
-const WeeklyCalendarCard = ({ events, weekStart, classSlug }: WeeklyCalendarCardProps) => {
-  // The week, "today" and each event's day and time all depend on the time
-  // zone, and the server renders in UTC. So the server render and the first
-  // client render (hydration) both show the server's week with no events and
-  // no today circle, and only once hydrated does the card switch to the
-  // browser's own week. The card used to take the server's UTC midnight and
-  // round it down in the browser, which started US students' strip on Saturday
-  // under SUN; computing local values on the first render instead would
-  // mismatch the server's markup (React error #418).
+/**
+ * One icon per day per kind, fixed display order (meeting, assess, out, due) —
+ * matching the mockup's week-strip exactly. A day shows no titles or times,
+ * only presence; the full Calendar page (linked below) is where those live.
+ * Colors reuse the app's existing per-event-type hue classes
+ * (`~/components/features/calendar/utils`'s EVENT_TYPE_HUE) rather than the
+ * mockup's own one-off hex values, so this strip stays visually consistent
+ * with the Calendar page it links to; "out" has no calendar-event hue of its
+ * own (it's not a CalendarEvent at all), so it reuses the real `--accent`
+ * token already used for the "today" circle just above it.
+ */
+const ICON_KINDS: {
+  key: keyof DayIcons;
+  Icon: typeof IconPresentation;
+  className: string;
+}[] = [
+  { key: 'meeting', Icon: IconPresentation, className: 'event-ink-indigo' },
+  { key: 'assess', Icon: IconClipboardCheck, className: 'event-ink-honey' },
+  { key: 'out', Icon: IconListCheck, className: 'text-[var(--accent)]' },
+  { key: 'due', Icon: IconAlarm, className: 'event-ink-rose' },
+];
+
+const WeeklyCalendarCard = ({
+  events,
+  openings,
+  weekStart,
+  classSlug,
+}: WeeklyCalendarCardProps) => {
+  // Same reasoning as before this rework: the week, "today" and each event's
+  // day all depend on the time zone, and the server renders in UTC. So the
+  // server render and the first client render (hydration) both show the
+  // server's week with no icons and no today circle, and only once hydrated
+  // does the card switch to the browser's own week — computing local values on
+  // the first render instead would mismatch the server's markup (React error
+  // #418).
   const hydrated = useHydrated();
   const start = hydrated ? startOfWeek() : dayjs(weekStart);
-  const end = start.add(6, 'day');
   const today = hydrated ? dayjs().startOf('day') : null;
-  const grid = hydrated ? groupByDay(events, start) : EMPTY_GRID;
+  const eventGrid = hydrated ? groupByDay(events, start) : EMPTY_GRID;
+  const openingGrid = hydrated
+    ? groupByDay(
+        openings.map(o => ({ start_time: o.opensAt })),
+        start
+      )
+    : EMPTY_OPENINGS_GRID;
 
-  // The date range, and only the date range. The card used to lead with
-  // "Week 6:", counted from the start of the MONTH rather than the term — so it
-  // reset to "Week 1" partway through, named a week nobody in the class would
-  // recognise, and wrapped the heading onto two lines saying it. Nothing in the
-  // schema records when a term starts, so there is no week number to be right.
-  const sameMonth = start.month() === end.month();
-  const rangeLabel = sameMonth
-    ? `${start.format('MMMM D')}–${end.format('D')}`
-    : `${start.format('MMM D')}–${end.format('MMM D')}`;
+  const iconsFor = (idx: number): DayIcons =>
+    hydrated
+      ? {
+          meeting: eventGrid[idx].some(e => !!e.event_type && MEETING_TYPES.has(e.event_type)),
+          assess: eventGrid[idx].some(e => e.event_type === 'ASSESSMENT'),
+          due: eventGrid[idx].some(e => e.is_deadline),
+          out: openingGrid[idx].length > 0,
+        }
+      : EMPTY_ICONS;
 
   return (
-    <Panel as="section" className="overflow-hidden">
-      <header className="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 sm:pt-6 pb-4">
-        <h2 className="text-base sm:text-lg font-semibold text-ink-0 tracking-tight">
-          {rangeLabel}
-        </h2>
-        <SeeAllLink
-          to={`/student/${classSlug}/calendar`}
-          data-tour="dashboard-view-calendar"
-          className="sm:text-sm bg-panel"
-        >
-          View calendar
-        </SeeAllLink>
-      </header>
-
-      <div className="grid grid-cols-7 border-t border-line">
-        {grid.map((dayEvents, idx) => {
+    <Panel as="section" padding="0.5rem 0.75rem 0.1rem">
+      <div className="flex">
+        {DAY_LABELS.map((label, idx) => {
           const day = start.add(idx, 'day');
           const isTodayDate = today ? day.isSame(today, 'day') : false;
-          const isWeekend = idx === 0 || idx === 6;
-          const visible = dayEvents.slice(0, 3);
-          const overflow = dayEvents.length - visible.length;
+          const icons = iconsFor(idx);
 
           return (
             <div
               key={idx}
-              className={`flex flex-col px-2 py-3 border-r border-line last:border-r-0 min-w-0 min-h-[200px] ${
-                isWeekend ? 'bg-stone-50/70 dark:bg-neutral-800/30' : ''
-              }`}
+              className="flex-1 flex flex-col items-center gap-1.5 px-1 py-1.5 min-w-0"
             >
-              <div className="flex flex-col items-center mb-2">
-                <span
-                  className={`text-xs font-semibold tracking-[0.14em] ${
-                    isTodayDate ? 'text-[#858A92]' : 'text-ink-4'
-                  }`}
-                >
-                  {DAY_LABELS[idx]}
-                </span>
-                <span
-                  className={`flex items-center justify-center w-7 h-7 rounded-full text-sm font-semibold mt-1 ${
-                    isTodayDate ? 'text-white' : 'text-ink-1'
-                  }`}
-                  style={isTodayDate ? { backgroundColor: 'var(--accent)' } : undefined}
-                >
-                  {day.date()}
-                </span>
-              </div>
-
-              <div className="flex flex-col gap-1 min-w-0">
-                {visible.map(event => {
-                  const type = eventTypeFor(event);
-                  return (
-                    <div
-                      key={event.id}
-                      title={event.title}
-                      className={`text-xs leading-tight rounded px-1.5 py-1 truncate ${getEventTypeLightBg(type)} ${getEventTypeDarkText(type)}`}
-                    >
-                      <div className="font-medium truncate">{event.title}</div>
-                      {!event.is_deadline && (
-                        <div className="text-xs opacity-70 truncate">
-                          {formatTime(event.start_time)}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-                {overflow > 0 && (
-                  <Link
-                    to={`/student/${classSlug}/calendar`}
-                    className="text-xs text-ink-3 hover:text-gray-800 dark:hover:text-gray-200 text-center pt-0.5"
-                  >
-                    +{overflow} more
-                  </Link>
-                )}
-              </div>
+              <span
+                className={`text-[0.625rem] uppercase tracking-[0.03em] ${
+                  isTodayDate ? 'text-ink-3' : 'text-ink-4'
+                }`}
+              >
+                {label}
+              </span>
+              <span
+                className={`flex items-center justify-center w-[26px] h-[26px] rounded-full text-xs font-bold tabular-nums ${
+                  isTodayDate ? 'text-white' : 'text-ink-1'
+                }`}
+                style={isTodayDate ? { backgroundColor: 'var(--accent)' } : undefined}
+              >
+                {day.date()}
+              </span>
+              <span className="flex gap-[3px] h-[14px] items-center mt-0.5">
+                {ICON_KINDS.filter(({ key }) => icons[key]).map(({ key, Icon, className }) => (
+                  <Icon key={key} className={`size-3.5 shrink-0 ${className}`} strokeWidth={2.25} />
+                ))}
+              </span>
             </div>
           );
         })}
+      </div>
+
+      <div className="flex justify-end pt-1 pb-0.5">
+        <Link
+          to={`/student/${classSlug}/calendar`}
+          data-tour="dashboard-view-calendar"
+          className="text-xs text-ink-3 hover:text-ink-1"
+        >
+          View calendar
+        </Link>
       </div>
     </Panel>
   );
