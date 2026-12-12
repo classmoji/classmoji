@@ -13,6 +13,7 @@ import {
   PageTitle,
 } from '~/components';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
+import { useEvenColumnSpacing } from '~/hooks';
 import { ClassmojiService, QuizAccessError } from '@classmoji/services';
 import {
   canAuthorQuiz,
@@ -654,7 +655,6 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       title: 'Quiz Name',
       dataIndex: 'name',
       key: 'name',
-      width: 240,
       sorter: (a: AdminQuiz, b: AdminQuiz) => a.name.localeCompare(b.name),
       render: (name: string, record: AdminQuiz) => (
         <CenteredCell
@@ -678,7 +678,6 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
     {
       title: 'Weight',
       key: 'weight',
-      width: 110,
       sorter: (a: AdminQuiz, b: AdminQuiz) => a.weight - b.weight,
       // The weight is the assignment's: editable once the quiz is in a module,
       // by the owner or a teacher.
@@ -699,7 +698,6 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       title: 'Due Date',
       dataIndex: 'dueDate',
       key: 'dueDate',
-      width: 150,
       sorter: (a: AdminQuiz, b: AdminQuiz) => {
         if (!a.dueDate) return 1;
         if (!b.dueDate) return -1;
@@ -719,8 +717,6 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      // Wide enough for "Scheduled" with its date.
-      width: 200,
       sorter: (a: AdminQuiz, b: AdminQuiz) => a.status.localeCompare(b.status),
       render: (status: QuizListStatus, record: AdminQuiz) => {
         const config = STATUS_TAGS[status] ?? STATUS_TAGS.DRAFT;
@@ -733,7 +729,6 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
     {
       title: 'Attempts',
       key: 'attempts',
-      width: 110,
       // Shown wherever there are attempts: a quiz unpublished or taken out
       // of its module keeps the attempts already made.
       render: (_: unknown, record: AdminQuiz) =>
@@ -783,6 +778,13 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
     },
   ];
 
+  const {
+    columns: measuredColumns,
+    scrollX,
+    tableLayout,
+    containerRef,
+  } = useEvenColumnSpacing(columns, `${quizzes.length}:${canAuthor}`);
+
   return (
     <div className="min-h-full relative">
       <Outlet />
@@ -813,28 +815,38 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
       </div>
 
       <div className="rounded-2xl overflow-hidden bg-panel ring-1 ring-line min-h-[calc(100vh-10rem)] p-5 sm:p-6">
-        <Table
-          columns={columns}
-          dataSource={quizzes as readonly AdminQuiz[]}
-          rowKey={record => record.id}
-          rowHoverable={false}
-          size="middle"
-          scroll={{ x: 'max-content' }}
-          pagination={{
-            pageSize: 25,
-            showSizeChanger: true,
-            showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} quizzes`,
-          }}
-          locale={{
-            emptyText: (
-              <div className="text-center py-12 text-gray-500">
-                <div className="font-medium">No quizzes created yet</div>
-                {/* Only the owner and teachers create quizzes. */}
-                {canAuthor && <div className="text-sm">Create your first quiz to get started!</div>}
-              </div>
-            ),
-          }}
-        />
+        {/* align-middle centers CenteredCell's main+caption block; the
+            measure-row rule keeps antd's hidden sizing row at zero height. */}
+        <div
+          ref={containerRef}
+          className="[&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0"
+        >
+          <Table
+            columns={measuredColumns}
+            dataSource={quizzes as readonly AdminQuiz[]}
+            rowKey={record => record.id}
+            rowHoverable={false}
+            size="middle"
+            tableLayout={tableLayout}
+            scroll={scrollX ? { x: scrollX } : undefined}
+            pagination={{
+              pageSize: 25,
+              showSizeChanger: true,
+              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} quizzes`,
+            }}
+            locale={{
+              emptyText: (
+                <div className="text-center py-12 text-gray-500">
+                  <div className="font-medium">No quizzes created yet</div>
+                  {/* Only the owner and teachers create quizzes. */}
+                  {canAuthor && (
+                    <div className="text-sm">Create your first quiz to get started!</div>
+                  )}
+                </div>
+              ),
+            }}
+          />
+        </div>
       </div>
     </div>
   );
