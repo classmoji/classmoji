@@ -243,8 +243,11 @@ const DaybookRowView = ({
       <div
         className={`flex flex-col items-end text-right gap-2 -translate-y-[10px] ${isMinimal ? 'justify-center' : ''}`}
       >
-        <span className="text-xs font-medium text-ink-3 leading-none whitespace-nowrap">
-          {day.format('ddd, MMM')}
+        <span className="text-xs leading-none whitespace-nowrap">
+          {/* Same label/value pattern as the week strip's own day header:
+              no comma, the month in ink color instead of the muted weekday. */}
+          <span className="font-medium text-ink-3">{day.format('ddd')}</span>{' '}
+          <span className="font-medium text-ink-1">{day.format('MMM')}</span>
         </span>
         <span
           className={`text-[1.75rem] font-bold leading-none tabular-nums ${row.isToday ? 'text-[var(--accent)]' : 'text-ink-1'}`}

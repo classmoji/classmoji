@@ -61,13 +61,17 @@ describe('DaybookSpine — hydration safety', () => {
       coursework: [row({ title: 'Problem Set 4', deadline: '2026-12-02T23:59:00', href: '/a' })],
     });
     // 2026-12-01 is a Tuesday; the due date (Dec 2) is included as "tomorrow".
-    expect(html).toContain('Tue, Dec');
+    // Weekday and month are separate spans (no comma between them), so
+    // checked independently rather than as one contiguous string.
+    expect(html).toContain('>Tue<');
+    expect(html).toContain('>Dec<');
     expect(html).toContain('Problem Set 4');
   });
 
   it('always shows a row for serverToday, even with nothing else', () => {
     const html = render({ serverToday: '2026-07-04' });
-    expect(html).toContain('Sat, Jul');
+    expect(html).toContain('>Sat<');
+    expect(html).toContain('>Jul<');
     expect(html).toContain('Nothing new.');
   });
 });
