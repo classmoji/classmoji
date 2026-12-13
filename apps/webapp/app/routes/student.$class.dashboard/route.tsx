@@ -19,12 +19,12 @@ import {
   resourcesForEvent,
   type ResourceLinkContext,
 } from '~/components/features/calendar/ResourceLink';
-import WeeklyCalendarCard, { type WeekEvent, type WeekOpening } from './WeeklyCalendarCard';
+import type { WeekEvent } from './WeeklyCalendarCard';
 import WeekSummaryCard from './WeekSummaryCard';
 import type { RecentlyGradedItem } from './weekSummary';
 import DaybookSpine from './DaybookSpine';
 import type { DaybookEvent } from './daybook';
-import { eventFetchWindow, startOfWeek } from './week';
+import { eventFetchWindow } from './week';
 import FeedbackResubmitCard, { type FeedbackItem, type ResubmitItem } from './FeedbackResubmitCard';
 import ReposTeamCard, {
   type DashboardRepoRow,
@@ -33,11 +33,9 @@ import ReposTeamCard, {
 } from './ReposTeamCard';
 
 interface DashboardData {
-  weekStart: string;
   /** The server's "today", `YYYY-MM-DD`; only the first-render frame (see DaybookSpine/WeekSummaryCard). */
   serverToday: string;
   weekEvents: WeekEvent[];
-  weekOpenings: WeekOpening[];
   /** Forward-looking meeting/assessment events, with their linked materials, for the daybook spine. */
   daybookEvents: DaybookEvent[];
   /** Every assignment the student can see, retagged so its links return to the dashboard. */
@@ -51,7 +49,6 @@ interface DashboardData {
   team: TeamSummary | null;
   needsTeam: SelfFormedNeedsTeam | null;
   resubmits: ResubmitItem[];
-  classroomName: string;
   resourceContext: ResourceLinkContext;
 }
 
@@ -66,12 +63,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     attemptedAction: 'view_dashboard',
   });
 
-  // Sunday-start week in the SERVER's time zone (UTC in production). It is only
-  // the card's first-render frame: the browser recomputes the week in its own
-  // zone after hydration, so events are fetched wide enough to cover whichever
-  // week that turns out to be.
+  // The SERVER's "now" (UTC in production). It is only the card's
+  // first-render frame: the browser recomputes in its own zone after
+  // hydration, so events are fetched wide enough to cover whichever week
+  // that turns out to be.
   const serverNow = dayjs();
-  const weekStart = startOfWeek(serverNow);
   const fetchWindow = eventFetchWindow(serverNow);
   const gitOrgLogin = classroom.git_organization?.login ?? null;
   const web = gitWeb(gitContextFor(classroom));
@@ -194,6 +190,16 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         console.error('[student dashboard] repositories read failed', courseworkContext, error);
         return [];
       });
+    // `findSelfFormedForStudent` tells a team apart from "none" only by its
+    // SELF_FORMED tag (named after the repository's slug): a team assigned
+    // directly rather than through self-formation (e.g. a fixture or a
+    // staff-made team) owns a repo here with no such tag, so it reads as
+    // "no team" too — the same repository would otherwise show up twice,
+    // once from `owned` and again from `selfFormed` asking them to join one.
+    const ownedRepositoryIds = new Set(owned.map(repo => repo.repository.id));
+    const selfFormedNeedingTeam = selfFormed.filter(
+      s => !s.team && s.formationOpen && !ownedRepositoryIds.has(s.repository.id)
+    );
     const repositories: DashboardRepoRow[] = [
       ...owned.map(repo => ({
         id: repo.id,
@@ -203,16 +209,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         joinHref: null,
         createdAt: repo.repository.created_at.toISOString(),
       })),
-      ...selfFormed
-        .filter(s => !s.team && s.formationOpen)
-        .map(s => ({
-          id: s.repository.id,
-          title: s.repository.title,
-          url: null,
-          lastPushAt: null,
-          joinHref: `/student/${classSlug}/repos/${s.repository.slug}/team`,
-          createdAt: s.repository.created_at.toISOString(),
-        })),
+      ...selfFormedNeedingTeam.map(s => ({
+        id: s.repository.id,
+        title: s.repository.title,
+        url: null,
+        lastPushAt: null,
+        joinHref: `/student/${classSlug}/repos/${s.repository.slug}/team`,
+        createdAt: s.repository.created_at.toISOString(),
+      })),
     ]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 5)
@@ -263,10 +267,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       location: 'location' in e ? (e.location ?? null) : null,
       resources: resourcesForEvent(e as CalendarEventWithLinks),
     }));
-    const weekOpenings: WeekOpening[] = coursework
-      .filter(row => row.status === 'SCHEDULED' && row.opensAt)
-      .map(row => ({ opensAt: row.opensAt! }));
-
     // Recent grades: released repo grades (emoji, as on the Assignments page)
     // and quiz grades (the counting attempt's grade as the classroom's emoji,
     // shown as soon as it completes; never the number, E1), newest first. Both come from the coursework rows, so a grade
@@ -364,8 +364,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
           repoUrl: gitOrgLogin && latestTeam.gitRepoName ? web.repo(latestTeam.gitRepoName) : null,
         }
       : null;
-    const missing = selfFormed.filter(s => !s.team && s.formationOpen);
-    const latestMissing = missing[missing.length - 1];
+    const latestMissing = selfFormedNeedingTeam[selfFormedNeedingTeam.length - 1];
     const needsTeam: SelfFormedNeedsTeam | null = latestMissing
       ? { moduleTitle: latestMissing.repository.title, moduleSlug: latestMissing.repository.slug }
       : null;
@@ -401,11 +400,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       });
 
     return {
-      // A plain date, which dayjs parses as local midnight on either side.
-      weekStart: weekStart.format('YYYY-MM-DD'),
       serverToday: serverNow.format('YYYY-MM-DD'),
       weekEvents,
-      weekOpenings,
       daybookEvents,
       coursework: clientCoursework,
       isRepoOnly,
@@ -415,36 +411,33 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       team,
       needsTeam,
       resubmits,
-      classroomName: classroom.name,
       resourceContext,
     };
   })();
 
-  return { data: dataPromise };
+  // The classroom's name is already in hand (from the gate above) and
+  // doesn't need the async payload below — returned alongside it so the
+  // page title ("This Week in X") renders on the first frame instead of
+  // waiting on the Suspense boundary.
+  return { classroomName: classroom.name, data: dataPromise };
 };
 
 const StudentDashboard = ({ loaderData, params }: Route.ComponentProps) => {
   const slug = params.class ?? '';
-  const { data } = loaderData;
+  const { classroomName, data } = loaderData;
 
   return (
     <div className="min-h-full">
-      <PageTitle className="mt-2 mb-4">Dashboard</PageTitle>
+      <PageTitle className="mt-2 mb-4">This Week in {classroomName}</PageTitle>
 
       <Suspense fallback={<Skeleton active paragraph={{ rows: 8 }} />}>
         <Await resolve={data} errorElement={null}>
           {(d: DashboardData) => (
             <div className="flex flex-col gap-6 lg:gap-7">
-              <WeeklyCalendarCard
-                events={d.weekEvents}
-                openings={d.weekOpenings}
-                weekStart={d.weekStart}
-              />
               <WeekSummaryCard
                 coursework={d.coursework}
                 recentlyGraded={d.recentlyGraded}
                 calendarEvents={d.weekEvents}
-                classroomName={d.classroomName}
                 serverToday={d.serverToday}
               />
               <DaybookSpine

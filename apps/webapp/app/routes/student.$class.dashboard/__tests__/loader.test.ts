@@ -155,15 +155,14 @@ describe('student dashboard loader — assignment lookup guard', () => {
     logged.mockRestore();
   });
 
-  it('sends the week start as a plain date and fetches events beyond it on both sides', async () => {
+  it('sends the server today as a plain date and fetches events beyond the current week on both sides', async () => {
     const data = await (await loader(loaderArgs())).data;
 
-    expect(data.weekStart).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(data.serverToday).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     const [, from, to] = calendarMock.mock.calls[0] as [string, Date, Date];
-    const weekStart = new Date(`${data.weekStart}T00:00:00`).getTime();
-    expect(from.getTime()).toBeLessThan(weekStart);
-    expect(to.getTime()).toBeGreaterThan(weekStart + 7 * 86_400_000);
+    const today = new Date(`${data.serverToday}T00:00:00`).getTime();
+    expect(from.getTime()).toBeLessThan(today);
+    expect(to.getTime()).toBeGreaterThan(today + 7 * 86_400_000);
   });
 });
 
@@ -251,21 +250,6 @@ describe('student dashboard loader — coursework', () => {
     const data = await (await loader(loaderArgs())).data;
 
     expect(data.coursework[0].href).toBe('/student/test-class/quizzes/q-1?from=dashboard');
-  });
-
-  it('builds week openings from SCHEDULED rows only', async () => {
-    listForStudentMock.mockResolvedValue([
-      courseworkRow({
-        assignmentId: 'later',
-        status: 'SCHEDULED',
-        opensAt: '2026-12-20T00:00:00Z',
-      }),
-      courseworkRow({ assignmentId: 'open', status: 'NOT_SUBMITTED' }),
-    ]);
-
-    const data = await (await loader(loaderArgs())).data;
-
-    expect(data.weekOpenings).toEqual([{ opensAt: '2026-12-20T00:00:00Z' }]);
   });
 });
 
