@@ -1,11 +1,13 @@
-// Dev-only: adds a meeting and an assessment calendar event to TODAY, and an
-// assessment event tied to the already-seeded "Recursion Concepts Check" quiz
-// a few days out — so the dashboard redesign (week-strip icons, the daybook
-// spine's meeting/assessment cards, and the weekly-summary's today-in-class
-// and assessment clauses) has something real to render, including the
-// same-day-as-a-lecture case the summary's clause ordering is meant to keep
-// separate. The base seed's own "Week 1 Lecture"/"Week 1 Lab" (tomorrow and
-// the day after) already cover the "tomorrow" fallback wording.
+// Dev-only: adds a lecture and an assessment calendar event on the next
+// Thursday, and an assessment event tied to the already-seeded "Recursion
+// Concepts Check" quiz a few days out — so the dashboard redesign (week-strip
+// icons, the daybook spine's meeting/assessment cards, and the weekly-
+// summary's today-in-class and assessment clauses) has something real to
+// render, including the same-day-as-a-lecture case the summary's clause
+// ordering is meant to keep separate. Thursday (not "today") so the lecture
+// lands on a realistic class day whatever day the seed happens to run on.
+// The base seed's own "Week 1 Lecture" (next Tuesday) and "Week 1 Lab"
+// already cover the "tomorrow"/other-day fallback wording.
 //
 // Idempotent, re-dates on rerun (same reasoning as seed.js's own calendar
 // block: these are relative to "now", so skipping an existing row pins it to
@@ -15,6 +17,7 @@ import { createPgPrismaClient } from '../pgClient.ts';
 
 const prisma = createPgPrismaClient(process.env.DATABASE_URL);
 const SLUG = 'classmoji-dev-winter-2025';
+const THURSDAY = 4;
 
 const today = () => {
   const d = new Date();
@@ -22,13 +25,19 @@ const today = () => {
   return d;
 };
 
+// The next occurrence of a weekday (0=Sun..6=Sat), today included.
+const nextWeekday = targetDow => {
+  const d = today();
+  d.setDate(d.getDate() + ((targetDow - d.getDay() + 7) % 7));
+  return d;
+};
+
 async function upsertEvent(
   classroomId,
   creatorId,
-  { title, event_type, dayOffset, hour, minutes, location }
+  { title, event_type, date, hour, minutes, location }
 ) {
-  const start = today();
-  start.setDate(start.getDate() + dayOffset);
+  const start = new Date(date);
   start.setHours(hour, 0, 0, 0);
   const end = new Date(start.getTime() + minutes * 60 * 1000);
 
@@ -64,10 +73,12 @@ async function main() {
     where: { accounts: { some: { provider_id: 'github', username: 'fake-ta' } } },
   });
 
+  const lectureDay = nextWeekday(THURSDAY);
+
   await upsertEvent(classroom.id, taUser.id, {
     title: 'Week 3 Lecture: Recursion Patterns',
     event_type: 'LECTURE',
-    dayOffset: 0,
+    date: lectureDay,
     hour: 10,
     minutes: 90,
     location: 'Room 101',
@@ -76,15 +87,19 @@ async function main() {
   await upsertEvent(classroom.id, taUser.id, {
     title: 'Midterm: Loops & Recursion',
     event_type: 'ASSESSMENT',
-    dayOffset: 0,
+    date: lectureDay,
     hour: 14,
     minutes: 60,
     location: 'Room 101',
   });
 
   console.log('✅ Dashboard calendar events seeded for', classroom.name, `(${classroom.slug})`);
-  console.log('   Today: Week 3 Lecture: Recursion Patterns (LECTURE, 10am)');
-  console.log('   Today: Midterm: Loops & Recursion (ASSESSMENT, 2pm)');
+  console.log(
+    '  ',
+    lectureDay.toDateString(),
+    ': Week 3 Lecture: Recursion Patterns (LECTURE, 10am)'
+  );
+  console.log('  ', lectureDay.toDateString(), ': Midterm: Loops & Recursion (ASSESSMENT, 2pm)');
 }
 
 main()
