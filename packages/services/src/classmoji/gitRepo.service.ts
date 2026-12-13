@@ -28,9 +28,15 @@ interface RepositoryCreatePayload {
  */
 export class GitRepoOwnerConflictError extends Error {
   readonly code = 'GIT_REPO_OWNER_CONFLICT';
-  constructor(readonly repoName: string) {
+  // Assigned, not a parameter property: apps that run this source through
+  // `node --experimental-strip-types` refuse parameter properties (see
+  // DocsBodyError in docsIndex.service.ts).
+  readonly repoName: string;
+
+  constructor(repoName: string) {
     super(`${repoName} is not this student's or team's repo in Classmoji`);
     this.name = 'GitRepoOwnerConflictError';
+    this.repoName = repoName;
   }
 }
 
