@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   formatLinkReport,
+  hasLinkFailures,
   LINK_GITHUB_TEAMS_TOOL,
   runLinkGithubTeams,
   type GithubTeam,
@@ -212,12 +213,20 @@ describe('runLinkGithubTeams', () => {
       provider_id: String(team.id),
     });
     const blue = w.row('t-blue', 'blue-team', 'cs1', 2);
+    const deps = w.deps(true);
+    const linkCalls: string[] = [];
+    const link = deps.write!.link;
+    deps.write!.link = async (teamId, data) => {
+      linkCalls.push(teamId);
+      return link(teamId, data);
+    };
 
-    const summary = await runLinkGithubTeams(w.deps(true));
+    const summary = await runLinkGithubTeams(deps);
 
     expect(blue.provider_id).toBeNull();
     expect(summary.rows).toEqual([{ teamId: 't-blue', outcome: 'held_elsewhere' }]);
     expect(w.audits).toEqual([]);
+    expect(linkCalls).toEqual([]);
   });
 
   it('never links a classroom team slug', async () => {
@@ -379,6 +388,31 @@ describe('runLinkGithubTeams', () => {
     });
   });
 
+  it('lists a split whose removals from the shared team failed, as a failure', async () => {
+    const w = world();
+    w.addTeam('Blue Team', ['ada', 'grace', 'lin']);
+    w.row('t-old', 'blue-team', 'cs1', 1);
+    const newer = w.row('t-new', 'blue-team', 'cs2', 5);
+    w.members.set('t-new', [
+      { userId: 'u-grace', login: 'grace' },
+      { userId: 'u-zoe', login: 'zoe' },
+    ]);
+    const deps = w.deps(true);
+    const provider = await deps.provider(ORG);
+    provider.removeTeamMember = async (_org, _slug, login) => {
+      // Zoe was never on the shared team (404: nothing to remove); Grace's removal fails.
+      throw Object.assign(new Error('nope'), { status: login === 'zoe' ? 404 : 500 });
+    };
+
+    const summary = await runLinkGithubTeams(deps);
+
+    expect(newer.provider_id).not.toBeNull();
+    expect(summary.rows).toContainEqual({ teamId: 't-new', outcome: 'split_removals_failed' });
+    expect(hasLinkFailures(summary)).toBe(true);
+    expect(w.audits.at(-1)?.data).toMatchObject({ removed_from_shared: 0, remove_failed: 1 });
+    expect(formatLinkReport(summary)).toContain('t-new split_removals_failed');
+  });
+
   it('lists an organization whose Github access fails and goes on with the rest', async () => {
     const w = world();
     w.addTeam('Blue Team');
@@ -391,7 +425,8 @@ describe('runLinkGithubTeams', () => {
     const summary = await runLinkGithubTeams(deps);
 
     expect(summary.orgsFailed).toEqual(['org-1']);
-    expect(summary.rows).toEqual([]);
+    expect(summary.rows).toEqual([{ teamId: 't-blue', outcome: 'failed' }]);
+    expect(hasLinkFailures(summary)).toBe(true);
   });
 
   it('names the audit source', () => {

@@ -1404,7 +1404,20 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
       state: 'failed',
       failure: 'name_collision',
       members_added: 0,
+      github_team: false,
     });
+    // A classroom team that holds the name under a class-specific slug (its
+    // stored name is the name given) counts as holding it.
+    const holder = await prisma.team.create({
+      data: {
+        classroom_id: classroomId,
+        name: names[1]!,
+        slug: `class-specific-${randomUUID().slice(0, 8)}`,
+      },
+    });
+    const held = await teamSetService.getCreateProgress({ classroomId, teamSetId: setId });
+    expect(held!.teams[1]).toMatchObject({ failure: 'name_collision', github_team: true });
+    await prisma.team.delete({ where: { id: holder.id } });
     expect(view!.teams[0]).toMatchObject({
       state: 'done',
       github_team: true,

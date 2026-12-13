@@ -26,8 +26,10 @@
  *
  * A split that fails before its write (a member or repository refused, the
  * write lost to another run, the id taken) deletes the team it just made and
- * lists the row. A run writes nothing for a row that already has an id, so a
- * second run changes nothing. Each committed change writes one system audit
+ * lists the row. A removal from the shared team that fails after the write
+ * is listed (`split_removals_failed`) for the operator to finish by hand. A
+ * run writes nothing for a row that already has an id, so a second run
+ * changes nothing. Each committed change writes one system audit
  * row (TEAMS / UPDATE, `data.tool` `script:link-github-teams`, ids, booleans
  * and counts only). The report names rows by id and outcome only: provider
  * messages can carry team names, so none is printed.
@@ -106,6 +108,7 @@ export type RowOutcome =
   | 'linked'
   | 'would_link'
   | 'split'
+  | 'split_removals_failed'
   | 'would_split'
   | 'not_found'
   | 'held_elsewhere'
@@ -155,6 +158,7 @@ export async function runLinkGithubTeams(deps: LinkDeps): Promise<LinkSummary> {
     } catch (error: unknown) {
       summary.orgsFailed.push(org.id);
       deps.log(`org ${org.id} failed${statusOf(error) ? ` (${statusOf(error)})` : ''}`);
+      for (const team of orgTeams) note(team.id, 'failed', statusOf(error));
       continue;
     }
 
@@ -311,7 +315,9 @@ async function splitRow(
     return;
   }
 
-  // Committed: from here a failure leaves the row linked and is only counted.
+  // Committed: from here a failure leaves the row linked. A rerun skips a
+  // linked row, so a removal that failed is reported for the operator to
+  // finish by hand (`split_removals_failed`).
   let removedFromShared = 0;
   let removeFailed = 0;
   for (const member of members) {
@@ -319,7 +325,9 @@ async function splitRow(
     try {
       await provider.removeTeamMember(org.login, shared.slug, member.login);
       removedFromShared += 1;
-    } catch {
+    } catch (error: unknown) {
+      // Not a member of the shared team: nothing to remove.
+      if (statusOf(error) === 404) continue;
       removeFailed += 1;
     }
   }
@@ -340,7 +348,7 @@ async function splitRow(
       remove_failed: removeFailed,
     },
   });
-  note(team.id, 'split');
+  note(team.id, removeFailed > 0 ? 'split_removals_failed' : 'split');
 }
 
 /** Counts per outcome, then each row id with its outcome. */
@@ -369,6 +377,11 @@ export function formatLinkReport(summary: LinkSummary): string {
 export function hasLinkFailures(summary: LinkSummary): boolean {
   return (
     summary.orgsFailed.length > 0 ||
-    summary.rows.some(row => row.outcome === 'failed' || row.outcome === 'lost')
+    summary.rows.some(
+      row =>
+        row.outcome === 'failed' ||
+        row.outcome === 'lost' ||
+        row.outcome === 'split_removals_failed'
+    )
   );
 }

@@ -370,6 +370,28 @@ describe('teamAdmin.createTeam', () => {
       expect(teamCreate).not.toHaveBeenCalled();
     });
 
+    it('refuses, taking nothing, a name whose Github slug the prediction misses', async () => {
+      // Github folds "C++ Team" to the slug c-team, which another class's team
+      // holds; the prediction (c++-team) finds nobody, so the 422 reads as a
+      // refusal: never the class-specific name, never the other team.
+      getTeam.mockImplementation(async (_org: string, slug: string) => {
+        if (slug === 'c-team') return { id: 99, slug: 'c-team', name: 'C Team' };
+        throw notFound();
+      });
+      createTeam.mockRejectedValue(taken());
+
+      await expect(
+        teamAdmin.createTeam({
+          actor: null,
+          classroomId: 'class-1',
+          name: 'C++ Team',
+          tagIds: ['tag-1'],
+        })
+      ).rejects.toMatchObject({ code: 'name_refused' });
+      expect(createTeam.mock.calls).toEqual([['cs1-org', 'C++ Team']]);
+      expect(teamCreate).not.toHaveBeenCalled();
+    });
+
     it("refuses as a duplicate when, after Github's 422, the name is this classroom's own team", async () => {
       getTeam
         .mockRejectedValueOnce(notFound())
