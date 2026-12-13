@@ -622,7 +622,14 @@ const CommonLayout = ({
           // too-wide child (e.g. a dense table) can't push a page header's
           // action buttons off-screen. Wide tables scroll inside their own card
           // via antd's scroll.x; vertical page scroll stays on this container.
-          className={`flex-1 overflow-y-auto overflow-x-hidden relative min-w-0 ${
+          // overscroll-x-none: overflow-x-hidden only stops CSS-level scrolling —
+          // a trackpad swipe with any horizontal component (easy to pick up while
+          // scrolling down a long page) still reaches the browser as unclaimed
+          // horizontal overscroll, which Chrome/Safari read as a swipe-navigate
+          // gesture and slide the whole viewport, fixed sidebar included, to show
+          // it. This container is what first receives that scroll input, so it's
+          // where the chain has to stop.
+          className={`flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none relative min-w-0 ${
             pathname.includes('/dashboard') ||
             pathname.includes('/modules') ||
             pathname.includes('/repos') ||
