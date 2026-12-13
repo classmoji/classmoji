@@ -149,7 +149,7 @@ const WeeklyCalendarCard = ({ events, openings, weekStart }: WeeklyCalendarCardP
             // no dark variant of its own, so dark mode pairs it with the
             // app's usual black/5 ↔ white/10 hover idiom, scaled down to stay
             // "very slight" since this is a persistent fill, not a hover.
-            className={`flex-1 flex flex-col items-center gap-1.5 px-1 py-1.5 min-w-0 rounded-lg ${
+            className={`flex-1 flex flex-col items-center gap-1 px-1 py-1.5 min-w-0 rounded-lg ${
               isWeekend ? 'bg-black/[0.035] dark:bg-white/5' : ''
             }`}
           >
@@ -163,7 +163,7 @@ const WeeklyCalendarCard = ({ events, openings, weekStart }: WeeklyCalendarCardP
                 {day.format('MMM')} {day.date()}
               </span>
             </span>
-            <span className="flex flex-wrap justify-center gap-1 mt-2">
+            <span className="flex flex-wrap justify-center gap-1">
               {icons.meetingTypes.map(type => {
                 const meta = MEETING_META[type];
                 return (
