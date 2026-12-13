@@ -91,7 +91,7 @@ const MEETING_TYPES = new Set(['LECTURE', 'LAB', 'SECTION']);
  * continuous spine has no natural stopping point of its own, since nothing
  * bounds how far out a fetched event or an assignment's deadline can be.
  */
-const MAX_ROWS = 8;
+const MAX_ROWS = 6;
 
 const emptyRow = (date: Dayjs, isToday: boolean): DaybookRow => ({
   date: date.format('YYYY-MM-DD'),

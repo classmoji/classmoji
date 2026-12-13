@@ -299,13 +299,13 @@ describe('buildDaybook — repo-only classes', () => {
 });
 
 describe('buildDaybook — row cap', () => {
-  it('caps the agenda at 8 rows total, including today, keeping the soonest', () => {
+  it('caps the agenda at 6 rows total, including today, keeping the soonest', () => {
     const events: DaybookEvent[] = Array.from({ length: 12 }, (_, i) =>
       event({ id: `e${i}`, start_time: `2026-12-${String(2 + i).padStart(2, '0')}T18:00:00` })
     );
     const result = buildDaybook([], events, [], false, NOW);
-    expect(result.rows).toHaveLength(8);
+    expect(result.rows).toHaveLength(6);
     expect(result.rows[0].date).toBe('2026-12-01'); // today
-    expect(result.rows[7].date).toBe('2026-12-08'); // the 7 soonest after today
+    expect(result.rows[5].date).toBe('2026-12-06'); // the 5 soonest after today
   });
 });

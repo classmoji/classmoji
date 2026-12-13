@@ -459,7 +459,7 @@ const StudentDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                 serverToday={d.serverToday}
                 resourceContext={d.resourceContext}
               />
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
                 <FeedbackResubmitCard
                   feedback={d.feedback}
                   resubmits={d.resubmits}
