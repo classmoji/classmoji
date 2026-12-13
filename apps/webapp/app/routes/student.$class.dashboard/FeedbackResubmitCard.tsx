@@ -3,9 +3,9 @@ import { Link } from 'react-router';
 import { IconEye } from '@tabler/icons-react';
 import { Pill, type PillHue } from '@classmoji/ui-components';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
-import SeeAllLink from '~/components/ui/links/SeeAllLink';
 import RowActionAnchor from '~/components/ui/buttons/RowActionAnchor';
-import { Eyebrow, PanelShell, fromNow, rowActionLinkClass } from './dashboardPanels';
+import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
+import { PanelShell, fromNow, rowActionLinkClass } from './dashboardPanels';
 
 /**
  * A recent grade: a repo assignment's released emoji grades (as on the
@@ -51,7 +51,6 @@ export interface ResubmitItem {
 interface FeedbackResubmitCardProps {
   feedback: FeedbackItem[];
   resubmits: ResubmitItem[];
-  classSlug: string;
 }
 
 type TabKey = 'feedback' | 'resubmits';
@@ -96,11 +95,22 @@ const FeedbackPanel = ({ items }: { items: FeedbackItem[] }) => {
       <ul className="flex flex-col">
         {items.map(item => {
           const isQuiz = item.kind === 'QUIZ';
+          // Same type icon as Modules/Assignments (ASSIGNMENT_TYPE_META),
+          // plain gray rather than its colored Pill — a dashboard list row,
+          // not a type column.
+          const TypeIcon = ASSIGNMENT_TYPE_META[isQuiz ? 'QUIZ' : 'REPO'].icon;
           return (
             <li
               key={item.id}
-              className="flex items-center gap-3 py-2.5 border-b border-line/60 last:border-0"
+              className="flex items-start gap-3 py-2.5 border-b border-line/60 last:border-0"
             >
+              {/* items-start (not -center): this row has two text lines, and
+                  the icon has to sit beside the title line alone, not
+                  centered on the whole two-line block. mt-px nudges it from
+                  the block's top edge to the title's own line-box center
+                  (text-sm's 1.25rem line-height vs. this 18px icon) — same
+                  size/color as ItemRow's RowIcon on Modules/Assignments. */}
+              <TypeIcon size={18} className="text-gray-400 shrink-0 mt-px" />
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium text-ink-0 truncate">
                   {item.assignmentTitle}
@@ -116,14 +126,21 @@ const FeedbackPanel = ({ items }: { items: FeedbackItem[] }) => {
                 </div>
               </div>
               {item.href ? (
-                <Link to={item.href} className={rowActionLinkClass}>
+                // The in-app instructions/quiz screen, which shows the
+                // released grade itself — preferred over the git host.
+                // self-center: stays centered on the two-line text block,
+                // unlike the icon, which top-aligns to the title alone.
+                <Link to={item.href} className={`${rowActionLinkClass} self-center`}>
                   <IconEye size={17} />
                   <span>View</span>
                 </Link>
               ) : item.issueUrl ? (
-                <RowActionAnchor href={item.issueUrl} icon={<IconEye size={17} />} newTab>
-                  View
-                </RowActionAnchor>
+                // Fallback only: a repo row with no resolvable in-app page.
+                <span className="self-center">
+                  <RowActionAnchor href={item.issueUrl} icon={<IconEye size={17} />} newTab>
+                    View
+                  </RowActionAnchor>
+                </span>
               ) : null}
             </li>
           );
@@ -133,7 +150,7 @@ const FeedbackPanel = ({ items }: { items: FeedbackItem[] }) => {
   );
 };
 
-const ResubmitsPanel = ({ items, classSlug }: { items: ResubmitItem[]; classSlug: string }) => {
+const ResubmitsPanel = ({ items }: { items: ResubmitItem[] }) => {
   if (items.length === 0) {
     return (
       <PanelShell title="Regrade/Resubmit requests" subtitle="Track your requests and their status">
@@ -143,45 +160,40 @@ const ResubmitsPanel = ({ items, classSlug }: { items: ResubmitItem[]; classSlug
       </PanelShell>
     );
   }
-  const footer = (
-    <>
-      <span />
-      <SeeAllLink to={`/student/${classSlug}/regrade-requests`}>View all</SeeAllLink>
-    </>
-  );
   return (
-    <PanelShell
-      title="Regrade/Resubmit requests"
-      subtitle={`${items.length} total`}
-      footer={footer}
-    >
-      <Eyebrow>RECENT</Eyebrow>
+    <PanelShell title="Regrade/Resubmit requests" subtitle={`${items.length} total`}>
       <ul className="flex flex-col">
-        {items.slice(0, 5).map(item => (
-          <li
-            key={item.id}
-            className="flex items-center gap-3 py-2.5 border-b border-line/60 last:border-0"
-          >
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-medium text-ink-0 truncate">{item.assignmentTitle}</div>
-              <div className="text-xs text-ink-3">
-                {item.kind === 'QUIZ' && (
-                  <>Quiz{item.attemptNumber != null ? ` · Attempt ${item.attemptNumber}` : ''} · </>
-                )}
-                {fromNow(item.createdAt)}
+        {items.slice(0, 5).map(item => {
+          const TypeIcon = ASSIGNMENT_TYPE_META[item.kind].icon;
+          return (
+            <li
+              key={item.id}
+              className="flex items-start gap-3 py-2.5 border-b border-line/60 last:border-0"
+            >
+              <TypeIcon size={18} className="text-gray-400 shrink-0 mt-px" />
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-medium text-ink-0 truncate">
+                  {item.assignmentTitle}
+                </div>
+                <div className="text-xs text-ink-3">
+                  {item.kind === 'QUIZ' && (
+                    <>Quiz{item.attemptNumber != null ? ` · Attempt ${item.attemptNumber}` : ''} · </>
+                  )}
+                  {fromNow(item.createdAt)}
+                </div>
               </div>
-            </div>
-            <Pill hue={STATUS_PILL_HUE[item.status] ?? 'neutral'}>
-              {STATUS_LABEL[item.status] ?? item.status}
-            </Pill>
-          </li>
-        ))}
+              <Pill hue={STATUS_PILL_HUE[item.status] ?? 'neutral'} className="self-center">
+                {STATUS_LABEL[item.status] ?? item.status}
+              </Pill>
+            </li>
+          );
+        })}
       </ul>
     </PanelShell>
   );
 };
 
-const FeedbackResubmitCard = ({ feedback, resubmits, classSlug }: FeedbackResubmitCardProps) => {
+const FeedbackResubmitCard = ({ feedback, resubmits }: FeedbackResubmitCardProps) => {
   const [active, setActive] = useState<TabKey>('feedback');
 
   return (
@@ -195,7 +207,7 @@ const FeedbackResubmitCard = ({ feedback, resubmits, classSlug }: FeedbackResubm
       <section className="flex-1 rounded-2xl rounded-tl-none bg-panel border border-line min-h-[400px] flex flex-col">
         <div className="flex-1 p-5 sm:p-6">
           {active === 'feedback' && <FeedbackPanel items={feedback} />}
-          {active === 'resubmits' && <ResubmitsPanel items={resubmits} classSlug={classSlug} />}
+          {active === 'resubmits' && <ResubmitsPanel items={resubmits} />}
         </div>
       </section>
     </div>

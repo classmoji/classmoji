@@ -49,8 +49,10 @@ interface DashboardData {
   repositories: DashboardRepoRow[];
   feedback: FeedbackItem[];
   recentlyGraded: RecentlyGradedItem[];
-  team: TeamSummary | null;
-  needsTeam: SelfFormedNeedsTeam | null;
+  /** Every self-formed module the student has a team for, newest first. */
+  teams: TeamSummary[];
+  /** Every self-formed module the student still has to form a team for, newest first. */
+  needsTeamRows: SelfFormedNeedsTeam[];
   resubmits: ResubmitItem[];
   resourceContext: ResourceLinkContext;
 }
@@ -287,7 +289,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
               closedAt: row.repo.closedAt,
               graders: row.repo.graders,
               grades: row.repo.grades,
-              // The issue in ISSUE mode, the repo itself in REPO mode.
+              // The in-app instructions screen, which shows the released
+              // grade itself — preferred over the git host. The issue/repo
+              // is kept only as a fallback for the rare row with no
+              // resolvable in-app page (see resolveRepoAssignmentHref).
+              href: row.href,
               issueUrl: row.repo.issueUrl ?? row.repo.repoUrl,
             },
           ]
@@ -351,30 +357,26 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         return bt - at;
       });
 
-    // Team card: the newest self-formed repository the student still has to
-    // form a team for wins, since that is the one thing they must act on;
-    // otherwise their newest team. Every published self-formed repository
-    // counts, with or without a module or assignment.
+    // Team tab: every published self-formed repository the student has a
+    // team for, newest first (findSelfFormedForStudent reads oldest first),
+    // with or without a module or assignment.
     const withTeam = selfFormed.filter(s => s.team);
-    const latestTeam = withTeam[withTeam.length - 1];
-    const team: TeamSummary | null = latestTeam?.team
-      ? {
-          moduleTitle: latestTeam.repository.title,
-          moduleSlug: latestTeam.repository.slug,
-          teamName: latestTeam.team.name,
-          members: latestTeam.team.memberships.map(mb => ({
-            id: mb.user.id,
-            name: mb.user.name,
-            login: mb.user.login,
-            image: mb.user.image ?? null,
-          })),
-          repoUrl: gitOrgLogin && latestTeam.gitRepoName ? web.repo(latestTeam.gitRepoName) : null,
-        }
-      : null;
-    const latestMissing = selfFormedNeedingTeam[selfFormedNeedingTeam.length - 1];
-    const needsTeam: SelfFormedNeedsTeam | null = latestMissing
-      ? { moduleTitle: latestMissing.repository.title, moduleSlug: latestMissing.repository.slug }
-      : null;
+    const teams: TeamSummary[] = withTeam
+      .map(s => ({
+        moduleTitle: s.repository.title,
+        moduleSlug: s.repository.slug,
+        teamName: s.team!.name,
+        members: s.team!.memberships.map(mb => ({
+          id: mb.user.id,
+          name: mb.user.name,
+          login: mb.user.login,
+          image: mb.user.image ?? null,
+        })),
+      }))
+      .reverse();
+    const needsTeamRows: SelfFormedNeedsTeam[] = selfFormedNeedingTeam
+      .map(s => ({ moduleTitle: s.repository.title, moduleSlug: s.repository.slug }))
+      .reverse();
 
     // A request is on a repo submission or on a quiz attempt; a quiz one is
     // labelled as a quiz with its attempt number. Where the classroom does
@@ -417,8 +419,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       repositories,
       feedback,
       recentlyGraded,
-      team,
-      needsTeam,
+      teams,
+      needsTeamRows,
       resubmits,
       resourceContext,
     };
@@ -460,15 +462,11 @@ const StudentDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                 resourceContext={d.resourceContext}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
-                <FeedbackResubmitCard
-                  feedback={d.feedback}
-                  resubmits={d.resubmits}
-                  classSlug={slug}
-                />
+                <FeedbackResubmitCard feedback={d.feedback} resubmits={d.resubmits} />
                 <ReposTeamCard
                   repositories={d.repositories}
-                  team={d.team}
-                  needsTeam={d.needsTeam}
+                  teams={d.teams}
+                  needsTeamRows={d.needsTeamRows}
                   classSlug={slug}
                 />
               </div>

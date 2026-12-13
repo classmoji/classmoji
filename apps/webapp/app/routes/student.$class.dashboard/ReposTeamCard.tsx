@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { Avatar, Tooltip } from 'antd';
-import { IconBrandGithub } from '@tabler/icons-react';
+import { IconBrandGithub, IconEye } from '@tabler/icons-react';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
-import SeeAllLink from '~/components/ui/links/SeeAllLink';
 import RowActionAnchor from '~/components/ui/buttons/RowActionAnchor';
+import AvatarStack from '~/components/ui/display/AvatarStack';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useGitWeb } from '~/hooks/useGitWeb';
-import { Eyebrow, PanelShell, fromNow, initials } from './dashboardPanels';
+import { Eyebrow, PanelShell, fromNow, rowActionLinkClass } from './dashboardPanels';
 
 export interface TeamMemberLite {
   id: string;
@@ -21,7 +20,6 @@ export interface TeamSummary {
   moduleSlug: string | null;
   teamName: string;
   members: TeamMemberLite[];
-  repoUrl: string | null;
 }
 
 export interface SelfFormedNeedsTeam {
@@ -41,8 +39,8 @@ export interface DashboardRepoRow {
 
 interface ReposTeamCardProps {
   repositories: DashboardRepoRow[];
-  team: TeamSummary | null;
-  needsTeam: SelfFormedNeedsTeam | null;
+  teams: TeamSummary[];
+  needsTeamRows: SelfFormedNeedsTeam[];
   classSlug: string;
 }
 
@@ -100,106 +98,112 @@ const ReposPanel = ({ repositories }: { repositories: DashboardRepoRow[] }) => {
   );
 };
 
-const TeamPanel = ({
-  team,
-  needsTeam,
+/** A team still to form, or an already-formed one — a module can have
+ * either, never both (a team is formed or it isn't). */
+type TeamRow =
+  | { kind: 'needs'; needsTeam: SelfFormedNeedsTeam }
+  | { kind: 'team'; team: TeamSummary };
+
+const teamHref = (classSlug: string, moduleSlug: string | null) =>
+  moduleSlug ? `/student/${classSlug}/repos/${moduleSlug}/team` : `/student/${classSlug}/modules`;
+
+/**
+ * A simple list, like ReposPanel — every self-formed module the student is
+ * part of, not just their single newest team (the old RetroTabsCard's own
+ * pre-existing limitation, from before this redesign). A team still to form
+ * sorts first within its own group (the one thing to act on), each group
+ * newest first.
+ */
+const TeamsPanel = ({
+  teams,
+  needsTeamRows,
   classSlug,
 }: {
-  team: TeamSummary | null;
-  needsTeam: SelfFormedNeedsTeam | null;
+  teams: TeamSummary[];
+  needsTeamRows: SelfFormedNeedsTeam[];
   classSlug: string;
 }) => {
   const web = useGitWeb();
-  // A team still to form outranks one already formed: it is what the student
-  // has to act on.
-  if (team && !needsTeam) {
-    const footer = (
-      <>
-        <SeeAllLink
-          to={
-            team.moduleSlug
-              ? `/student/${classSlug}/repos/${team.moduleSlug}/team`
-              : `/student/${classSlug}/modules`
-          }
-          icon={false}
-        >
-          View group
-        </SeeAllLink>
-        {team.repoUrl ? (
-          // Same RowActionAnchor as ReposPanel's own "Go to repo" — one
-          // consistent look for the same action everywhere on this page,
-          // not a second, bespoke dark-pill button for the team variant.
-          <RowActionAnchor
-            href={team.repoUrl}
-            icon={web.isGitLab ? <GitlabLogo size={17} /> : <IconBrandGithub size={17} />}
-            newTab
-          >
-            Go to repo
-          </RowActionAnchor>
-        ) : (
-          <span />
-        )}
-      </>
-    );
+  const rows: TeamRow[] = [
+    ...needsTeamRows.map((needsTeam): TeamRow => ({ kind: 'needs', needsTeam })),
+    ...teams.map((team): TeamRow => ({ kind: 'team', team })),
+  ];
+  if (rows.length === 0) {
     return (
-      <PanelShell
-        title={team.teamName}
-        subtitle={<span className="font-mono text-xs text-ink-3">{team.moduleTitle}</span>}
-        footer={footer}
-      >
-        <Eyebrow>MEMBERS</Eyebrow>
-        <div className="flex items-center gap-2">
-          <Avatar.Group max={{ count: 6 }}>
-            {team.members.map(m => (
-              <Tooltip key={m.id} title={m.name || m.login || ''}>
-                <Avatar src={m.image ?? undefined} size={32}>
-                  {initials(m.name, m.login)}
-                </Avatar>
-              </Tooltip>
-            ))}
-          </Avatar.Group>
-          <span className="text-xs text-ink-3 ml-1">
-            {team.members.length} {team.members.length === 1 ? 'member' : 'members'}
-          </span>
-        </div>
-      </PanelShell>
-    );
-  }
-  if (needsTeam) {
-    return (
-      <PanelShell title="No team yet" subtitle={`${needsTeam.moduleTitle} is self-formed.`}>
+      <PanelShell title="Team" subtitle={`No group ${web.terms.repos} in this class`}>
         <div className="h-full flex flex-col items-center justify-center text-center">
-          {/* The one thing to do in this empty state — a primary Button
-              (applied to a Link: Button itself only renders a <button>,
-              and this has to navigate), not SeeAllLink, whose own job is a
-              card's trailing "see everything" link, not a call to action. */}
-          <Link
-            to={
-              needsTeam.moduleSlug
-                ? `/student/${classSlug}/repos/${needsTeam.moduleSlug}/team`
-                : `/student/${classSlug}/modules`
-            }
-            className="btn btn-primary"
-          >
-            Choose a team
-          </Link>
+          <p className="text-sm text-ink-3">Nothing to show here yet.</p>
         </div>
       </PanelShell>
     );
   }
   return (
-    <PanelShell title="Team" subtitle={`No group ${web.terms.repos} in this class`}>
-      <div className="h-full flex flex-col items-center justify-center text-center">
-        <p className="text-sm text-ink-3">Nothing to show here yet.</p>
-      </div>
+    <PanelShell title="Your teams" subtitle="Your self-formed group teams">
+      <Eyebrow>TEAMS</Eyebrow>
+      <ul className="flex flex-col">
+        {rows.map(row => {
+          if (row.kind === 'needs') {
+            const { needsTeam } = row;
+            return (
+              <li
+                key={`needs-${needsTeam.moduleSlug ?? needsTeam.moduleTitle}`}
+                className="flex items-center gap-3 py-2.5 border-b border-line/60 last:border-0"
+              >
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium text-ink-0 truncate">
+                    {needsTeam.moduleTitle}
+                  </div>
+                  <div className="text-xs text-ink-3 truncate">No team yet · self-formed</div>
+                </div>
+                <Link to={teamHref(classSlug, needsTeam.moduleSlug)} className="btn btn-sm">
+                  Choose a team
+                </Link>
+              </li>
+            );
+          }
+          const { team } = row;
+          return (
+            <li
+              key={`team-${team.moduleSlug ?? team.teamName}`}
+              className="flex items-center gap-3 py-2.5 border-b border-line/60 last:border-0"
+            >
+              <AvatarStack
+                users={team.members.map(m => ({
+                  id: m.id,
+                  login: m.login,
+                  name: m.name,
+                  avatarUrl: m.image,
+                }))}
+                size={24}
+              />
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-medium text-ink-0 truncate">{team.teamName}</div>
+                <div className="text-xs text-ink-3 truncate font-mono">{team.moduleTitle}</div>
+              </div>
+              {/* One action per row, like ReposPanel — the team page itself
+                  (behind "View group") carries the repo link too, so a
+                  second "Go to repo" action here would be redundant. */}
+              <Link to={teamHref(classSlug, team.moduleSlug)} className={rowActionLinkClass}>
+                <IconEye size={17} />
+                <span>View group</span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
     </PanelShell>
   );
 };
 
-const ReposTeamCard = ({ repositories, team, needsTeam, classSlug }: ReposTeamCardProps) => {
+const ReposTeamCard = ({
+  repositories,
+  teams,
+  needsTeamRows,
+  classSlug,
+}: ReposTeamCardProps) => {
   // A team still to form opens on the Team tab: otherwise the prompt sits
   // behind a tab nobody has reason to click.
-  const [active, setActive] = useState<TabKey>(needsTeam ? 'team' : 'repos');
+  const [active, setActive] = useState<TabKey>(needsTeamRows.length > 0 ? 'team' : 'repos');
 
   return (
     <div className="h-full flex flex-col">
@@ -213,7 +217,7 @@ const ReposTeamCard = ({ repositories, team, needsTeam, classSlug }: ReposTeamCa
         <div className="flex-1 p-5 sm:p-6">
           {active === 'repos' && <ReposPanel repositories={repositories} />}
           {active === 'team' && (
-            <TeamPanel team={team} needsTeam={needsTeam} classSlug={classSlug} />
+            <TeamsPanel teams={teams} needsTeamRows={needsTeamRows} classSlug={classSlug} />
           )}
         </div>
       </section>

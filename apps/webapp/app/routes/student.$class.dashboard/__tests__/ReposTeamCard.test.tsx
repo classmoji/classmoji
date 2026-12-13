@@ -3,11 +3,14 @@
  * ReposTeamCard: the other half of the old three-tab RetroTabsCard, plus a
  * genuinely new "Repos" tab the mockup adds (production has no general
  * "your repos" list today — only UpNextCard's repo-only-class fallback).
+ * The Team tab is a simple list, like Repos — every self-formed module the
+ * student is part of, not just a single newest team (the old RetroTabsCard's
+ * own pre-existing limitation, from before this redesign).
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import ReposTeamCard, {
   type DashboardRepoRow,
   type SelfFormedNeedsTeam,
@@ -16,19 +19,6 @@ import ReposTeamCard, {
 
 let container: HTMLDivElement;
 let root: Root;
-
-// A formed team renders antd's Avatar.Group, whose responsive hook calls
-// window.matchMedia — absent in jsdom by default.
-beforeAll(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  window.matchMedia ??= (() => ({
-    matches: false,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-  })) as unknown as typeof window.matchMedia;
-});
 
 beforeEach(() => {
   container = document.createElement('div');
@@ -43,16 +33,16 @@ afterEach(() => {
 
 const render = (props: {
   repositories?: DashboardRepoRow[];
-  team?: TeamSummary | null;
-  needsTeam?: SelfFormedNeedsTeam | null;
+  teams?: TeamSummary[];
+  needsTeamRows?: SelfFormedNeedsTeam[];
 }) => {
   act(() => {
     root.render(
       <MemoryRouter>
         <ReposTeamCard
           repositories={props.repositories ?? []}
-          team={props.team ?? null}
-          needsTeam={props.needsTeam ?? null}
+          teams={props.teams ?? []}
+          needsTeamRows={props.needsTeamRows ?? []}
           classSlug="intro-101"
         />
       </MemoryRouter>
@@ -78,7 +68,7 @@ describe('ReposTeamCard', () => {
 
   it('opens on the Team tab instead when a self-formed team still needs forming', () => {
     const needsTeam: SelfFormedNeedsTeam = { moduleTitle: 'Problem Set 5', moduleSlug: 'ps5' };
-    const el = render({ repositories, needsTeam });
+    const el = render({ repositories, needsTeamRows: [needsTeam] });
     expect(el.textContent).toContain('Choose a team');
     expect(el.textContent).not.toContain('cs31-ps4-recursion');
   });
@@ -98,17 +88,46 @@ describe('ReposTeamCard', () => {
     expect(el.textContent).not.toContain('Go to repo');
   });
 
-  it('switches to the Team tab and shows the formed team', () => {
-    const team: TeamSummary = {
-      moduleTitle: 'Problem Set 5',
-      moduleSlug: 'ps5',
-      teamName: 'Recursion Rangers',
-      members: [{ id: 'u1', name: 'You', login: 'you', image: null }],
-      repoUrl: null,
-    };
-    const el = render({ repositories, team });
+  it('switches to the Team tab and lists every formed team, not just one', () => {
+    const teams: TeamSummary[] = [
+      {
+        moduleTitle: 'Problem Set 5',
+        moduleSlug: 'ps5',
+        teamName: 'Recursion Rangers',
+        members: [{ id: 'u1', name: 'You', login: 'you', image: null }],
+      },
+      {
+        moduleTitle: 'Final Project',
+        moduleSlug: 'final-project',
+        teamName: 'Team Alpha',
+        members: [
+          { id: 'u1', name: 'You', login: 'you', image: null },
+          { id: 'u2', name: 'A Friend', login: 'friend', image: null },
+        ],
+      },
+    ];
+    const el = render({ repositories, teams });
     clickTab('Team');
     expect(el.textContent).toContain('Recursion Rangers');
+    expect(el.textContent).toContain('Team Alpha');
+  });
+
+  it('lists a team still to form above already-formed teams', () => {
+    const needsTeam: SelfFormedNeedsTeam = { moduleTitle: 'Problem Set 6', moduleSlug: 'ps6' };
+    const teams: TeamSummary[] = [
+      {
+        moduleTitle: 'Problem Set 5',
+        moduleSlug: 'ps5',
+        teamName: 'Recursion Rangers',
+        members: [{ id: 'u1', name: 'You', login: 'you', image: null }],
+      },
+    ];
+    const el = render({ repositories, teams, needsTeamRows: [needsTeam] });
+    clickTab('Team');
+    const needsIdx = el.textContent!.indexOf('Problem Set 6');
+    const teamIdx = el.textContent!.indexOf('Recursion Rangers');
+    expect(needsIdx).toBeGreaterThan(-1);
+    expect(teamIdx).toBeGreaterThan(needsIdx);
   });
 
   it('shows an empty state when there are no repositories', () => {

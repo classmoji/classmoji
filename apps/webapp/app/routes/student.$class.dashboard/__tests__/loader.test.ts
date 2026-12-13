@@ -117,8 +117,8 @@ describe('student dashboard loader — assignment lookup guard', () => {
     const data = await result.data;
 
     expect(data.feedback).toEqual([]);
-    expect(data.team).toBeNull();
-    expect(data.needsTeam).toBeNull();
+    expect(data.teams).toEqual([]);
+    expect(data.needsTeamRows).toEqual([]);
     expect(data.resubmits).toEqual([]);
     expect(data.coursework).toEqual([]);
   });
@@ -357,6 +357,9 @@ describe('student dashboard loader — recent grades', () => {
         closedAt: '2026-09-01T12:00:00.000Z',
         graders: [{ id: 'g-1', name: 'Grace' }],
         grades: [{ id: 'grade-1', emoji: 'heart' }],
+        // The in-app instructions screen, retagged for the dashboard —
+        // preferred over the git host for "View" (shows the grade itself).
+        href: '/student/test-class/assignments?assignment=a-lab&from=dashboard',
         issueUrl: 'https://github.com/test-org/lab-1-ada',
       },
     ]);
@@ -437,22 +440,25 @@ describe('student dashboard loader — team card', () => {
     expect(selfFormedMock).toHaveBeenCalledWith('class-1', 'student-1');
   });
 
-  it('prompts for a later repository even when the student has a team for an earlier one', async () => {
+  it('lists a team for an earlier repository alongside a prompt for a later one — neither is dropped', async () => {
     selfFormedMock.mockResolvedValue([selfFormed('hw1', 'pair'), selfFormed('hw3', null)]);
 
     const data = await (await loader(loaderArgs())).data;
 
-    expect(data.needsTeam).toEqual({ moduleTitle: 'hw3', moduleSlug: 'hw3' });
-    expect(data.team?.teamName).toBe('pair');
+    expect(data.needsTeamRows).toEqual([{ moduleTitle: 'hw3', moduleSlug: 'hw3' }]);
+    expect(data.teams.map(t => t.teamName)).toEqual(['pair']);
   });
 
-  it('links the team repo from the repository itself, with no assignment needed', async () => {
-    selfFormedMock.mockResolvedValue([selfFormed('hw3', 'pair')]);
+  it('lists every formed team, newest first, with no assignment needed to link it', async () => {
+    selfFormedMock.mockResolvedValue([selfFormed('hw1', 'solo'), selfFormed('hw3', 'pair')]);
 
     const data = await (await loader(loaderArgs())).data;
 
-    expect(data.needsTeam).toBeNull();
-    expect(data.team?.repoUrl).toContain('hw3-pair');
+    expect(data.needsTeamRows).toEqual([]);
+    expect(data.teams).toEqual([
+      { moduleTitle: 'hw3', moduleSlug: 'hw3', teamName: 'pair', members: expect.any(Array) },
+      { moduleTitle: 'hw1', moduleSlug: 'hw1', teamName: 'solo', members: expect.any(Array) },
+    ]);
   });
 
   it('does not prompt once team formation has closed', async () => {
@@ -460,7 +466,7 @@ describe('student dashboard loader — team card', () => {
 
     const data = await (await loader(loaderArgs())).data;
 
-    expect(data.needsTeam).toBeNull();
+    expect(data.needsTeamRows).toEqual([]);
   });
 });
 

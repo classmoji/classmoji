@@ -31,7 +31,7 @@ const render = (feedback: FeedbackItem[], resubmits: ResubmitItem[]) => {
   act(() => {
     root.render(
       <MemoryRouter>
-        <FeedbackResubmitCard feedback={feedback} resubmits={resubmits} classSlug="intro-101" />
+        <FeedbackResubmitCard feedback={feedback} resubmits={resubmits} />
       </MemoryRouter>
     );
   });
@@ -84,6 +84,12 @@ describe('FeedbackResubmitCard', () => {
     expect(el.textContent).toContain('Problem Set 3');
     expect(el.textContent).toContain('In Review');
     expect(el.textContent).not.toContain('Lab 5');
+  });
+
+  it('has no "View all" link to the full Regrade/Resubmit page', () => {
+    const el = render(feedback, resubmits);
+    clickTab('Regrade/Resubmit');
+    expect(el.textContent).not.toContain('View all');
   });
 
   it('shows each panel’s own empty state with nothing to show', () => {

@@ -19,17 +19,6 @@ export const fromNow = (date: string | Date) => {
   return dayjs(date).format('MMM D');
 };
 
-export const initials = (name: string | null, login: string | null) => {
-  const source = name || login || '?';
-  return source
-    .split(/\s+/)
-    .map(p => p[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
-};
-
 export const Eyebrow = ({ children }: { children: React.ReactNode }) => (
   <div className="text-xs font-semibold tracking-[0.18em] text-ink-4 mb-2">{children}</div>
 );
