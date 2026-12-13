@@ -217,7 +217,7 @@ const DaybookRowView = ({
   const isMinimal = row.content.length === 0 && row.assignments.length === 0;
 
   return (
-    <div className="grid grid-cols-[3.5rem_1fr] gap-9 relative">
+    <div className="grid grid-cols-[3.5rem_minmax(0,1fr)] gap-9 relative">
       {/* The node sits on the continuous line DaybookSpine draws behind every
           row, at the same x the grid's date column + its gap puts it. */}
       <span
@@ -256,7 +256,7 @@ const DaybookRowView = ({
         </span>
       </div>
 
-      <div>
+      <div className="min-w-0">
         <div className="grid grid-cols-2 gap-[0.9rem]">
           <div className="flex flex-col min-w-0">
             {/* Always top-aligned — never centered against a taller sibling
@@ -331,9 +331,9 @@ const DaybookSpine = ({
           account for a label only the first row would otherwise carry. A
           smaller margin than the row-to-row gap below: this label sits much
           closer to the first row than rows sit to each other. */}
-      <div className="grid grid-cols-[3.5rem_1fr] gap-9 mb-3">
+      <div className="grid grid-cols-[3.5rem_minmax(0,1fr)] gap-9 mb-3">
         <div />
-        <div className="grid grid-cols-2 gap-[0.9rem]">
+        <div className="grid grid-cols-2 gap-[0.9rem] min-w-0">
           <p className="text-xs font-bold uppercase tracking-[0.05em] text-ink-3">Content</p>
           <p className="text-xs font-bold uppercase tracking-[0.05em] text-ink-3">Assignments</p>
         </div>
