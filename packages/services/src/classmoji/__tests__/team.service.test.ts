@@ -66,6 +66,7 @@ const removeTeamMember = vi.fn();
 const getLoginById = vi.fn();
 const getRepositoryById = vi.fn();
 const deleteRepository = vi.fn();
+const deleteRepositoryById = vi.fn();
 vi.mock('../../git/index.ts', () => ({
   getGitProvider: () => ({
     getTeam: (...a: unknown[]) => getTeam(...a),
@@ -78,6 +79,7 @@ vi.mock('../../git/index.ts', () => ({
     getLoginById: (...a: unknown[]) => getLoginById(...a),
     getRepositoryById: (...a: unknown[]) => getRepositoryById(...a),
     deleteRepository: (...a: unknown[]) => deleteRepository(...a),
+    deleteRepositoryById: (...a: unknown[]) => deleteRepositoryById(...a),
   }),
 }));
 
@@ -463,6 +465,14 @@ describe('team.create', () => {
 });
 
 describe('teamAdmin.deleteTeam', () => {
+  // clearAllMocks keeps implementations: each test starts from a provider
+  // where every call succeeds.
+  beforeEach(() => {
+    for (const mock of [deleteTeam, getRepositoryById, deleteRepository, deleteRepositoryById]) {
+      mock.mockReset();
+    }
+  });
+
   it('leaves the provider team alone unless asked, and removes the local row', async () => {
     const result = await teamAdmin.deleteTeam({
       actor: null,
@@ -491,6 +501,8 @@ describe('teamAdmin.deleteTeam', () => {
       removedFromProvider: true,
       reposDeleted: 0,
       deletedRepoNames: [],
+      providerReposDeleted: 0,
+      providerReposLeft: {},
       audit: NO_AUDIT,
     });
   });
@@ -651,6 +663,146 @@ describe('teamAdmin.deleteTeam', () => {
       })
     ).rejects.toThrow('forbidden');
     expect(teamDeleteBySlug).not.toHaveBeenCalled();
+  });
+
+  it('looks every repo up first: a failed second lookup leaves the first repo and the team', async () => {
+    teamFindByIdWithRepositories.mockResolvedValue({
+      git_repos: [
+        { id: 'r1', name: 'hw1-blue-team', provider_id: '111' },
+        { id: 'r2', name: 'hw2-blue-team', provider_id: '222' },
+      ],
+    });
+    getRepositoryById.mockImplementation(async (id: string) => {
+      if (id === '111') return { name: 'hw1-blue-team', namespace: 'cs1-org' };
+      throw Object.assign(new Error('bad gateway'), { status: 502 });
+    });
+
+    await expect(
+      teamAdmin.deleteTeam({
+        actor: null,
+        classroomId: 'class-1',
+        slugOrId: 'blue-team',
+        deleteOnProvider: true,
+      })
+    ).rejects.toThrow('bad gateway');
+    expect(getRepositoryById.mock.calls).toEqual([['111'], ['222']]);
+    expect(deleteTeam).not.toHaveBeenCalled();
+    expect(deleteRepository).not.toHaveBeenCalled();
+    expect(teamDeleteBySlug).not.toHaveBeenCalled();
+  });
+
+  it('compares the owner by the Github organization id, so a renamed organization still matches', async () => {
+    classroomFindById.mockResolvedValue({
+      ...CLASSROOM,
+      git_organization: { ...CLASSROOM.git_organization, provider_id: '9001' },
+    });
+    teamFindByIdWithRepositories.mockResolvedValue({
+      git_repos: [
+        { id: 'r1', name: 'hw1-blue-team', provider_id: '111' },
+        { id: 'r2', name: 'hw2-blue-team', provider_id: '222' },
+      ],
+    });
+    getRepositoryById.mockImplementation(async (id: string) =>
+      id === '111'
+        ? // The organization was renamed: the stored login is stale, the id is not.
+          { name: 'hw1-blue-team', namespace: 'cs1-org-2026', namespaceId: '9001' }
+        : // Same login, another organization: not this class's.
+          { name: 'hw2-blue-team', namespace: 'cs1-org', namespaceId: '5555' }
+    );
+
+    const result = await teamAdmin.deleteTeam({
+      actor: null,
+      classroomId: 'class-1',
+      slugOrId: 'blue-team',
+      deleteOnProvider: true,
+    });
+
+    expect(deleteRepository.mock.calls).toEqual([['cs1-org-2026', 'hw1-blue-team']]);
+    expect(result.providerReposDeleted).toBe(1);
+    expect(result.providerReposLeft).toEqual({ elsewhere: 1 });
+  });
+
+  describe('on Gitlab', () => {
+    const GITLAB_CLASSROOM = {
+      id: 'class-1',
+      slug: 'cs1-25f',
+      git_namespace: 'school/cs1-25f',
+      git_organization: {
+        id: 'org-1',
+        login: 'school',
+        provider: 'GITLAB',
+        provider_id: 'inst-1:42',
+        gitlab_instance_id: 'inst-1',
+      },
+    };
+    beforeEach(() => classroomFindById.mockResolvedValue(GITLAB_CLASSROOM));
+
+    it('deletes by id in the projects subgroup, and counts what it left and why', async () => {
+      teamFindByIdWithRepositories.mockResolvedValue({
+        git_repos: [
+          { id: 'r1', name: 'hw1-blue-team', provider_id: 'inst-1:111' },
+          { id: 'r2', name: 'hw2-blue-team', provider_id: 'inst-1:222' },
+          { id: 'r3', name: 'hw3-blue-team', provider_id: 'inst-1:333' },
+          { id: 'r4', name: 'hw4-blue-team', provider_id: 'inst-1:444' },
+          { id: 'r5', name: 'hw5-blue-team', provider_id: 'inst-1:555' },
+        ],
+      });
+      getRepositoryById.mockImplementation(async (id: string) => {
+        if (id === '111') return { name: 'hw1-renamed', namespace: 'School/CS1-25f/projects' };
+        if (id === '222')
+          return { name: 'hw2', namespace: 'school/cs1-25f/projects', pendingDeletion: true };
+        if (id === '333') return { name: 'hw3', namespace: 'school/other/projects' };
+        if (id === '444') return { name: 'hw4', namespace: 'school/cs1-25f/projects' };
+        return null;
+      });
+      // 444 went between the lookup and the delete.
+      deleteRepositoryById.mockImplementation(async (id: string) => {
+        if (id === '444') throw notFound();
+      });
+
+      const result = await teamAdmin.deleteTeam({
+        actor: null,
+        classroomId: 'class-1',
+        slugOrId: 'blue-team',
+        deleteOnProvider: true,
+      });
+
+      expect(getRepositoryById.mock.calls).toEqual([['111'], ['222'], ['333'], ['444'], ['555']]);
+      expect(deleteTeam).toHaveBeenCalledWith('school/cs1-25f/teams', 'blue-team');
+      expect(deleteRepositoryById.mock.calls).toEqual([['111'], ['444']]);
+      expect(deleteRepository).not.toHaveBeenCalled();
+      expect(teamDeleteBySlug).toHaveBeenCalledWith('class-1', 'blue-team');
+      expect(result.providerReposDeleted).toBe(1);
+      expect(result.providerReposLeft).toEqual({
+        pending_deletion: 1,
+        elsewhere: 1,
+        not_found: 2,
+      });
+    });
+
+    it('refuses a repo id of another Gitlab instance before anything is deleted', async () => {
+      teamFindByIdWithRepositories.mockResolvedValue({
+        git_repos: [
+          { id: 'r1', name: 'hw1-blue-team', provider_id: 'inst-1:111' },
+          // A gitlab.com id on a self-managed classroom.
+          { id: 'r2', name: 'hw2-blue-team', provider_id: '222' },
+        ],
+      });
+      getRepositoryById.mockResolvedValue({ name: 'hw1', namespace: 'school/cs1-25f/projects' });
+
+      await expect(
+        teamAdmin.deleteTeam({
+          actor: null,
+          classroomId: 'class-1',
+          slugOrId: 'blue-team',
+          deleteOnProvider: true,
+        })
+      ).rejects.toThrow("not one of this organization's Gitlab instance");
+      expect(getRepositoryById.mock.calls).toEqual([['111']]);
+      expect(deleteTeam).not.toHaveBeenCalled();
+      expect(deleteRepositoryById).not.toHaveBeenCalled();
+      expect(teamDeleteBySlug).not.toHaveBeenCalled();
+    });
   });
 });
 

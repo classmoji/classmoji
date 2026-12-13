@@ -432,6 +432,28 @@ describe('deleteRepository', () => {
     expect(mocks.recordForActor).not.toHaveBeenCalled();
   });
 
+  it('records the provider delete it made when another delete removed the row meanwhile', async () => {
+    mocks.findGitRepoInClassroom.mockResolvedValueOnce(ROW).mockResolvedValueOnce(null);
+    mocks.deleteInClassroom.mockRejectedValue(new Error('Git repo not found in classroom'));
+
+    await expect(deleteIt()).resolves.toEqual({
+      audit: { recorded: 1, failed: 0 },
+      providerSkipped: null,
+      alreadyDeleted: true,
+    });
+    expect(mocks.deleteRepository).toHaveBeenCalledWith('acme', 'lab-1-alice');
+    expect(mocks.recordForActor).toHaveBeenCalledExactlyOnceWith(
+      ACTOR,
+      expect.objectContaining({
+        classroomId: 'class-1',
+        resourceType: 'REPOSITORY',
+        resourceId: 'gr-1',
+        action: 'DELETE',
+        data: { repository_id: 'repo-1', deleted_from_provider: true, row_already_deleted: true },
+      })
+    );
+  });
+
   it('throws a row delete failure while the row is still there', async () => {
     mocks.deleteInClassroom.mockRejectedValue(new Error('connection reset'));
 
@@ -583,5 +605,43 @@ describe('deleteRepository', () => {
 
     expect(result).toMatchObject({ alreadyDeleted: true });
     expect(mocks.recordForActor).not.toHaveBeenCalled();
+  });
+
+  it("records a submission delete's provider delete when another delete removed the row meanwhile", async () => {
+    mocks.findGitRepoInClassroom.mockResolvedValueOnce(ROW).mockResolvedValueOnce(null);
+    mocks.deleteInClassroom.mockRejectedValue(new Error('Git repo not found in classroom'));
+
+    const result = await HelperService.deleteSubmission({
+      classroomId: 'class-1',
+      submission: {
+        id: 'ra-1',
+        assignment_id: 'a-1',
+        git_repo: { id: 'gr-1', name: 'lab-1-alice' },
+      },
+      repository: { gitOrganization: ORG },
+      actor: ACTOR,
+    } as never);
+
+    expect(result).toEqual({
+      audit: { recorded: 1, failed: 0 },
+      providerSkipped: null,
+      alreadyDeleted: true,
+    });
+    expect(mocks.deleteRepository).toHaveBeenCalledWith('acme', 'lab-1-alice');
+    expect(mocks.recordForActor).toHaveBeenLastCalledWith(
+      ACTOR,
+      expect.objectContaining({
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        resourceId: 'ra-1',
+        action: 'DELETE',
+        data: {
+          assignment_id: 'a-1',
+          git_repo_id: 'gr-1',
+          repository_deleted: true,
+          deleted_from_provider: true,
+          row_already_deleted: true,
+        },
+      })
+    );
   });
 });

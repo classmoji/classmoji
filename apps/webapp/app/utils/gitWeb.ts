@@ -3,6 +3,7 @@ export {
   gitWeb,
   gitTerms,
   repoDeleteMessage,
+  reposLeftNote,
   gitContextFor,
   type GitWebContext,
   type ClassroomLike,

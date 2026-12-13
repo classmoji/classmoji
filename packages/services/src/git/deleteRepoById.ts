@@ -1,35 +1,22 @@
 import { parseGitlabId, type RepoDeleteSkip } from '@classmoji/utils';
-import type { GitProvider } from './GitProvider.ts';
+import type { GitProvider, RepositoryById } from './GitProvider.ts';
 
 interface RepoDeleteOrganization {
   provider: string;
   gitlab_instance_id?: string | null;
 }
 
-/**
- * Delete on Github or Gitlab the repository a GitRepo row names, found by the
- * provider id stored on the row, never by the stored name (which a rename
- * frees for another repository).
- *
- * - On Gitlab the stored id must be one of the organization's instance, or it
- *   throws and nothing is touched.
- * - It is deleted only when it is still in `namespace` (compared by
- *   `namespaceId` when given, so a renamed organization still matches) and not
- *   already waiting to be deleted: Gitlab by its id, Github (no delete by id)
- *   by the owner and name the lookup returned.
- * - Otherwise it is left, and the answer says why (`skipped`). A 404 on the
- *   delete itself means it went since the lookup (another delete got there
- *   first): `not_found`.
- *
- * Any other failure throws, so the caller keeps its row.
- */
-export const deleteProviderRepoById = async ({
-  gitProvider,
-  gitOrganization,
-  providerId,
-  namespace,
-  namespaceId,
-}: {
+/** Where a GitRepo row's repository is on the provider, and whether it may be deleted. */
+export interface LocatedRepo {
+  /** The id the provider gave it (raw on Gitlab, not instance-scoped). */
+  id: string;
+  /** What the lookup found; null when no repository has that id. */
+  found: RepositoryById | null;
+  /** Why it must be left; null when it may be deleted. */
+  skipped: RepoDeleteSkip | null;
+}
+
+interface LocateArgs {
   gitProvider: GitProvider;
   gitOrganization: RepoDeleteOrganization;
   /** As stored on the GitRepo row (instance-scoped on a self-managed Gitlab). */
@@ -38,10 +25,31 @@ export const deleteProviderRepoById = async ({
   namespace: string;
   /** The id of that org, when known (Github: the organization's provider id). */
   namespaceId?: string | null;
-}): Promise<{ deleted: boolean; skipped: RepoDeleteSkip | null }> => {
-  const isGitlab = gitOrganization.provider === 'GITLAB';
+}
+
+/**
+ * Find on Github or Gitlab the repository a GitRepo row names, by the
+ * provider id stored on the row, never by the stored name (which a rename
+ * frees for another repository). Deletes nothing.
+ *
+ * - On Gitlab the stored id must be one of the organization's instance, or it
+ *   throws.
+ * - It may be deleted only when it is still in `namespace` (compared by
+ *   `namespaceId` when given, so a renamed organization still matches) and not
+ *   already waiting to be deleted; otherwise `skipped` says why. No repository
+ *   with that id (deleted, or out of the app's reach) is `not_found`.
+ *
+ * Any other failure throws.
+ */
+export const locateProviderRepo = async ({
+  gitProvider,
+  gitOrganization,
+  providerId,
+  namespace,
+  namespaceId,
+}: LocateArgs): Promise<LocatedRepo> => {
   let id = providerId;
-  if (isGitlab) {
+  if (gitOrganization.provider === 'GITLAB') {
     const { instanceId, rawId } = parseGitlabId(providerId);
     if (instanceId !== (gitOrganization.gitlab_instance_id ?? null)) {
       throw new Error(`Repo id ${providerId} is not one of this organization's Gitlab instance`);
@@ -50,17 +58,37 @@ export const deleteProviderRepoById = async ({
   }
 
   const found = await gitProvider.getRepositoryById(id);
-  if (!found) return { deleted: false, skipped: 'not_found' };
+  if (!found) return { id, found, skipped: 'not_found' };
   const here =
     namespaceId && found.namespaceId
       ? found.namespaceId === String(namespaceId)
       : found.namespace.toLowerCase() === namespace.toLowerCase();
-  if (!here) return { deleted: false, skipped: 'elsewhere' };
-  if (found.pendingDeletion) return { deleted: false, skipped: 'pending_deletion' };
+  if (!here) return { id, found, skipped: 'elsewhere' };
+  if (found.pendingDeletion) return { id, found, skipped: 'pending_deletion' };
+  return { id, found, skipped: null };
+};
 
+/**
+ * Delete a repository `locateProviderRepo` found deletable: Gitlab by its id,
+ * Github (no delete by id) by the owner and name the lookup returned. One it
+ * said to leave is left. A 404 on the delete means it went since the lookup
+ * (another delete got there first): `not_found`. Any other failure throws.
+ */
+export const deleteLocatedRepo = async ({
+  gitProvider,
+  gitOrganization,
+  located,
+}: {
+  gitProvider: GitProvider;
+  gitOrganization: RepoDeleteOrganization;
+  located: LocatedRepo;
+}): Promise<{ deleted: boolean; skipped: RepoDeleteSkip | null }> => {
+  if (located.skipped || !located.found) {
+    return { deleted: false, skipped: located.skipped ?? 'not_found' };
+  }
   try {
-    if (isGitlab) await gitProvider.deleteRepositoryById(id);
-    else await gitProvider.deleteRepository(found.namespace, found.name);
+    if (gitOrganization.provider === 'GITLAB') await gitProvider.deleteRepositoryById(located.id);
+    else await gitProvider.deleteRepository(located.found.namespace, located.found.name);
   } catch (error: unknown) {
     if ((error as { status?: unknown } | null)?.status === 404) {
       return { deleted: false, skipped: 'not_found' };
@@ -69,3 +97,16 @@ export const deleteProviderRepoById = async ({
   }
   return { deleted: true, skipped: null };
 };
+
+/**
+ * `locateProviderRepo`, then `deleteLocatedRepo`: delete the repository a
+ * GitRepo row names, by its stored id, or say why it was left.
+ */
+export const deleteProviderRepoById = async (
+  args: LocateArgs
+): Promise<{ deleted: boolean; skipped: RepoDeleteSkip | null }> =>
+  deleteLocatedRepo({
+    gitProvider: args.gitProvider,
+    gitOrganization: args.gitOrganization,
+    located: await locateProviderRepo(args),
+  });

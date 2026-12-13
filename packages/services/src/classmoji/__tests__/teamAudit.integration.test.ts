@@ -37,6 +37,8 @@ const provider = vi.hoisted(() => ({
   /** Github account ids the provider no longer knows. */
   goneAccounts: new Set<string>(),
   removeTeamMember: vi.fn(async () => undefined),
+  /** What a lookup by repo id finds; an id not here is not found. */
+  reposById: new Map<string, { name: string; namespace: string; pendingDeletion: boolean }>(),
 }));
 vi.mock('../../git/index.ts', async importOriginal => ({
   ...(await importOriginal<typeof import('../../git/index.ts')>()),
@@ -55,6 +57,7 @@ vi.mock('../../git/index.ts', async importOriginal => ({
     },
     deleteTeam: async () => undefined,
     deleteRepository: async () => undefined,
+    getRepositoryById: async (id: string) => provider.reposById.get(id) ?? null,
     updateRepo: async () => undefined,
     addTeamMember: async () => undefined,
     removeTeamMember: provider.removeTeamMember,
@@ -498,6 +501,56 @@ describe.skipIf(!RUN)('team services write their audit rows (integration)', () =
       prisma.gitRepo
         .findMany({ where: { id: { in: ids } }, select: { name: true } })
         .then(rows => rows.map(r => r.name).sort());
+
+    it('a delete on the provider records how many repositories it deleted and, by reason, left', async () => {
+      const { team } = await linkedTeam('Gone');
+      const rows = await prisma.gitRepo.findMany({
+        where: { team_id: team.id },
+        select: { provider_id: true },
+        orderBy: { name: 'asc' },
+      });
+      const login = `ta-${suite}`;
+      // One deletable, one already waiting to be deleted, one not found.
+      provider.reposById.set(rows[0].provider_id, {
+        name: 'a',
+        namespace: login,
+        pendingDeletion: false,
+      });
+      provider.reposById.set(rows[1].provider_id, {
+        name: 'b',
+        namespace: login,
+        pendingDeletion: true,
+      });
+
+      try {
+        const deleted = await newRows(X, () =>
+          teamAdmin.deleteTeam({
+            classroomId: X.classroomId,
+            slugOrId: team.id,
+            deleteOnProvider: true,
+            actor: webActor(X, 'web:teams.delete'),
+          })
+        );
+        expect(deleted.rows.map(r => r.data)).toEqual([
+          {
+            tool: 'web:teams.delete',
+            team_id: team.id,
+            slug: team.slug,
+            removed_from_provider: true,
+            repos_deleted: 3,
+            deleted_repo_names: expect.any(Array),
+            provider_repos_deleted: 1,
+            provider_repos_left: { pending_deletion: 1, not_found: 1 },
+          },
+        ]);
+        expect(deleted.value).toMatchObject({
+          providerReposDeleted: 1,
+          providerReposLeft: { pending_deletion: 1, not_found: 1 },
+        });
+      } finally {
+        provider.reposById.clear();
+      }
+    });
 
     it('counts the repositories it renamed; the same name again writes no row', async () => {
       const { team, repos, unrelated } = await linkedTeam('Linked');

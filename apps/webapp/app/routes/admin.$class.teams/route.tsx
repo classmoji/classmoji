@@ -13,6 +13,8 @@ import { auditActor } from '~/utils/auditActor.server';
 import { recordView } from '~/utils/viewAudit.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { isGitLabClassroom } from '~/utils/gitlabGuard.server';
+import { reposLeftNote } from '~/utils/gitWeb';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
@@ -121,7 +123,9 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
           emptyText={
             deferredQuery ? (
               <div className="text-center py-8 text-ink-3">
-                <div className="font-medium">No teams found matching &quot;{deferredQuery}&quot;</div>
+                <div className="font-medium">
+                  No teams found matching &quot;{deferredQuery}&quot;
+                </div>
                 <div className="text-sm">Try adjusting your search terms.</div>
               </div>
             ) : (
@@ -160,14 +164,15 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   const data = await request.json();
   const { team, deleteOnGitHub } = data;
 
+  let providerReposLeft = {};
   try {
     // The team service records the delete (TEAMS / DELETE).
-    await ClassmojiService.teamAdmin.deleteTeam({
+    ({ providerReposLeft = {} } = await ClassmojiService.teamAdmin.deleteTeam({
       classroomId: classroom.id,
       slugOrId: team.slug,
       deleteOnProvider: deleteOnGitHub === true,
       actor: await auditActor(request, gate, 'web:teams.delete'),
-    });
+    }));
   } catch (error: unknown) {
     if (error instanceof TeamServiceError) {
       return {
@@ -178,8 +183,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     throw error;
   }
 
+  // Repos the provider delete left, and why: a note that stays on screen.
+  const info = reposLeftNote(providerReposLeft, isGitLabClassroom(classroom));
   return {
     success: 'Team deleted successfully',
+    ...(info ? { info } : {}),
     action: ActionTypes.DELETE_TEAM,
   };
 };

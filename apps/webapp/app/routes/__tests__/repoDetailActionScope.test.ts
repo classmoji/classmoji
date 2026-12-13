@@ -213,7 +213,7 @@ describe('repository page: deleteRepo', () => {
       action: 'delete-repo',
       success: 'Removed from Classmoji',
       // An info note stays on screen until closed; a success closes by itself.
-      info: 'The repository was already gone from Github.',
+      info: "Classmoji can't reach the repository on Github (it was deleted, or the app lost access to it), so it was left as it was.",
       providerSkipped: 'not_found',
     });
   });

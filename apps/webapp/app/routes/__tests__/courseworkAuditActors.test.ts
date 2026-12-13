@@ -206,6 +206,26 @@ describe('team pages', () => {
     });
   });
 
+  it('delete on Github: says which team repositories were left there, and why', async () => {
+    mocks.deleteTeam.mockResolvedValue({
+      id: 't-1',
+      audit: AUDIT,
+      providerReposDeleted: 1,
+      providerReposLeft: { pending_deletion: 2 },
+    });
+    const result = await postJson(
+      teams.action as Action,
+      '/admin/cs1/teams',
+      { class: 'cs1' },
+      { team: { slug: 'red' }, deleteOnGitHub: true }
+    );
+    expect(result).toEqual({
+      success: 'Team deleted successfully',
+      info: "2 of the team's repositories were already waiting to be deleted.",
+      action: 'delete-team',
+    });
+  });
+
   it('remove member, add tags, rename: each hands its actor to the team service', async () => {
     mocks.removeTeamMember.mockResolvedValue({ removed: true, audit: AUDIT });
     mocks.addTeamTags.mockResolvedValue({ added: ['tag-1'], failed: [], audit: AUDIT });

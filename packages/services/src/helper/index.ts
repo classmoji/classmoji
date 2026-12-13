@@ -471,7 +471,10 @@ class HelperService {
    * With `classroomId` the row is read in that classroom only: a row of
    * another classroom is refused (throws) with nothing touched, and a row
    * already gone (another delete got there first) is answered
-   * `alreadyDeleted`, with nothing done and no audit row.
+   * `alreadyDeleted`, with nothing done and no audit row. When the row goes
+   * between that read and its delete, after this call deleted the provider's
+   * repo, the answer is `alreadyDeleted` too, and that change is recorded
+   * (`deleted_from_provider`, `row_already_deleted`).
    *
    * On the provider the repo is found by the id stored on its row, never by
    * its stored name (`deleteProviderRepoById`), so a rename is followed. Only
@@ -492,13 +495,16 @@ class HelperService {
   /** `deleteRepository`, also answering what went, for `deleteSubmission`'s row. */
   private static async deleteRepositoryAndSnapshot(
     payload: DeleteRepositoryPayload
-  ): Promise<RepositoryDeleteOutcome & { removed: RemovedRepositoryRows | null }> {
+  ): Promise<
+    RepositoryDeleteOutcome & { removed: RemovedRepositoryRows | null; deletedOnProvider: boolean }
+  > {
     const { id, classroomId, gitOrganization, deleteFromGithub } = payload;
     const alreadyDeleted = {
       audit: NO_SERVICE_AUDIT,
       removed: null,
       providerSkipped: null,
       alreadyDeleted: true,
+      deletedOnProvider: false,
     };
     let removed: RemovedRepositoryRows | null = null;
     let deletedOnProvider = false;
@@ -553,9 +559,22 @@ class HelperService {
           ));
         } catch (error: unknown) {
           // Gone since the read above: another delete got there first, and
-          // its audit row records the delete.
+          // its audit row records the row's delete.
           if (await ClassmojiService.gitRepo.findByIdInClassroom(id, classroomId)) throw error;
-          return alreadyDeleted;
+          if (!deletedOnProvider) return alreadyDeleted;
+          // This call still deleted the provider's repo: that change is recorded.
+          const audit = await recordForActor(payload.actor, {
+            classroomId,
+            resourceType: 'REPOSITORY',
+            resourceId: id,
+            action: 'DELETE',
+            data: {
+              repository_id: payload.repositoryId ?? null,
+              deleted_from_provider: true,
+              row_already_deleted: true,
+            },
+          });
+          return { ...alreadyDeleted, audit, deletedOnProvider: true };
         }
       } else if (id) {
         await ClassmojiService.gitRepo.deleteById(id);
@@ -565,7 +584,13 @@ class HelperService {
       throw error;
     }
     if (!id || !classroomId) {
-      return { audit: NO_SERVICE_AUDIT, removed, providerSkipped, alreadyDeleted: false };
+      return {
+        audit: NO_SERVICE_AUDIT,
+        removed,
+        providerSkipped,
+        alreadyDeleted: false,
+        deletedOnProvider,
+      };
     }
     const audit = await recordForActor(payload.actor, {
       classroomId,
@@ -579,7 +604,7 @@ class HelperService {
         ...removed,
       },
     });
-    return { audit, removed, providerSkipped, alreadyDeleted: false };
+    return { audit, removed, providerSkipped, alreadyDeleted: false, deletedOnProvider };
   }
 
   /**
@@ -594,7 +619,9 @@ class HelperService {
    * snapshots, read under the row lock in the delete's own transaction; for a
    * repository, the totals over all of its submissions and their count).
    * With `repository`, a repository already gone (another delete got there
-   * first) is answered `alreadyDeleted`, with nothing done and no audit row.
+   * first) is answered `alreadyDeleted`, with no audit row unless this call
+   * deleted the provider's repo (then `deleted_from_provider`,
+   * `row_already_deleted`).
    */
   static async deleteSubmission(
     payload: DeleteSubmissionPayload
@@ -604,17 +631,36 @@ class HelperService {
     let providerSkipped: ProviderSkip | null = null;
     if (repository) {
       let alreadyDeleted: boolean;
-      ({ removed, providerSkipped, alreadyDeleted } = await this.deleteRepositoryAndSnapshot({
-        id: submission.git_repo.id,
-        name: submission.git_repo.name,
-        gitOrganization: repository.gitOrganization,
-        deleteFromGithub: true,
-        // The row goes only if it belongs to this classroom.
-        classroomId,
-        // The submission's own row below records the repository's delete.
-        actor: null,
-      }));
-      if (alreadyDeleted) return { audit: NO_SERVICE_AUDIT, providerSkipped, alreadyDeleted };
+      let deletedOnProvider: boolean;
+      ({ removed, providerSkipped, alreadyDeleted, deletedOnProvider } =
+        await this.deleteRepositoryAndSnapshot({
+          id: submission.git_repo.id,
+          name: submission.git_repo.name,
+          gitOrganization: repository.gitOrganization,
+          deleteFromGithub: true,
+          // The row goes only if it belongs to this classroom.
+          classroomId,
+          // The submission's own row below records the repository's delete.
+          actor: null,
+        }));
+      if (alreadyDeleted) {
+        if (!deletedOnProvider) return { audit: NO_SERVICE_AUDIT, providerSkipped, alreadyDeleted };
+        // This call still deleted the provider's repo: that change is recorded.
+        const audit = await recordForActor(actor, {
+          classroomId,
+          resourceType: 'GIT_REPO_ASSIGNMENT',
+          resourceId: submission.id,
+          action: 'DELETE',
+          data: {
+            assignment_id: submission.assignment_id,
+            git_repo_id: submission.git_repo.id,
+            repository_deleted: true,
+            deleted_from_provider: true,
+            row_already_deleted: true,
+          },
+        });
+        return { audit, providerSkipped: null, alreadyDeleted };
+      }
     } else {
       ({ removed } = await ClassmojiService.gitRepoAssignment.deleteWithSnapshot(submission.id));
     }

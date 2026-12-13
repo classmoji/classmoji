@@ -374,6 +374,66 @@ describe('team_delete', () => {
       'hw3-team-rocket',
     ]);
     expect(payload.message).toContain('3 linked repository record(s)');
+    expect(payload.message).toContain('The Github repositories themselves remain.');
+    expect(payload).not.toHaveProperty('provider_repos_deleted');
+  });
+
+  it('with delete_on_github, says how many repos went on Github and why the rest were left', async () => {
+    mocks.deleteTeam.mockResolvedValue({
+      audit: WRITTEN,
+      id: 'team-1',
+      name: 'Team Rocket',
+      slug: 'team-rocket',
+      removedFromProvider: true,
+      reposDeleted: 3,
+      deletedRepoNames: ['hw1-team-rocket', 'hw2-team-rocket', 'hw3-team-rocket'],
+      providerReposDeleted: 1,
+      providerReposLeft: { not_found: 1, elsewhere: 1 },
+    });
+
+    const payload = parse(await teamDeleteTool.handler({ ...ARGS, delete_on_github: true }, CTX));
+    expect(payload).toMatchObject({
+      provider_repos_deleted: 1,
+      provider_repos_left: { not_found: 1, elsewhere: 1 },
+    });
+    expect(payload.message).toContain('1 of them was deleted on Github.');
+    expect(payload.message).toContain(
+      "Classmoji can't reach one of the team's repositories on Github"
+    );
+    expect(payload.message).toContain(
+      "One of the team's repositories is in another organization now, so it was left there."
+    );
+    expect(payload.message).not.toContain('and on GitHub');
+  });
+
+  it('uses Gitlab words on a Gitlab classroom', async () => {
+    mocks.deleteTeam.mockResolvedValue({
+      audit: WRITTEN,
+      id: 'team-1',
+      name: 'Team Rocket',
+      slug: 'team-rocket',
+      removedFromProvider: true,
+      reposDeleted: 2,
+      deletedRepoNames: ['hw1-team-rocket', 'hw2-team-rocket'],
+      providerReposDeleted: 0,
+      providerReposLeft: { elsewhere: 2 },
+    });
+    const gitlabCtx = {
+      ...CTX,
+      classroom: {
+        ...CTX.classroom,
+        classroom: { settings: {}, git_organization: { provider: 'GITLAB' } },
+      },
+    } as unknown as ToolContext;
+
+    const payload = parse(
+      await teamDeleteTool.handler({ ...ARGS, delete_on_github: true }, gitlabCtx)
+    );
+    expect(payload.message).toContain("Team 'team-rocket' was deleted on Gitlab");
+    expect(payload.message).toContain('0 of them were deleted on Gitlab.');
+    expect(payload.message).toContain(
+      "2 of the team's repositories are in another group now, so they were left there."
+    );
   });
 
   it('refuses an unknown / cross-classroom team and audits nothing', async () => {

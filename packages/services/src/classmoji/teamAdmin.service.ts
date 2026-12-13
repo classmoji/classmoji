@@ -37,12 +37,12 @@ import getPrisma, {
   whereGitUsername,
   type GitUsernameScope,
 } from '@classmoji/database';
-import { withLogin } from '@classmoji/utils';
+import { withLogin, type RepoDeleteSkip } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import type { GitProvider as GitProviderEnum } from '@classmoji/database/client';
 
 import { getGitProvider } from '../git/index.ts';
-import { deleteProviderRepoById } from '../git/deleteRepoById.ts';
+import { deleteLocatedRepo, locateProviderRepo, type LocatedRepo } from '../git/deleteRepoById.ts';
 import type { GitHubProvider } from '../git/GitHubProvider.ts';
 import { sleep } from './sleep.ts';
 import { repoNamespace, scopeGitlabId, teamsNamespace } from '@classmoji/utils';
@@ -137,6 +137,10 @@ export interface DeleteTeamResult {
   reposDeleted: number;
   /** Names of those repositories, capped at MAX_REPORTED_REPO_NAMES. */
   deletedRepoNames: string[];
+  /** With the provider delete: how many of those repositories went on the provider too. */
+  providerReposDeleted: number;
+  /** With the provider delete: how many were left there, by why (none: empty). */
+  providerReposLeft: Partial<Record<RepoDeleteSkip, number>>;
   audit: ServiceAudit;
 }
 
@@ -615,8 +619,18 @@ export const createTeam = async ({
  * grades and analytics with them), so they are counted BEFORE the delete and
  * reported back: callers cannot describe what a delete cost afterwards.
  *
+ * With `deleteOnProvider`, every team repo is looked up by the id on its row
+ * first (`locateProviderRepo`), before anything is deleted, so a bad row or a
+ * failed lookup throws with nothing deleted. Then the provider team goes, then
+ * each repo still in the class's namespace (never by its stored name, which a
+ * rename frees for another repo); one already gone, moved elsewhere or
+ * waiting to be deleted is left, and counted by why. Any other failure throws
+ * with the local rows kept, so the delete can be run again.
+ *
  * Recorded for `actor`: TEAMS / DELETE on the team, with `team_id`, `slug`,
- * `removed_from_provider`, `repos_deleted` and `deleted_repo_names`.
+ * `removed_from_provider`, `repos_deleted` and `deleted_repo_names`, and with
+ * the provider delete `provider_repos_deleted` and `provider_repos_left`
+ * (counts by reason).
  */
 export const deleteTeam = async ({
   classroomId,
@@ -645,7 +659,24 @@ export const deleteTeam = async ({
     .map((repo: { name: string }) => repo.name);
 
   let removedFromProvider = false;
+  let providerReposDeleted = 0;
+  const providerReposLeft: Partial<Record<RepoDeleteSkip, number>> = {};
   if (deleteOnProvider) {
+    // Every lookup before any delete: a bad row or a failed lookup throws
+    // with the team and every repo still in place.
+    const located: LocatedRepo[] = [];
+    for (const repo of repositories as Array<{ provider_id: string }>) {
+      located.push(
+        await locateProviderRepo({
+          gitProvider,
+          gitOrganization,
+          providerId: repo.provider_id,
+          namespace: reposParent,
+          namespaceId: gitOrganization.provider === 'GITHUB' ? gitOrganization.provider_id : null,
+        })
+      );
+    }
+
     removedFromProvider = true;
     try {
       await gitProvider.deleteTeam(orgLogin, team.slug);
@@ -653,17 +684,14 @@ export const deleteTeam = async ({
       if (!isProviderNotFound(error)) throw error;
       removedFromProvider = false;
     }
-    // Each by the id on its row, never its stored name: a renamed repo's old
-    // name may be another repo's now. One already gone, moved elsewhere or
-    // waiting to be deleted is left.
-    for (const repo of repositories as Array<{ provider_id: string }>) {
-      await deleteProviderRepoById({
+    for (const repo of located) {
+      const { deleted, skipped } = await deleteLocatedRepo({
         gitProvider,
         gitOrganization,
-        providerId: repo.provider_id,
-        namespace: reposParent,
-        namespaceId: gitOrganization.provider === 'GITHUB' ? gitOrganization.provider_id : null,
+        located: repo,
       });
+      if (deleted) providerReposDeleted += 1;
+      else if (skipped) providerReposLeft[skipped] = (providerReposLeft[skipped] ?? 0) + 1;
     }
   }
 
@@ -680,6 +708,12 @@ export const deleteTeam = async ({
       removed_from_provider: removedFromProvider,
       repos_deleted: repositories.length,
       deleted_repo_names: deletedRepoNames,
+      ...(deleteOnProvider
+        ? {
+            provider_repos_deleted: providerReposDeleted,
+            provider_repos_left: providerReposLeft,
+          }
+        : {}),
     },
   });
 
@@ -690,6 +724,8 @@ export const deleteTeam = async ({
     removedFromProvider,
     reposDeleted: repositories.length,
     deletedRepoNames,
+    providerReposDeleted,
+    providerReposLeft,
     audit,
   };
 };

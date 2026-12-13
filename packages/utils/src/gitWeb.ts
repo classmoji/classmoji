@@ -109,18 +109,49 @@ export function repoDeleteMessage(
   isGitLab: boolean,
   deleted: string
 ): { success: string; info?: string } {
+  if (!skipped) return { success: deleted };
+  return { success: 'Removed from Classmoji', info: repoLeftSentence(skipped, isGitLab) };
+}
+
+/**
+ * Why a repository delete left a repository on Github or Gitlab, as one
+ * sentence: about "the repository", or, with `count`, about that many of a
+ * team's repositories.
+ */
+export function repoLeftSentence(skip: RepoDeleteSkip, isGitLab: boolean, count?: number): string {
   const terms = gitTerms(isGitLab);
-  const left = (info: string) => ({ success: 'Removed from Classmoji', info });
-  switch (skipped) {
+  const one = count === undefined || count === 1;
+  const subject =
+    count === undefined
+      ? `the ${terms.repo}`
+      : count === 1
+        ? `one of the team's ${terms.repos}`
+        : `${count} of the team's ${terms.repos}`;
+  const Subject = subject.charAt(0).toUpperCase() + subject.slice(1);
+  const itWas = one ? 'it was' : 'they were';
+  switch (skip) {
     case 'not_found':
-      return left(`The ${terms.repo} was already gone from ${terms.platform}.`);
+      return `Classmoji can't reach ${subject} on ${terms.platform} (${itWas} deleted, or the app lost access to ${one ? 'it' : 'them'}), so ${itWas} left as ${itWas}.`;
     case 'elsewhere':
-      return left(`The ${terms.repo} is in another ${terms.org} now, so it was left there.`);
+      return `${Subject} ${one ? 'is' : 'are'} in another ${terms.org} now, so ${itWas} left there.`;
     case 'pending_deletion':
-      return left(`The ${terms.repo} was already waiting to be deleted.`);
-    default:
-      return { success: deleted };
+      return `${Subject} ${one ? 'was' : 'were'} already waiting to be deleted.`;
   }
+}
+
+/**
+ * Why a team delete left some of the team's repositories on Github or Gitlab,
+ * one sentence per reason; undefined when it left none.
+ */
+export function reposLeftNote(
+  left: Partial<Record<RepoDeleteSkip, number>>,
+  isGitLab: boolean
+): string | undefined {
+  const order: RepoDeleteSkip[] = ['not_found', 'elsewhere', 'pending_deletion'];
+  const sentences = order
+    .filter(skip => (left[skip] ?? 0) > 0)
+    .map(skip => repoLeftSentence(skip, isGitLab, left[skip]));
+  return sentences.length > 0 ? sentences.join(' ') : undefined;
 }
 
 export function gitWeb(ctx: GitWebContext) {
