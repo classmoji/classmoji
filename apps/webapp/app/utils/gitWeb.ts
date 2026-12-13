@@ -5,6 +5,7 @@ export {
   repoDeleteMessage,
   reposLeftNote,
   teamProviderDeleteNote,
+  teamProviderSkippedNote,
   gitContextFor,
   type GitWebContext,
   type ClassroomLike,

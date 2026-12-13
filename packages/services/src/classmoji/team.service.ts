@@ -34,6 +34,8 @@ interface TeamCreateWithMembershipAndTagPayload {
   tagId: string;
   /** The team's provider; GitLab teams are subgroups. Default Github. */
   provider?: 'GITHUB' | 'GITLAB';
+  /** Its Github team took the class-specific name (recorded as `class_specific_name`). */
+  classSpecificName?: boolean;
 }
 
 /**
@@ -326,14 +328,25 @@ export const findUserTeamByTag = async (classroomId: string, tagId: string, user
  * A team a student forms for themselves, with them as its first member and
  * the repository's tag, in one create. Recorded for `actor` after the write:
  * TEAMS / CREATE on the team, in team_create's shape (`team_id`, `slug`,
- * `is_visible`, `tags_added`, `tags_failed`) plus the member, `user_id`.
- * `actor: null`: no row.
+ * `is_visible`, `tags_added`, `tags_failed`) plus the member, `user_id`, and
+ * `class_specific_name: true` under the class-specific Github name.
+ * `actor: null`: no row. Called by `teamAdmin.createStudentTeam`, which makes
+ * the provider team first.
  */
 export const createWithMembershipAndTag = async (
   payload: TeamCreateWithMembershipAndTagPayload,
   actor: AuditActor | null
 ) => {
-  const { name, slug, classroomId, providerId, userId, tagId, provider = 'GITHUB' } = payload;
+  const {
+    name,
+    slug,
+    classroomId,
+    providerId,
+    userId,
+    tagId,
+    provider = 'GITHUB',
+    classSpecificName = false,
+  } = payload;
   const team = await getPrisma().team.create({
     data: {
       name,
@@ -362,6 +375,7 @@ export const createWithMembershipAndTag = async (
       tags_added: 1,
       tags_failed: 0,
       user_id: userId,
+      ...(classSpecificName ? { class_specific_name: true } : {}),
     },
   });
   return { team, audit };

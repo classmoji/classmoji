@@ -317,8 +317,8 @@ const REASON_COPY = (label: string): Record<string, { title: string; fix?: strin
     fix: `Classmoji can’t reach the repository listed in ${label}: it was deleted, moved, is waiting to be deleted, or the Classmoji app lost access to it. Restore it (or the app’s access) if you can, then Sync. If not, delete that student’s or team’s repository on this repository’s page in Classmoji (its submissions and grades go with it), then Sync to make a new one.`,
   },
   team_not_own: {
-    title: 'Team not found there',
-    fix: `The ${label} team on the team's name, listed, is not that Classmoji team's (renamed or deleted in ${label}, or brought in by an import), so the repository was not shared with it. Delete the team on the Teams page and create it again, then Sync.`,
+    title: `Team not linked on ${label}`,
+    fix: `The repository was made, but the team listed isn’t linked to a team on ${label}, so the repository wasn’t shared with it. Write to Classmoji support at ${SUPPORT_EMAIL} and we’ll link it.`,
   },
   timed_out: { title: 'Took too long' },
   unknown: { title: 'Something went wrong' },

@@ -57,6 +57,7 @@ vi.mock('@classmoji/database', async () => ({
 }));
 
 const getTeam = vi.fn();
+const getTeamById = vi.fn();
 const createTeam = vi.fn();
 const deleteTeam = vi.fn();
 const updateTeam = vi.fn();
@@ -70,6 +71,7 @@ const deleteRepositoryById = vi.fn();
 vi.mock('../../git/index.ts', () => ({
   getGitProvider: () => ({
     getTeam: (...a: unknown[]) => getTeam(...a),
+    getTeamById: (...a: unknown[]) => getTeamById(...a),
     createTeam: (...a: unknown[]) => createTeam(...a),
     deleteTeam: (...a: unknown[]) => deleteTeam(...a),
     updateTeam: (...a: unknown[]) => updateTeam(...a),
@@ -104,7 +106,9 @@ const teamDeleteBySlug = vi.fn();
 const teamFindBySlug = vi.fn();
 const teamFindByIdWithRepositories = vi.fn();
 const teamRenameAndRepos = vi.fn();
+const teamCreateWithMembershipAndTag = vi.fn();
 vi.mock('../team.service.ts', () => ({
+  createWithMembershipAndTag: (...a: unknown[]) => teamCreateWithMembershipAndTag(...a),
   create: (...a: unknown[]) => teamCreate(...a),
   deleteBySlug: (...a: unknown[]) => teamDeleteBySlug(...a),
   findBySlugAndClassroomId: (...a: unknown[]) => teamFindBySlug(...a),
@@ -134,7 +138,12 @@ const teamService =
 const CLASSROOM = {
   id: 'class-1',
   slug: 'cs1-25f',
-  git_organization: { id: 'org-1', login: 'cs1-org', provider: 'GITHUB' },
+  git_organization: {
+    id: 'org-1',
+    login: 'cs1-org',
+    provider: 'GITHUB',
+    provider_id: '500',
+  },
 };
 
 const TEAM = {
@@ -158,6 +167,9 @@ const ownGithubTeam = async (_org: string, slug: string) => {
   if (slug === 'blue-team') return { id: 7, slug: 'blue-team', name: 'Blue Team' };
   throw notFound();
 };
+/** The same team found by its id in the organization (id 500): null for any other. */
+const ownGithubTeamById = async (orgId: string, teamId: string) =>
+  orgId === '500' && teamId === '7' ? { id: 7, slug: 'blue-team', name: 'Blue Team' } : null;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -182,6 +194,7 @@ beforeEach(() => {
   teamTagCount.mockResolvedValue(2);
   queryRaw.mockResolvedValue([{ id: 'team-1' }]);
   getTeam.mockImplementation(ownGithubTeam);
+  getTeamById.mockImplementation(ownGithubTeamById);
   createTeam.mockResolvedValue({ id: 7, slug: 'blue-team', name: 'Blue Team' });
   teamCreate.mockResolvedValue(TEAM);
   removeMemberFromTeam.mockResolvedValue({ count: 1 });
@@ -307,12 +320,14 @@ describe('teamAdmin.createTeam', () => {
       });
     });
 
-    it('takes the class-specific name when Github refuses the usual one at the create', async () => {
-      // The lookup missed it (a punctuation fold, or a team made meanwhile).
-      getTeam.mockRejectedValue(notFound());
-      createTeam
-        .mockRejectedValueOnce(taken())
-        .mockResolvedValueOnce({ id: 8, slug: 'blue-team-cs1-25f', name: 'Blue Team cs1-25f' });
+    it('takes the class-specific name when Github refuses the usual one and another team holds it', async () => {
+      // The lookup missed it (a team made meanwhile); read again after the 422.
+      getTeam.mockRejectedValueOnce(notFound());
+      createTeam.mockRejectedValueOnce(taken()).mockResolvedValueOnce({
+        id: 8,
+        slug: 'blue-team-cs1-25f',
+        name: 'Blue Team cs1-25f',
+      });
 
       const result = await teamAdmin.createTeam({
         actor: null,
@@ -327,6 +342,68 @@ describe('teamAdmin.createTeam', () => {
       ]);
       expect(result.team.slug).toBe('blue-team-cs1-25f');
       expect(deleteTeam).not.toHaveBeenCalled();
+    });
+
+    it("refuses Github's 422 on the usual name, with no class-specific try, when nobody holds it", async () => {
+      // A refusal of the name itself (Github's own validation), not a clash.
+      getTeam.mockRejectedValue(notFound());
+      createTeam.mockRejectedValue(
+        Object.assign(new Error('Validation Failed: name is weird'), {
+          status: 422,
+        })
+      );
+
+      const error = await teamAdmin
+        .createTeam({
+          actor: null,
+          classroomId: 'class-1',
+          name: 'Blue Team',
+          tagIds: ['tag-1'],
+        })
+        .catch((e: unknown) => e);
+
+      expect(error).toMatchObject({ code: 'name_refused' });
+      expect(teamAdmin.teamServiceErrorText(error as InstanceType<typeof TeamServiceError>)).toBe(
+        'Github refused the team name "Blue Team". Choose another name.'
+      );
+      expect(createTeam.mock.calls).toEqual([['cs1-org', 'Blue Team']]);
+      expect(teamCreate).not.toHaveBeenCalled();
+    });
+
+    it("refuses as a duplicate when, after Github's 422, the name is this classroom's own team", async () => {
+      getTeam
+        .mockRejectedValueOnce(notFound())
+        .mockResolvedValue({ id: 3, slug: 'blue-team', name: 'Blue Team' });
+      createTeam.mockRejectedValue(taken());
+      teamFindFirst.mockResolvedValue({ id: 'team-1' });
+
+      const error = await teamAdmin
+        .createTeam({
+          actor: null,
+          classroomId: 'class-1',
+          name: 'Blue Team',
+          tagIds: ['tag-1'],
+        })
+        .catch((e: unknown) => e);
+
+      expect(error).toMatchObject({
+        code: 'name_collision',
+        message: '[team] a team with that name already exists in this classroom',
+      });
+      expect(createTeam).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a usual name longer than Github allows, before asking Github', async () => {
+      await expect(
+        teamAdmin.createTeam({
+          actor: null,
+          classroomId: 'class-1',
+          name: 'x'.repeat(101),
+          tagIds: ['tag-1'],
+        })
+      ).rejects.toMatchObject({ code: 'invalid_name' });
+      expect(getTeam).not.toHaveBeenCalled();
+      expect(createTeam).not.toHaveBeenCalled();
     });
 
     it('refuses, making nothing, when the class-specific name is taken too', async () => {
@@ -349,7 +426,7 @@ describe('teamAdmin.createTeam', () => {
       expect(deleteTeam).not.toHaveBeenCalled();
     });
 
-    it('refuses when Github refuses the class-specific name too', async () => {
+    it('refuses when Github refuses the class-specific name and nobody holds it', async () => {
       createTeam.mockRejectedValue(taken());
 
       await expect(
@@ -359,9 +436,31 @@ describe('teamAdmin.createTeam', () => {
           name: 'Blue Team',
           tagIds: ['tag-1'],
         })
-      ).rejects.toMatchObject({ code: 'name_collision' });
+      ).rejects.toMatchObject({ code: 'name_refused' });
       expect(teamCreate).not.toHaveBeenCalled();
       expect(deleteTeam).not.toHaveBeenCalled();
+    });
+
+    it('refuses as taken when, after the 422, another team holds the class-specific name', async () => {
+      let specificReads = 0;
+      getTeam.mockImplementation(async (_org: string, slug: string) => {
+        if (slug === 'blue-team') return { id: 3, slug, name: 'Blue Team' };
+        if (slug === 'blue-team-cs1-25f' && specificReads++ > 0) {
+          return { id: 4, slug, name: 'Blue Team cs1-25f' };
+        }
+        throw notFound();
+      });
+      createTeam.mockRejectedValue(taken());
+
+      await expect(
+        teamAdmin.createTeam({
+          actor: null,
+          classroomId: 'class-1',
+          name: 'Blue Team',
+          tagIds: ['tag-1'],
+        })
+      ).rejects.toThrow(/so is its class-specific name "Blue Team cs1-25f"/);
+      expect(teamCreate).not.toHaveBeenCalled();
     });
 
     it('refuses, making nothing, when the class-specific name is too long', async () => {
@@ -649,6 +748,140 @@ describe('team.create', () => {
   });
 });
 
+describe('teamAdmin.createStudentTeam', () => {
+  const ARGS = {
+    classroomId: 'class-1',
+    userId: 'u-1',
+    tagId: 'tag-1',
+    actor: null,
+  };
+  beforeEach(() => {
+    // No row of this classroom stores the id of a team Github shows.
+    teamFindFirst.mockImplementation(async (args?: { where?: { provider_id?: string } }) =>
+      args?.where?.provider_id === undefined ? TEAM : null
+    );
+    teamCreateWithMembershipAndTag.mockImplementation(async ({ slug }: { slug: string }) => ({
+      team: { ...TEAM, id: 'team-new', slug },
+      audit: NO_AUDIT,
+    }));
+  });
+
+  it("makes its own Github team on the name's slug and records it with its first member", async () => {
+    createTeam.mockResolvedValue({
+      id: 9,
+      slug: 'green-team',
+      name: 'green-team',
+    });
+
+    const result = await teamAdmin.createStudentTeam({
+      ...ARGS,
+      name: 'Green Team',
+    });
+
+    expect(createTeam).toHaveBeenCalledWith('cs1-org', 'green-team');
+    expect(teamCreateWithMembershipAndTag).toHaveBeenCalledWith(
+      {
+        name: 'Green Team',
+        slug: 'green-team',
+        classroomId: 'class-1',
+        providerId: '9',
+        provider: 'GITHUB',
+        userId: 'u-1',
+        tagId: 'tag-1',
+        classSpecificName: false,
+      },
+      null
+    );
+    expect(result).toMatchObject({
+      team: { slug: 'green-team' },
+      classSpecific: false,
+    });
+  });
+
+  it("takes the class-specific name when another class's team holds the name, and says so", async () => {
+    // "blue-team" on Github is team 7, which no row of this classroom stores.
+    createTeam.mockResolvedValue({
+      id: 8,
+      slug: 'blue-team-cs1-25f',
+      name: 'blue-team cs1-25f',
+    });
+    teamFindBySlug.mockResolvedValue(null);
+
+    const result = await teamAdmin.createStudentTeam({
+      ...ARGS,
+      name: 'Blue Team',
+    });
+
+    expect(createTeam.mock.calls).toEqual([['cs1-org', 'blue-team cs1-25f']]);
+    expect(teamCreateWithMembershipAndTag).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Blue Team',
+        slug: 'blue-team-cs1-25f',
+        providerId: '8',
+        classSpecificName: true,
+      }),
+      null
+    );
+    expect(result.classSpecific).toBe(true);
+    expect(deleteTeam).not.toHaveBeenCalled();
+  });
+
+  it('refuses a name this classroom has, before Github is asked', async () => {
+    teamFindBySlug.mockResolvedValue({ id: 'other-team', slug: 'green-team' });
+
+    await expect(
+      teamAdmin.createStudentTeam({ ...ARGS, name: 'Green Team' })
+    ).rejects.toMatchObject({
+      code: 'name_collision',
+    });
+    expect(createTeam).not.toHaveBeenCalled();
+  });
+
+  it('refuses a reserved name, before Github is asked', async () => {
+    await expect(
+      teamAdmin.createStudentTeam({ ...ARGS, name: 'cs1-25f students' })
+    ).rejects.toMatchObject({ code: 'reserved_name' });
+    expect(createTeam).not.toHaveBeenCalled();
+  });
+
+  it('deletes the Github team it made when another request of the class took the slug first', async () => {
+    createTeam.mockResolvedValue({
+      id: 9,
+      slug: 'green-team',
+      name: 'green-team',
+    });
+    teamCreateWithMembershipAndTag.mockRejectedValue(
+      Object.assign(new Error('unique'), { code: 'P2002' })
+    );
+
+    await expect(
+      teamAdmin.createStudentTeam({ ...ARGS, name: 'Green Team' })
+    ).rejects.toMatchObject({
+      code: 'name_collision',
+    });
+    expect(deleteTeam).toHaveBeenCalledWith('cs1-org', 'green-team');
+  });
+
+  it('deletes the Github team it made when its slug is one this classroom has', async () => {
+    createTeam.mockResolvedValue({
+      id: 9,
+      slug: 'green-team-2',
+      name: 'green-team',
+    });
+    teamFindBySlug.mockImplementation(async (slug: string) =>
+      slug === 'green-team-2' ? { id: 'other-team', slug } : null
+    );
+
+    await expect(
+      teamAdmin.createStudentTeam({ ...ARGS, name: 'Green Team' })
+    ).rejects.toMatchObject({
+      code: 'reserved_name',
+    });
+    expect(deleteTeam).toHaveBeenCalledWith('cs1-org', 'green-team-2');
+    expect(teamCreateWithMembershipAndTag).not.toHaveBeenCalled();
+  });
+});
+
 describe('teamAdmin.deleteTeam', () => {
   // clearAllMocks keeps implementations: each test starts from a provider
   // where every call succeeds.
@@ -772,28 +1005,18 @@ describe('teamAdmin.deleteTeam', () => {
   });
 
   describe('only its own Github team', () => {
-    it("leaves a Github team of its name that is another's (another id), and says so", async () => {
-      // The team's name on Github now belongs to another class's team.
-      getTeam.mockResolvedValue({ id: 99, slug: 'blue-team', name: 'Blue Team' });
-
-      const result = await teamAdmin.deleteTeam({
-        actor: { userId: 'u-1', role: 'OWNER', via: 'web', tool: 'web:teams.delete' } as never,
-        classroomId: 'class-1',
-        slugOrId: 'blue-team',
-        deleteOnProvider: true,
+    it('deletes its own Github team, found by id, under the slug Github has now', async () => {
+      // Renamed by hand on Github; another class's team now sits on the old slug.
+      getTeamById.mockResolvedValue({
+        id: 7,
+        slug: 'blue-renamed',
+        name: 'Blue Renamed',
       });
-
-      expect(getTeam).toHaveBeenCalledWith('cs1-org', 'blue-team');
-      expect(deleteTeam).not.toHaveBeenCalled();
-      expect(teamDeleteBySlug).toHaveBeenCalledWith('class-1', 'blue-team');
-      expect(result).toMatchObject({ removedFromProvider: false, providerTeamLeft: true });
-      expect(recordForActor.mock.calls[0][1]).toMatchObject({
-        data: { removed_from_provider: false, provider_team_left: true },
+      getTeam.mockResolvedValue({
+        id: 99,
+        slug: 'blue-team',
+        name: 'Blue Team',
       });
-    });
-
-    it('touches nothing on Github for a team with no stored Github id', async () => {
-      teamFindFirst.mockResolvedValue({ ...TEAM, provider: null, provider_id: null });
 
       const result = await teamAdmin.deleteTeam({
         actor: null,
@@ -802,13 +1025,49 @@ describe('teamAdmin.deleteTeam', () => {
         deleteOnProvider: true,
       });
 
+      expect(getTeamById).toHaveBeenCalledWith('500', '7');
+      expect(deleteTeam).toHaveBeenCalledWith('cs1-org', 'blue-renamed');
+      expect(deleteTeam).not.toHaveBeenCalledWith('cs1-org', 'blue-team');
+      expect(result).toMatchObject({
+        removedFromProvider: true,
+        providerTeamLeft: false,
+      });
+    });
+
+    it('touches nothing on Github for a team with no stored Github id, and says so', async () => {
+      teamFindFirst.mockResolvedValue({
+        ...TEAM,
+        provider: null,
+        provider_id: null,
+      });
+
+      const result = await teamAdmin.deleteTeam({
+        actor: {
+          userId: 'u-1',
+          role: 'OWNER',
+          via: 'web',
+          tool: 'web:teams.delete',
+        } as never,
+        classroomId: 'class-1',
+        slugOrId: 'blue-team',
+        deleteOnProvider: true,
+      });
+
       expect(getTeam).not.toHaveBeenCalled();
+      expect(getTeamById).not.toHaveBeenCalled();
       expect(deleteTeam).not.toHaveBeenCalled();
-      expect(result).toMatchObject({ removedFromProvider: false, providerTeamLeft: true });
+      expect(teamDeleteBySlug).toHaveBeenCalledWith('class-1', 'blue-team');
+      expect(result).toMatchObject({
+        removedFromProvider: false,
+        providerTeamLeft: true,
+      });
+      expect(recordForActor.mock.calls[0][1]).toMatchObject({
+        data: { removed_from_provider: false, provider_team_left: true },
+      });
     });
 
     it('treats its Github team being gone as already deleted', async () => {
-      getTeam.mockRejectedValue(notFound());
+      getTeamById.mockResolvedValue(null);
 
       const result = await teamAdmin.deleteTeam({
         actor: null,
@@ -1258,26 +1517,122 @@ describe('teamAdmin.renameTeam', () => {
     expect(teamRenameAndRepos).not.toHaveBeenCalled();
   });
 
-  it('renames only its own Github team: another id on its slug is refused, nothing renamed', async () => {
-    getTeam.mockResolvedValue({ id: 99, slug: 'blue-team', name: 'Blue Team' });
+  it('renames its Github team found by id, under the slug it has there now', async () => {
+    getTeamById.mockResolvedValue({
+      id: 7,
+      slug: 'blue-renamed',
+      name: 'Blue Renamed',
+    });
 
-    await expect(
-      teamAdmin.renameTeam({
+    await teamAdmin.renameTeam({
+      actor: null,
+      classroomId: 'class-1',
+      slugOrId: 'blue-team',
+      newName: 'Green Team',
+    });
+
+    expect(getTeamById).toHaveBeenCalledWith('500', '7');
+    expect(updateTeam).toHaveBeenCalledWith('cs1-org', 'blue-renamed', {
+      name: 'Green Team',
+    });
+  });
+
+  it.each([
+    [
+      'not_own',
+      'with no stored Github id',
+      () => {
+        teamFindFirst.mockResolvedValue({
+          ...TEAM,
+          provider: null,
+          provider_id: null,
+        });
+      },
+    ],
+    [
+      'gone',
+      'whose Github team was deleted',
+      () => {
+        getTeamById.mockResolvedValue(null);
+      },
+    ],
+  ])(
+    'renames a team %s (%s) in Classmoji only, slug and repositories kept',
+    async (skip, _label, arrange) => {
+      arrange();
+
+      const result = await teamAdmin.renameTeam({
         actor: null,
         classroomId: 'class-1',
         slugOrId: 'blue-team',
         newName: 'Green Team',
-      })
-    ).rejects.toMatchObject({ code: 'provider_team_mismatch' });
-    expect(updateTeam).not.toHaveBeenCalled();
-    expect(teamRenameAndRepos).not.toHaveBeenCalled();
-  });
+      });
+
+      expect(updateTeam).not.toHaveBeenCalled();
+      expect(updateRepo).not.toHaveBeenCalled();
+      expect(teamRenameAndRepos).toHaveBeenCalledWith({
+        teamId: 'team-1',
+        newName: 'Green Team',
+        newSlug: 'blue-team',
+        repoRenames: [],
+      });
+      expect(result).toMatchObject({
+        newName: 'Green Team',
+        newSlug: 'blue-team',
+        renamedRepos: [],
+        providerSkipped: skip,
+      });
+    }
+  );
 
   describe('onto a name another team of the Github organization holds', () => {
-    it('takes the class-specific name, keeping the name given', async () => {
-      updateTeam
-        .mockRejectedValueOnce(taken())
-        .mockResolvedValueOnce({ id: 7, slug: 'green-team-cs1-25f', name: 'Green Team cs1-25f' });
+    // A team of another classroom (id 99): no row of this classroom stores its id.
+    beforeEach(() => {
+      teamFindFirst.mockImplementation(async (args?: { where?: { provider_id?: string } }) =>
+        args?.where?.provider_id === undefined ? TEAM : null
+      );
+    });
+    /** Github answers 404 for `slug` until `after` calls, then team 99 holds it. */
+    const heldAfter = (held: Record<string, number>) => {
+      const calls: Record<string, number> = {};
+      getTeam.mockImplementation(async (_org: string, slug: string) => {
+        calls[slug] = (calls[slug] ?? 0) + 1;
+        if (slug in held && calls[slug] > held[slug]) return { id: 99, slug, name: slug };
+        throw notFound();
+      });
+    };
+
+    it('takes the class-specific name straight away when Github already shows the holder', async () => {
+      heldAfter({ 'green-team': 0 });
+      updateTeam.mockResolvedValue({
+        id: 7,
+        slug: 'green-team-cs1-25f',
+        name: 'Green Team cs1-25f',
+      });
+
+      const result = await teamAdmin.renameTeam({
+        actor: null,
+        classroomId: 'class-1',
+        slugOrId: 'blue-team',
+        newName: 'Green Team',
+      });
+
+      expect(updateTeam.mock.calls).toEqual([
+        ['cs1-org', 'blue-team', { name: 'Green Team cs1-25f' }],
+      ]);
+      expect(result).toMatchObject({
+        newName: 'Green Team',
+        newSlug: 'green-team-cs1-25f',
+      });
+    });
+
+    it('takes the class-specific name after a 422, keeping the name given', async () => {
+      heldAfter({ 'green-team': 1 });
+      updateTeam.mockRejectedValueOnce(taken()).mockResolvedValueOnce({
+        id: 7,
+        slug: 'green-team-cs1-25f',
+        name: 'Green Team cs1-25f',
+      });
 
       const result = await teamAdmin.renameTeam({
         actor: null,
@@ -1300,6 +1655,7 @@ describe('teamAdmin.renameTeam', () => {
     });
 
     it('refuses, with nothing written, when the class-specific name is taken too', async () => {
+      heldAfter({ 'green-team': 0, 'green-team-cs1-25f': 1 });
       updateTeam.mockRejectedValue(taken());
 
       await expect(
@@ -1310,12 +1666,13 @@ describe('teamAdmin.renameTeam', () => {
           newName: 'Green Team',
         })
       ).rejects.toThrow(/so is its class-specific name "Green Team cs1-25f"/);
-      expect(updateTeam).toHaveBeenCalledTimes(2);
+      expect(updateTeam).toHaveBeenCalledTimes(1);
       expect(teamRenameAndRepos).not.toHaveBeenCalled();
       expect(deleteTeam).not.toHaveBeenCalled();
     });
 
     it('refuses before the second rename when this classroom has the class-specific slug', async () => {
+      heldAfter({ 'green-team': 1 });
       updateTeam.mockRejectedValueOnce(taken());
       teamFindBySlug.mockImplementation(async (slug: string) =>
         slug === 'green-team-cs1-25f' ? { id: 'other-team', slug } : null
@@ -1331,14 +1688,41 @@ describe('teamAdmin.renameTeam', () => {
       ).rejects.toMatchObject({ code: 'name_collision' });
       expect(updateTeam).toHaveBeenCalledTimes(1);
     });
+
+    it('answers a 422 with nobody on the name as Github refusing it, with no class-specific try', async () => {
+      heldAfter({});
+      updateTeam.mockRejectedValue(taken());
+
+      await expect(
+        teamAdmin.renameTeam({
+          actor: null,
+          classroomId: 'class-1',
+          slugOrId: 'blue-team',
+          newName: 'Green Team',
+        })
+      ).rejects.toMatchObject({
+        code: 'name_refused',
+        message: '[team] Github refused the team name "Green Team". Choose another name.',
+      });
+      expect(updateTeam).toHaveBeenCalledTimes(1);
+      expect(teamRenameAndRepos).not.toHaveBeenCalled();
+    });
   });
 
   it('puts back the name the team had on Github, not its Classmoji name', async () => {
     // A team made under the class-specific name: "Blue Team" on Classmoji,
     // "Blue Team cs1-25f" on Github.
     teamFindFirst.mockResolvedValue({ ...TEAM, slug: 'blue-team-cs1-25f' });
-    getTeam.mockResolvedValue({ id: 7, slug: 'blue-team-cs1-25f', name: 'Blue Team cs1-25f' });
-    updateTeam.mockResolvedValue({ id: 7, slug: 'cs1-25f-students', name: 'CS1-25F Students!' });
+    getTeamById.mockResolvedValue({
+      id: 7,
+      slug: 'blue-team-cs1-25f',
+      name: 'Blue Team cs1-25f',
+    });
+    updateTeam.mockResolvedValue({
+      id: 7,
+      slug: 'cs1-25f-students',
+      name: 'CS1-25F Students!',
+    });
 
     await expect(
       teamAdmin.renameTeam({
@@ -1498,35 +1882,71 @@ describe('teamAdmin.renameTeam', () => {
 });
 
 describe('teamAdmin.addTeamMembers', () => {
-  it('refuses, adding nobody, when the Github team on its slug is not its own', async () => {
-    userFindFirst.mockResolvedValue({ id: 'u-1', login: 'ada' });
-    getTeam.mockResolvedValue({ id: 99, slug: 'blue-team', name: 'Blue Team' });
+  it.each([
+    [
+      'not_own',
+      'with no stored Github id',
+      () => {
+        teamFindFirst.mockResolvedValue({
+          ...TEAM,
+          provider: null,
+          provider_id: null,
+        });
+      },
+    ],
+    [
+      'gone',
+      'whose Github team was deleted',
+      () => {
+        getTeamById.mockResolvedValue(null);
+      },
+    ],
+  ])(
+    'adds to a team %s (%s) in Classmoji only, saying Github was skipped',
+    async (skip, _label, arrange) => {
+      userFindFirst.mockResolvedValue({ id: 'u-1', login: 'ada' });
+      arrange();
 
-    await expect(
-      teamAdmin.addTeamMembers({
-        actor: null,
-        classroomId: 'class-1',
-        slugOrId: 'blue-team',
-        logins: ['ada', 'grace'],
-      })
-    ).rejects.toMatchObject({ code: 'provider_team_mismatch' });
-    expect(addTeamMember).not.toHaveBeenCalled();
-    expect(addMemberToTeam).not.toHaveBeenCalled();
-  });
-
-  it('adds nobody on Github to a team with no stored Github id', async () => {
-    userFindFirst.mockResolvedValue({ id: 'u-1', login: 'ada' });
-    teamFindFirst.mockResolvedValue({ ...TEAM, provider: null, provider_id: null });
-
-    await expect(
-      teamAdmin.addTeamMembers({
+      const result = await teamAdmin.addTeamMembers({
         actor: null,
         classroomId: 'class-1',
         slugOrId: 'blue-team',
         logins: ['ada'],
-      })
-    ).rejects.toMatchObject({ code: 'provider_team_mismatch' });
-    expect(addTeamMember).not.toHaveBeenCalled();
+      });
+
+      expect(addTeamMember).not.toHaveBeenCalled();
+      expect(addMemberToTeam).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({
+        succeeded: [{ login: 'ada' }],
+        failed: [],
+        providerSkipped: skip,
+      });
+      expect(recordForActor.mock.calls[0][1]).toMatchObject({
+        action: 'UPDATE',
+        data: { provider_skipped: skip },
+      });
+    }
+  );
+
+  it('asks Github for the team by its id, adding under the slug it has there now', async () => {
+    userFindFirst.mockResolvedValue({ id: 'u-1', login: 'ada' });
+    getTeamById.mockResolvedValue({
+      id: 7,
+      slug: 'blue-renamed',
+      name: 'Blue Renamed',
+    });
+
+    const result = await teamAdmin.addTeamMembers({
+      actor: null,
+      classroomId: 'class-1',
+      slugOrId: 'blue-team',
+      logins: ['ada'],
+    });
+
+    expect(getTeamById).toHaveBeenCalledWith('500', '7');
+    expect(getTeam).not.toHaveBeenCalled();
+    expect(addTeamMember).toHaveBeenCalledWith('cs1-org', 'blue-renamed', 'ada');
+    expect(result.providerSkipped).toBeNull();
   });
 
   it('adds each login to the provider team and the local membership', async () => {
@@ -1545,7 +1965,12 @@ describe('teamAdmin.addTeamMembers', () => {
       'u-1',
       null
     );
-    expect(result).toEqual({ succeeded: [{ login: 'ada' }], failed: [], audit: NO_AUDIT });
+    expect(result).toEqual({
+      succeeded: [{ login: 'ada' }],
+      failed: [],
+      providerSkipped: null,
+      audit: NO_AUDIT,
+    });
   });
 
   it('reports per-member failures instead of swallowing them, and keeps going', async () => {
@@ -1591,6 +2016,7 @@ describe('teamAdmin.addTeamMembers', () => {
     expect(result).toEqual({
       succeeded: [{ login: 'ada' }],
       failed: [{ login: 'lin', error: 'invalid' }],
+      providerSkipped: null,
       audit: NO_AUDIT,
     });
     expect(addTeamMember).toHaveBeenCalledTimes(1);
@@ -1615,20 +2041,41 @@ describe('teamAdmin.addTeamMembers', () => {
 });
 
 describe('teamAdmin.removeTeamMember', () => {
-  it('refuses, removing nothing, when the Github team on its slug is not its own', async () => {
+  it('removes the membership in Classmoji only when the team has no stored Github id', async () => {
     userFindFirst.mockResolvedValue({ id: 'u-1', login: 'ada' });
-    getTeam.mockResolvedValue({ id: 99, slug: 'blue-team', name: 'Blue Team' });
+    teamFindFirst.mockResolvedValue({
+      ...TEAM,
+      provider: null,
+      provider_id: null,
+    });
 
-    await expect(
-      teamAdmin.removeTeamMember({
-        actor: null,
-        classroomId: 'class-1',
-        slugOrId: 'blue-team',
-        login: 'ada',
-      })
-    ).rejects.toMatchObject({ code: 'provider_team_mismatch' });
+    const result = await teamAdmin.removeTeamMember({
+      actor: null,
+      classroomId: 'class-1',
+      slugOrId: 'blue-team',
+      login: 'ada',
+    });
+
     expect(removeTeamMember).not.toHaveBeenCalled();
-    expect(removeMemberFromTeam).not.toHaveBeenCalled();
+    expect(removeMemberFromTeam).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ removed: true, providerSkipped: 'not_own' });
+  });
+
+  it('writes no row when nothing was removed and Github was skipped', async () => {
+    userFindFirst.mockResolvedValue({ id: 'u-1', login: 'ada' });
+    getTeamById.mockResolvedValue(null);
+    removeMemberFromTeam.mockResolvedValue({ count: 0 });
+
+    const result = await teamAdmin.removeTeamMember({
+      actor: null,
+      classroomId: 'class-1',
+      slugOrId: 'blue-team',
+      login: 'ada',
+    });
+
+    expect(removeTeamMember).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ removed: false, providerSkipped: 'gone' });
+    expect(recordForActor).not.toHaveBeenCalled();
   });
 
   it('resolves the user BEFORE the provider removal', async () => {
@@ -1657,7 +2104,13 @@ describe('teamAdmin.removeTeamMember', () => {
     });
 
     expect(removeTeamMember).toHaveBeenCalledWith('cs1-org', 'blue-team', 'ada');
-    expect(result).toEqual({ teamId: 'team-1', login: 'ada', removed: false, audit: NO_AUDIT });
+    expect(result).toEqual({
+      teamId: 'team-1',
+      login: 'ada',
+      removed: false,
+      providerSkipped: null,
+      audit: NO_AUDIT,
+    });
   });
 
   it('uses the stored login casing for the provider call', async () => {
@@ -1890,6 +2343,12 @@ describe('teamAdmin — a stale Github login', () => {
       'u-1',
       null
     );
-    expect(result).toEqual({ teamId: 'team-1', login: 'ada', removed: true, audit: NO_AUDIT });
+    expect(result).toEqual({
+      teamId: 'team-1',
+      login: 'ada',
+      removed: true,
+      providerSkipped: null,
+      audit: NO_AUDIT,
+    });
   });
 });

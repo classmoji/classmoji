@@ -61,6 +61,8 @@ vi.mock('../../git/index.ts', async importOriginal => ({
       if (!team) throw teamNotFound();
       return team;
     },
+    getTeamById: async (_orgId: string, teamId: string) =>
+      [...provider.teams.values()].find(team => String(team.id) === teamId) ?? null,
     createTeam: async (_org: string, name: string) => {
       const team = { id: Math.floor(Math.random() * 1e9), name, slug: provider.slugOf(name) };
       if (provider.teams.has(team.slug)) throw teamNameTaken();
@@ -865,6 +867,29 @@ describe.skipIf(!RUN)('team services write their audit rows (integration)', () =
       impersonatedBy: null,
     });
 
+    it('marks the create row when the team took the class-specific name', async () => {
+      const created = await newRows(X, () =>
+        teamService.createWithMembershipAndTag(
+          {
+            name: `Specific ${suite}`,
+            slug: `specific-${suite}`,
+            classroomId: X.classroomId,
+            providerId: 1e9 + Math.floor(Math.random() * 1e8),
+            userId: X.student.id,
+            tagId: X.tagId,
+            classSpecificName: true,
+          },
+          studentActor(X, X.student, 'web:team_formation.create')
+        )
+      );
+      expect(created.rows.map(r => r.data)).toEqual([
+        expect.objectContaining({
+          tool: 'web:team_formation.create',
+          class_specific_name: true,
+        }),
+      ]);
+    });
+
     it('records the create, a join and a leave as the student; a repeat records nothing', async () => {
       const created = await newRows(X, () =>
         teamService.createWithMembershipAndTag(
@@ -1220,37 +1245,50 @@ describe.skipIf(!RUN)('team services write their audit rows (integration)', () =
       expect(provider.teams.size).toBe(before);
     });
 
-    it("a row whose Github team is another class's: delete leaves it, members are refused", async () => {
+    it("a row with no stored Github id on another class's slug: Github is skipped, never touched", async () => {
       const x = await createTeam(X, 'Legacy', webActor(X, 'web:teams.create'));
-      // A row whose slug now names X's team: its own Github team (the stored
-      // id) is gone, and another class's took the name.
+      // A row from before team ids were stored, whose slug names X's team.
       const legacy = await prisma.team.create({
         data: {
           classroom_id: Y.classroomId,
           name: x.team.name,
           slug: x.team.slug,
           provider: 'GITHUB',
-          provider_id: `gone-${suite}`,
+          provider_id: null,
         },
       });
 
-      await expect(
+      const added = await newRows(Y, () =>
         teamAdmin.addTeamMembers({
           classroomId: Y.classroomId,
           slugOrId: legacy.id,
           logins: [Y.student.login],
           actor: webActor(Y, 'web:teams.members.add'),
         })
-      ).rejects.toMatchObject({ code: 'provider_team_mismatch' });
-
-      await expect(
-        teamAdmin.renameTeam({
-          classroomId: Y.classroomId,
-          slugOrId: legacy.id,
-          newName: `Legacy renamed ${suite}`,
-          actor: webActor(Y, 'web:teams.rename'),
+      );
+      expect(added.value).toMatchObject({
+        succeeded: [{ login: Y.student.login }],
+        providerSkipped: 'not_own',
+      });
+      expect(added.rows.map(r => r.data)).toEqual([
+        expect.objectContaining({ provider_skipped: 'not_own' }),
+      ]);
+      expect(
+        await prisma.teamMembership.count({
+          where: { team_id: legacy.id, user_id: Y.student.id },
         })
-      ).rejects.toMatchObject({ code: 'provider_team_mismatch' });
+      ).toBe(1);
+
+      const renamed = await teamAdmin.renameTeam({
+        classroomId: Y.classroomId,
+        slugOrId: legacy.id,
+        newName: `Legacy renamed ${suite}`,
+        actor: webActor(Y, 'web:teams.rename'),
+      });
+      expect(renamed).toMatchObject({
+        newSlug: x.team.slug,
+        providerSkipped: 'not_own',
+      });
       expect(githubTeam(x.team.slug)?.name).toBe(x.team.name);
 
       const { value, rows } = await newRows(Y, () =>

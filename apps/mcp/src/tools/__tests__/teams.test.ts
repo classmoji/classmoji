@@ -48,6 +48,11 @@ vi.mock('@classmoji/services', () => {
     // non-empty phrase per code, so the fake keeps the test independent of the
     // exact wording.
     describeTeamFailureReason: (reason: string) => `reason:${reason}`,
+    // The real text rule: the message without its `[team]` tag, capitalized.
+    teamServiceErrorText: (error: Error) => {
+      const text = error.message.replace(/^\[team\]\s*/, '');
+      return text.charAt(0).toUpperCase() + text.slice(1);
+    },
     ClassmojiService: {
       teamAdmin: {
         createTeam: (...a: unknown[]) => mocks.createTeam(...a),
@@ -280,7 +285,7 @@ describe('team_create', () => {
 
     await expect(teamCreateTool.handler(ARGS, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
-      message: 'a team named "Team Rocket" already exists',
+      message: 'A team named "Team Rocket" already exists',
     });
   });
 
@@ -411,7 +416,7 @@ describe('team_delete', () => {
     );
   });
 
-  it("with delete_on_github, says when the Github team of its name is another's and was left", async () => {
+  it("with delete_on_github, says when the team isn't linked to a Github team, so none was deleted", async () => {
     mocks.deleteTeam.mockResolvedValue({
       audit: WRITTEN,
       id: 'team-1',
@@ -428,8 +433,8 @@ describe('team_delete', () => {
     const payload = parse(await teamDeleteTool.handler({ ...ARGS, delete_on_github: true }, CTX));
     expect(payload).toMatchObject({ removed_from_provider: false, provider_team_left: true });
     expect(payload.message).toBe(
-      "Team 'team-rocket' was removed from Classmoji. The team of this name on Github is not " +
-        "this team's, so it was left there."
+      "Team 'team-rocket' was removed from Classmoji. This team isn't linked to a Github team, " +
+        'so nothing was changed on Github.'
     );
   });
 
@@ -590,24 +595,39 @@ describe('team_rename', () => {
 
     await expect(teamRenameTool.handler(ARGS, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
-      message: 'renaming a team is only supported for GitHub organizations',
+      message: 'Renaming a team is only supported for GitHub organizations',
     });
   });
 
-  it('maps provider_team_mismatch (the Github team on its slug is not its own) to invalid_params', async () => {
+  it('maps name_refused (Github refused the name) to invalid_params, in its own words', async () => {
     mocks.renameTeam.mockRejectedValue(
       new TeamServiceError(
-        'provider_team_mismatch',
-        '[team] the Github team named "team-rocket" in org is not this team\'s, so it was not changed'
+        'name_refused',
+        '[team] Github refused the team name "Team Rocket!". Choose another name.'
       )
     );
 
     await expect(teamRenameTool.handler(ARGS, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
-      message:
-        'the Github team named "team-rocket" in org is not this team\'s, so it was not changed',
+      message: 'Github refused the team name "Team Rocket!". Choose another name.',
     });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('says so when the team is not linked to a Github team: renamed in Classmoji only', async () => {
+    mocks.renameTeam.mockResolvedValue({
+      teamId: 'team-1',
+      newName: 'Team Blast',
+      newSlug: 'team-rocket',
+      renamedRepos: [],
+      failed: [],
+      providerSkipped: 'not_own',
+      audit: WRITTEN,
+    });
+
+    const result = parse(await teamRenameTool.handler(ARGS, CTX));
+    expect(result.provider_skipped).toBe('not_own');
+    expect(String(result.message)).toContain("isn't linked to a Github team");
   });
 });
 

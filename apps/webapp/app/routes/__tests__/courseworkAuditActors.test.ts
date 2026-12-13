@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   userTeamByTag: vi.fn(),
   teamFindById: vi.fn(),
   createWithMembershipAndTag: vi.fn(),
+  createStudentTeam: vi.fn(),
   addMemberToTeam: vi.fn(),
   removeMemberFromTeam: vi.fn(),
   userFindUnique: vi.fn(),
@@ -68,16 +69,9 @@ vi.mock('@classmoji/services', () => ({
       removeTeamMember: (...a: unknown[]) => mocks.removeTeamMember(...a),
       addTeamTags: (...a: unknown[]) => mocks.addTeamTags(...a),
       renameTeam: (...a: unknown[]) => mocks.renameTeam(...a),
-      createGithubTeam: async (args: { orgLogin: string; name: string }) => ({
-        team: await mocks.provider.createTeam(args.orgLogin, args.name),
-        classSpecific: false,
-      }),
-      requireOwnProviderTeam: async (
-        _p: unknown,
-        _o: unknown,
-        _g: unknown,
-        team: { slug: string }
-      ) => ({
+      createStudentTeam: (...a: unknown[]) => mocks.createStudentTeam(...a),
+      checkProviderTeam: async (_p: unknown, _g: unknown, team: { slug: string }) => ({
+        state: 'own',
         slug: team.slug,
         name: null,
       }),
@@ -109,6 +103,7 @@ vi.mock('@classmoji/services', () => ({
   getGitProvider: () => mocks.provider,
   isReservedSlug: (slug: string) => slug.endsWith('-students'),
   TeamServiceError: class TeamServiceError extends Error {},
+  teamServiceErrorText: (error: Error) => error.message,
   describeTeamFailureReason: (reason: string) => reason,
 }));
 vi.mock('@classmoji/database', () => ({
@@ -413,7 +408,11 @@ describe('a student’s own team page', () => {
     mocks.userTeamByTag.mockResolvedValue(null);
     mocks.teamFindById.mockResolvedValue(TEAM);
     mocks.provider.createTeam.mockResolvedValue({ id: 77, slug: 'pairs' });
-    mocks.createWithMembershipAndTag.mockResolvedValue({ team: TEAM, audit: AUDIT });
+    mocks.createStudentTeam.mockResolvedValue({
+      team: { ...TEAM, slug: 'pairs' },
+      classSpecific: false,
+      audit: AUDIT,
+    });
     mocks.addMemberToTeam.mockResolvedValue({ added: true, audit: AUDIT });
     mocks.removeMemberFromTeam.mockResolvedValue({ count: 1, audit: AUDIT });
   });
@@ -427,13 +426,18 @@ describe('a student’s own team page', () => {
     );
   });
 
-  it('create: the team service records the team and its first member', async () => {
+  it('create: the team admin service makes and records the team and its first member', async () => {
     const result = await page('create', { teamName: 'Pairs' });
     expect(result).toMatchObject({ success: 'Team "Pairs" created.' });
-    expect(mocks.createWithMembershipAndTag).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ name: 'Pairs', classroomId: 'class-1', userId: 'student-1' }),
-      actorFor('web:team_formation.create')
-    );
+    expect(mocks.createStudentTeam).toHaveBeenCalledExactlyOnceWith({
+      classroomId: 'class-1',
+      name: 'Pairs',
+      userId: 'student-1',
+      tagId: expect.any(String),
+      actor: actorFor('web:team_formation.create'),
+    });
+    expect(mocks.createWithMembershipAndTag).not.toHaveBeenCalled();
+    expect(mocks.provider.addTeamMember).toHaveBeenCalledWith(expect.any(String), 'pairs', 'ada');
   });
 
   it('join and leave: the membership service records each, for the student', async () => {

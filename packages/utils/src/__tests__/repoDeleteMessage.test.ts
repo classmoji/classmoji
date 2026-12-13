@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { repoDeleteMessage, reposLeftNote, teamProviderDeleteNote } from '../gitWeb.ts';
+import {
+  repoDeleteMessage,
+  reposLeftNote,
+  teamProviderDeleteNote,
+  teamProviderSkippedNote,
+} from '../gitWeb.ts';
 
 describe('repoDeleteMessage', () => {
   it('keeps the plain success when the repository went on the provider too', () => {
@@ -103,6 +108,37 @@ describe('teamProviderDeleteNote', () => {
       'The team was already gone on Gitlab. ' +
         "One of the team's repositories was deleted on Gitlab. " +
         "One of the team's repositories is in another group now, so it was left there."
+    );
+  });
+
+  it('says a team not linked to a Github team changed nothing there, or deleted no team', () => {
+    const unlinked = (deleted: number) =>
+      teamProviderDeleteNote(
+        {
+          removedFromProvider: false,
+          providerReposDeleted: deleted,
+          providerReposLeft: {},
+          providerTeamLeft: true,
+        },
+        false
+      );
+    expect(unlinked(0)).toBe(
+      "This team isn't linked to a Github team, so nothing was changed on Github."
+    );
+    expect(unlinked(2)).toBe(
+      "This team isn't linked to a Github team, so no team was deleted on Github. " +
+        "The team's 2 repositories were deleted on Github."
+    );
+  });
+});
+
+describe('teamProviderSkippedNote', () => {
+  it('says why Github was left as it was', () => {
+    expect(teamProviderSkippedNote('not_own')).toBe(
+      "This team isn't linked to a Github team, so nothing was changed on Github."
+    );
+    expect(teamProviderSkippedNote('gone')).toBe(
+      "This team's Github team was deleted, so nothing was changed on Github."
     );
   });
 });

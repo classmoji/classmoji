@@ -165,7 +165,7 @@ export function teamProviderDeleteNote(
     removedFromProvider: boolean;
     providerReposDeleted: number;
     providerReposLeft: Partial<Record<RepoDeleteSkip, number>>;
-    /** The team on its name there is not this team's, so it was left alone. */
+    /** The team is not linked to a Github team (no stored id), so none was deleted. */
     providerTeamLeft?: boolean;
   },
   isGitLab: boolean
@@ -177,7 +177,9 @@ export function teamProviderDeleteNote(
     result.removedFromProvider
       ? `The team was deleted on ${platform}.`
       : result.providerTeamLeft
-        ? `The team of this name on ${platform} is not this team's, so it was left there.`
+        ? deleted + left > 0
+          ? `This team isn't linked to a ${platform} team, so no team was deleted on ${platform}.`
+          : `This team isn't linked to a ${platform} team, so nothing was changed on ${platform}.`
         : `The team was already gone on ${platform}.`,
   ];
   if (deleted + left > 0) {
@@ -196,6 +198,18 @@ export function teamProviderDeleteNote(
   const why = reposLeftNote(result.providerReposLeft, isGitLab);
   if (why) sentences.push(why);
   return sentences.join(' ');
+}
+
+/**
+ * Why a team change was made in Classmoji only, for every surface that reports
+ * one (the web Teams page, the MCP team tools): the team is not linked to a
+ * Github team (`not_own`), or its Github team was deleted (`gone`). Only
+ * Github teams are skipped; a Gitlab team is always the class's own.
+ */
+export function teamProviderSkippedNote(skipped: 'not_own' | 'gone'): string {
+  return skipped === 'not_own'
+    ? "This team isn't linked to a Github team, so nothing was changed on Github."
+    : "This team's Github team was deleted, so nothing was changed on Github.";
 }
 
 export function gitWeb(ctx: GitWebContext) {

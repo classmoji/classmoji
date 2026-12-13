@@ -325,7 +325,9 @@ const isForeignKeyViolation = (error: unknown): boolean =>
 const createErrorMessage = (error: TeamServiceError, name: string, isGitLab = false) => {
   switch (error.code) {
     case 'invalid_name':
-      return 'Team name is required';
+    case 'name_refused':
+      // A missing name, one longer than Github allows, or one Github refused.
+      return teamServiceErrorText(error);
     case 'reserved_name':
       return `Team name "${name}" is reserved for classroom teams. Please choose a different name.`;
     case 'name_collision':

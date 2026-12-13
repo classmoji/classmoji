@@ -1,8 +1,8 @@
 /**
  * A team repo is shared with the team's own Github team only: Github teams
  * are organization-wide, and the team on a team's slug may be another
- * class's. The task asks `teamAdmin.checkProviderTeam` (the id on the team's
- * row against the team on its slug) before it gives any access.
+ * class's. The task asks `teamAdmin.checkProviderTeam` (the team found by the
+ * id on its row) before it gives any access, and uses the slug it answers.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -67,18 +67,22 @@ beforeEach(() => {
 });
 
 describe("sharing a team repo with the team's Github team", () => {
-  it('shares it with its own team, by the slug Github has', async () => {
-    mocks.checkProviderTeam.mockResolvedValue({ state: 'own', slug: 'team-a', name: 'team-a' });
+  it('shares it with its own team, by the slug Github has now', async () => {
+    // Renamed by hand on Github: found by its id under the new slug.
+    mocks.checkProviderTeam.mockResolvedValue({
+      state: 'own',
+      slug: 'team-a2',
+      name: 'team-a2',
+    });
 
     await add();
 
     expect(mocks.checkProviderTeam).toHaveBeenCalledWith(
       expect.anything(),
-      'org',
       { provider: 'GITHUB', login: 'org' },
       TEAM
     );
-    expect(mocks.addTeamToRepo).toHaveBeenCalledWith('org', 'lab-1-team-a', 'team-a', 'maintain');
+    expect(mocks.addTeamToRepo).toHaveBeenCalledWith('org', 'lab-1-team-a', 'team-a2', 'maintain');
     expect(mocks.addTeamToRepo).toHaveBeenCalledWith(
       'org',
       'lab-1-team-a',
@@ -92,10 +96,17 @@ describe("sharing a team repo with the team's Github team", () => {
     async state => {
       mocks.checkProviderTeam.mockResolvedValue({ state });
 
-      await expect(add()).rejects.toMatchObject({
+      const error = await add().then(
+        () => null,
+        (e: Error) => e
+      );
+      expect(error).toMatchObject({
         name: 'AbortTaskRunError',
-        message: expect.stringContaining('is not this Classmoji team'),
+        message: expect.stringContaining("lab-1-team-a was made, but the team team-a isn't linked"),
       });
+      // Never advice to delete the team: that takes its submissions and grades.
+      expect(error!.message).not.toMatch(/delete/i);
+      expect(error!.message).toContain('hello@classmoji.io');
       expect(mocks.addTeamToRepo).not.toHaveBeenCalled();
       expect(mocks.metadataSet).toHaveBeenCalledWith('reason', 'team_not_own');
     }

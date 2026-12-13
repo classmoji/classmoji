@@ -149,8 +149,10 @@ export async function ensureClassroomTeam(
     // this name is the classroom's own, since classroom slugs are unique in
     // their organization and no other team may end in `-students` or
     // `-assistants` (isReservedSlug). Only this caller takes an existing team.
+    // The name is its own slug (a classroom slug is lowercase, no spaces), as
+    // in the lookup above.
     if ((error as { status?: number }).status === 422) {
-      return await gitProvider.getTeam(orgLogin, teamName.toLowerCase().replace(/\s+/g, '-'));
+      return await gitProvider.getTeam(orgLogin, teamName);
     }
     throw error;
   }

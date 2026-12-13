@@ -1,9 +1,9 @@
 /**
- * The student team form makes a Github team of its own (never one the
- * organization already has: teams are organization-wide, so a team of the
- * same name may be another class's), stores the slug Github gave it, and
- * joins or leaves a team's Github team only after checking it is that
- * team's own.
+ * The student team form makes its team through the team admin service
+ * (`createStudentTeam`: a Github team of its own, never one the organization
+ * already has) and uses the slug it answers. It joins or leaves a team's
+ * Github team only when that team's own is found by the id on its row; a team
+ * with none is joined or left in Classmoji only, and the student is told so.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,11 +20,10 @@ const mocks = vi.hoisted(() => {
     findBySlug: vi.fn(),
     findUserTeamByTag: vi.fn(),
     findById: vi.fn(),
-    createWithMembershipAndTag: vi.fn(),
     addMemberToTeam: vi.fn(),
     removeMemberFromTeam: vi.fn(),
-    createGithubTeam: vi.fn(),
-    requireOwnProviderTeam: vi.fn(),
+    createStudentTeam: vi.fn(),
+    checkProviderTeam: vi.fn(),
     addTeamMember: vi.fn(),
     removeTeamMember: vi.fn(),
     deleteTeam: vi.fn(),
@@ -71,15 +70,14 @@ vi.mock('@classmoji/services', () => ({
       findBySlugAndClassroomId: (...a: unknown[]) => mocks.findBySlug(...a),
       findUserTeamByTag: (...a: unknown[]) => mocks.findUserTeamByTag(...a),
       findById: (...a: unknown[]) => mocks.findById(...a),
-      createWithMembershipAndTag: (...a: unknown[]) => mocks.createWithMembershipAndTag(...a),
     },
     teamMembership: {
       addMemberToTeam: (...a: unknown[]) => mocks.addMemberToTeam(...a),
       removeMemberFromTeam: (...a: unknown[]) => mocks.removeMemberFromTeam(...a),
     },
     teamAdmin: {
-      createGithubTeam: (...a: unknown[]) => mocks.createGithubTeam(...a),
-      requireOwnProviderTeam: (...a: unknown[]) => mocks.requireOwnProviderTeam(...a),
+      createStudentTeam: (...a: unknown[]) => mocks.createStudentTeam(...a),
+      checkProviderTeam: (...a: unknown[]) => mocks.checkProviderTeam(...a),
     },
   },
   getGitProvider: () => ({
@@ -98,7 +96,8 @@ vi.mock('@classmoji/database', () => ({
   }),
   GIT_IDENTITY: {},
 }));
-vi.mock('@classmoji/utils/error-report', () => ({ reportError: vi.fn() }));
+const reportError = vi.hoisted(() => vi.fn());
+vi.mock('@classmoji/utils/error-report', () => ({ reportError }));
 vi.mock('@trigger.dev/sdk/v3', () => ({
   tasks: { trigger: (...a: unknown[]) => mocks.trigger(...a) },
 }));
@@ -123,36 +122,37 @@ const post = (intent: string, fields: Record<string, string>) => {
   } as never);
 };
 
+const SKIPPED_NOTE =
+  "This team isn't linked to a team on Github, so your Github access didn't change. Let your instructor know.";
+const FAILED_NOTE = "Your Github team access couldn't be updated. Let your instructor know.";
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.findBySlug.mockResolvedValue(null);
   mocks.findUserTeamByTag.mockResolvedValue(null);
-  mocks.createWithMembershipAndTag.mockResolvedValue({ team: { id: 'team-b' } });
+  mocks.addTeamMember.mockResolvedValue(undefined);
+  mocks.removeTeamMember.mockResolvedValue(undefined);
 });
 
 describe('creating a team', () => {
-  it('stores the slug Github gave its own team, and uses it for the member and the repo', async () => {
-    // Another class's "blue-team" holds the name: the class-specific one is used.
-    mocks.createGithubTeam.mockResolvedValue({
-      team: { id: 8, slug: 'blue-team-cs1-25f', name: 'blue-team cs1-25f' },
+  it('makes it through the team admin service, and uses its slug for the member and the repo', async () => {
+    // Another class's "blue-team" holds the name: the service used the class-specific one.
+    mocks.createStudentTeam.mockResolvedValue({
+      team: { id: 'team-b', name: 'Blue Team', slug: 'blue-team-cs1-25f' },
       classSpecific: true,
+      audit: { written: 0, missed: 0 },
     });
 
     const result = await post('create', { teamName: 'Blue Team' });
 
-    expect(mocks.createGithubTeam).toHaveBeenCalledWith(
-      expect.objectContaining({
-        orgLogin: 'cs1-org',
-        classroomId: 'class-1',
-        classroomSlug: 'cs1-25f',
-        name: 'blue-team',
-      })
-    );
-    expect(mocks.createWithMembershipAndTag).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'Blue Team', slug: 'blue-team-cs1-25f', providerId: 8 }),
-      null
-    );
+    expect(mocks.createStudentTeam).toHaveBeenCalledWith({
+      classroomId: 'class-1',
+      name: 'Blue Team',
+      userId: 'user-1',
+      tagId: 'tag-1',
+      actor: null,
+    });
     expect(mocks.addTeamMember).toHaveBeenCalledWith('cs1-org', 'blue-team-cs1-25f', 'ada');
     expect(mocks.trigger).toHaveBeenCalledWith(
       'create_git_repos',
@@ -160,11 +160,12 @@ describe('creating a team', () => {
       expect.anything()
     );
     expect(mocks.deleteTeam).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ success: expect.any(String) });
+    expect(result).toMatchObject({ success: 'Team "Blue Team" created.' });
+    expect((result as { note?: string }).note).toBeUndefined();
   });
 
-  it('says why, writing nothing, when no name of the team is free', async () => {
-    mocks.createGithubTeam.mockRejectedValue(
+  it("answers the service's refusal in its own words, starting nothing", async () => {
+    mocks.createStudentTeam.mockRejectedValue(
       new mocks.TeamServiceError(
         'name_collision',
         '[team] "blue-team" is taken by another team in the Github organization cs1-org, and so is its class-specific name "blue-team cs1-25f". Choose another name.'
@@ -177,24 +178,40 @@ describe('creating a team', () => {
       error:
         '"blue-team" is taken by another team in the Github organization cs1-org, and so is its class-specific name "blue-team cs1-25f". Choose another name.',
     });
-    expect(mocks.createWithMembershipAndTag).not.toHaveBeenCalled();
     expect(mocks.addTeamMember).not.toHaveBeenCalled();
+    expect(mocks.trigger).not.toHaveBeenCalled();
   });
 
-  it('deletes the team it made when another request of the class took the name first', async () => {
-    mocks.createGithubTeam.mockResolvedValue({
-      team: { id: 8, slug: 'blue-team', name: 'blue-team' },
-      classSpecific: false,
-    });
-    mocks.createWithMembershipAndTag.mockRejectedValue(
-      Object.assign(new Error('unique'), { code: 'P2002' })
-    );
+  it('answers any other failure with a sentence of its own, never the error, and reports it', async () => {
+    mocks.createStudentTeam.mockRejectedValue(new Error('secret upstream detail'));
 
     const result = await post('create', { teamName: 'Blue Team' });
 
-    expect(mocks.deleteTeam).toHaveBeenCalledWith('cs1-org', 'blue-team');
-    expect(result).toEqual({ error: 'A team with this name already exists' });
-    expect(mocks.addTeamMember).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      error: 'Failed to create team on Github. Please try again or contact your instructor.',
+    });
+    expect(reportError).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({ surface: 'team.create.github' })
+    );
+    expect(mocks.trigger).not.toHaveBeenCalled();
+  });
+
+  it('keeps the team and tells the student when they could not be added on Github', async () => {
+    mocks.createStudentTeam.mockResolvedValue({
+      team: { id: 'team-b', name: 'Blue Team', slug: 'blue-team' },
+      classSpecific: false,
+      audit: { written: 0, missed: 0 },
+    });
+    mocks.addTeamMember.mockRejectedValue(new Error('not in org'));
+
+    const result = await post('create', { teamName: 'Blue Team' });
+
+    expect(result).toMatchObject({
+      success: 'Team "Blue Team" created.',
+      note: FAILED_NOTE,
+    });
+    expect(mocks.trigger).toHaveBeenCalled();
   });
 });
 
@@ -209,43 +226,79 @@ describe('joining and leaving', () => {
     memberships: [],
   };
 
-  it("joins the team's own Github team", async () => {
+  it("joins the team's own Github team, found by id, under its current slug", async () => {
     mocks.findById.mockResolvedValue(TEAM);
-    mocks.requireOwnProviderTeam.mockResolvedValue({ slug: 'blue-team', name: 'Blue Team' });
+    mocks.checkProviderTeam.mockResolvedValue({
+      state: 'own',
+      slug: 'blue-renamed',
+      name: 'Blue Renamed',
+    });
 
-    await post('join', { teamId: 'team-1' });
+    const result = await post('join', { teamId: 'team-1' });
 
-    expect(mocks.requireOwnProviderTeam).toHaveBeenCalledWith(
-      expect.anything(),
-      'cs1-org',
-      ORG,
-      TEAM
-    );
-    expect(mocks.addTeamMember).toHaveBeenCalledWith('cs1-org', 'blue-team', 'ada');
+    expect(mocks.checkProviderTeam).toHaveBeenCalledWith(expect.anything(), ORG, TEAM);
+    expect(mocks.addTeamMember).toHaveBeenCalledWith('cs1-org', 'blue-renamed', 'ada');
+    expect(result).toEqual({
+      success: 'You have joined "Blue Team"',
+      note: undefined,
+    });
   });
 
-  it('joins no Github team when the team on its slug is not its own', async () => {
+  it.each(['not_own', 'gone'])(
+    'joins in Classmoji only, telling the student, when the team has no Github team (%s)',
+    async state => {
+      mocks.findById.mockResolvedValue(TEAM);
+      mocks.checkProviderTeam.mockResolvedValue({ state });
+
+      const result = await post('join', { teamId: 'team-1' });
+
+      expect(mocks.addMemberToTeam).toHaveBeenCalled();
+      expect(mocks.addTeamMember).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        success: 'You have joined "Blue Team"',
+        note: SKIPPED_NOTE,
+      });
+    }
+  );
+
+  it('joins in Classmoji and tells the student when Github cannot be reached', async () => {
     mocks.findById.mockResolvedValue(TEAM);
-    mocks.requireOwnProviderTeam.mockRejectedValue(
-      new mocks.TeamServiceError('provider_team_mismatch', 'not its own')
-    );
+    mocks.checkProviderTeam.mockRejectedValue(new Error('rate limited'));
 
     const result = await post('join', { teamId: 'team-1' });
 
     expect(mocks.addMemberToTeam).toHaveBeenCalled();
-    expect(mocks.addTeamMember).not.toHaveBeenCalled();
-    expect(result).toMatchObject({ success: expect.any(String) });
+    expect(result).toEqual({
+      success: 'You have joined "Blue Team"',
+      note: FAILED_NOTE,
+    });
   });
 
-  it('leaves no Github team when the team on its slug is not its own', async () => {
+  it("leaves the team's own Github team", async () => {
     mocks.findUserTeamByTag.mockResolvedValue(TEAM);
-    mocks.requireOwnProviderTeam.mockRejectedValue(
-      new mocks.TeamServiceError('provider_team_mismatch', 'not its own')
-    );
+    mocks.checkProviderTeam.mockResolvedValue({
+      state: 'own',
+      slug: 'blue-team',
+      name: null,
+    });
 
     await post('leave', {});
 
     expect(mocks.removeMemberFromTeam).toHaveBeenCalled();
+    expect(mocks.removeTeamMember).toHaveBeenCalledWith('cs1-org', 'blue-team', 'ada');
+  });
+
+  it('leaves in Classmoji only, telling the student, when the team has no Github team', async () => {
+    mocks.findUserTeamByTag.mockResolvedValue(TEAM);
+    mocks.checkProviderTeam.mockResolvedValue({ state: 'not_own' });
+
+    const result = await post('leave', {});
+
+    expect(mocks.removeMemberFromTeam).toHaveBeenCalled();
     expect(mocks.removeTeamMember).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      success: 'You have left "Blue Team"',
+      note: SKIPPED_NOTE,
+    });
   });
 });

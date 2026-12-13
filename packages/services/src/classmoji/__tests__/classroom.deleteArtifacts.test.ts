@@ -11,7 +11,8 @@ const base = {
   slug: 'dartmouth-cs52-26f',
   contentRepo: 'cs52-content',
   gitRepoNames: [] as string[],
-  teamSlugs: [] as string[],
+  orgId: '500',
+  projectTeams: [] as Array<{ slug: string; providerId: string }>,
 };
 
 describe('classroomGitHubArtifactPlan', () => {
@@ -52,12 +53,11 @@ describe('classroomGitHubArtifactPlan', () => {
     expect(plan.filter(a => a.kind === 'team')).toHaveLength(2);
   });
 
-  it('includes assignment repos and project teams by their exact recorded names, de-duplicated', () => {
+  it('includes assignment repos (de-duplicated) and project teams by their exact recorded names', () => {
     const plan = classroomGitHubArtifactPlan({
       ...base,
       gitRepoNames: ['hw1-alice', 'hw1-alice', 'hw1-bob'],
-      teamSlugs: ['team-rocket', 'team-rocket'],
-      teamProviderIds: { 'team-rocket': '11' },
+      projectTeams: [{ slug: 'team-rocket', providerId: '11' }],
     });
     expect(plan.filter(a => a.label === 'assignment repo').map(a => a.name)).toEqual([
       'hw1-alice',

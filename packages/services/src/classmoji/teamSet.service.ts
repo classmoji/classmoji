@@ -4892,8 +4892,17 @@ async function planCreate(
   if (foreign.length > 0) {
     // A FAILED create of ANOTHER run that left teams on the tag without
     // recording them: those teams are that run's, and only it can be retried.
+    // Matched on the teams' stored names (a team keeps the name it was given,
+    // also under a class-specific Github name and slug) or their slugs.
+    const previousNames = new Set((previous?.names ?? []).map(name => name.toLowerCase()));
     const previousSlugs = new Set((previous?.names ?? []).map(name => predictTeamSlug(name)));
-    if (previous && foreign.some(team => previousSlugs.has(team.slug.toLowerCase()))) {
+    if (
+      previous &&
+      foreign.some(
+        team =>
+          previousNames.has(team.name.toLowerCase()) || previousSlugs.has(team.slug.toLowerCase())
+      )
+    ) {
       throw new TeamSetError(
         'already_created',
         `Teams were partly created from run ${previous.run_number}; only that run can be retried.`,
@@ -5229,8 +5238,9 @@ function renamedOnRetry(
  * local one, so a recorded team has one); false for the team being made now
  * ('live' — not recorded until the next progress write) and for a queued one.
  * A team that failed `name_collision` is true when a team of the classroom
- * holds its name (every classroom team is mirrored from a GitHub team — the
- * create that collided found it there), false otherwise.
+ * holds its name, read from the teams' stored names and slugs (a team keeps
+ * the name it was given, also under a class-specific Github slug; every
+ * classroom team is mirrored from a Github team), false otherwise.
  *
  * The rows are worked out in result order, the order the apply makes the
  * teams in (so 'live' is the team being made now), then listed and numbered
@@ -5274,20 +5284,22 @@ async function createProgress(
   }
   const stopped = state.failed.find(failure => failure.team === '*')?.reason ?? 'internal_error';
 
-  // Failed name collisions: whether a classroom team holds the name.
-  const collided = [...teamFailure]
-    .filter(([, reason]) => reason === 'name_collision')
-    .map(([name]) => predictTeamSlug(name));
-  const heldSlugs = new Set(
-    collided.length > 0
-      ? (
-          await getPrisma().team.findMany({
-            where: { classroom_id: set.classroom_id, slug: { in: collided } },
-            select: { slug: true },
-          })
-        ).map(team => team.slug.toLowerCase())
-      : []
-  );
+  // Failed name collisions: whether a classroom team holds the name, by its
+  // stored name or slug.
+  const collided = [...teamFailure].filter(([, reason]) => reason === 'name_collision');
+  const held = new Set<string>();
+  if (collided.length > 0) {
+    const teams = await getPrisma().team.findMany({
+      where: { classroom_id: set.classroom_id },
+      select: { name: true, slug: true },
+    });
+    for (const team of teams) {
+      held.add(`name:${team.name.toLowerCase()}`);
+      held.add(`slug:${team.slug.toLowerCase()}`);
+    }
+  }
+  const holdsName = (name: string) =>
+    held.has(`name:${name.toLowerCase()}`) || held.has(`slug:${predictTeamSlug(name)}`);
 
   let next = state.status === 'RUNNING';
   const rows: CreateTeamProgress[] = planned.map((name, i) => {
@@ -5307,8 +5319,16 @@ async function createProgress(
     }
     const failure = teamFailure.get(name);
     if (failure) {
-      const held = failure === 'name_collision' && heldSlugs.has(predictTeamSlug(name));
-      return { n, name, state: 'failed', members_added: 0, size, github_team: held, failure };
+      const githubTeam = failure === 'name_collision' && holdsName(name);
+      return {
+        n,
+        name,
+        state: 'failed',
+        members_added: 0,
+        size,
+        github_team: githubTeam,
+        failure,
+      };
     }
     if (state.status === 'RUNNING') {
       const live = next;
