@@ -131,7 +131,7 @@ export function repoLeftSentence(skip: RepoDeleteSkip, isGitLab: boolean, count?
   const itWas = one ? 'it was' : 'they were';
   switch (skip) {
     case 'not_found':
-      return `Classmoji can't reach ${subject} on ${terms.platform} (${itWas} deleted, or the app lost access to ${one ? 'it' : 'them'}), so ${itWas} left as ${itWas}.`;
+      return `Classmoji can't find ${subject} on ${terms.platform} (${itWas} deleted, or Classmoji lost access to ${one ? 'it' : 'them'}).`;
     case 'elsewhere':
       return `${Subject} ${one ? 'is' : 'are'} in another ${terms.org} now, so ${itWas} left there.`;
     case 'pending_deletion':
@@ -152,6 +152,46 @@ export function reposLeftNote(
     .filter(skip => (left[skip] ?? 0) > 0)
     .map(skip => repoLeftSentence(skip, isGitLab, left[skip]));
   return sentences.length > 0 ? sentences.join(' ') : undefined;
+}
+
+/**
+ * What a team delete on Github or Gitlab did there, for every surface that
+ * reports one (the web Teams page and the MCP `team_delete`): whether the
+ * team was deleted or already gone, how many of its repositories were
+ * deleted, and why any were left.
+ */
+export function teamProviderDeleteNote(
+  result: {
+    removedFromProvider: boolean;
+    providerReposDeleted: number;
+    providerReposLeft: Partial<Record<RepoDeleteSkip, number>>;
+  },
+  isGitLab: boolean
+): string {
+  const { platform, repos } = gitTerms(isGitLab);
+  const deleted = result.providerReposDeleted;
+  const left = Object.values(result.providerReposLeft).reduce((sum, n) => sum + (n ?? 0), 0);
+  const sentences = [
+    result.removedFromProvider
+      ? `The team was deleted on ${platform}.`
+      : `The team was already gone on ${platform}.`,
+  ];
+  if (deleted + left > 0) {
+    sentences.push(
+      deleted === 0
+        ? `None of the team's ${repos} were deleted on ${platform}.`
+        : left === 0
+          ? deleted === 1
+            ? `The team's repository was deleted on ${platform}.`
+            : `The team's ${deleted} ${repos} were deleted on ${platform}.`
+          : deleted === 1
+            ? `One of the team's ${repos} was deleted on ${platform}.`
+            : `${deleted} of the team's ${repos} were deleted on ${platform}.`
+    );
+  }
+  const why = reposLeftNote(result.providerReposLeft, isGitLab);
+  if (why) sentences.push(why);
+  return sentences.join(' ');
 }
 
 export function gitWeb(ctx: GitWebContext) {

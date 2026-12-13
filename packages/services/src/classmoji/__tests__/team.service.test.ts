@@ -83,6 +83,14 @@ vi.mock('../../git/index.ts', () => ({
   }),
 }));
 
+// The real audit funnel, watched: a delete that stops part way records its row.
+const recordForActor = vi.fn();
+vi.mock('../audit.service.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../audit.service.ts')>();
+  recordForActor.mockImplementation(actual.recordForActor);
+  return { ...actual, recordForActor: (...a: unknown[]) => recordForActor(...a) };
+});
+
 // Real timers would make every queued test wait 250ms per item.
 vi.mock('../sleep.ts', () => ({ sleep: vi.fn(async () => {}) }));
 
@@ -606,7 +614,8 @@ describe('teamAdmin.deleteTeam', () => {
       deleteOnProvider: true,
     });
 
-    expect(getRepositoryById.mock.calls).toEqual([['111'], ['222']]);
+    // Every lookup first, then 111 again just before its delete by name.
+    expect(getRepositoryById.mock.calls).toEqual([['111'], ['222'], ['111']]);
     // r2 is already gone from Github: nothing is deleted for it.
     expect(deleteRepository.mock.calls).toEqual([['cs1-org', 'hw1-blue-renamed']]);
     expect(teamDeleteBySlug).toHaveBeenCalledWith('class-1', 'blue-team');
@@ -720,6 +729,182 @@ describe('teamAdmin.deleteTeam', () => {
     expect(deleteRepository.mock.calls).toEqual([['cs1-org-2026', 'hw1-blue-team']]);
     expect(result.providerReposDeleted).toBe(1);
     expect(result.providerReposLeft).toEqual({ elsewhere: 1 });
+  });
+
+  describe('looked up again just before each Github delete', () => {
+    const TWO_REPOS = {
+      git_repos: [
+        { id: 'r1', name: 'hw1-blue-team', provider_id: '111' },
+        { id: 'r2', name: 'hw2-blue-team', provider_id: '222' },
+      ],
+    };
+
+    it('follows a rename since the first lookup', async () => {
+      teamFindByIdWithRepositories.mockResolvedValue({ git_repos: [TWO_REPOS.git_repos[0]] });
+      getRepositoryById
+        .mockResolvedValueOnce({ name: 'hw1-blue-team', namespace: 'cs1-org' })
+        .mockResolvedValueOnce({ name: 'hw1-renamed', namespace: 'cs1-org' });
+
+      const result = await teamAdmin.deleteTeam({
+        actor: null,
+        classroomId: 'class-1',
+        slugOrId: 'blue-team',
+        deleteOnProvider: true,
+      });
+
+      expect(deleteRepository.mock.calls).toEqual([['cs1-org', 'hw1-renamed']]);
+      expect(result.providerReposDeleted).toBe(1);
+    });
+
+    it('leaves one that went, moved or began waiting to be deleted since, and counts it', async () => {
+      teamFindByIdWithRepositories.mockResolvedValue({
+        git_repos: [
+          { id: 'r1', name: 'hw1', provider_id: '111' },
+          { id: 'r2', name: 'hw2', provider_id: '222' },
+          { id: 'r3', name: 'hw3', provider_id: '333' },
+        ],
+      });
+      const here = (name: string) => ({ name, namespace: 'cs1-org' });
+      getRepositoryById
+        // The lookups before any delete: all three deletable.
+        .mockResolvedValueOnce(here('hw1'))
+        .mockResolvedValueOnce(here('hw2'))
+        .mockResolvedValueOnce(here('hw3'))
+        // Just before each delete.
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ name: 'hw2', namespace: 'other-org' })
+        .mockResolvedValueOnce({ ...here('hw3'), pendingDeletion: true });
+
+      const result = await teamAdmin.deleteTeam({
+        actor: null,
+        classroomId: 'class-1',
+        slugOrId: 'blue-team',
+        deleteOnProvider: true,
+      });
+
+      expect(deleteRepository).not.toHaveBeenCalled();
+      expect(result.providerReposDeleted).toBe(0);
+      expect(result.providerReposLeft).toEqual({
+        not_found: 1,
+        elsewhere: 1,
+        pending_deletion: 1,
+      });
+      expect(teamDeleteBySlug).toHaveBeenCalledWith('class-1', 'blue-team');
+    });
+  });
+
+  describe('a delete that stops part way', () => {
+    const partialRow = () =>
+      recordForActor.mock.calls.find(
+        ([, row]) => (row as { data: { partial?: boolean } }).data.partial
+      )?.[1];
+
+    it('records what it did on the provider, keeps the local rows and throws', async () => {
+      teamFindByIdWithRepositories.mockResolvedValue({
+        git_repos: [
+          { id: 'r0', name: 'hw0', provider_id: '100' },
+          { id: 'r1', name: 'hw1', provider_id: '111' },
+          { id: 'r2', name: 'hw2', provider_id: '222' },
+          { id: 'r3', name: 'hw3', provider_id: '333' },
+        ],
+      });
+      // 100 is already waiting to be deleted: left, before the failure.
+      getRepositoryById.mockImplementation(async (id: string) => ({
+        name: `hw-${id}`,
+        namespace: 'cs1-org',
+        pendingDeletion: id === '100',
+      }));
+      const forbidden = Object.assign(new Error('forbidden'), { status: 403 });
+      deleteRepository.mockResolvedValueOnce(undefined).mockRejectedValueOnce(forbidden);
+
+      await expect(
+        teamAdmin.deleteTeam({
+          actor: null,
+          classroomId: 'class-1',
+          slugOrId: 'blue-team',
+          deleteOnProvider: true,
+        })
+      ).rejects.toBe(forbidden);
+
+      expect(deleteTeam).toHaveBeenCalledWith('cs1-org', 'blue-team');
+      expect(deleteRepository.mock.calls).toEqual([
+        ['cs1-org', 'hw-111'],
+        ['cs1-org', 'hw-222'],
+      ]);
+      expect(teamDeleteBySlug).not.toHaveBeenCalled();
+      expect(recordForActor).toHaveBeenCalledTimes(1);
+      expect(partialRow()).toEqual({
+        classroomId: 'class-1',
+        resourceType: 'TEAMS',
+        resourceId: 'team-1',
+        action: 'DELETE',
+        data: {
+          team_id: 'team-1',
+          slug: 'blue-team',
+          partial: true,
+          step_failed: 'provider_repo_delete',
+          removed_from_provider: true,
+          provider_repos_deleted: 1,
+          provider_repos_left: { pending_deletion: 1 },
+          // The one that failed and the one after it.
+          provider_repos_not_reached: 2,
+        },
+      });
+    });
+
+    it('records it when the local delete fails after the provider delete', async () => {
+      const lost = new Error('connection reset');
+      teamDeleteBySlug.mockRejectedValueOnce(lost);
+
+      await expect(
+        teamAdmin.deleteTeam({
+          actor: null,
+          classroomId: 'class-1',
+          slugOrId: 'blue-team',
+          deleteOnProvider: true,
+        })
+      ).rejects.toBe(lost);
+
+      expect(partialRow()).toMatchObject({
+        data: {
+          partial: true,
+          step_failed: 'local_delete',
+          removed_from_provider: true,
+          provider_repos_deleted: 0,
+          provider_repos_not_reached: 0,
+        },
+      });
+    });
+
+    it('records nothing when it stopped before changing anything on the provider', async () => {
+      teamFindByIdWithRepositories.mockResolvedValue({
+        git_repos: [{ id: 'r1', name: 'hw1', provider_id: '111' }],
+      });
+      // The team was already gone, and the first repo delete is refused.
+      deleteTeam.mockRejectedValue(notFound());
+      getRepositoryById.mockResolvedValue({ name: 'hw1', namespace: 'cs1-org' });
+      deleteRepository.mockRejectedValue(Object.assign(new Error('forbidden'), { status: 403 }));
+
+      await expect(
+        teamAdmin.deleteTeam({
+          actor: null,
+          classroomId: 'class-1',
+          slugOrId: 'blue-team',
+          deleteOnProvider: true,
+        })
+      ).rejects.toThrow('forbidden');
+      expect(recordForActor).not.toHaveBeenCalled();
+      expect(teamDeleteBySlug).not.toHaveBeenCalled();
+    });
+
+    it('records nothing for a local delete failure with no provider delete asked', async () => {
+      teamDeleteBySlug.mockRejectedValueOnce(new Error('connection reset'));
+
+      await expect(
+        teamAdmin.deleteTeam({ actor: null, classroomId: 'class-1', slugOrId: 'blue-team' })
+      ).rejects.toThrow('connection reset');
+      expect(recordForActor).not.toHaveBeenCalled();
+    });
   });
 
   describe('on Gitlab', () => {

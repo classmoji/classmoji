@@ -1450,14 +1450,18 @@ export class GitLabProvider extends GitProvider {
     return { subgroups: items.map(g => ({ id: g.id, path: g.path, name: g.name })), complete };
   }
 
-  /** Delete a team subgroup. Already gone is fine. */
+  /**
+   * Delete a team subgroup. Throws with `.status` when Gitlab refuses it,
+   * 404 included (no such team), as Github's delete does, so a caller can
+   * tell a team it removed from one already gone.
+   */
   async deleteTeam(group: string, subgroupPath: string): Promise<void> {
     const { ok, status } = await this.request(
       `/api/v4/groups/${encodeURIComponent(`${group}/${subgroupPath}`)}`,
       { method: 'DELETE' }
     );
-    if (!ok && status !== 404) {
-      throw new Error(`Gitlab API DELETE group failed (${status})`);
+    if (!ok) {
+      throw Object.assign(new Error(`Gitlab API DELETE group failed (${status})`), { status });
     }
   }
 

@@ -279,6 +279,8 @@ const rollbackProviderTeam = async (
   try {
     await gitProvider.deleteTeam(orgLogin, slug);
   } catch (error: unknown) {
+    // Already gone is what the rollback wanted.
+    if (isProviderNotFound(error)) return;
     console.error(`[team] could not roll back provider team ${orgLogin}/${slug}`, error);
   }
 };
@@ -623,14 +625,20 @@ export const createTeam = async ({
  * first (`locateProviderRepo`), before anything is deleted, so a bad row or a
  * failed lookup throws with nothing deleted. Then the provider team goes, then
  * each repo still in the class's namespace (never by its stored name, which a
- * rename frees for another repo); one already gone, moved elsewhere or
- * waiting to be deleted is left, and counted by why. Any other failure throws
- * with the local rows kept, so the delete can be run again.
+ * rename frees for another repo): on Gitlab by its id, on Github by the owner
+ * and name a second lookup just before its delete returns. One already gone,
+ * moved elsewhere or waiting to be deleted is left, and counted by why. Any
+ * other failure throws with the local rows kept, so the delete can be run
+ * again.
  *
  * Recorded for `actor`: TEAMS / DELETE on the team, with `team_id`, `slug`,
  * `removed_from_provider`, `repos_deleted` and `deleted_repo_names`, and with
  * the provider delete `provider_repos_deleted` and `provider_repos_left`
- * (counts by reason).
+ * (counts by reason). A delete that stops after it deleted something on the
+ * provider is recorded before its error is thrown: `partial: true`,
+ * `step_failed` (`provider_repo_delete` or `local_delete`), what it did on the
+ * provider and `provider_repos_not_reached`; no `repos_deleted`, since the
+ * local rows stay.
  */
 export const deleteTeam = async ({
   classroomId,
@@ -661,20 +669,22 @@ export const deleteTeam = async ({
   let removedFromProvider = false;
   let providerReposDeleted = 0;
   const providerReposLeft: Partial<Record<RepoDeleteSkip, number>> = {};
+  let step: 'provider_repo_delete' | 'local_delete' = 'provider_repo_delete';
+  let reposReached = 0;
+  const located: Array<{ providerId: string; located: LocatedRepo }> = [];
+  const locate = (providerId: string) =>
+    locateProviderRepo({
+      gitProvider,
+      gitOrganization,
+      providerId,
+      namespace: reposParent,
+      namespaceId: gitOrganization.provider === 'GITHUB' ? gitOrganization.provider_id : null,
+    });
   if (deleteOnProvider) {
     // Every lookup before any delete: a bad row or a failed lookup throws
     // with the team and every repo still in place.
-    const located: LocatedRepo[] = [];
     for (const repo of repositories as Array<{ provider_id: string }>) {
-      located.push(
-        await locateProviderRepo({
-          gitProvider,
-          gitOrganization,
-          providerId: repo.provider_id,
-          namespace: reposParent,
-          namespaceId: gitOrganization.provider === 'GITHUB' ? gitOrganization.provider_id : null,
-        })
-      );
+      located.push({ providerId: repo.provider_id, located: await locate(repo.provider_id) });
     }
 
     removedFromProvider = true;
@@ -684,18 +694,51 @@ export const deleteTeam = async ({
       if (!isProviderNotFound(error)) throw error;
       removedFromProvider = false;
     }
+  }
+
+  try {
     for (const repo of located) {
+      let current = repo.located;
+      // Github deletes by owner and name: looked up again just before, so a
+      // rename or move since the first lookup is followed. Gitlab deletes by id.
+      if (gitOrganization.provider !== 'GITLAB' && !current.skipped) {
+        current = await locate(repo.providerId);
+      }
       const { deleted, skipped } = await deleteLocatedRepo({
         gitProvider,
         gitOrganization,
-        located: repo,
+        located: current,
       });
+      reposReached += 1;
       if (deleted) providerReposDeleted += 1;
       else if (skipped) providerReposLeft[skipped] = (providerReposLeft[skipped] ?? 0) + 1;
     }
-  }
 
-  await teamService.deleteBySlug(classroomId, team.slug);
+    step = 'local_delete';
+    await teamService.deleteBySlug(classroomId, team.slug);
+  } catch (error: unknown) {
+    // Stopped after deleting something on the provider: that is recorded, and
+    // the local rows stay so the delete can be run again.
+    if (removedFromProvider || providerReposDeleted > 0) {
+      await recordForActor(actor, {
+        classroomId,
+        resourceType: 'TEAMS',
+        resourceId: team.id,
+        action: 'DELETE',
+        data: {
+          team_id: team.id,
+          slug: team.slug,
+          partial: true,
+          step_failed: step,
+          removed_from_provider: removedFromProvider,
+          provider_repos_deleted: providerReposDeleted,
+          provider_repos_left: providerReposLeft,
+          provider_repos_not_reached: located.length - reposReached,
+        },
+      });
+    }
+    throw error;
+  }
 
   const audit = await recordForActor(actor, {
     classroomId,

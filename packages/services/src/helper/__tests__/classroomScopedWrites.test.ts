@@ -436,10 +436,11 @@ describe('deleteRepository', () => {
     mocks.findGitRepoInClassroom.mockResolvedValueOnce(ROW).mockResolvedValueOnce(null);
     mocks.deleteInClassroom.mockRejectedValue(new Error('Git repo not found in classroom'));
 
+    // Not "already deleted": this call deleted the provider's repo.
     await expect(deleteIt()).resolves.toEqual({
       audit: { recorded: 1, failed: 0 },
       providerSkipped: null,
-      alreadyDeleted: true,
+      alreadyDeleted: false,
     });
     expect(mocks.deleteRepository).toHaveBeenCalledWith('acme', 'lab-1-alice');
     expect(mocks.recordForActor).toHaveBeenCalledExactlyOnceWith(
@@ -625,7 +626,7 @@ describe('deleteRepository', () => {
     expect(result).toEqual({
       audit: { recorded: 1, failed: 0 },
       providerSkipped: null,
-      alreadyDeleted: true,
+      alreadyDeleted: false,
     });
     expect(mocks.deleteRepository).toHaveBeenCalledWith('acme', 'lab-1-alice');
     expect(mocks.recordForActor).toHaveBeenLastCalledWith(

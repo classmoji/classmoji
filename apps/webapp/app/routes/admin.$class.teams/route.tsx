@@ -14,7 +14,7 @@ import { recordView } from '~/utils/viewAudit.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { isGitLabClassroom } from '~/utils/gitlabGuard.server';
-import { reposLeftNote } from '~/utils/gitWeb';
+import { teamProviderDeleteNote } from '~/utils/gitWeb';
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
@@ -164,15 +164,15 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   const data = await request.json();
   const { team, deleteOnGitHub } = data;
 
-  let providerReposLeft = {};
+  let result;
   try {
     // The team service records the delete (TEAMS / DELETE).
-    ({ providerReposLeft = {} } = await ClassmojiService.teamAdmin.deleteTeam({
+    result = await ClassmojiService.teamAdmin.deleteTeam({
       classroomId: classroom.id,
       slugOrId: team.slug,
       deleteOnProvider: deleteOnGitHub === true,
       actor: await auditActor(request, gate, 'web:teams.delete'),
-    }));
+    });
   } catch (error: unknown) {
     if (error instanceof TeamServiceError) {
       return {
@@ -183,8 +183,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     throw error;
   }
 
-  // Repos the provider delete left, and why: a note that stays on screen.
-  const info = reposLeftNote(providerReposLeft, isGitLabClassroom(classroom));
+  // What the delete did on the provider, as the MCP answers it: a note that
+  // stays on screen.
+  const info =
+    deleteOnGitHub === true
+      ? teamProviderDeleteNote(result, isGitLabClassroom(classroom))
+      : undefined;
   return {
     success: 'Team deleted successfully',
     ...(info ? { info } : {}),
