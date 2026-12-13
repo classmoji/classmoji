@@ -1,11 +1,13 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { Avatar, Tooltip } from 'antd';
-import { IconArrowRight, IconBrandGithub } from '@tabler/icons-react';
+import { IconBrandGithub } from '@tabler/icons-react';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import SeeAllLink from '~/components/ui/links/SeeAllLink';
+import RowActionAnchor from '~/components/ui/buttons/RowActionAnchor';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useGitWeb } from '~/hooks/useGitWeb';
-import { Eyebrow, PanelShell, fromNow, initials, viewLinkClass } from './dashboardPanels';
+import { Eyebrow, PanelShell, fromNow, initials } from './dashboardPanels';
 
 export interface TeamMemberLite {
   id: string;
@@ -79,13 +81,17 @@ const ReposPanel = ({ repositories }: { repositories: DashboardRepoRow[] }) => {
               )}
             </div>
             {repo.joinHref ? (
-              <SeeAllLink to={repo.joinHref} icon={false}>
+              <Link to={repo.joinHref} className="btn btn-sm">
                 Join team
-              </SeeAllLink>
+              </Link>
             ) : repo.url ? (
-              <a href={repo.url} target="_blank" rel="noreferrer" className={viewLinkClass}>
+              <RowActionAnchor
+                href={repo.url}
+                icon={web.isGitLab ? <GitlabLogo size={17} /> : <IconBrandGithub size={17} />}
+                newTab
+              >
                 Go to repo
-              </a>
+              </RowActionAnchor>
             ) : null}
           </li>
         ))}
@@ -120,22 +126,16 @@ const TeamPanel = ({
           View group
         </SeeAllLink>
         {team.repoUrl ? (
-          <a
+          // Same RowActionAnchor as ReposPanel's own "Go to repo" — one
+          // consistent look for the same action everywhere on this page,
+          // not a second, bespoke dark-pill button for the team variant.
+          <RowActionAnchor
             href={team.repoUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-white px-3 py-1.5 rounded-full bg-gray-900 dark:bg-gray-100 dark:text-gray-900 hover:bg-gray-800 dark:hover:bg-gray-200 transition-colors"
+            icon={web.isGitLab ? <GitlabLogo size={17} /> : <IconBrandGithub size={17} />}
+            newTab
           >
-            {web.isGitLab ? (
-              <GitlabLogo size={14} />
-            ) : (
-              // Takes the button's text colour: on this dark button a
-              // near-black logo would vanish.
-              <IconBrandGithub size={14} />
-            )}
             Go to repo
-            <IconArrowRight size={12} />
-          </a>
+          </RowActionAnchor>
         ) : (
           <span />
         )}
@@ -169,15 +169,20 @@ const TeamPanel = ({
     return (
       <PanelShell title="No team yet" subtitle={`${needsTeam.moduleTitle} is self-formed.`}>
         <div className="h-full flex flex-col items-center justify-center text-center">
-          <SeeAllLink
+          {/* The one thing to do in this empty state — a primary Button
+              (applied to a Link: Button itself only renders a <button>,
+              and this has to navigate), not SeeAllLink, whose own job is a
+              card's trailing "see everything" link, not a call to action. */}
+          <Link
             to={
               needsTeam.moduleSlug
                 ? `/student/${classSlug}/repos/${needsTeam.moduleSlug}/team`
                 : `/student/${classSlug}/modules`
             }
+            className="btn btn-primary"
           >
             Choose a team
-          </SeeAllLink>
+          </Link>
         </div>
       </PanelShell>
     );

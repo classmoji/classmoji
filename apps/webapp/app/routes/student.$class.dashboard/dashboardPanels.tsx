@@ -57,5 +57,12 @@ export const PanelShell = ({
   </div>
 );
 
-export const viewLinkClass =
-  'text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100 px-2 py-1 rounded ring-1 ring-line hover:bg-nav-hover transition-colors';
+/** A row's trailing navigable link, icon + label — the same quiet look as
+ * TableActionButtons/RowActionButton/RowActionAnchor, for a link that must
+ * stay a real `Link` rather than the div-based RowActionButton. Colors carry
+ * the `!` important modifier (RowActionAnchor's own convention, not
+ * RegradeRequestsTable's unprefixed local copy of this same string): a real
+ * `<a>` is styled by antd's own unlayered `a { color }`, which beats a plain
+ * Tailwind utility regardless of source order or specificity. */
+export const rowActionLinkClass =
+  'flex items-center gap-1 cursor-pointer !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100';

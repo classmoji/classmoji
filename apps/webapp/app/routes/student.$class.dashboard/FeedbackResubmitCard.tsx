@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { IconEye } from '@tabler/icons-react';
 import { Pill, type PillHue } from '@classmoji/ui-components';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
-import Emoji from '~/components/ui/display/Emoji';
 import SeeAllLink from '~/components/ui/links/SeeAllLink';
-import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
-import { Eyebrow, PanelShell, fromNow, viewLinkClass } from './dashboardPanels';
+import RowActionAnchor from '~/components/ui/buttons/RowActionAnchor';
+import { Eyebrow, PanelShell, fromNow, rowActionLinkClass } from './dashboardPanels';
 
 /**
  * A recent grade: a repo assignment's released emoji grades (as on the
@@ -93,7 +93,6 @@ const FeedbackPanel = ({ items }: { items: FeedbackItem[] }) => {
   }
   return (
     <PanelShell title="Recent feedback" subtitle={subtitle}>
-      <Eyebrow>RECENT GRADES</Eyebrow>
       <ul className="flex flex-col">
         {items.map(item => {
           const isQuiz = item.kind === 'QUIZ';
@@ -102,25 +101,6 @@ const FeedbackPanel = ({ items }: { items: FeedbackItem[] }) => {
               key={item.id}
               className="flex items-center gap-3 py-2.5 border-b border-line/60 last:border-0"
             >
-              <div className="flex items-center gap-1 shrink-0">
-                {isQuiz ? (
-                  // Own gap-1.5, matching CountedEmoji's internal arrow gap.
-                  <span className="inline-flex items-center gap-1.5">
-                    <QuizGradeEmoji
-                      emoji={item.scoreEmoji ?? null}
-                      originalEmoji={item.originalScoreEmoji ?? null}
-                      adjusted={item.adjusted === true}
-                      lateHours={item.lateHours ?? 0}
-                      size="md"
-                    />
-                    <CountedEmoji emoji={item.countedScoreEmoji} size={20} />
-                  </span>
-                ) : (
-                  item.grades
-                    .slice(0, 3)
-                    .map((g, idx) => <Emoji key={g.id ?? idx} emoji={g.emoji} fontSize={18} />)
-                )}
-              </div>
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium text-ink-0 truncate">
                   {item.assignmentTitle}
@@ -136,13 +116,14 @@ const FeedbackPanel = ({ items }: { items: FeedbackItem[] }) => {
                 </div>
               </div>
               {item.href ? (
-                <Link to={item.href} className={viewLinkClass}>
-                  View
+                <Link to={item.href} className={rowActionLinkClass}>
+                  <IconEye size={17} />
+                  <span>View</span>
                 </Link>
               ) : item.issueUrl ? (
-                <a href={item.issueUrl} target="_blank" rel="noreferrer" className={viewLinkClass}>
+                <RowActionAnchor href={item.issueUrl} icon={<IconEye size={17} />} newTab>
                   View
-                </a>
+                </RowActionAnchor>
               ) : null}
             </li>
           );
