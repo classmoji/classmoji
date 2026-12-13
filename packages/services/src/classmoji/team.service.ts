@@ -83,7 +83,9 @@ export const findByClassroomId = async (classroomId: string) => {
           user: { select: USER_STAFF_VIEW_SELECT },
         },
       },
-      git_repos: { select: { name: true } },
+      // Whether set-up finished, so a student-facing reader can leave out a
+      // repo still being set up (`isRepoSetUp`); staff see every one.
+      git_repos: { select: { name: true, setup_finished_at: true } },
     },
   });
 

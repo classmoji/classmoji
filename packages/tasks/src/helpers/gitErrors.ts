@@ -52,6 +52,21 @@ export function isRepoNotFound(error: unknown, repo?: string): boolean {
   return new RegExp(`/${escaped}(?:\\.git)?/?'`, 'i').test(message);
 }
 
+/**
+ * git refusing a push because the remote branch has moved on (it holds
+ * commits the push lacks): "[rejected] ... (fetch first)" or
+ * "(non-fast-forward)". Not a hook's or a protected branch's refusal, which
+ * git reports as "[remote rejected]".
+ */
+export function isPushRejected(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const message = (error as { message?: unknown }).message;
+  return (
+    typeof message === 'string' &&
+    /(?<!remote )\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/i.test(message)
+  );
+}
+
 /** What to tell the instructor when Github refused to give a student or team access. */
 export const appPermissionDeniedMessage = (org: string, repoName: string): string =>
   `Github refused to give access to ${org}/${repoName}: the Classmoji app is not allowed to ` +
@@ -102,14 +117,17 @@ const ownerNoun = (isTeam: boolean) => (isTeam ? 'team' : 'student');
  */
 export const repoNameTakenMessage = (repoNames: string[], isTeam = false): string => {
   const owner = ownerNoun(isTeam);
-  return repoNames.length > 1
-    ? `Neither name for this ${owner}'s repository is free: ${repoNames.join(' and ')} are ` +
+  const names =
+    repoNames.length > 1
+      ? `Neither name for this ${owner}'s repository is free: ${repoNames.join(' and ')} are ` +
         `both repositories in the organization that are not this ${owner}'s (${NOT_THEIRS}), ` +
-        `so neither was used or changed. If one of them is an unused leftover, delete it in ` +
-        `the organization, then run Sync.`
-    : `${repoNames[0]} is already a repository in the organization that is not this ` +
-        `${owner}'s (${NOT_THEIRS}), so it was not used or changed. If it is an unused ` +
-        `leftover, delete it in the organization, then run Sync.`;
+        `so neither was used or changed.`
+      : `${repoNames[0]} is already a repository in the organization that is not this ` +
+        `${owner}'s (${NOT_THEIRS}), so it was not used or changed.`;
+  return (
+    `${names} Run Sync first. If it fails again with this, delete any of ` +
+    `them that is an unused leftover in the organization, then run Sync.`
+  );
 };
 
 /**
@@ -125,10 +143,26 @@ export const repoNameTooLongMessage = (
   const owner = ownerNoun(isTeam);
   return (
     `The usual name for this ${owner}'s repository, ${repoName}, is taken in the ` +
-    `organization by a repository that is not this ${owner}'s (${NOT_THEIRS}), and the ` +
-    `class-specific name, ${fallbackRepoName}, is longer than the ${limit} characters ` +
-    `allowed, so nothing was created. If ${repoName} is an unused leftover, delete it in ` +
-    `the organization, then run Sync.`
+    `organization by a repository that is not this ${owner}'s (${NOT_THEIRS}), and no ` +
+    `class-specific name fits: ${fallbackRepoName} is longer than the ${limit} characters ` +
+    `allowed. Nothing was created, and Classmoji cannot make this repository under another ` +
+    `name. If ${repoName} is an unused leftover, deleting it in the organization and running ` +
+    `Sync works; otherwise, ask for help on the Classmoji feedback board.`
+  );
+};
+
+/**
+ * What to tell the instructor when the student's or team's repo, recorded in
+ * Classmoji, is no longer in the organization (deleted after its set-up
+ * finished, moved to another organization or group, or waiting to be deleted).
+ */
+export const repoMissingMessage = (repoName: string, isTeam = false): string => {
+  const owner = ownerNoun(isTeam);
+  return (
+    `This ${owner}'s repository, ${repoName}, is no longer in the organization: it was ` +
+    `deleted, moved elsewhere or is waiting to be deleted. Classmoji keeps it, with what is ` +
+    `recorded against it, and does not make another in its place. Restore it in the ` +
+    `organization if you can, then run Sync.`
   );
 };
 

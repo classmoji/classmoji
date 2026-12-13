@@ -58,7 +58,7 @@ When you publish, Classmoji creates a copy of the template repo for every studen
 
 After publishing, hit **Sync** if something is missing. A student joined late and doesn't have a repo, a repo's setup stopped part way, or a release date passed and an issue didn't show up. Sync checks for gaps and fills them in; assignments open in a repo only once its setup has finished. That's all it does.
 
-**Update student repositories** (in the **⋮** menu) is different: it opens a pull request in each student repo carrying the changes you made to the template since it was copied. A repo whose setup has not finished is left out: it gets the current template when its setup finishes.
+**Update student repositories** (in the **⋮** menu) is different: it opens a pull request in each student repo carrying the changes you made to the template since it was copied. A repo whose setup hasn't yet made its `updates` branch is skipped. Once its setup finishes (Sync finishes one that stopped), run it again to bring that repo up to date.
 
 ### Individual vs group
 

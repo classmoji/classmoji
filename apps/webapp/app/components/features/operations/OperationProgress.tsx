@@ -303,11 +303,15 @@ const REASON_COPY = (label: string): Record<string, { title: string; fix?: strin
   },
   repo_name_taken: {
     title: 'Name already in use',
-    fix: `Each name listed is already a repository in ${label} that is not that student's or team's. If one is an unused leftover, delete it there, then Sync.`,
+    fix: `Run Sync first. If it fails again with this, each name listed is a repository in ${label} that is not that student's or team's: delete any that is an unused leftover there, then Sync.`,
   },
   repo_name_too_long: {
     title: 'Name too long',
-    fix: `The usual name, listed, is already a repository in ${label} that is not that student's or team's, and the class-specific name is longer than ${label} allows. If the repository with the usual name is an unused leftover, delete it there, then Sync.`,
+    fix: `The usual name, listed, is a repository in ${label} that is not that student's or team's (often another class's), and no class-specific name fits ${label}'s length limit, so Classmoji cannot make this one. If that repository is an unused leftover, delete it there, then Sync; otherwise, ask for help on the Classmoji feedback board.`,
+  },
+  repo_missing: {
+    title: 'Repository missing',
+    fix: `The repository listed is no longer in ${label}: deleted, moved elsewhere or waiting to be deleted. Classmoji keeps it, with what is recorded against it, and does not make another. Restore it in ${label} if you can, then Sync.`,
   },
   timed_out: { title: 'Took too long' },
   unknown: { title: 'Something went wrong' },

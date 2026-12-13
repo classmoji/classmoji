@@ -87,7 +87,10 @@ beforeEach(() => {
   mocks.repositoryFindByIdInClassroom.mockImplementation((id, classroomId) =>
     Promise.resolve(id === 'repo-1' && classroomId === 'class-1' ? OWN_REPOSITORY : null)
   );
-  mocks.gitRepoFindByRepository.mockResolvedValue([{ name: 'lab-1-alice' }, { name: 'lab-1-bob' }]);
+  mocks.gitRepoFindByRepository.mockResolvedValue([
+    { name: 'lab-1-alice', setup_finished_at: new Date('2026-12-01') },
+    { name: 'lab-1-bob', setup_finished_at: null },
+  ]);
   mocks.octokitRequest.mockResolvedValue({ data: { token: 'install-token' } });
   mocks.getGitProvider.mockReturnValue({
     getOctokit: async () => ({ request: mocks.octokitRequest }),
@@ -133,15 +136,15 @@ describe.each(ROUTES)('%s', (_name, route, params) => {
     expect(result).toEqual({
       triggerSession: { accessToken: 'public-token', id: 'session-1', numReposToUpdate: 2 },
     });
-    // Set-up repos only: one still being set up gets the template from its create.
-    expect(mocks.gitRepoFindByRepository).toHaveBeenCalledWith(CLASS_SLUG, 'repo-1', {
-      setUpOnly: true,
-    });
+    // Every repo, each saying whether its set-up has finished: the update
+    // skips an unfinished one only until its set-up branches are all there.
+    expect(mocks.gitRepoFindByRepository).toHaveBeenCalledExactlyOnceWith(CLASS_SLUG, 'repo-1');
     expect(mocks.batchTrigger).toHaveBeenCalledWith('update_git_repo', [
       {
         payload: {
           gitOrganization: ORG,
           repoName: 'lab-1-alice',
+          setupFinished: true,
           branchName: undefined,
           prTitle: 'Sync template',
           prDescription: 'Pulls in fixes',
@@ -153,7 +156,11 @@ describe.each(ROUTES)('%s', (_name, route, params) => {
         options: { tags: ['session_session-1'] },
       },
       expect.objectContaining({
-        payload: expect.objectContaining({ repoName: 'lab-1-bob', templateRepo: 'lab-1-template' }),
+        payload: expect.objectContaining({
+          repoName: 'lab-1-bob',
+          setupFinished: false,
+          templateRepo: 'lab-1-template',
+        }),
       }),
     ]);
     // One row once the runs are queued: the count, never the branch or text.

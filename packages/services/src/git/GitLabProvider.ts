@@ -1,5 +1,5 @@
 import { GitProvider } from './GitProvider.ts';
-import type { GitIssue, GitRepository } from './GitProvider.ts';
+import type { GitIssue, GitRepository, RepositoryById } from './GitProvider.ts';
 import type {
   CommitRecord,
   ContributorRecord,
@@ -387,6 +387,31 @@ export class GitLabProvider extends GitProvider {
     if (ok) return true;
     if (status === 404) return false;
     throw Object.assign(new Error(`Gitlab project lookup failed (${status})`), { status });
+  }
+
+  /**
+   * A project by the id Gitlab gave it (the raw id, not the instance-scoped
+   * one Classmoji stores), wherever it is now and whatever its path; null
+   * when Gitlab answers 404. A project scheduled for deletion is still found,
+   * marked `pendingDeletion`.
+   */
+  async getRepositoryById(id: string): Promise<RepositoryById | null> {
+    const { ok, status, body } = await this.request(`/api/v4/projects/${encodeURIComponent(id)}`);
+    if (status === 404) return null;
+    if (!ok) {
+      throw Object.assign(new Error(`Gitlab project lookup failed (${status})`), { status });
+    }
+    const project = body as {
+      path: string;
+      namespace: { full_path: string };
+      marked_for_deletion_on?: string | null;
+      marked_for_deletion_at?: string | null;
+    };
+    return {
+      name: project.path,
+      namespace: project.namespace.full_path,
+      pendingDeletion: Boolean(project.marked_for_deletion_on ?? project.marked_for_deletion_at),
+    };
   }
 
   /**
@@ -952,6 +977,14 @@ export class GitLabProvider extends GitProvider {
       }
     )) as { id: number; iid: number; web_url: string };
     return { id: String(created.id), number: created.iid, url: created.web_url };
+  }
+
+  /** Close an issue by its iid. */
+  async closeIssue(group: string, project: string, issueIid: number): Promise<void> {
+    await this.api(
+      `/api/v4/projects/${encodeURIComponent(`${group}/${project}`)}/issues/${issueIid}`,
+      { method: 'PUT', body: { state_event: 'close' } }
+    );
   }
 
   /** An issue whose title is exactly `title`, open or closed, if there is one. */

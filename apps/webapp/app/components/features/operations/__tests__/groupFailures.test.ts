@@ -31,7 +31,9 @@ describe('groupFailures: a repo name that is not free', () => {
 
     expect(group.key).toBe('repo_name_taken');
     expect(group.names).toEqual(['ada: lab-1-ada, lab-1-cs52-26f-ada', 'alan: lab-1-alan']);
-    expect(group.fix).toContain('Each name listed is already a repository in Github');
+    // Sync comes first: a run that failed this way before a fix succeeds on it.
+    expect(group.fix).toMatch(/^Run Sync first\./);
+    expect(group.fix).toContain('each name listed is a repository in Github');
   });
 
   it("a team's run, named by its repo, does not repeat the one name", () => {
@@ -55,9 +57,26 @@ describe('groupFailures: a repo name that is not free', () => {
     );
 
     expect(group.names).toEqual(['ada: lab-1-ada']);
-    expect(group.fix).toContain('The usual name, listed, is already a repository in Gitlab');
-    expect(group.fix).toContain('the class-specific name is longer than Gitlab allows');
+    expect(group.fix).toContain('The usual name, listed, is a repository in Gitlab');
+    expect(group.fix).toContain("no class-specific name fits Gitlab's length limit");
+    expect(group.fix).toContain('Classmoji feedback board');
     expect(group.fix).not.toMatch(/rename/i);
+  });
+
+  it("names a student's repo that is no longer on the provider", () => {
+    const [group] = groupFailures(
+      [
+        failed(
+          { student: { login: 'ada' }, repoName: 'lab-1-ada' },
+          { reason: 'repo_missing', detail: 'lab-1-ada-old' }
+        ),
+      ],
+      'Github'
+    );
+
+    expect(group.title).toBe('Repository missing');
+    expect(group.names).toEqual(['ada: lab-1-ada-old']);
+    expect(group.fix).toContain('Restore it in Github');
   });
 
   it('shows the name alone for a reason with no detail', () => {

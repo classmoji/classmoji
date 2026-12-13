@@ -34,6 +34,27 @@ vi.mock('@trigger.dev/sdk', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+/**
+ * How a run reads the student repository's branches. A test swaps it to show
+ * the run a repo as it was before another run for it pushed.
+ */
+const headsRead = vi.hoisted(() => ({
+  stale: null as string | null,
+}));
+
+vi.mock('../gitRetry.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../gitRetry.ts')>();
+  return {
+    ...actual,
+    readNewRepo: async <T>(read: () => Promise<T>): Promise<T> => {
+      if (headsRead.stale === null) return actual.readNewRepo(read);
+      const stale = headsRead.stale;
+      headsRead.stale = null;
+      return stale as T;
+    },
+  };
+});
+
 vi.mock('@classmoji/services', () => ({
   CLASSMOJI_BOT_EMAIL: 'bot@classmoji.test',
   getGitProvider: () => provider,
@@ -190,8 +211,8 @@ describe('pushBranchInChunks', () => {
     expect(pushes).toBe(3);
     const commits = (await git.raw(['rev-list', '--reverse', 'main'])).trim().split('\n');
     expect(pushSpy.mock.calls.map(call => (call as unknown[])[1])).toEqual([
-      `+${commits[1]}:refs/heads/main`,
-      `+${commits[3]}:refs/heads/main`,
+      `${commits[1]}:refs/heads/main`,
+      `${commits[3]}:refs/heads/main`,
       'main',
     ]);
     expect((await remoteHeads(bare)).get('main')).toBe(commits[4]);
@@ -402,6 +423,38 @@ describe('createRepository', () => {
 
     await expect(create('prrefused-ha', 'prrefused')).resolves.toBe('42');
     expect(provider.protectBranch).toHaveBeenCalledWith(ORG, 'prrefused-ha', 'updates');
+  });
+
+  /**
+   * Sync and a join can each queue a run for one repo; both read it empty and
+   * copy the template. The one that pushes second must not rewind `main`
+   * over the first one's feedback commit, or over student work.
+   */
+  it('a run that read the repo empty before another run set it up leaves that set-up alone', async () => {
+    const { dir } = await makeTemplate('race', [1000, 1000]);
+    await publish(dir, 'instructor', 'race');
+    const target = await emptyStudentRepo('race-ji');
+    await create('race-ji', 'race');
+    // The student's first push, on top of that set-up.
+    const student = path.join(root, 'work', 'race-ji-student');
+    await run(root).clone(target, student);
+    await run(student).addConfig('user.name', 'Student');
+    await run(student).addConfig('user.email', 'student@example.com');
+    fs.writeFileSync(path.join(student, 'answer.txt'), 'my work');
+    await run(student).add('.');
+    await run(student).commit('my work');
+    await run(student).push('origin', 'main');
+    const setUp = await remoteHeads(target);
+    provider.listPulls.mockResolvedValue({ data: [{ number: 1 }] });
+    provider.createPullRequest.mockClear();
+
+    // The second run's view of the repo, read before the first one pushed.
+    headsRead.stale = '';
+    await expect(create('race-ji', 'race')).resolves.toBe('42');
+
+    expect(await remoteHeads(target)).toEqual(setUp);
+    expect(headsRead.stale).toBeNull();
+    expect(provider.createPullRequest).not.toHaveBeenCalled();
   });
 
   it('leaves a repository with branches it did not make alone', async () => {

@@ -2,12 +2,13 @@
  * `gitRepo.claim` against a real Postgres: one repo per student or team per
  * repository, decided under the owner lock. Two runs for one owner end with
  * one row; a retry or a renamed team gets the owner's row back; a row whose
- * repo was deleted by hand before its set-up finished moves onto the new repo;
- * and classroom Y's student never takes X's repo.
+ * repo is gone before its set-up finished moves onto the new repo, and a
+ * finished row never does; student A never gets B's row, a student never a
+ * team's, and classroom Y's student never X's repo.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import getPrisma from '@classmoji/database';
-import { claim, GitRepoOwnerConflictError } from '../gitRepo.service.ts';
+import { claim, findByRepository, findOwn, GitRepoOwnerConflictError } from '../gitRepo.service.ts';
 import { RUN_DB_SUITES, createTwoClassrooms, type TwoClassrooms } from './helpers/twoClassrooms.ts';
 
 describe.skipIf(!RUN_DB_SUITES)('git repo claim, one per owner (integration)', () => {
@@ -120,10 +121,7 @@ describe.skipIf(!RUN_DB_SUITES)('git repo claim, one per owner (integration)', (
     });
 
     // The usual name is free now; the retry created a repo there.
-    const again = await claim(request(repositoryId, 'lab-alice', 'usual'), {
-      createdNow: true,
-      repoIdAt: async () => first.provider_id,
-    });
+    const again = await claim(request(repositoryId, 'lab-alice', 'usual'), { createdNow: true });
 
     expect(again.id).toBe(first.id);
     expect(again.name).toBe('lab-cs52-alice');
@@ -139,7 +137,6 @@ describe.skipIf(!RUN_DB_SUITES)('git repo claim, one per owner (integration)', (
 
     const renamed = await claim(request(repositoryId, 'lab-new-name', 'new', team), {
       createdNow: true,
-      repoIdAt: async () => first.provider_id,
     });
 
     expect(renamed.id).toBe(first.id);
@@ -147,7 +144,7 @@ describe.skipIf(!RUN_DB_SUITES)('git repo claim, one per owner (integration)', (
     expect(await rowsOf(repositoryId)).toHaveLength(1);
   });
 
-  it('a row whose repo was deleted before its set-up finished moves onto the new repo', async () => {
+  it('a row whose repo is gone before its set-up finished moves onto the new repo', async () => {
     const repositoryId = await newRepository();
     const first = await claim(request(repositoryId, 'lab-cs52-alice', 'deleted'), {
       createdNow: true,
@@ -155,7 +152,7 @@ describe.skipIf(!RUN_DB_SUITES)('git repo claim, one per owner (integration)', (
 
     const healed = await claim(request(repositoryId, 'lab-alice', 'recreated'), {
       createdNow: true,
-      repoIdAt: async name => (name === 'lab-cs52-alice' ? null : undefined),
+      replaces: { id: first.id, providerId: first.provider_id },
     });
 
     expect(healed.id).toBe(first.id);
@@ -167,23 +164,60 @@ describe.skipIf(!RUN_DB_SUITES)('git repo claim, one per owner (integration)', (
     expect(await rowsOf(repositoryId)).toHaveLength(1);
   });
 
-  it('a set-up row whose repo was recreated under its own name moves onto it, not set up', async () => {
+  it('a finished row whose repo was renamed is never moved, whatever the run asks', async () => {
     const repositoryId = await newRepository();
     const first = await claim(request(repositoryId, 'lab-alice', 'before'), { createdNow: true });
-    await prisma.gitRepo.update({
+    const finished = await prisma.gitRepo.update({
       where: { id: first.id },
       data: { setup_finished_at: new Date() },
     });
 
-    const healed = await claim(request(repositoryId, 'lab-alice', 'after'), {
-      createdNow: true,
-    });
+    // Renamed on the provider: a run made a new repo under the row's old name.
+    for (const replaces of [undefined, { id: first.id, providerId: first.provider_id }]) {
+      const kept = await claim(request(repositoryId, 'lab-alice', 'after'), {
+        createdNow: true,
+        replaces,
+      });
+      expect(kept).toEqual(finished);
+    }
+    expect(await rowsOf(repositoryId)).toEqual([finished]);
+  });
 
-    expect(healed).toMatchObject({
-      id: first.id,
-      provider_id: `${repositoryId}-after`,
-      setup_finished_at: null,
+  it('a row whose set-up finishes between the lookup and the lock is not moved', async () => {
+    const repositoryId = await newRepository();
+    const first = await claim(request(repositoryId, 'lab-alice', 'slow'), { createdNow: true });
+    // What the run saw before it took the lock: unfinished, its repo gone.
+    const replaces = { id: first.id, providerId: first.provider_id };
+
+    let release!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    let signalLocked!: () => void;
+    const locked = new Promise<void>(resolve => (signalLocked = resolve));
+    // The other run, holding the owner lock, finishes the row's set-up.
+    const other = prisma.$transaction(
+      async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`git-repo-owner:${repositoryId}:${fx.X.studentId}`}))`;
+        await tx.gitRepo.update({
+          where: { id: first.id },
+          data: { setup_finished_at: new Date() },
+        });
+        signalLocked();
+        await held;
+      },
+      { timeout: 20_000 }
+    );
+    await locked;
+    const waiting = claim(request(repositoryId, 'lab-alice', 'new'), {
+      createdNow: true,
+      replaces,
     });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    release();
+    await other;
+
+    const row = await waiting;
+    expect(row).toMatchObject({ id: first.id, provider_id: first.provider_id });
+    expect(row.setup_finished_at).toBeInstanceOf(Date);
   });
 
   it('a repo found under the row’s own name that is not its repo is refused, and nothing changes', async () => {
@@ -225,5 +259,69 @@ describe.skipIf(!RUN_DB_SUITES)('git repo claim, one per owner (integration)', (
     }
 
     expect(await prisma.gitRepo.findUniqueOrThrow({ where: { id: xRow.id } })).toEqual(xRow);
+  });
+
+  it("student B's claim neither finds nor moves student A's row", async () => {
+    const repositoryId = await newRepository();
+    const studentB = { student: { id: fx.X.assistantId } };
+    const a = await claim(request(repositoryId, 'lab-alice', 'a'), { createdNow: true });
+
+    expect(await findOwn(request(repositoryId, 'lab-bob', 'b', studentB))).toBeNull();
+    // Even naming A's row to replace, B gets a row of its own.
+    const b = await claim(request(repositoryId, 'lab-bob', 'b', studentB), {
+      createdNow: true,
+      replaces: { id: a.id, providerId: a.provider_id },
+    });
+
+    expect(b.id).not.toBe(a.id);
+    expect(b.student_id).toBe(fx.X.assistantId);
+    expect(await prisma.gitRepo.findUniqueOrThrow({ where: { id: a.id } })).toEqual(a);
+    // A's repo, offered as B's, is refused.
+    const error = await claim(
+      { ...request(repositoryId, 'lab-alice', 'a', studentB), providerId: a.provider_id },
+      { createdNow: false }
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GitRepoOwnerConflictError);
+  });
+
+  it("a team's claim neither finds nor moves a student's row, and the reverse", async () => {
+    const repositoryId = await newRepository('GROUP');
+    const team = { team: { id: fx.X.teamId } };
+    const student = await claim(request(repositoryId, 'lab-alice', 'student'), {
+      createdNow: true,
+    });
+
+    expect(await findOwn(request(repositoryId, 'lab-team', 'team', team))).toBeNull();
+    const teamRow = await claim(request(repositoryId, 'lab-team', 'team', team), {
+      createdNow: true,
+      replaces: { id: student.id, providerId: student.provider_id },
+    });
+
+    expect(teamRow.id).not.toBe(student.id);
+    expect(teamRow).toMatchObject({ team_id: fx.X.teamId, student_id: null });
+    expect((await findOwn(request(repositoryId, 'lab-alice', 'student')))?.id).toBe(student.id);
+    expect((await findOwn(request(repositoryId, 'lab-team', 'team', team)))?.id).toBe(teamRow.id);
+    expect(await prisma.gitRepo.findUniqueOrThrow({ where: { id: student.id } })).toEqual(student);
+  });
+
+  it('setUpOnly reads only the finished repos of that repository in that classroom', async () => {
+    const repositoryId = await newRepository();
+    const studentB = { student: { id: fx.X.assistantId } };
+    const ready = await claim(request(repositoryId, 'lab-alice', 'ready'), { createdNow: true });
+    await prisma.gitRepo.update({
+      where: { id: ready.id },
+      data: { setup_finished_at: new Date() },
+    });
+    const pending = await claim(request(repositoryId, 'lab-bob', 'pending', studentB), {
+      createdNow: true,
+    });
+
+    const all = await findByRepository(fx.X.slug, repositoryId);
+    const setUp = await findByRepository(fx.X.slug, repositoryId, { setUpOnly: true });
+
+    expect(all.map(r => r.id).sort()).toEqual([ready.id, pending.id].sort());
+    expect(setUp.map(r => r.id)).toEqual([ready.id]);
+    // Another classroom's slug reads none of them.
+    expect(await findByRepository(fx.Y.slug, repositoryId, { setUpOnly: true })).toEqual([]);
   });
 });

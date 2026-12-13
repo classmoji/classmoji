@@ -14,6 +14,16 @@ export interface GitRepository {
   is_template?: boolean;
 }
 
+/** `getRepositoryById`'s answer. */
+export interface RepositoryById {
+  /** The name (Gitlab: the project path) it has now. */
+  name: string;
+  /** Where it is now: the org login on Github, the group's full path on Gitlab. */
+  namespace: string;
+  /** Gitlab: scheduled for deletion (restorable until it is deleted). Github: never. */
+  pendingDeletion: boolean;
+}
+
 export interface GitIssue {
   id: string;
   number: number;
@@ -87,6 +97,16 @@ export class GitProvider {
 
   async repositoryExists(org: string, name: string): Promise<boolean> {
     throw new Error('repositoryExists() must be implemented by subclass');
+  }
+
+  /**
+   * A repository by the id the provider gave it, wherever it is now and
+   * whatever it is called: null only when the provider answers that no
+   * repository it lets the app see has that id (404). Any other failure
+   * throws.
+   */
+  async getRepositoryById(id: string): Promise<RepositoryById | null> {
+    throw new Error('getRepositoryById() must be implemented by subclass');
   }
 
   async deleteRepository(org: string, name: string): Promise<void> {
@@ -214,6 +234,11 @@ export class GitProvider {
     issue: { title: string; body?: string; description?: string }
   ): Promise<GitIssue> {
     throw new Error('createIssue() must be implemented by subclass');
+  }
+
+  /** Close an issue by its number (Gitlab: its iid), as not planned where the provider says so. */
+  async closeIssue(org: string, repo: string, issueNumber: number): Promise<void> {
+    throw new Error('closeIssue() must be implemented by subclass');
   }
 
   async findIssueByTitle(org: string, repo: string, title: string): Promise<GitIssue | null> {

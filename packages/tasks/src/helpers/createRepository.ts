@@ -20,6 +20,7 @@ import {
   usesLfs,
 } from './templatePush.ts';
 import { githubRateLimit, readNewRepo } from './gitRetry.ts';
+import { isPushRejected } from './gitErrors.ts';
 
 // Public fallback template used when an instructor's configured template repo has
 // no commits. An empty repo can't seed a student/team repo (the clone lands on an
@@ -297,10 +298,18 @@ export const createOrFindRepository = async ({
 
 /**
  * Copies the template into a repo the workflow has claimed, and sets up its
- * branches and Feedback pull request. Safe to repeat: a repo a previous run
- * set up, or left part-way, is finished or left as it is, never rewritten.
+ * branches and Feedback pull request. Safe to repeat, and safe beside another
+ * run for the same repo: nothing is force-pushed, so a repo a previous or
+ * concurrent run set up, or left part-way, is finished or left as it is,
+ * never rewritten.
  */
-export const setUpRepository = async (payload: CreateRepositoryPayload): Promise<void> => {
+export const setUpRepository = (payload: CreateRepositoryPayload): Promise<void> =>
+  setUpOnce(payload, { afterRejectedPush: false });
+
+const setUpOnce = async (
+  payload: CreateRepositoryPayload,
+  { afterRejectedPush }: { afterRejectedPush: boolean }
+): Promise<void> => {
   const { classroom, repoName, templateOwner, templateRepo, organizationGithubPlan } = payload;
   const gitProvider = getGitProvider(classroom.git_organization);
   // The org on Github; the class subgroup on GitLab. Named for the Github case
@@ -351,7 +360,7 @@ export const setUpRepository = async (payload: CreateRepositoryPayload): Promise
     // Safety guard: only initialize a repo that is still empty. A repo this
     // student or team already holds comes back through here on a retry or a
     // re-run, and if it already has branches it may contain student work,
-    // which the force-push below would destroy. Skip template initialization
+    // which a template copy must never replace. Skip template initialization
     // and let the rest of the workflow heal the collaborators and assignments
     // instead. Two exceptions. A lone `main` holding
     // part of the template's own history (checked once `main` exists locally,
@@ -449,21 +458,32 @@ export const setUpRepository = async (payload: CreateRepositoryPayload): Promise
       await pushLfsObjects(repoGit, 'origin');
     }
 
-    await pushBranchInChunks(repoGit, {
-      remote: 'origin',
-      branch: 'main',
-      alreadyPushed: resumableMain,
-      pushOptions: setupPush,
-    });
-    await repoGit.checkoutLocalBranch('feedback');
-    await repoGit.push('origin', 'feedback', ['--set-upstream', ...setupPush]);
-    await repoGit.checkout('main');
+    try {
+      await pushBranchInChunks(repoGit, {
+        remote: 'origin',
+        branch: 'main',
+        alreadyPushed: resumableMain,
+        pushOptions: setupPush,
+      });
+      await repoGit.checkoutLocalBranch('feedback');
+      await repoGit.push('origin', 'feedback', ['--set-upstream', ...setupPush]);
+      await repoGit.checkout('main');
 
-    await commitFeedbackStart(repoGit);
-    await repoGit.push('origin', 'main', setupPush);
+      await commitFeedbackStart(repoGit);
+      await repoGit.push('origin', 'main', setupPush);
 
-    await openFeedbackPullRequest(setupTarget);
-    await pushUpdatesBranch(repoGit, setupTarget);
+      await openFeedbackPullRequest(setupTarget);
+      await pushUpdatesBranch(repoGit, setupTarget);
+    } catch (error: unknown) {
+      // Another run for this repo (Sync or a join while this one was queued)
+      // pushed first. Start again from what the repo holds now: it is
+      // finished or left as it is, like any repo a previous run set up. Once.
+      if (afterRejectedPush || !isPushRejected(error)) throw error;
+      logger.info(`${gitOrgLogin}/${repoName} moved on while it was being set up; starting again`);
+      fs.rmSync(localPath, { recursive: true, force: true });
+      await setUpOnce(payload, { afterRejectedPush: true });
+      return;
+    }
 
     logger.info(`Successfully initialized ${gitOrgLogin}/${repoName} from template`);
   } finally {

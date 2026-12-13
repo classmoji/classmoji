@@ -63,32 +63,61 @@ export const SET_UP_REPO_WHERE = {
   setup_finished_at: { not: null },
 } as const satisfies Prisma.GitRepoWhereInput;
 
+type GitRepoOwnerRef = Pick<
+  RepositoryCreatePayload,
+  'repositoryId' | 'classroom' | 'student' | 'team'
+>;
+
+/** The row of this student's or team's repo of a repository, matched on the owner's ids. */
+const ownRepoWhere = ({
+  classroom,
+  repositoryId,
+  student,
+  team,
+}: GitRepoOwnerRef): Prisma.GitRepoWhereInput => ({
+  classroom_id: classroom.id,
+  repository_id: repositoryId,
+  ...(student?.id ? { student_id: student.id } : { team_id: team?.id ?? null }),
+});
+
+/**
+ * This student's or team's repo of a repository, if they have one: the row a
+ * run for them sets up (the oldest, should there ever be two). Null for an
+ * owner with neither a student nor a team.
+ */
+export const findOwn = (owner: GitRepoOwnerRef) =>
+  owner.student?.id || owner.team?.id
+    ? getPrisma().gitRepo.findFirst({
+        where: ownRepoWhere(owner),
+        orderBy: { created_at: 'asc' },
+      })
+    : Promise.resolve(null);
+
 /**
  * Claims a repo on the git provider for this student or team, before anything
  * is pushed to it or shared from it: the row is written (or found) here, and
  * only a claimed repo is set up. One repo per owner per repository: the
  * decision runs under a lock on (repository, student or team), so two runs
- * for one owner take turns.
+ * for one owner take turns. Nothing here asks the provider: the caller looks
+ * repos up first, and the decision reads only the database.
  *
  * - A repo whose row is this owner's (a retry, a re-run) gets that row back,
  *   its name healed.
  * - An owner who already has a row for this repository under another repo
- *   keeps it: the run gets that row back, not a second one (a retry under the
- *   usual name after an earlier attempt took the class-specific one, a team
- *   renamed mid-create, a second run for the same student). A repo the run
- *   created just now is then the caller's to delete. The exception is a row
- *   whose repo is gone, for a run that created a repo just now: the name was
- *   free to create under, another repo now holds its name (`repoIdAt`), or,
- *   for a row whose set-up never finished, no repo holds it. That row is
- *   moved onto the new repo, not set up yet, so it heals. A repo found under
- *   the row's name that is not the row's own is refused like any repo with
- *   no row.
+ *   keeps it: the run gets that row back, not a second one (another run for
+ *   the same student or team got there first). A repo the run created just
+ *   now is then the caller's to delete.
+ * - The one exception is `replaces`: the caller found the owner's repo gone
+ *   from the provider (looked up by its id) and created a new one. The row is
+ *   moved onto the new repo, not set up yet, only if it is still that row
+ *   with that repo (same id and provider id) and its set-up never finished. A
+ *   finished row is never moved.
  * - A repo this run just created (`createdNow`), for an owner with no row,
  *   gets a new row, not set up yet (`setup_finished_at` null).
  * - Anything else is refused (GitRepoOwnerConflictError) and left as it is:
  *   a row of another classroom, repository, student or team is never moved,
  *   and a repo with no row (another class's run part-way, or one Classmoji
- *   did not make) is never adopted.
+ *   did not make) is never adopted, even under the name the owner's row holds.
  *
  * The caller tells the cases apart by the returned row's `provider_id`: the
  * repo it created or found, or the owner's own.
@@ -97,14 +126,11 @@ export const claim = async (
   payload: RepositoryCreatePayload,
   {
     createdNow,
-    repoIdAt,
+    replaces,
   }: {
     createdNow: boolean;
-    /**
-     * The stored provider id of the repo the provider has under `name`; null
-     * when it has none, undefined when that cannot be told.
-     */
-    repoIdAt?: (name: string) => Promise<string | null | undefined>;
+    /** The owner's row, and the repo the provider no longer has, to move off. */
+    replaces?: { id: string; providerId: string };
   }
 ) => {
   const { repoName, providerId } = payload;
@@ -113,24 +139,6 @@ export const claim = async (
   const ownerId = owner.student_id ?? owner.team_id;
   const byProviderId = {
     provider_provider_id: { provider, provider_id: providerId },
-  };
-
-  /**
-   * Whether the owner's row no longer has its repo, for a run that just
-   * created one: the name was free to create under, or another repo holds
-   * it now. A name no repo holds counts only before set-up finished: a
-   * finished repo is never given up on a lookup that found nothing.
-   */
-  const isGone = async (own: {
-    name: string;
-    provider_id: string;
-    setup_finished_at: Date | null;
-  }) => {
-    if (own.name === repoName) return true;
-    const idThere = await repoIdAt?.(own.name);
-    if (idThere === undefined) return false;
-    if (idThere === null) return own.setup_finished_at === null;
-    return idThere !== own.provider_id;
   };
 
   try {
@@ -148,13 +156,7 @@ export const claim = async (
 
         const own = ownerId
           ? await tx.gitRepo.findFirst({
-              where: {
-                classroom_id: owner.classroom_id,
-                repository_id: owner.repository_id,
-                ...(owner.student_id
-                  ? { student_id: owner.student_id }
-                  : { team_id: owner.team_id }),
-              },
+              where: ownRepoWhere(payload),
               orderBy: { created_at: 'asc' },
             })
           : null;
@@ -162,7 +164,13 @@ export const claim = async (
           // The repo under the row's name is not the row's (it has no row):
           // never adopted.
           if (!createdNow && own.name === repoName) throw new GitRepoOwnerConflictError(repoName);
-          if (!createdNow || !(await isGone(own))) return own;
+          const movesOff =
+            createdNow &&
+            replaces !== undefined &&
+            own.id === replaces.id &&
+            own.provider_id === replaces.providerId &&
+            own.setup_finished_at === null;
+          if (!movesOff) return own;
           return tx.gitRepo.update({
             where: { id: own.id },
             data: { name: repoName, provider_id: providerId, setup_finished_at: null },
@@ -180,8 +188,7 @@ export const claim = async (
           },
         });
       },
-      // The lock wait counts toward the timeout, and `repoIdAt` is a provider
-      // request or two.
+      // The lock wait counts toward the timeout.
       { maxWait: 10_000, timeout: 30_000 }
     );
   } catch (error: unknown) {

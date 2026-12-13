@@ -59,6 +59,26 @@ const NOTHING_TO_UPDATE: UpdateRepositoryResult = {
   hasChanges: false,
 };
 
+/** The branches set-up leaves; an update needs all of them. */
+const SETUP_BRANCHES = ['main', 'feedback', 'updates'];
+
+/**
+ * Whether a repo whose set-up has not finished is skipped: until set-up has
+ * pushed every branch it makes, the repo does not hold the whole template
+ * and its feedback commit, and an `updates` branch pushed now would make the
+ * set-up's next run take it for finished. A finished repo is never skipped
+ * here. `branches` is the clone's `git branch -a`.
+ */
+const skipsUnfinished = (payload: UpdateRepositoryPayload, branches: string[]): boolean =>
+  payload.setupFinished === false &&
+  !SETUP_BRANCHES.every(branch => branches.includes(`remotes/origin/${branch}`));
+
+const NOT_SET_UP_YET: UpdateRepositoryResult = {
+  message: 'Not set up yet; run the update again once it is',
+  prUrl: '',
+  hasChanges: false,
+};
+
 /**
  * The template's HEAD, read through the `template` remote. A template that is
  * gone or unreadable is the instructor's to fix (it was renamed, deleted or made
@@ -90,6 +110,12 @@ export interface UpdateRepositoryPayload {
   templateRepo: string;
   /** GitLab: the class subgroup the student project lives in. */
   repoOwner?: string | null;
+  /**
+   * Whether the repo's set-up has finished (`isRepoSetUp`). False skips a
+   * repo that does not yet have every set-up branch; a run queued without it
+   * counts as finished.
+   */
+  setupFinished?: boolean;
 }
 
 interface UpdateRepositoryResult {
@@ -137,6 +163,10 @@ export const updateRepository = async (
     // A fresh clone has no local `updates`; the remote's copy is the one an
     // earlier update left.
     const branches = await studentGit.branch();
+    if (skipsUnfinished(payload, branches.all)) {
+      logger.info(`${orgLogin}/${repoName} is not set up yet; skipped`);
+      return NOT_SET_UP_YET;
+    }
     if (!branches.all.includes('remotes/origin/updates')) {
       logger.info('Updates branch does not exist, creating it from template');
       await studentGit.checkoutLocalBranch('updates');
@@ -273,6 +303,10 @@ async function updateGitLabRepository(
     await studentGit.addConfig('pull.rebase', 'false');
 
     const branches = await studentGit.branch();
+    if (skipsUnfinished(payload, branches.all)) {
+      logger.info(`${owner}/${repoName} is not set up yet; skipped`);
+      return NOT_SET_UP_YET;
+    }
     if (branches.all.includes('remotes/origin/updates')) {
       await studentGit.checkout(CHECKOUT_UPDATES_FROM_ORIGIN);
     } else {
