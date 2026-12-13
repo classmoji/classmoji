@@ -9,7 +9,8 @@ import {
 
 /**
  * The background-work panel, docked top right: progress while a batch runs,
- * the outcome when it ends, and what did not finish grouped by reason. It
+ * the outcome when it ends, what did not finish grouped by reason, and what
+ * was skipped (completed with nothing done) grouped the same way. It
  * replaces the progress callout for batches, so the outcome stays on screen
  * until the instructor closes it instead of scrolling away with the page.
  *
@@ -37,6 +38,8 @@ export interface PanelState {
   /** The unit's noun, plural: "repositories". */
   noun: string;
   failures: FailureGroup[];
+  /** Units that completed without doing anything, grouped by why (nothing failed). */
+  skipped?: FailureGroup[];
 }
 
 interface OperationPanelProps {
@@ -71,6 +74,8 @@ export const OperationPanel = ({ state, onClose, onRetry }: OperationPanelProps)
   }, []);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const failed = state.failures.reduce((n, g) => n + g.names.length, 0);
+  const skipped = state.skipped ?? [];
+  const skippedCount = skipped.reduce((n, g) => n + g.names.length, 0);
   const pct = state.total > 0 ? Math.round((state.done / state.total) * 100) : 0;
 
   return (
@@ -200,6 +205,50 @@ export const OperationPanel = ({ state, onClose, onRetry }: OperationPanelProps)
                         {open[group.key] ? 'Hide' : 'Show'}
                       </button>
                     </div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          {skippedCount > 0 && (
+            <>
+              <p className="m-0 border-t border-line px-3.5 pb-1.5 pt-2 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-ink-3">
+                {skippedCount} skipped
+              </p>
+              <ul className="m-0 flex list-none flex-col gap-2 p-0 px-2.5 pb-2.5">
+                {skipped.map(group => (
+                  <li
+                    key={group.key}
+                    data-testid="operation-skip-group"
+                    className="flex flex-col gap-1 rounded-[4px] border border-line bg-paper px-3 py-2"
+                  >
+                    <span className="text-[12.5px] font-semibold text-ink-1">
+                      {group.title}
+                      {group.names.length > 1 ? ` · ${group.names.length}` : ''}
+                    </span>
+                    {group.fix && (
+                      <p className="m-0 text-[12px] leading-snug text-ink-2">{group.fix}</p>
+                    )}
+                    {open[`skip:${group.key}`] && (
+                      <ul className="m-0 list-none p-0">
+                        {group.names.map(name => (
+                          <li key={name} className="break-all text-[12px] text-ink-2">
+                            {name}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpen(o => ({ ...o, [`skip:${group.key}`]: !o[`skip:${group.key}`] }))
+                      }
+                      aria-expanded={Boolean(open[`skip:${group.key}`])}
+                      className="cursor-pointer self-start border-none bg-transparent p-0 text-[12px] font-semibold text-ink-2 underline underline-offset-2"
+                    >
+                      {open[`skip:${group.key}`] ? 'Hide' : 'Show'}
+                    </button>
                   </li>
                 ))}
               </ul>

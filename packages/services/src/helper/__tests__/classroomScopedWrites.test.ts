@@ -1,6 +1,7 @@
 /**
  * HelperService.addGraderInClassroom / removeGraderInClassroom, and
- * deleteRepository with a classroom id.
+ * deleteRepository with a classroom id, including a repo the provider no
+ * longer has.
  *
  * The grader helpers take ids only. They pin that:
  *   - the submission is looked up in the given classroom (and repository or
@@ -21,6 +22,12 @@ const mocks = vi.hoisted(() => ({
   findEligibleGrader: vi.fn(),
   deleteById: vi.fn(),
   deleteInClassroom: vi.fn(),
+  recordForActor: vi.fn(),
+}));
+
+vi.mock('../../classmoji/audit.service.ts', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  recordForActor: (...a: unknown[]) => mocks.recordForActor(...a),
 }));
 
 vi.mock('../../git/index.ts', () => ({
@@ -48,6 +55,9 @@ vi.mock('../../classmoji/index.ts', () => ({
   },
 }));
 
+const actualAudit = await vi.importActual<typeof import('../../classmoji/audit.service.ts')>(
+  '../../classmoji/audit.service.ts'
+);
 const helper = await import('../index.ts');
 const HelperService = helper.default;
 
@@ -63,6 +73,8 @@ const SUBMISSION = {
 
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
+  // The real writer unless a test says otherwise; watched so a test can read the row.
+  mocks.recordForActor.mockImplementation(actualAudit.recordForActor as never);
   mocks.findSubmission.mockImplementation((id: unknown, classroomId: string) =>
     Promise.resolve(id === 'ra-1' && classroomId === 'class-1' ? SUBMISSION : null)
   );
@@ -283,5 +295,90 @@ describe('deleteRepository', () => {
     expect(mocks.deleteRepository).not.toHaveBeenCalled();
     expect(mocks.deleteById).toHaveBeenCalledWith('gr-1');
     expect(mocks.deleteInClassroom).not.toHaveBeenCalled();
+  });
+
+  const ACTOR = {
+    userId: 'u-owner',
+    role: 'OWNER',
+    data: { tool: 'web:repos.delete_student_repo' },
+  };
+  const deleteGone = () =>
+    HelperService.deleteRepository({
+      id: 'gr-1',
+      name: 'lab-1-alice',
+      gitOrganization: ORG,
+      classroomId: 'class-1',
+      deleteFromGithub: true,
+      repositoryId: 'repo-1',
+      actor: ACTOR as never,
+    });
+
+  it('deletes the row of a repo the provider no longer has, and says so in the audit row', async () => {
+    mocks.deleteRepository.mockRejectedValue(
+      Object.assign(new Error('Not Found'), { name: 'HttpError', status: 404 })
+    );
+    mocks.recordForActor.mockResolvedValue({ recorded: 1, failed: 0 });
+
+    await deleteGone();
+
+    expect(mocks.deleteInClassroom).toHaveBeenCalledWith('gr-1', 'class-1');
+    expect(mocks.recordForActor).toHaveBeenCalledWith(
+      ACTOR,
+      expect.objectContaining({
+        resourceId: 'gr-1',
+        action: 'DELETE',
+        data: expect.objectContaining({ deleted_from_provider: false, provider_not_found: true }),
+      })
+    );
+  });
+
+  it('records a provider delete as one, with no not-found marker', async () => {
+    mocks.deleteRepository.mockResolvedValue(undefined);
+    mocks.recordForActor.mockResolvedValue({ recorded: 1, failed: 0 });
+
+    await deleteGone();
+
+    const [, row] = mocks.recordForActor.mock.calls[0] as [unknown, { data: object }];
+    expect(row.data).toMatchObject({ deleted_from_provider: true });
+    expect(row.data).not.toHaveProperty('provider_not_found');
+  });
+
+  it('keeps the row when the provider fails any other way', async () => {
+    mocks.deleteRepository.mockRejectedValue(
+      Object.assign(new Error('Forbidden'), { name: 'HttpError', status: 403 })
+    );
+
+    await expect(deleteGone()).rejects.toThrow('Forbidden');
+    expect(mocks.deleteInClassroom).not.toHaveBeenCalled();
+    expect(mocks.recordForActor).not.toHaveBeenCalled();
+  });
+
+  it("says so on a whole-repository submission delete's row too", async () => {
+    mocks.deleteRepository.mockRejectedValue(
+      Object.assign(new Error('Not Found'), { name: 'HttpError', status: 404 })
+    );
+    mocks.recordForActor.mockResolvedValue({ recorded: 1, failed: 0 });
+
+    await HelperService.deleteSubmission({
+      classroomId: 'class-1',
+      submission: {
+        id: 'ra-1',
+        assignment_id: 'a-1',
+        git_repo: { id: 'gr-1', name: 'lab-1-alice' },
+      },
+      repository: { gitOrganization: ORG },
+      actor: ACTOR,
+    } as never);
+
+    expect(mocks.deleteInClassroom).toHaveBeenCalledWith('gr-1', 'class-1');
+    // The repository's own delete records nothing here (actor null); the
+    // submission's row does, for the caller.
+    expect(mocks.recordForActor).toHaveBeenLastCalledWith(
+      ACTOR,
+      expect.objectContaining({
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        data: expect.objectContaining({ repository_deleted: true, provider_not_found: true }),
+      })
+    );
   });
 });

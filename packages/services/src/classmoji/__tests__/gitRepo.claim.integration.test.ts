@@ -8,7 +8,12 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import getPrisma from '@classmoji/database';
-import { claim, findByRepository, findOwn, GitRepoOwnerConflictError } from '../gitRepo.service.ts';
+import {
+  claim,
+  findByRepository,
+  findOwnRows,
+  GitRepoOwnerConflictError,
+} from '../gitRepo.service.ts';
 import { RUN_DB_SUITES, createTwoClassrooms, type TwoClassrooms } from './helpers/twoClassrooms.ts';
 
 describe.skipIf(!RUN_DB_SUITES)('git repo claim, one per owner (integration)', () => {
@@ -266,7 +271,7 @@ describe.skipIf(!RUN_DB_SUITES)('git repo claim, one per owner (integration)', (
     const studentB = { student: { id: fx.X.assistantId } };
     const a = await claim(request(repositoryId, 'lab-alice', 'a'), { createdNow: true });
 
-    expect(await findOwn(request(repositoryId, 'lab-bob', 'b', studentB))).toBeNull();
+    expect(await findOwnRows(request(repositoryId, 'lab-bob', 'b', studentB))).toEqual([]);
     // Even naming A's row to replace, B gets a row of its own.
     const b = await claim(request(repositoryId, 'lab-bob', 'b', studentB), {
       createdNow: true,
@@ -291,7 +296,7 @@ describe.skipIf(!RUN_DB_SUITES)('git repo claim, one per owner (integration)', (
       createdNow: true,
     });
 
-    expect(await findOwn(request(repositoryId, 'lab-team', 'team', team))).toBeNull();
+    expect(await findOwnRows(request(repositoryId, 'lab-team', 'team', team))).toEqual([]);
     const teamRow = await claim(request(repositoryId, 'lab-team', 'team', team), {
       createdNow: true,
       replaces: { id: student.id, providerId: student.provider_id },
@@ -299,9 +304,38 @@ describe.skipIf(!RUN_DB_SUITES)('git repo claim, one per owner (integration)', (
 
     expect(teamRow.id).not.toBe(student.id);
     expect(teamRow).toMatchObject({ team_id: fx.X.teamId, student_id: null });
-    expect((await findOwn(request(repositoryId, 'lab-alice', 'student')))?.id).toBe(student.id);
-    expect((await findOwn(request(repositoryId, 'lab-team', 'team', team)))?.id).toBe(teamRow.id);
+    expect(
+      (await findOwnRows(request(repositoryId, 'lab-alice', 'student'))).map(r => r.id)
+    ).toEqual([student.id]);
+    expect(
+      (await findOwnRows(request(repositoryId, 'lab-team', 'team', team))).map(r => r.id)
+    ).toEqual([teamRow.id]);
     expect(await prisma.gitRepo.findUniqueOrThrow({ where: { id: student.id } })).toEqual(student);
+  });
+
+  it("reads both of an owner's rows from before the claim, oldest first, and only theirs", async () => {
+    const repositoryId = await newRepository();
+    const row = (providerId: string, name: string, createdAt: string) =>
+      prisma.gitRepo.create({
+        data: {
+          classroom_id: fx.X.id,
+          repository_id: repositoryId,
+          student_id: fx.X.studentId,
+          provider: 'GITHUB',
+          provider_id: `${repositoryId}-${providerId}`,
+          name,
+          created_at: new Date(createdAt),
+        },
+      });
+    const newer = await row('newer', 'lab-alice-2', '2026-09-02T00:00:00Z');
+    const older = await row('older', 'lab-alice', '2026-09-01T00:00:00Z');
+    await claim(request(repositoryId, 'lab-bob', 'bob', { student: { id: fx.X.assistantId } }), {
+      createdNow: true,
+    });
+
+    const rows = await findOwnRows(request(repositoryId, 'lab-alice', 'x'));
+
+    expect(rows.map(r => r.id)).toEqual([older.id, newer.id]);
   });
 
   it('setUpOnly reads only the finished repos of that repository in that classroom', async () => {

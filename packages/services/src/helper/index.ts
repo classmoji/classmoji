@@ -175,8 +175,10 @@ interface DeleteRepositoryPayload {
   repositoryId?: string | null;
   /**
    * Who the delete is recorded for, once the row is gone in `classroomId`:
-   * REPOSITORY / DELETE on the student repo, with `repository_id` and
-   * `deleted_from_provider`. `null` (or no classroom): no row.
+   * REPOSITORY / DELETE on the student repo, with `repository_id`,
+   * `deleted_from_provider` and, when the provider no longer had the repo
+   * (or the app cannot reach it), `provider_not_found`. `null` (or no
+   * classroom): no row.
    */
   actor: AuditActor | null;
 }
@@ -444,7 +446,9 @@ async function clearStaleGradesInScope(
 class HelperService {
   /**
    * Delete a student repository (on the provider when asked, then its row,
-   * which takes its submissions, their grades and the rest with it), and one
+   * which takes its submissions, their grades and the rest with it; a repo
+   * the provider answers "not found" for is taken as already gone, so its row
+   * still goes and a missing repo can be replaced by Sync), and one
    * audit row for `actor` (REPOSITORY, DELETE) with what went: how many
    * submissions, their grades (codes and grader ids, at most
    * `DELETED_GRADES_MAX`) and totals, read under the row locks in the delete's
@@ -460,11 +464,19 @@ class HelperService {
   }
 
   /** `deleteRepository`, also answering what went, for `deleteSubmission`'s row. */
-  private static async deleteRepositoryAndSnapshot(
-    payload: DeleteRepositoryPayload
-  ): Promise<{ audit: ServiceAudit; removed: RemovedRepositoryRows | null }> {
+  private static async deleteRepositoryAndSnapshot(payload: DeleteRepositoryPayload): Promise<{
+    audit: ServiceAudit;
+    removed: RemovedRepositoryRows | null;
+    /** The provider answered "not found": only the row went. */
+    providerNotFound: boolean;
+  }> {
     let deleted = false;
     let removed: RemovedRepositoryRows | null = null;
+    // Whether this call deleted the repo on the provider, or found it already
+    // gone there (or out of the app's reach: a provider answers both with
+    // "not found"), in which case only the row goes.
+    let deletedOnProvider = false;
+    let goneOnProvider = false;
     try {
       const { name: repoName, gitOrganization, deleteFromGithub } = payload;
       if (deleteFromGithub) {
@@ -481,7 +493,13 @@ class HelperService {
             owner = `${classroom.git_namespace}/${GITLAB_PROJECTS_SUBGROUP}`;
           }
         }
-        await gitProvider.deleteRepository(owner, repoName);
+        try {
+          await gitProvider.deleteRepository(owner, repoName);
+          deletedOnProvider = true;
+        } catch (error: unknown) {
+          if ((error as { status?: number })?.status !== 404) throw error;
+          goneOnProvider = true;
+        }
       }
       if (payload?.id && payload.classroomId) {
         ({ removed } = await ClassmojiService.gitRepo.deleteInClassroomWithSnapshot(
@@ -497,7 +515,7 @@ class HelperService {
       throw error;
     }
     if (!deleted || !payload.id || !payload.classroomId) {
-      return { audit: NO_SERVICE_AUDIT, removed };
+      return { audit: NO_SERVICE_AUDIT, removed, providerNotFound: goneOnProvider };
     }
     const audit = await recordForActor(payload.actor, {
       classroomId: payload.classroomId,
@@ -506,11 +524,12 @@ class HelperService {
       action: 'DELETE',
       data: {
         repository_id: payload.repositoryId ?? null,
-        deleted_from_provider: Boolean(payload.deleteFromGithub),
+        deleted_from_provider: deletedOnProvider,
+        ...(goneOnProvider ? { provider_not_found: true } : {}),
         ...removed,
       },
     });
-    return { audit, removed };
+    return { audit, removed, providerNotFound: goneOnProvider };
   }
 
   /**
@@ -518,7 +537,8 @@ class HelperService {
    * repository; its grades go with it by cascade), or, with `repository`, the
    * whole student repository. Then one audit row for `actor`
    * (GIT_REPO_ASSIGNMENT, DELETE: the assignment, the repository row, whether
-   * the repository went too, and what the delete took with it: the grades
+   * the repository went too (`provider_not_found` when the provider had no
+   * repo to delete), and what the delete took with it: the grades
    * (codes and grader ids, at most `DELETED_GRADES_MAX`) and counts of grades,
    * grader assignments, regrade requests, token transactions and analytics
    * snapshots, read under the row lock in the delete's own transaction; for a
@@ -529,8 +549,9 @@ class HelperService {
   ): Promise<{ audit: ServiceAudit }> {
     const { classroomId, submission, repository, actor } = payload;
     let removed: RemovedSubmissionRows | null;
+    let providerNotFound = false;
     if (repository) {
-      ({ removed } = await this.deleteRepositoryAndSnapshot({
+      ({ removed, providerNotFound } = await this.deleteRepositoryAndSnapshot({
         id: submission.git_repo.id,
         name: submission.git_repo.name,
         gitOrganization: repository.gitOrganization,
@@ -552,6 +573,7 @@ class HelperService {
         assignment_id: submission.assignment_id,
         git_repo_id: submission.git_repo.id,
         repository_deleted: Boolean(repository),
+        ...(providerNotFound ? { provider_not_found: true } : {}),
         ...removed,
       },
     });

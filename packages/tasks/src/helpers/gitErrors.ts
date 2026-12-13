@@ -53,17 +53,20 @@ export function isRepoNotFound(error: unknown, repo?: string): boolean {
 }
 
 /**
- * git refusing a push because the remote branch has moved on (it holds
- * commits the push lacks): "[rejected] ... (fetch first)" or
- * "(non-fast-forward)". Not a hook's or a protected branch's refusal, which
- * git reports as "[remote rejected]".
+ * A push refused because another push to that branch got there first: git's
+ * "[rejected] ... (fetch first)" or "(non-fast-forward)" when the branch has
+ * moved on, or the server's "[remote rejected] ... (cannot lock ref ...)"
+ * when the two pushes land at the same moment (Github answers that way). Not
+ * a hook's or a protected branch's refusal, which git also reports as
+ * "[remote rejected]" with another reason.
  */
 export function isPushRejected(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const message = (error as { message?: unknown }).message;
   return (
     typeof message === 'string' &&
-    /(?<!remote )\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/i.test(message)
+    (/(?<!remote )\[rejected\][^\n]*\((?:fetch first|non-fast-forward)\)/i.test(message) ||
+      /\[remote rejected\][^\n]*\(cannot lock ref\b/i.test(message))
   );
 }
 
@@ -103,6 +106,9 @@ export const repositoryDeletedMessage = (title: string, repoName: string): strin
  */
 export const isRepoOwnerConflict = (error: unknown): boolean =>
   error instanceof ClassmojiService.gitRepo.GitRepoOwnerConflictError;
+
+/** Private support, for a problem whose report would name a student. */
+const SUPPORT_EMAIL = 'hello@classmoji.io';
 
 /** Who may hold a repo that is not this student's or team's, in the messages below. */
 const NOT_THEIRS =
@@ -147,22 +153,26 @@ export const repoNameTooLongMessage = (
     `class-specific name fits: ${fallbackRepoName} is longer than the ${limit} characters ` +
     `allowed. Nothing was created, and Classmoji cannot make this repository under another ` +
     `name. If ${repoName} is an unused leftover, deleting it in the organization and running ` +
-    `Sync works; otherwise, ask for help on the Classmoji feedback board.`
+    `Sync works; otherwise, email Classmoji support privately at ${SUPPORT_EMAIL}.`
   );
 };
 
 /**
  * What to tell the instructor when the student's or team's repo, recorded in
- * Classmoji, is no longer in the organization (deleted after its set-up
- * finished, moved to another organization or group, or waiting to be deleted).
+ * Classmoji, cannot be reached: deleted after its set-up finished, moved to
+ * another organization or group, waiting to be deleted, or out of the app's
+ * reach (a provider answers "not found" for a repo the app lost access to).
  */
 export const repoMissingMessage = (repoName: string, isTeam = false): string => {
   const owner = ownerNoun(isTeam);
   return (
-    `This ${owner}'s repository, ${repoName}, is no longer in the organization: it was ` +
-    `deleted, moved elsewhere or is waiting to be deleted. Classmoji keeps it, with what is ` +
-    `recorded against it, and does not make another in its place. Restore it in the ` +
-    `organization if you can, then run Sync.`
+    `This ${owner}'s repository, ${repoName}, can't be reached: it was deleted, moved ` +
+    `elsewhere or is waiting to be deleted, or the Classmoji app lost access to it. Classmoji ` +
+    `keeps its record, with what is recorded against it, and does not make another in its ` +
+    `place. Restore the repository (or the app's access to it) if you can, then run Sync. ` +
+    `If not, delete this ${owner}'s repository on the repository's page in Classmoji, which ` +
+    `also deletes the submissions and grades recorded against it, then run Sync to make a ` +
+    `new one.`
   );
 };
 

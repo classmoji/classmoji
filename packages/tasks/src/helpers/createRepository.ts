@@ -297,19 +297,33 @@ export const createOrFindRepository = async ({
 };
 
 /**
+ * What a set-up came to: `set_up` (this run set the repo up, or found it
+ * already set up or holding work of its own), or `set_up_elsewhere` (another
+ * run is setting it up right now, and that run finishes it: gives access,
+ * marks it ready and opens its assignments).
+ */
+export type SetUpOutcome = 'set_up' | 'set_up_elsewhere';
+
+/**
  * Copies the template into a repo the workflow has claimed, and sets up its
  * branches and Feedback pull request. Safe to repeat, and safe beside another
  * run for the same repo: nothing is force-pushed, so a repo a previous or
  * concurrent run set up, or left part-way, is finished or left as it is,
  * never rewritten.
+ *
+ * A push refused because another run moved the branch first starts this
+ * set-up again, once, from what the repo holds then. If the repo then has all
+ * its set-up branches, the rest is made sure of; if it has less (the other
+ * run is part-way), the set-up is left to that run (`set_up_elsewhere`) and
+ * nothing is pushed again.
  */
-export const setUpRepository = (payload: CreateRepositoryPayload): Promise<void> =>
+export const setUpRepository = (payload: CreateRepositoryPayload): Promise<SetUpOutcome> =>
   setUpOnce(payload, { afterRejectedPush: false });
 
 const setUpOnce = async (
   payload: CreateRepositoryPayload,
   { afterRejectedPush }: { afterRejectedPush: boolean }
-): Promise<void> => {
+): Promise<SetUpOutcome> => {
   const { classroom, repoName, templateOwner, templateRepo, organizationGithubPlan } = payload;
   const gitProvider = getGitProvider(classroom.git_organization);
   // The org on Github; the class subgroup on GitLab. Named for the Github case
@@ -352,6 +366,19 @@ const setUpOnce = async (
 
   const git = simpleGit({ config: LOW_MEMORY_GIT_CONFIG });
 
+  /**
+   * A push refused because another run for this repo pushed first: start
+   * again from what the repo holds now. The restart pushes nothing (it makes
+   * sure of a repo with every set-up branch, or leaves the repo to the other
+   * run), so this happens once. Any other error is thrown.
+   */
+  const handOver = async (error: unknown): Promise<SetUpOutcome> => {
+    if (!isPushRejected(error)) throw error;
+    logger.info(`${gitOrgLogin}/${repoName} moved on while it was being set up; starting again`);
+    fs.rmSync(localPath, { recursive: true, force: true });
+    return setUpOnce(payload, { afterRejectedPush: true });
+  };
+
   try {
     if (fs.existsSync(localPath)) {
       fs.rmSync(localPath, { recursive: true, force: true });
@@ -372,14 +399,26 @@ const setUpOnce = async (
     // The repository was only just created: git may not see it for a moment.
     const remoteHeads = await readNewRepo(() => git.listRemote(['--heads', studentRepoUrl]));
     const heads = parseRemoteHeads(remoteHeads);
-    if (isHalfInitialised(heads)) {
-      await finishHalfInitialisedRepo(setupTarget, { studentRepoUrl, localPath, heads });
-      return;
-    }
     if (hasAllSetupBranches(heads)) {
       logger.info(`${gitOrgLogin}/${repoName} has all its branches; making sure set-up finished`);
       await finishSetupSteps(setupTarget);
-      return;
+      return 'set_up';
+    }
+    // After a refused push, anything short of every set-up branch is the other
+    // run part-way through: it finishes the repo.
+    if (afterRejectedPush) {
+      logger.info(`${gitOrgLogin}/${repoName} is being set up by another run; leaving it to it`, {
+        branches: [...heads.keys()],
+      });
+      return 'set_up_elsewhere';
+    }
+    if (isHalfInitialised(heads)) {
+      try {
+        await finishHalfInitialisedRepo(setupTarget, { studentRepoUrl, localPath, heads });
+      } catch (error: unknown) {
+        return await handOver(error);
+      }
+      return 'set_up';
     }
     const resumableMain = heads.size === 1 ? (heads.get('main') ?? null) : null;
     if (remoteHeads.trim().length > 0 && !resumableMain) {
@@ -387,7 +426,7 @@ const setUpOnce = async (
         `${gitOrgLogin}/${repoName} already has branches — skipping template initialization to avoid overwriting existing work`,
         { remoteHeads }
       );
-      return;
+      return 'set_up';
     }
 
     // Only the template's default branch is pushed, so only it is fetched.
@@ -445,7 +484,7 @@ const setUpOnce = async (
         `${gitOrgLogin}/${repoName} already has a main branch that is not the template's — skipping template initialization to avoid overwriting existing work`,
         { remoteHeads }
       );
-      return;
+      return 'set_up';
     }
     if (resumableMain) {
       logger.info(`Resuming the template copy into ${gitOrgLogin}/${repoName}`, {
@@ -476,16 +515,12 @@ const setUpOnce = async (
       await pushUpdatesBranch(repoGit, setupTarget);
     } catch (error: unknown) {
       // Another run for this repo (Sync or a join while this one was queued)
-      // pushed first. Start again from what the repo holds now: it is
-      // finished or left as it is, like any repo a previous run set up. Once.
-      if (afterRejectedPush || !isPushRejected(error)) throw error;
-      logger.info(`${gitOrgLogin}/${repoName} moved on while it was being set up; starting again`);
-      fs.rmSync(localPath, { recursive: true, force: true });
-      await setUpOnce(payload, { afterRejectedPush: true });
-      return;
+      // pushed first.
+      return await handOver(error);
     }
 
     logger.info(`Successfully initialized ${gitOrgLogin}/${repoName} from template`);
+    return 'set_up';
   } finally {
     if (fs.existsSync(localPath)) {
       fs.rmSync(localPath, { recursive: true, force: true });

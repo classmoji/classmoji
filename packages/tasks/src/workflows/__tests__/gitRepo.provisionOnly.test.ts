@@ -46,7 +46,7 @@ const mocks = vi.hoisted(() => ({
   getRepo: vi.fn(),
   getRepoById: vi.fn(),
   deleteRepo: vi.fn(),
-  findOwn: vi.fn(),
+  findOwnRows: vi.fn(),
   findByRepository: vi.fn(),
   OwnerConflict: class GitRepoOwnerConflictError extends Error {},
 }));
@@ -80,7 +80,7 @@ vi.mock('@classmoji/services', () => ({
     assignment: { update: (...a: unknown[]) => mocks.assignmentUpdate(...a) },
     gitRepo: {
       claim: (...a: unknown[]) => mocks.gitRepoClaim(...a),
-      findOwn: (...a: unknown[]) => mocks.findOwn(...a),
+      findOwnRows: (...a: unknown[]) => mocks.findOwnRows(...a),
       findByRepository: (...a: unknown[]) => mocks.findByRepository(...a),
       storedNames: (...a: unknown[]) => mocks.storedNames(...a),
       markSetupFinished: (...a: unknown[]) => mocks.markSetupFinished(...a),
@@ -131,10 +131,8 @@ vi.mock('@classmoji/utils', async importOriginal => ({
     a.release_at == null
       ? a.is_published === true
       : new Date(a.release_at).getTime() <= now.getTime(),
-  repoNamespace: (c: {
-    git_namespace?: string | null;
-    git_organization: { login: string | null };
-  }) => c.git_namespace || c.git_organization.login,
+  // The real one: a Gitlab class's projects are in its `projects` subgroup.
+  repoNamespace: (await importOriginal<typeof import('@classmoji/utils')>()).repoNamespace,
   teamsNamespace: () => null,
   scopeGitlabId: (instanceId: string | null, id: string | number) =>
     instanceId ? `${instanceId}:${id}` : String(id),
@@ -285,7 +283,7 @@ beforeEach(() => {
   mocks.checkTemplate.mockResolvedValue({ ok: true });
   mocks.deleteRepo.mockResolvedValue(undefined);
   // No row for the student yet, unless a test gives them one.
-  mocks.findOwn.mockResolvedValue(null);
+  mocks.findOwnRows.mockResolvedValue([]);
   mocks.getRepoById.mockResolvedValue(null);
   // The repo under a name is the one the run made (`createOrFind`'s default).
   mocks.getRepo.mockResolvedValue({ id: 'gh-repo-1' });
@@ -693,7 +691,7 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
   });
 
   it('heals a retry: the student’s own repo, found by its id, is set up again', async () => {
-    mocks.findOwn.mockResolvedValueOnce(ownRow({ provider_id: 'gh-mine-3' }));
+    mocks.findOwnRows.mockResolvedValueOnce([ownRow({ provider_id: 'gh-mine-3' })]);
     mocks.getRepoById.mockResolvedValueOnce(foundAt('lab-1-student-a'));
 
     await runWith();
@@ -719,7 +717,7 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
 
     // Sync sees the row not set up and runs the create again: the repo is
     // there, its row is this student's, so it is set up again and marked.
-    mocks.findOwn.mockResolvedValueOnce(ownRow({ provider_id: 'gh-repo-1' }));
+    mocks.findOwnRows.mockResolvedValueOnce([ownRow({ provider_id: 'gh-repo-1' })]);
     mocks.getRepoById.mockResolvedValueOnce(foundAt('lab-1-student-a'));
     await runWith();
 
@@ -748,9 +746,9 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
     // Mid-deploy, the previous worker wrote the row after its own setup but
     // knew no mark. Sync or the release runs the create for it; the claim
     // hands back the row, and the setup steps run again over a finished repo.
-    mocks.findOwn.mockResolvedValueOnce(
-      ownRow({ id: 'gitrepo-old', provider_id: 'gh-old-1', setup_finished_at: new Date() })
-    );
+    mocks.findOwnRows.mockResolvedValueOnce([
+      ownRow({ id: 'gitrepo-old', provider_id: 'gh-old-1', setup_finished_at: new Date() }),
+    ]);
     mocks.getRepoById.mockResolvedValueOnce(foundAt('lab-1-student-a'));
     mocks.gitRepoClaim.mockImplementationOnce(claimedAs('gitrepo-old'));
 
@@ -816,7 +814,7 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
     // Attempt 2 is handed the original payload; the class-specific repo the
     // first attempt made is found through its row, by id, and nothing else
     // is created or claimed.
-    mocks.findOwn.mockResolvedValueOnce(ownRow({ provider_id: 'gh-new-1', name: FALLBACK }));
+    mocks.findOwnRows.mockResolvedValueOnce([ownRow({ provider_id: 'gh-new-1', name: FALLBACK })]);
     mocks.getRepoById.mockResolvedValueOnce(foundAt(FALLBACK));
     mocks.gitRepoClaim.mockImplementationOnce(claimedAs('gitrepo-2'));
 
@@ -980,9 +978,9 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
   });
 
   it('follows a rename: the own repo is set up under its new name, and the row takes it', async () => {
-    mocks.findOwn.mockResolvedValueOnce(
-      ownRow({ provider_id: 'gh-own-1', setup_finished_at: new Date() })
-    );
+    mocks.findOwnRows.mockResolvedValueOnce([
+      ownRow({ provider_id: 'gh-own-1', setup_finished_at: new Date() }),
+    ]);
     mocks.getRepoById.mockResolvedValueOnce(foundAt('lab-1-renamed'));
 
     await runWith();
@@ -996,7 +994,9 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
   });
 
   it('makes a new repo for a row whose set-up never finished and whose repo is gone', async () => {
-    mocks.findOwn.mockResolvedValueOnce(ownRow({ id: 'gitrepo-own', provider_id: 'gh-gone-1' }));
+    mocks.findOwnRows.mockResolvedValueOnce([
+      ownRow({ id: 'gitrepo-own', provider_id: 'gh-gone-1' }),
+    ]);
     mocks.getRepoById.mockResolvedValueOnce(null);
 
     await runWith();
@@ -1020,12 +1020,12 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
     ],
     ['waiting to be deleted', {}, { ...foundAt('lab-1-student-a'), pendingDeletion: true }],
   ])('stops, moving and creating nothing, for an own repo %s', async (_case, row, found) => {
-    mocks.findOwn.mockResolvedValueOnce(ownRow({ name: 'lab-1-student-a-old', ...row }));
+    mocks.findOwnRows.mockResolvedValueOnce([ownRow({ name: 'lab-1-student-a-old', ...row })]);
     mocks.getRepoById.mockResolvedValueOnce(found);
 
     await expect(runWith()).rejects.toMatchObject({
       name: 'AbortTaskRunError',
-      message: expect.stringContaining('lab-1-student-a-old, is no longer in the organization'),
+      message: expect.stringContaining("lab-1-student-a-old, can't be reached"),
     });
     expect(metadata.set).toHaveBeenCalledWith('reason', 'repo_missing');
     expect(metadata.set).toHaveBeenCalledWith('detail', 'lab-1-student-a-old');
@@ -1035,7 +1035,7 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
   });
 
   it('stops without deciding when the lookup by id fails', async () => {
-    mocks.findOwn.mockResolvedValueOnce(ownRow());
+    mocks.findOwnRows.mockResolvedValueOnce([ownRow()]);
     const outage = Object.assign(new Error('Service Unavailable'), { status: 503 });
     mocks.getRepoById.mockRejectedValueOnce(outage);
 
@@ -1045,7 +1045,7 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
   });
 
   it('looks a self-managed Gitlab project up by the id Gitlab gave it', async () => {
-    mocks.findOwn.mockResolvedValueOnce(ownRow({ provider_id: 'inst-1:55' }));
+    mocks.findOwnRows.mockResolvedValueOnce([ownRow({ provider_id: 'inst-1:55' })]);
     mocks.getRepoById.mockResolvedValueOnce({
       name: 'lab-1-student-a',
       namespace: 'CS52/26f/projects',
@@ -1055,7 +1055,7 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
     await runWith({
       classroom: {
         ...classroomRow,
-        git_namespace: 'cs52/26f/projects',
+        git_namespace: 'cs52/26f',
         git_organization: { login: 'cs52', provider: 'GITLAB', gitlab_instance_id: 'inst-1' },
       },
       student: { id: 'u-1', login: 'student-a', git_login: 'student-a' },
@@ -1068,8 +1068,104 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
     );
   });
 
+  it('counts a Gitlab project outside the class projects subgroup as out of reach', async () => {
+    mocks.findOwnRows.mockResolvedValueOnce([
+      ownRow({ provider_id: 'inst-1:55', setup_finished_at: new Date() }),
+    ]);
+    mocks.getRepoById.mockResolvedValueOnce({
+      name: 'lab-1-student-a',
+      namespace: 'cs52/26f',
+      pendingDeletion: false,
+    });
+
+    await expect(
+      runWith({
+        classroom: {
+          ...classroomRow,
+          git_namespace: 'cs52/26f',
+          git_organization: { login: 'cs52', provider: 'GITLAB', gitlab_instance_id: 'inst-1' },
+        },
+        student: { id: 'u-1', login: 'student-a', git_login: 'student-a' },
+      })
+    ).rejects.toMatchObject({ name: 'AbortTaskRunError' });
+    expect(metadata.set).toHaveBeenCalledWith('reason', 'repo_missing');
+    expect(mocks.gitRepoClaim).not.toHaveBeenCalled();
+  });
+
+  describe('an owner with two rows from before the claim', () => {
+    const lookUp = (found: Record<string, ReturnType<typeof foundAt> | null>) =>
+      mocks.getRepoById.mockImplementation(async (id: string) => found[id] ?? null);
+
+    it('is set up with the newer row when the older one’s repo is gone', async () => {
+      mocks.findOwnRows.mockResolvedValueOnce([
+        ownRow({ id: 'gitrepo-old', provider_id: 'gh-old', setup_finished_at: new Date() }),
+        ownRow({ id: 'gitrepo-new', provider_id: 'gh-new', name: 'lab-1-student-a-2' }),
+      ]);
+      lookUp({ 'gh-new': foundAt('lab-1-student-a-2') });
+
+      await runWith();
+
+      expect(mocks.getRepoById).toHaveBeenCalledWith('gh-old');
+      expect(mocks.getRepoById).toHaveBeenCalledWith('gh-new');
+      expect(mocks.createOrFind).not.toHaveBeenCalled();
+      expect(mocks.gitRepoClaim).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ repoName: 'lab-1-student-a-2', providerId: 'gh-new' }),
+        { createdNow: false }
+      );
+      expect(metadata.set).not.toHaveBeenCalledWith('reason', 'repo_missing');
+      expect(new Set(namesTouched())).toEqual(new Set(['lab-1-student-a-2']));
+    });
+
+    it('stops with repo_missing only when no row’s repo can be reached', async () => {
+      mocks.findOwnRows.mockResolvedValueOnce([
+        ownRow({ id: 'gitrepo-old', provider_id: 'gh-old', name: 'lab-1-old' }),
+        ownRow({
+          id: 'gitrepo-new',
+          provider_id: 'gh-new',
+          name: 'lab-1-new',
+          setup_finished_at: new Date(),
+        }),
+      ]);
+      lookUp({});
+
+      await expect(runWith()).rejects.toMatchObject({ name: 'AbortTaskRunError' });
+      expect(metadata.set).toHaveBeenCalledWith('reason', 'repo_missing');
+      expect(metadata.set).toHaveBeenCalledWith('detail', 'lab-1-new');
+      expect(mocks.createOrFind).not.toHaveBeenCalled();
+      expectNothingSetUp();
+    });
+
+    it('moves the oldest row when neither was ever set up and both repos are gone', async () => {
+      mocks.findOwnRows.mockResolvedValueOnce([
+        ownRow({ id: 'gitrepo-old', provider_id: 'gh-old' }),
+        ownRow({ id: 'gitrepo-new', provider_id: 'gh-new' }),
+      ]);
+      lookUp({});
+
+      await runWith();
+
+      expect(mocks.gitRepoClaim).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ providerId: 'gh-repo-1' }),
+        { createdNow: true, replaces: { id: 'gitrepo-old', providerId: 'gh-old' } }
+      );
+    });
+  });
+
+  it('ends quietly, giving no access and opening nothing, when another run is setting the repo up', async () => {
+    mocks.setUp.mockResolvedValueOnce('set_up_elsewhere');
+
+    await expect(runWith()).resolves.toBeUndefined();
+
+    expect(metadata.set).toHaveBeenCalledWith('skipped', 'set_up_elsewhere');
+    expect(metadata.set).not.toHaveBeenCalledWith('reason', expect.anything());
+    expect(mocks.addCollaborator).not.toHaveBeenCalled();
+    expect(mocks.markSetupFinished).not.toHaveBeenCalled();
+    expect(mocks.addAssignment).not.toHaveBeenCalled();
+    expect(mocks.provisionAutograde).not.toHaveBeenCalled();
+  });
+
   it('sets up an own repo even when the template is gone: no template check', async () => {
-    mocks.findOwn.mockResolvedValueOnce(ownRow());
+    mocks.findOwnRows.mockResolvedValueOnce([ownRow()]);
     mocks.getRepoById.mockResolvedValueOnce(foundAt('lab-1-student-a'));
     mocks.checkTemplate.mockResolvedValue({ ok: false, reason: 'TEMPLATE_UNREACHABLE' });
 

@@ -39,7 +39,7 @@ vi.mock('@trigger.dev/sdk', () => ({
  * the run a repo as it was before another run for it pushed.
  */
 const headsRead = vi.hoisted(() => ({
-  stale: null as string | null,
+  stale: [] as string[],
 }));
 
 vi.mock('../gitRetry.ts', async importOriginal => {
@@ -47,10 +47,8 @@ vi.mock('../gitRetry.ts', async importOriginal => {
   return {
     ...actual,
     readNewRepo: async <T>(read: () => Promise<T>): Promise<T> => {
-      if (headsRead.stale === null) return actual.readNewRepo(read);
-      const stale = headsRead.stale;
-      headsRead.stale = null;
-      return stale as T;
+      const stale = headsRead.stale.shift();
+      return stale === undefined ? actual.readNewRepo(read) : (stale as T);
     },
   };
 });
@@ -449,11 +447,62 @@ describe('createRepository', () => {
     provider.createPullRequest.mockClear();
 
     // The second run's view of the repo, read before the first one pushed.
-    headsRead.stale = '';
+    headsRead.stale = [''];
     await expect(create('race-ji', 'race')).resolves.toBe('42');
 
     expect(await remoteHeads(target)).toEqual(setUp);
-    expect(headsRead.stale).toBeNull();
+    expect(headsRead.stale).toEqual([]);
+    expect(provider.createPullRequest).not.toHaveBeenCalled();
+  });
+
+  /** A repo another run has pushed `main` to (template plus its feedback commit) and nothing else. */
+  const partWaySetUp = async (name: string) => {
+    const { dir, git } = await makeTemplate(name, [1000]);
+    await publish(dir, 'instructor', name);
+    const target = await emptyStudentRepo(`${name}-ji`);
+    await git.checkoutLocalBranch('other-run');
+    await git.commit('Start your feedback space', undefined, { '--allow-empty': null });
+    await git.push(target, 'other-run:refs/heads/main');
+    return target;
+  };
+
+  const setUpOnly = (name: string) =>
+    setUpRepository({
+      classroom: { git_organization: { login: ORG, provider: 'GITHUB' } as never },
+      repoName: `${name}-ji`,
+      templateOwner: 'instructor',
+      templateRepo: name,
+      organizationGithubPlan: 'team',
+    });
+
+  it('leaves a repo another run is part-way through setting up to that run', async () => {
+    const target = await partWaySetUp('part');
+    const before = await remoteHeads(target);
+    provider.createPullRequest.mockClear();
+
+    // Read empty before the other run pushed: its push is refused, and the
+    // restart finds only that run's `main`.
+    headsRead.stale = [''];
+    await expect(setUpOnly('part')).resolves.toBe('set_up_elsewhere');
+
+    expect(await remoteHeads(target)).toEqual(before);
+    expect(headsRead.stale).toEqual([]);
+    expect(provider.createPullRequest).not.toHaveBeenCalled();
+    expect(provider.protectBranch).not.toHaveBeenCalled();
+  });
+
+  it('pushes no second time after a refusal: the restart leaves the set-up to the other run', async () => {
+    const target = await partWaySetUp('again');
+    const before = await remoteHeads(target);
+    provider.createPullRequest.mockClear();
+
+    // The restart, too, reads the repo as empty (the other run's push not seen
+    // yet): pushing again would be refused again, so nothing is pushed.
+    headsRead.stale = ['', ''];
+    await expect(setUpOnly('again')).resolves.toBe('set_up_elsewhere');
+
+    expect(await remoteHeads(target)).toEqual(before);
+    expect(headsRead.stale).toEqual([]);
     expect(provider.createPullRequest).not.toHaveBeenCalled();
   });
 

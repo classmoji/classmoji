@@ -27,7 +27,7 @@ import {
   type CreateRepositoryPayload,
 } from '../helpers/createRepository.ts';
 import { provisionAutogradeWorkflowForRepo } from './autograde.ts';
-import { reportFailureReason, reportStatus } from '../helpers/progress.ts';
+import { reportFailureReason, reportSkipped, reportStatus } from '../helpers/progress.ts';
 import { publishAssignment } from '../helpers/publishAssignment.ts';
 import { ensureGitInstallation, GitAppNotInstalledError } from '../helpers/gitInstallation.ts';
 import { withDatabaseRetry } from '../helpers/databaseRetry.ts';
@@ -522,7 +522,13 @@ export const createRepositoryTask = task({
       normalizedPayload = claimed.payload;
       const studentRepo = claimed.row;
 
-      await setUpRepository(normalizedPayload);
+      if ((await setUpRepository(normalizedPayload)) === 'set_up_elsewhere') {
+        // Another run for this student or team is setting the repo up right
+        // now. That run gives access, marks it ready and opens its
+        // assignments; this one does none of it, and fails nothing.
+        await reportSkipped('set_up_elsewhere');
+        return;
+      }
 
       // GitLab: pushes reach Classmoji through a project hook (Github's come
       // through the App). Added after the template setup pushes above, so
@@ -829,11 +835,13 @@ const gitRepoRecord = (payload: StandardCreateRepositoryTaskPayload, providerId:
  *
  * - An owner with a row: their repo is looked up by the id stored in it, so a
  *   rename is followed (the row takes the new name) and nothing is created.
- *   Only when the provider answers that no repo has that id (404) and the
- *   row's set-up never finished is a new repo created and the row moved onto
- *   it. A finished row whose repo is gone, moved out of the organization or
- *   waiting to be deleted ends the run (`repo_missing`): it is never moved,
- *   since submissions and pushes are recorded against it.
+ *   An owner with two rows (made before the claim existed) is set up with the
+ *   first whose repo is still here. Only when the provider answers that no
+ *   repo has any of those ids (404) and no row's set-up finished is a new
+ *   repo created and the oldest row moved onto it. A finished row whose repo
+ *   cannot be reached (gone, out of the app's reach, moved out of the
+ *   organization or waiting to be deleted) ends the run (`repo_missing`): it
+ *   is never moved, since submissions and pushes are recorded against it.
  * - An owner with no row (or one being moved): the template is checked, then
  *   the repo is created under `payload.repoName` (or found there) and
  *   claimed. Another run for the same owner that claimed first wins: this run
@@ -896,22 +904,37 @@ const createAndClaim = async (payload: StandardCreateRepositoryTaskPayload) => {
   };
 
   let replaces: { id: string; providerId: string } | undefined;
-  const own = await withDatabaseRetry(() => ClassmojiService.gitRepo.findOwn(repoOwner(payload)));
-  if (own) {
-    const where = await locate(own.provider_id);
+  const ownRows = await withDatabaseRetry(() =>
+    ClassmojiService.gitRepo.findOwnRows(repoOwner(payload))
+  );
+  // Usually one row. An owner given two before the claim existed is set up
+  // with the first whose repo is still here.
+  const located: { row: (typeof ownRows)[number]; where: Awaited<ReturnType<typeof locate>> }[] =
+    [];
+  for (const row of ownRows) {
+    const where = await locate(row.provider_id);
     if (where.state === 'here') {
       const target = { ...payload, repoName: where.name, fallbackRepoName: undefined };
-      const row = await claimRow(target, own.provider_id, { createdNow: false });
-      return { payload: { ...target, repoName: row.name }, row };
+      const claimed = await claimRow(target, row.provider_id, { createdNow: false });
+      return { payload: { ...target, repoName: claimed.name }, row: claimed };
     }
-    if (where.state === 'missing' || own.setup_finished_at !== null) {
-      await reportFailureReason('repo_missing', own.name);
-      throw new AbortTaskRunError(repoMissingMessage(own.name, isTeam));
+    located.push({ row, where });
+  }
+  if (located.length > 0) {
+    const kept = located.find(
+      ({ row, where }) => where.state === 'missing' || row.setup_finished_at !== null
+    );
+    if (kept) {
+      await reportFailureReason('repo_missing', kept.row.name);
+      throw new AbortTaskRunError(repoMissingMessage(kept.row.name, isTeam));
     }
+    // Every row's set-up never finished and its repo is gone: the oldest (the
+    // one the claim reads) moves onto a new repo.
+    const [{ row: oldest }] = located;
     logger.info('The repo of a row whose set-up never finished is gone; making a new one', {
-      repoName: own.name,
+      repoName: oldest.name,
     });
-    replaces = { id: own.id, providerId: own.provider_id };
+    replaces = { id: oldest.id, providerId: oldest.provider_id };
   }
 
   // The check Publish and the MCP run, before a repo is created: a template

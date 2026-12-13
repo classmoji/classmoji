@@ -53,3 +53,22 @@ export const reportFailureReason = async (reason: FailureReason, detail?: string
     });
   }
 };
+
+/**
+ * Why a unit of work ended without doing anything, though nothing failed, in a
+ * word the instructor's panel can group by: a repo whose set-up has not
+ * finished, skipped by an update; a repo another run is setting up, left to
+ * it. The panel reads it only from completed runs.
+ */
+export type SkipReason = 'setup_not_finished' | 'set_up_elsewhere';
+
+export const reportSkipped = async (reason: SkipReason) => {
+  try {
+    metadata.set('skipped', reason);
+    await metadata.flush();
+  } catch (error: unknown) {
+    logger.warn('Could not report a skip', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+};

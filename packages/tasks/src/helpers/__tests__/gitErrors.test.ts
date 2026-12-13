@@ -148,6 +148,16 @@ describe('isPushRejected', () => {
     ).toBe(true);
   });
 
+  it('recognises two pushes landing at the same moment', () => {
+    expect(
+      isPushRejected(
+        gitError(
+          " ! [remote rejected] main -> main (cannot lock ref 'refs/heads/main': is at 1a2b3c but expected 000000)"
+        )
+      )
+    ).toBe(true);
+  });
+
   it("does not take a hook's or a protected branch's refusal for it", () => {
     expect(
       isPushRejected(gitError(' ! [remote rejected] main -> main (protected branch hook declined)'))
@@ -171,20 +181,23 @@ describe('repo name and missing repo messages', () => {
     expect(repoNameTakenMessage(['lab-team'], true)).toContain("not this team's");
   });
 
-  it('a name too long: no class-specific name fits, and who can help', () => {
+  it('a name too long: no class-specific name fits, and private support', () => {
     const message = repoNameTooLongMessage('lab-ada', 'lab-cs52-ada', 100);
     expect(message).toContain('no class-specific name fits');
     expect(message).toContain('lab-cs52-ada is longer than the 100 characters allowed');
-    expect(message).toContain('Classmoji feedback board');
+    expect(message).toContain('privately at hello@classmoji.io');
+    expect(message).not.toMatch(/feedback board/i);
   });
 
-  it('a missing repo: kept, not replaced, restore then Sync', () => {
+  it("a repo that can't be reached: restore it, or delete the record, then Sync", () => {
     const message = repoMissingMessage('lab-ada');
-    expect(message).toContain(
-      "This student's repository, lab-ada, is no longer in the organization"
-    );
+    expect(message).toContain("This student's repository, lab-ada, can't be reached");
+    expect(message).toContain('the Classmoji app lost access to it');
     expect(message).toContain('does not make another');
-    expect(message).toContain('then run Sync');
+    expect(message).toContain("Restore the repository (or the app's access to it)");
+    expect(message).toContain("delete this student's repository on the repository's page");
+    expect(message).toContain('also deletes the submissions and grades');
+    expect(message).not.toMatch(/no longer in the organization/);
     expect(repoMissingMessage('lab-team', true)).toContain("This team's repository");
   });
 });

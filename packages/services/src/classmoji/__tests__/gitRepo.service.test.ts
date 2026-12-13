@@ -29,7 +29,7 @@ vi.mock('@classmoji/database', () => {
 
 const {
   claim,
-  findOwn,
+  findOwnRows,
   storedNames,
   countForRepository,
   countInClassroom,
@@ -387,17 +387,17 @@ describe('gitRepo.markSetupFinished', () => {
   });
 });
 
-describe('gitRepo.findOwn', () => {
+describe('gitRepo.findOwnRows', () => {
   const owner = {
     repositoryId: 'repository-1',
     classroom: { id: 'classroom-1', git_organization: { provider: 'GITHUB' } },
   };
 
-  beforeEach(() => findFirstMock.mockReset().mockResolvedValue(null));
+  beforeEach(() => findManyMock.mockReset().mockResolvedValue([]));
 
-  it("reads the student's or the team's row of one repository in one classroom", async () => {
-    await findOwn({ ...owner, student: { id: 'student-1' }, team: null });
-    expect(findFirstMock).toHaveBeenLastCalledWith({
+  it("reads every row of the student's or the team's, of one repository in one classroom, oldest first", async () => {
+    await findOwnRows({ ...owner, student: { id: 'student-1' }, team: null });
+    expect(findManyMock).toHaveBeenLastCalledWith({
       where: {
         classroom_id: 'classroom-1',
         repository_id: 'repository-1',
@@ -406,16 +406,16 @@ describe('gitRepo.findOwn', () => {
       orderBy: { created_at: 'asc' },
     });
 
-    await findOwn({ ...owner, student: null, team: { id: 'team-1' } });
-    expect(findFirstMock).toHaveBeenLastCalledWith({
+    await findOwnRows({ ...owner, student: null, team: { id: 'team-1' } });
+    expect(findManyMock).toHaveBeenLastCalledWith({
       where: { classroom_id: 'classroom-1', repository_id: 'repository-1', team_id: 'team-1' },
       orderBy: { created_at: 'asc' },
     });
   });
 
   it('reads nothing for an owner with neither a student nor a team', async () => {
-    await expect(findOwn({ ...owner, student: null, team: null })).resolves.toBeNull();
-    expect(findFirstMock).not.toHaveBeenCalled();
+    await expect(findOwnRows({ ...owner, student: null, team: null })).resolves.toEqual([]);
+    expect(findManyMock).not.toHaveBeenCalled();
   });
 });
 

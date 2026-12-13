@@ -3,7 +3,7 @@ import fs from 'fs';
 import { AbortTaskRunError, logger } from '@trigger.dev/sdk';
 import path from 'path';
 import { isRepoNotFound, templateNotFoundMessage } from './gitErrors.ts';
-import { reportFailureReason } from './progress.ts';
+import { reportFailureReason, reportSkipped } from './progress.ts';
 import { ClassmojiService, getGitProvider, type GitLabProvider } from '@classmoji/services';
 
 type GitOrganizationLike = Parameters<typeof getGitProvider>[0] & { login: string | null };
@@ -74,7 +74,7 @@ const skipsUnfinished = (payload: UpdateRepositoryPayload, branches: string[]): 
   !SETUP_BRANCHES.every(branch => branches.includes(`remotes/origin/${branch}`));
 
 const NOT_SET_UP_YET: UpdateRepositoryResult = {
-  message: 'Not set up yet; run the update again once it is',
+  message: 'Set-up not finished; run Sync on the repository, then the update again',
   prUrl: '',
   hasChanges: false,
 };
@@ -165,6 +165,7 @@ export const updateRepository = async (
     const branches = await studentGit.branch();
     if (skipsUnfinished(payload, branches.all)) {
       logger.info(`${orgLogin}/${repoName} is not set up yet; skipped`);
+      await reportSkipped('setup_not_finished');
       return NOT_SET_UP_YET;
     }
     if (!branches.all.includes('remotes/origin/updates')) {
@@ -305,6 +306,7 @@ async function updateGitLabRepository(
     const branches = await studentGit.branch();
     if (skipsUnfinished(payload, branches.all)) {
       logger.info(`${owner}/${repoName} is not set up yet; skipped`);
+      await reportSkipped('setup_not_finished');
       return NOT_SET_UP_YET;
     }
     if (branches.all.includes('remotes/origin/updates')) {

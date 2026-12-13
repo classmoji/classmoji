@@ -81,17 +81,17 @@ const ownRepoWhere = ({
 });
 
 /**
- * This student's or team's repo of a repository, if they have one: the row a
- * run for them sets up (the oldest, should there ever be two). Null for an
- * owner with neither a student nor a team.
+ * This student's or team's repos of a repository, oldest first: one row, or
+ * none; an owner made two before the claim existed may still have both. None
+ * for an owner with neither a student nor a team.
  */
-export const findOwn = (owner: GitRepoOwnerRef) =>
+export const findOwnRows = (owner: GitRepoOwnerRef) =>
   owner.student?.id || owner.team?.id
-    ? getPrisma().gitRepo.findFirst({
+    ? getPrisma().gitRepo.findMany({
         where: ownRepoWhere(owner),
         orderBy: { created_at: 'asc' },
       })
-    : Promise.resolve(null);
+    : Promise.resolve([]);
 
 /**
  * Claims a repo on the git provider for this student or team, before anything

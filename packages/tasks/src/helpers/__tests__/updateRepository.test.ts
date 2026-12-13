@@ -48,6 +48,7 @@ vi.mock('@classmoji/services', () => ({
 }));
 
 const { branchRef, updateRepository } = await import('../updateRepository.ts');
+const { metadata } = await import('@trigger.dev/sdk');
 
 const TOKEN = 'ghs_test';
 /** Several clones, pulls and pushes per test, on a busy machine. */
@@ -396,7 +397,9 @@ describe('updateRepository on a repo whose set-up has not finished', TIMEOUT, ()
       const result = await update(repo, host, { setupFinished: false });
 
       expect(result).toMatchObject({ hasChanges: false, prUrl: '' });
-      expect(result.message).toMatch(/not set up yet/i);
+      expect(result.message).toMatch(/set-up not finished/i);
+      // The panel lists it as skipped, with why, not as updated.
+      expect(metadata.set).toHaveBeenCalledWith('skipped', 'setup_not_finished');
       expect(await headsOf(studentBare)).toEqual(headsBefore);
       expect(octokit.rest.pulls.create).not.toHaveBeenCalled();
       expect(provider.createPullRequest).not.toHaveBeenCalled();
@@ -417,6 +420,7 @@ describe('updateRepository on a repo whose set-up has not finished', TIMEOUT, ()
     const { studentBare } = await setUp('lab14', 'main');
 
     const result = await update('lab14', 'github', { setupFinished: true });
+    expect(metadata.set).not.toHaveBeenCalledWith('skipped', expect.anything());
 
     expect(result).toMatchObject({ hasChanges: true });
     expect(await filesOn(studentBare, 'updates')).toEqual(['README.md', 'mine.txt', 'new.txt']);
