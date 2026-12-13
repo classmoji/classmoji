@@ -4,19 +4,22 @@ import { Panel } from '@classmoji/ui-components';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import { useHydrated } from '~/hooks/useHydrated';
 import { generateWeekSummary, type RecentlyGradedItem } from './weekSummary';
-import type { WeekEvent } from './WeeklyCalendarCard';
+import WeeklyCalendarCard, { type WeekEvent, type WeekOpening } from './WeeklyCalendarCard';
 
 /**
  * The generated paragraph directly beneath the page's own "This Week in
- * {class}" title (no eyebrow of its own here — the title already says it).
- * Its own elevated Panel, full width — the mockup's borderless `.today-summary`
- * aligned under the spine's content column read as a stray, unindented
- * left margin against the title above it once there was no card to anchor it.
+ * {class}" title (no eyebrow of its own here — the title already says it),
+ * with the horizontal week strip folded back in underneath — one elevated
+ * Panel, full width, a horizontal divider between the two instead of two
+ * separate cards.
  */
 interface WeekSummaryCardProps {
   coursework: StudentCourseworkRow[];
   recentlyGraded: RecentlyGradedItem[];
   calendarEvents: WeekEvent[];
+  weekOpenings: WeekOpening[];
+  /** The server's week start as `YYYY-MM-DD`; only the first-render frame. */
+  weekStart: string;
   /** The server's "today", `YYYY-MM-DD`; only the first-render frame. */
   serverToday: string;
 }
@@ -25,6 +28,8 @@ const WeekSummaryCard = ({
   coursework,
   recentlyGraded,
   calendarEvents,
+  weekOpenings,
+  weekStart,
   serverToday,
 }: WeekSummaryCardProps) => {
   // Same hydration-safety reasoning as DaybookSpine: which clause wins (today
@@ -37,7 +42,9 @@ const WeekSummaryCard = ({
   const { clauses } = generateWeekSummary(coursework, recentlyGraded, calendarEvents, now);
 
   return (
-    <Panel elevated padding="2rem 2.25rem" className="w-[90%]">
+    <Panel elevated padding="0.75rem 2.25rem 1.25rem" className="w-[90%]">
+      <WeeklyCalendarCard events={calendarEvents} openings={weekOpenings} weekStart={weekStart} />
+      <div className="border-t border-line mt-3 mb-5" />
       <p className="text-[1.0625rem] leading-[1.65] text-ink-1">
         {clauses.length === 0
           ? 'Nothing new to flag this week.'

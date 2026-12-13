@@ -19,12 +19,12 @@ import {
   resourcesForEvent,
   type ResourceLinkContext,
 } from '~/components/features/calendar/ResourceLink';
-import type { WeekEvent } from './WeeklyCalendarCard';
+import type { WeekEvent, WeekOpening } from './WeeklyCalendarCard';
 import WeekSummaryCard from './WeekSummaryCard';
 import type { RecentlyGradedItem } from './weekSummary';
 import DaybookSpine from './DaybookSpine';
 import type { DaybookEvent } from './daybook';
-import { eventFetchWindow } from './week';
+import { eventFetchWindow, startOfWeek } from './week';
 import FeedbackResubmitCard, { type FeedbackItem, type ResubmitItem } from './FeedbackResubmitCard';
 import ReposTeamCard, {
   type DashboardRepoRow,
@@ -35,7 +35,10 @@ import ReposTeamCard, {
 interface DashboardData {
   /** The server's "today", `YYYY-MM-DD`; only the first-render frame (see DaybookSpine/WeekSummaryCard). */
   serverToday: string;
+  /** A plain date, which dayjs parses as local midnight on either side — the week strip's first-render frame. */
+  weekStart: string;
   weekEvents: WeekEvent[];
+  weekOpenings: WeekOpening[];
   /** Forward-looking meeting/assessment events, with their linked materials, for the daybook spine. */
   daybookEvents: DaybookEvent[];
   /** Every assignment the student can see, retagged so its links return to the dashboard. */
@@ -68,6 +71,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // hydration, so events are fetched wide enough to cover whichever week
   // that turns out to be.
   const serverNow = dayjs();
+  const weekStart = startOfWeek(serverNow);
   const fetchWindow = eventFetchWindow(serverNow);
   const gitOrgLogin = classroom.git_organization?.login ?? null;
   const web = gitWeb(gitContextFor(classroom));
@@ -176,6 +180,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         score: null,
       })
     );
+    const weekOpenings: WeekOpening[] = coursework
+      .filter(row => row.status === 'SCHEDULED' && row.opensAt)
+      .map(row => ({ opensAt: row.opensAt! }));
 
     // A class run on repositories alone has no assignment dates to anchor the
     // daybook's today row to: it gets the repo list instead of "Nothing new".
@@ -401,7 +408,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
     return {
       serverToday: serverNow.format('YYYY-MM-DD'),
+      weekStart: weekStart.format('YYYY-MM-DD'),
       weekEvents,
+      weekOpenings,
       daybookEvents,
       coursework: clientCoursework,
       isRepoOnly,
@@ -438,6 +447,8 @@ const StudentDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                 coursework={d.coursework}
                 recentlyGraded={d.recentlyGraded}
                 calendarEvents={d.weekEvents}
+                weekOpenings={d.weekOpenings}
+                weekStart={d.weekStart}
                 serverToday={d.serverToday}
               />
               <DaybookSpine

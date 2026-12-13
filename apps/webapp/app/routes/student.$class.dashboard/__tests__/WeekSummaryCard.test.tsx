@@ -55,6 +55,8 @@ const render = (props: Partial<React.ComponentProps<typeof WeekSummaryCard>> = {
         coursework={[]}
         recentlyGraded={[]}
         calendarEvents={[]}
+        weekOpenings={[]}
+        weekStart="2026-11-29"
         serverToday="2026-12-01"
         {...props}
       />

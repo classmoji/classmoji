@@ -164,6 +164,25 @@ describe('student dashboard loader — assignment lookup guard', () => {
     expect(from.getTime()).toBeLessThan(today);
     expect(to.getTime()).toBeGreaterThan(today + 7 * 86_400_000);
   });
+
+  it('sends a Sunday-start weekStart for the week strip folded into the summary panel', async () => {
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.weekStart).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(new Date(`${data.weekStart}T00:00:00`).getDay()).toBe(0);
+  });
+
+  it('builds weekOpenings from SCHEDULED rows only', async () => {
+    listForStudentMock.mockResolvedValue([
+      courseworkRow({ assignmentId: 'a-open', status: 'SCHEDULED', opensAt: '2026-12-05T12:00:00Z' }),
+      courseworkRow({ assignmentId: 'a-closed', status: 'CLOSED', opensAt: '2026-12-06T12:00:00Z' }),
+      courseworkRow({ assignmentId: 'a-no-open', status: 'SCHEDULED' }),
+    ]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.weekOpenings).toEqual([{ opensAt: '2026-12-05T12:00:00Z' }]);
+  });
 });
 
 describe('student dashboard loader — regrade/resubmit requests', () => {
