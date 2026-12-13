@@ -9,6 +9,11 @@
 // The base seed's own "Week 1 Lecture" (next Tuesday) and "Week 1 Lab"
 // already cover the "tomorrow"/other-day fallback wording.
 //
+// Also links a page and a slide deck to each lecture (its own dev-only
+// fixtures, created here rather than reused from any manually-made page in a
+// developer's own database) — so the daybook spine's meeting card has real
+// "linked materials" to render, not just a bare title.
+//
 // Idempotent, re-dates on rerun (same reasoning as seed.js's own calendar
 // block: these are relative to "now", so skipping an existing row pins it to
 // the date of the first run). Requires `npm run db:seed` and
@@ -50,19 +55,75 @@ async function upsertEvent(
       where: { id: existing.id },
       data: { start_time: start, end_time: end },
     });
-  } else {
-    await prisma.calendarEvent.create({
-      data: {
-        classroom_id: classroomId,
-        title,
-        event_type,
-        start_time: start,
-        end_time: end,
-        created_by: creatorId,
-        location,
-      },
-    });
+    return existing.id;
   }
+  const created = await prisma.calendarEvent.create({
+    data: {
+      classroom_id: classroomId,
+      title,
+      event_type,
+      start_time: start,
+      end_time: end,
+      created_by: creatorId,
+      location,
+    },
+  });
+  return created.id;
+}
+
+async function upsertPage(classroomId, creatorId, { title, slug }) {
+  return prisma.page.upsert({
+    where: { classroom_id_title: { classroom_id: classroomId, title } },
+    update: {},
+    create: {
+      classroom_id: classroomId,
+      title,
+      slug,
+      content_path: `pages/${slug}`,
+      created_by: creatorId,
+      is_draft: false,
+      is_public: true,
+    },
+  });
+}
+
+async function upsertSlide(classroomId, creatorId, { title, slug }) {
+  return prisma.slide.upsert({
+    where: { classroom_id_slug: { classroom_id: classroomId, slug } },
+    update: {},
+    create: {
+      classroom_id: classroomId,
+      title,
+      slug,
+      content_path: `slides/${slug}`,
+      kind: 'DECK',
+      created_by: creatorId,
+      is_draft: false,
+      is_public: true,
+    },
+  });
+}
+
+async function linkPageToEvent(eventId, pageId) {
+  const existing = await prisma.calendarEventPageLink.findFirst({
+    where: { event_id: eventId, page_id: pageId, occurrence_date: null },
+    select: { id: true },
+  });
+  if (existing) return;
+  await prisma.calendarEventPageLink.create({
+    data: { event_id: eventId, page_id: pageId },
+  });
+}
+
+async function linkSlideToEvent(eventId, slideId) {
+  const existing = await prisma.calendarEventSlideLink.findFirst({
+    where: { event_id: eventId, slide_id: slideId, occurrence_date: null },
+    select: { id: true },
+  });
+  if (existing) return;
+  await prisma.calendarEventSlideLink.create({
+    data: { event_id: eventId, slide_id: slideId },
+  });
 }
 
 async function main() {
@@ -75,7 +136,7 @@ async function main() {
 
   const lectureDay = nextWeekday(THURSDAY);
 
-  await upsertEvent(classroom.id, taUser.id, {
+  const week3LectureId = await upsertEvent(classroom.id, taUser.id, {
     title: 'Week 3 Lecture: Recursion Patterns',
     event_type: 'LECTURE',
     date: lectureDay,
@@ -93,13 +154,57 @@ async function main() {
     location: 'Room 101',
   });
 
+  // Materials for the daybook spine's meeting cards — own dev-only fixtures
+  // rather than any page a developer happened to create by hand locally, so
+  // this script stays reproducible on a fresh database. "Week 1 Lecture" is
+  // seed.js's own event (next Tuesday); looked up here, not created, since
+  // this script runs after it.
+  const week1Lecture = await prisma.calendarEvent.findFirst({
+    where: { classroom_id: classroom.id, title: 'Week 1 Lecture' },
+    select: { id: true },
+  });
+
+  const recursionSlides = await upsertSlide(classroom.id, taUser.id, {
+    title: 'Lecture Slides: Recursive Functions',
+    slug: 'lecture-slides-recursive-functions',
+  });
+  const callStacksReading = await upsertPage(classroom.id, taUser.id, {
+    title: 'Reading: Call Stacks & Recursion',
+    slug: 'reading-call-stacks-recursion',
+  });
+  if (week1Lecture) {
+    await linkSlideToEvent(week1Lecture.id, recursionSlides.id);
+    await linkPageToEvent(week1Lecture.id, callStacksReading.id);
+  }
+
+  const patternsSlides = await upsertSlide(classroom.id, taUser.id, {
+    title: 'Lecture Slides: Recursion Patterns',
+    slug: 'lecture-slides-recursion-patterns',
+  });
+  const divideConquerReading = await upsertPage(classroom.id, taUser.id, {
+    title: 'Reading: Divide & Conquer',
+    slug: 'reading-divide-and-conquer',
+  });
+  const debuggingTipsReading = await upsertPage(classroom.id, taUser.id, {
+    title: 'Extra Notes: Recursion Debugging Tips',
+    slug: 'extra-notes-recursion-debugging',
+  });
+  await linkSlideToEvent(week3LectureId, patternsSlides.id);
+  await linkPageToEvent(week3LectureId, divideConquerReading.id);
+  await linkPageToEvent(week3LectureId, debuggingTipsReading.id);
+
   console.log('✅ Dashboard calendar events seeded for', classroom.name, `(${classroom.slug})`);
   console.log(
     '  ',
     lectureDay.toDateString(),
-    ': Week 3 Lecture: Recursion Patterns (LECTURE, 10am)'
+    ': Week 3 Lecture: Recursion Patterns (LECTURE, 10am) — slides + 2 readings linked'
   );
   console.log('  ', lectureDay.toDateString(), ': Midterm: Loops & Recursion (ASSESSMENT, 2pm)');
+  if (week1Lecture) {
+    console.log('   Week 1 Lecture — slides + 1 reading linked');
+  } else {
+    console.log('   Week 1 Lecture not found — run npm run db:seed first to link its materials');
+  }
 }
 
 main()
