@@ -4,6 +4,7 @@ import { IconEye } from '@tabler/icons-react';
 import { Pill, type PillHue } from '@classmoji/ui-components';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import RowActionAnchor from '~/components/ui/buttons/RowActionAnchor';
+import ListRow from '~/components/ui/lists/ListRow';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import { PanelShell, fromNow, rowActionLinkClass } from './dashboardPanels';
 
@@ -99,50 +100,44 @@ const FeedbackPanel = ({ items }: { items: FeedbackItem[] }) => {
           // plain gray rather than its colored Pill — a dashboard list row,
           // not a type column.
           const TypeIcon = ASSIGNMENT_TYPE_META[isQuiz ? 'QUIZ' : 'REPO'].icon;
+          const caption = (
+            <>
+              {isQuiz
+                ? 'Quiz'
+                : item.graders
+                    .map(g => g.name)
+                    .filter(Boolean)
+                    .join(', ') || 'Graded'}
+              {item.closedAt && <> · {fromNow(item.closedAt)}</>}
+            </>
+          );
           return (
-            <li
+            <ListRow
               key={item.id}
-              className="flex items-start gap-3 py-2.5 border-b border-line/60 last:border-0"
-            >
-              {/* items-start (not -center): this row has two text lines, and
-                  the icon has to sit beside the title line alone, not
-                  centered on the whole two-line block. mt-px nudges it from
-                  the block's top edge to the title's own line-box center
-                  (text-sm's 1.25rem line-height vs. this 18px icon) — same
-                  size/color as ItemRow's RowIcon on Modules/Assignments. */}
-              <TypeIcon size={18} className="text-gray-400 shrink-0 mt-px" />
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-medium text-ink-0 truncate">
-                  {item.assignmentTitle}
-                </div>
-                <div className="text-xs text-ink-3 truncate">
-                  {isQuiz
-                    ? 'Quiz'
-                    : item.graders
-                        .map(g => g.name)
-                        .filter(Boolean)
-                        .join(', ') || 'Graded'}
-                  {item.closedAt && <> · {fromNow(item.closedAt)}</>}
-                </div>
-              </div>
-              {item.href ? (
-                // The in-app instructions/quiz screen, which shows the
-                // released grade itself — preferred over the git host.
-                // self-center: stays centered on the two-line text block,
-                // unlike the icon, which top-aligns to the title alone.
-                <Link to={item.href} className={`${rowActionLinkClass} self-center`}>
-                  <IconEye size={17} />
-                  <span>View</span>
-                </Link>
-              ) : item.issueUrl ? (
-                // Fallback only: a repo row with no resolvable in-app page.
-                <span className="self-center">
+              twoLine
+              // mt-px: nudges the icon from the row's top edge to the
+              // title's own line-box center (text-sm's 1.25rem line-height
+              // vs. this 18px icon) — same size/color as ItemRow's RowIcon
+              // on Modules/Assignments.
+              leading={<TypeIcon size={18} className="text-gray-400 shrink-0 mt-px" />}
+              title={item.assignmentTitle}
+              caption={caption}
+              action={
+                item.href ? (
+                  // The in-app instructions/quiz screen, which shows the
+                  // released grade itself — preferred over the git host.
+                  <Link to={item.href} className={rowActionLinkClass}>
+                    <IconEye size={17} />
+                    <span>View</span>
+                  </Link>
+                ) : item.issueUrl ? (
+                  // Fallback only: a repo row with no resolvable in-app page.
                   <RowActionAnchor href={item.issueUrl} icon={<IconEye size={17} />} newTab>
                     View
                   </RowActionAnchor>
-                </span>
-              ) : null}
-            </li>
+                ) : null
+              }
+            />
           );
         })}
       </ul>
@@ -165,27 +160,27 @@ const ResubmitsPanel = ({ items }: { items: ResubmitItem[] }) => {
       <ul className="flex flex-col">
         {items.slice(0, 5).map(item => {
           const TypeIcon = ASSIGNMENT_TYPE_META[item.kind].icon;
+          const caption = (
+            <>
+              {item.kind === 'QUIZ' && (
+                <>Quiz{item.attemptNumber != null ? ` · Attempt ${item.attemptNumber}` : ''} · </>
+              )}
+              {fromNow(item.createdAt)}
+            </>
+          );
           return (
-            <li
+            <ListRow
               key={item.id}
-              className="flex items-start gap-3 py-2.5 border-b border-line/60 last:border-0"
-            >
-              <TypeIcon size={18} className="text-gray-400 shrink-0 mt-px" />
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-medium text-ink-0 truncate">
-                  {item.assignmentTitle}
-                </div>
-                <div className="text-xs text-ink-3">
-                  {item.kind === 'QUIZ' && (
-                    <>Quiz{item.attemptNumber != null ? ` · Attempt ${item.attemptNumber}` : ''} · </>
-                  )}
-                  {fromNow(item.createdAt)}
-                </div>
-              </div>
-              <Pill hue={STATUS_PILL_HUE[item.status] ?? 'neutral'} className="self-center">
-                {STATUS_LABEL[item.status] ?? item.status}
-              </Pill>
-            </li>
+              twoLine
+              leading={<TypeIcon size={18} className="text-gray-400 shrink-0 mt-px" />}
+              title={item.assignmentTitle}
+              caption={caption}
+              action={
+                <Pill hue={STATUS_PILL_HUE[item.status] ?? 'neutral'}>
+                  {STATUS_LABEL[item.status] ?? item.status}
+                </Pill>
+              }
+            />
           );
         })}
       </ul>

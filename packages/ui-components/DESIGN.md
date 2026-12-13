@@ -32,6 +32,18 @@ new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
    new status): pick the nearest existing semantic family (Colors below) before inventing one. A
    new token is a bigger, deliberate change — propose it, don't improvise a hex value.
 
+This order applies to moved code too, not only new code: when porting, extracting or refactoring
+existing code into a new file or component, run it through this order rather than carrying its
+look forward unexamined. Code written before a shared component existed, or that simply missed it,
+does not become correct by being moved.
+
+The reverse direction matters too: if writing or touching a third (or second, for something
+costly to get wrong — a hover/focus/dark-mode treatment, say) near-identical hand-rolled instance
+of the same visual pattern across files, stop and extract a real shared component instead of
+adding a fourth copy. Don't wait to be asked, and don't rely on being caught — duplicated styling
+drifts silently (one copy gets fixed, the others don't) until someone happens to compare them side
+by side.
+
 Everything **not** covered below (modals, drawers, dropdowns, selects, tables) is antd, themed from
 the same brand values — intentional, not a gap. AGENTS.md's **Standard Page Layout** recipe (list
 page header + floating-card) is the other written UI convention in this codebase, built on
@@ -152,8 +164,11 @@ case of its own.
 
 ## Components
 
-Each entry names what it's for and where to find it — read the component itself for exact props,
-classes and styling detail.
+Each entry names what it's for and where to find it: one or two sentences, purpose and scope
+only. Never a prop list, a literal class name or utility string, or any other styling detail, not
+even as an illustrative example — that belongs only in the component's own code, which is where an
+entry should send a reader who needs it. An entry this long, or that quotes a class name, is wrong
+regardless of how accurate its content is; shorten it instead of fixing it in place.
 
 - **`Panel`** (`packages/ui-components/src/Panel`) — the base resting content surface; reach for it
   for any new panel/card-like area, including in `apps/slides`. A cluster of dashboard/analytics
@@ -191,6 +206,10 @@ classes and styling detail.
   is the View action wherever nothing else already claims a click there.
 - **`RowActionAnchor`** (`apps/webapp/app/components/ui/buttons/RowActionAnchor.tsx`) — a row
   action that must be a real `<a>` (a download, or another app's own origin).
+- **`ListRow`** (`apps/webapp/app/components/ui/lists/ListRow.tsx`) — a compact list row (leading
+  icon/avatar, title/caption, one trailing action) for a plain list, not a data table row; `ItemRow`
+  (modules editor) and `StudentModuleCard`'s own row are their own, more specialized versions for
+  what this doesn't cover (drag handles, a status pill, table-like columns).
 - **Toggle switch** — always antd's own `Switch`, themed to the app accent. Never hand-roll one.
 - **`SearchInput`** (`apps/webapp/app/components/ui/inputs/SearchInput.tsx`) — the one search box,
   wrapping antd `Input`.

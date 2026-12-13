@@ -19,10 +19,6 @@ export const fromNow = (date: string | Date) => {
   return dayjs(date).format('MMM D');
 };
 
-export const Eyebrow = ({ children }: { children: React.ReactNode }) => (
-  <div className="text-xs font-semibold tracking-[0.18em] text-ink-4 mb-2">{children}</div>
-);
-
 export const PanelShell = ({
   title,
   subtitle,

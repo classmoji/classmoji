@@ -73,19 +73,21 @@ describe('ReposTeamCard', () => {
     expect(el.textContent).not.toContain('cs31-ps4-recursion');
   });
 
-  it('shows a "Go to repo" link when the repository has a url and no joinHref', () => {
+  it('makes the repo name itself the link when it has a url and no joinHref', () => {
     const el = render({ repositories });
-    expect(el.textContent).toContain('Go to repo');
+    const link = [...el.querySelectorAll('a')].find(a => a.textContent?.includes('cs31-ps4-recursion'));
+    expect(link?.getAttribute('href')).toBe('/repo/1');
   });
 
-  it('shows a "Join team" link instead for a self-formed repo with no team yet', () => {
+  it('shows a "Join team" link instead for a self-formed repo with no url, no name link', () => {
     const el = render({
       repositories: [
         { id: 'repo2', title: 'Group Project', url: null, lastPushAt: null, joinHref: '/join' },
       ],
     });
     expect(el.textContent).toContain('Join team');
-    expect(el.textContent).not.toContain('Go to repo');
+    const nameLink = [...el.querySelectorAll('a')].find(a => a.textContent?.includes('Group Project'));
+    expect(nameLink).toBeUndefined();
   });
 
   it('switches to the Team tab and lists every formed team, not just one', () => {

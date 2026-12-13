@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { IconBrandGithub, IconEye } from '@tabler/icons-react';
+import { IconEye, IconExternalLink } from '@tabler/icons-react';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
-import RowActionAnchor from '~/components/ui/buttons/RowActionAnchor';
+import TextLink from '~/components/ui/links/TextLink';
 import AvatarStack from '~/components/ui/display/AvatarStack';
-import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import ListRow from '~/components/ui/lists/ListRow';
 import { useGitWeb } from '~/hooks/useGitWeb';
-import { Eyebrow, PanelShell, fromNow, rowActionLinkClass } from './dashboardPanels';
+import { PanelShell, fromNow, rowActionLinkClass } from './dashboardPanels';
 
 export interface TeamMemberLite {
   id: string;
@@ -65,33 +65,36 @@ const ReposPanel = ({ repositories }: { repositories: DashboardRepoRow[] }) => {
   }
   return (
     <PanelShell title="Your repos" subtitle={subtitle}>
-      <Eyebrow>REPOSITORIES</Eyebrow>
       <ul className="flex flex-col">
         {repositories.slice(0, 5).map(repo => (
-          <li
+          <ListRow
             key={repo.id}
-            className="flex items-center gap-3 py-2.5 border-b border-line/60 last:border-0"
-          >
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-medium text-ink-0 truncate">{repo.title}</div>
-              {repo.lastPushAt && (
-                <div className="text-xs text-ink-3">Last push {fromNow(repo.lastPushAt)}</div>
-              )}
-            </div>
-            {repo.joinHref ? (
-              <Link to={repo.joinHref} className="btn btn-sm">
-                Join team
-              </Link>
-            ) : repo.url ? (
-              <RowActionAnchor
-                href={repo.url}
-                icon={web.isGitLab ? <GitlabLogo size={17} /> : <IconBrandGithub size={17} />}
-                newTab
-              >
-                Go to repo
-              </RowActionAnchor>
-            ) : null}
-          </li>
+            title={
+              repo.url ? (
+                // The row's own name stands in for "Go to repo" — no
+                // separate action button.
+                <TextLink
+                  href={repo.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 min-w-0"
+                >
+                  <span className="truncate">{repo.title}</span>
+                  <IconExternalLink size={14} className="shrink-0 text-ink-3" />
+                </TextLink>
+              ) : (
+                repo.title
+              )
+            }
+            caption={repo.lastPushAt && <>Last push {fromNow(repo.lastPushAt)}</>}
+            action={
+              repo.joinHref ? (
+                <Link to={repo.joinHref} className="btn btn-sm">
+                  Join team
+                </Link>
+              ) : null
+            }
+          />
         ))}
       </ul>
     </PanelShell>
@@ -139,55 +142,50 @@ const TeamsPanel = ({
   }
   return (
     <PanelShell title="Your teams" subtitle="Your self-formed group teams">
-      <Eyebrow>TEAMS</Eyebrow>
       <ul className="flex flex-col">
         {rows.map(row => {
           if (row.kind === 'needs') {
             const { needsTeam } = row;
             return (
-              <li
+              <ListRow
                 key={`needs-${needsTeam.moduleSlug ?? needsTeam.moduleTitle}`}
-                className="flex items-center gap-3 py-2.5 border-b border-line/60 last:border-0"
-              >
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium text-ink-0 truncate">
-                    {needsTeam.moduleTitle}
-                  </div>
-                  <div className="text-xs text-ink-3 truncate">No team yet · self-formed</div>
-                </div>
-                <Link to={teamHref(classSlug, needsTeam.moduleSlug)} className="btn btn-sm">
-                  Choose a team
-                </Link>
-              </li>
+                title={needsTeam.moduleTitle}
+                caption="No team yet · self-formed"
+                action={
+                  <Link to={teamHref(classSlug, needsTeam.moduleSlug)} className="btn btn-sm">
+                    Choose a team
+                  </Link>
+                }
+              />
             );
           }
           const { team } = row;
           return (
-            <li
+            <ListRow
               key={`team-${team.moduleSlug ?? team.teamName}`}
-              className="flex items-center gap-3 py-2.5 border-b border-line/60 last:border-0"
-            >
-              <AvatarStack
-                users={team.members.map(m => ({
-                  id: m.id,
-                  login: m.login,
-                  name: m.name,
-                  avatarUrl: m.image,
-                }))}
-                size={24}
-              />
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-medium text-ink-0 truncate">{team.teamName}</div>
-                <div className="text-xs text-ink-3 truncate font-mono">{team.moduleTitle}</div>
-              </div>
-              {/* One action per row, like ReposPanel — the team page itself
-                  (behind "View group") carries the repo link too, so a
-                  second "Go to repo" action here would be redundant. */}
-              <Link to={teamHref(classSlug, team.moduleSlug)} className={rowActionLinkClass}>
-                <IconEye size={17} />
-                <span>View group</span>
-              </Link>
-            </li>
+              leading={
+                <AvatarStack
+                  users={team.members.map(m => ({
+                    id: m.id,
+                    login: m.login,
+                    name: m.name,
+                    avatarUrl: m.image,
+                  }))}
+                  size={24}
+                />
+              }
+              title={team.teamName}
+              caption={<span className="font-mono">{team.moduleTitle}</span>}
+              // One action per row, like ReposPanel — the team page itself
+              // (behind "View group") carries the repo link too, so a
+              // second "Go to repo" action here would be redundant.
+              action={
+                <Link to={teamHref(classSlug, team.moduleSlug)} className={rowActionLinkClass}>
+                  <IconEye size={17} />
+                  <span>View group</span>
+                </Link>
+              }
+            />
           );
         })}
       </ul>
