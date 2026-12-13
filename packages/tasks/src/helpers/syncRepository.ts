@@ -4,7 +4,7 @@
  * Two things a repository can be missing after it was published:
  *   - student or team repos: students who joined (and accepted) since, teams
  *     tagged or formed since, and owners whose repo row is not set up
- *     (`isRepoSetUp`: a create that stopped after claiming the name, retried
+ *     (`setUpOnly`: a create that stopped after claiming the name, retried
  *     here). These are created through `create_git_repos`, and only once the
  *     repository's first assignment is released (or it has none): see
  *     `studentReposDue`.
@@ -40,7 +40,7 @@
 
 import { nanoid } from 'nanoid';
 import { ClassmojiService } from '@classmoji/services';
-import { isRepoSetUp, releasedToRepos, studentReposDue } from '@classmoji/utils';
+import { releasedToRepos, studentReposDue } from '@classmoji/utils';
 import { publishAssignment } from './publishAssignment.ts';
 import { createRepositoriesTask } from '../workflows/gitRepo.ts';
 import {
@@ -102,9 +102,8 @@ type BatchOptions = Parameters<typeof createGithubRepositoryAssignmentTask.batch
 const missingOwners = async (
   classroom: Classroom,
   repository: Repository,
-  existingRepos: GitRepo[]
+  readyRepos: GitRepo[]
 ): Promise<string[] | null> => {
-  const readyRepos = existingRepos.filter(isRepoSetUp);
   if (repository.type === 'INDIVIDUAL') {
     const students = await ClassmojiService.classroomMembership.findUsersByRole(
       classroom.id,
@@ -155,9 +154,12 @@ export const syncRepository = async ({
   const classroom = await ClassmojiService.classroom.findById(classroomId);
   if (!classroom) throw new RepositorySyncNotFoundError();
 
-  const existingRepos = await ClassmojiService.gitRepo.findByRepository(
+  // Set-up repos only: one still being set up is its owner's to finish
+  // (step 1 re-queues its create), and nothing is opened in it (step 2).
+  const readyRepos = await ClassmojiService.gitRepo.findByRepository(
     classroom.slug,
-    repository.id
+    repository.id,
+    { setUpOnly: true }
   );
 
   // 1. Repos nobody has yet. None while every assignment on the repository is
@@ -166,7 +168,7 @@ export const syncRepository = async ({
   // `create_git_repos` holds the same rule; it is read here too so the counts
   // reported say what was really queued.
   const logins = studentReposDue(repository.assignments, new Date())
-    ? await missingOwners(classroom, repository, existingRepos)
+    ? await missingOwners(classroom, repository, readyRepos)
     : [];
   // A self-formed repository before its first team has nothing to sync: no
   // team can own a repo yet, and no repo exists to open an assignment in.
@@ -192,8 +194,7 @@ export const syncRepository = async ({
     releasedToRepos(assignment, new Date())
   );
   const items = releasedAssignments.flatMap(assignment =>
-    existingRepos
-      .filter(isRepoSetUp)
+    readyRepos
       .filter(repo => !repo.assignments?.some(row => row.assignment_id === assignment.id))
       .map(repo => ({
         payload: {

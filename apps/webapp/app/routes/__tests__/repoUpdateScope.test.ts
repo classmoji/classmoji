@@ -133,7 +133,10 @@ describe.each(ROUTES)('%s', (_name, route, params) => {
     expect(result).toEqual({
       triggerSession: { accessToken: 'public-token', id: 'session-1', numReposToUpdate: 2 },
     });
-    expect(mocks.gitRepoFindByRepository).toHaveBeenCalledWith(CLASS_SLUG, 'repo-1');
+    // Set-up repos only: one still being set up gets the template from its create.
+    expect(mocks.gitRepoFindByRepository).toHaveBeenCalledWith(CLASS_SLUG, 'repo-1', {
+      setUpOnly: true,
+    });
     expect(mocks.batchTrigger).toHaveBeenCalledWith('update_git_repo', [
       {
         payload: {

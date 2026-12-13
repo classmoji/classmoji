@@ -77,7 +77,6 @@ async function upsertStudentRepo(classroomId, repositoryId, student, repoSlug) {
       provider_id: `fake-repo-${repoSlug}-${student.login}`,
       name: `${student.login}-${repoSlug}`,
       student_id: student.id,
-      setup_finished_at: new Date(),
     },
   });
 }

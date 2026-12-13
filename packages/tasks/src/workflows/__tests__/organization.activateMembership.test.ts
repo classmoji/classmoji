@@ -66,7 +66,16 @@ vi.mock('@classmoji/services', () => ({
     repository: {
       findByClassroomSlug: (...a: unknown[]) => mocks.findRepositoriesByClassroomSlug(...a),
     },
-    gitRepo: { findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a) },
+    gitRepo: {
+      findByRepository: async (...a: unknown[]) => {
+        // The service's `setUpOnly` read, on the rows the test hands back.
+        const rows = (await mocks.findGitReposByRepository(...a)) as {
+          setup_finished_at?: unknown;
+        }[];
+        const options = a[2] as { setUpOnly?: boolean } | undefined;
+        return options?.setUpOnly ? rows.filter(r => r.setup_finished_at != null) : rows;
+      },
+    },
   },
   getGitProvider: vi.fn(),
   getTeamNameForClassroom: vi.fn(),

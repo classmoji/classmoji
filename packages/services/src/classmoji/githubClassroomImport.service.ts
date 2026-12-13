@@ -1129,14 +1129,7 @@ async function linkImportedRepo(
   }
   await tx.gitRepo.upsert({
     where: { provider_provider_id: key },
-    // A Github Classroom repo exists and is in use: it is set up.
-    create: {
-      ...key,
-      name: repo.name,
-      classroom_id: classroomId,
-      setup_finished_at: new Date(),
-      ...data,
-    },
+    create: { ...key, name: repo.name, classroom_id: classroomId, ...data },
     update: { name: repo.name, classroom_id: classroomId, ...data },
   });
   return true;

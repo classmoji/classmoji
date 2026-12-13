@@ -36,9 +36,15 @@ export type FailureReason =
   | 'repo_name_taken'
   | 'repo_name_too_long';
 
-export const reportFailureReason = async (reason: FailureReason) => {
+/**
+ * `detail` is what the panel shows beside the student or team in that group
+ * (the names a repo could not take); a reason without one clears an earlier
+ * attempt's.
+ */
+export const reportFailureReason = async (reason: FailureReason, detail?: string) => {
   try {
     metadata.set('reason', reason);
+    metadata.set('detail', detail ?? null);
     await metadata.flush();
   } catch (error: unknown) {
     logger.warn('Could not report failure reason', {

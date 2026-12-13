@@ -24,8 +24,7 @@ interface RepositoryCreatePayload {
 /**
  * A repo on the git provider that this student or team may not claim: its row
  * belongs to another classroom, repository, student or team, or it was already
- * there with no row. Matched by `code` where the class is not imported
- * (packages/tasks).
+ * there with no row.
  */
 export class GitRepoOwnerConflictError extends Error {
   readonly code = 'GIT_REPO_OWNER_CONFLICT';
@@ -53,54 +52,143 @@ const isSameOwner = (row: GitRepoOwner, owner: GitRepoOwner): boolean =>
   (row.student_id ?? null) === (owner.student_id ?? null) &&
   (row.team_id ?? null) === (owner.team_id ?? null);
 
-const findByProviderId = ({ classroom, providerId }: RepositoryCreatePayload) =>
-  getPrisma().gitRepo.findUnique({
-    where: {
-      provider_provider_id: {
-        provider: classroom.git_organization.provider as GitProvider,
-        provider_id: providerId,
-      },
-    },
-  });
+/**
+ * Repos whose set-up has finished (`isRepoSetUp`, `@classmoji/utils`): the
+ * only ones a reader that acts on a repo (opens an assignment in it, commits
+ * to it, links a student to it) may pick. Staff lists and the locks that
+ * count provisioned repos read every row: an unfinished repo exists on the
+ * provider too.
+ */
+export const SET_UP_REPO_WHERE = {
+  setup_finished_at: { not: null },
+} as const satisfies Prisma.GitRepoWhereInput;
 
 /**
  * Claims a repo on the git provider for this student or team, before anything
  * is pushed to it or shared from it: the row is written (or found) here, and
- * only a claimed repo is set up.
+ * only a claimed repo is set up. One repo per owner per repository: the
+ * decision runs under a lock on (repository, student or team), so two runs
+ * for one owner take turns.
  *
- * - A repo this run just created (`createdNow`) gets its row.
- * - A repo that was already there is this owner's only if its row already
- *   is: a retry, or a re-run, which gets that row back (its name healed).
+ * - A repo whose row is this owner's (a retry, a re-run) gets that row back,
+ *   its name healed.
+ * - An owner who already has a row for this repository under another repo
+ *   keeps it: the run gets that row back, not a second one (a retry under the
+ *   usual name after an earlier attempt took the class-specific one, a team
+ *   renamed mid-create, a second run for the same student). A repo the run
+ *   created just now is then the caller's to delete. The exception is a row
+ *   whose repo is gone, for a run that created a repo just now: the name was
+ *   free to create under, another repo now holds its name (`repoIdAt`), or,
+ *   for a row whose set-up never finished, no repo holds it. That row is
+ *   moved onto the new repo, not set up yet, so it heals. A repo found under
+ *   the row's name that is not the row's own is refused like any repo with
+ *   no row.
+ * - A repo this run just created (`createdNow`), for an owner with no row,
+ *   gets a new row, not set up yet (`setup_finished_at` null).
  * - Anything else is refused (GitRepoOwnerConflictError) and left as it is:
  *   a row of another classroom, repository, student or team is never moved,
  *   and a repo with no row (another class's run part-way, or one Classmoji
  *   did not make) is never adopted.
+ *
+ * The caller tells the cases apart by the returned row's `provider_id`: the
+ * repo it created or found, or the owner's own.
  */
 export const claim = async (
   payload: RepositoryCreatePayload,
-  { createdNow }: { createdNow: boolean }
+  {
+    createdNow,
+    repoIdAt,
+  }: {
+    createdNow: boolean;
+    /**
+     * The stored provider id of the repo the provider has under `name`; null
+     * when it has none, undefined when that cannot be told.
+     */
+    repoIdAt?: (name: string) => Promise<string | null | undefined>;
+  }
 ) => {
   const { repoName, providerId } = payload;
   const provider = payload.classroom.git_organization.provider as GitProvider;
   const owner = ownerOf(payload);
+  const ownerId = owner.student_id ?? owner.team_id;
+  const byProviderId = {
+    provider_provider_id: { provider, provider_id: providerId },
+  };
 
-  const existing = await findByProviderId(payload);
-  if (existing) {
-    if (!isSameOwner(existing, owner)) throw new GitRepoOwnerConflictError(repoName);
-    if (existing.name === repoName) return existing;
-    return getPrisma().gitRepo.update({ where: { id: existing.id }, data: { name: repoName } });
-  }
-  if (!createdNow) throw new GitRepoOwnerConflictError(repoName);
+  /**
+   * Whether the owner's row no longer has its repo, for a run that just
+   * created one: the name was free to create under, or another repo holds
+   * it now. A name no repo holds counts only before set-up finished: a
+   * finished repo is never given up on a lookup that found nothing.
+   */
+  const isGone = async (own: {
+    name: string;
+    provider_id: string;
+    setup_finished_at: Date | null;
+  }) => {
+    if (own.name === repoName) return true;
+    const idThere = await repoIdAt?.(own.name);
+    if (idThere === undefined) return false;
+    if (idThere === null) return own.setup_finished_at === null;
+    return idThere !== own.provider_id;
+  };
 
   try {
-    return await getPrisma().gitRepo.create({
-      data: { ...owner, name: repoName, provider, provider_id: providerId },
-    });
+    return await getPrisma().$transaction(
+      async tx => {
+        // Held until commit or rollback; another run for this owner waits here.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`git-repo-owner:${payload.repositoryId}:${ownerId ?? ''}`}))`;
+
+        const existing = await tx.gitRepo.findUnique({ where: byProviderId });
+        if (existing) {
+          if (!isSameOwner(existing, owner)) throw new GitRepoOwnerConflictError(repoName);
+          if (existing.name === repoName) return existing;
+          return tx.gitRepo.update({ where: { id: existing.id }, data: { name: repoName } });
+        }
+
+        const own = ownerId
+          ? await tx.gitRepo.findFirst({
+              where: {
+                classroom_id: owner.classroom_id,
+                repository_id: owner.repository_id,
+                ...(owner.student_id
+                  ? { student_id: owner.student_id }
+                  : { team_id: owner.team_id }),
+              },
+              orderBy: { created_at: 'asc' },
+            })
+          : null;
+        if (own) {
+          // The repo under the row's name is not the row's (it has no row):
+          // never adopted.
+          if (!createdNow && own.name === repoName) throw new GitRepoOwnerConflictError(repoName);
+          if (!createdNow || !(await isGone(own))) return own;
+          return tx.gitRepo.update({
+            where: { id: own.id },
+            data: { name: repoName, provider_id: providerId, setup_finished_at: null },
+          });
+        }
+
+        if (!createdNow) throw new GitRepoOwnerConflictError(repoName);
+        return tx.gitRepo.create({
+          data: {
+            ...owner,
+            name: repoName,
+            provider,
+            provider_id: providerId,
+            setup_finished_at: null,
+          },
+        });
+      },
+      // The lock wait counts toward the timeout, and `repoIdAt` is a provider
+      // request or two.
+      { maxWait: 10_000, timeout: 30_000 }
+    );
   } catch (error: unknown) {
-    // Another run saved this repo between the read and the insert: the same
-    // rule decides on the row it saved.
+    // Another owner's run saved this repo between the read and the insert:
+    // the same rule decides on the row it saved.
     if ((error as { code?: unknown })?.code !== 'P2002') throw error;
-    const saved = await findByProviderId(payload);
+    const saved = await getPrisma().gitRepo.findUnique({ where: byProviderId });
     if (!saved) throw error;
     if (!isSameOwner(saved, owner)) throw new GitRepoOwnerConflictError(repoName);
     return saved;
@@ -178,20 +266,22 @@ export const realRosterRepoWhere = (classroomId: string): Prisma.GitRepoWhereInp
 });
 
 /**
- * Every repo of a repository in a classroom. Sync, creation and release need
- * them all; the grading page passes `onRosterOnly` to leave removed students
- * out, as list_submissions does.
+ * Every repo of a repository in a classroom. The grading page passes
+ * `onRosterOnly` to leave removed students out, as list_submissions does; a
+ * reader that acts on the repos (Sync, opening an assignment, autograding,
+ * template updates, project boards) passes `setUpOnly` (`SET_UP_REPO_WHERE`).
  */
 export const findByRepository = async (
   classroomSlug: string,
   repositoryId: string,
-  { onRosterOnly = false }: { onRosterOnly?: boolean } = {}
+  { onRosterOnly = false, setUpOnly = false }: { onRosterOnly?: boolean; setUpOnly?: boolean } = {}
 ) => {
   const repos = await getPrisma().gitRepo.findMany({
     where: {
       classroom: { slug: classroomSlug },
       repository_id: repositoryId,
       ...(onRosterOnly ? onRosterOf({ classroom: { slug: classroomSlug } }) : {}),
+      ...(setUpOnly ? SET_UP_REPO_WHERE : {}),
     },
     // Staff-facing: students and team members with the contact columns staff
     // may read, graders as anyone sees them.
@@ -329,7 +419,7 @@ export const findForStudent = async (classroomId: string, userId: string) =>
     where: {
       classroom_id: classroomId,
       repository: { is_published: true },
-      setup_finished_at: { not: null },
+      ...SET_UP_REPO_WHERE,
       OR: [{ student_id: userId }, { team: { memberships: { some: { user_id: userId } } } }],
     },
     select: {

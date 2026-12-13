@@ -4,6 +4,7 @@
  * Both are permanent: retrying changes nothing until someone acts, so callers
  * end the run (AbortTaskRunError) rather than let it retry.
  */
+import { ClassmojiService } from '@classmoji/services';
 
 /**
  * Github's 403 when the Classmoji app lacks a permission in the org: an update
@@ -83,30 +84,33 @@ export const repositoryDeletedMessage = (title: string, repoName: string): strin
 /**
  * The repo of that name may not be claimed for this student or team: its row
  * is another owner's, or it has none (`GitRepoOwnerConflictError` in the
- * gitRepo service), matched by code (the class isn't imported here).
+ * gitRepo service).
  */
 export const isRepoOwnerConflict = (error: unknown): boolean =>
-  typeof error === 'object' &&
-  error !== null &&
-  (error as { code?: unknown }).code === 'GIT_REPO_OWNER_CONFLICT';
+  error instanceof ClassmojiService.gitRepo.GitRepoOwnerConflictError;
 
 /** Who may hold a repo that is not this student's or team's, in the messages below. */
 const NOT_THEIRS =
   "another student's, team's or class's in Classmoji, or one Classmoji has no record of";
+
+const ownerNoun = (isTeam: boolean) => (isTeam ? 'team' : 'student');
 
 /**
  * What to tell the instructor when every name tried for the repo (the usual
  * one, then the class-specific one; or the stored one alone) is already a
  * repo this student or team may not use.
  */
-export const repoNameTakenMessage = (repoNames: string[]): string =>
-  repoNames.length > 1
-    ? `${repoNames.join(' and ')} are already repositories in the organization that are not ` +
-      `this student's or team's (${NOT_THEIRS}), so neither was used or changed. If one of ` +
-      `them is an unused leftover, delete it in the organization, then run Sync.`
+export const repoNameTakenMessage = (repoNames: string[], isTeam = false): string => {
+  const owner = ownerNoun(isTeam);
+  return repoNames.length > 1
+    ? `Neither name for this ${owner}'s repository is free: ${repoNames.join(' and ')} are ` +
+        `both repositories in the organization that are not this ${owner}'s (${NOT_THEIRS}), ` +
+        `so neither was used or changed. If one of them is an unused leftover, delete it in ` +
+        `the organization, then run Sync.`
     : `${repoNames[0]} is already a repository in the organization that is not this ` +
-      `student's or team's (${NOT_THEIRS}), so it was not used or changed. If it is an ` +
-      `unused leftover, delete it in the organization, then run Sync.`;
+        `${owner}'s (${NOT_THEIRS}), so it was not used or changed. If it is an unused ` +
+        `leftover, delete it in the organization, then run Sync.`;
+};
 
 /**
  * What to tell the instructor when the usual name is not free and the
@@ -115,12 +119,18 @@ export const repoNameTakenMessage = (repoNames: string[]): string =>
 export const repoNameTooLongMessage = (
   repoName: string,
   fallbackRepoName: string,
-  limit: number
-): string =>
-  `${repoName} is already a repository in the organization that is not this student's or ` +
-  `team's (${NOT_THEIRS}), and the class-specific name ${fallbackRepoName} is longer than ` +
-  `the ${limit} characters allowed, so nothing was created. If ${repoName} is an unused ` +
-  `leftover, delete it in the organization, then run Sync.`;
+  limit: number,
+  isTeam = false
+): string => {
+  const owner = ownerNoun(isTeam);
+  return (
+    `The usual name for this ${owner}'s repository, ${repoName}, is taken in the ` +
+    `organization by a repository that is not this ${owner}'s (${NOT_THEIRS}), and the ` +
+    `class-specific name, ${fallbackRepoName}, is longer than the ${limit} characters ` +
+    `allowed, so nothing was created. If ${repoName} is an unused leftover, delete it in ` +
+    `the organization, then run Sync.`
+  );
+};
 
 /** What to tell the instructor when a repository's template cannot be read. */
 export const templateNotFoundMessage = (template: string): string =>

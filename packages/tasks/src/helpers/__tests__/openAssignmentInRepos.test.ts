@@ -33,7 +33,16 @@ vi.mock('@classmoji/services', () => ({
       findByIdInClassroom: (...a: unknown[]) => mocks.repositoryFindByIdInClassroom(...a),
     },
     classroom: { findById: (...a: unknown[]) => mocks.classroomFindById(...a) },
-    gitRepo: { findByRepository: (...a: unknown[]) => mocks.gitRepoFindByRepository(...a) },
+    gitRepo: {
+      findByRepository: async (...a: unknown[]) => {
+        // The service's `setUpOnly` read, on the rows the test hands back.
+        const rows = (await mocks.gitRepoFindByRepository(...a)) as {
+          setup_finished_at?: unknown;
+        }[];
+        const options = a[2] as { setUpOnly?: boolean } | undefined;
+        return options?.setUpOnly ? rows.filter(r => r.setup_finished_at != null) : rows;
+      },
+    },
   },
 }));
 
@@ -117,7 +126,9 @@ describe('openAssignmentInExistingRepos', () => {
     expect(result).toEqual({ queued: 2, sessionId: 'sess-1' });
     expect(mocks.assignmentFindByIdInClassroom).toHaveBeenCalledWith(ASSIGNMENT_ID, CLASSROOM_ID);
     expect(mocks.repositoryFindByIdInClassroom).toHaveBeenCalledWith('repo-1', CLASSROOM_ID);
-    expect(mocks.gitRepoFindByRepository).toHaveBeenCalledWith('cs52-26f', 'repo-1');
+    expect(mocks.gitRepoFindByRepository).toHaveBeenCalledWith('cs52-26f', 'repo-1', {
+      setUpOnly: true,
+    });
 
     expect(mocks.batchTrigger).toHaveBeenCalledTimes(1);
     const [items, options] = mocks.batchTrigger.mock.calls[0] as [

@@ -122,7 +122,6 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
             provider_id: `fake-repo-${githubLogin}`,
             name: `${githubLogin}-hello-world`,
             student_id: user.id,
-            setup_finished_at: new Date(),
           },
         });
 

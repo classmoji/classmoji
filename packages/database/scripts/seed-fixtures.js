@@ -169,7 +169,6 @@ export async function seedTeamWithGroupRepo(prisma, { classroom, students }) {
       provider_id: 'fake-repo-team-alpha',
       name: 'team-alpha-group-project',
       team_id: team.id,
-      setup_finished_at: new Date(),
     },
   });
 
@@ -320,7 +319,6 @@ export async function seedForeignClassroom(prisma, { org }) {
       provider_id: 'fake-repo-fake-other-student',
       name: 'fake-other-student-other-hello-world',
       student_id: studentUser.id,
-      setup_finished_at: new Date(),
     },
   });
 

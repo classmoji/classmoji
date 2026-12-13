@@ -161,7 +161,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     throw new Response('Github organization not configured', { status: 400 });
   }
 
-  const repositories = await ClassmojiService.gitRepo.findByRepository(classSlug!, repository.id);
+  // Set-up repos only: one still being set up gets the template from its own
+  // create run, which this pull request would race.
+  const repositories = await ClassmojiService.gitRepo.findByRepository(classSlug!, repository.id, {
+    setUpOnly: true,
+  });
   const { owner: templateOwner, repo: templateRepo } = templateRef;
 
   const payloads = repositories.map(repo => {

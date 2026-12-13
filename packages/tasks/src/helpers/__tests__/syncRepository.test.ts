@@ -33,7 +33,16 @@ vi.mock('@classmoji/services', () => ({
     },
     classroom: { findById: (...a: unknown[]) => mocks.classroomFindById(...a) },
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
-    gitRepo: { findByRepository: (...a: unknown[]) => mocks.gitRepoFindByRepository(...a) },
+    gitRepo: {
+      findByRepository: async (...a: unknown[]) => {
+        // The service's `setUpOnly` read, on the rows the test hands back.
+        const rows = (await mocks.gitRepoFindByRepository(...a)) as {
+          setup_finished_at?: unknown;
+        }[];
+        const options = a[2] as { setUpOnly?: boolean } | undefined;
+        return options?.setUpOnly ? rows.filter(r => r.setup_finished_at != null) : rows;
+      },
+    },
     organizationTag: {
       findByClassroomIdAndName: (...a: unknown[]) => mocks.findTagByClassroomIdAndName(...a),
     },
@@ -137,7 +146,7 @@ describe('syncRepository — individual', () => {
   it('creates repos for accepted students with a username, and adds missing released assignments', async () => {
     const result = await sync();
 
-    expect(mocks.gitRepoFindByRepository).toHaveBeenCalledWith(SLUG, 'repo-1');
+    expect(mocks.gitRepoFindByRepository).toHaveBeenCalledWith(SLUG, 'repo-1', { setUpOnly: true });
     expect(mocks.reposTrigger).toHaveBeenCalledWith(
       { logins: ['new-kid'], assignmentTitle: 'Lab 1', org: SLUG, sessionId: 'sess-1' },
       { concurrencyKey: SLUG }

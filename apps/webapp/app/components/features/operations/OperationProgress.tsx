@@ -240,6 +240,8 @@ interface RunStatus {
   current?: string;
   /** Why the run failed, when it knew (packages/tasks helpers/progress). */
   reason?: string;
+  /** What the reason is about, shown beside the run's name (the names a repo could not take). */
+  detail?: string | null;
 }
 
 export interface OperationRun {
@@ -301,24 +303,26 @@ const REASON_COPY = (label: string): Record<string, { title: string; fix?: strin
   },
   repo_name_taken: {
     title: 'Name already in use',
-    fix: `Every name it could take is already a repository in ${label} that is not theirs. If one is an unused leftover, delete it there, then Sync.`,
+    fix: `Each name listed is already a repository in ${label} that is not that student's or team's. If one is an unused leftover, delete it there, then Sync.`,
   },
   repo_name_too_long: {
     title: 'Name too long',
-    fix: `Its name is already a repository in ${label} that is not theirs, and the class-specific one is too long. If that repository is an unused leftover, delete it there, then Sync.`,
+    fix: `The usual name, listed, is already a repository in ${label} that is not that student's or team's, and the class-specific name is longer than ${label} allows. If the repository with the usual name is an unused leftover, delete it there, then Sync.`,
   },
   timed_out: { title: 'Took too long' },
   unknown: { title: 'Something went wrong' },
 });
 
 /** Failed units grouped by reason, the largest group first. */
-const groupFailures = (failed: OperationRun[], label: string): FailureGroup[] => {
+export const groupFailures = (failed: OperationRun[], label: string): FailureGroup[] => {
   const copy = REASON_COPY(label);
   const groups = new Map<string, FailureGroup>();
   for (const run of failed) {
     const key = reasonOf(run);
     const group = groups.get(key) ?? { key, ...(copy[key] ?? copy.unknown), names: [] };
-    group.names.push(subjectOf(run));
+    const subject = subjectOf(run);
+    const detail = run.metadata?.detail;
+    group.names.push(detail && detail !== subject ? `${subject}: ${detail}` : subject);
     groups.set(key, group);
   }
   return [...groups.values()].sort((a, b) => b.names.length - a.names.length);

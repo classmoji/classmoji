@@ -6,19 +6,26 @@ const createMock = vi.fn();
 const updateMock = vi.fn();
 const countMock = vi.fn();
 const updateManyMock = vi.fn();
+const findFirstMock = vi.fn();
+const executeRawMock = vi.fn();
 
-vi.mock('@classmoji/database', () => ({
-  default: () => ({
+vi.mock('@classmoji/database', () => {
+  const client = {
     gitRepo: {
       findUnique: findUniqueMock,
+      findFirst: findFirstMock,
       findMany: findManyMock,
       create: createMock,
       update: updateMock,
       count: countMock,
       updateMany: updateManyMock,
     },
-  }),
-}));
+    $executeRaw: executeRawMock,
+    // The interactive transaction runs its callback on the same client.
+    $transaction: async (fn: (tx: unknown) => unknown) => fn(client),
+  };
+  return { default: () => client };
+});
 
 const {
   claim,
@@ -107,9 +114,14 @@ describe('gitRepo.claim', () => {
 
   beforeEach(() => {
     findUniqueMock.mockReset();
+    findFirstMock.mockReset().mockResolvedValue(null);
     createMock.mockReset();
     updateMock.mockReset();
+    executeRawMock.mockReset();
   });
+
+  /** The key the owner lock was taken on (the tagged template's one value). */
+  const lockKey = () => (executeRawMock.mock.calls[0] as unknown[])[1];
 
   it('looks the repo up by its stored provider id (Gitlab: instance-scoped)', async () => {
     findUniqueMock.mockResolvedValue(null);
@@ -143,8 +155,152 @@ describe('gitRepo.claim', () => {
         student_id: 'student-1',
         provider: 'GITHUB',
         provider_id: 'github-repo-id',
+        // Written null on purpose: the column's default counts a row as set up.
+        setup_finished_at: null,
       },
     });
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('decides under a lock on the repository and the student or team', async () => {
+    findUniqueMock.mockResolvedValue(null);
+    createMock.mockResolvedValue(row());
+
+    await claim(payload, CREATED);
+    expect(lockKey()).toBe('git-repo-owner:repository-1:student-1');
+
+    executeRawMock.mockReset();
+    await claim(teamPayload, CREATED);
+    expect(lockKey()).toBe('git-repo-owner:repository-1:team-1');
+  });
+
+  it("looks for the owner's own row of this repository in this classroom", async () => {
+    findUniqueMock.mockResolvedValue(null);
+    createMock.mockResolvedValue(row());
+
+    await claim(payload, CREATED);
+    expect(findFirstMock).toHaveBeenCalledWith({
+      where: {
+        classroom_id: 'classroom-1',
+        repository_id: 'repository-1',
+        student_id: 'student-1',
+      },
+      orderBy: { created_at: 'asc' },
+    });
+
+    await claim(teamPayload, CREATED);
+    expect(findFirstMock).toHaveBeenLastCalledWith({
+      where: { classroom_id: 'classroom-1', repository_id: 'repository-1', team_id: 'team-1' },
+      orderBy: { created_at: 'asc' },
+    });
+  });
+
+  it('gives back the owner’s own row, not a second one, for a repo just created under another name', async () => {
+    // Not set up yet, and its repo is still there (another run is setting it up).
+    const own = row({
+      name: 'assignment-cs52-alice',
+      provider_id: 'github-own-id',
+      setup_finished_at: null,
+    });
+    findUniqueMock.mockResolvedValue(null);
+    findFirstMock.mockResolvedValue(own);
+    const repoIdAt = vi.fn(async () => 'github-own-id');
+
+    await expect(claim(payload, { createdNow: true, repoIdAt })).resolves.toBe(own);
+    expect(repoIdAt).toHaveBeenCalledWith('assignment-cs52-alice');
+    expect(createMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('gives back the owner’s own row for a repo found under another name with no row', async () => {
+    const own = row({ name: 'assignment-cs52-alice', provider_id: 'github-own-id' });
+    findUniqueMock.mockResolvedValue(null);
+    findFirstMock.mockResolvedValue(own);
+    const repoIdAt = vi.fn(async () => null);
+
+    await expect(claim(payload, { createdNow: false, repoIdAt })).resolves.toBe(own);
+    // Only a repo this run created can take a row over.
+    expect(repoIdAt).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a repo found under the row’s own name that is not the row’s repo', async () => {
+    findUniqueMock.mockResolvedValue(null);
+    findFirstMock.mockResolvedValue(
+      row({ provider_id: 'github-gone-id', setup_finished_at: null })
+    );
+
+    const error = await claim(payload, { createdNow: false }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GitRepoOwnerConflictError);
+    expect(createMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('moves a row whose set-up never finished onto the new repo when no repo holds its name', async () => {
+    findUniqueMock.mockResolvedValue(null);
+    findFirstMock.mockResolvedValue(
+      row({ name: 'assignment-cs52-alice', provider_id: 'github-gone-id', setup_finished_at: null })
+    );
+    updateMock.mockResolvedValue(row());
+
+    await expect(claim(payload, { createdNow: true, repoIdAt: async () => null })).resolves.toEqual(
+      row()
+    );
+    expect(updateMock).toHaveBeenCalledWith({
+      where: { id: 'git-repo-1' },
+      data: { name: 'assignment-alice', provider_id: 'github-repo-id', setup_finished_at: null },
+    });
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('moves a row onto a repo just created under its own name (its old repo is gone)', async () => {
+    findUniqueMock.mockResolvedValue(null);
+    findFirstMock.mockResolvedValue(
+      row({ provider_id: 'github-gone-id', setup_finished_at: new Date() })
+    );
+    updateMock.mockResolvedValue(row());
+    const repoIdAt = vi.fn(async () => undefined);
+
+    await claim(payload, { createdNow: true, repoIdAt });
+    expect(updateMock).toHaveBeenCalledWith({
+      where: { id: 'git-repo-1' },
+      data: { name: 'assignment-alice', provider_id: 'github-repo-id', setup_finished_at: null },
+    });
+    expect(repoIdAt).not.toHaveBeenCalled();
+  });
+
+  it('moves a row, set up or not, whose name another repo holds now', async () => {
+    for (const setupFinishedAt of [null, new Date()]) {
+      updateMock.mockReset().mockResolvedValue(row());
+      findUniqueMock.mockResolvedValue(null);
+      findFirstMock.mockResolvedValue(
+        row({
+          name: 'assignment-cs52-alice',
+          provider_id: 'github-gone-id',
+          setup_finished_at: setupFinishedAt,
+        })
+      );
+
+      await claim(payload, { createdNow: true, repoIdAt: async () => 'github-other-id' });
+      expect(updateMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('keeps a set-up row when no repo is found under its name, or the lookup cannot tell', async () => {
+    const own = row({
+      name: 'assignment-cs52-alice',
+      provider_id: 'github-own-id',
+      setup_finished_at: new Date(),
+    });
+    findUniqueMock.mockResolvedValue(null);
+    findFirstMock.mockResolvedValue(own);
+
+    await expect(claim(payload, { createdNow: true, repoIdAt: async () => null })).resolves.toBe(
+      own
+    );
+    await expect(
+      claim(payload, { createdNow: true, repoIdAt: async () => undefined })
+    ).resolves.toBe(own);
     expect(updateMock).not.toHaveBeenCalled();
   });
 

@@ -1,7 +1,7 @@
 import { logger, task } from '@trigger.dev/sdk';
 import { retryOnGitBlip } from '../helpers/gitRetry.ts';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { GITLAB_PROJECTS_SUBGROUP, gitUsername, isRepoSetUp } from '@classmoji/utils';
+import { GITLAB_PROJECTS_SUBGROUP, gitUsername } from '@classmoji/utils';
 import {
   ClassmojiService,
   getGitProvider,
@@ -183,7 +183,7 @@ async function activateMembership(
 
     // Skip repositories whose student repo already exists so re-runs (webhook
     // redelivery, retries, re-joins, users already in the org) don't re-create
-    // repos they already have. A repo still being set up (`isRepoSetUp`: its
+    // repos they already have. A repo still being set up (`setUpOnly`: its
     // create stopped after claiming the name) is created again, which reuses
     // the row and finishes it.
     const missingRepositories = [];
@@ -191,9 +191,10 @@ async function activateMembership(
     for (const repository of provisionable) {
       const existingRepos = await ClassmojiService.gitRepo.findByRepository(
         membership.classroom.slug,
-        repository.id
+        repository.id,
+        { setUpOnly: true }
       );
-      const own = existingRepos.find(repo => repo.student_id === user.id && isRepoSetUp(repo));
+      const own = existingRepos.find(repo => repo.student_id === user.id);
       if (own) {
         ownedRepos.push({ repository, repoName: own.name });
       } else {

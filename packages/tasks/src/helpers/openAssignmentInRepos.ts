@@ -5,7 +5,7 @@
  * repos, so nothing chains into opening the assignment there: only the first
  * assignment on a repository arrives with its repos. This queues, for every
  * existing repo of the assignment's repository that has no submission row for
- * it yet and is set up (`isRepoSetUp`), the same `gh-create_git_repo_assignment`
+ * it yet and is set up (`setUpOnly`), the same `gh-create_git_repo_assignment`
  * run Sync queues (an issue in
  * ISSUE mode, the submission row alone in REPO mode), then marks the
  * assignment published, as Sync does.
@@ -35,7 +35,7 @@
 
 import { nanoid } from 'nanoid';
 import { ClassmojiService } from '@classmoji/services';
-import { isRepoSetUp, releasedToRepos } from '@classmoji/utils';
+import { releasedToRepos } from '@classmoji/utils';
 import { syncRepository } from './syncRepository.ts';
 import {
   createGithubRepositoryAssignmentTask,
@@ -115,9 +115,9 @@ export const openAssignmentInExistingRepos = async ({
   const classroom = await ClassmojiService.classroom.findById(classroomId);
   if (!classroom) return skip('not_repo');
 
-  const repos = (
-    await ClassmojiService.gitRepo.findByRepository(classroom.slug, repository.id)
-  ).filter(isRepoSetUp);
+  const repos = await ClassmojiService.gitRepo.findByRepository(classroom.slug, repository.id, {
+    setUpOnly: true,
+  });
   // No set-up repo: they were waiting for this, the repository's first
   // release. Sync makes them (or finishes those whose create stopped), each
   // with its released assignments, and marks those published; a repository
