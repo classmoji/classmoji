@@ -90,7 +90,7 @@ The short rules every change must follow live in `AGENTS.md`, "Writing audit row
 - A checkpoint commit no editor with a role made (`content-checkpoint`): an editor's row when one holds a role, else a system row with the editors' ids, never both. A live document's commits are the `content-checkpoint` run's COLLAB_CHECKPOINT rows, never a row per keystroke.
 - A video whose optimising finished.
 - The html-block conversion, and each deck the Cloudinary migration committed (`cloudinary-migrate`: the commit and counts).
-- Each team row the Github team link script linked (`packages/tasks/src/scripts/linkGithubTeams.ts`, `--apply`; TEAMS / UPDATE, `data.tool` `script:link-github-teams`), after its conditional write stored the id: `team_id`, `provider_id`, `linked`, `provider_set`, and `shared_with_rows` on a row that kept a shared team; a row given a team of its own adds `split` and the counts of members added, members without a Github login, repositories granted and missing, and members removed from the shared team (and removals that failed). A dry run writes none. An operator script, so no manifest classifies it.
+- Each team row the Github team link script linked (`packages/tasks/src/scripts/linkGithubTeams.ts`, `--apply`; TEAMS / UPDATE, `data.tool` `script:link-github-teams`), after its conditional write stored the id: `team_id`, `provider_id`, `linked`, `provider_set`. Rows of two or more classrooms on one slug (`clash`) are left unlinked and write none, and a dry run writes none. An operator script, so no manifest classifies it.
 
 ### Classification
 

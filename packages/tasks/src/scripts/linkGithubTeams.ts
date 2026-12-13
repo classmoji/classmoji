@@ -2,9 +2,9 @@
  * Store the Github team id of every Github team row that has none (rows made
  * before ids were stored). Classmoji finds a team's Github team only by the id
  * on its row, so until this runs those teams are changed in Classmoji only.
- * The rules (one Github team shared by two classrooms' rows is split: the
- * oldest row keeps it, each other row gets a new class-specific team) are in
- * `helpers/linkGithubTeams.ts`.
+ * Rows of two or more classrooms of one organization on the same slug (one
+ * Github team they share) are listed as `clash` and left unlinked. The rules
+ * are in `helpers/linkGithubTeams.ts`.
  *
  * DRY RUN by default. It writes nothing anywhere:
  *   - refuses to start without `CLASSMOJI_DRY_RUN_ACK=read-only`;
@@ -14,14 +14,15 @@
  *   - `@classmoji/services` is loaded only after `DATABASE_URL` points at
  *     that same endpoint with the read-only startup parameter, and its client
  *     is checked read-only before anything runs;
- *   - Github: team and repository reads only; the writer is not built.
+ *   - Github: team reads only; the writer is not built.
  *
  * `--apply` links: each row's id is stored by a write that applies only while
  * the row still has none, and each change writes a system audit row
  * (`data.tool` `script:link-github-teams`). Running it again changes nothing
  * already linked.
  *
- * The report prints counts and row ids with their outcome, never names.
+ * The report prints counts and row ids with their outcome (and a clash's
+ * classroom id), never names.
  *
  * Usage (from the repo root, on the commit that is deployed):
  *   CLASSMOJI_DRY_RUN_ACK=read-only infisical run --env=sta -- \
@@ -36,8 +37,6 @@
  */
 
 import type { PrismaClient } from '@classmoji/database/client';
-import { GIT_IDENTITY } from '@classmoji/database/gitIdentity';
-import { gitUsername } from '@classmoji/utils';
 
 import {
   formatLinkReport,
@@ -45,7 +44,6 @@ import {
   LINK_GITHUB_TEAMS_TOOL,
   runLinkGithubTeams,
   type LinkDeps,
-  type LinkOrg,
   type LinkProvider,
   type LinkWrite,
   type UnlinkedTeam,
@@ -88,33 +86,17 @@ async function main(): Promise<void> {
     throw new Error('DATABASE_URL is required for --apply');
   }
 
-  const [{ ClassmojiService, getGitProvider, isReservedSlug }, { default: getPrisma }, audit] =
-    await Promise.all([
-      import('@classmoji/services'),
-      import('@classmoji/database'),
-      import('@classmoji/services/audit'),
-    ]);
+  const [{ getGitProvider, isReservedSlug }, { default: getPrisma }, audit] = await Promise.all([
+    import('@classmoji/services'),
+    import('@classmoji/database'),
+    import('@classmoji/services/audit'),
+  ]);
   const servicesDb = getPrisma();
   if (!apply) {
     await assertStartedReadOnly(servicesDb);
     await assertReadOnly(servicesDb);
   }
   const db = (ownSession ?? servicesDb) as PrismaClient;
-
-  type RealProvider = ReturnType<typeof getGitProvider>;
-  const providers = new Map<string, RealProvider>();
-  const providerFor = (org: LinkOrg): RealProvider => {
-    let provider = providers.get(org.id);
-    if (!provider) {
-      provider = getGitProvider({
-        provider: 'GITHUB',
-        github_installation_id: org.github_installation_id,
-        login: org.login,
-      });
-      providers.set(org.id, provider);
-    }
-    return provider;
-  };
 
   const deps: LinkDeps = {
     async findUnlinkedTeams() {
@@ -127,12 +109,10 @@ async function main(): Promise<void> {
         select: {
           id: true,
           slug: true,
-          created_at: true,
           provider: true,
           classroom: {
             select: {
               id: true,
-              slug: true,
               git_organization: {
                 select: {
                   id: true,
@@ -153,9 +133,8 @@ async function main(): Promise<void> {
           {
             id: row.id,
             slug: row.slug,
-            created_at: row.created_at,
             provider: row.provider,
-            classroom: { id: row.classroom.id, slug: row.classroom.slug },
+            classroom: { id: row.classroom.id },
             org,
           },
         ];
@@ -163,7 +142,11 @@ async function main(): Promise<void> {
     },
     isReservedSlug,
     async provider(org) {
-      return providerFor(org) as unknown as LinkProvider;
+      return getGitProvider({
+        provider: 'GITHUB',
+        github_installation_id: org.github_installation_id,
+        login: org.login,
+      }) as LinkProvider;
     },
     async rowHoldingId(providerId) {
       const row = await db.team.findFirst({
@@ -172,46 +155,13 @@ async function main(): Promise<void> {
       });
       return row?.id ?? null;
     },
-    async members(teamId) {
-      const rows = await db.teamMembership.findMany({
-        where: { team_id: teamId },
-        select: { user_id: true, user: { select: GIT_IDENTITY } },
-        orderBy: { created_at: 'asc' },
-      });
-      return rows.map(row => ({
-        userId: row.user_id,
-        login: gitUsername(row.user, 'GITHUB'),
-      }));
-    },
-    async repos(teamId) {
-      const rows = await db.gitRepo.findMany({
-        where: { team_id: teamId },
-        select: { id: true, provider_id: true },
-      });
-      return rows.map(row => ({ id: row.id, providerId: row.provider_id }));
-    },
     write: apply
       ? {
-          async createTeam({ org, classroomId, classroomSlug, name, teamId }) {
-            const { team } = await ClassmojiService.teamAdmin.createGithubTeam({
-              gitProvider: providerFor(org),
-              orgLogin: org.login,
-              classroomId,
-              classroomSlug,
-              name,
-              forTeamId: teamId,
-            });
-            return team;
-          },
-          async link(teamId, { providerId, slug }): Promise<LinkWrite> {
+          async link(teamId, providerId): Promise<LinkWrite> {
             try {
               const { count } = await servicesDb.team.updateMany({
                 where: { id: teamId, provider_id: null },
-                data: {
-                  provider: 'GITHUB',
-                  provider_id: providerId,
-                  ...(slug ? { slug } : {}),
-                },
+                data: { provider: 'GITHUB', provider_id: providerId },
               });
               return count === 1 ? 'linked' : 'lost';
             } catch (error: unknown) {
