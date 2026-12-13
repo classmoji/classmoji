@@ -403,13 +403,14 @@ export class GitLabProvider extends GitProvider {
     }
     const project = body as {
       path: string;
-      namespace: { full_path: string };
+      namespace: { full_path: string; id: number };
       marked_for_deletion_on?: string | null;
       marked_for_deletion_at?: string | null;
     };
     return {
       name: project.path,
       namespace: project.namespace.full_path,
+      namespaceId: String(project.namespace.id),
       pendingDeletion: Boolean(project.marked_for_deletion_on ?? project.marked_for_deletion_at),
     };
   }
@@ -421,6 +422,11 @@ export class GitLabProvider extends GitProvider {
    */
   async deleteRepository(group: string, name: string): Promise<void> {
     await this.api(this.projectApi(group, name), { method: 'DELETE' });
+  }
+
+  /** Delete a project by the id Gitlab gave it (the raw id, not the instance-scoped one). */
+  async deleteRepositoryById(id: string): Promise<void> {
+    await this.api(`/api/v4/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 
   /** The project's default branch. */

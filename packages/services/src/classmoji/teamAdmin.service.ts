@@ -42,6 +42,7 @@ import { reportError } from '@classmoji/utils/error-report';
 import type { GitProvider as GitProviderEnum } from '@classmoji/database/client';
 
 import { getGitProvider } from '../git/index.ts';
+import { deleteProviderRepoById } from '../git/deleteRepoById.ts';
 import type { GitHubProvider } from '../git/GitHubProvider.ts';
 import { sleep } from './sleep.ts';
 import { repoNamespace, scopeGitlabId, teamsNamespace } from '@classmoji/utils';
@@ -652,12 +653,17 @@ export const deleteTeam = async ({
       if (!isProviderNotFound(error)) throw error;
       removedFromProvider = false;
     }
-    for (const repo of repositories as Array<{ name: string }>) {
-      try {
-        await gitProvider.deleteRepository(reposParent, repo.name);
-      } catch (error: unknown) {
-        if (!isProviderNotFound(error)) throw error;
-      }
+    // Each by the id on its row, never its stored name: a renamed repo's old
+    // name may be another repo's now. One already gone, moved elsewhere or
+    // waiting to be deleted is left.
+    for (const repo of repositories as Array<{ provider_id: string }>) {
+      await deleteProviderRepoById({
+        gitProvider,
+        gitOrganization,
+        providerId: repo.provider_id,
+        namespace: reposParent,
+        namespaceId: gitOrganization.provider === 'GITHUB' ? gitOrganization.provider_id : null,
+      });
     }
   }
 

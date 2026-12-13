@@ -21,7 +21,7 @@ afterEach(() => vi.unstubAllGlobals());
 const project = (extra: Record<string, unknown> = {}) => ({
   id: 55,
   path: 'lab-1-ada',
-  namespace: { full_path: 'cs52/26f/projects' },
+  namespace: { full_path: 'cs52/26f/projects', id: 77 },
   ...extra,
 });
 
@@ -33,6 +33,7 @@ describe('GitLabProvider.getRepositoryById', () => {
     await expect(new GitLabProvider('g', 'g', 'tok').getRepositoryById('55')).resolves.toEqual({
       name: 'lab-1-ada',
       namespace: 'cs52/26f/projects',
+      namespaceId: '77',
       pendingDeletion: false,
     });
     expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/v4\/projects\/55$/);
@@ -64,6 +65,26 @@ describe('GitLabProvider.getRepositoryById', () => {
     await expect(new GitLabProvider('g', 'g', 'tok').getRepositoryById('55')).rejects.toMatchObject(
       { status: 503 }
     );
+  });
+});
+
+describe('GitLabProvider.deleteRepositoryById', () => {
+  it('deletes the project by the id Gitlab gave it, not by its path', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(res(202, { message: '202 Accepted' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await new GitLabProvider('g', 'g', 'tok').deleteRepositoryById('55');
+
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/v4\/projects\/55$/);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'DELETE' });
+  });
+
+  it('throws a 404 with its status', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(res(404, { message: 'gone' })));
+
+    await expect(
+      new GitLabProvider('g', 'g', 'tok').deleteRepositoryById('55')
+    ).rejects.toMatchObject({ status: 404 });
   });
 });
 

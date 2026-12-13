@@ -923,7 +923,11 @@ describe.skipIf(!RUN)('grading services write their audit rows (integration)', (
         submission: { id: submissionId, assignment_id: assignmentId, git_repo: gitRepo },
         actor: webActor(X, 'web:grades.delete_submission'),
       });
-      expect(result).toEqual({ audit: { written: 1, missed: 0 } });
+      expect(result).toEqual({
+        audit: { written: 1, missed: 0 },
+        providerSkipped: null,
+        alreadyDeleted: false,
+      });
       expect(await prisma.gitRepoAssignment.count({ where: { id: submissionId } })).toBe(0);
       expect(await rowsFor(submissionId)).toEqual([
         {
@@ -1102,7 +1106,7 @@ describe.skipIf(!RUN)('grading services write their audit rows (integration)', (
           submission: { id: submissionId, assignment_id: assignmentId, git_repo: gitRepo },
           actor: null,
         })
-      ).toEqual({ audit: { written: 0, missed: 0 } });
+      ).toEqual({ audit: { written: 0, missed: 0 }, providerSkipped: null, alreadyDeleted: false });
       expect(await rowsFor(submissionId)).toHaveLength(0);
     });
   });

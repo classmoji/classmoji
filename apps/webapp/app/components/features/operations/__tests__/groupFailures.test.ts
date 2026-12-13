@@ -123,7 +123,7 @@ describe('groupSkips', () => {
     expect(group).toMatchObject({
       key: 'set_up_elsewhere',
       title: 'Already being set up',
-      fix: 'Another run is setting up this repository. Run Sync again once it finishes.',
+      fix: 'Run Sync again in a moment.',
     });
   });
 

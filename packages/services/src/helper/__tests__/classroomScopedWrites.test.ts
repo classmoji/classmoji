@@ -17,7 +17,9 @@ const mocks = vi.hoisted(() => ({
   removeIssueAssignees: vi.fn(),
   deleteRepository: vi.fn(),
   getRepositoryById: vi.fn(),
+  deleteRepositoryById: vi.fn(),
   findGitRepo: vi.fn(),
+  findGitRepoInClassroom: vi.fn(),
   findClassroom: vi.fn(),
   addGraderToAssignment: vi.fn(),
   removeGraderFromAssignment: vi.fn(),
@@ -39,6 +41,7 @@ vi.mock('../../git/index.ts', () => ({
     removeIssueAssignees: (...a: unknown[]) => mocks.removeIssueAssignees(...a),
     deleteRepository: (...a: unknown[]) => mocks.deleteRepository(...a),
     getRepositoryById: (...a: unknown[]) => mocks.getRepositoryById(...a),
+    deleteRepositoryById: (...a: unknown[]) => mocks.deleteRepositoryById(...a),
   }),
 }));
 
@@ -55,6 +58,7 @@ vi.mock('../../classmoji/index.ts', () => ({
     classroom: { findById: (...a: unknown[]) => mocks.findClassroom(...a) },
     gitRepo: {
       find: (...a: unknown[]) => mocks.findGitRepo(...a),
+      findByIdInClassroom: (...a: unknown[]) => mocks.findGitRepoInClassroom(...a),
       deleteById: (...a: unknown[]) => mocks.deleteById(...a),
       deleteInClassroomWithSnapshot: (...a: unknown[]) => mocks.deleteInClassroom(...a),
     },
@@ -277,15 +281,15 @@ describe('deleteRepository', () => {
   };
   const httpError = (status: number, message: string) =>
     Object.assign(new Error(message), { name: 'HttpError', status });
+  const ROW = { id: 'gr-1', classroom_id: 'class-1', provider_id: 'gh-1', name: 'lab-1-alice' };
 
   beforeEach(() => {
     mocks.deleteInClassroom.mockResolvedValue({ id: 'gr-1', removed: null });
-    mocks.findGitRepo.mockResolvedValue({
-      id: 'gr-1',
-      classroom_id: 'class-1',
-      provider_id: 'gh-1',
-      name: 'lab-1-alice',
-    });
+    // The row, read in its own classroom only.
+    mocks.findGitRepoInClassroom.mockImplementation((id: unknown, classroomId: string) =>
+      Promise.resolve(id === 'gr-1' && classroomId === 'class-1' ? ROW : null)
+    );
+    mocks.findGitRepo.mockResolvedValue(ROW);
     mocks.getRepositoryById.mockResolvedValue({
       name: 'lab-1-alice',
       namespace: 'acme',
@@ -294,7 +298,7 @@ describe('deleteRepository', () => {
     mocks.recordForActor.mockResolvedValue({ recorded: 1, failed: 0 });
   });
 
-  const deleteIt = () =>
+  const deleteIt = (overrides: Record<string, unknown> = {}) =>
     HelperService.deleteRepository({
       id: 'gr-1',
       name: 'lab-1-alice',
@@ -303,14 +307,19 @@ describe('deleteRepository', () => {
       deleteFromGithub: true,
       repositoryId: 'repo-1',
       actor: ACTOR as never,
+      ...overrides,
     });
   const auditData = () =>
     (mocks.recordForActor.mock.calls.at(-1) as [unknown, { data: Record<string, unknown> }])[1]
       .data;
 
   it('finds the repo by its stored id, deletes it, then the row through the classroom-scoped delete', async () => {
-    await deleteIt();
+    await expect(deleteIt()).resolves.toMatchObject({
+      providerSkipped: null,
+      alreadyDeleted: false,
+    });
 
+    expect(mocks.findGitRepoInClassroom).toHaveBeenCalledWith('gr-1', 'class-1');
     expect(mocks.getRepositoryById).toHaveBeenCalledWith('gh-1');
     expect(mocks.deleteRepository).toHaveBeenCalledWith('acme', 'lab-1-alice');
     expect(mocks.deleteInClassroom).toHaveBeenCalledWith('gr-1', 'class-1');
@@ -348,7 +357,7 @@ describe('deleteRepository', () => {
   ])('deletes only the row when %s, and says so', async (_case, found, skipped) => {
     mocks.getRepositoryById.mockResolvedValue(found);
 
-    await deleteIt();
+    await expect(deleteIt()).resolves.toMatchObject({ providerSkipped: skipped });
 
     expect(mocks.deleteRepository).not.toHaveBeenCalled();
     expect(mocks.deleteInClassroom).toHaveBeenCalledWith('gr-1', 'class-1');
@@ -362,19 +371,83 @@ describe('deleteRepository', () => {
     );
   });
 
-  it('never deletes by the stored name when the row is gone before the lookup', async () => {
-    mocks.findGitRepo.mockResolvedValue(null);
+  it('matches a Github org by its id, so a renamed org is still the class org', async () => {
+    mocks.getRepositoryById.mockResolvedValue({
+      name: 'lab-1-alice',
+      namespace: 'acme-renamed',
+      namespaceId: '9001',
+      pendingDeletion: false,
+    });
 
-    await deleteIt();
+    await deleteIt({ gitOrganization: { ...ORG, provider_id: '9001' } });
 
+    expect(mocks.deleteRepository).toHaveBeenCalledExactlyOnceWith('acme-renamed', 'lab-1-alice');
+  });
+
+  it('leaves a repo in another Github org that took the class org’s old name', async () => {
+    mocks.getRepositoryById.mockResolvedValue({
+      name: 'lab-1-alice',
+      namespace: 'acme',
+      namespaceId: '1234',
+      pendingDeletion: false,
+    });
+
+    await expect(
+      deleteIt({ gitOrganization: { ...ORG, provider_id: '9001' } })
+    ).resolves.toMatchObject({ providerSkipped: 'elsewhere' });
+    expect(mocks.deleteRepository).not.toHaveBeenCalled();
+  });
+
+  it('refuses a row of another classroom, touching nothing on the provider', async () => {
+    await expect(deleteIt({ id: 'gr-other' })).rejects.toThrow('Git repo not found in classroom');
+
+    expect(mocks.findGitRepo).toHaveBeenCalledWith({ id: 'gr-other' });
     expect(mocks.getRepositoryById).not.toHaveBeenCalled();
     expect(mocks.deleteRepository).not.toHaveBeenCalled();
-    expect(mocks.recordForActor).toHaveBeenCalledWith(
-      ACTOR,
-      expect.objectContaining({
-        data: expect.objectContaining({ deleted_from_provider: false, provider_skipped: 'no_row' }),
-      })
-    );
+    expect(mocks.deleteInClassroom).not.toHaveBeenCalled();
+    expect(mocks.recordForActor).not.toHaveBeenCalled();
+  });
+
+  it('answers a row another delete already removed as deleted, doing nothing', async () => {
+    mocks.findGitRepoInClassroom.mockResolvedValue(null);
+    mocks.findGitRepo.mockResolvedValue(null);
+
+    await expect(deleteIt()).resolves.toEqual({
+      audit: { written: 0, missed: 0 },
+      providerSkipped: null,
+      alreadyDeleted: true,
+    });
+    expect(mocks.getRepositoryById).not.toHaveBeenCalled();
+    expect(mocks.deleteRepository).not.toHaveBeenCalled();
+    expect(mocks.deleteInClassroom).not.toHaveBeenCalled();
+    expect(mocks.recordForActor).not.toHaveBeenCalled();
+  });
+
+  it('answers as deleted when another delete removes the row during this one', async () => {
+    mocks.findGitRepoInClassroom.mockResolvedValueOnce(ROW).mockResolvedValueOnce(null);
+    mocks.getRepositoryById.mockResolvedValue(null);
+    mocks.deleteInClassroom.mockRejectedValue(new Error('Git repo not found in classroom'));
+
+    await expect(deleteIt()).resolves.toMatchObject({ alreadyDeleted: true });
+    expect(mocks.recordForActor).not.toHaveBeenCalled();
+  });
+
+  it('throws a row delete failure while the row is still there', async () => {
+    mocks.deleteInClassroom.mockRejectedValue(new Error('connection reset'));
+
+    await expect(deleteIt()).rejects.toThrow('connection reset');
+    expect(mocks.recordForActor).not.toHaveBeenCalled();
+  });
+
+  it('counts a 404 on the delete as already gone: another delete got there first', async () => {
+    mocks.deleteRepository.mockRejectedValue(httpError(404, 'Not Found'));
+
+    await expect(deleteIt()).resolves.toMatchObject({ providerSkipped: 'not_found' });
+    expect(mocks.deleteInClassroom).toHaveBeenCalledWith('gr-1', 'class-1');
+    expect(auditData()).toMatchObject({
+      deleted_from_provider: false,
+      provider_skipped: 'not_found',
+    });
   });
 
   it('keeps the row when the lookup by id fails any other way', async () => {
@@ -386,41 +459,69 @@ describe('deleteRepository', () => {
     expect(mocks.recordForActor).not.toHaveBeenCalled();
   });
 
-  it('keeps the row when the provider refuses the delete, even with a not-found', async () => {
-    for (const error of [httpError(403, 'Forbidden'), httpError(404, 'Not Found')]) {
-      mocks.deleteRepository.mockReset().mockRejectedValue(error);
-      mocks.deleteInClassroom.mockClear();
+  it('keeps the row when the provider refuses the delete', async () => {
+    const error = httpError(403, 'Forbidden');
+    mocks.deleteRepository.mockRejectedValue(error);
 
-      await expect(deleteIt()).rejects.toBe(error);
-      expect(mocks.deleteInClassroom).not.toHaveBeenCalled();
-    }
+    await expect(deleteIt()).rejects.toBe(error);
+    expect(mocks.deleteInClassroom).not.toHaveBeenCalled();
   });
 
-  it('looks a Gitlab project up by the id Gitlab gave it, in the class projects subgroup', async () => {
-    mocks.findGitRepo.mockResolvedValue({
-      id: 'gr-1',
-      classroom_id: 'class-1',
-      provider_id: 'inst-1:55',
-      name: 'lab-1-alice',
-    });
-    mocks.findClassroom.mockResolvedValue({ id: 'class-1', git_namespace: 'cs52/26f' });
-    mocks.getRepositoryById.mockResolvedValue({
-      name: 'lab-1-alice',
-      namespace: 'CS52/26f/projects',
-      pendingDeletion: false,
+  it('with no row to read the id from, throws having touched nothing on the provider', async () => {
+    mocks.findGitRepo.mockResolvedValue(null);
+
+    await expect(deleteIt({ classroomId: undefined })).rejects.toThrow('Git repo not found');
+    expect(mocks.getRepositoryById).not.toHaveBeenCalled();
+    expect(mocks.deleteRepository).not.toHaveBeenCalled();
+    expect(mocks.deleteById).not.toHaveBeenCalled();
+  });
+
+  describe('on Gitlab', () => {
+    const GITLAB_ORG = { login: 'cs52', provider: 'GITLAB', gitlab_instance_id: 'inst-1' };
+
+    beforeEach(() => {
+      mocks.findGitRepoInClassroom.mockResolvedValue({ ...ROW, provider_id: 'inst-1:55' });
+      mocks.findClassroom.mockResolvedValue({ id: 'class-1', git_namespace: 'cs52/26f' });
+      mocks.getRepositoryById.mockResolvedValue({
+        name: 'lab-1-alice',
+        namespace: 'CS52/26f/projects',
+        pendingDeletion: false,
+      });
     });
 
-    await HelperService.deleteRepository({
-      id: 'gr-1',
-      name: 'lab-1-alice',
-      gitOrganization: { login: 'cs52', provider: 'GITLAB' },
-      classroomId: 'class-1',
-      deleteFromGithub: true,
-      actor: null,
+    it('looks the project up and deletes it by the id Gitlab gave it, in the class projects subgroup', async () => {
+      await deleteIt({ gitOrganization: GITLAB_ORG, actor: null });
+
+      expect(mocks.getRepositoryById).toHaveBeenCalledWith('55');
+      expect(mocks.deleteRepositoryById).toHaveBeenCalledExactlyOnceWith('55');
+      expect(mocks.deleteRepository).not.toHaveBeenCalled();
+      expect(mocks.deleteInClassroom).toHaveBeenCalledWith('gr-1', 'class-1');
     });
 
-    expect(mocks.getRepositoryById).toHaveBeenCalledWith('55');
-    expect(mocks.deleteRepository).toHaveBeenCalledWith('CS52/26f/projects', 'lab-1-alice');
+    it('leaves a project in another group', async () => {
+      mocks.getRepositoryById.mockResolvedValue({
+        name: 'lab-1-alice',
+        namespace: 'other/group',
+        pendingDeletion: false,
+      });
+
+      await expect(deleteIt({ gitOrganization: GITLAB_ORG })).resolves.toMatchObject({
+        providerSkipped: 'elsewhere',
+      });
+      expect(mocks.deleteRepositoryById).not.toHaveBeenCalled();
+    });
+
+    it('refuses an id of another Gitlab instance and keeps the row', async () => {
+      mocks.findGitRepoInClassroom.mockResolvedValue({ ...ROW, provider_id: 'inst-2:55' });
+
+      await expect(deleteIt({ gitOrganization: GITLAB_ORG })).rejects.toThrow(
+        "not one of this organization's Gitlab instance"
+      );
+      expect(mocks.getRepositoryById).not.toHaveBeenCalled();
+      expect(mocks.deleteRepositoryById).not.toHaveBeenCalled();
+      expect(mocks.deleteInClassroom).not.toHaveBeenCalled();
+      expect(mocks.recordForActor).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps the id-only delete for callers that pass no classroom id', async () => {
@@ -441,7 +542,7 @@ describe('deleteRepository', () => {
   it("says so on a whole-repository submission delete's row too", async () => {
     mocks.getRepositoryById.mockResolvedValue(null);
 
-    await HelperService.deleteSubmission({
+    const result = await HelperService.deleteSubmission({
       classroomId: 'class-1',
       submission: {
         id: 'ra-1',
@@ -452,6 +553,7 @@ describe('deleteRepository', () => {
       actor: ACTOR,
     } as never);
 
+    expect(result).toMatchObject({ providerSkipped: 'not_found', alreadyDeleted: false });
     expect(mocks.deleteInClassroom).toHaveBeenCalledWith('gr-1', 'class-1');
     // The repository's own delete records nothing here (actor null); the
     // submission's row does, for the caller.
@@ -462,5 +564,24 @@ describe('deleteRepository', () => {
         data: expect.objectContaining({ repository_deleted: true, provider_skipped: 'not_found' }),
       })
     );
+  });
+
+  it('answers a submission whose repository another delete removed as deleted, recording nothing', async () => {
+    mocks.findGitRepoInClassroom.mockResolvedValue(null);
+    mocks.findGitRepo.mockResolvedValue(null);
+
+    const result = await HelperService.deleteSubmission({
+      classroomId: 'class-1',
+      submission: {
+        id: 'ra-1',
+        assignment_id: 'a-1',
+        git_repo: { id: 'gr-1', name: 'lab-1-alice' },
+      },
+      repository: { gitOrganization: ORG },
+      actor: ACTOR,
+    } as never);
+
+    expect(result).toMatchObject({ alreadyDeleted: true });
+    expect(mocks.recordForActor).not.toHaveBeenCalled();
   });
 });

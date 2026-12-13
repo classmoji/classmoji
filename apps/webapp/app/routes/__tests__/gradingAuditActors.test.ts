@@ -300,6 +300,24 @@ describe('api.gitRepoAssignment.$class: each grading intent passes its actor', (
     expect(mocks.classroomFindById).toHaveBeenCalledExactlyOnceWith('class-1');
   });
 
+  it('deleteSubmission with the repository says when the repository was left', async () => {
+    gateUser = { userId: 'teacher-1', role: 'TEACHER' };
+    mocks.deleteSubmission.mockResolvedValue({
+      audit: {},
+      providerSkipped: 'pending_deletion',
+      alreadyDeleted: false,
+    });
+
+    expect(
+      await post('deleteSubmission', { git_repo_assignment_id: 'gra-1', delete_repository: true })
+    ).toEqual({
+      action: 'delete-git-repo-assignment',
+      success: 'Removed from Classmoji',
+      info: 'The repository was already waiting to be deleted.',
+      providerSkipped: 'pending_deletion',
+    });
+  });
+
   it('saveFeedback: an assistant writes as themself, recorded as ASSISTANT', async () => {
     await post('saveFeedback', { gitRepoAssignmentId: 'gra-1', feedback: 'Good start.' });
     expect(mocks.setFeedback).toHaveBeenCalledExactlyOnceWith({
@@ -378,7 +396,10 @@ describe('api.gitRepoAssignment.$class: addGrader / removeGrader', () => {
     });
 
     mocks.addGraderInClassroom.mockResolvedValueOnce({ status: 'grader_not_eligible' });
-    const ineligible = await post('addGrader', { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' });
+    const ineligible = await post('addGrader', {
+      gitRepoAssignmentId: 'gra-1',
+      graderId: 'ta-bob',
+    });
     expect(ineligible).toMatchObject({
       data: { action: 'add-grader', error: 'That person is not a grader in this classroom.' },
       init: { status: 400 },
@@ -440,7 +461,9 @@ describe('api.gitRepoAssignment.$class: addGrader / removeGrader', () => {
         post(intent, { gitRepoAssignmentId: 'gra-1', graderId: 'ta-bob' })
       ).rejects.toMatchObject({ status: 403 });
     }
-    expect(mocks.gate.mock.calls.map(c => (c[0] as { allowedRoles: string[] }).allowedRoles)).toEqual([
+    expect(
+      mocks.gate.mock.calls.map(c => (c[0] as { allowedRoles: string[] }).allowedRoles)
+    ).toEqual([
       ['OWNER', 'TEACHER'],
       ['OWNER', 'TEACHER'],
     ]);

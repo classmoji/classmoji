@@ -16,14 +16,15 @@ const httpError = (status: number, message: string) =>
   Object.assign(new Error(message), { name: 'HttpError', status });
 
 describe('GitHubProvider.getRepositoryById', () => {
-  it('answers the name and owner of the repo with that id', async () => {
+  it('answers the name, owner and owner id of the repo with that id', async () => {
     const request = vi.fn(async () => ({
-      data: { id: 42, name: 'lab-1-ada-renamed', owner: { login: 'acme' } },
+      data: { id: 42, name: 'lab-1-ada-renamed', owner: { login: 'acme', id: 9001 } },
     }));
 
     await expect(withRequest(request).getRepositoryById('42')).resolves.toEqual({
       name: 'lab-1-ada-renamed',
       namespace: 'acme',
+      namespaceId: '9001',
       pendingDeletion: false,
     });
     expect(request).toHaveBeenCalledWith('GET /repositories/{repository_id}', {

@@ -90,6 +90,39 @@ export function gitTerms(isGitLab: boolean) {
 
 export type GitTerms = ReturnType<typeof gitTerms>;
 
+/**
+ * Why deleting a student's repository removed it from Classmoji but left the
+ * repository on Github or Gitlab as it was: no repository has the stored id
+ * any more, it is in another organization or group now, or it is already
+ * waiting to be deleted.
+ */
+export type RepoDeleteSkip = 'not_found' | 'elsewhere' | 'pending_deletion';
+
+/**
+ * What an action answers after a student's repository is deleted: `deleted`
+ * as the success when it went on the provider too; otherwise "Removed from
+ * Classmoji", with why the repository was left there as an `info` note, which
+ * stays on screen until it is closed (a success closes by itself).
+ */
+export function repoDeleteMessage(
+  skipped: RepoDeleteSkip | null | undefined,
+  isGitLab: boolean,
+  deleted: string
+): { success: string; info?: string } {
+  const terms = gitTerms(isGitLab);
+  const left = (info: string) => ({ success: 'Removed from Classmoji', info });
+  switch (skipped) {
+    case 'not_found':
+      return left(`The ${terms.repo} was already gone from ${terms.platform}.`);
+    case 'elsewhere':
+      return left(`The ${terms.repo} is in another ${terms.org} now, so it was left there.`);
+    case 'pending_deletion':
+      return left(`The ${terms.repo} was already waiting to be deleted.`);
+    default:
+      return { success: deleted };
+  }
+}
+
 export function gitWeb(ctx: GitWebContext) {
   const isGitLab = ctx.provider === 'GITLAB';
   const host = isGitLab ? (ctx.base_url || GITLAB_COM).replace(/\/+$/, '') : GITHUB_WEB;

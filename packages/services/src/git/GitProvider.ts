@@ -20,6 +20,8 @@ export interface RepositoryById {
   name: string;
   /** Where it is now: the org login on Github, the group's full path on Gitlab. */
   namespace: string;
+  /** The id of that org (Github) or group (Gitlab), which a rename does not change. */
+  namespaceId?: string;
   /** Gitlab: scheduled for deletion (restorable until it is deleted). Github: never. */
   pendingDeletion: boolean;
 }
@@ -111,6 +113,11 @@ export class GitProvider {
 
   async deleteRepository(org: string, name: string): Promise<void> {
     throw new Error('deleteRepository() must be implemented by subclass');
+  }
+
+  /** Gitlab only: delete a project by the id Gitlab gave it. Github has no delete by id. */
+  async deleteRepositoryById(id: string): Promise<void> {
+    throw new Error('deleteRepositoryById() must be implemented by subclass');
   }
 
   async updateRepo(

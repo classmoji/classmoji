@@ -328,7 +328,7 @@ const SKIP_COPY: Record<string, { title: string; fix?: string }> = {
   },
   set_up_elsewhere: {
     title: 'Already being set up',
-    fix: 'Another run is setting up this repository. Run Sync again once it finishes.',
+    fix: 'Run Sync again in a moment.',
   },
   unknown: { title: 'Skipped' },
 };

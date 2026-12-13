@@ -680,8 +680,13 @@ export class GitHubProvider extends GitProvider {
       const { data } = await octokit.request('GET /repositories/{repository_id}', {
         repository_id: Number(id),
       });
-      const repo = data as { name: string; owner: { login: string } };
-      return { name: repo.name, namespace: repo.owner.login, pendingDeletion: false };
+      const repo = data as { name: string; owner: { login: string; id: number } };
+      return {
+        name: repo.name,
+        namespace: repo.owner.login,
+        namespaceId: String(repo.owner.id),
+        pendingDeletion: false,
+      };
     } catch (error: unknown) {
       if (isNotFound(error)) return null;
       throw error;

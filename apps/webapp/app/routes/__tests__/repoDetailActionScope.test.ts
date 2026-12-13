@@ -197,6 +197,70 @@ describe('repository page: deleteRepo', () => {
     });
   });
 
+  it('says when the repository was left on the provider, and why', async () => {
+    mocks.deleteRepository.mockResolvedValue({
+      audit: { written: 1, missed: 0 },
+      providerSkipped: 'not_found',
+      alreadyDeleted: false,
+    });
+
+    const result = await detailAction('deleteRepo', {
+      action: 'delete-repo',
+      repo: { id: 'gr-1', name: 'lab-1-alice' },
+    });
+
+    expect(result).toEqual({
+      action: 'delete-repo',
+      success: 'Removed from Classmoji',
+      // An info note stays on screen until closed; a success closes by itself.
+      info: 'The repository was already gone from Github.',
+      providerSkipped: 'not_found',
+    });
+  });
+
+  it('words a repository left in another group in Gitlab terms', async () => {
+    const gitlab = { ...CLASSROOM, git_organization: { login: 'cs52', provider: 'GITLAB' } };
+    mocks.requireClassroomAdmin.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: gitlab,
+      membership: { role: 'OWNER' },
+    });
+    mocks.deleteRepository.mockResolvedValue({
+      audit: { written: 1, missed: 0 },
+      providerSkipped: 'elsewhere',
+      alreadyDeleted: false,
+    });
+
+    const result = await detailAction('deleteRepo', {
+      action: 'delete-repo',
+      repo: { id: 'gr-1', name: 'lab-1-alice' },
+    });
+
+    expect(result).toMatchObject({
+      success: 'Removed from Classmoji',
+      info: 'The repository is in another group now, so it was left there.',
+    });
+  });
+
+  it('answers a repository another delete already removed as deleted', async () => {
+    mocks.deleteRepository.mockResolvedValue({
+      audit: { written: 0, missed: 0 },
+      providerSkipped: null,
+      alreadyDeleted: true,
+    });
+
+    const result = await detailAction('deleteRepo', {
+      action: 'delete-repo',
+      repo: { id: 'gr-1', name: 'lab-1-alice' },
+    });
+
+    expect(result).toEqual({
+      action: 'delete-repo',
+      success: 'Repository deleted',
+      providerSkipped: null,
+    });
+  });
+
   it('uses the stored name even when the body carries a different one', async () => {
     await detailAction('deleteRepo', {
       action: 'delete-repo',
