@@ -50,15 +50,17 @@ const ContentCardView = ({
 }) => {
   if (card.kind === 'meeting') {
     return (
-      <div className="rounded-lg bg-[var(--panel-tint)] ring-1 ring-line p-2.5 flex flex-col gap-1.5 min-w-0">
-        <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-wide event-ink-indigo">
+      <Panel elevated padding="0.9rem 1.05rem" className="flex flex-col gap-1.5 min-w-0">
+        <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.05em] event-ink-indigo">
           <IconPresentation className="size-3.5 shrink-0" strokeWidth={2.25} />
           {cap(card.meetingType.toLowerCase())}
-          <span className="font-normal normal-case text-ink-3">{compactTime(card.startTime)}</span>
+          <span className="font-normal normal-case text-ink-3">
+            · {compactTime(card.startTime)}
+          </span>
         </p>
         <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
         {card.resources.length > 0 && (
-          <ul className="flex flex-col">
+          <ul className="flex flex-col gap-[0.35rem] mt-[0.4rem] pt-[0.4rem] border-t border-dashed border-line">
             {card.resources.map(resource => (
               <li key={`${resource.kind}-${resource.id}`}>
                 <ResourceLink resource={resource} context={resourceContext} variant="row" />
@@ -66,13 +68,13 @@ const ContentCardView = ({
             ))}
           </ul>
         )}
-      </div>
+      </Panel>
     );
   }
 
   return (
-    <div className="rounded-lg bg-[var(--panel-tint)] ring-1 ring-line p-2.5 flex flex-col gap-1.5 min-w-0">
-      <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-wide event-ink-honey">
+    <Panel elevated padding="0.9rem 1.05rem" className="flex flex-col gap-1.5 min-w-0">
+      <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.05em] event-ink-honey">
         <IconClipboardCheck className="size-3.5 shrink-0" strokeWidth={2.25} />
         Assessment
       </p>
@@ -82,15 +84,15 @@ const ContentCardView = ({
         {card.endTime ? `–${compactTime(card.endTime)}` : ''}
         {card.location ? `, ${card.location}` : ''}
       </p>
-    </div>
+    </Panel>
   );
 };
 
 const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
   if (card.kind === 'due') {
     return (
-      <div className="rounded-lg bg-[var(--panel-tint)] ring-1 ring-line p-2.5 flex flex-col gap-1.5 min-w-0">
-        <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-wide event-ink-rose">
+      <Panel elevated padding="0.9rem 1.05rem" className="flex flex-col gap-1.5 min-w-0">
+        <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.05em] event-ink-rose">
           <IconAlarm className="size-3.5 shrink-0" strokeWidth={2.25} />
           Due
         </p>
@@ -108,14 +110,14 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
           {cap(card.relativeDay)}
           {card.done && <Pill hue="mint">Submitted</Pill>}
         </p>
-      </div>
+      </Panel>
     );
   }
 
   if (card.kind === 'out') {
     return (
-      <div className="rounded-lg bg-[var(--panel-tint)] ring-1 ring-line p-2.5 flex flex-col gap-1.5 min-w-0">
-        <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-wide text-[var(--accent)]">
+      <Panel elevated padding="0.9rem 1.05rem" className="flex flex-col gap-1.5 min-w-0">
+        <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.05em] text-[var(--accent)]">
           <IconListCheck className="size-3.5 shrink-0" strokeWidth={2.25} />
           Out
         </p>
@@ -133,13 +135,13 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
           Opens {card.opensRelativeDay}
           {card.dueRelativeDay ? `, due ${card.dueRelativeDay}` : ''}
         </p>
-      </div>
+      </Panel>
     );
   }
 
   // 'repository' — a repo-only class's today row, in place of due/out cards.
   return (
-    <div className="rounded-lg bg-[var(--panel-tint)] ring-1 ring-line p-2.5 flex items-center gap-2 min-w-0">
+    <Panel elevated padding="0.9rem 1.05rem" className="flex items-center gap-2 min-w-0">
       <IconFolder className="size-4 shrink-0 text-ink-3" strokeWidth={2} />
       {card.href ? (
         <Link to={card.href} className="text-sm font-medium text-ink-0 hover:underline truncate">
@@ -148,12 +150,15 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
       ) : (
         <span className="text-sm font-medium text-ink-0 truncate">{card.title}</span>
       )}
-    </div>
+    </Panel>
   );
 };
 
 const QuietCard = () => (
-  <div className="rounded-lg ring-1 ring-line p-2.5 flex items-center gap-1.5 text-xs text-ink-3">
+  <div
+    className="rounded-2xl border border-dashed border-[var(--line-2)] text-ink-3 text-[0.8125rem] flex items-center gap-[0.4rem]"
+    style={{ padding: '0.7rem 0.95rem' }}
+  >
     <IconCircleCheck className="size-3.5 shrink-0" strokeWidth={2} />
     Nothing new.
   </div>
@@ -171,28 +176,32 @@ const DaybookRowView = ({
   const day = dayjs(row.date);
 
   return (
-    <div className="grid grid-cols-[3.5rem_1fr] gap-4">
-      <div className="flex flex-col items-end text-right pt-1">
-        <span className="text-[0.6875rem] text-ink-3 leading-tight">{day.format('ddd, MMM')}</span>
+    <div className="grid grid-cols-[3.5rem_1fr] gap-4 relative">
+      {/* The node sits on the continuous line DaybookSpine draws behind every
+          row, at the same x the grid's date column + half its gap puts it. */}
+      <span
+        className={`absolute left-[calc(4rem-5px)] top-2 w-2.5 h-2.5 rounded-full border-2 ${
+          row.isToday
+            ? 'bg-[var(--accent)] border-[var(--accent)]'
+            : 'bg-[var(--panel)] border-[var(--line-strong)]'
+        }`}
+      />
+      <div className="flex flex-col items-end text-right -mt-1 gap-2">
+        <span className="text-xs font-medium text-ink-3 leading-none whitespace-nowrap">
+          {day.format('ddd, MMM')}
+        </span>
         <span
-          className={`text-lg font-bold leading-tight ${row.isToday ? 'text-[var(--accent)]' : 'text-ink-1'}`}
+          className={`text-[1.75rem] font-bold leading-none tabular-nums ${row.isToday ? 'text-[var(--accent)]' : 'text-ink-1'}`}
         >
           {day.format('D')}
         </span>
       </div>
 
-      <div className="border-l-2 border-line pl-4 relative pb-5">
-        <span
-          className={`absolute -left-[5px] top-1.5 w-2.5 h-2.5 rounded-full ${
-            row.isToday ? 'bg-[var(--accent)]' : 'bg-line'
-          }`}
-        />
-        <div className="grid grid-cols-2 gap-3">
-          <div className="flex flex-col gap-2 min-w-0">
+      <div>
+        <div className="grid grid-cols-2 gap-[1.1rem]">
+          <div className="flex flex-col gap-[0.6rem] min-w-0">
             {showLabels && (
-              <p className="text-[0.6875rem] font-semibold uppercase tracking-wide text-ink-4">
-                Content
-              </p>
+              <p className="text-xs font-bold uppercase tracking-[0.05em] text-ink-3">Content</p>
             )}
             {row.content.length === 0 ? (
               <QuietCard />
@@ -206,9 +215,9 @@ const DaybookRowView = ({
               ))
             )}
           </div>
-          <div className="flex flex-col gap-2 min-w-0">
+          <div className="flex flex-col gap-[0.6rem] min-w-0">
             {showLabels && (
-              <p className="text-[0.6875rem] font-semibold uppercase tracking-wide text-ink-4">
+              <p className="text-xs font-bold uppercase tracking-[0.05em] text-ink-3">
                 Assignments
               </p>
             )}
@@ -249,15 +258,21 @@ const DaybookSpine = ({
   const { rows } = buildDaybook(coursework, events, repositories, isRepoOnly, now);
 
   return (
-    <Panel as="section" className="p-5 sm:p-6 flex flex-col gap-5">
-      {rows.map((row, idx) => (
-        <DaybookRowView
-          key={row.date}
-          row={row}
-          showLabels={idx === 0}
-          resourceContext={resourceContext}
-        />
-      ))}
+    <Panel as="section" className="p-5 sm:p-6">
+      <div className="relative flex flex-col gap-5">
+        {/* One continuous line behind every row's node, matching the mockup's
+            `.spine::before` — not a border per row, which would leave visible
+            gaps in the row-to-row spacing. */}
+        <div className="absolute left-16 top-2 bottom-2 w-0.5 bg-line rounded-full" />
+        {rows.map((row, idx) => (
+          <DaybookRowView
+            key={row.date}
+            row={row}
+            showLabels={idx === 0}
+            resourceContext={resourceContext}
+          />
+        ))}
+      </div>
     </Panel>
   );
 };
