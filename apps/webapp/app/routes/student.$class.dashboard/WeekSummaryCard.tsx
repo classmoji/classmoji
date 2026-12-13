@@ -1,22 +1,22 @@
 import dayjs from 'dayjs';
 import { Link } from 'react-router';
+import { Panel } from '@classmoji/ui-components';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import { useHydrated } from '~/hooks/useHydrated';
 import { generateWeekSummary, type RecentlyGradedItem } from './weekSummary';
 import type { WeekEvent } from './WeeklyCalendarCard';
-import { viewLinkClass } from './dashboardPanels';
 
 /**
- * "This week in {class}" — the generated paragraph above the daybook spine.
- * Mockup: `.today-summary` in dash-iter-2 (no card background, aligned to the
- * spine's content column, not the date rail — hence the fixed left margin
- * matching DaybookSpine's `3.5rem` date column + `1rem` gap).
+ * The generated paragraph directly beneath the page's own "This Week in
+ * {class}" title (no eyebrow of its own here — the title already says it).
+ * Its own elevated Panel, full width — the mockup's borderless `.today-summary`
+ * aligned under the spine's content column read as a stray, unindented
+ * left margin against the title above it once there was no card to anchor it.
  */
 interface WeekSummaryCardProps {
   coursework: StudentCourseworkRow[];
   recentlyGraded: RecentlyGradedItem[];
   calendarEvents: WeekEvent[];
-  classroomName: string;
   /** The server's "today", `YYYY-MM-DD`; only the first-render frame. */
   serverToday: string;
 }
@@ -25,7 +25,6 @@ const WeekSummaryCard = ({
   coursework,
   recentlyGraded,
   calendarEvents,
-  classroomName,
   serverToday,
 }: WeekSummaryCardProps) => {
   // Same hydration-safety reasoning as DaybookSpine: which clause wins (today
@@ -38,10 +37,7 @@ const WeekSummaryCard = ({
   const { clauses } = generateWeekSummary(coursework, recentlyGraded, calendarEvents, now);
 
   return (
-    <div className="ml-[4.5rem] max-w-[85%]">
-      <p className="text-xs font-semibold tracking-[0.04em] text-ink-3 uppercase mb-2">
-        This week in {classroomName}
-      </p>
+    <Panel elevated padding="2rem 2.25rem" className="w-[90%]">
       <p className="text-[1.0625rem] leading-[1.65] text-ink-1">
         {clauses.length === 0
           ? 'Nothing new to flag this week.'
@@ -56,18 +52,21 @@ const WeekSummaryCard = ({
                     <span key={segIdx}>{segment.text}</span>
                   )
                 )}
+                {/* The secondary (`.btn`/`.btn-sm`, no variant class) button
+                    look, applied directly to a Link rather than the real
+                    Button component — a Button only ever renders a <button>,
+                    and this chip has to keep navigating. Same idiom
+                    RowActionButton/TableActionButtons use for a Popconfirm's
+                    own buttons (`className: 'btn btn-sm ...'`). */}
                 {clause.chip && (
-                  <Link
-                    to={clause.chip.href}
-                    className={`${viewLinkClass} relative -top-0.5 mx-1 inline-flex`}
-                  >
+                  <Link to={clause.chip.href} className="btn btn-sm align-middle mx-1">
                     {clause.chip.label}
                   </Link>
                 )}{' '}
               </span>
             ))}
       </p>
-    </div>
+    </Panel>
   );
 };
 

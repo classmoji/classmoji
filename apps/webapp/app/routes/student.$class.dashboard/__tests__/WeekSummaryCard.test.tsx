@@ -55,7 +55,6 @@ const render = (props: Partial<React.ComponentProps<typeof WeekSummaryCard>> = {
         coursework={[]}
         recentlyGraded={[]}
         calendarEvents={[]}
-        classroomName="CS 31"
         serverToday="2026-12-01"
         {...props}
       />
@@ -63,10 +62,6 @@ const render = (props: Partial<React.ComponentProps<typeof WeekSummaryCard>> = {
   );
 
 describe('WeekSummaryCard', () => {
-  it('shows the classroom name in the eyebrow', () => {
-    expect(render()).toContain('This week in CS 31');
-  });
-
   it('falls back to a quiet-state sentence when nothing qualifies', () => {
     expect(render()).toContain('Nothing new to flag this week.');
   });
