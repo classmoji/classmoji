@@ -4,13 +4,17 @@ import {
   IconAlarm,
   IconCircleCheck,
   IconClipboardCheck,
+  IconFlask,
   IconFolder,
   IconListCheck,
   IconPresentation,
+  IconUsers,
 } from '@tabler/icons-react';
-import { Panel, Pill } from '@classmoji/ui-components';
+import { Panel, Pill, type PillHue } from '@classmoji/ui-components';
 import { useHydrated } from '~/hooks/useHydrated';
+import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import ResourceLink, {
+  type CalendarResource,
   type ResourceLinkContext,
 } from '~/components/features/calendar/ResourceLink';
 import {
@@ -35,6 +39,32 @@ interface DaybookSpineProps {
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** Lecture reads Indigo like every other informational/scheduled badge; Lab and Section are Teal's one real use outside `EventChip`'s month view (same meaning, same hue). */
+const MEETING_META: Record<string, { hue: PillHue; icon: typeof IconPresentation }> = {
+  LECTURE: { hue: 'indigo', icon: IconPresentation },
+  LAB: { hue: 'teal', icon: IconFlask },
+  SECTION: { hue: 'teal', icon: IconUsers },
+};
+
+const RESOURCE_KIND_ORDER: Record<CalendarResource['kind'], number> = {
+  slide: 0,
+  page: 1,
+  assignment: 2,
+};
+
+/**
+ * Slides before pages, in this one list only — `resourcesForEvent`'s own
+ * order (page, slide, assignment, featured pinned first) is shared by the
+ * calendar's other surfaces and stays as it is there. Still stable past that
+ * key, so the featured resource stays pinned first.
+ */
+const orderDaybookResources = (resources: CalendarResource[]) =>
+  [...resources].sort(
+    (a, b) =>
+      Number(b.featured) - Number(a.featured) ||
+      RESOURCE_KIND_ORDER[a.kind] - RESOURCE_KIND_ORDER[b.kind]
+  );
+
 /** "7:00p" — always shows minutes, unlike the week-strip's on-the-hour shorthand, to match a pair of times reading closely together ("7:00p–7:30p"). */
 const compactTime = (value: string | Date) => {
   const d = dayjs(value);
@@ -49,19 +79,21 @@ const ContentCardView = ({
   resourceContext: ResourceLinkContext;
 }) => {
   if (card.kind === 'meeting') {
+    const meta = MEETING_META[card.meetingType] ?? MEETING_META.LECTURE;
+    const MeetingIcon = meta.icon;
     return (
-      <Panel elevated padding="0.9rem 1.05rem" className="flex flex-col gap-1.5 min-w-0">
-        <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.05em] event-ink-indigo">
-          <IconPresentation className="size-3.5 shrink-0" strokeWidth={2.25} />
-          {cap(card.meetingType.toLowerCase())}
-          <span className="font-normal normal-case text-ink-3">
-            · {compactTime(card.startTime)}
-          </span>
-        </p>
-        <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
+      <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5">
+          <Pill hue={meta.hue}>
+            <MeetingIcon size={12} strokeWidth={2.5} />
+            {cap(card.meetingType.toLowerCase())}
+          </Pill>
+          <span className="text-xs text-ink-3">{compactTime(card.startTime)}</span>
+        </div>
+        <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
         {card.resources.length > 0 && (
           <ul className="flex flex-col gap-[0.35rem] mt-[0.4rem] pt-[0.4rem] border-t border-dashed border-line">
-            {card.resources.map(resource => (
+            {orderDaybookResources(card.resources).map(resource => (
               <li key={`${resource.kind}-${resource.id}`}>
                 <ResourceLink resource={resource} context={resourceContext} variant="row" />
               </li>
@@ -73,12 +105,12 @@ const ContentCardView = ({
   }
 
   return (
-    <Panel elevated padding="0.9rem 1.05rem" className="flex flex-col gap-1.5 min-w-0">
-      <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.05em] event-ink-honey">
-        <IconClipboardCheck className="size-3.5 shrink-0" strokeWidth={2.25} />
+    <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
+      <Pill hue="honey" className="self-start">
+        <IconClipboardCheck size={12} strokeWidth={2.5} />
         Assessment
-      </p>
-      <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
+      </Pill>
+      <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
       <p className="text-xs text-ink-3">
         {compactTime(card.startTime)}
         {card.endTime ? `–${compactTime(card.endTime)}` : ''}
@@ -91,24 +123,29 @@ const ContentCardView = ({
 const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
   if (card.kind === 'due') {
     return (
-      <Panel elevated padding="0.9rem 1.05rem" className="flex flex-col gap-1.5 min-w-0">
-        <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.05em] event-ink-rose">
-          <IconAlarm className="size-3.5 shrink-0" strokeWidth={2.25} />
+      <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
+        <Pill hue="rose" className="self-start">
+          <IconAlarm size={12} strokeWidth={2.5} />
           Due
-        </p>
+        </Pill>
         {card.href ? (
+          // `!text-ink-2`: a real Link renders an <a>, and antd's own
+          // unlayered `a { color }` beats a plain Tailwind utility
+          // regardless of source order or specificity (RowActionAnchor's
+          // own comment) — every color on a Link/anchor in this file needs
+          // the `!` important modifier for the same reason.
           <Link
             to={card.href}
-            className="text-sm font-semibold text-ink-0 hover:underline truncate"
+            className="text-[0.8125rem] font-semibold !text-ink-2 hover:underline truncate"
           >
             {card.title}
           </Link>
         ) : (
-          <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
+          <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
         )}
         <p className="flex items-center gap-1.5 text-xs text-ink-3">
-          {cap(card.relativeDay)}
-          {card.done && <Pill hue="mint">Submitted</Pill>}
+          {cap(card.relativeDay)} at {compactTime(card.deadline)}
+          <CourseworkStatusPill status={card.done ? 'SUBMITTED' : 'NOT_SUBMITTED'} />
         </p>
       </Panel>
     );
@@ -116,24 +153,26 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
 
   if (card.kind === 'out') {
     return (
-      <Panel elevated padding="0.9rem 1.05rem" className="flex flex-col gap-1.5 min-w-0">
-        <p className="flex items-center gap-1.5 text-[0.6875rem] font-bold uppercase tracking-[0.05em] text-[var(--accent)]">
-          <IconListCheck className="size-3.5 shrink-0" strokeWidth={2.25} />
+      <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
+        <Pill hue="indigo" className="self-start">
+          <IconListCheck size={12} strokeWidth={2.5} />
           Out
-        </p>
+        </Pill>
         {card.href ? (
           <Link
             to={card.href}
-            className="text-sm font-semibold text-ink-0 hover:underline truncate"
+            className="text-[0.8125rem] font-semibold !text-ink-2 hover:underline truncate"
           >
             {card.title}
           </Link>
         ) : (
-          <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
+          <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
         )}
         <p className="text-xs text-ink-3">
-          Opens {card.opensRelativeDay}
-          {card.dueRelativeDay ? `, due ${card.dueRelativeDay}` : ''}
+          Opens {card.opensRelativeDay} at {compactTime(card.opensAt)}
+          {card.dueRelativeDay && card.deadline
+            ? `, due ${card.dueRelativeDay} at ${compactTime(card.deadline)}`
+            : ''}
         </p>
       </Panel>
     );
@@ -141,10 +180,10 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
 
   // 'repository' — a repo-only class's today row, in place of due/out cards.
   return (
-    <Panel elevated padding="0.9rem 1.05rem" className="flex items-center gap-2 min-w-0">
+    <Panel elevated padding="0.75rem 0.9rem" className="flex items-center gap-2 min-w-0">
       <IconFolder className="size-4 shrink-0 text-ink-3" strokeWidth={2} />
       {card.href ? (
-        <Link to={card.href} className="text-sm font-medium text-ink-0 hover:underline truncate">
+        <Link to={card.href} className="text-sm font-medium !text-ink-0 hover:underline truncate">
           {card.title}
         </Link>
       ) : (
@@ -166,27 +205,48 @@ const QuietCard = () => (
 
 const DaybookRowView = ({
   row,
-  showLabels,
   resourceContext,
 }: {
   row: DaybookRow;
-  showLabels: boolean;
   resourceContext: ResourceLinkContext;
 }) => {
   const day = dayjs(row.date);
+  // A row with nothing in either column is just two equal, short "Nothing
+  // new." cards: the dot and date-rail center against that short height, the
+  // only case where centering them is correct. Any other row — one real card
+  // or ten — gets the SAME fixed top offset every time, so the dot never
+  // drifts up or down depending on how tall that day's cards are, and the
+  // date-rail stays flush with the top of the (always top-aligned) Content
+  // and Assignments columns beside it.
+  const isMinimal = row.content.length === 0 && row.assignments.length === 0;
 
   return (
-    <div className="grid grid-cols-[3.5rem_1fr] gap-4 relative">
+    <div className="grid grid-cols-[3.5rem_1fr] gap-9 relative">
       {/* The node sits on the continuous line DaybookSpine draws behind every
-          row, at the same x the grid's date column + half its gap puts it. */}
+          row, at the same x the grid's date column + its gap puts it. */}
       <span
-        className={`absolute left-[calc(4rem-5px)] top-2 w-2.5 h-2.5 rounded-full border-2 ${
+        className={`absolute left-[calc(4.5rem-5px)] w-2.5 h-2.5 rounded-full border-2 ${
+          isMinimal ? 'top-1/2 -translate-y-1/2' : 'top-[18px]'
+        } ${
           row.isToday
             ? 'bg-[var(--accent)] border-[var(--accent)]'
             : 'bg-[var(--panel)] border-[var(--line-strong)]'
         }`}
       />
-      <div className="flex flex-col items-end text-right -mt-1 gap-2">
+      {/* The grid's default `stretch` already sizes this box to the row's
+          full height; `justify-center` (minimal rows only) centers the
+          weekday+day-number stack within it, otherwise flex's own default
+          `justify-content: flex-start` keeps it flush at the top — the same
+          fixed offset as the dot's, every row. `-translate-y-[10px]`, a
+          transform and not a margin (so centering, where it applies, isn't
+          computed against an enlarged box and doesn't just halve the move):
+          the day number's own font-metric box (ascent/descent) sits a
+          little low within its line box relative to its visual glyph —
+          corrected against whatever this block aligns to, top-anchored or
+          centered. */}
+      <div
+        className={`flex flex-col items-end text-right gap-2 -translate-y-[10px] ${isMinimal ? 'justify-center' : ''}`}
+      >
         <span className="text-xs font-medium text-ink-3 leading-none whitespace-nowrap">
           {day.format('ddd, MMM')}
         </span>
@@ -198,39 +258,38 @@ const DaybookRowView = ({
       </div>
 
       <div>
-        <div className="grid grid-cols-2 gap-[1.1rem]">
-          <div className="flex flex-col gap-[0.6rem] min-w-0">
-            {showLabels && (
-              <p className="text-xs font-bold uppercase tracking-[0.05em] text-ink-3">Content</p>
-            )}
-            {row.content.length === 0 ? (
-              <QuietCard />
-            ) : (
-              row.content.map(card => (
-                <ContentCardView
-                  key={`${card.kind}-${card.id}`}
-                  card={card}
-                  resourceContext={resourceContext}
-                />
-              ))
-            )}
+        <div className="grid grid-cols-2 gap-[0.9rem]">
+          <div className="flex flex-col min-w-0">
+            {/* Always top-aligned — never centered against a taller sibling
+                — so the Content and Assignments columns' own cards start at
+                the same y every day, whichever side (or neither) is empty. */}
+            <div className="flex flex-col gap-[0.6rem]">
+              {row.content.length === 0 ? (
+                <QuietCard />
+              ) : (
+                row.content.map(card => (
+                  <ContentCardView
+                    key={`${card.kind}-${card.id}`}
+                    card={card}
+                    resourceContext={resourceContext}
+                  />
+                ))
+              )}
+            </div>
           </div>
-          <div className="flex flex-col gap-[0.6rem] min-w-0">
-            {showLabels && (
-              <p className="text-xs font-bold uppercase tracking-[0.05em] text-ink-3">
-                Assignments
-              </p>
-            )}
-            {row.assignments.length === 0 ? (
-              <QuietCard />
-            ) : (
-              row.assignments.map(card => (
-                <AssignmentCardView
-                  key={`${card.kind}-${card.kind === 'repository' ? card.id : card.assignmentId}`}
-                  card={card}
-                />
-              ))
-            )}
+          <div className="flex flex-col min-w-0">
+            <div className="flex flex-col gap-[0.6rem]">
+              {row.assignments.length === 0 ? (
+                <QuietCard />
+              ) : (
+                row.assignments.map(card => (
+                  <AssignmentCardView
+                    key={`${card.kind}-${card.kind === 'repository' ? card.id : card.assignmentId}`}
+                    card={card}
+                  />
+                ))
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -257,23 +316,35 @@ const DaybookSpine = ({
   const now = hydrated ? dayjs() : dayjs(serverToday);
   const { rows } = buildDaybook(coursework, events, repositories, isRepoOnly, now);
 
+  // No outer Panel here, on purpose: the mockup's `.spine` has no card
+  // background of its own — every row's meeting/assign/assess cards float
+  // directly over the page's base (`--paper`) background. Wrapping them in
+  // one more Panel nested them inside a second, flatter card instead.
   return (
-    <Panel as="section" className="p-5 sm:p-6">
-      <div className="relative flex flex-col gap-5">
-        {/* One continuous line behind every row's node, matching the mockup's
-            `.spine::before` — not a border per row, which would leave visible
-            gaps in the row-to-row spacing. */}
-        <div className="absolute left-16 top-2 bottom-2 w-0.5 bg-line rounded-full" />
-        {rows.map((row, idx) => (
-          <DaybookRowView
-            key={row.date}
-            row={row}
-            showLabels={idx === 0}
-            resourceContext={resourceContext}
-          />
+    <section className="relative flex flex-col mt-5">
+      {/* One continuous line behind every row's node, matching the mockup's
+          `.spine::before` — not a border per row, which would leave visible
+          gaps in the row-to-row spacing. */}
+      <div className="absolute left-[4.5rem] top-2 bottom-2 w-0.5 bg-line rounded-full" />
+      {/* Shown once, above the topmost row — not inside it — so a row's own
+          alignment rules (the dot and date-rail's fixed offset from the top
+          of its cards, or centered when the day is empty) never have to
+          account for a label only the first row would otherwise carry. A
+          smaller margin than the row-to-row gap below: this label sits much
+          closer to the first row than rows sit to each other. */}
+      <div className="grid grid-cols-[3.5rem_1fr] gap-9 mb-3">
+        <div />
+        <div className="grid grid-cols-2 gap-[0.9rem]">
+          <p className="text-xs font-bold uppercase tracking-[0.05em] text-ink-3">Content</p>
+          <p className="text-xs font-bold uppercase tracking-[0.05em] text-ink-3">Assignments</p>
+        </div>
+      </div>
+      <div className="flex flex-col gap-9">
+        {rows.map(row => (
+          <DaybookRowView key={row.date} row={row} resourceContext={resourceContext} />
         ))}
       </div>
-    </Panel>
+    </section>
   );
 };
 

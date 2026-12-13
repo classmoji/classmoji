@@ -56,6 +56,7 @@ export type DaybookAssignmentCard =
       title: string;
       href: string | null;
       relativeDay: string;
+      deadline: string | Date;
       done: boolean;
     }
   | {
@@ -64,7 +65,9 @@ export type DaybookAssignmentCard =
       title: string;
       href: string | null;
       opensRelativeDay: string;
+      opensAt: string | Date;
       dueRelativeDay: string | null;
+      deadline: string | Date | null;
     }
   | { kind: 'repository'; id: string; title: string; href: string | null };
 
@@ -156,6 +159,7 @@ export const buildDaybook = (
         title: row.title,
         href: row.href,
         relativeDay: relativeDayPhrase(dayOf(row.deadline), today),
+        deadline: row.deadline,
         done: row.done,
       });
     }
@@ -167,7 +171,9 @@ export const buildDaybook = (
         title: row.title,
         href: row.href,
         opensRelativeDay: relativeDayPhrase(dayOf(row.opensAt), today),
+        opensAt: row.opensAt,
         dueRelativeDay: row.deadline ? relativeDayPhrase(dayOf(row.deadline), today) : null,
+        deadline: row.deadline ?? null,
       });
     }
   });

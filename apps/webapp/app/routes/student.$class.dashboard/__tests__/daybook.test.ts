@@ -167,6 +167,7 @@ describe('buildDaybook — assignments column', () => {
         title: 'Problem Set 4',
         href: '/a',
         relativeDay: 'tomorrow',
+        deadline: '2026-12-02T23:59:00',
         done: false,
       },
     ]);
@@ -206,7 +207,9 @@ describe('buildDaybook — assignments column', () => {
         title: 'Problem Set 5',
         href: '/ps5',
         opensRelativeDay: 'Thursday',
+        opensAt: '2026-12-03T12:00:00',
         dueRelativeDay: 'Monday',
+        deadline: '2026-12-07T23:59:00',
       },
     ]);
   });
