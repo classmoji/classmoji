@@ -4,13 +4,10 @@ import {
   IconAlarm,
   IconCircleCheck,
   IconClipboardCheck,
-  IconFlask,
   IconFolder,
   IconListCheck,
-  IconPresentation,
-  IconUsers,
 } from '@tabler/icons-react';
-import { Panel, Pill, type PillHue } from '@classmoji/ui-components';
+import { Panel, Pill } from '@classmoji/ui-components';
 import { useHydrated } from '~/hooks/useHydrated';
 import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import ResourceLink, {
@@ -26,6 +23,7 @@ import {
   type DaybookRow,
 } from './daybook';
 import type { StudentCourseworkRow } from '@classmoji/services';
+import { MEETING_META } from './meetingMeta';
 
 interface DaybookSpineProps {
   coursework: StudentCourseworkRow[];
@@ -38,13 +36,6 @@ interface DaybookSpineProps {
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
-/** Lecture reads Indigo like every other informational/scheduled badge; Lab and Section are Teal's one real use outside `EventChip`'s month view (same meaning, same hue). */
-const MEETING_META: Record<string, { hue: PillHue; icon: typeof IconPresentation }> = {
-  LECTURE: { hue: 'indigo', icon: IconPresentation },
-  LAB: { hue: 'teal', icon: IconFlask },
-  SECTION: { hue: 'teal', icon: IconUsers },
-};
 
 const RESOURCE_KIND_ORDER: Record<CalendarResource['kind'], number> = {
   slide: 0,
