@@ -99,7 +99,11 @@ describe('generateWeekSummary — today-in-class', () => {
       [],
       [],
       [
-        event({ title: 'Office hours', event_type: 'OFFICE_HOURS', start_time: '2026-12-01T18:00:00' }),
+        event({
+          title: 'Office hours',
+          event_type: 'OFFICE_HOURS',
+          start_time: '2026-12-01T18:00:00',
+        }),
         event({ title: 'Quiz', event_type: 'ASSESSMENT', start_time: '2026-12-01T19:00:00' }),
       ],
       NOW
@@ -114,8 +118,18 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       [],
       [
-        event({ id: 'lec', title: 'Hash maps', event_type: 'LECTURE', start_time: '2026-12-01T16:00:00' }),
-        event({ id: 'quiz', title: 'Trees', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' }),
+        event({
+          id: 'lec',
+          title: 'Hash maps',
+          event_type: 'LECTURE',
+          start_time: '2026-12-01T16:00:00',
+        }),
+        event({
+          id: 'quiz',
+          title: 'Trees',
+          event_type: 'ASSESSMENT',
+          start_time: '2026-12-01T18:00:00',
+        }),
       ],
       NOW
     );
@@ -127,10 +141,16 @@ describe('generateWeekSummary — assessment callout', () => {
     const result = generateWeekSummary(
       [],
       [],
-      [event({ title: 'Trees & Traversal', event_type: 'ASSESSMENT', start_time: '2026-12-04T18:00:00' })],
+      [
+        event({
+          title: 'Trees & Traversal',
+          event_type: 'ASSESSMENT',
+          start_time: '2026-12-04T18:00:00',
+        }),
+      ],
       NOW
     );
-    expect(text(result.clauses[0])).toBe("Later this week, there’s a quiz on Trees & Traversal.");
+    expect(text(result.clauses[0])).toBe('Later this week, there’s a quiz on Trees & Traversal.');
   });
 
   it('has no chip — no study-guide link field exists on an assessment event today', () => {
@@ -170,9 +190,7 @@ describe('generateWeekSummary — due soon', () => {
       [],
       NOW
     );
-    expect(text(result.clauses[0])).toBe(
-      "Remember to submit Problem Set 4 — it's due tomorrow."
-    );
+    expect(text(result.clauses[0])).toBe("Remember to submit Problem Set 4 — it's due tomorrow.");
     expect(result.clauses[0].chip).toEqual({
       label: 'Submit Problem Set 4',
       href: '/student/cs31/assignments?assignment=ps4',
@@ -182,9 +200,24 @@ describe('generateWeekSummary — due soon', () => {
   it('ranks soonest first and caps at 2', () => {
     const result = generateWeekSummary(
       [
-        row({ assignmentId: 'a', title: 'Later', status: 'NOT_SUBMITTED', deadline: '2026-12-04T12:00:00' }),
-        row({ assignmentId: 'b', title: 'Soonest', status: 'NOT_SUBMITTED', deadline: '2026-12-01T12:00:00' }),
-        row({ assignmentId: 'c', title: 'Middle', status: 'NOT_SUBMITTED', deadline: '2026-12-02T12:00:00' }),
+        row({
+          assignmentId: 'a',
+          title: 'Later',
+          status: 'NOT_SUBMITTED',
+          deadline: '2026-12-04T12:00:00',
+        }),
+        row({
+          assignmentId: 'b',
+          title: 'Soonest',
+          status: 'NOT_SUBMITTED',
+          deadline: '2026-12-01T12:00:00',
+        }),
+        row({
+          assignmentId: 'c',
+          title: 'Middle',
+          status: 'NOT_SUBMITTED',
+          deadline: '2026-12-02T12:00:00',
+        }),
       ],
       [],
       [],
@@ -211,7 +244,14 @@ describe('generateWeekSummary — due soon', () => {
 
   it('omits the chip when the row has no href', () => {
     const result = generateWeekSummary(
-      [row({ title: 'No link', status: 'NOT_SUBMITTED', deadline: '2026-12-02T12:00:00', href: null })],
+      [
+        row({
+          title: 'No link',
+          status: 'NOT_SUBMITTED',
+          deadline: '2026-12-02T12:00:00',
+          href: null,
+        }),
+      ],
       [],
       [],
       NOW
@@ -252,8 +292,18 @@ describe('generateWeekSummary — opens/due later', () => {
   it('fills with a due-later assignment beyond the due-soon cap of 2', () => {
     const result = generateWeekSummary(
       [
-        row({ assignmentId: 'a', title: 'First', status: 'NOT_SUBMITTED', deadline: '2026-12-01T12:00:00' }),
-        row({ assignmentId: 'b', title: 'Second', status: 'NOT_SUBMITTED', deadline: '2026-12-02T12:00:00' }),
+        row({
+          assignmentId: 'a',
+          title: 'First',
+          status: 'NOT_SUBMITTED',
+          deadline: '2026-12-01T12:00:00',
+        }),
+        row({
+          assignmentId: 'b',
+          title: 'Second',
+          status: 'NOT_SUBMITTED',
+          deadline: '2026-12-02T12:00:00',
+        }),
         row({
           assignmentId: 'c',
           title: 'Problem Set 5',
@@ -296,15 +346,40 @@ describe('generateWeekSummary — composition', () => {
   it('caps at 4 clauses even when every clause type qualifies', () => {
     const result = generateWeekSummary(
       [
-        row({ assignmentId: 'a', title: 'Due A', status: 'NOT_SUBMITTED', deadline: '2026-12-01T12:00:00' }),
-        row({ assignmentId: 'b', title: 'Due B', status: 'NOT_SUBMITTED', deadline: '2026-12-02T12:00:00' }),
-        row({ assignmentId: 'c', title: 'Due C', status: 'NOT_SUBMITTED', deadline: '2026-12-03T12:00:00' }),
+        row({
+          assignmentId: 'a',
+          title: 'Due A',
+          status: 'NOT_SUBMITTED',
+          deadline: '2026-12-01T12:00:00',
+        }),
+        row({
+          assignmentId: 'b',
+          title: 'Due B',
+          status: 'NOT_SUBMITTED',
+          deadline: '2026-12-02T12:00:00',
+        }),
+        row({
+          assignmentId: 'c',
+          title: 'Due C',
+          status: 'NOT_SUBMITTED',
+          deadline: '2026-12-03T12:00:00',
+        }),
         row({ title: 'Opens D', status: 'SCHEDULED', opensAt: '2026-12-04T12:00:00' }),
       ],
       [graded({ title: 'Graded E' })],
       [
-        event({ id: 'lec', title: 'Meeting', event_type: 'LECTURE', start_time: '2026-12-01T16:00:00' }),
-        event({ id: 'quiz', title: 'Assessment', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' }),
+        event({
+          id: 'lec',
+          title: 'Meeting',
+          event_type: 'LECTURE',
+          start_time: '2026-12-01T16:00:00',
+        }),
+        event({
+          id: 'quiz',
+          title: 'Assessment',
+          event_type: 'ASSESSMENT',
+          start_time: '2026-12-01T18:00:00',
+        }),
       ],
       NOW
     );
@@ -316,8 +391,18 @@ describe('generateWeekSummary — composition', () => {
       [row({ title: 'Due A', status: 'NOT_SUBMITTED', deadline: '2026-12-01T12:00:00' })],
       [graded({ title: 'Graded B' })],
       [
-        event({ id: 'lec', title: 'Meeting', event_type: 'LECTURE', start_time: '2026-12-01T16:00:00' }),
-        event({ id: 'quiz', title: 'Assessment', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' }),
+        event({
+          id: 'lec',
+          title: 'Meeting',
+          event_type: 'LECTURE',
+          start_time: '2026-12-01T16:00:00',
+        }),
+        event({
+          id: 'quiz',
+          title: 'Assessment',
+          event_type: 'ASSESSMENT',
+          start_time: '2026-12-01T18:00:00',
+        }),
       ],
       NOW
     );
@@ -333,8 +418,18 @@ describe('generateWeekSummary — composition', () => {
       [],
       [],
       [
-        event({ id: 'lec', title: longTitle, event_type: 'LECTURE', start_time: '2026-12-01T16:00:00' }),
-        event({ id: 'quiz', title: 'B'.repeat(150), event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' }),
+        event({
+          id: 'lec',
+          title: longTitle,
+          event_type: 'LECTURE',
+          start_time: '2026-12-01T16:00:00',
+        }),
+        event({
+          id: 'quiz',
+          title: 'B'.repeat(150),
+          event_type: 'ASSESSMENT',
+          start_time: '2026-12-01T18:00:00',
+        }),
       ],
       NOW
     );

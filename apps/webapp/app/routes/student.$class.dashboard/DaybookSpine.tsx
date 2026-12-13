@@ -30,7 +30,6 @@ interface DaybookSpineProps {
   isRepoOnly: boolean;
   /** The server's "today" as `YYYY-MM-DD`; only the first-render frame. */
   serverToday: string;
-  classSlug: string;
   resourceContext?: ResourceLinkContext;
 }
 
@@ -81,7 +80,7 @@ const ContentCardView = ({
       <p className="text-xs text-ink-3">
         {compactTime(card.startTime)}
         {card.endTime ? `–${compactTime(card.endTime)}` : ''}
-        {card.location ? `, ${card.location}` : card.isVirtual ? ', online' : ''}
+        {card.location ? `, ${card.location}` : ''}
       </p>
     </div>
   );

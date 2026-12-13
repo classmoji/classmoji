@@ -21,7 +21,6 @@ export interface DaybookEvent {
   /** LECTURE/LAB/SECTION become a meeting card, ASSESSMENT an assessment card. OFFICE_HOURS and anything else are left out, same as the week-strip. */
   event_type: string;
   location?: string | null;
-  is_virtual?: boolean;
   /** Linked pages/slides/assignments, already flattened (see resourcesForEvent). */
   resources: CalendarResource[];
 }
@@ -48,7 +47,6 @@ export type DaybookContentCard =
       startTime: string | Date;
       endTime: string | Date | null;
       location: string | null;
-      isVirtual: boolean;
     };
 
 export type DaybookAssignmentCard =
@@ -144,7 +142,6 @@ export const buildDaybook = (
           startTime: e.start_time,
           endTime: e.end_time ?? null,
           location: e.location ?? null,
-          isVirtual: !!e.is_virtual,
         });
       }
       // OFFICE_HOURS and anything else: left out, same exclusion as the week-strip.

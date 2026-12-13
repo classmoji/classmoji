@@ -126,7 +126,6 @@ describe('buildDaybook — content column', () => {
           event_type: 'ASSESSMENT',
           end_time: '2026-12-01T18:30:00',
           location: 'online',
-          is_virtual: true,
         }),
       ],
       [],
@@ -141,7 +140,6 @@ describe('buildDaybook — content column', () => {
         startTime: '2026-12-01T18:00:00',
         endTime: '2026-12-01T18:30:00',
         location: 'online',
-        isVirtual: true,
       },
     ]);
   });

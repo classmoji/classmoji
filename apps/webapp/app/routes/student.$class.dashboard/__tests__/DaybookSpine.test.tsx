@@ -50,7 +50,6 @@ const render = (props: Partial<React.ComponentProps<typeof DaybookSpine>> = {}) 
         repositories={[]}
         isRepoOnly={false}
         serverToday="2026-12-01"
-        classSlug="cs31"
         {...props}
       />
     </MemoryRouter>

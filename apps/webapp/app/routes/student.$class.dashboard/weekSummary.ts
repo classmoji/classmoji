@@ -12,7 +12,7 @@ import type { WeekEvent } from './WeeklyCalendarCard';
 
 /**
  * A graded assignment for the "grades just released" clause. Deliberately its
- * own shape, not the dashboard's `FeedbackItem` (RetroTabsCard.tsx): that type
+ * own shape, not the dashboard's `FeedbackItem` (FeedbackResubmitCard.tsx): that type
  * doesn't carry `assignmentId`/`href` for a repo grade (its `id` is the
  * GitRepoAssignment id, not the Assignment id, and it has no in-app link —
  * only `issueUrl`), so it can't build a working "View grades for X" chip.
