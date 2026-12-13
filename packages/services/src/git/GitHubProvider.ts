@@ -1323,7 +1323,12 @@ export class GitHubProvider extends GitProvider {
   // ─── Teams ─────────────────────────────────────────────────────────────────
 
   /**
-   * Create a team (idempotent - returns existing team if it already exists)
+   * Create a team. Github answers 422 when the organization already has a team
+   * of that name (or slug); that error is thrown as is, with its `status`, and
+   * the existing team is never returned in its place: a team of the same name
+   * may be another classroom's. Callers that may take an existing team (a
+   * classroom's own `-students` / `-assistants` team, see ensureClassroomTeam)
+   * look it up themselves.
    * @param {string} org - Organization login
    * @param {string} name - Team name
    * @returns {Promise<{id: number, slug: string, name: string}>}
@@ -1333,25 +1338,12 @@ export class GitHubProvider extends GitProvider {
     name: string
   ): Promise<{ id: number; slug: string; name: string; node_id?: string }> {
     const octokit = await this.#getOctokit();
-    try {
-      const { data } = await octokit.request('POST /orgs/{org}/teams', {
-        org,
-        name,
-        privacy: 'closed',
-      });
-      return { id: data.id, slug: data.slug, name: data.name };
-    } catch (error: unknown) {
-      if (
-        error instanceof Error &&
-        'status' in error &&
-        (error as Error & { status: number }).status === 422
-      ) {
-        // Team already exists - fetch it
-        const slug = name.toLowerCase().replace(/\s+/g, '-');
-        return this.getTeam(org, slug);
-      }
-      throw error;
-    }
+    const { data } = await octokit.request('POST /orgs/{org}/teams', {
+      org,
+      name,
+      privacy: 'closed',
+    });
+    return { id: data.id, slug: data.slug, name: data.name };
   }
 
   /**

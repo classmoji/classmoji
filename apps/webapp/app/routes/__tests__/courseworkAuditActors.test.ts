@@ -68,6 +68,19 @@ vi.mock('@classmoji/services', () => ({
       removeTeamMember: (...a: unknown[]) => mocks.removeTeamMember(...a),
       addTeamTags: (...a: unknown[]) => mocks.addTeamTags(...a),
       renameTeam: (...a: unknown[]) => mocks.renameTeam(...a),
+      createGithubTeam: async (args: { orgLogin: string; name: string }) => ({
+        team: await mocks.provider.createTeam(args.orgLogin, args.name),
+        classSpecific: false,
+      }),
+      requireOwnProviderTeam: async (
+        _p: unknown,
+        _o: unknown,
+        _g: unknown,
+        team: { slug: string }
+      ) => ({
+        slug: team.slug,
+        name: null,
+      }),
     },
     organizationTag: {
       findOrCreate: (...a: unknown[]) => mocks.tagFindOrCreate(...a),

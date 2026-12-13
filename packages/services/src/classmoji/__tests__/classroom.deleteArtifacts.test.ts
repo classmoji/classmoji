@@ -57,6 +57,7 @@ describe('classroomGitHubArtifactPlan', () => {
       ...base,
       gitRepoNames: ['hw1-alice', 'hw1-alice', 'hw1-bob'],
       teamSlugs: ['team-rocket', 'team-rocket'],
+      teamProviderIds: { 'team-rocket': '11' },
     });
     expect(plan.filter(a => a.label === 'assignment repo').map(a => a.name)).toEqual([
       'hw1-alice',

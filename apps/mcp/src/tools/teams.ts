@@ -128,6 +128,7 @@ function mapTeamError(error: unknown, tagRequired?: keyof typeof TAG_REQUIRED_ME
     case 'invalid_name':
     case 'reserved_name':
     case 'name_collision':
+    case 'provider_team_mismatch':
     case 'provider_unsupported':
       return new ToolError('invalid_params', error.message.replace(/^\[team\]\s*/, ''));
     default:
@@ -236,9 +237,11 @@ export const teamCreateTool: ToolDefinition<TeamCreateArgs> = {
   title: 'Create a team',
   description:
     'Creates a team in the classroom: a real team in the classroom GitHub organization plus its ' +
-    'Classmoji record. Owner only. GitHub derives the slug from the name. Names that would ' +
-    "collide with an existing org team, or that end in '-students' / '-assistants' (reserved for " +
-    "the classroom's own membership teams), are refused before anything is created. is_visible " +
+    'Classmoji record. Owner only. GitHub derives the slug from the name. A name another ' +
+    'team of the GitHub organization holds gets a class-specific GitHub name and slug ' +
+    '(<slug>-<classroom slug>; the team keeps its name); an existing team is never taken over. ' +
+    "A name this classroom already uses, or ending in '-students' / '-assistants' (reserved for " +
+    "the classroom's own membership teams), is refused before anything is created. is_visible " +
     'is recorded on the team but no read path currently varies on it: in list_teams a student ' +
     'sees the teams they belong to and the teaching team sees them all, either way. tag_ids is ' +
     'required: every team is created under at least one tag of this classroom (list_tags; make ' +
@@ -327,7 +330,9 @@ export const teamDeleteTool: ToolDefinition<TeamDeleteArgs> = {
     'repos_deleted — check it against list_repos BEFORE confirming if you are unsure what the ' +
     'team owns. If the team is already gone on GitHub the local record is still removed and ' +
     'removed_from_provider comes back false. With delete_on_github, provider_repos_deleted and ' +
-    'provider_repos_left (counts by reason) say which repos went on GitHub and why any were left.',
+    'provider_repos_left (counts by reason) say which repos went on GitHub and why any were left; ' +
+    'a GitHub team on its name that is not this team (another id) is left alone, ' +
+    'provider_team_left true.',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -385,6 +390,7 @@ export const teamDeleteTool: ToolDefinition<TeamDeleteArgs> = {
         ? {
             provider_repos_deleted: result.providerReposDeleted,
             provider_repos_left: result.providerReposLeft,
+            provider_team_left: result.providerTeamLeft,
           }
         : {}),
       // On the provider, the same note the web Teams page shows: the team
@@ -415,7 +421,8 @@ export const teamRenameTool: ToolDefinition<TeamRenameArgs> = {
     'Renames a team on GitHub and in Classmoji, then renames every linked repository so it ' +
     'carries the new team slug. Owner only, GitHub organizations only. A name already used by ' +
     "another team in this classroom, or one ending in '-students' / '-assistants', is refused " +
-    'before the rename runs. IMPORTANT: repositories are renamed one at a time and any that fail ' +
+    'before the rename runs; a name another team of the GitHub organization holds gets the ' +
+    'class-specific GitHub name (<slug>-<classroom slug>). IMPORTANT: repositories are renamed one at a time and any that fail ' +
     'come back in `failed`. Those CANNOT be fixed by running team_rename again — the team already ' +
     'carries the new slug, so a second pass no longer matches the old repository names, and each ' +
     'listed repository has to be renamed by hand on GitHub. Always report `failed` to the user.',

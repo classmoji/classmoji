@@ -411,6 +411,28 @@ describe('team_delete', () => {
     );
   });
 
+  it("with delete_on_github, says when the Github team of its name is another's and was left", async () => {
+    mocks.deleteTeam.mockResolvedValue({
+      audit: WRITTEN,
+      id: 'team-1',
+      name: 'Team Rocket',
+      slug: 'team-rocket',
+      removedFromProvider: false,
+      reposDeleted: 0,
+      deletedRepoNames: [],
+      providerReposDeleted: 0,
+      providerReposLeft: {},
+      providerTeamLeft: true,
+    });
+
+    const payload = parse(await teamDeleteTool.handler({ ...ARGS, delete_on_github: true }, CTX));
+    expect(payload).toMatchObject({ removed_from_provider: false, provider_team_left: true });
+    expect(payload.message).toBe(
+      "Team 'team-rocket' was removed from Classmoji. The team of this name on Github is not " +
+        "this team's, so it was left there."
+    );
+  });
+
   it('with delete_on_github, says when the team was already gone there', async () => {
     mocks.deleteTeam.mockResolvedValue({
       audit: WRITTEN,
@@ -570,6 +592,22 @@ describe('team_rename', () => {
       kind: 'invalid_params',
       message: 'renaming a team is only supported for GitHub organizations',
     });
+  });
+
+  it('maps provider_team_mismatch (the Github team on its slug is not its own) to invalid_params', async () => {
+    mocks.renameTeam.mockRejectedValue(
+      new TeamServiceError(
+        'provider_team_mismatch',
+        '[team] the Github team named "team-rocket" in org is not this team\'s, so it was not changed'
+      )
+    );
+
+    await expect(teamRenameTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message:
+        'the Github team named "team-rocket" in org is not this team\'s, so it was not changed',
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 });
 

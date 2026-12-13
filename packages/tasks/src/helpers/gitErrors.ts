@@ -137,6 +137,16 @@ export const repoNameTakenMessage = (repoNames: string[], isTeam = false): strin
 };
 
 /**
+ * What to tell the instructor when the Github team on a team's slug is not
+ * that team's (another id, or a team with no stored id), so the repo was not
+ * shared with it.
+ */
+export const teamNotOwnMessage = (teamSlug: string, org: string, repoName: string): string =>
+  `The Github team named ${teamSlug} in ${org} is not this Classmoji team's (it was renamed or ` +
+  `deleted on Github, or the team was brought in by an import), so ${repoName} was not shared ` +
+  `with it. Delete the team on the Teams page and create it again, then run Sync.`;
+
+/**
  * What to tell the instructor when the usual name is not free and the
  * class-specific one is longer than the provider accepts.
  */

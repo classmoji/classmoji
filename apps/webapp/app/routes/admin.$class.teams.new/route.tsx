@@ -5,7 +5,7 @@ import { Button, Input, Modal, Form, Radio, Select } from 'antd';
 import type { ButtonProps } from 'antd';
 
 import { useGlobalFetcher, useDisclosure } from '~/hooks';
-import { ClassmojiService, TeamServiceError } from '@classmoji/services';
+import { ClassmojiService, TeamServiceError, teamServiceErrorText } from '@classmoji/services';
 import { ActionTypes } from '~/constants';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
@@ -329,9 +329,12 @@ const createErrorMessage = (error: TeamServiceError, name: string, isGitLab = fa
     case 'reserved_name':
       return `Team name "${name}" is reserved for classroom teams. Please choose a different name.`;
     case 'name_collision':
+      // Github: a name another team of the organization holds gets the
+      // class-specific one, so this is a team of this classroom, or a name
+      // neither form of which is free; the service says which.
       return isGitLab
         ? `A subgroup named "${name}" already exists in this Gitlab group. Please choose a different name.`
-        : `A team named "${name}" already exists in this Github organization. Please choose a different name.`;
+        : teamServiceErrorText(error);
     case 'no_org_configured':
       return 'No Github organization or Gitlab group configured';
     case 'tag_required':

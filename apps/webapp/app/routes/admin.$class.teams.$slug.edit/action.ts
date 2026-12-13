@@ -4,6 +4,7 @@ import {
   ClassmojiService,
   TeamServiceError,
   describeTeamFailureReason,
+  teamServiceErrorText,
   type TeamFailureReason,
 } from '@classmoji/services';
 import { ActionTypes } from '~/constants';
@@ -33,7 +34,8 @@ const errorMessage = (error: TeamServiceError, slug: string) => {
     case 'reserved_name':
       return 'That name is reserved for classroom teams. Please choose a different name.';
     case 'name_collision':
-      return 'A team with that name already exists in this classroom.';
+    case 'provider_team_mismatch':
+      return teamServiceErrorText(error);
     case 'user_not_found':
       return 'No user with that login.';
     case 'tag_not_found':

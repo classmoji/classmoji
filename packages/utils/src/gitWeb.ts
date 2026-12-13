@@ -165,6 +165,8 @@ export function teamProviderDeleteNote(
     removedFromProvider: boolean;
     providerReposDeleted: number;
     providerReposLeft: Partial<Record<RepoDeleteSkip, number>>;
+    /** The team on its name there is not this team's, so it was left alone. */
+    providerTeamLeft?: boolean;
   },
   isGitLab: boolean
 ): string {
@@ -174,7 +176,9 @@ export function teamProviderDeleteNote(
   const sentences = [
     result.removedFromProvider
       ? `The team was deleted on ${platform}.`
-      : `The team was already gone on ${platform}.`,
+      : result.providerTeamLeft
+        ? `The team of this name on ${platform} is not this team's, so it was left there.`
+        : `The team was already gone on ${platform}.`,
   ];
   if (deleted + left > 0) {
     sentences.push(

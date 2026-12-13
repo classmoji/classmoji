@@ -4,7 +4,13 @@ import { useState, useEffect, useContext } from 'react';
 import { useFetcher } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
 import type { Route } from './+types/route';
-import { ClassmojiService, getGitProvider, isReservedSlug } from '@classmoji/services';
+import {
+  ClassmojiService,
+  getGitProvider,
+  isReservedSlug,
+  TeamServiceError,
+  teamServiceErrorText,
+} from '@classmoji/services';
 import { Button, useCallout, Pill } from '@classmoji/ui-components';
 import BackNavLink from '~/components/ui/links/BackNavLink';
 import { ButtonNew, PageTitle } from '~/components';
@@ -178,11 +184,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
       // `{classroom-slug}-students` / `-assistants` name the classroom's own
       // GitHub membership teams, which have no local Team row and must not be
-      // reachable from this form. The check runs on the slug BEFORE the
-      // provider call, because gitProvider.createTeam adopts an existing team
-      // on a 422 rather than failing — so a request landing on one of those
-      // slugs would come back holding the classroom's membership team. A name
-      // that slugifies to nothing is refused here too.
+      // reachable from this form. A name that slugifies to nothing is refused
+      // here too.
       if (!teamSlug || isReservedSlug(teamSlug)) {
         return { error: 'That team name is not available.' };
       }
@@ -208,11 +211,30 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         return { error: 'You are already on a team. Leave your current team first.' };
       }
 
-      // Create GitHub team
-      let githubTeam;
+      // Create the provider team. On Github never one the organization already
+      // has (it may be another class's): a taken name gets the class-specific
+      // one (teamAdmin.createGithubTeam), so the team in hand is always the one
+      // made here. A Gitlab team is a subgroup of the class's own `teams`
+      // subgroup.
+      let providerTeam: { id: number; slug: string; name: string };
       try {
-        githubTeam = await gitProvider.createTeam(orgLogin, teamSlug);
+        providerTeam = isGitLab
+          ? await gitProvider.createTeam(orgLogin, teamSlug)
+          : (
+              await ClassmojiService.teamAdmin.createGithubTeam({
+                gitProvider: gitProvider as Parameters<
+                  typeof ClassmojiService.teamAdmin.createGithubTeam
+                >[0]['gitProvider'],
+                orgLogin,
+                classroomId: classroom.id,
+                classroomSlug: classroom.slug,
+                name: teamSlug,
+              })
+            ).team;
       } catch (error: unknown) {
+        if (error instanceof TeamServiceError) {
+          return { error: teamServiceErrorText(error) };
+        }
         console.error('Failed to create GitHub team:', error);
         reportError(error, {
           surface: 'team.create.github',
@@ -223,41 +245,61 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         };
       }
 
-      // GitHub is authoritative for the slug, so the same check runs again on
-      // what it returned. Deliberately NO rollback here: createTeam adopts an
-      // existing team on a 422, so the team in hand may be one that already
-      // existed — deleting it could remove the classroom's own membership
-      // team. Nothing local has been written yet, so refusing is enough.
-      if (isReservedSlug(githubTeam.slug)) {
-        console.error(
-          `[team] refusing to record a team on the reserved slug ${githubTeam.slug} in ${orgLogin}`
-        );
+      // The provider is authoritative for the slug, so the same checks run
+      // again on what it returned. On Github the team is the one just made, so
+      // a refusal removes it again; a Gitlab create may have adopted a
+      // subgroup of the class's own, which stays.
+      const slug = providerTeam.slug;
+      const rollback = async () => {
+        if (isGitLab) return;
+        try {
+          await gitProvider.deleteTeam(orgLogin, slug);
+        } catch (error: unknown) {
+          console.error(`[team] could not roll back provider team ${orgLogin}/${slug}`, error);
+        }
+      };
+      if (
+        isReservedSlug(slug) ||
+        (slug !== teamSlug &&
+          (await ClassmojiService.team.findBySlugAndClassroomId(slug, classroom.id)))
+      ) {
+        console.error(`[team] refusing to record a team on the slug ${slug} in ${orgLogin}`);
+        await rollback();
         return { error: 'That team name is not available.' };
       }
 
       // Create team in database with membership and tag; the team service
       // records it (TEAMS / CREATE).
-      await ClassmojiService.team.createWithMembershipAndTag(
-        {
-          name: teamName.trim(),
-          slug: teamSlug,
-          classroomId: classroom.id,
-          providerId: isGitLab
-            ? scopeGitlabId(
-                classroomWithOrg!.git_organization.gitlab_instance_id ?? null,
-                githubTeam.id
-              )
-            : githubTeam.id,
-          provider: isGitLab ? 'GITLAB' : 'GITHUB',
-          userId,
-          tagId: tag.id,
-        },
-        await auditActor(request, gate, 'web:team_formation.create')
-      );
+      try {
+        await ClassmojiService.team.createWithMembershipAndTag(
+          {
+            name: teamName.trim(),
+            slug,
+            classroomId: classroom.id,
+            providerId: isGitLab
+              ? scopeGitlabId(
+                  classroomWithOrg!.git_organization.gitlab_instance_id ?? null,
+                  providerTeam.id
+                )
+              : providerTeam.id,
+            provider: isGitLab ? 'GITLAB' : 'GITHUB',
+            userId,
+            tagId: tag.id,
+          },
+          await auditActor(request, gate, 'web:team_formation.create')
+        );
+      } catch (error: unknown) {
+        await rollback();
+        // Another request of this classroom took the name first.
+        if ((error as { code?: unknown } | null)?.code === 'P2002') {
+          return { error: 'A team with this name already exists' };
+        }
+        throw error;
+      }
 
       // Add user to GitHub team
       try {
-        await gitProvider.addTeamMember(orgLogin, teamSlug, username);
+        await gitProvider.addTeamMember(orgLogin, slug, username);
       } catch (error: unknown) {
         console.error('Failed to add user to GitHub team:', error);
         // Team was created, but user wasn't added - still return success
@@ -274,7 +316,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       await tasks.trigger(
         'create_git_repos',
         {
-          logins: [teamSlug],
+          logins: [slug],
           assignmentTitle: repository.title,
           org: classSlug,
           sessionId,
@@ -339,16 +381,25 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         await auditActor(request, gate, 'web:team_formation.join')
       );
 
-      // Add user to GitHub team
+      // Add user to the team's own provider team (checked by the id on its row,
+      // so another class's team of the same name is never joined).
       try {
-        await gitProvider.addTeamMember(orgLogin, team.slug, username);
+        const own = await ClassmojiService.teamAdmin.requireOwnProviderTeam(
+          gitProvider,
+          orgLogin,
+          classroomWithOrg!.git_organization,
+          team
+        );
+        await gitProvider.addTeamMember(orgLogin, own.slug, username);
       } catch (error: unknown) {
         console.error('Failed to add user to GitHub team:', error);
         // DB was updated, GitHub failed - still return success
-        reportError(error, {
-          surface: 'team.join.github',
-          tags: { classroom_id: classroom.id, team_id: team.id, provider },
-        });
+        if (!(error instanceof TeamServiceError)) {
+          reportError(error, {
+            surface: 'team.join.github',
+            tags: { classroom_id: classroom.id, team_id: team.id, provider },
+          });
+        }
       }
 
       return { success: `You have joined "${team.name}"` };
@@ -369,16 +420,24 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         await auditActor(request, gate, 'web:team_formation.leave')
       );
 
-      // Remove user from GitHub team
+      // Remove user from the team's own provider team.
       try {
-        await gitProvider.removeTeamMember(orgLogin, userTeam.slug, username);
+        const own = await ClassmojiService.teamAdmin.requireOwnProviderTeam(
+          gitProvider,
+          orgLogin,
+          classroomWithOrg!.git_organization,
+          userTeam
+        );
+        await gitProvider.removeTeamMember(orgLogin, own.slug, username);
       } catch (error: unknown) {
         console.error('Failed to remove user from GitHub team:', error);
         // DB was updated, GitHub failed - still return success
-        reportError(error, {
-          surface: 'team.leave.github',
-          tags: { classroom_id: classroom.id, team_id: userTeam.id, provider },
-        });
+        if (!(error instanceof TeamServiceError)) {
+          reportError(error, {
+            surface: 'team.leave.github',
+            tags: { classroom_id: classroom.id, team_id: userTeam.id, provider },
+          });
+        }
       }
 
       return { success: `You have left "${userTeam.name}"` };

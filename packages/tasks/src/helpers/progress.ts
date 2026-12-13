@@ -35,7 +35,8 @@ export type FailureReason =
   | 'github_account_suspended'
   | 'repo_name_taken'
   | 'repo_name_too_long'
-  | 'repo_missing';
+  | 'repo_missing'
+  | 'team_not_own';
 
 /**
  * `detail` is what the panel shows beside the student or team in that group

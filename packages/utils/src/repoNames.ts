@@ -64,6 +64,23 @@ export const classSpecificRepoName = (
 };
 
 /**
+ * The longest Github team name Classmoji makes. Github derives the team's slug
+ * from its name; past this the name is refused before Github is asked.
+ */
+export const GITHUB_TEAM_NAME_MAX = 100;
+
+/**
+ * The name a Github team takes when its usual one is not free in the
+ * organization (teams are organization-wide, so another class sharing the
+ * organization may have a team of the same name): the classroom's slug goes
+ * after it, as `classSpecificRepoName` does for repos. Github derives the slug
+ * `<team slug>-<classroom slug>` from it. It may exceed
+ * `GITHUB_TEAM_NAME_MAX`; the caller checks.
+ */
+export const classSpecificTeamName = (teamName: string, classroomSlug: string): string =>
+  `${teamName.trim()} ${classroomSlug}`;
+
+/**
  * Default content repo name for a NEW classroom: `content-{namespace}`.
  *
  * Deliberately does NOT embed the org login — the repo already lives inside the

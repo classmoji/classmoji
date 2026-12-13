@@ -278,8 +278,8 @@ const DEFAULT_POLL_MS = 300;
 /**
  * previewCreate asks GitHub whether each planned team name is free — one
  * request per team, so only up to this many teams, a few at a time. Above it
- * the preview says the names were not checked; createTeam still refuses a
- * taken name per team.
+ * the preview says the names were not checked; createTeam then gives a name
+ * another team of the organization holds its class-specific Github name.
  */
 const NAME_PROBE_MAX_TEAMS = 60;
 const NAME_PROBE_CONCURRENCY = 5;

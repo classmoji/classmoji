@@ -333,6 +333,7 @@ export {
   describeTeamFailureReason,
   isReservedSlug,
   predictTeamSlug,
+  teamServiceErrorText,
 } from './classmoji/teamAdmin.service.ts';
 export type {
   TeamFailureReason,

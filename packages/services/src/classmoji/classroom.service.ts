@@ -382,6 +382,11 @@ export interface GitHubArtifact {
   name: string;
   /** Human label for summaries ('content repo', 'classroom team', …). */
   label: string;
+  /**
+   * A project team's stored Github team id: the cleanup deletes the team on
+   * that slug only while it still carries this id (slugs change hands).
+   */
+  providerId?: string;
 }
 
 /**
@@ -521,6 +526,7 @@ export function classroomGitHubArtifactPlan({
   contentRepo,
   gitRepoNames,
   teamSlugs,
+  teamProviderIds = {},
   templateRepoNames = [],
 }: {
   orgLogin: string;
@@ -528,6 +534,8 @@ export function classroomGitHubArtifactPlan({
   contentRepo: string | null;
   gitRepoNames: string[];
   teamSlugs: string[];
+  /** Each project team's stored Github team id, by slug; a team with none is not planned. */
+  teamProviderIds?: Record<string, string>;
   /** Import-created duplicate templates nothing else references (see exclusiveImportedTemplateNames). */
   templateRepoNames?: string[];
 }): GitHubArtifact[] {
@@ -552,8 +560,12 @@ export function classroomGitHubArtifactPlan({
   for (const suffix of ['students', 'assistants']) {
     plan.push({ kind: 'team', org: orgLogin, name: `${slug}-${suffix}`, label: 'classroom team' });
   }
+  // A project team with no stored Github id is not planned: nothing says the
+  // team on its slug is this classroom's, so it is left on Github.
   for (const teamSlug of [...new Set(teamSlugs)]) {
-    plan.push({ kind: 'team', org: orgLogin, name: teamSlug, label: 'project team' });
+    const providerId = teamProviderIds[teamSlug];
+    if (!providerId) continue;
+    plan.push({ kind: 'team', org: orgLogin, name: teamSlug, label: 'project team', providerId });
   }
   return plan;
 }
@@ -597,7 +609,7 @@ export const getClassroomGitHubArtifactPlan = async (
       import_job: { select: { progress: true } },
       teams: {
         where: { provider: 'GITHUB', provider_id: { not: null } },
-        select: { slug: true },
+        select: { slug: true, provider_id: true },
       },
     },
   });
@@ -642,6 +654,9 @@ export const getClassroomGitHubArtifactPlan = async (
     contentRepo: classroom.content_repo,
     gitRepoNames: classroom.git_repos.map(r => r.name),
     teamSlugs: classroom.teams.map(t => t.slug),
+    teamProviderIds: Object.fromEntries(
+      classroom.teams.flatMap(t => (t.provider_id ? [[t.slug, t.provider_id]] : []))
+    ),
     templateRepoNames,
   });
 
@@ -970,6 +985,21 @@ export const deleteGitHubArtifacts = async (
         });
         summary.deleted_repos += 1;
       } else {
+        // A project team goes only while the team on its slug is still this
+        // classroom's (the stored id): another class's team of that name stays.
+        // The classroom teams carry no id: their names are reserved for it.
+        if (artifact.providerId) {
+          const { data } = await octokit.request('GET /orgs/{org}/teams/{team_slug}', {
+            org: artifact.org,
+            team_slug: artifact.name,
+          });
+          if (String(data.id) !== artifact.providerId) {
+            summary.failures.push(
+              `${artifact.label} ${artifact.name}: the Github team of this name is not this classroom's — not deleted`
+            );
+            continue;
+          }
+        }
         await octokit.request('DELETE /orgs/{org}/teams/{team_slug}', {
           org: artifact.org,
           team_slug: artifact.name,

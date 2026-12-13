@@ -44,6 +44,7 @@ import {
   repoMissingMessage,
   repoNameTakenMessage,
   repoNameTooLongMessage,
+  teamNotOwnMessage,
   repositoryDeletedMessage,
   templateNotFoundMessage,
 } from '../helpers/gitErrors.ts';
@@ -85,6 +86,8 @@ interface StudentRecord {
 interface TeamRecord {
   id: string;
   slug: string;
+  /** The Github team id; a team acts through Github only while the team on its slug has it. */
+  provider_id?: string | null;
 }
 
 interface ClassroomRecord {
@@ -766,7 +769,19 @@ export const addCollaboratorsToRepo = async (payload: AddCollaboratorsToRepoTask
         throw new Error(`Missing team slug for repo ${repoName}`);
       }
 
-      await gitProvider.addTeamToRepo(gitOrgLogin, repoName, payload.team.slug, 'maintain');
+      // Only the team's own Github team (the id on its row) is given the repo:
+      // a team of the same name may be another class's.
+      const own = await ClassmojiService.teamAdmin.checkProviderTeam(
+        gitProvider,
+        gitOrgLogin,
+        classroom.git_organization,
+        payload.team
+      );
+      if (own.state !== 'own') {
+        await reportFailureReason('team_not_own', payload.team.slug);
+        throw new AbortTaskRunError(teamNotOwnMessage(payload.team.slug, gitOrgLogin, repoName));
+      }
+      await gitProvider.addTeamToRepo(gitOrgLogin, repoName, own.slug, 'maintain');
     }
 
     const team = await ensureClassroomTeam(gitProvider, gitOrgLogin, classroom, 'ASSISTANT');
@@ -1096,7 +1111,21 @@ const copyProjectForRepo = async (payload: CreateProjectForRepoTaskPayload) => {
   await gitProvider.linkRepoToProject(project.id, repo.node_id);
 
   if (team?.slug) {
-    await gitProvider.addTeamToProject(project.id, org, team.slug, 'WRITER');
+    // As with the repo, only the team's own Github team.
+    const own = await ClassmojiService.teamAdmin.checkProviderTeam(
+      gitProvider,
+      org,
+      classroom.git_organization,
+      team
+    );
+    if (own.state === 'own') {
+      await gitProvider.addTeamToProject(project.id, org, own.slug, 'WRITER');
+    } else {
+      logger.warn('The Github team on this team slug is not its own; not added to the project', {
+        repoName,
+        teamSlug: team.slug,
+      });
+    }
   }
 
   const assistantsTeam = await ensureClassroomTeam(gitProvider, org, classroom, 'ASSISTANT');

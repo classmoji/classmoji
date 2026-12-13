@@ -46,12 +46,24 @@ vi.mock('@trigger.dev/sdk', () => ({
   tasks: { trigger: (...args: unknown[]) => triggerMock(...args) },
 }));
 
-vi.mock('../teamAdmin.service.ts', async importOriginal => ({
-  ...(await importOriginal<typeof import('../teamAdmin.service.ts')>()),
-  createTeam: (...args: unknown[]) => createTeamMock(...args),
-  addTeamMembers: (...args: unknown[]) => addTeamMembersMock(...args),
-  deleteTeam: (...args: unknown[]) => deleteTeamMock(...args),
+// The real createTeam, for the test that makes its teams on the fake Github
+// below; every other test answers createTeamMock itself.
+const { realTeamAdmin, githubTeams } = vi.hoisted(() => ({
+  realTeamAdmin: {} as { createTeam?: (args: never) => Promise<unknown> },
+  /** The organization's teams by slug, as Github keeps them. */
+  githubTeams: new Map<string, { id: number; slug: string; name: string }>(),
 }));
+
+vi.mock('../teamAdmin.service.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../teamAdmin.service.ts')>();
+  realTeamAdmin.createTeam = actual.createTeam as never;
+  return {
+    ...actual,
+    createTeam: (...args: unknown[]) => createTeamMock(...args),
+    addTeamMembers: (...args: unknown[]) => addTeamMembersMock(...args),
+    deleteTeam: (...args: unknown[]) => deleteTeamMock(...args),
+  };
+});
 
 // The create's GitHub pre-flight: the org read and the per-name team probe,
 // through the provider's probe client. `getTeamMock` keeps octokit's shape —
@@ -59,8 +71,28 @@ vi.mock('../teamAdmin.service.ts', async importOriginal => ({
 // probe adapter below turns that into probeTeam's boolean the way the real
 // provider does. Nothing else of the provider is reachable from the service.
 const { probeSignals } = vi.hoisted(() => ({ probeSignals: [] as AbortSignal[] }));
+const githubSlugOf = (name: string) => name.trim().toLowerCase().replace(/\s+/g, '-');
 vi.mock('../../git/index.ts', async importOriginal => ({
   ...(await importOriginal<typeof import('../../git/index.ts')>()),
+  // The team calls of the real createTeam: a taken name is refused (422).
+  getGitProvider: () => ({
+    getTeam: async (_org: string, slug: string) => {
+      const team = githubTeams.get(slug);
+      if (!team) throw Object.assign(new Error('Not Found'), { status: 404 });
+      return team;
+    },
+    createTeam: async (_org: string, name: string) => {
+      const team = { id: Math.floor(Math.random() * 1e9), name, slug: githubSlugOf(name) };
+      if (githubTeams.has(team.slug)) {
+        throw Object.assign(new Error('Validation Failed'), { status: 422 });
+      }
+      githubTeams.set(team.slug, team);
+      return team;
+    },
+    deleteTeam: async (_org: string, slug: string) => {
+      githubTeams.delete(slug);
+    },
+  }),
   getGitHubProvider: () => ({
     probeOrganization: async (org: string) => {
       await getOrganizationMock(org);
@@ -5033,5 +5065,70 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
       await prisma.form.update({ where: { id: formC }, data: { draft_fields: Prisma.DbNull } });
       await expectNoPeople();
     });
+  });
+  it('makes a name another class of the organization holds under the class-specific name', async () => {
+    const created = await newSet('Shared Github');
+    const run = await solvedRun(created.id);
+    const names = plannedNames(created.name, run);
+
+    // Another class of the organization has a team of the first name. The
+    // preview found the name free (here: the probe says so), so the create
+    // meets it on Github.
+    const other = await prisma.classroom.create({
+      data: {
+        slug: `tsother-${suite}`,
+        git_org_id: orgId,
+        name: `Team Sets Other ${suite}`,
+        content_namespace: `tsother-${suite}`,
+        content_repo: `content-tsother-${suite}`,
+      },
+    });
+    const theirs = { id: 424242, slug: githubSlugOf(names[0]!), name: names[0]! };
+    githubTeams.set(theirs.slug, { ...theirs });
+    const theirRow = await prisma.team.create({
+      data: {
+        classroom_id: other.id,
+        name: theirs.name,
+        slug: theirs.slug,
+        provider: 'GITHUB',
+        provider_id: String(theirs.id),
+      },
+    });
+
+    createTeamMock.mockImplementation(args => realTeamAdmin.createTeam!(args as never));
+    addTeamMembersMock.mockImplementation(allAdded);
+    await teamSetService.claimCreate({
+      classroomId,
+      teamSetId: created.id,
+      runId: run.id,
+      userId: ownerId,
+    });
+    const state = await teamSetService.applyCreate({
+      teamSetId: created.id,
+      attemptId: (await stateOf(created.id)).attempt_id!,
+    });
+
+    expect(state.failed).toEqual([]);
+    expect(state.status).not.toBe('FAILED');
+    const mine = await prisma.team.findFirstOrThrow({
+      where: { classroom_id: classroomId, name: names[0] },
+    });
+    expect(mine.slug).toBe(githubSlugOf(`${names[0]} tstest-${suite}`));
+    expect(mine.provider_id).not.toBe(String(theirs.id));
+    expect(String(githubTeams.get(mine.slug)?.id)).toBe(mine.provider_id);
+    // The other class's team and row are as they were.
+    expect(githubTeams.get(theirs.slug)).toEqual(theirs);
+    expect(await prisma.team.findUniqueOrThrow({ where: { id: theirRow.id } })).toMatchObject({
+      classroom_id: other.id,
+      slug: theirs.slug,
+      provider_id: String(theirs.id),
+    });
+    // The rest of the set took the usual names.
+    for (const name of names.slice(1)) {
+      const row = await prisma.team.findFirstOrThrow({
+        where: { classroom_id: classroomId, name },
+      });
+      expect(row.slug).toBe(githubSlugOf(name));
+    }
   });
 });
