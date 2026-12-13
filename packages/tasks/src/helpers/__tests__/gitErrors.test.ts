@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { ClassmojiService } from '@classmoji/services';
 import {
   appPermissionDeniedMessage,
   isAppPermissionDenied,
+  isPushRejected,
   isRepoNotFound,
+  isRepoOwnerConflict,
   isUserSuspended,
+  repoMissingMessage,
+  repoNameTakenMessage,
+  repoNameTooLongMessage,
   templateNotFoundMessage,
 } from '../gitErrors.ts';
 import { isTransientGitError } from '../gitRetry.ts';
@@ -109,5 +115,89 @@ describe('isUserSuspended', () => {
     expect(isUserSuspended(httpError(422, 'Validation Failed'))).toBe(false);
     expect(isUserSuspended(httpError(403, 'User is suspended'))).toBe(false);
     expect(isUserSuspended(null)).toBe(false);
+  });
+});
+
+describe('isRepoOwnerConflict', () => {
+  it("recognises the gitRepo service's own refusal, and nothing shaped like it", () => {
+    const { GitRepoOwnerConflictError } = ClassmojiService.gitRepo;
+    expect(isRepoOwnerConflict(new GitRepoOwnerConflictError('lab-ada'))).toBe(true);
+    expect(
+      isRepoOwnerConflict(
+        Object.assign(new Error('lab-ada is not this student'), {
+          name: 'GitRepoOwnerConflictError',
+          code: 'GIT_REPO_OWNER_CONFLICT',
+        })
+      )
+    ).toBe(false);
+    expect(isRepoOwnerConflict(undefined)).toBe(false);
+  });
+});
+
+describe('isPushRejected', () => {
+  it('recognises a push the remote branch has moved past', () => {
+    expect(
+      isPushRejected(
+        gitError(
+          "To https://github.com/acme/lab-ada.git\n ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs to 'https://github.com/acme/lab-ada.git'"
+        )
+      )
+    ).toBe(true);
+    expect(
+      isPushRejected(gitError(' ! [rejected]        feedback -> feedback (non-fast-forward)'))
+    ).toBe(true);
+  });
+
+  it('recognises two pushes landing at the same moment', () => {
+    expect(
+      isPushRejected(
+        gitError(
+          " ! [remote rejected] main -> main (cannot lock ref 'refs/heads/main': is at 1a2b3c but expected 000000)"
+        )
+      )
+    ).toBe(true);
+  });
+
+  it("does not take a hook's or a protected branch's refusal for it", () => {
+    expect(
+      isPushRejected(gitError(' ! [remote rejected] main -> main (protected branch hook declined)'))
+    ).toBe(false);
+    expect(isPushRejected(gitError(' ! [remote rejected] main -> main (fetch first)'))).toBe(false);
+    expect(isPushRejected(new Error('boom'))).toBe(false);
+    expect(isPushRejected(null)).toBe(false);
+  });
+
+  it('is not retried', () => {
+    expect(isTransientGitError(gitError(' ! [rejected] main -> main (fetch first)'))).toBe(false);
+  });
+});
+
+describe('repo name and missing repo messages', () => {
+  it('a taken name: Sync first, then delete a leftover', () => {
+    const message = repoNameTakenMessage(['lab-ada', 'lab-cs52-ada']);
+    expect(message).toContain('lab-ada and lab-cs52-ada');
+    expect(message.indexOf('Run Sync first')).toBeGreaterThan(-1);
+    expect(message.indexOf('Run Sync first')).toBeLessThan(message.indexOf('delete'));
+    expect(repoNameTakenMessage(['lab-team'], true)).toContain("not this team's");
+  });
+
+  it('a name too long: no class-specific name fits, and private support', () => {
+    const message = repoNameTooLongMessage('lab-ada', 'lab-cs52-ada', 100);
+    expect(message).toContain('no class-specific name fits');
+    expect(message).toContain('lab-cs52-ada is longer than the 100 characters allowed');
+    expect(message).toContain('privately at hello@classmoji.io');
+    expect(message).not.toMatch(/feedback board/i);
+  });
+
+  it("a repo that can't be reached: restore it, or delete the record, then Sync", () => {
+    const message = repoMissingMessage('lab-ada');
+    expect(message).toContain("This student's repository, lab-ada, can't be reached");
+    expect(message).toContain('the Classmoji app lost access to it');
+    expect(message).toContain('does not make another');
+    expect(message).toContain("Restore the repository (or the app's access to it)");
+    expect(message).toContain("delete this student's repository on the repository's page");
+    expect(message).toContain('also deletes the submissions and grades');
+    expect(message).not.toMatch(/no longer in the organization/);
+    expect(repoMissingMessage('lab-team', true)).toContain("This team's repository");
   });
 });

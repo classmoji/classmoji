@@ -1,7 +1,7 @@
 import { namedAction } from '~/utils/namedAction.server';
 import { isGitLabClassroom } from '~/utils/gitlabGuard.server';
 import { startContributionsCalculation } from '~/utils/repoContributions.server';
-import { gitTerms } from '~/utils/gitWeb';
+import { gitTerms, repoDeleteMessage } from '~/utils/gitWeb';
 import { ClassmojiService, HelperService } from '@classmoji/services';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { ActionTypes } from '~/constants';
@@ -68,9 +68,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         : null;
       if (!gitRepo) return { action: ActionTypes.DELETE_REPO, error: REPO_NOT_FOUND };
 
-      // The stored name, in this classroom's organization. The service
-      // records the delete (REPOSITORY / DELETE on the student repo).
-      await HelperService.deleteRepository({
+      // Found on the provider by the id on its row. The service records the
+      // delete (REPOSITORY / DELETE on the student repo) and says when the
+      // provider's repo was left.
+      const { providerSkipped } = await HelperService.deleteRepository({
         id: gitRepo.id,
         name: gitRepo.name,
         gitOrganization: classroom.git_organization,
@@ -79,9 +80,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         repositoryId: pageRepository?.id ?? null,
         actor: await auditActor(request, gate, 'web:repos.delete_student_repo'),
       });
+      const isGitLab = isGitLabClassroom(classroom);
       return {
         action: ActionTypes.DELETE_REPO,
-        success: `${gitTerms(isGitLabClassroom(classroom)).Repo} deleted`,
+        ...repoDeleteMessage(providerSkipped, isGitLab, `${gitTerms(isGitLab).Repo} deleted`),
+        providerSkipped,
       };
     },
 

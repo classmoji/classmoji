@@ -45,7 +45,12 @@ import {
   describeTeamFailureReason,
   type TeamFailureReason,
 } from '@classmoji/services';
-import { gitUsername, type WithGitAccounts } from '@classmoji/utils';
+import {
+  gitTerms,
+  gitUsername,
+  teamProviderDeleteNote,
+  type WithGitAccounts,
+} from '@classmoji/utils';
 import { z } from 'zod';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
@@ -321,7 +326,8 @@ export const teamDeleteTool: ToolDefinition<TeamDeleteArgs> = {
     '(or remove its members) instead. Team memberships and tag links go too. The response reports ' +
     'repos_deleted — check it against list_repos BEFORE confirming if you are unsure what the ' +
     'team owns. If the team is already gone on GitHub the local record is still removed and ' +
-    'removed_from_provider comes back false.',
+    'removed_from_provider comes back false. With delete_on_github, provider_repos_deleted and ' +
+    'provider_repos_left (counts by reason) say which repos went on GitHub and why any were left.',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -359,13 +365,12 @@ export const teamDeleteTool: ToolDefinition<TeamDeleteArgs> = {
     }
     noteServiceAudit(ctx, result.audit);
 
+    const isGitLab = orgProvider(ctx) === 'GITLAB';
+    const { platform, repos } = gitTerms(isGitLab);
     const repoNote =
       result.reposDeleted > 0
         ? ` ${result.reposDeleted} linked repository record(s) were deleted with it, along with ` +
-          'their submissions, grades and analytics' +
-          (args.delete_on_github
-            ? ', and on GitHub.'
-            : '; the GitHub repositories themselves remain.')
+          'their submissions, grades and analytics.'
         : '';
 
     return ok({
@@ -376,13 +381,19 @@ export const teamDeleteTool: ToolDefinition<TeamDeleteArgs> = {
       removed_from_provider: result.removedFromProvider,
       repos_deleted: result.reposDeleted,
       deleted_repo_names: result.deletedRepoNames,
-      message:
-        (result.removedFromProvider
-          ? `Team '${result.slug}' was deleted on Github and removed from Classmoji.`
-          : args.delete_on_github
-            ? `Team '${result.slug}' was already gone on GitHub; the Classmoji record was removed.`
-            : `Team '${result.slug}' was removed from Classmoji; the Github team and repositories were left in place.`) +
-        repoNote,
+      ...(args.delete_on_github
+        ? {
+            provider_repos_deleted: result.providerReposDeleted,
+            provider_repos_left: result.providerReposLeft,
+          }
+        : {}),
+      // On the provider, the same note the web Teams page shows: the team
+      // deleted or already gone, how many repos went, and why any were left.
+      message: args.delete_on_github
+        ? `Team '${result.slug}' was removed from Classmoji.${repoNote} ` +
+          teamProviderDeleteNote(result, isGitLab)
+        : `Team '${result.slug}' was removed from Classmoji; the ${platform} team and ${repos} ` +
+          `were left in place.${repoNote}`,
     });
   },
 };

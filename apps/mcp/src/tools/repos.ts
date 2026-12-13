@@ -38,9 +38,10 @@
  * deleteById with the authorized classroom id), never updateFromForm.
  *   - Structural fields (template, type, team_formation_mode, tag_id, project
  *     template) are refused while the repo is PUBLISHED — provisioning runs in
- *     the background and writes its GitRepo rows only at the end, so "published
- *     with zero git repos" is the normal state for minutes and a count alone
- *     cannot tell it is safe. They also freeze once ANY GitRepo exists:
+ *     the background and writes each GitRepo row as that repo is created (and
+ *     only once the first assignment is released), so "published with zero
+ *     git repos" is the normal state for minutes and a count alone cannot
+ *     tell it is safe. They also freeze once ANY GitRepo exists:
  *     provisioned copies already belong to a student or a team. The web freezes
  *     type + team formation on the GitRepo test (hasProvisionedRepos) and the
  *     template on publish; it leaves the tag editable and locks the project
@@ -59,7 +60,7 @@
  *     (repository.deleteIfUnprovisioned), so a publish or a GitRepo landing
  *     between the check and the write is refused too. What it cannot see is a
  *     provisioning run still in flight after an UNPUBLISH: until that task
- *     writes its GitRepo rows, the repo looks unprovisioned. What cascades is
+ *     writes its first GitRepo row, the repo looks unprovisioned. What cascades is
  *     configuration only — assignments with no submissions and their links,
  *     module items, page/slide links, autograding tests — reported and audited.
  * All three content-changing tools refresh the manifest AFTER their audit row,

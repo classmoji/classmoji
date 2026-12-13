@@ -4,7 +4,8 @@
  * put a REPO assignment into the student repos that already exist (#385).
  *
  * Asserted: it queues the same run, payload, tags and concurrency key Sync
- * queues, only for repos lacking the assignment's submission row; it queues
+ * queues, only for set-up repos lacking the assignment's submission row (a
+ * repo still being set up gets it from its create run); it queues
  * nothing for a draft repository, an unreleased assignment, a quiz or form
  * assignment, or an assignment from another classroom; and it marks the
  * assignment published only once something was queued.
@@ -32,7 +33,16 @@ vi.mock('@classmoji/services', () => ({
       findByIdInClassroom: (...a: unknown[]) => mocks.repositoryFindByIdInClassroom(...a),
     },
     classroom: { findById: (...a: unknown[]) => mocks.classroomFindById(...a) },
-    gitRepo: { findByRepository: (...a: unknown[]) => mocks.gitRepoFindByRepository(...a) },
+    gitRepo: {
+      findByRepository: async (...a: unknown[]) => {
+        // The service's `setUpOnly` read, on the rows the test hands back.
+        const rows = (await mocks.gitRepoFindByRepository(...a)) as {
+          setup_finished_at?: unknown;
+        }[];
+        const options = a[2] as { setUpOnly?: boolean } | undefined;
+        return options?.setUpOnly ? rows.filter(r => r.setup_finished_at != null) : rows;
+      },
+    },
   },
 }));
 
@@ -63,9 +73,12 @@ const assignmentRow = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const repo = (id: string, assignmentIds: string[]) => ({
+const SET_UP = new Date('2026-01-01T00:00:00Z');
+
+const repo = (id: string, assignmentIds: string[], setupFinishedAt: Date | null = SET_UP) => ({
   id,
   name: `sa-wordle-${id}`,
+  setup_finished_at: setupFinishedAt,
   assignments: assignmentIds.map(assignment_id => ({ assignment_id })),
 });
 
@@ -113,7 +126,9 @@ describe('openAssignmentInExistingRepos', () => {
     expect(result).toEqual({ queued: 2, sessionId: 'sess-1' });
     expect(mocks.assignmentFindByIdInClassroom).toHaveBeenCalledWith(ASSIGNMENT_ID, CLASSROOM_ID);
     expect(mocks.repositoryFindByIdInClassroom).toHaveBeenCalledWith('repo-1', CLASSROOM_ID);
-    expect(mocks.gitRepoFindByRepository).toHaveBeenCalledWith('cs52-26f', 'repo-1');
+    expect(mocks.gitRepoFindByRepository).toHaveBeenCalledWith('cs52-26f', 'repo-1', {
+      setUpOnly: true,
+    });
 
     expect(mocks.batchTrigger).toHaveBeenCalledTimes(1);
     const [items, options] = mocks.batchTrigger.mock.calls[0] as [
@@ -236,6 +251,36 @@ describe('openAssignmentInExistingRepos', () => {
 
     expect((await open()).reason).toBe('not_released');
     expect(mocks.syncRepository).not.toHaveBeenCalled();
+  });
+
+  it('opens nothing in a repo still being set up', async () => {
+    setup(assignmentRow());
+    mocks.gitRepoFindByRepository.mockResolvedValue([
+      repo('a', []),
+      // Its create claimed the name and has not finished the setup.
+      repo('stuck', [], null),
+    ]);
+
+    expect(await open()).toEqual({ queued: 1, sessionId: 'sess-1' });
+    const [items] = mocks.batchTrigger.mock.calls[0] as [
+      Array<{ payload: { studentRepo: { id: string } } }>,
+    ];
+    expect(items.map(i => i.payload.studentRepo.id)).toEqual(['a']);
+    expect(mocks.syncRepository).not.toHaveBeenCalled();
+  });
+
+  it('no repo set up yet: hands over to Sync, which finishes them', async () => {
+    setup(assignmentRow());
+    mocks.gitRepoFindByRepository.mockResolvedValue([repo('stuck', [], null)]);
+    mocks.syncRepository.mockResolvedValue({
+      sessionId: 'sess-1',
+      reposToCreate: 1,
+      assignmentsToAdd: 0,
+    });
+
+    expect(await open()).toEqual({ queued: 1, sessionId: 'sess-1' });
+    expect(mocks.syncRepository).toHaveBeenCalledTimes(1);
+    expect(mocks.batchTrigger).not.toHaveBeenCalled();
   });
 
   it('a repository that has repos keeps the old rule: Sync is not called', async () => {

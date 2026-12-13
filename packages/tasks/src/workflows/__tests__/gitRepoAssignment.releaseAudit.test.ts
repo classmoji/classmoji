@@ -62,8 +62,9 @@ vi.mock('@classmoji/database', () => ({
     assignment: { findMany: (...a: unknown[]) => mocks.findPublishedAssignments(...a) },
   }),
 }));
-vi.mock('@classmoji/utils', () => ({
+vi.mock('@classmoji/utils', async importOriginal => ({
   titleToIdentifier: (title: string) => title.toLowerCase().replace(/\s+/g, '-'),
+  isRepoSetUp: (await importOriginal<typeof import('@classmoji/utils')>()).isRepoSetUp,
 }));
 
 vi.mock('../gitRepo.ts', () => ({
@@ -84,7 +85,12 @@ vi.mock('../../helpers/openAssignmentInRepos.ts', () => ({
   openAssignmentInExistingRepos: (...a: unknown[]) => mocks.openAssignmentInExistingRepos(...a),
 }));
 
-const { dailyRepositoryAssignmentsReleaseTask } = await import('../gitRepoAssignment.ts');
+const { dailyRepositoryAssignmentsReleaseTask, createGithubRepositoryAssignmentTask } =
+  await import('../gitRepoAssignment.ts');
+const issueBatch = vi.fn();
+(
+  createGithubRepositoryAssignmentTask as unknown as { batchTriggerAndWait: unknown }
+).batchTriggerAndWait = issueBatch;
 
 const runCron = (): Promise<unknown> =>
   (
@@ -126,6 +132,8 @@ const rowFor = (classroomId: string) =>
 
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
+  issueBatch.mockReset();
+  issueBatch.mockResolvedValue({ runs: [] });
   mocks.findReadyForRelease.mockResolvedValue([]);
   mocks.findPublishedReleasedSince.mockResolvedValue([]);
   // An empty roster: the drafts path publishes without any fanout.
@@ -314,5 +322,47 @@ describe('release job system rows', () => {
     mocks.recordSystem.mockResolvedValue({ written: false });
     await expect(runCron()).resolves.toBeUndefined();
     expect(mocks.updateWithPrevious).toHaveBeenCalledWith('a1', { is_published: true });
+  });
+});
+
+describe('release: a repo still being set up', () => {
+  const stuckRow = (setupFinishedAt: Date | null) => ({
+    id: 'row-stuck',
+    name: 'repo-a1-stuck',
+    student_id: 'u-stuck',
+    team: null,
+    setup_finished_at: setupFinishedAt,
+  });
+
+  beforeEach(() => {
+    mocks.findReadyForRelease.mockResolvedValue([assignmentRow('a1', { classroomId: 'class-x' })]);
+    mocks.findUsersByRole.mockResolvedValue([{ id: 'u-stuck', login: 'stuck' }]);
+  });
+
+  it('creates it again, then opens the assignment once it is set up', async () => {
+    mocks.findGitReposByRepository
+      .mockResolvedValueOnce([stuckRow(null)])
+      .mockResolvedValue([stuckRow(new Date())]);
+
+    await runCron();
+
+    expect(mocks.createRepositoriesTriggerAndWait).toHaveBeenCalledWith(
+      expect.objectContaining({ logins: ['stuck'], org: 'class-x-slug' }),
+      { concurrencyKey: 'class-x-slug' }
+    );
+    expect(issueBatch).toHaveBeenCalledTimes(1);
+    const [payloads] = issueBatch.mock.calls[0] as [
+      Array<{ payload: { studentRepo: { id: string } } }>,
+    ];
+    expect(payloads.map(p => p.payload.studentRepo.id)).toEqual(['row-stuck']);
+  });
+
+  it('opens nothing in it while the setup is still unfinished', async () => {
+    mocks.findGitReposByRepository.mockResolvedValue([stuckRow(null)]);
+
+    await expect(runCron()).rejects.toThrow();
+
+    expect(mocks.createRepositoriesTriggerAndWait).toHaveBeenCalledTimes(1);
+    expect(issueBatch).not.toHaveBeenCalled();
   });
 });

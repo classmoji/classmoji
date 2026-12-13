@@ -183,13 +183,16 @@ async function activateMembership(
 
     // Skip repositories whose student repo already exists so re-runs (webhook
     // redelivery, retries, re-joins, users already in the org) don't re-create
-    // repos they already have.
+    // repos they already have. A repo still being set up (`setUpOnly`: its
+    // create stopped after claiming the name) is created again, which reuses
+    // the row and finishes it.
     const missingRepositories = [];
     const ownedRepos = [];
     for (const repository of provisionable) {
       const existingRepos = await ClassmojiService.gitRepo.findByRepository(
         membership.classroom.slug,
-        repository.id
+        repository.id,
+        { setUpOnly: true }
       );
       const own = existingRepos.find(repo => repo.student_id === user.id);
       if (own) {
@@ -470,7 +473,8 @@ export const removeUserFromOrganizationTask = task({
       // Removing OWNER takes the ASSISTANT row with it.
       const leaving = ClassmojiService.classroomMembership.rolesLeavingWith(userRole);
       const rolesSharingTeam = (['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'] as const).filter(
-        other => !leaving.includes(other) && getTeamNameForClassroom(classroomData, other) === teamSlug
+        other =>
+          !leaving.includes(other) && getTeamNameForClassroom(classroomData, other) === teamSlug
       );
       const keepsTeam =
         rolesSharingTeam.length > 0 &&

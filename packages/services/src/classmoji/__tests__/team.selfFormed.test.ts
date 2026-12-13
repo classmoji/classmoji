@@ -74,6 +74,17 @@ describe('team.findSelfFormedForStudent', () => {
     expect(where.tags.some.tag).toEqual({ classroom_id: 'class-X', name: { in: ['hw3'] } });
   });
 
+  it("links a team's repo only once its set-up has finished", async () => {
+    repositoryFindMany.mockResolvedValue([repo('hw1'), repo('hw3')]);
+
+    await findSelfFormedForStudent('class-X', 'user-A');
+
+    expect(teamFindMany.mock.calls[0][0].include.git_repos.where).toEqual({
+      repository_id: { in: ['r-hw1', 'r-hw3'] },
+      setup_finished_at: { not: null },
+    });
+  });
+
   it('pairs each repository with the team tagged by its slug and that team’s repo', async () => {
     repositoryFindMany.mockResolvedValue([repo('hw1'), repo('hw3')]);
     teamFindMany.mockResolvedValue([

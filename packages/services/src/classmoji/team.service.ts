@@ -2,6 +2,7 @@ import getPrisma, { GIT_IDENTITY, USER_STAFF_VIEW_SELECT } from '@classmoji/data
 import { sortNaturallyBy, withLogins } from '@classmoji/utils';
 import type { GitProvider, Prisma } from '@classmoji/database/client';
 import { recordForActor, type AuditActor } from './audit.service.ts';
+import { SET_UP_REPO_WHERE } from './gitRepo.service.ts';
 
 interface TeamCreatePayload {
   providerId?: string | number | null;
@@ -82,7 +83,9 @@ export const findByClassroomId = async (classroomId: string) => {
           user: { select: USER_STAFF_VIEW_SELECT },
         },
       },
-      git_repos: { select: { name: true } },
+      // Whether set-up finished, so a student-facing reader can leave out a
+      // repo still being set up (`isRepoSetUp`); staff see every one.
+      git_repos: { select: { name: true, setup_finished_at: true } },
     },
   });
 
@@ -271,7 +274,8 @@ export const findSelfFormedForStudent = async (classroomId: string, userId: stri
       include: {
         tags: { include: { tag: { select: { name: true } } } },
         git_repos: {
-          where: { repository_id: { in: repositories.map(r => r.id) } },
+          // Linked only once set up: until then the team has no access to it.
+          where: { repository_id: { in: repositories.map(r => r.id) }, ...SET_UP_REPO_WHERE },
           select: { name: true, repository_id: true },
         },
         memberships: {

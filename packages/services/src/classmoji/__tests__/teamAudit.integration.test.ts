@@ -37,6 +37,10 @@ const provider = vi.hoisted(() => ({
   /** Github account ids the provider no longer knows. */
   goneAccounts: new Set<string>(),
   removeTeamMember: vi.fn(async () => undefined),
+  /** What a lookup by repo id finds; an id not here is not found. */
+  reposById: new Map<string, { name: string; namespace: string; pendingDeletion: boolean }>(),
+  /** Repo names whose delete the provider refuses. */
+  refuseDelete: new Set<string>(),
 }));
 vi.mock('../../git/index.ts', async importOriginal => ({
   ...(await importOriginal<typeof import('../../git/index.ts')>()),
@@ -54,7 +58,12 @@ vi.mock('../../git/index.ts', async importOriginal => ({
       return { name, slug: provider.slugOf(name) };
     },
     deleteTeam: async () => undefined,
-    deleteRepository: async () => undefined,
+    deleteRepository: async (_owner: string, name: string) => {
+      if (provider.refuseDelete.has(name)) {
+        throw Object.assign(new Error('Forbidden'), { status: 403 });
+      }
+    },
+    getRepositoryById: async (id: string) => provider.reposById.get(id) ?? null,
     updateRepo: async () => undefined,
     addTeamMember: async () => undefined,
     removeTeamMember: provider.removeTeamMember,
@@ -498,6 +507,117 @@ describe.skipIf(!RUN)('team services write their audit rows (integration)', () =
       prisma.gitRepo
         .findMany({ where: { id: { in: ids } }, select: { name: true } })
         .then(rows => rows.map(r => r.name).sort());
+
+    it('a delete on the provider records how many repositories it deleted and, by reason, left', async () => {
+      const { team } = await linkedTeam('Gone');
+      const rows = await prisma.gitRepo.findMany({
+        where: { team_id: team.id },
+        select: { provider_id: true },
+        orderBy: { name: 'asc' },
+      });
+      const login = `ta-${suite}`;
+      // One deletable, one already waiting to be deleted, one not found.
+      provider.reposById.set(rows[0].provider_id, {
+        name: 'a',
+        namespace: login,
+        pendingDeletion: false,
+      });
+      provider.reposById.set(rows[1].provider_id, {
+        name: 'b',
+        namespace: login,
+        pendingDeletion: true,
+      });
+
+      try {
+        const deleted = await newRows(X, () =>
+          teamAdmin.deleteTeam({
+            classroomId: X.classroomId,
+            slugOrId: team.id,
+            deleteOnProvider: true,
+            actor: webActor(X, 'web:teams.delete'),
+          })
+        );
+        expect(deleted.rows.map(r => r.data)).toEqual([
+          {
+            tool: 'web:teams.delete',
+            team_id: team.id,
+            slug: team.slug,
+            removed_from_provider: true,
+            repos_deleted: 3,
+            deleted_repo_names: expect.any(Array),
+            provider_repos_deleted: 1,
+            provider_repos_left: { pending_deletion: 1, not_found: 1 },
+          },
+        ]);
+        expect(deleted.value).toMatchObject({
+          providerReposDeleted: 1,
+          providerReposLeft: { pending_deletion: 1, not_found: 1 },
+        });
+      } finally {
+        provider.reposById.clear();
+      }
+    });
+
+    it('a delete that stops part way records what it did on the provider, and keeps the rows', async () => {
+      const { team } = await linkedTeam('Half');
+      const rows = await prisma.gitRepo.findMany({
+        where: { team_id: team.id },
+        select: { id: true, provider_id: true },
+      });
+      rows.forEach((row, i) =>
+        provider.reposById.set(row.provider_id, {
+          name: `r${i}`,
+          namespace: `ta-${suite}`,
+          pendingDeletion: false,
+        })
+      );
+      provider.refuseDelete.add('r1');
+
+      try {
+        const before = (await rowsIn(X.classroomId)).length;
+        await expect(
+          quietly(() =>
+            teamAdmin.deleteTeam({
+              classroomId: X.classroomId,
+              slugOrId: team.id,
+              deleteOnProvider: true,
+              actor: webActor(X, 'web:teams.delete'),
+            })
+          )
+        ).rejects.toThrow('Forbidden');
+        const written = (await rowsIn(X.classroomId)).slice(before);
+
+        expect(written).toHaveLength(1);
+        expect(written[0]).toMatchObject({
+          resource_type: 'TEAMS',
+          resource_id: team.id,
+          action: 'DELETE',
+          data: {
+            tool: 'web:teams.delete',
+            team_id: team.id,
+            slug: team.slug,
+            partial: true,
+            step_failed: 'provider_repo_delete',
+            removed_from_provider: true,
+            provider_repos_left: {},
+          },
+        });
+        const data = written[0].data as {
+          provider_repos_deleted: number;
+          provider_repos_not_reached: number;
+        };
+        // The refused repo and any after it were not reached.
+        expect(data.provider_repos_not_reached).toBeGreaterThanOrEqual(1);
+        expect(data.provider_repos_deleted + data.provider_repos_not_reached).toBe(3);
+        expect(written[0].data).not.toHaveProperty('repos_deleted');
+        // The local rows stay, so the delete can be run again.
+        expect(await prisma.team.count({ where: { id: team.id } })).toBe(1);
+        expect(await prisma.gitRepo.count({ where: { team_id: team.id } })).toBe(3);
+      } finally {
+        provider.reposById.clear();
+        provider.refuseDelete.clear();
+      }
+    });
 
     it('counts the repositories it renamed; the same name again writes no row', async () => {
       const { team, repos, unrelated } = await linkedTeam('Linked');

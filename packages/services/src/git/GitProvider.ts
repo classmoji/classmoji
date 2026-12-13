@@ -14,6 +14,18 @@ export interface GitRepository {
   is_template?: boolean;
 }
 
+/** `getRepositoryById`'s answer. */
+export interface RepositoryById {
+  /** The name (Gitlab: the project path) it has now. */
+  name: string;
+  /** Where it is now: the org login on Github, the group's full path on Gitlab. */
+  namespace: string;
+  /** The id of that org (Github) or group (Gitlab), which a rename does not change. */
+  namespaceId?: string;
+  /** Gitlab: scheduled for deletion (restorable until it is deleted). Github: never. */
+  pendingDeletion: boolean;
+}
+
 export interface GitIssue {
   id: string;
   number: number;
@@ -89,8 +101,23 @@ export class GitProvider {
     throw new Error('repositoryExists() must be implemented by subclass');
   }
 
+  /**
+   * A repository by the id the provider gave it, wherever it is now and
+   * whatever it is called: null only when the provider answers that no
+   * repository it lets the app see has that id (404). Any other failure
+   * throws.
+   */
+  async getRepositoryById(id: string): Promise<RepositoryById | null> {
+    throw new Error('getRepositoryById() must be implemented by subclass');
+  }
+
   async deleteRepository(org: string, name: string): Promise<void> {
     throw new Error('deleteRepository() must be implemented by subclass');
+  }
+
+  /** Gitlab only: delete a project by the id Gitlab gave it. Github has no delete by id. */
+  async deleteRepositoryById(id: string): Promise<void> {
+    throw new Error('deleteRepositoryById() must be implemented by subclass');
   }
 
   async updateRepo(
@@ -214,6 +241,11 @@ export class GitProvider {
     issue: { title: string; body?: string; description?: string }
   ): Promise<GitIssue> {
     throw new Error('createIssue() must be implemented by subclass');
+  }
+
+  /** Close an issue by its number (Gitlab: its iid), as not planned where the provider says so. */
+  async closeIssue(org: string, repo: string, issueNumber: number): Promise<void> {
+    throw new Error('closeIssue() must be implemented by subclass');
   }
 
   async findIssueByTitle(org: string, repo: string, title: string): Promise<GitIssue | null> {

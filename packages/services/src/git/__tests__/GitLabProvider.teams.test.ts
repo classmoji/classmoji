@@ -87,9 +87,28 @@ describe('GitLabProvider teams', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('lists no teams before the teams subgroup exists, and deleting a missing team is fine', async () => {
+  it('lists no teams before the teams subgroup exists', async () => {
     route([]);
     await expect(provider().getTeams('cs/c1/teams')).resolves.toEqual([]);
-    await expect(provider().deleteTeam('cs/c1/teams', 'gone')).resolves.toBeUndefined();
+  });
+
+  it('deletes a team subgroup by its path', async () => {
+    const fetchMock = route([['DELETE groups/cs%2Fc1%2Fteams%2Fteam-rocket', res(202, {})]]);
+    await expect(provider().deleteTeam('cs/c1/teams', 'team-rocket')).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a delete of a missing team throws with status 404, as Github does', async () => {
+    route([]);
+    await expect(provider().deleteTeam('cs/c1/teams', 'gone')).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
+  it('a refused delete throws with its status', async () => {
+    route([['DELETE groups/cs%2Fc1%2Fteams%2Fteam-rocket', res(403, { message: 'Forbidden' })]]);
+    await expect(provider().deleteTeam('cs/c1/teams', 'team-rocket')).rejects.toMatchObject({
+      status: 403,
+    });
   });
 });

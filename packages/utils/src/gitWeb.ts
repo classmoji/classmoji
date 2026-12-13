@@ -90,6 +90,110 @@ export function gitTerms(isGitLab: boolean) {
 
 export type GitTerms = ReturnType<typeof gitTerms>;
 
+/**
+ * Why deleting a student's repository removed it from Classmoji but left the
+ * repository on Github or Gitlab as it was: no repository has the stored id
+ * any more, it is in another organization or group now, or it is already
+ * waiting to be deleted.
+ */
+export type RepoDeleteSkip = 'not_found' | 'elsewhere' | 'pending_deletion';
+
+/**
+ * What an action answers after a student's repository is deleted: `deleted`
+ * as the success when it went on the provider too; otherwise "Removed from
+ * Classmoji", with why the repository was left there as an `info` note, which
+ * stays on screen until it is closed (a success closes by itself).
+ */
+export function repoDeleteMessage(
+  skipped: RepoDeleteSkip | null | undefined,
+  isGitLab: boolean,
+  deleted: string
+): { success: string; info?: string } {
+  if (!skipped) return { success: deleted };
+  return { success: 'Removed from Classmoji', info: repoLeftSentence(skipped, isGitLab) };
+}
+
+/**
+ * Why a repository delete left a repository on Github or Gitlab, as one
+ * sentence: about "the repository", or, with `count`, about that many of a
+ * team's repositories.
+ */
+export function repoLeftSentence(skip: RepoDeleteSkip, isGitLab: boolean, count?: number): string {
+  const terms = gitTerms(isGitLab);
+  const one = count === undefined || count === 1;
+  const subject =
+    count === undefined
+      ? `the ${terms.repo}`
+      : count === 1
+        ? `one of the team's ${terms.repos}`
+        : `${count} of the team's ${terms.repos}`;
+  const Subject = subject.charAt(0).toUpperCase() + subject.slice(1);
+  const itWas = one ? 'it was' : 'they were';
+  switch (skip) {
+    case 'not_found':
+      return `Classmoji can't find ${subject} on ${terms.platform} (${itWas} deleted, or Classmoji lost access to ${one ? 'it' : 'them'}).`;
+    case 'elsewhere':
+      return `${Subject} ${one ? 'is' : 'are'} in another ${terms.org} now, so ${itWas} left there.`;
+    case 'pending_deletion':
+      return `${Subject} ${one ? 'was' : 'were'} already waiting to be deleted.`;
+  }
+}
+
+/**
+ * Why a team delete left some of the team's repositories on Github or Gitlab,
+ * one sentence per reason; undefined when it left none.
+ */
+export function reposLeftNote(
+  left: Partial<Record<RepoDeleteSkip, number>>,
+  isGitLab: boolean
+): string | undefined {
+  const order: RepoDeleteSkip[] = ['not_found', 'elsewhere', 'pending_deletion'];
+  const sentences = order
+    .filter(skip => (left[skip] ?? 0) > 0)
+    .map(skip => repoLeftSentence(skip, isGitLab, left[skip]));
+  return sentences.length > 0 ? sentences.join(' ') : undefined;
+}
+
+/**
+ * What a team delete on Github or Gitlab did there, for every surface that
+ * reports one (the web Teams page and the MCP `team_delete`): whether the
+ * team was deleted or already gone, how many of its repositories were
+ * deleted, and why any were left.
+ */
+export function teamProviderDeleteNote(
+  result: {
+    removedFromProvider: boolean;
+    providerReposDeleted: number;
+    providerReposLeft: Partial<Record<RepoDeleteSkip, number>>;
+  },
+  isGitLab: boolean
+): string {
+  const { platform, repos } = gitTerms(isGitLab);
+  const deleted = result.providerReposDeleted;
+  const left = Object.values(result.providerReposLeft).reduce((sum, n) => sum + (n ?? 0), 0);
+  const sentences = [
+    result.removedFromProvider
+      ? `The team was deleted on ${platform}.`
+      : `The team was already gone on ${platform}.`,
+  ];
+  if (deleted + left > 0) {
+    sentences.push(
+      deleted === 0
+        ? `None of the team's ${repos} were deleted on ${platform}.`
+        : left === 0
+          ? deleted === 1
+            ? `The team's repository was deleted on ${platform}.`
+            : `The team's ${deleted} ${repos} were deleted on ${platform}.`
+          : deleted === 1
+            ? `One of the team's ${repos} was deleted on ${platform}.`
+            : `${deleted} of the team's ${repos} were deleted on ${platform}.`
+    );
+  }
+  const why = reposLeftNote(result.providerReposLeft, isGitLab);
+  if (why) sentences.push(why);
+  return sentences.join(' ');
+}
+
 export function gitWeb(ctx: GitWebContext) {
   const isGitLab = ctx.provider === 'GITLAB';
   const host = isGitLab ? (ctx.base_url || GITLAB_COM).replace(/\/+$/, '') : GITHUB_WEB;

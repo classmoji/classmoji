@@ -1,7 +1,7 @@
 import { App, Octokit } from 'octokit';
 import { createHmac, timingSafeEqual } from 'crypto';
 import jwt from 'jsonwebtoken';
-import { GitProvider, type RepoPagesInfo } from './GitProvider.ts';
+import { GitProvider, type RepoPagesInfo, type RepositoryById } from './GitProvider.ts';
 import { watchRateLimits } from './rateLimitWatch.ts';
 import { retryRejectedAuth } from './authRetry.ts';
 import type {
@@ -669,6 +669,31 @@ export class GitHubProvider extends GitProvider {
   }
 
   /**
+   * A repository by its id (`GET /repositories/{id}`), wherever it is now and
+   * whatever it is called; null when Github answers 404 (deleted, or out of
+   * the app's reach). A renamed or transferred repository is found under its
+   * new name and owner.
+   */
+  async getRepositoryById(id: string): Promise<RepositoryById | null> {
+    const octokit = await this.#getOctokit();
+    try {
+      const { data } = await octokit.request('GET /repositories/{repository_id}', {
+        repository_id: Number(id),
+      });
+      const repo = data as { name: string; owner: { login: string; id: number } };
+      return {
+        name: repo.name,
+        namespace: repo.owner.login,
+        namespaceId: String(repo.owner.id),
+        pendingDeletion: false,
+      };
+    } catch (error: unknown) {
+      if (isNotFound(error)) return null;
+      throw error;
+    }
+  }
+
+  /**
    * Delete a repository
    * @param {string} org - Organization login
    * @param {string} name - Repository name
@@ -1032,6 +1057,18 @@ export class GitHubProvider extends GitProvider {
       body: issue.body || issue.description || '',
     });
     return { id: String(data.id), number: data.number, url: data.html_url };
+  }
+
+  /** Close an issue as not planned. */
+  async closeIssue(org: string, repo: string, issueNumber: number): Promise<void> {
+    const octokit = await this.#getOctokit();
+    await octokit.request('PATCH /repos/{owner}/{repo}/issues/{issue_number}', {
+      owner: org,
+      repo,
+      issue_number: issueNumber,
+      state: 'closed',
+      state_reason: 'not_planned',
+    });
   }
 
   async findIssueByTitle(

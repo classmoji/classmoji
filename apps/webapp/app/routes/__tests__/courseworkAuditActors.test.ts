@@ -206,6 +206,56 @@ describe('team pages', () => {
     });
   });
 
+  it('delete on Github: says what went there and why any repositories were left, as the MCP does', async () => {
+    mocks.deleteTeam.mockResolvedValue({
+      id: 't-1',
+      audit: AUDIT,
+      removedFromProvider: true,
+      providerReposDeleted: 1,
+      providerReposLeft: { pending_deletion: 2 },
+    });
+    const result = await postJson(
+      teams.action as Action,
+      '/admin/cs1/teams',
+      { class: 'cs1' },
+      { team: { slug: 'red' }, deleteOnGitHub: true }
+    );
+    expect(result).toEqual({
+      success: 'Team deleted successfully',
+      info:
+        'The team was deleted on Github. ' +
+        "One of the team's repositories was deleted on Github. " +
+        "2 of the team's repositories were already waiting to be deleted.",
+      action: 'delete-team',
+    });
+  });
+
+  it('delete on Gitlab: words the note in Gitlab terms', async () => {
+    mocks.requireClassroomAdmin.mockResolvedValueOnce({
+      ...gateResult(),
+      classroom: { ...CLASSROOM, git_organization: { login: 'cs52', provider: 'GITLAB' } },
+    });
+    mocks.deleteTeam.mockResolvedValue({
+      id: 't-1',
+      audit: AUDIT,
+      removedFromProvider: false,
+      providerReposDeleted: 0,
+      providerReposLeft: { elsewhere: 1 },
+    });
+    const result = await postJson(
+      teams.action as Action,
+      '/admin/cs1/teams',
+      { class: 'cs1' },
+      { team: { slug: 'red' }, deleteOnGitHub: true }
+    );
+    expect(result).toMatchObject({
+      info:
+        'The team was already gone on Gitlab. ' +
+        "None of the team's repositories were deleted on Gitlab. " +
+        "One of the team's repositories is in another group now, so it was left there.",
+    });
+  });
+
   it('remove member, add tags, rename: each hands its actor to the team service', async () => {
     mocks.removeTeamMember.mockResolvedValue({ removed: true, audit: AUDIT });
     mocks.addTeamTags.mockResolvedValue({ added: ['tag-1'], failed: [], audit: AUDIT });
