@@ -25,12 +25,7 @@ const openings: WeekOpening[] = [{ opensAt: '2026-09-24T12:00:00Z' }];
 const render = (weekStart: string) =>
   renderToStaticMarkup(
     <MemoryRouter>
-      <WeeklyCalendarCard
-        events={events}
-        openings={openings}
-        weekStart={weekStart}
-        classSlug="intro-101"
-      />
+      <WeeklyCalendarCard events={events} openings={openings} weekStart={weekStart} />
     </MemoryRouter>
   );
 
@@ -45,11 +40,5 @@ describe('WeeklyCalendarCard server render', () => {
     const html = render('2026-09-20');
     expect(html).not.toContain('--accent');
     expect(html).not.toContain('event-ink-indigo');
-  });
-
-  it('still renders the link to the full calendar', () => {
-    const html = render('2026-09-20');
-    expect(html).toContain('/student/intro-101/calendar');
-    expect(html).toContain('View calendar');
   });
 });

@@ -1,4 +1,3 @@
-import { Link } from 'react-router';
 import dayjs from 'dayjs';
 import {
   IconAlarm,
@@ -35,7 +34,6 @@ interface WeeklyCalendarCardProps {
   openings: WeekOpening[];
   /** The server's week start as `YYYY-MM-DD`; only the first-render frame. */
   weekStart: string;
-  classSlug: string;
 }
 
 const MEETING_TYPES = new Set(['LECTURE', 'LAB', 'SECTION']);
@@ -75,12 +73,7 @@ const ICON_KINDS: {
   { key: 'due', Icon: IconAlarm, className: 'event-ink-rose' },
 ];
 
-const WeeklyCalendarCard = ({
-  events,
-  openings,
-  weekStart,
-  classSlug,
-}: WeeklyCalendarCardProps) => {
+const WeeklyCalendarCard = ({ events, openings, weekStart }: WeeklyCalendarCardProps) => {
   // Same reasoning as before this rework: the week, "today" and each event's
   // day all depend on the time zone, and the server renders in UTC. So the
   // server render and the first client render (hydration) both show the
@@ -110,7 +103,7 @@ const WeeklyCalendarCard = ({
       : EMPTY_ICONS;
 
   return (
-    <Panel as="section" padding="0.5rem 0.75rem 0.1rem">
+    <Panel as="section" padding="0.5rem 0.75rem">
       <div className="flex">
         {DAY_LABELS.map((label, idx) => {
           const day = start.add(idx, 'day');
@@ -145,16 +138,6 @@ const WeeklyCalendarCard = ({
             </div>
           );
         })}
-      </div>
-
-      <div className="flex justify-end pt-1 pb-0.5">
-        <Link
-          to={`/student/${classSlug}/calendar`}
-          data-tour="dashboard-view-calendar"
-          className="text-xs text-ink-3 hover:text-ink-1"
-        >
-          View calendar
-        </Link>
       </div>
     </Panel>
   );

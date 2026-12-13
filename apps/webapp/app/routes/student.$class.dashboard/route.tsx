@@ -425,7 +425,6 @@ const StudentDashboard = ({ loaderData }: Route.ComponentProps) => {
                   // clause uses.
                   openings={[]}
                   weekStart={d.weekStart}
-                  classSlug={slug}
                 />
               </div>
               <UpNextCard
