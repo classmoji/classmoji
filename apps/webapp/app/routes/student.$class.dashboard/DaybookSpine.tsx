@@ -83,10 +83,15 @@ const ContentCardView = ({
         </div>
         <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
         {card.resources.length > 0 && (
-          <ul className="flex flex-col gap-[0.35rem] mt-[0.4rem] pt-[0.4rem] border-t border-dashed border-line">
+          <ul className="flex flex-col gap-[0.35rem] pt-[0.4rem] border-t border-dashed border-line">
             {orderDaybookResources(card.resources).map(resource => (
               <li key={`${resource.kind}-${resource.id}`}>
-                <ResourceLink resource={resource} context={resourceContext} variant="row" />
+                <ResourceLink
+                  resource={resource}
+                  context={resourceContext}
+                  variant="row"
+                  textClassName="text-[0.76rem]"
+                />
               </li>
             ))}
           </ul>

@@ -293,10 +293,22 @@ export type ResourceLinkVariant = 'list' | 'row' | 'chip';
  */
 export const LIST_LINK_CLASS = 'flex items-center gap-2 text-sm text-ink-1! hover:text-ink-0!';
 
+/**
+ * Each variant's own resting size — split out from VARIANT_CLASS/LABEL_CLASS
+ * so one caller (the daybook's linked-content list, which has more room than
+ * a month chip's starred line) can size its `row` up without a second variant
+ * that duplicates every other `row` class.
+ */
+const TEXT_CLASS: Record<ResourceLinkVariant, string> = {
+  list: 'text-sm',
+  row: 'text-xs',
+  chip: 'text-[0.6875rem]',
+};
+
 const VARIANT_CLASS: Record<ResourceLinkVariant, string> = {
   list: LIST_LINK_CLASS,
   row:
-    'flex items-center gap-1 pl-2 pr-1 w-full min-w-0 text-xs text-ink-2! no-underline! rounded ' +
+    'flex items-center gap-1 pl-2 pr-1 w-full min-w-0 text-ink-2! no-underline! rounded ' +
     'hover:text-ink-0! hover:underline! transition-colors ' +
     'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
   // `pointer-events-auto` is load-bearing: a week block hands its whole area
@@ -304,7 +316,7 @@ const VARIANT_CLASS: Record<ResourceLinkVariant, string> = {
   // pointer, so a chip is only pressable because it asks to be.
   chip:
     'pointer-events-auto inline-flex items-center gap-1 min-w-0 max-w-full rounded px-1 py-px ' +
-    'leading-none text-[0.6875rem] text-ink-2! no-underline! bg-white/70 dark:bg-neutral-900/40 ' +
+    'leading-none text-ink-2! no-underline! bg-white/70 dark:bg-neutral-900/40 ' +
     'hover:text-ink-0! hover:bg-white dark:hover:bg-neutral-900/80 transition-colors ' +
     'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
 };
@@ -315,11 +327,11 @@ const VARIANT_CLASS: Record<ResourceLinkVariant, string> = {
  * pointer-active so its truncated title still shows as a tooltip.
  */
 const LABEL_CLASS: Record<ResourceLinkVariant, string> = {
-  list: 'flex items-center gap-2 text-sm text-ink-2',
-  row: 'flex items-center gap-1 pl-2 pr-1 w-full min-w-0 text-xs text-ink-2',
+  list: 'flex items-center gap-2 text-ink-2',
+  row: 'flex items-center gap-1 pl-2 pr-1 w-full min-w-0 text-ink-2',
   chip:
     'pointer-events-auto inline-flex items-center gap-1 min-w-0 max-w-full rounded px-1 py-px ' +
-    'leading-none text-[0.6875rem] text-ink-2 bg-white/70 dark:bg-neutral-900/40',
+    'leading-none text-ink-2 bg-white/70 dark:bg-neutral-900/40',
 };
 
 const ICON_SIZE: Record<ResourceLinkVariant, number> = { list: 18, row: 12, chip: 12 };
@@ -348,9 +360,17 @@ export interface ResourceLinkProps {
    * is an editable control rather than a label.
    */
   showStar?: boolean;
+  /** Override the variant's own resting text size, everything else unchanged. */
+  textClassName?: string;
 }
 
-const ResourceLink = ({ resource, context = {}, variant, showStar = false }: ResourceLinkProps) => {
+const ResourceLink = ({
+  resource,
+  context = {},
+  variant,
+  showStar = false,
+  textClassName,
+}: ResourceLinkProps) => {
   const Icon = ICONS[resource.kind];
   // Null wherever the peek drawer is not mounted (the /admin shell) — which is
   // also where a page opens in a new tab, so the ↗ follows the BEHAVIOUR
@@ -366,7 +386,8 @@ const ResourceLink = ({ resource, context = {}, variant, showStar = false }: Res
   const label = `Open ${KIND_NOUN[resource.kind]} ${resource.title}${
     resource.is_draft ? ' (draft)' : ''
   }`;
-  const className = VARIANT_CLASS[variant];
+  const textClass = textClassName ?? TEXT_CLASS[variant];
+  const className = `${VARIANT_CLASS[variant]} ${textClass}`;
   const size = ICON_SIZE[variant];
 
   const body = (newTab: boolean, linked = true) => (
@@ -403,7 +424,7 @@ const ResourceLink = ({ resource, context = {}, variant, showStar = false }: Res
   // stops the press, so a click on a week chip does not arm the drag layer.
   if (destination.kind === 'none') {
     return (
-      <span {...stop} title={resource.title} className={LABEL_CLASS[variant]}>
+      <span {...stop} title={resource.title} className={`${LABEL_CLASS[variant]} ${textClass}`}>
         {body(false, false)}
       </span>
     );
