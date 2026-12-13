@@ -323,10 +323,13 @@ const REASON_COPY = (label: string): Record<string, { title: string; fix?: strin
 /** Why a completed unit did nothing, from what its run reported. */
 const SKIP_COPY: Record<string, { title: string; fix?: string }> = {
   setup_not_finished: {
-    title: 'Skipped: set-up not finished',
+    title: 'Set-up not finished',
     fix: 'Run Sync on the repository, then run Update again.',
   },
-  set_up_elsewhere: { title: 'Already being set up' },
+  set_up_elsewhere: {
+    title: 'Already being set up',
+    fix: 'Another run is setting up this repository. Run Sync again once it finishes.',
+  },
   unknown: { title: 'Skipped' },
 };
 

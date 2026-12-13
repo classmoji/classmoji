@@ -45,6 +45,12 @@ vi.mock('../../git/index.ts', () => ({
     addIssueAssignees: vi.fn(),
     removeIssueAssignees: vi.fn(),
     deleteRepository: vi.fn(),
+    // Found by its stored id in the test org, so it is deleted there.
+    getRepositoryById: vi.fn(async () => ({
+      name: 'student-repo',
+      namespace: 'org',
+      pendingDeletion: false,
+    })),
   }),
 }));
 

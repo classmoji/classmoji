@@ -99,7 +99,7 @@ describe('OperationPanel', () => {
       skipped: [
         {
           key: 'setup_not_finished',
-          title: 'Skipped: set-up not finished',
+          title: 'Set-up not finished',
           fix: 'Run Sync on the repository, then run Update again.',
           names: ['lab-1-ada'],
         },
@@ -107,7 +107,7 @@ describe('OperationPanel', () => {
     });
     expect(html).toContain('2 of 3 repositories');
     expect(html).toContain('1 skipped');
-    expect(html).toContain('Skipped: set-up not finished');
+    expect(html).toContain('Set-up not finished');
     expect(html).toContain('Run Sync on the repository, then run Update again.');
     expect(html).toContain('data-testid="operation-skip-group"');
     expect(html).not.toContain('did not finish');

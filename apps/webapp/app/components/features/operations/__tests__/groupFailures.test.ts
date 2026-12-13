@@ -111,9 +111,19 @@ describe('groupSkips', () => {
     expect(groups).toHaveLength(1);
     expect(groups[0]).toMatchObject({
       key: 'setup_not_finished',
-      title: 'Skipped: set-up not finished',
+      title: 'Set-up not finished',
       fix: 'Run Sync on the repository, then run Update again.',
       names: [skipped.payload?.repoName],
+    });
+  });
+
+  it('says what to do about a repo another run is setting up', () => {
+    const [group] = groupSkips([run('COMPLETED', { skipped: 'set_up_elsewhere' })]);
+
+    expect(group).toMatchObject({
+      key: 'set_up_elsewhere',
+      title: 'Already being set up',
+      fix: 'Another run is setting up this repository. Run Sync again once it finishes.',
     });
   });
 

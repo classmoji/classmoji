@@ -180,7 +180,7 @@ export const OperationPanel = ({ state, onClose, onRetry }: OperationPanelProps)
                     {open[group.key] && (
                       <ul className="m-0 list-none p-0 pl-[23px]">
                         {group.names.map(name => (
-                          <li key={name} className="break-all text-[12px] text-ink-2">
+                          <li key={name} className="break-words text-[12px] text-ink-2">
                             {name}
                           </li>
                         ))}
@@ -233,7 +233,7 @@ export const OperationPanel = ({ state, onClose, onRetry }: OperationPanelProps)
                     {open[`skip:${group.key}`] && (
                       <ul className="m-0 list-none p-0">
                         {group.names.map(name => (
-                          <li key={name} className="break-all text-[12px] text-ink-2">
+                          <li key={name} className="break-words text-[12px] text-ink-2">
                             {name}
                           </li>
                         ))}

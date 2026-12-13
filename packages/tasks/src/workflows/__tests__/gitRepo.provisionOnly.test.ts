@@ -1162,6 +1162,7 @@ describe('gh-create_git_repo — claiming the repo before set-up', () => {
     expect(mocks.markSetupFinished).not.toHaveBeenCalled();
     expect(mocks.addAssignment).not.toHaveBeenCalled();
     expect(mocks.provisionAutograde).not.toHaveBeenCalled();
+    expect(mocks.assignmentUpdate).not.toHaveBeenCalled();
   });
 
   it('sets up an own repo even when the template is gone: no template check', async () => {
