@@ -1,12 +1,11 @@
 import { Button, Input, Select, Tooltip } from 'antd';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
 import dayjs from 'dayjs';
-import { IconChevronLeft } from '@tabler/icons-react';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { useEffect, useMemo, useState } from 'react';
 
+import { Avatar, Button as ClassmojiButton, Panel, Pill } from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
-import { Pill } from '@classmoji/ui-components';
 import {
   gitUsername,
   calculateAssignmentGrade,
@@ -24,11 +23,16 @@ import {
   type LetterGradeMappingEntry,
   type OrganizationSettings,
 } from '@classmoji/utils';
-import { LateOverrideButton, QuizLateWaiverButton } from '~/components';
+import {
+  BreadcrumbTrail,
+  Eyebrow,
+  LateOverrideButton,
+  QuizLateWaiverButton,
+  TextLink,
+} from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
-import UserAvatar from '~/components/shared/UserAvatar';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import { addAuditLog, addClassroomAuditLog, type AuditMetadata } from '~/utils/helpers';
 import { requireClassroomStaff, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
@@ -438,10 +442,10 @@ const fmt = (value: string | Date | null | undefined, withTime = false) =>
   value ? dayjs(value).format(withTime ? 'MMM D, h:mm A' : 'MMM D') : null;
 
 const Tile = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-1">
+  <Panel className="px-4 py-3 flex flex-col gap-1">
     <span className="text-xs font-medium text-ink-3">{label}</span>
     <div className="text-xl font-bold text-ink-1 tabular-nums">{children}</div>
-  </div>
+  </Panel>
 );
 
 /** School id, editable in place by the owner. */
@@ -462,16 +466,15 @@ const SchoolIdField = ({ value, editable }: { value: string | null; editable: bo
       <span className="inline-flex items-center gap-1.5">
         <span>{value ? `ID ${value}` : 'No school ID'}</span>
         {editable && (
-          <button
-            type="button"
+          <TextLink
+            className="text-xs"
             onClick={() => {
               setDraft(value ?? '');
               setEditing(true);
             }}
-            className="text-xs font-medium text-sky-600 hover:underline"
           >
             Edit
-          </button>
+          </TextLink>
         )}
       </span>
     );
@@ -492,9 +495,9 @@ const SchoolIdField = ({ value, editable }: { value: string | null; editable: bo
       <Button size="small" type="primary" onClick={save} loading={fetcher.state !== 'idle'}>
         Save
       </Button>
-      <Button size="small" type="text" onClick={() => setEditing(false)}>
+      <ClassmojiButton variant="ghost" className="btn-sm" onClick={() => setEditing(false)}>
         Cancel
-      </Button>
+      </ClassmojiButton>
       {fetcher.data?.error && <span className="text-xs text-red-500">{fetcher.data.error}</span>}
     </span>
   );
@@ -716,12 +719,9 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
               />
             )}
             {submitted && !graded && (
-              <Link
-                to={`${base}/assignments/${a.id}`}
-                className="text-xs font-medium text-sky-600 hover:underline"
-              >
+              <TextLink to={`${base}/assignments/${a.id}`} className="text-xs" important>
                 Grade now
-              </Link>
+              </TextLink>
             )}
           </div>
         );
@@ -856,24 +856,17 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full relative">
-      <nav aria-label="Breadcrumb" className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2">
-        <button
-          type="button"
-          onClick={() => navigate(-1)}
-          className="hover:text-ink-1"
-          aria-label="Back"
-        >
-          <IconChevronLeft size={18} />
-        </button>
-        <Link to={`${base}/grades`} className="hover:text-ink-1">
-          Grades
-        </Link>
-        <span className="text-ink-3">/</span>
-        <span className="font-semibold text-ink-1">{student.name ?? student.login}</span>
-      </nav>
+      <BreadcrumbTrail
+        onBack={() => navigate(-1)}
+        backLabel="Back"
+        items={[
+          { key: 'grades', label: 'Grades', to: `${base}/grades` },
+          { key: 'current', label: student.name ?? student.login },
+        ]}
+      />
 
       <div className="flex items-center gap-4 mb-4 flex-wrap">
-        <UserAvatar
+        <Avatar
           image={student.image}
           name={student.name}
           login={student.login}
@@ -934,7 +927,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
           )}
         </Tile>
         {!membership.isViewer && (
-          <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-1">
+          <Panel className="px-4 py-3 flex flex-col gap-1">
             <label htmlFor="letter-override" className="text-xs font-medium text-ink-3">
               Final letter override
             </label>
@@ -960,7 +953,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 ? 'Students see this as their final grade'
                 : 'Hidden from students until final grades are released'}
             </span>
-          </div>
+          </Panel>
         )}
       </div>
 
@@ -970,16 +963,14 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         {/* The teams this student is in, beside the assignments (above them on
             narrow screens). No card when they are in none. */}
         {teams.length > 0 && (
-          <aside
+          <Panel
+            as="aside"
             aria-labelledby="teams-heading"
-            className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-3 lg:order-last lg:mt-8"
+            className="px-4 py-3 flex flex-col gap-3 lg:order-last lg:mt-8"
           >
-            <h2
-              id="teams-heading"
-              className="text-xs font-semibold uppercase tracking-wide text-ink-3"
-            >
+            <Eyebrow as="h2" id="teams-heading">
               Teams
-            </h2>
+            </Eyebrow>
             {teams.map((team, i) => (
               <div
                 key={team.id}
@@ -1033,7 +1024,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 )}
               </div>
             ))}
-          </aside>
+          </Panel>
         )}
 
         <div className="min-w-0">
@@ -1045,16 +1036,16 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             )}
             {sections.map(section => (
               <div key={section.key} className="flex flex-col gap-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-3 pt-3 pb-1">
+                <Eyebrow as="h2" className="pt-3 pb-1">
                   {section.title}
-                </h2>
+                </Eyebrow>
                 <ul className="flex flex-col gap-2">{section.items.map(renderLine)}</ul>
               </div>
             ))}
           </div>
 
           {!membership.isViewer && (
-            <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-2">
+            <Panel className="px-4 py-3 flex flex-col gap-2">
               <label htmlFor="staff-note" className="text-xs font-semibold text-ink-3">
                 Private note (staff only)
               </label>
@@ -1089,7 +1080,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                     : 'Only owners and teachers see this.'}
                 </span>
               </div>
-            </div>
+            </Panel>
           )}
         </div>
       </div>

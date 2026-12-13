@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
+import BackNavLink from '~/components/ui/links/BackNavLink';
 import { ClassmojiService } from '@classmoji/services';
-import { Emoji } from '~/components';
+import { Button, Panel } from '@classmoji/ui-components';
+import { Emoji, InlineNotice } from '~/components';
 import GitLabIcon from '~/components/ui/display/gitlab.svg';
 import type { Route } from './+types/route';
 
@@ -136,7 +137,7 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
         </div>
 
         {pending ? (
-          <div className="rounded-2xl bg-white dark:bg-neutral-900 ring-1 ring-stone-200 dark:ring-neutral-800 p-6">
+          <Panel className="p-6">
             <h1 className="text-lg font-semibold text-gray-900 dark:text-white">
               Request sent{loaderData.host ? ` for ${new URL(loaderData.host).host}` : ''}
             </h1>
@@ -146,9 +147,9 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
               Gitlab account as soon as it is approved, with a sign-in link to share with your
               students.
             </p>
-          </div>
+          </Panel>
         ) : (
-          <div className="rounded-2xl bg-white dark:bg-neutral-900 ring-1 ring-stone-200 dark:ring-neutral-800 p-6">
+          <Panel className="p-6">
             <h1 className="text-lg font-semibold text-gray-900 dark:text-white">
               Connect your school&apos;s Gitlab
             </h1>
@@ -257,19 +258,11 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
                     />
                   </div>
 
-                  {error && (
-                    <p className="rounded-lg bg-amber-50 dark:bg-amber-900/20 ring-1 ring-amber-200 dark:ring-amber-800 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
-                      {error}
-                    </p>
-                  )}
+                  {error && <InlineNotice tone="warning">{error}</InlineNotice>}
 
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-white hover:bg-primary/90 disabled:opacity-50 cursor-pointer"
-                  >
+                  <Button type="submit" variant="primary" disabled={busy} className="w-full">
                     {busy ? 'Checking…' : 'Check and send for approval'}
-                  </button>
+                  </Button>
                   <p className="text-xs text-ink-3">
                     You&apos;ll approve Classmoji on your Gitlab once; that proves the credentials
                     work. Nobody can sign in through it until the Classmoji team approves it. Your
@@ -284,13 +277,11 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
                 </form>
               </li>
             </ol>
-          </div>
+          </Panel>
         )}
 
-        <p className="mt-6 text-center text-xs text-ink-3">
-          <Link to="/" className="hover:underline">
-            Back to sign in
-          </Link>
+        <p className="mt-6 text-center">
+          <BackNavLink to="/">Back to sign in</BackNavLink>
         </p>
       </div>
     </div>

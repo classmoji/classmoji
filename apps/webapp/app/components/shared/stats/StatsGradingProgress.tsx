@@ -2,7 +2,7 @@ import { Card, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { Pill, type PillHue } from '@classmoji/ui-components';
-import { CardHeader } from '~/components';
+import { CardHeader, Eyebrow } from '~/components';
 
 interface GradingProgressItem {
   id?: string;
@@ -218,9 +218,7 @@ const StatsGradingProgress = ({
   );
 
   // Flush left regardless of `indent`, to line up with "GRADING PROGRESS" above rather than the indented tables they introduce. No rule line: two in a row would read as clutter.
-  const subheading = (text: string) => (
-    <div className="text-xs font-semibold uppercase tracking-wide text-ink-3 mb-2">{text}</div>
-  );
+  const subheading = (text: string) => <Eyebrow className="mb-2">{text}</Eyebrow>;
 
   const body = (
     <div className="flex flex-col flex-1 min-h-0">

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useFetcher, Link, Outlet, useSearchParams, useNavigate, useLocation } from 'react-router';
-import { Table, Button, Input, Select } from 'antd';
-import { IconPlus, IconEyeOff, IconLock, IconWorld, IconSearch } from '@tabler/icons-react';
+import { Table, Select } from 'antd';
+import { IconPlus, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import {
   addClassroomAuditLog,
   assertClassroomAccess,
@@ -9,10 +9,11 @@ import {
   type AuditMetadata,
 } from '~/utils/helpers';
 import { ClassmojiService } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { useCallout, Button } from '@classmoji/ui-components';
 import getPrisma from '@classmoji/database';
-import { TableActionButtons, RecentViewers } from '~/components';
+import { TableActionButtons, RecentViewers, RowTitleLink, PageTitle } from '~/components';
 import { LexiconLink } from '~/components/features/pages';
+import SearchInput from '~/components/ui/inputs/SearchInput';
 import { closeLivePageForDelete } from '~/utils/collab.server';
 import { useGitWeb } from '~/hooks';
 import { adminLoader } from './loader.server';
@@ -271,12 +272,13 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       width: 300,
       sorter: (a: PageRecord, b: PageRecord) => a.title.localeCompare(b.title),
       render: (title: string, record: PageRecord) => (
-        <Link
+        <RowTitleLink
           to={`/${rolePrefix}/${classSlug}/pages/${record.id}`}
-          className="font-medium !text-gray-600 dark:!text-gray-100 hover:!text-gray-900 dark:hover:!text-white"
+          important
+          className="font-medium"
         >
           {title}
-        </Link>
+        </RowTitleLink>
       ),
     },
     {
@@ -377,15 +379,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
             deleteConfirmTitle="Delete page?"
             deleteConfirmDescription={`This will delete the page record. The content in ${web.label} will remain.`}
           />
-        ) : (
-          <button
-            type="button"
-            onClick={() => navigate(`/${rolePrefix}/${classSlug}/pages/${record.id}`)}
-            className="text-sm font-medium text-ink-2! hover:text-ink-1! hover:underline underline-offset-2"
-          >
-            View
-          </button>
-        ),
+        ) : null, // the Title column's own link is this row's View action
     },
   ];
 
@@ -394,7 +388,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       <Outlet />
 
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <h1 className="text-lg font-semibold text-ink-1">Pages</h1>
+        <PageTitle>Pages</PageTitle>
         <div className="flex items-center gap-2">
           {hasLexicon && classSlug ? (
             <LexiconLink
@@ -405,17 +399,18 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
               roleCeiling={rolePrefix === 'assistant' ? 'ASSISTANT' : undefined}
             />
           ) : null}
-          <Input
-            prefix={<IconSearch size={16} />}
+          <SearchInput
+            query={searchText}
+            setQuery={setSearchText}
             placeholder="Search page..."
-            value={searchText}
-            onChange={e => setSearchText(e.target.value)}
-            style={{ width: 260 }}
+            className=""
+            width="260px"
           />
           {canEdit && (
             <Link to={`/${rolePrefix}/${classSlug}/pages/new`} data-tour="pages-new">
-              <Button type="primary" icon={<IconPlus size={16} />}>
-                New Page
+              <Button variant="primary">
+                <IconPlus size={16} />
+                New page
               </Button>
             </Link>
           )}

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useFetcher, useLoaderData } from 'react-router';
 import { gitLabInstancesAction, loadGitLabInstances } from './route.server';
 import type { InstanceRow } from './route.server';
+import { Empty } from '~/components/ui';
 import { useNow } from '~/hooks/useNow';
 import { formatDate, formatDateTime } from '~/utils/time';
 
@@ -263,10 +264,10 @@ const GitLabInstances = () => {
         </p>
 
         {rows.length === 0 ? (
-          <div className="text-center py-12 text-gray-500">
-            <div className="font-medium">No self-managed Gitlabs yet</div>
-            <div className="text-sm">They appear here once someone connects one.</div>
-          </div>
+          <Empty
+            title="No self-managed Gitlabs yet"
+            hint="They appear here once someone connects one."
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">

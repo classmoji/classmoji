@@ -1,5 +1,4 @@
-import { Pill } from '@classmoji/ui-components';
-import { Button } from 'antd';
+import { Pill, Button } from '@classmoji/ui-components';
 import { IconCheck } from '@tabler/icons-react';
 
 const formatPrice = (cents: number | null): string =>
@@ -58,7 +57,7 @@ const FreePlans = ({
               <Feature key={line} text={line} />
             ))}
           </ul>
-          <Button disabled className="mt-auto" size="large">
+          <Button disabled className="mt-auto">
             Current plan
           </Button>
         </section>
@@ -78,7 +77,7 @@ const FreePlans = ({
               <Feature key={line} text={line} accent />
             ))}
           </ul>
-          <Button type="primary" size="large" className="mt-auto" onClick={onUpgrade}>
+          <Button variant="primary" className="mt-auto" onClick={onUpgrade}>
             Upgrade to Pro
           </Button>
         </section>

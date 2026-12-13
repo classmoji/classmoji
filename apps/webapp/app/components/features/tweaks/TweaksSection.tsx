@@ -1,4 +1,5 @@
 import { type CSSProperties, useEffect, useState } from 'react';
+import { Switch } from 'antd';
 import { IconSun, IconMoon, IconDeviceLaptop, IconCheck } from '@tabler/icons-react';
 
 import { useDarkMode } from '~/hooks';
@@ -11,7 +12,7 @@ import {
   DEFAULT_ACCENT,
   type BackgroundKey,
 } from '~/hooks/useDarkMode';
-import { SettingSection } from '~/components';
+import { Eyebrow, SettingSection } from '~/components';
 
 // Inline personal "Tweaks" for accent color, light/dark appearance, and
 // background preset. Stored per browser, so it lives in account settings and
@@ -83,9 +84,7 @@ const TweaksSection = () => {
       <div className="space-y-6">
         {/* Theme */}
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-ink-3 mb-2">
-            Theme
-          </div>
+          <Eyebrow className="mb-2">Theme</Eyebrow>
           <div
             data-tour="settings-theme"
             role="radiogroup"
@@ -130,9 +129,7 @@ const TweaksSection = () => {
 
         {/* Accent swatches */}
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-ink-3 mb-2">
-            Accent
-          </div>
+          <Eyebrow className="mb-2">Accent</Eyebrow>
           <div data-tour="settings-accent" className="flex flex-wrap gap-3">
             {ACCENTS.map(a => {
               const isActive = !isCustom && accent.toLowerCase() === a.hex.toLowerCase();
@@ -165,9 +162,7 @@ const TweaksSection = () => {
 
         {/* Background presets */}
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-ink-3 mb-2">
-            Background
-          </div>
+          <Eyebrow className="mb-2">Background</Eyebrow>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(110px,1fr))] gap-2">
             {BACKGROUNDS.map(bg => {
               const stops =
@@ -212,9 +207,7 @@ const TweaksSection = () => {
 
         {/* UI font size */}
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-ink-3 mb-2">
-            UI font size
-          </div>
+          <Eyebrow className="mb-2">UI font size</Eyebrow>
           <div className="flex items-center justify-between gap-4">
             <div className="text-sm text-ink-3">Adjust the base size used for the UI.</div>
             <div className="flex items-center gap-2 shrink-0">
@@ -243,22 +236,12 @@ const TweaksSection = () => {
         {/* Translucent sidebar toggle */}
         <div className="flex items-center justify-between gap-4">
           <div className="text-sm text-gray-700 dark:text-gray-200">Translucent sidebar</div>
-          <button
-            type="button"
-            role="switch"
+          <Switch
             data-tour="settings-translucent-sidebar"
-            aria-checked={translucentSidebar}
-            onClick={() => setTranslucentSidebar(!translucentSidebar)}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--accent)] focus:ring-offset-white dark:focus:ring-offset-neutral-900 ${
-              translucentSidebar ? 'bg-[var(--accent)]' : 'bg-stone-300 dark:bg-neutral-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                translucentSidebar ? 'translate-x-[22px]' : 'translate-x-0.5'
-              }`}
-            />
-          </button>
+            aria-label="Translucent sidebar"
+            checked={translucentSidebar}
+            onChange={setTranslucentSidebar}
+          />
         </div>
 
         {/* Pointer cursors toggle */}
@@ -269,28 +252,17 @@ const TweaksSection = () => {
               Use a pointer cursor on hover for clickable elements.
             </div>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={pointerCursors}
-            onClick={() => setPointerCursors(!pointerCursors)}
-            className={`mt-0.5 relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[var(--accent)] focus:ring-offset-white dark:focus:ring-offset-neutral-900 ${
-              pointerCursors ? 'bg-[var(--accent)]' : 'bg-stone-300 dark:bg-neutral-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                pointerCursors ? 'translate-x-[22px]' : 'translate-x-0.5'
-              }`}
-            />
-          </button>
+          <Switch
+            className="mt-0.5"
+            aria-label="Use pointer cursors"
+            checked={pointerCursors}
+            onChange={setPointerCursors}
+          />
         </div>
 
         {/* Contrast slider */}
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-ink-3 mb-2">
-            Contrast
-          </div>
+          <Eyebrow className="mb-2">Contrast</Eyebrow>
           <div className="flex items-center gap-3">
             <input
               type="range"

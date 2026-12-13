@@ -5,7 +5,9 @@ import dayjs from 'dayjs';
 import { IconArrowRight, IconBrandGithub } from '@tabler/icons-react';
 import type { StudentGradeSummary } from '@classmoji/utils';
 import { Pill, type PillHue } from '@classmoji/ui-components';
+import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import Emoji from '~/components/ui/display/Emoji';
+import SeeAllLink from '~/components/ui/links/SeeAllLink';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -82,7 +84,7 @@ interface RetroTabsCardProps {
 
 type TabKey = 'feedback' | 'team' | 'resubmits';
 
-const TAB_ORDER: { key: TabKey; label: string }[] = [
+const TAB_ORDER: FolderTabDef<TabKey>[] = [
   { key: 'feedback', label: 'Feedback' },
   { key: 'team', label: 'Team' },
   { key: 'resubmits', label: 'Regrade/Resubmit' },
@@ -274,16 +276,16 @@ const TeamPanel = ({
   if (team && !needsTeam) {
     const footer = (
       <>
-        <Link
+        <SeeAllLink
           to={
             team.moduleSlug
               ? `/student/${classSlug}/repos/${team.moduleSlug}/team`
               : `/student/${classSlug}/modules`
           }
-          className="text-xs font-medium text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-full ring-1 ring-line hover:bg-nav-hover transition-colors"
+          icon={false}
         >
           View group
-        </Link>
+        </SeeAllLink>
         {team.repoUrl ? (
           <a
             href={team.repoUrl}
@@ -334,17 +336,15 @@ const TeamPanel = ({
     return (
       <PanelShell title="No team yet" subtitle={`${needsTeam.moduleTitle} is self-formed.`}>
         <div className="h-full flex flex-col items-center justify-center text-center">
-          <Link
+          <SeeAllLink
             to={
               needsTeam.moduleSlug
                 ? `/student/${classSlug}/repos/${needsTeam.moduleSlug}/team`
                 : `/student/${classSlug}/modules`
             }
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-full ring-1 ring-line hover:bg-nav-hover transition-colors"
           >
             Choose a team
-            <IconArrowRight size={12} />
-          </Link>
+          </SeeAllLink>
         </div>
       </PanelShell>
     );
@@ -371,13 +371,7 @@ const ResubmitsPanel = ({ items, classSlug }: { items: ResubmitItem[]; classSlug
   const footer = (
     <>
       <span />
-      <Link
-        to={`/student/${classSlug}/regrade-requests`}
-        className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-full ring-1 ring-line hover:bg-nav-hover transition-colors"
-      >
-        View all
-        <IconArrowRight size={12} />
-      </Link>
+      <SeeAllLink to={`/student/${classSlug}/regrade-requests`}>View all</SeeAllLink>
     </>
   );
   return (
@@ -426,33 +420,12 @@ const RetroTabsCard = ({
 
   return (
     <div className="h-full flex flex-col">
-      <div data-tour="dashboard-activity-tabs" className="flex -mb-px relative">
-        {TAB_ORDER.map(({ key, label }, idx) => {
-          const isActive = key === active;
-          const activeIdx = TAB_ORDER.findIndex(t => t.key === active);
-          const distance = Math.abs(idx - activeIdx);
-          const zClass = isActive ? 'z-10' : distance === 1 ? 'z-[5]' : 'z-[2]';
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setActive(key)}
-              style={
-                isActive ? { color: 'var(--accent)', borderTopColor: 'var(--accent)' } : undefined
-              }
-              className={`relative ${zClass} px-4 py-2 text-sm font-medium rounded-t-[15px] border transition-colors ${
-                idx > 0 ? '-ml-2' : ''
-              } ${
-                isActive
-                  ? 'bg-panel border-line border-b-transparent'
-                  : 'bg-nav-hover text-ink-3 border-line hover:text-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              {label}
-            </button>
-          );
-        })}
-      </div>
+      <FolderTabBar
+        tabs={TAB_ORDER}
+        activeKey={active}
+        onChange={setActive}
+        dataTour="dashboard-activity-tabs"
+      />
       <section className="flex-1 rounded-2xl rounded-tl-none bg-panel border border-line min-h-[400px] flex flex-col">
         <div className="flex-1 p-5 sm:p-6">
           {active === 'feedback' && <FeedbackPanel items={feedback} summary={gradeSummary} />}

@@ -1,6 +1,8 @@
 import { Pill } from '@classmoji/ui-components';
 import { Link } from 'react-router';
+import { IconUsers } from '@tabler/icons-react';
 import Emoji from '~/components/ui/display/Emoji';
+import TextLink from '~/components/ui/links/TextLink';
 import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import {
   type ModuleTreeNode,
@@ -155,8 +157,12 @@ export const buildAssignmentLeaf = (
     : null;
   const teamAction =
     selfFormed && teamHref && !(selfFormed.deadlinePassed && !selfFormed.hasTeam) ? (
-      <Link to={teamHref} className="btn btn-sm text-ink-0! hover:text-ink-0!">
-        {selfFormed.hasTeam ? 'View team' : 'Join a team'}
+      <Link
+        to={teamHref}
+        className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100"
+      >
+        <IconUsers size={17} />
+        <span>{selfFormed.hasTeam ? 'View team' : 'Join a team'}</span>
       </Link>
     ) : null;
   const teamStatus =
@@ -224,14 +230,9 @@ export const buildAssignmentLeaf = (
     actionNode:
       teamAction ??
       (issueUrl ? (
-        <a
-          href={issueUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="text-sm font-medium text-sky-600 hover:text-sky-700 dark:text-sky-400"
-        >
+        <TextLink href={issueUrl} target="_blank" rel="noreferrer" className="text-sm font-medium">
           Open {rowWeb.terms.issue}
-        </a>
+        </TextLink>
       ) : null),
     children: resourceLeaves({ pages: a.pages, slides: a.slides }, level + 1, `a-${a.id}`, ctx),
   };

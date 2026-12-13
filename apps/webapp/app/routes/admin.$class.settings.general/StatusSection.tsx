@@ -1,4 +1,5 @@
-import { App, Radio, Button } from 'antd';
+import { App, Radio } from 'antd';
+import { Button } from '@classmoji/ui-components';
 import { SettingSection } from '~/components';
 
 type Status = 'ACTIVE' | 'LOCKED' | 'UNPUBLISHED';

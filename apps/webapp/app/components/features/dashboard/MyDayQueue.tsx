@@ -1,7 +1,6 @@
 import { Card, Empty } from 'antd';
-import { Pill, type PillHue } from '@classmoji/ui-components';
+import { Avatar, Pill, type PillHue } from '@classmoji/ui-components';
 import { CardHeader } from '~/components';
-import UserAvatar from '~/components/shared/UserAvatar';
 
 export interface MyDayQueueRow {
   repositoryAssignmentId: string;
@@ -43,7 +42,7 @@ const MyDayQueue = ({ queue }: MyDayQueueProps) => {
                 className="flex items-center gap-3 py-2 min-w-0"
                 data-testid="my-day-row"
               >
-                <UserAvatar
+                <Avatar
                   login={row.studentLogin}
                   image={row.studentImage}
                   name={row.studentName}

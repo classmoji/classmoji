@@ -4,7 +4,6 @@ import { Link, redirect, useLocation, useNavigate } from 'react-router';
 import { Dropdown } from 'antd';
 import { navFromItem } from '~/utils/navFrom';
 import {
-  IconChevronLeft,
   IconChevronDown,
   IconExternalLink,
   IconFileText,
@@ -14,6 +13,7 @@ import { ClassmojiService } from '@classmoji/services';
 import { Pill } from '@classmoji/ui-components';
 import { openToStudents } from '@classmoji/utils';
 import type { Route } from './+types/route';
+import { BreadcrumbTrail } from '~/components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { gitContextFor } from '~/utils/gitWeb';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -321,28 +321,14 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
 
   return (
     <div className="min-h-full relative">
-      <nav
-        aria-label="Breadcrumb"
-        className="flex items-center gap-1.5 mt-2 mb-3 text-sm text-gray-500 dark:text-gray-400 flex-wrap"
-      >
-        <button
-          type="button"
-          onClick={() => navigate(backTo)}
-          className="hover:text-gray-800 dark:hover:text-gray-200"
-          aria-label={`Back to ${backLabel}`}
-        >
-          <IconChevronLeft size={16} className="shrink-0" />
-        </button>
-        <Link to={backTo} className="hover:text-gray-800 dark:hover:text-gray-200">
-          {backLabel}
-        </Link>
-        <span aria-hidden="true" className="text-gray-400 dark:text-gray-600">
-          ›
-        </span>
-        <span className="font-semibold text-gray-700 dark:text-gray-200 truncate max-w-[20rem]">
-          {assignment.title}
-        </span>
-      </nav>
+      <BreadcrumbTrail
+        onBack={() => navigate(backTo)}
+        backLabel={`Back to ${backLabel}`}
+        items={[
+          { key: 'root', label: backLabel, to: backTo },
+          { key: 'current', label: assignment.title },
+        ]}
+      />
 
       {/* Properties row: the same kind of facts line pages-in-window and the
           repository page use for their own status chip, specialised to what

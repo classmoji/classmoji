@@ -1,6 +1,7 @@
 import { Tooltip } from 'antd';
 import { Pill } from '@classmoji/ui-components';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import TextLink from '~/components/ui/links/TextLink';
 
 // Shared display for an autograding run, reused by the instructor roster table
 // (compact pill) and the student's own repo page (full card). Classmoji shows
@@ -153,14 +154,14 @@ const AutogradingResultCard = ({
 
       {url && (
         <div className="mt-4 flex items-center justify-end">
-          <a
+          <TextLink
             href={url}
             target="_blank"
             rel="noreferrer"
-            className="shrink-0 text-xs font-medium text-blue-600 hover:text-blue-700"
+            className="shrink-0 text-xs font-medium"
           >
             View run →
-          </a>
+          </TextLink>
         </div>
       )}
     </div>

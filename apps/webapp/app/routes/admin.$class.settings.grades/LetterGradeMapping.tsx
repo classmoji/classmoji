@@ -1,11 +1,10 @@
-import { Input, InputNumber, Button, Table, Popconfirm, Space } from 'antd';
+import { Input, InputNumber, Button as AntdButton, Table, Popconfirm, Space } from 'antd';
 import { useState } from 'react';
 
-import { DeleteOutlined } from '@ant-design/icons';
-
 import { SettingSection } from '~/components';
-import { useCallout, Pill, type PillHue } from '@classmoji/ui-components';
+import { Button, useCallout, Pill, type PillHue } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
+import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 
 const GRADE_HUE: Record<string, PillHue> = { A: 'mint', B: 'indigo', C: 'honey', D: 'amber' };
 
@@ -149,14 +148,12 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
     {
       title: '',
       key: 'actions',
-      width: 48,
+      width: 120,
       render: (_: unknown, record: LetterGradeMap) => (
-        <Button
-          type="text"
-          icon={<DeleteOutlined />}
-          onClick={() => deleteMapping(record)}
-          className="text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
-          size="small"
+        <TableActionButtons
+          onDelete={() => deleteMapping(record)}
+          deleteConfirmTitle="Delete mapping"
+          deleteConfirmDescription="Are you sure you want to delete this grade mapping?"
         />
       ),
     },
@@ -183,12 +180,15 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
             </div>
             <Popconfirm
               title="Reset to defaults?"
-              description="This will remove all existing mappings and add the standard A-F scale."
+              description="This will delete all existing mappings and add the standard A-F scale."
               onConfirm={populateDefaults}
               okText="Yes, reset"
               cancelText="Cancel"
+              styles={{ root: { maxWidth: 300 } }}
+              okButtonProps={{ className: 'btn btn-sm btn-primary' }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
             >
-              <Button size="small">Populate Defaults</Button>
+              <AntdButton size="small">Populate Defaults</AntdButton>
             </Popconfirm>
           </div>
           <div className="flex flex-wrap items-end gap-3">
@@ -211,7 +211,7 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
               />
               <Space.Addon>%</Space.Addon>
             </Space.Compact>
-            <Button type="primary" onClick={createLetterGradeMapping}>
+            <Button variant="primary" onClick={createLetterGradeMapping}>
               Add
             </Button>
           </div>

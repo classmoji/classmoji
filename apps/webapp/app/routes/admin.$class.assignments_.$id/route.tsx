@@ -1,14 +1,15 @@
-import { Button, Dropdown, Tooltip } from 'antd';
+import { Dropdown, Tooltip } from 'antd';
+import { Button, Panel, Pill } from '@classmoji/ui-components';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconDotsVertical, IconEyeOff, IconRobot } from '@tabler/icons-react';
+import { IconEyeOff, IconRobot } from '@tabler/icons-react';
+import IconMore from '~/components/ui/buttons/IconMore';
 import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { Pill } from '@classmoji/ui-components';
-import { SearchInput } from '~/components';
+import { BreadcrumbTrail, SearchInput, SegmentedControl } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import GradesReleasedControl, {
   pendingGradeRelease,
@@ -28,7 +29,6 @@ import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { withContributions } from '~/utils/repoContributions.server';
 import { recordView } from '~/utils/viewAudit.server';
-import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { canMutate } from '~/utils/mutationRefusal.server';
 import { staffFeedbackView } from '~/utils/submissionFeedback';
 import { navFromItem } from '~/utils/navFrom';
@@ -229,10 +229,10 @@ const FILTERS: Array<{ key: SubmissionFilter; label: string }> = [
 ];
 
 const Stat = ({ label, value, tone }: { label: string; value: React.ReactNode; tone?: string }) => (
-  <div className="rounded-2xl bg-panel ring-1 ring-line px-4 py-3 flex flex-col gap-0.5">
+  <Panel className="px-4 py-3 flex flex-col gap-0.5">
     <span className="text-xs font-medium text-ink-3">{label}</span>
     <span className={`text-xl font-bold tabular-nums ${tone ?? 'text-ink-1'}`}>{value}</span>
-  </div>
+  </Panel>
 );
 
 const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
@@ -422,36 +422,25 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
   return (
     <div className="min-h-full relative">
       {/* Breadcrumb */}
-      <nav
-        aria-label="Breadcrumb"
-        className="flex items-center gap-2 mt-2 mb-3 text-sm text-ink-2 flex-wrap"
-      >
-        <button
-          type="button"
-          onClick={() => navigate(backTo)}
-          className="hover:text-ink-1"
-          aria-label={`Back to ${backLabel.toLowerCase()}`}
-        >
-          <IconChevronLeft size={18} />
-        </button>
-        <Link to={backTo} className="hover:text-ink-1">
-          {backLabel}
-        </Link>
-        <span className="text-ink-3">/</span>
-        {/* Only the module this assignment is reached FROM is worth a crumb:
-            show it when navFrom is unset (Modules is this page's own default)
-            or explicitly 'modules', never when it names another section. */}
-        {(!navFrom || navFrom.section === 'modules') && (
-          <>
-            <span className="truncate max-w-[16rem]">{assignment.module.title}</span>
-            <span className="text-ink-3">/</span>
-          </>
-        )}
-        <span className="font-semibold text-ink-1">{assignment.title}</span>
-        <Pill hue={assignment.is_published ? 'mint' : 'honey'} className="ml-1">
-          {assignment.is_published ? 'Published' : 'Draft'}
-        </Pill>
-      </nav>
+      <BreadcrumbTrail
+        onBack={() => navigate(backTo)}
+        backLabel={`Back to ${backLabel.toLowerCase()}`}
+        items={[
+          { key: 'root', label: backLabel, to: backTo },
+          // Only the module this assignment is reached FROM is worth a crumb:
+          // show it when navFrom is unset (Modules is this page's own default)
+          // or explicitly 'modules', never when it names another section.
+          ...(!navFrom || navFrom.section === 'modules'
+            ? [{ key: 'module', label: assignment.module.title }]
+            : []),
+          { key: 'current', label: assignment.title },
+        ]}
+        action={
+          <Pill hue={assignment.is_published ? 'mint' : 'honey'} className="ml-1">
+            {assignment.is_published ? 'Published' : 'Draft'}
+          </Pill>
+        }
+      />
 
       {/* Header: facts on the left, controls on the right */}
       <div className="flex items-start justify-between gap-4 mb-4 flex-wrap">
@@ -545,7 +534,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             >
               Assign graders
             </Button>
-            <Button type="primary" onClick={() => setEditing(true)}>
+            <Button variant="primary" onClick={() => setEditing(true)}>
               Edit assignment
             </Button>
             <Dropdown
@@ -553,7 +542,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
               placement="bottomRight"
               menu={{ items: moreItems, onClick: onMoreClick }}
             >
-              <Button aria-label="More actions" icon={<IconDotsVertical size={16} />} />
+              <IconMore label="More actions" />
             </Dropdown>
           </div>
         )}
@@ -585,31 +574,12 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
 
       {/* Toolbar */}
       <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
-        <div
-          role="tablist"
-          aria-label="Filter submissions"
-          className="flex gap-1 p-1 rounded-lg bg-stone-100 dark:bg-neutral-800"
-        >
-          {FILTERS.map(f => (
-            <button
-              key={f.key}
-              type="button"
-              role="tab"
-              aria-selected={filter === f.key}
-              onClick={() => setFilter(f.key)}
-              className={`h-7 px-2.5 rounded-md text-xs font-medium transition-colors ${
-                filter === f.key
-                  ? 'bg-white dark:bg-neutral-900 text-ink-1 ring-1 ring-line'
-                  : 'text-ink-2 hover:text-ink-1'
-              }`}
-            >
-              {f.label}
-              <span className="ml-1.5 tabular-nums text-gray-400 dark:text-gray-500">
-                {filterCounts[f.key]}
-              </span>
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          items={FILTERS.map(f => ({ key: f.key, label: f.label, count: filterCounts[f.key] }))}
+          activeKey={filter}
+          onChange={setFilter}
+          ariaLabel="Filter submissions"
+        />
         <SearchInput
           query={query}
           setQuery={setQuery}
@@ -621,7 +591,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
         />
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-2 sm:p-3 overflow-x-auto">
+      <Panel className="p-2 sm:p-3 overflow-x-auto">
         <SubmissionsTable
           autogradingEnabled={autogradingTestCount > 0}
           repositoryType={repository.type}
@@ -637,7 +607,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           canWriteFeedback={canWriteFeedback}
           total={rows.length}
         />
-      </div>
+      </Panel>
 
       <AssignmentFormModal
         open={editing}

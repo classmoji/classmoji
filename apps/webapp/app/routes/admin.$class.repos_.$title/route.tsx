@@ -1,16 +1,10 @@
 import { Button, Tooltip, Select } from 'antd';
-import {
-  IconFolder,
-  IconChevronLeft,
-  IconRobot,
-  IconEyeOff,
-  IconWorld,
-  IconLoader2,
-} from '@tabler/icons-react';
+import { IconFolder, IconRobot, IconEyeOff, IconWorld, IconLoader2 } from '@tabler/icons-react';
 import { useParams, useNavigate, useLocation, Outlet } from 'react-router';
 import { useState } from 'react';
-import { Pill } from '@classmoji/ui-components';
+import { Panel, Pill } from '@classmoji/ui-components';
 import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
+import { BackButton } from '~/components';
 
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -113,14 +107,10 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
       {/* Header */}
       <div className="flex items-center justify-between mt-2 mb-3 gap-3 flex-wrap">
         <div className="flex items-center gap-2 text-ink-2">
-          <button
-            type="button"
+          <BackButton
             onClick={() => navigate(`/${rolePrefix}/${classSlug}/repos`)}
-            className="hover:text-ink-1"
-            aria-label={`Back to ${terms.repos}`}
-          >
-            <IconChevronLeft size={18} />
-          </button>
+            label={`Back to ${terms.repos}`}
+          />
           <IconFolder size={18} className="text-gray-400" />
           <button
             type="button"
@@ -243,7 +233,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
           canEdit={canEdit}
         />
 
-        <div className="rounded-2xl bg-panel ring-1 ring-line p-2 sm:p-3">
+        <Panel className="p-2 sm:p-3">
           <SubmissionsTable
             repositoryType={repository!.type}
             assignments={assignmentRows}
@@ -254,7 +244,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
             org={gitOrgLogin ?? ''}
             contributors={contributors}
           />
-        </div>
+        </Panel>
       </div>
 
       <LinkedPages classSlug={classSlug} pages={linkedPages} />

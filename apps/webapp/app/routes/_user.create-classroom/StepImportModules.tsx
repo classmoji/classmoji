@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { Select, Switch, Avatar, Empty, Button, Tag, Checkbox } from 'antd';
+import { Select, Switch, Avatar, Empty, Tag, Checkbox } from 'antd';
+import { TextLink } from '~/components';
 import {
   EditOutlined,
   BookOutlined,
   FileTextOutlined,
   QuestionCircleOutlined,
 } from '@ant-design/icons';
+import { Button } from '@classmoji/ui-components';
 import FreePlanCopyNotice from './FreePlanCopyNotice';
 import ModuleSelectionDrawer from './ModuleSelectionDrawer';
 import { quizzesToImport } from './utils';
@@ -202,11 +204,11 @@ const StepImportModules = ({
                   <div className="flex items-center justify-between mb-3">
                     <span className="font-medium">Repositories to Import</span>
                     <Button
-                      type="link"
-                      icon={<EditOutlined />}
+                      variant="ghost"
+                      className="btn-sm !px-0"
                       onClick={() => setDrawerOpen(true)}
-                      className="p-0"
                     >
+                      <EditOutlined />
                       Select Repositories
                     </Button>
                   </div>
@@ -233,13 +235,7 @@ const StepImportModules = ({
                     <>
                       <div className="text-gray-500 text-sm">
                         No repositories selected.{' '}
-                        <button
-                          type="button"
-                          onClick={() => setDrawerOpen(true)}
-                          className="text-blue-500 hover:underline"
-                        >
-                          Select repositories
-                        </button>
+                        <TextLink onClick={() => setDrawerOpen(true)}>Select repositories</TextLink>
                       </div>
                       {/* The modules bring quizzes without any repository. */}
                       {quizTag && <div className="mt-2 flex flex-wrap gap-2">{quizTag}</div>}

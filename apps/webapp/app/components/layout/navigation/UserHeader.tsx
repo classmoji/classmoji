@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useRouteLoaderData } from 'react-router';
 import { useUser } from '~/hooks';
-import { Logo, IconDocs, IconChevron } from '@classmoji/ui-components';
+import { Button, Logo, IconDocs } from '@classmoji/ui-components';
 import ProfileDropdown from '~/components/features/profile/ProfileDropdown';
+import NavIconButton from './NavIconButton';
+import ProfilePillTrigger from './ProfilePillTrigger';
 import SupportModal from '~/components/features/support/SupportModal';
 import {
   NotificationBell,
@@ -48,23 +50,20 @@ const UserHeader = () => {
           </Link>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
               onClick={() => setSupportOpen(true)}
-              className="inline-flex h-9 items-center rounded-lg border-none bg-transparent px-2.5 text-sm font-medium text-ink-2 hover:bg-nav-hover hover:text-ink-0 transition-colors cursor-pointer whitespace-nowrap"
+              className="btn-sm whitespace-nowrap"
             >
-              Help &amp; Feedback
-            </button>
-            <button
-              type="button"
+              Help & Feedback
+            </Button>
+            <NavIconButton
+              icon={IconDocs}
               title="Help & docs"
-              className="w-9 h-9 rounded-lg grid place-items-center text-ink-3 hover:bg-nav-hover transition-colors cursor-pointer border-none bg-transparent"
               onClick={() =>
                 window.open('https://classmoji.io/docs', '_blank', 'noopener,noreferrer')
               }
-            >
-              <IconDocs size={16} />
-            </button>
+            />
             <span data-onboarding="bell" className="inline-flex">
               <NotificationBell
                 initialItems={layoutData?.notifications ?? []}
@@ -74,30 +73,12 @@ const UserHeader = () => {
             </span>
 
             <ProfileDropdown>
-              <button
-                type="button"
-                data-onboarding="profile"
-                className="flex items-center gap-2 py-0.5 pl-0.5 pr-2.5 rounded-full border border-line bg-panel hover:bg-panel-hover cursor-pointer ml-1 transition-colors text-sm"
-              >
-                {user?.avatar_url ? (
-                  <img
-                    src={user.avatar_url}
-                    alt={user?.name ?? user?.login ?? 'User'}
-                    className="w-7 h-7 rounded-full"
-                  />
-                ) : (
-                  <span
-                    className="w-7 h-7 rounded-full grid place-items-center text-white text-xs font-semibold"
-                    style={{
-                      background:
-                        'linear-gradient(135deg, oklch(80% 0.1 310), oklch(60% 0.18 310))',
-                    }}
-                  >
-                    {initials}
-                  </span>
-                )}
-                <IconChevron size={13} />
-              </button>
+              <ProfilePillTrigger
+                avatarUrl={user?.avatar_url}
+                avatarAlt={user?.name ?? user?.login ?? 'User'}
+                initials={initials}
+                dataOnboarding="profile"
+              />
             </ProfileDropdown>
           </div>
         </div>

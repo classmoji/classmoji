@@ -1,10 +1,9 @@
 import { useLocation, useNavigate } from 'react-router';
-import { Table, Popconfirm, Tooltip } from 'antd';
-import { IconTrash } from '@tabler/icons-react';
+import { Table, Tooltip } from 'antd';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher } from '~/hooks';
-import { useCallout, Pill } from '@classmoji/ui-components';
+import { useCallout, Panel, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 
 interface Student {
@@ -153,7 +152,24 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
       key: 'name',
       width: 240,
       render: (_: unknown, student: Student) => {
-        return <UserThumbnailView user={student} />;
+        // The report the name opens is staff-only (canManage, not isOwner —
+        // see the Actions column) and doesn't exist for a pending invite.
+        return (
+          <UserThumbnailView
+            user={student}
+            onClick={
+              canManage && !student._isInvite
+                ? () => {
+                    if (student.login) {
+                      navigate(`${pathname}/${student.login}`);
+                    } else {
+                      callout.show({ variant: 'error', title: 'Student has not accepted invite.' });
+                    }
+                  }
+                : undefined
+            }
+          />
+        );
       },
     },
     ...contactColumns,
@@ -173,51 +189,29 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
         // For invites, only show Remove action
         if (student._isInvite) {
           return (
-            <Popconfirm
-              title="Remove Invite"
-              description="Are you sure you want to remove this invite?"
-              onConfirm={() => removeStudent(student)}
-              okButtonProps={{ danger: true }}
-              okText="Remove"
-              cancelText="Cancel"
-            >
-              <div className="flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer">
-                <IconTrash size={16} />
-                <span>Remove</span>
-              </div>
-            </Popconfirm>
+            <TableActionButtons
+              onDelete={() => removeStudent(student)}
+              deleteLabel="Remove"
+              deleteConfirmTitle="Remove Invite"
+              deleteConfirmDescription="Are you sure you want to remove this invite?"
+            />
           );
         }
 
         return (
           <TableActionButtons
-            onView={() => {
-              if (student.login) {
-                navigate(`${pathname}/${student.login}`);
-              } else callout.show({ variant: 'error', title: 'Student has not accepted invite.' });
-            }}
-          >
-            <Popconfirm
-              title="Remove Student"
-              description="Are you sure you want to remove this student? This action cannot be undone."
-              onConfirm={() => removeStudent(student)}
-              okButtonProps={{ danger: true }}
-              okText="Remove"
-              cancelText="Cancel"
-            >
-              <div className="flex items-center gap-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 cursor-pointer">
-                <IconTrash size={16} />
-                <span>Remove</span>
-              </div>
-            </Popconfirm>
-          </TableActionButtons>
+            onDelete={() => removeStudent(student)}
+            deleteLabel="Remove"
+            deleteConfirmTitle="Remove Student"
+            deleteConfirmDescription="Are you sure you want to remove this student? This action cannot be undone."
+          />
         );
       },
     },
   ];
 
   return (
-    <div className="rounded-2xl bg-panel ring-1 ring-line shadow-sm p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+    <Panel className="shadow-sm p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
       <Table
         columns={columns}
         dataSource={students}
@@ -233,19 +227,21 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
         }}
         locale={{
           emptyText: query ? (
-            <div className="text-center py-8 text-ink-3">
-              <div className="font-medium">No students found matching &apos;{query}&apos;</div>
-              <div className="text-sm">Try adjusting your search terms.</div>
+            <div className="text-center py-8">
+              <div className="font-medium text-ink-3">
+                No students found matching &apos;{query}&apos;
+              </div>
+              <div className="text-sm text-ink-4">Try adjusting your search terms.</div>
             </div>
           ) : (
-            <div className="text-center py-8 text-ink-3">
-              <div className="font-medium">No students enrolled yet</div>
-              <div className="text-sm">Add your first student to get started.</div>
+            <div className="text-center py-8">
+              <div className="font-medium text-ink-3">No students enrolled yet</div>
+              <div className="text-sm text-ink-4">Add your first student to get started.</div>
             </div>
           ),
         }}
       />
-    </div>
+    </Panel>
   );
 };
 

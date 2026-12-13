@@ -241,8 +241,8 @@ const renderPage = (
   );
 
 describe('the module detail page’s Delete button', () => {
-  // antd's Button wraps its label in a span.
-  const hasDelete = (html: string) => />Delete<\/span>/.test(html);
+  // The shared Button renders its icon, then the label as a bare text node.
+  const hasDelete = (html: string) => /<\/svg>Delete<\/button>/.test(html);
 
   it('is not rendered for a module that lists some assignments and owns others', () => {
     const html = renderPage({

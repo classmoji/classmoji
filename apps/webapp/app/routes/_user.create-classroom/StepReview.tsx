@@ -296,7 +296,7 @@ const StepReview = ({
                 </Pill>
               </div>
             )}
-            <div className="pt-2 border-t border-gray-200 dark:border-neutral-700 text-sm text-gray-500">
+            <div className="pt-2 border-t border-line text-sm text-gray-500">
               All deadlines will be cleared.{' '}
               {quizzesOffered ? 'Repositories and quizzes' : 'Repositories'} will start unpublished.
             </div>

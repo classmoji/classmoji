@@ -12,7 +12,8 @@ vi.mock('react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('react-router')>()),
   useParams: () => ({ class: 'cs52' }),
 }));
-vi.mock('~/components', () => ({
+vi.mock('~/components', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/components')>()),
   SettingSection: ({
     title,
     extra,

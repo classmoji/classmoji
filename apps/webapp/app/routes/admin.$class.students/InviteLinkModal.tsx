@@ -85,7 +85,8 @@ const InviteLinkModal = ({
               title="Reset the invite link?"
               description="The current link stops working right away."
               okText="Reset"
-              okButtonProps={{ danger: true }}
+              okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+              cancelButtonProps={{ className: 'btn btn-sm' }}
               onConfirm={() => update({ reset: true })}
             >
               <Button size="small" disabled={busy}>
