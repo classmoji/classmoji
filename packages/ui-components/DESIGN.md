@@ -37,6 +37,11 @@ the same brand values — intentional, not a gap. AGENTS.md's **Standard Page La
 page header + floating-card) is the other written UI convention in this codebase, built on
 `PageTitle` and `Panel` directly (Components below).
 
+Pick a component by what it's documented to be *for*, never by what it merely looks like. Two
+components can render near-identically (a pill-shaped link vs. a pill-shaped button) while being
+scoped to unrelated uses — read the Components entry's stated scope before reusing it somewhere
+that only matches its appearance.
+
 ## Colors
 
 Every family has a light and dark value (`tokens.css` `:root` vs `html.dark`); use the
@@ -74,13 +79,13 @@ token/class/utility, never the literal hex, so dark mode comes free.
 
 ### The pill color system
 
-Every status, role and content-type badge reads one of a 7-hue token set (Neutral, Honey, Mint,
-Amber, Rose, Indigo, Orchid), each a light/dark `bg`/`ink` pair in `tokens.css` as a literal
+Every status, role and content-type badge reads one of an 8-hue token set (Neutral, Honey, Mint,
+Amber, Rose, Indigo, Orchid, Teal), each a light/dark `bg`/`ink` pair in `tokens.css` as a literal
 `oklch()`. Reference the named variable (`var(--mint-bg)`) or its Tailwind utility
-(`bg-mint-bg`/`text-mint-ink`) — never copy the raw `oklch()` value into component code. Teal is an
-8th hue scoped to
-`EventChip`'s month view (Lab/Section) and never offered elsewhere. A hue says **what kind of thing
-or state** something is, never how urgent it is; a new status or kind with no fit here is a real
+(`bg-mint-bg`/`text-mint-ink`) — never copy the raw `oklch()` value into component code. Teal is
+scoped to Lab/Section wherever that kind is badged (`EventChip`'s month view, the dashboard
+daybook's meeting cards) and never offered for anything else. A hue says **what kind of thing or
+state** something is, never how urgent it is; a new status or kind with no fit here is a real
 gap — extend the token file, don't borrow an unrelated hue or a raw hex.
 
 Every badge is `Pill` (Components below) — one shape: borderless, fully rounded, content's own
@@ -99,7 +104,7 @@ tailwind.css`) — change both together.
 | Rose | `--rose-bg/-bord/-ink` | danger / error / denied; Owner role; (EventChip) Deadline; (TokensLog) Removal |
 | Indigo | `--indigo-bg/-bord/-ink` | informational / scheduled / preparing / in-progress / in-review; Assistant role; (EventChip) Lecture; (TokensLog) Refund |
 | Orchid | `--orchid-bg/-bord/-ink` | special / Pro / adjusted / late-waived; Form content; Teacher role; (EventChip) Office Hours |
-| Teal | `--teal-bg/-bord/-ink` | `EventChip`'s month view only — Lab, Section. Never offered elsewhere. |
+| Teal | `--teal-bg/-bord/-ink` | Lab, Section wherever that kind is badged (`EventChip`'s month view, the daybook's meeting cards). Never offered elsewhere. |
 
 Content-type coursework tags (`CourseworkTypeTag`/`CourseworkStatusPill`, Components below) read
 only three of these hues — `REPO`/`QUIZ`/`FORM` are the only real assignment types. The EventChip
