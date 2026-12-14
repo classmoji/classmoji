@@ -71,8 +71,7 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
       .join('; ');
   }
 
-  const sessionFor = (cookie: string) =>
-    auth.api.getSession({ headers: new Headers({ cookie }) });
+  const sessionFor = (cookie: string) => auth.api.getSession({ headers: new Headers({ cookie }) });
 
   it('baseline: without a bump, the cached session outlives its deleted row', async () => {
     const cookie = await signIn();
@@ -99,7 +98,11 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
     const mine = await signIn();
     expect((await sessionFor(other))?.user.id).toBe(userId);
     await auth.api.changePassword({
-      body: { currentPassword: PASSWORD, newPassword: 'epoch-password-456', revokeOtherSessions: true },
+      body: {
+        currentPassword: PASSWORD,
+        newPassword: 'epoch-password-456',
+        revokeOtherSessions: true,
+      },
       headers: new Headers({ cookie: mine, origin: process.env.WEBAPP_URL! }),
     });
     expect(await sessionFor(other)).toBeNull();

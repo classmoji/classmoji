@@ -90,7 +90,10 @@ const publicMembers = (jwk: JWK, kid: string): JWK => ({
   use: 'sig',
 });
 
-type ToolKeyDb = Pick<ReturnType<typeof getPrisma>, 'ltiToolKey' | 'platformAuditLog' | '$transaction'>;
+type ToolKeyDb = Pick<
+  ReturnType<typeof getPrisma>,
+  'ltiToolKey' | 'platformAuditLog' | '$transaction'
+>;
 
 export interface ToolKeyView {
   id: string;
