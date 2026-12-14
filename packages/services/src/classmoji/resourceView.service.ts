@@ -379,15 +379,22 @@ const hrefFor = (
 ): { href: string; external: boolean } => {
   switch (kind) {
     case 'page':
-      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/pages/${id}`, external: false };
+      // `?from=dashboard`: the page/assignment/quiz detail screens each read
+      // this (`~/utils/navFrom.ts`, a webapp-local convention this shared
+      // package can't import) to breadcrumb back to the dashboard instead of
+      // their own default (the Pages/Assignments/Quizzes list).
+      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/pages/${id}?from=dashboard`, external: false };
     case 'slide':
       // Slides is a separate app/origin; it records its own views directly
       // as `slides/<id>` (see apps/slides/app/routes/$slideId/route.tsx).
       return { href: `${ctx.slidesUrl}/${id}`, external: true };
     case 'assignment':
-      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/assignments/${id}`, external: false };
+      return {
+        href: `/${ctx.rolePrefix}/${ctx.classSlug}/assignments/${id}?from=dashboard`,
+        external: false,
+      };
     case 'quiz':
-      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/quizzes/${id}`, external: false };
+      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/quizzes/${id}?from=dashboard`, external: false };
     case 'form':
       // Forms live entirely on the pages app's own origin, keyed by slug, not
       // id (see apps/pages/app/forms/fill/fill.tsx's own recordView call).

@@ -481,8 +481,8 @@ const StudentDashboard = ({ loaderData }: Route.ComponentProps) => {
                 resourceContext={d.resourceContext}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
-                <FeedbackResubmitCard feedback={d.feedback} resubmits={d.resubmits} />
                 <RecentlyViewedCard items={d.recentlyViewed} />
+                <FeedbackResubmitCard feedback={d.feedback} resubmits={d.resubmits} />
               </div>
             </div>
           )}

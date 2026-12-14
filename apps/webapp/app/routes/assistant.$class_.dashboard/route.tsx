@@ -279,12 +279,12 @@ const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {
                 draftResources={d.draftResources}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
+                <RecentlyViewedCard items={d.recentlyViewed} />
                 <GradingQueueCard
                   queue={d.queue}
                   regradeRequests={d.regradeRequests}
                   gradingHref={gradingHref}
                 />
-                <RecentlyViewedCard items={d.recentlyViewed} />
               </div>
             </div>
           )}

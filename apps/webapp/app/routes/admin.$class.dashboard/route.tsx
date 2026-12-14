@@ -395,12 +395,12 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                 unpublishedSoon={isOwner ? d.unpublishedSoon : []}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
+                <RecentlyViewedCard items={d.recentlyViewed} />
                 <GradingOverviewCard
                   gradingProgress={d.gradingProgress}
                   regradeRequests={d.regradeRequests}
                   gradingHref={gradingHref}
                 />
-                <RecentlyViewedCard items={d.recentlyViewed} />
               </div>
             </div>
           )}
