@@ -68,6 +68,8 @@ const SERVICE_FILE = 'packages/services/src/classmoji/classroomMembership.servic
 const READERS = [
   'findByClassroomAndUser',
   'findStudentByLoginInClassroom',
+  'findStudentByIdInClassroom',
+  'findStudentsWithGitLogin',
   'findByUserId',
   'findByClassroomId',
   'findStudents',

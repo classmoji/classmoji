@@ -124,15 +124,15 @@ export const findByClassroomAndUser = async (
   // A person may hold several rows here (a class creator holds every role):
   // answer the highest-role one, never whichever row the database returns first.
   const rows = await getPrisma().classroomMembership.findMany({
-      where: {
-        classroom_id: classroomId,
-        user_id: userId,
-        ...rolesFilter,
-      },
-      include: {
-        user: { include: GIT_IDENTITY },
-        classroom: true,
-      },
+    where: {
+      classroom_id: classroomId,
+      user_id: userId,
+      ...rolesFilter,
+    },
+    include: {
+      user: { include: GIT_IDENTITY },
+      classroom: true,
+    },
   });
   const highest = rows.reduce<(typeof rows)[number] | null>(
     (best, row) =>
@@ -169,30 +169,112 @@ export const findByClassroomAndUser = async (
  */
 export const findStudentByLoginInClassroom = async (classroomId: string, login: string) => {
   const scope = await findClassroomGitScope(classroomId);
-  const provider = gitScopeProvider(scope);
   const membership = await getPrisma().classroomMembership.findFirst({
     where: {
       classroom_id: classroomId,
       role: 'STUDENT',
       user: whereGitUsername(login, scope),
     },
+    select: studentReportSelect(),
+  });
+  return membership && toStudentReport(membership, gitScopeProvider(scope));
+};
+
+/** What the two student report lookups select (built per call, not at import). */
+const studentReportSelect = () =>
+  ({
+    id: true,
+    comment: true,
+    letter_grade: true,
+    // Pending or accepted: the report offers no quiz late shield while pending.
+    has_accepted_invite: true,
+    is_test_student: true,
+    user: {
+      // `school_id` is owner-only contact info (see
+      // apps/webapp/app/utils/studentFields.server.ts). Selected here because
+      // the student detail drawer shows it, but callers still choose what to
+      // return — the grades drawer projects it away.
+      select: {
+        id: true,
+        name: true,
+        image: true,
+        school_id: true,
+        lti_created_at: true,
+        ...GIT_IDENTITY,
+      },
+    },
+  }) as const;
+
+type StudentReportRow = Prisma.ClassroomMembershipGetPayload<{
+  select: ReturnType<typeof studentReportSelect>;
+}>;
+
+/** A report row with the identity flattened to `login` and `launch_only`. */
+const toStudentReport = (membership: StudentReportRow, provider: string) => {
+  const { lti_created_at, ...user } = membership.user;
+  return {
+    ...membership,
+    user: { ...withLogin(user, provider), launch_only: lti_created_at !== null },
+  };
+};
+
+/**
+ * Find one STUDENT membership in a classroom by the student's user id, with the
+ * same projection as `findStudentByLoginInClassroom`. The report a staff link
+ * opens by id: a learner an LMS launch enrolled has no git login to look up.
+ * Scoped by the classroom and pinned to the STUDENT role, so an id from another
+ * classroom, or a staff member's, answers null.
+ */
+export const findStudentByIdInClassroom = async (classroomId: string, userId: string) => {
+  const provider = await findClassroomGitProvider(classroomId);
+  const membership = await getPrisma().classroomMembership.findFirst({
+    where: { classroom_id: classroomId, role: 'STUDENT', user_id: userId },
+    select: studentReportSelect(),
+  });
+  return membership && toStudentReport(membership, provider);
+};
+
+/**
+ * The students of a classroom who can own a repository there: a git account on
+ * the classroom's provider (on a self-managed Gitlab, on its server), read in
+ * the query itself. A learner an LMS launch enrolled, or a Gitlab classroom's
+ * student with no Gitlab account yet, is no row, so the repository tasks (repo
+ * creation, the hourly release, Sync) do no work for them, however many there
+ * are. `login` is the username on that provider. `acceptedOnly` keeps students
+ * who accepted their invite.
+ */
+export const findStudentsWithGitLogin = async (
+  classroomId: string,
+  { acceptedOnly = false }: { acceptedOnly?: boolean } = {}
+): Promise<Array<{ id: string; login: string; has_accepted_invite: boolean }>> => {
+  const scope = await findClassroomGitScope(classroomId);
+  const provider = gitScopeProvider(scope);
+  const providerId = provider.toLowerCase();
+  const account =
+    providerId === 'gitlab' && scope && typeof scope === 'object'
+      ? { provider_id: providerId, gitlab_instance_id: scope.gitlab_instance_id ?? '' }
+      : { provider_id: providerId };
+  const memberships = await getPrisma().classroomMembership.findMany({
+    where: {
+      classroom_id: classroomId,
+      role: 'STUDENT',
+      ...(acceptedOnly ? { has_accepted_invite: true } : {}),
+      user: { accounts: { some: { ...account, username: { not: null } } } },
+    },
     select: {
-      id: true,
-      comment: true,
-      letter_grade: true,
-      // Pending or accepted: the report offers no quiz late shield while pending.
       has_accepted_invite: true,
-      is_test_student: true,
       user: {
-        // `school_id` is owner-only contact info (see
-        // apps/webapp/app/utils/studentFields.server.ts). Selected here because
-        // the student detail drawer shows it, but callers still choose what to
-        // return — the grades drawer projects it away.
-        select: { id: true, name: true, image: true, school_id: true, ...GIT_IDENTITY },
+        select: {
+          id: true,
+          accounts: { where: account, select: { username: true }, take: 1 },
+        },
       },
     },
   });
-  return membership ? { ...membership, user: withLogin(membership.user, provider) } : null;
+  return memberships.flatMap(({ has_accepted_invite, user }) => {
+    const login = user.accounts[0]?.username;
+    return login ? [{ id: user.id, login, has_accepted_invite }] : [];
+  });
 };
 
 /**
@@ -729,7 +811,10 @@ export const countUserMembershipsInGitOrg = async (
       excludeRole === 'OWNER'
         ? {
             classroom_id: excludeClassroomId,
-            OR: [{ role: { in: rolesLeavingWith('OWNER') } }, { role: 'STUDENT', is_test_student: true }],
+            OR: [
+              { role: { in: rolesLeavingWith('OWNER') } },
+              { role: 'STUDENT', is_test_student: true },
+            ],
           }
         : { classroom_id: excludeClassroomId, role: excludeRole };
   } else if (excludeClassroomId) {
@@ -789,10 +874,10 @@ export const findUsersByRole = async (
 
   return memberships.map(
     ({ user, is_grader, has_accepted_invite, letter_grade, comment, is_test_student }) => ({
-    ...withLogin(user, provider),
-    is_grader,
-    has_accepted_invite,
-    letter_grade,
+      ...withLogin(user, provider),
+      is_grader,
+      has_accepted_invite,
+      letter_grade,
       comment,
       // The class creator's own "Student view" row: enrolled, but callers that
       // count or list real students drop it, and the UI tags it.

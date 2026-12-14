@@ -549,7 +549,16 @@ describe('findStudentByLoginInClassroom', () => {
         letter_grade: true,
         has_accepted_invite: true,
         is_test_student: true,
-        user: { select: { id: true, name: true, image: true, school_id: true, ...GIT_IDENTITY } },
+        user: {
+          select: {
+            id: true,
+            name: true,
+            image: true,
+            school_id: true,
+            lti_created_at: true,
+            ...GIT_IDENTITY,
+          },
+        },
       },
     });
   });
@@ -564,6 +573,7 @@ describe('findStudentByLoginInClassroom', () => {
         name: 'Ada',
         image: null,
         school_id: null,
+        lti_created_at: null,
         accounts: [{ provider_id: 'github', account_id: '1', username: 'ada' }],
       },
     });
@@ -576,6 +586,7 @@ describe('findStudentByLoginInClassroom', () => {
       image: null,
       school_id: null,
       login: 'ada',
+      launch_only: false,
     });
   });
 
