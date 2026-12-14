@@ -22,6 +22,10 @@ import type { Role } from "@classmoji/database/client";
 import * as auditService from "@classmoji/services/audit";
 import * as authEmailService from "@classmoji/services/auth-email";
 import { betterAuthOtpHash } from "@classmoji/services/address-code";
+import {
+  platformAdminIds,
+  roleIncludesAdmin,
+} from "@classmoji/services/staff-powers";
 import * as classroomService from "@classmoji/services/classroom";
 import * as classroomMembershipService from "@classmoji/services/classroom-membership";
 import * as githubUserTokenService from "@classmoji/services/github-user-token";
@@ -223,21 +227,9 @@ const isViewingAs = (sessions: readonly HookSession[]) =>
  * Read at module load, so changes need a restart. That is intentional — this is
  * deployment configuration, not runtime state.
  */
-export const PLATFORM_ADMIN_USER_IDS: string[] = (
-  process.env.PLATFORM_ADMIN_USER_IDS ?? ""
-)
-  .split(",")
-  .map((id) => id.trim())
-  .filter(Boolean);
+export const PLATFORM_ADMIN_USER_IDS: string[] = platformAdminIds();
 
-/**
- * Whether a `User.role` value (better-auth's admin plugin field, a
- * comma-separated list) names an admin role: any value that contains "admin",
- * in any case, so `admin`, `Admin` and `user,admin` all count.
- */
-export function roleIncludesAdmin(role: unknown): boolean {
-  return typeof role === "string" && /admin/i.test(role);
-}
+export { roleIncludesAdmin };
 
 /**
  * Whether this user may start "view as": platform admins only
