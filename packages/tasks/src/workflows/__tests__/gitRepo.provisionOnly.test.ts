@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
   findBySlugAndTitle: vi.fn(),
   findRepositoryById: vi.fn(),
   findClassroomBySlug: vi.fn(),
-  findUsersByRole: vi.fn(),
+  findStudentsWithGitLogin: vi.fn(),
   findTeamsByClassroomId: vi.fn(),
   setPublished: vi.fn(),
   assignmentUpdate: vi.fn(),
@@ -75,7 +75,9 @@ vi.mock('@classmoji/services', () => ({
       checkTemplate: (...a: unknown[]) => mocks.checkTemplate(...a),
     },
     classroom: { findBySlug: (...a: unknown[]) => mocks.findClassroomBySlug(...a) },
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
+    classroomMembership: {
+      findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
+    },
     team: { findByClassroomId: (...a: unknown[]) => mocks.findTeamsByClassroomId(...a) },
     assignment: { update: (...a: unknown[]) => mocks.assignmentUpdate(...a) },
     gitRepo: {
@@ -273,7 +275,7 @@ beforeEach(() => {
   mocks.findBySlugAndTitle.mockResolvedValue(repositoryRow());
   mocks.findRepositoryById.mockResolvedValue(repositoryRow());
   mocks.findClassroomBySlug.mockResolvedValue(classroomRow);
-  mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
+  mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
   mocks.findTeamsByClassroomId.mockResolvedValue([]);
   mocks.setPublished.mockResolvedValue(undefined);
   mocks.assignmentUpdate.mockResolvedValue(undefined);

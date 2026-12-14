@@ -19,7 +19,9 @@ const mocks = vi.hoisted(() => ({
   classroomFindById: vi.fn(),
   repositoryFindById: vi.fn(),
   repositoryFindByIdInClassroom: vi.fn(),
-  findUsersByRole: vi.fn(),
+  // The class's students, git login or not; the service reads those with one.
+  studentRoster: vi.fn(),
+  findStudentsWithGitLogin: vi.fn(),
   findGitReposByRepository: vi.fn(),
   findTagByClassroomIdAndName: vi.fn(),
   teamFindByTagId: vi.fn(),
@@ -36,7 +38,21 @@ vi.mock('@classmoji/services', () => ({
       findById: (...a: unknown[]) => mocks.repositoryFindById(...a),
       findByIdInClassroom: (...a: unknown[]) => mocks.repositoryFindByIdInClassroom(...a),
     },
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
+    classroomMembership: {
+      // The service's contract on the roster the test hands back: students
+      // with a git login, accepted ones only when asked.
+      findStudentsWithGitLogin: async (
+        classroomId: string,
+        opts: { acceptedOnly?: boolean } = {}
+      ) => {
+        mocks.findStudentsWithGitLogin(classroomId, opts);
+        const rows = (await mocks.studentRoster()) as {
+          login: string | null;
+          has_accepted_invite: boolean;
+        }[];
+        return rows.filter(r => r.login && (!opts.acceptedOnly || r.has_accepted_invite));
+      },
+    },
     gitRepo: {
       findByRepository: async (...a: unknown[]) => {
         // The service's `setUpOnly` read, on the rows the test hands back.
@@ -155,7 +171,7 @@ beforeEach(() => {
 
 describe('syncAssignment — individual repository', () => {
   beforeEach(() => {
-    mocks.findUsersByRole.mockResolvedValue([
+    mocks.studentRoster.mockResolvedValue([
       { id: 'u-has', login: 'has-repo', has_accepted_invite: true },
       { id: 'u-new', login: 'new-kid', has_accepted_invite: true },
       { id: 'u-pending', login: 'pending', has_accepted_invite: false },
@@ -170,7 +186,9 @@ describe('syncAssignment — individual repository', () => {
     const result = await sync();
     const sessionId = result.triggerSession.id;
 
-    expect(mocks.findUsersByRole).toHaveBeenCalledWith(CLASSROOM_ID, 'STUDENT');
+    expect(mocks.findStudentsWithGitLogin).toHaveBeenCalledWith(CLASSROOM_ID, {
+      acceptedOnly: true,
+    });
     expect(mocks.findGitReposByRepository).toHaveBeenCalledWith(SLUG, 'repo-1', {
       setUpOnly: true,
     });
@@ -229,7 +247,7 @@ describe('syncAssignment — individual repository', () => {
   });
 
   it('queues nothing and counts zero when every repo exists and has every released assignment', async () => {
-    mocks.findUsersByRole.mockResolvedValue([
+    mocks.studentRoster.mockResolvedValue([
       { id: 'u-has', login: 'has-repo', has_accepted_invite: true },
     ]);
     mocks.findGitReposByRepository.mockResolvedValue([

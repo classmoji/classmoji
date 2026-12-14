@@ -26,7 +26,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   findReadyForRelease: vi.fn(),
   findPublishedReleasedSince: vi.fn(),
-  findUsersByRole: vi.fn(),
+  findStudentsWithGitLogin: vi.fn(),
   ensureGitInstallation: vi.fn(),
   openAssignmentInExistingRepos: vi.fn(),
   createRepositoriesTriggerAndWait: vi.fn(),
@@ -47,7 +47,9 @@ vi.mock('@classmoji/services', () => ({
       findPublishedReleasedSince: (...a: unknown[]) => mocks.findPublishedReleasedSince(...a),
       updateWithPrevious: vi.fn(async () => ({ previous: { is_published: false }, updated: {} })),
     },
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
+    classroomMembership: {
+      findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
+    },
     team: { findByTagId: (...a: unknown[]) => mocks.findByTagId(...a) },
   },
   HelperService: {},
@@ -129,7 +131,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.findReadyForRelease.mockResolvedValue([]);
   mocks.findPublishedReleasedSince.mockResolvedValue([]);
-  mocks.findUsersByRole.mockResolvedValue([{ login: 'student-1' }]);
+  mocks.findStudentsWithGitLogin.mockResolvedValue([{ login: 'student-1' }]);
   mocks.ensureGitInstallation.mockImplementation(async (gitOrg: unknown) => gitOrg);
   mocks.openAssignmentInExistingRepos.mockImplementation(async () => ({
     queued: 3,

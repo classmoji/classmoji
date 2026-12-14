@@ -307,10 +307,12 @@ export const createRepositoriesTask = task({
       );
     }
     const { owner: templateOwner, repo: templateRepo } = templateRef;
-    const students: StudentRecord[] = await ClassmojiService.classroomMembership.findUsersByRole(
-      classroom.id,
-      'STUDENT'
-    );
+    // Students with a git login on the classroom's provider, read as such: a
+    // learner an LMS launch enrolled is no row (nobody can name them by login,
+    // and they have no account to own a repo), so they cost this run nothing.
+    const students: StudentRecord[] =
+      await ClassmojiService.classroomMembership.findStudentsWithGitLogin(classroom.id);
+    const studentByLogin = new Map(students.map(student => [student.login, student]));
     const teams: TeamRecord[] = await ClassmojiService.team.findByClassroomId(classroom.id);
 
     // GitLab: projects are named after, and shared with, each student's GitLab
@@ -338,10 +340,18 @@ export const createRepositoriesTask = task({
     // its row (it may be the class-specific one), so a re-run heals that repo
     // and never makes a second one under the usual name.
     const existingRepos = await ClassmojiService.gitRepo.storedNames(classroom.id, repository.id);
+    // The first stored row per owner, as a scan of the rows would find it.
+    const storedByOwner = new Map<string, string>();
+    for (const row of existingRepos) {
+      const key = row.student_id ? `s:${row.student_id}` : row.team_id ? `t:${row.team_id}` : null;
+      if (key && !storedByOwner.has(key)) storedByOwner.set(key, row.name);
+    }
     const storedNameFor = (owner: { student?: StudentRecord; team?: TeamRecord }) =>
-      existingRepos.find(row =>
-        owner.student ? row.student_id === owner.student.id : row.team_id === owner.team?.id
-      )?.name;
+      owner.student
+        ? storedByOwner.get(`s:${owner.student.id}`)
+        : owner.team
+          ? storedByOwner.get(`t:${owner.team.id}`)
+          : undefined;
 
     const reposData = uniqueLogins.flatMap(login => {
       // GitLab lowercases project paths; keep the stored name identical. (A
@@ -354,7 +364,7 @@ export const createRepositoriesTask = task({
       let ownerPart = login;
       let gitlabStudent: StudentRecord | undefined;
       if (gitlabUsernames) {
-        const student = students.find(s => s.login === login);
+        const student = studentByLogin.get(login);
         const gitLogin = student ? gitlabUsernames.get(student.id) : undefined;
         if (!student || !gitLogin) {
           logger.warn('Skipping repo creation: student has no Gitlab account connected', {
@@ -380,7 +390,7 @@ export const createRepositoriesTask = task({
       };
 
       if (repository.type === 'INDIVIDUAL') {
-        data.student = gitlabStudent ?? students.find(student => student.login === login);
+        data.student = gitlabStudent ?? studentByLogin.get(login);
         if (!data.student) {
           logger.warn('Skipping repo creation for unknown student login', {
             classroomSlug: org,

@@ -35,7 +35,7 @@ vi.mock('@classmoji/services', () => ({
       findReadyForRelease: vi.fn(),
       update: vi.fn(),
     },
-    classroomMembership: { findUsersByRole: vi.fn() },
+    classroomMembership: { findStudentsWithGitLogin: vi.fn() },
     team: { findByTagId: vi.fn() },
     gitRepo: { findByRepository: vi.fn(), recordPushTime: vi.fn() },
     gitRepoAssignment: {

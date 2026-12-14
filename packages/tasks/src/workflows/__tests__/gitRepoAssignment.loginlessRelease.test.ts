@@ -1,0 +1,207 @@
+/**
+ * The hourly release job in a class whose students have no git login (a
+ * class of learners an LMS launch enrolled, thousands of them in a MOOC).
+ * They are no row of `findStudentsWithGitLogin`, so the job does no work per
+ * learner: one read of the students with a login, no repository creation, no
+ * issue run, no provider call, no lookup of repos.
+ *
+ * Pinned:
+ *  - an unpublished INDIVIDUAL repository with no student able to own a repo
+ *    is published (as the web's Publish does with no students), its due
+ *    drafts are released, and the system row lists both, whatever the number
+ *    of learners;
+ *  - a repository another write published meanwhile is not listed as this
+ *    run's;
+ *  - an already published repository's due drafts open with no repo read;
+ *  - one Github student among the learners still gets the usual creation run.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  findReadyForRelease: vi.fn(),
+  findPublishedReleasedSince: vi.fn(),
+  findStudentsWithGitLogin: vi.fn(),
+  findUsersByRole: vi.fn(),
+  updateWithPrevious: vi.fn(),
+  setPublished: vi.fn(),
+  findGitReposByRepository: vi.fn(),
+  ensureGitInstallation: vi.fn(),
+  openAssignmentInExistingRepos: vi.fn(),
+  createRepositoriesTriggerAndWait: vi.fn(),
+  getGitProvider: vi.fn(),
+  recordSystem: vi.fn(),
+}));
+
+vi.mock('@trigger.dev/sdk', () => ({
+  task: (config: unknown) => config,
+  schedules: { task: (config: unknown) => config },
+  tasks: {},
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+vi.mock('@classmoji/services', () => ({
+  ClassmojiService: {
+    assignment: {
+      findReadyForRelease: (...a: unknown[]) => mocks.findReadyForRelease(...a),
+      findPublishedReleasedSince: (...a: unknown[]) => mocks.findPublishedReleasedSince(...a),
+      updateWithPrevious: (...a: unknown[]) => mocks.updateWithPrevious(...a),
+    },
+    classroomMembership: {
+      findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
+      // The whole roster, learners included: the job must not read it.
+      findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a),
+    },
+    repository: { setPublished: (...a: unknown[]) => mocks.setPublished(...a) },
+    team: { findByTagId: vi.fn() },
+    gitRepo: { findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a) },
+    gitRepoAssignment: { findFirst: vi.fn() },
+  },
+  HelperService: {},
+  getGitProvider: (...a: unknown[]) => mocks.getGitProvider(...a),
+}));
+
+vi.mock('@classmoji/services/audit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/services/audit')>()),
+  recordSystem: (...a: unknown[]) => mocks.recordSystem(...a),
+}));
+
+vi.mock('@classmoji/database', () => ({
+  default: () => ({ assignment: { findMany: vi.fn(async () => []) } }),
+}));
+
+vi.mock('../gitRepo.ts', () => ({
+  createRepositoriesTask: {
+    triggerAndWait: (...a: unknown[]) => mocks.createRepositoriesTriggerAndWait(...a),
+  },
+}));
+
+vi.mock('../../helpers/gitInstallation.ts', () => {
+  class GitAppNotInstalledError extends Error {}
+  return {
+    GitAppNotInstalledError,
+    ensureGitInstallation: (...a: unknown[]) => mocks.ensureGitInstallation(...a),
+  };
+});
+
+vi.mock('../../helpers/openAssignmentInRepos.ts', () => ({
+  openAssignmentInExistingRepos: (...a: unknown[]) => mocks.openAssignmentInExistingRepos(...a),
+}));
+
+const { dailyRepositoryAssignmentsReleaseTask, createGithubRepositoryAssignmentTask } =
+  await import('../gitRepoAssignment.ts');
+const issueBatch = vi.fn();
+(
+  createGithubRepositoryAssignmentTask as unknown as { batchTriggerAndWait: unknown }
+).batchTriggerAndWait = issueBatch;
+
+const runCron = (): Promise<unknown> =>
+  (
+    dailyRepositoryAssignmentsReleaseTask as unknown as {
+      run: (p: unknown, ctx: unknown) => Promise<unknown>;
+    }
+  ).run({}, { ctx: { run: { tags: [] } } });
+
+const CLASSROOM = {
+  id: 'class-mooc',
+  slug: 'mooc',
+  git_organization: { id: 'org-mooc', provider: 'GITHUB', login: 'mooc-org' },
+};
+
+const draft = (id: string, { repoPublished = false } = {}) => ({
+  id,
+  title: `Assignment ${id}`,
+  is_published: false,
+  release_at: new Date(),
+  repository_id: 'repo-1',
+  repository: {
+    id: 'repo-1',
+    title: 'Labs',
+    slug: 'labs',
+    type: 'INDIVIDUAL',
+    tag_id: null,
+    is_published: repoPublished,
+    classroom: CLASSROOM,
+  },
+});
+
+const releaseRow = () =>
+  mocks.recordSystem.mock.calls
+    .map(([row]) => row as { classroomId: string; data: Record<string, unknown> })
+    .find(row => row.classroomId === CLASSROOM.id)?.data;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.findPublishedReleasedSince.mockResolvedValue([]);
+  // However many learners the class has, none has a git login.
+  mocks.findStudentsWithGitLogin.mockResolvedValue([]);
+  mocks.findUsersByRole.mockResolvedValue(
+    Array.from({ length: 5000 }, (_, i) => ({ id: `learner-${i}`, login: null }))
+  );
+  mocks.updateWithPrevious.mockResolvedValue({ previous: { is_published: false }, updated: {} });
+  mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: true });
+  mocks.ensureGitInstallation.mockImplementation(async (gitOrg: unknown) => gitOrg);
+  mocks.createRepositoriesTriggerAndWait.mockResolvedValue({ ok: true, output: {} });
+  mocks.recordSystem.mockResolvedValue(undefined);
+});
+
+describe('release job, a class of learners with no git login', () => {
+  it('publishes the repository and releases its due drafts, with no per-learner work', async () => {
+    mocks.findReadyForRelease.mockResolvedValue([draft('a-1'), draft('a-2')]);
+
+    await runCron();
+
+    expect(mocks.findStudentsWithGitLogin).toHaveBeenCalledTimes(1);
+    expect(mocks.findStudentsWithGitLogin).toHaveBeenCalledWith(CLASSROOM.id);
+    expect(mocks.findUsersByRole).not.toHaveBeenCalled();
+    expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, CLASSROOM.id);
+    expect(mocks.updateWithPrevious.mock.calls.map(([id]) => id)).toEqual(['a-1', 'a-2']);
+
+    // Nothing reached the provider or looked for a repo.
+    expect(mocks.createRepositoriesTriggerAndWait).not.toHaveBeenCalled();
+    expect(issueBatch).not.toHaveBeenCalled();
+    expect(mocks.findGitReposByRepository).not.toHaveBeenCalled();
+    expect(mocks.getGitProvider).not.toHaveBeenCalled();
+
+    expect(releaseRow()).toMatchObject({
+      event: 'release',
+      released_assignment_ids: ['a-1', 'a-2'],
+      repository_ids: ['repo-1'],
+      issue_runs_queued: 0,
+      failures: 0,
+    });
+  });
+
+  it('does not list a repository another write published meanwhile', async () => {
+    mocks.findReadyForRelease.mockResolvedValue([draft('a-1')]);
+    mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: false });
+
+    await runCron();
+
+    expect(releaseRow()).toMatchObject({ released_assignment_ids: ['a-1'], repository_ids: [] });
+  });
+
+  it("opens a published repository's due drafts with no repo read", async () => {
+    mocks.findReadyForRelease.mockResolvedValue([draft('a-1', { repoPublished: true })]);
+
+    await runCron();
+
+    expect(mocks.setPublished).not.toHaveBeenCalled();
+    expect(mocks.updateWithPrevious).toHaveBeenCalledWith('a-1', { is_published: true });
+    expect(mocks.findGitReposByRepository).not.toHaveBeenCalled();
+    expect(mocks.findStudentsWithGitLogin).toHaveBeenCalledTimes(1);
+    expect(issueBatch).not.toHaveBeenCalled();
+  });
+
+  it('still runs the creation for the one Github student among the learners', async () => {
+    mocks.findReadyForRelease.mockResolvedValue([draft('a-1')]);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-gh', login: 'gh-student' }]);
+
+    await runCron();
+
+    expect(mocks.setPublished).not.toHaveBeenCalled();
+    expect(mocks.createRepositoriesTriggerAndWait).toHaveBeenCalledWith(
+      expect.objectContaining({ logins: ['gh-student'], org: 'mooc' })
+    );
+  });
+});

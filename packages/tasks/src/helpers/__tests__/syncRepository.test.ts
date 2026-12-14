@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   repositoryFindByIdInClassroom: vi.fn(),
   classroomFindById: vi.fn(),
-  findUsersByRole: vi.fn(),
+  studentRoster: vi.fn(),
   gitRepoFindByRepository: vi.fn(),
   findTagByClassroomIdAndName: vi.fn(),
   teamFindByTagId: vi.fn(),
@@ -32,7 +32,21 @@ vi.mock('@classmoji/services', () => ({
       findByIdInClassroom: (...a: unknown[]) => mocks.repositoryFindByIdInClassroom(...a),
     },
     classroom: { findById: (...a: unknown[]) => mocks.classroomFindById(...a) },
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
+    classroomMembership: {
+      // The service's read, on the roster the test hands back: students with a
+      // git login on the classroom's provider and, with `acceptedOnly`, an
+      // accepted invite. The query itself leaves the others out.
+      findStudentsWithGitLogin: async (
+        classroomId: string,
+        options?: { acceptedOnly?: boolean }
+      ) => {
+        const rows = (await mocks.studentRoster(classroomId, options)) as {
+          login: string | null;
+          has_accepted_invite: boolean;
+        }[];
+        return rows.filter(r => r.login && (!options?.acceptedOnly || r.has_accepted_invite));
+      },
+    },
     gitRepo: {
       findByRepository: async (...a: unknown[]) => {
         // The service's `setUpOnly` read, on the rows the test hands back.
@@ -131,7 +145,7 @@ beforeEach(() => {
 
 describe('syncRepository — individual', () => {
   beforeEach(() => {
-    mocks.findUsersByRole.mockResolvedValue([
+    mocks.studentRoster.mockResolvedValue([
       { id: 'u-has', login: 'has-repo', has_accepted_invite: true },
       { id: 'u-new', login: 'new-kid', has_accepted_invite: true },
       { id: 'u-pending', login: 'pending', has_accepted_invite: false },
@@ -147,6 +161,7 @@ describe('syncRepository — individual', () => {
     const result = await sync();
 
     expect(mocks.gitRepoFindByRepository).toHaveBeenCalledWith(SLUG, 'repo-1', { setUpOnly: true });
+    expect(mocks.studentRoster).toHaveBeenCalledWith(CLASSROOM_ID, { acceptedOnly: true });
     expect(mocks.reposTrigger).toHaveBeenCalledWith(
       { logins: ['new-kid'], assignmentTitle: 'Lab 1', org: SLUG, sessionId: 'sess-1' },
       { concurrencyKey: SLUG }
@@ -213,7 +228,7 @@ describe('syncRepository — individual', () => {
   it('a failure with nothing queued yet is thrown as it comes', async () => {
     // Every student has a repo: no creation is queued, so a batch failure
     // left nothing behind.
-    mocks.findUsersByRole.mockResolvedValue([
+    mocks.studentRoster.mockResolvedValue([
       { id: 'u-has', login: 'has-repo', has_accepted_invite: true },
     ]);
     mocks.batchTrigger.mockRejectedValue(new Error('batch down'));
@@ -224,7 +239,7 @@ describe('syncRepository — individual', () => {
   });
 
   it('nothing missing: zero counts, nothing queued, nothing published', async () => {
-    mocks.findUsersByRole.mockResolvedValue([
+    mocks.studentRoster.mockResolvedValue([
       { id: 'u-has', login: 'has-repo', has_accepted_invite: true },
       { id: 'u-pending', login: 'pending', has_accepted_invite: false },
     ]);
@@ -271,7 +286,7 @@ describe('syncRepository — individual', () => {
 
 describe('syncRepository — a repo still being set up', () => {
   beforeEach(() => {
-    mocks.findUsersByRole.mockResolvedValue([
+    mocks.studentRoster.mockResolvedValue([
       { id: 'u-ready', login: 'ready', has_accepted_invite: true },
       { id: 'u-stuck', login: 'stuck', has_accepted_invite: true },
     ]);
@@ -334,7 +349,7 @@ describe('syncRepository — scope', () => {
 
     await expect(sync()).rejects.toBeInstanceOf(RepositorySyncNotFoundError);
     expect(mocks.repositoryFindByIdInClassroom).toHaveBeenCalledWith('repo-1', CLASSROOM_ID);
-    expect(mocks.findUsersByRole).not.toHaveBeenCalled();
+    expect(mocks.studentRoster).not.toHaveBeenCalled();
     expect(mocks.gitRepoFindByRepository).not.toHaveBeenCalled();
     expect(mocks.reposTrigger).not.toHaveBeenCalled();
     expect(mocks.batchTrigger).not.toHaveBeenCalled();
@@ -360,7 +375,7 @@ describe('syncRepository — instructor-assigned teams', () => {
     const result = await sync();
 
     expect(mocks.teamFindByTagId).toHaveBeenCalledWith(CLASSROOM_ID, 'tag-1');
-    expect(mocks.findUsersByRole).not.toHaveBeenCalled();
+    expect(mocks.studentRoster).not.toHaveBeenCalled();
     expect(mocks.reposTrigger).toHaveBeenCalledWith(
       { logins: ['team-green'], assignmentTitle: 'Lab 1', org: SLUG, sessionId: 'sess-1' },
       { concurrencyKey: SLUG }

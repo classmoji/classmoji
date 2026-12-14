@@ -17,7 +17,8 @@
  * Who counts, by repository kind:
  *   - INDIVIDUAL: students of the classroom with an accepted invite and a git
  *     username on the classroom's provider (a Gitlab classroom's student with
- *     no Gitlab account connected yet cannot have a project).
+ *     no Gitlab account connected yet cannot have a project, nor can a learner
+ *     an LMS launch enrolled). The others are left out by the query itself.
  *   - GROUP, self-formed: teams carrying the tag named after the repository's
  *     slug; none until the first team forms.
  *   - GROUP, instructor-assigned: teams carrying the repository's tag.
@@ -105,17 +106,15 @@ const missingOwners = async (
   readyRepos: GitRepo[]
 ): Promise<string[] | null> => {
   if (repository.type === 'INDIVIDUAL') {
-    const students = await ClassmojiService.classroomMembership.findUsersByRole(
+    // Accepted students with a git login on the classroom's provider, read as
+    // such: a learner an LMS launch enrolled is no row, so thousands of them
+    // cost nothing here.
+    const students = await ClassmojiService.classroomMembership.findStudentsWithGitLogin(
       classroom.id,
-      'STUDENT'
+      { acceptedOnly: true }
     );
-    return students
-      .filter(
-        student =>
-          student.has_accepted_invite && !readyRepos.some(repo => repo.student_id === student.id)
-      )
-      .map(student => student.login || '')
-      .filter(login => login !== '');
+    const owners = new Set(readyRepos.map(repo => repo.student_id));
+    return students.filter(student => !owners.has(student.id)).map(student => student.login);
   }
 
   let teams: { id: string; slug: string }[];
@@ -132,9 +131,8 @@ const missingOwners = async (
     teams = await ClassmojiService.team.findByTagId(repository.classroom_id, repository.tag_id);
   }
 
-  return teams
-    .filter(team => !readyRepos.some(repo => repo.team_id === team.id))
-    .map(team => team.slug);
+  const teamOwners = new Set(readyRepos.map(repo => repo.team_id));
+  return teams.filter(team => !teamOwners.has(team.id)).map(team => team.slug);
 };
 
 export const syncRepository = async ({
