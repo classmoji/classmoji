@@ -81,6 +81,7 @@ import {
   type LockedAttempt,
   type Tx,
 } from './quizGrading.service.ts';
+import { queueAttemptSync } from './ltiGradeQueue.ts';
 
 // ─── Refusals ───────────────────────────────────────────────────────────────
 
@@ -888,7 +889,10 @@ export const admitStudentMessage = async (i: {
     };
   }, LOCKED_TX_OPTIONS);
   // Thrown only now, so the completion it follows is committed.
-  if (outcome.status === 'turn_limit') throw new QuizChatRefusal('permanent', 'turn_limit');
+  if (outcome.status === 'turn_limit') {
+    await queueAttemptSync(i.attemptId);
+    throw new QuizChatRefusal('permanent', 'turn_limit');
+  }
   return outcome;
 };
 
@@ -909,20 +913,26 @@ export const admitStudentMessage = async (i: {
  * recorded so far, every other question counted as skipped, the open one
  * included, `ended_by: 'turn_limit'`) and returns the evaluation record.
  */
-export const submitAtMessageLimit = (f: {
+export const submitAtMessageLimit = async (f: {
   attemptId: string;
   fence: string;
   inputMessageId: string | null;
   runId: string;
-}): Promise<QuizEvaluationRecordV2 | null> =>
-  getPrisma().$transaction(async (tx): Promise<QuizEvaluationRecordV2 | null> => {
-    const attempt = await lockAttempt(tx, f.attemptId);
-    if (!attempt || attempt.agent_runtime !== TRIGGER_CHAT_RUNTIME) return null;
-    if (attempt.completed_at) return null;
-    if (!f.fence || attempt.turn_fence !== f.fence) return null;
-    if ((await admittedStudentMessages(tx, attempt.id)) < MAX_STUDENT_TURNS) return null;
-    return completeAtTurnLimit(tx, attempt, f.runId, f.inputMessageId);
-  }, LOCKED_TX_OPTIONS);
+}): Promise<QuizEvaluationRecordV2 | null> => {
+  const record = await getPrisma().$transaction(
+    async (tx): Promise<QuizEvaluationRecordV2 | null> => {
+      const attempt = await lockAttempt(tx, f.attemptId);
+      if (!attempt || attempt.agent_runtime !== TRIGGER_CHAT_RUNTIME) return null;
+      if (attempt.completed_at) return null;
+      if (!f.fence || attempt.turn_fence !== f.fence) return null;
+      if ((await admittedStudentMessages(tx, attempt.id)) < MAX_STUDENT_TURNS) return null;
+      return completeAtTurnLimit(tx, attempt, f.runId, f.inputMessageId);
+    },
+    LOCKED_TX_OPTIONS
+  );
+  if (record) await queueAttemptSync(f.attemptId);
+  return record;
+};
 
 /**
  * Admit the `begin` action: the same revalidation, refused once a question has

@@ -27,6 +27,7 @@ import { purgeClassroomMedia } from '../media/index.ts';
 import { endLaunchSessions } from './sessionEpoch.ts';
 import { parseLearnerNameMode, type LearnerNameMode } from './learnerName.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
+import { queueGradeSync } from './ltiGradeQueue.ts';
 
 /**
  * Thrown when a settings write is refused on plan grounds. A distinct class so
@@ -1289,6 +1290,14 @@ export const updateClassroomSettings = async (
         : null;
     return { before, settings, classroom };
   });
+  // The late penalty is in every late grade; the quiz switch decides whether
+  // quiz scores are shown (and sent to an LMS) at all.
+  if (
+    settingsUpdates &&
+    ('late_penalty_points_per_hour' in settingsUpdates || 'quizzes_enabled' in settingsUpdates)
+  ) {
+    await queueGradeSync({ classroomId });
+  }
 
   let audit: ServiceAudit = NO_SERVICE_AUDIT;
   if (actor) {

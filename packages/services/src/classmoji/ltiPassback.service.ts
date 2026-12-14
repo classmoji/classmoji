@@ -26,7 +26,11 @@
 
 import getPrisma from '@classmoji/database';
 import { checkTargetIds } from '@classmoji/page-schema/sections';
-import { gradebookCellValue, type GitRepoAssignment, type OrganizationSettings } from '@classmoji/utils';
+import {
+  gradebookCellValue,
+  type GitRepoAssignment,
+  type OrganizationSettings,
+} from '@classmoji/utils';
 import { recordSystem } from './audit.service.ts';
 import { getClassroomSettingsForServer } from './classroom.service.ts';
 import { findByClassroomId as findEmojiMappingsByClassroomId } from './emojiMapping.service.ts';
@@ -127,7 +131,9 @@ export async function pairScore(
           classroom_id: classroomId,
           OR: [
             { student_id: pair.userId },
-            { team: { classroom_id: classroomId, memberships: { some: { user_id: pair.userId } } } },
+            {
+              team: { classroom_id: classroomId, memberships: { some: { user_id: pair.userId } } },
+            },
           ],
         },
       },
@@ -361,7 +367,9 @@ export async function fanOutGradeSync(
   for (let i = 0; i < pairs.length; i += FANOUT_BATCH) {
     await batchTrigger(
       LTI_GRADE_SYNC_TASK_ID,
-      pairs.slice(i, i + FANOUT_BATCH).map(pair => ({ payload: pair, options: syncTriggerOptions(pair) }))
+      pairs
+        .slice(i, i + FANOUT_BATCH)
+        .map(pair => ({ payload: pair, options: syncTriggerOptions(pair) }))
     );
   }
   return { pairs: pairs.length };

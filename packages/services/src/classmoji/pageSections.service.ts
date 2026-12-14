@@ -38,6 +38,7 @@ import {
 } from './sectionViewerRule.ts';
 import type { SectionViewer } from './sectionViewerRule.ts';
 import { confinedMembershipWhere, type ConfinedScope } from './confinedScope.ts';
+import { queueGradeSync } from './ltiGradeQueue.ts';
 
 export { NO_SECTION_VIEWER, sectionViewerFromMemberships };
 export type { SectionViewer, ConfinedScope };
@@ -188,6 +189,7 @@ export const setChecked = async ({
     const { count } = await prisma.pageSectionCheck.deleteMany({
       where: { page_id: pageId, user_id: userId, block_id: blockId },
     });
+    if (count > 0) await queueGradeSync({ pageId, userIds: [userId] });
     return { checked: false, changed: count > 0 };
   }
 
@@ -197,6 +199,8 @@ export const setChecked = async ({
     data: [{ page_id: pageId, user_id: userId, block_id: blockId }],
     skipDuplicates: true,
   });
+  // A page's LMS score is its completion: every check target ticked.
+  if (count > 0) await queueGradeSync({ pageId, userIds: [userId] });
   return { checked: true, changed: count > 0 };
 };
 

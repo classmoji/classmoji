@@ -61,6 +61,7 @@ import {
   type QuizAttemptAdjustment,
   type QuizGradeActor,
 } from './quizGradeAdjust.service.ts';
+import { queueAttemptSync } from './ltiGradeQueue.ts';
 
 /**
  * A student's regrade/resubmit request on a repo submission (the
@@ -795,6 +796,7 @@ export const resolveQuiz = async (
 
   if (!outcome.alreadyResolved) {
     if (outcome.change) {
+      await queueAttemptSync(outcome.attempt.id);
       await auditAdjustment(outcome.change, input, { via_regrade_request_id: requestId });
     }
     await auditRegrade(input, {

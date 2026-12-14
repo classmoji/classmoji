@@ -137,11 +137,7 @@ const retryable = (error: LtiFetchError): boolean => {
  */
 export async function serviceToken(
   install: { id: string; client_id: string; token_url: string },
-  {
-    now = new Date(),
-    db,
-    __testOnly,
-  }: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
+  { now = new Date(), db, __testOnly }: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
 ): Promise<string> {
   const cacheKey = `${install.id}|${AGS_SCORE_SCOPE}`;
   const cached = tokenCache.get(cacheKey);
