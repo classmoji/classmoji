@@ -57,6 +57,13 @@ vi.mock('@classmoji/database', async () => ({
   }),
 }));
 
+// The removal block's lift runs in the same transaction; its own rules are
+// pinned by ltiBlock.integration.test.ts.
+vi.mock('../ltiBlock.service.ts', () => ({
+  liftBlockInTx: async () => 0,
+  recordLift: async () => ({ written: 0, missed: 0 }),
+}));
+
 const invites = await import('../classroomInvite.service.ts');
 
 beforeEach(() => {

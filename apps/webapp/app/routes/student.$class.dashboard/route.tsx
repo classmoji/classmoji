@@ -20,6 +20,7 @@ import { retagPagesBackLink } from '~/utils/pagesBackLink';
 import WeeklyCalendarCard, { type WeekEvent } from './WeeklyCalendarCard';
 import UpNextCard, { type ComingUpRow, type DashboardRepoRow, type UpNextRow } from './UpNextCard';
 import { eventFetchWindow, startOfWeek } from './week';
+import { learnerNamerFor } from '@classmoji/services/learner-name';
 import RetroTabsCard, {
   type FeedbackItem,
   type ResubmitItem,
@@ -333,20 +334,27 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // counts, with or without a module or assignment.
     const withTeam = selfFormed.filter(s => s.team);
     const latestTeam = withTeam[withTeam.length - 1];
-    const team: TeamSummary | null = latestTeam?.team
-      ? {
-          moduleTitle: latestTeam.repository.title,
-          moduleSlug: latestTeam.repository.slug,
-          teamName: latestTeam.team.name,
-          members: latestTeam.team.memberships.map(mb => ({
-            id: mb.user.id,
-            name: mb.user.name,
-            login: mb.user.login,
-            image: mb.user.image ?? null,
-          })),
-          repoUrl: gitOrgLogin && latestTeam.gitRepoName ? web.repo(latestTeam.gitRepoName) : null,
-        }
+    // Teammates' names as this viewer gets them (the classroom's learner-name
+    // mode for a learner; staff see full names).
+    const namer = latestTeam?.team
+      ? await learnerNamerFor({ classroomId: classroom.id, viewerId: userId })
       : null;
+    const team: TeamSummary | null =
+      latestTeam?.team && namer
+        ? {
+            moduleTitle: latestTeam.repository.title,
+            moduleSlug: latestTeam.repository.slug,
+            teamName: latestTeam.team.name,
+            members: latestTeam.team.memberships.map(mb => ({
+              id: mb.user.id,
+              name: namer.name(mb.user),
+              login: mb.user.login,
+              image: mb.user.image ?? null,
+            })),
+            repoUrl:
+              gitOrgLogin && latestTeam.gitRepoName ? web.repo(latestTeam.gitRepoName) : null,
+          }
+        : null;
     const missing = selfFormed.filter(s => !s.team && s.formationOpen);
     const latestMissing = missing[missing.length - 1];
     const needsTeam: SelfFormedNeedsTeam | null = latestMissing

@@ -8,6 +8,8 @@ import {
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
+import { LaunchOnlyRefusal } from './launchOnly.ts';
+import { liftBlockInTx, recordLift } from './ltiBlock.service.ts';
 
 /**
  * Who a person's own invite claim is recorded for: the surface (`tool`) and
@@ -142,6 +144,13 @@ export const deleteInviteInClassroom = async (
  * an invite consumed for a classroom they were already in records nothing,
  * nor does `audit: null`. `exceptClassroomId`: a classroom whose membership
  * the caller records itself (the join link records its own join).
+ *
+ * A roster invite is the staff adding the student back: the claim lifts the
+ * person's removal block in each classroom whose invite it consumes
+ * (`ltiBlock`, in the same transaction, before the membership is written),
+ * recorded for the person as their claim is. An account an LTI launch made
+ * (launch-only) is refused with `LaunchOnlyRefusal` once there is an invite to
+ * claim, and nothing is written.
  */
 export const claimPendingInvites = async (
   userId: string,
@@ -156,6 +165,7 @@ export const claimPendingInvites = async (
       email: true,
       emailVerified: true,
       name: true,
+      lti_created_at: true,
       accounts: { where: { provider_id: 'github' }, select: { email: true, username: true } },
     },
   });
@@ -168,6 +178,7 @@ export const claimPendingInvites = async (
     ...user.accounts.map(account => account.email),
   ]);
   if (invites.length === 0) return { claimed: 0, classroomIds: [], audit: NO_SERVICE_AUDIT };
+  if (user.lti_created_at != null) throw new LaunchOnlyRefusal();
 
   // One membership per classroom even if the same classroom invited both of the
   // user's addresses, or the same address under two casings — `school_email` is
@@ -181,7 +192,14 @@ export const claimPendingInvites = async (
   const hasOwnName =
     !!user.name?.trim() && !user.accounts.some(account => account.username === user.name);
 
-  const created = await prisma.$transaction(async tx => {
+  const { created, lifted } = await prisma.$transaction(async tx => {
+    // The removal block first, under the locks a launch's enrolment takes,
+    // before any membership row is written. Classrooms in a fixed order.
+    const lifted: Array<{ classroomId: string; rows: number }> = [];
+    for (const classroomId of [...classroomIds].sort()) {
+      const rows = await liftBlockInTx(tx, classroomId, userId);
+      if (rows > 0) lifted.push({ classroomId, rows });
+    }
     if (rosterName && !hasOwnName) {
       await tx.user.update({ where: { id: userId }, data: { name: rosterName } });
     }
@@ -198,7 +216,7 @@ export const claimPendingInvites = async (
     await tx.classroomInvite.deleteMany({
       where: { id: { in: invites.map(invite => invite.id) } },
     });
-    return rows;
+    return { created: rows, lifted };
   });
 
   const actor: AuditActor | null = audit
@@ -219,6 +237,9 @@ export const claimPendingInvites = async (
       })
     );
   }
+  for (const { classroomId, rows } of lifted) {
+    owed = addServiceAudit(owed, await recordLift(actor, { classroomId, userId, rows }));
+  }
 
   return { claimed: classroomIds.length, classroomIds, audit: owed };
 };
@@ -238,12 +259,20 @@ export const claimPendingInvites = async (
  * two concurrent claims cannot both win. The caller verifies the token, gates
  * impersonation and audits.
  *
+ * Like `claimPendingInvites`, the claim lifts the person's removal block in
+ * that classroom (`blocksLifted`: the rows deleted, for the caller to record
+ * with `ltiBlock.recordLift`), and an account an LTI launch made is refused
+ * with `LaunchOnlyRefusal` before the invite is consumed.
+ *
  * Returns the classroom and new membership's id when this call claimed it.
  */
 export const claimInviteByToken = async (
   userId: string,
   invite: { email: string; classroomId: string }
-): Promise<{ claimed: false } | { claimed: true; classroomId: string; membershipId: string }> => {
+): Promise<
+  | { claimed: false }
+  | { claimed: true; classroomId: string; membershipId: string; blocksLifted: number }
+> => {
   const prisma = getPrisma();
   const email = invite.email.trim();
   if (!email || !invite.classroomId) return { claimed: false };
@@ -260,6 +289,17 @@ export const claimInviteByToken = async (
     });
     if (rows.length === 0) return { claimed: false as const };
 
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: {
+        name: true,
+        lti_created_at: true,
+        accounts: { where: { provider_id: 'github' }, select: { username: true } },
+      },
+    });
+    if (!user) throw new Error('User not found');
+    if (user.lti_created_at != null) throw new LaunchOnlyRefusal();
+
     // Delete first: a concurrent claim that read the same rows deletes none
     // and stops here.
     const { count } = await tx.classroomInvite.deleteMany({
@@ -267,14 +307,8 @@ export const claimInviteByToken = async (
     });
     if (count === 0) return { claimed: false as const };
 
-    const user = await tx.user.findUnique({
-      where: { id: userId },
-      select: {
-        name: true,
-        accounts: { where: { provider_id: 'github' }, select: { username: true } },
-      },
-    });
-    if (!user) throw new Error('User not found');
+    // The removal block before the membership, under a launch's locks.
+    const blocksLifted = await liftBlockInTx(tx, invite.classroomId, userId);
 
     // Same naming rule as claimPendingInvites.
     const rosterName = rows.map(row => row.student_name.trim()).find(Boolean);
@@ -308,6 +342,7 @@ export const claimInviteByToken = async (
       claimed: true as const,
       classroomId: invite.classroomId,
       membershipId: membership.id,
+      blocksLifted,
     };
   });
 };

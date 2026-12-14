@@ -25,6 +25,7 @@ import {
 // classroom is actually deleted.
 import { purgeClassroomMedia } from '../media/index.ts';
 import { endLaunchSessions } from './sessionEpoch.ts';
+import { parseLearnerNameMode, type LearnerNameMode } from './learnerName.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
 
 /**
@@ -51,7 +52,8 @@ export type ClassroomSettingsValidationCode =
   | 'TIMEZONE_INVALID'
   | 'INSTRUCTIONS_INVALID'
   | 'INSTRUCTIONS_TOO_LONG'
-  | 'START_PAGE_INVALID';
+  | 'START_PAGE_INVALID'
+  | 'LEARNER_NAME_DISPLAY_INVALID';
 
 export class ClassroomSettingsValidationError extends Error {
   readonly code: ClassroomSettingsValidationCode;
@@ -94,6 +96,7 @@ const SAFE_SETTINGS_FIELDS = [
   'recent_viewers_enabled',
   'theme',
   'timezone',
+  'learner_name_display',
 ];
 
 /**
@@ -1226,6 +1229,15 @@ export const updateClassroomSettings = async (
     };
   }
 
+  // How learners' names show to other learners: a mode, or null for the
+  // default (`learnerName.ts`).
+  if (updates?.learner_name_display !== undefined) {
+    updates = {
+      ...updates,
+      learner_name_display: normalizeLearnerNameDisplaySetting(updates.learner_name_display),
+    };
+  }
+
   // The student start page: one of the fixed values, or a page of THIS
   // classroom (the one the caller's gate authorized), never another's.
   if (updates?.default_student_page !== undefined) {
@@ -1403,6 +1415,23 @@ export function normalizeTimeZoneSetting(value: unknown): string | null {
     );
   }
   return canonical;
+}
+
+/**
+ * A submitted `learner_name_display` as it should be stored: `full`,
+ * `first_initial`, or null (or blank) for the default; a
+ * ClassroomSettingsValidationError for anything else.
+ */
+export function normalizeLearnerNameDisplaySetting(value: unknown): LearnerNameMode | null {
+  if (value === null || (typeof value === 'string' && value.trim() === '')) return null;
+  const mode = parseLearnerNameMode(value);
+  if (!mode) {
+    throw new ClassroomSettingsValidationError(
+      'LEARNER_NAME_DISPLAY_INVALID',
+      "Learner names are shown as 'full' (full name) or 'first_initial' (first name and last initial)."
+    );
+  }
+  return mode;
 }
 
 /**

@@ -1,4 +1,10 @@
 import { requiresResolvedContext, type FormField } from '@classmoji/services/form-contract';
+import {
+  learnerNamerFor,
+  nameReviewTarget,
+  nameRosterOptions,
+  nameSnapshotTargets,
+} from '@classmoji/services/learner-name';
 
 import { GIT_IDENTITY } from '@classmoji/database';
 import { displayUsername, gitAccount } from '@classmoji/utils';
@@ -366,6 +372,11 @@ export async function resolveClassroomForm({
 
   const identity: ClassroomIdentity = { name: member.name, email: member.email };
 
+  // Other learners' names on this page (roster options, teammates to review)
+  // as this member gets them: shortened for a learner when the classroom shows
+  // first names and initials; teaching staff and the member's own name in full.
+  const namer = await learnerNamerFor({ classroomId: classroom.id, viewerId: member.userId });
+
   const mode: 'fill' | 'update' | 'recorded' | 'listed' = many
     ? accepting && !capFull
       ? 'fill'
@@ -407,12 +418,15 @@ export async function resolveClassroomForm({
           ? ownList.total - listed
           : await ClassmojiService.formResponse.ownResponseNumber(form.id, member.userId, row),
       submittedAt: row.submitted_at.toISOString(),
-      fields: visibleClassroomFields(
-        answeredFields,
-        classroomIdentityPlan(answeredFields, identity)
+      fields: await nameRosterOptions(
+        visibleClassroomFields(answeredFields, classroomIdentityPlan(answeredFields, identity)),
+        namer
       ),
       answers: (row.answers ?? {}) as Record<string, unknown>,
-      resolvedContext: ClassmojiService.formTeam.withoutTargetEmails(row.resolved_context ?? null),
+      resolvedContext: nameSnapshotTargets(
+        ClassmojiService.formTeam.withoutTargetEmails(row.resolved_context ?? null),
+        namer
+      ),
       revisionChanged: answered.id !== revision.id,
     };
   }
@@ -499,20 +513,26 @@ export async function resolveClassroomForm({
       const resolution = resolutions[group.id];
       if (!resolution) continue;
 
-      const live: ReviewTarget[] = resolution.targets.map(target => ({
-        user_id: target.user_id,
-        name: target.name,
-        login: target.login ?? null,
-      }));
+      const live: ReviewTarget[] = resolution.targets.map(target =>
+        nameReviewTarget(
+          { user_id: target.user_id, name: target.name, login: target.login ?? null },
+          namer
+        )
+      );
       const liveIds = new Set(live.map(target => target.user_id));
       const departed: ReviewTarget[] = (prior[group.id] ?? [])
         .filter(target => !liveIds.has(target.user_id))
-        .map(target => ({
-          user_id: target.user_id,
-          name: target.name,
-          login: target.login ?? null,
-          optional: true,
-        }));
+        .map(target =>
+          nameReviewTarget(
+            {
+              user_id: target.user_id,
+              name: target.name,
+              login: target.login ?? null,
+              optional: true,
+            },
+            namer
+          )
+        );
 
       reviewTargets[group.id] = [...live, ...departed];
       reviewGroups.push({
@@ -539,7 +559,7 @@ export async function resolveClassroomForm({
     // Always the CURRENT revision id: it is what a submit is checked against,
     // and offering the old one would fail every staleness check.
     revisionId: revision.id,
-    fields: visibleClassroomFields(displayFields, displayPlan),
+    fields: await nameRosterOptions(visibleClassroomFields(displayFields, displayPlan), namer),
     identity,
     storedAnswers: showStored ? (own?.answers as Record<string, unknown>) : null,
     // Names only. The stored snapshot keeps every teammate's EMAIL so the staff
@@ -548,7 +568,10 @@ export async function resolveClassroomForm({
     // member's browser would hand them a list the UI has no use for — and one
     // the course never offered them.
     resolvedContext: showStored
-      ? ClassmojiService.formTeam.withoutTargetEmails(own?.resolved_context ?? null)
+      ? nameSnapshotTargets(
+          ClassmojiService.formTeam.withoutTargetEmails(own?.resolved_context ?? null),
+          namer
+        )
       : null,
     // On a MANY form `own` is only ever the draft, and earlier responses do not
     // make it any less one.

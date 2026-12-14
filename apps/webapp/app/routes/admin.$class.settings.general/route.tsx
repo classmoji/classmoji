@@ -10,6 +10,8 @@ import ProfileSection from './ProfileSection';
 import StatusSection from './StatusSection';
 import DefaultPageSection from './DefaultPageSection';
 import TimeZoneSection from './TimeZoneSection';
+import LearnerNamesSection from './LearnerNamesSection';
+import { learnerNameMode } from '@classmoji/services/learner-name';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { pickSettings } from '~/utils/pickSettings';
 import { classroomForClient } from '~/utils/classroomForClient';
@@ -35,7 +37,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // The zone picker's options come from the SERVER's Intl, the same data the
   // save validates against (see timeZoneOptions.ts). The stored zone is read
   // directly rather than off the sanitized settings, so it is always current.
-  const timeZone = await ClassmojiService.classroom.getTimeZone(classroom.id);
+  const [timeZone, learnerNames] = await Promise.all([
+    ClassmojiService.classroom.getTimeZone(classroom.id),
+    // The mode learners see each other in now: the owner's choice, else the
+    // default (first name and initial with a Coursera course link).
+    learnerNameMode(classroom.id),
+  ]);
 
   // Return classroom for settings display (API keys stripped by assertClassroomAccess;
   // the git organization's credentials by classroomForClient)
@@ -44,11 +51,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     publishedPages,
     timeZone,
     timeZones: listTimeZones(),
+    learnerNames,
   };
 };
 
 const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
-  const { classroom, publishedPages, timeZone, timeZones } = loaderData;
+  const { classroom, publishedPages, timeZone, timeZones, learnerNames } = loaderData;
   const { fetcher } = useGlobalFetcher();
 
   const handleRecentViewersToggle = (checked: boolean) => {
@@ -75,6 +83,7 @@ const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
         publishedPages={publishedPages}
       />
       <TimeZoneSection current={timeZone} zones={timeZones} />
+      <LearnerNamesSection current={learnerNames} />
       <SettingSection
         title="Features"
         description="Enable or disable optional features for this classroom."
@@ -188,6 +197,27 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       return {
         success: 'Time zone updated',
         action: ActionTypes.SAVE_TIME_ZONE,
+      };
+    },
+
+    async saveLearnerNames() {
+      // Only `learner_name_display` is read from the body, and the service
+      // accepts 'full' or 'first_initial' only.
+      if (!data || typeof data !== 'object' || !('learner_name_display' in data)) {
+        return { error: 'Nothing to update' };
+      }
+      const value = (data as { learner_name_display: unknown }).learner_name_display;
+      if (value !== 'full' && value !== 'first_initial') {
+        return { error: 'Choose how learner names are shown.' };
+      }
+      await ClassmojiService.classroom.updateSettings(
+        classroom.id,
+        { learner_name_display: value },
+        await auditActor(request, gate, 'web:settings.general.learner_names')
+      );
+      return {
+        success: 'Learner names updated',
+        action: ActionTypes.SAVE_LEARNER_NAMES,
       };
     },
 

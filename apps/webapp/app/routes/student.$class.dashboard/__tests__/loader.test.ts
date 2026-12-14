@@ -23,6 +23,28 @@ vi.mock('@classmoji/database', () => ({
   }),
 }));
 
+/**
+ * The learner-name rule's own logic runs (namerFrom); only the classroom's
+ * mode and its staff, which come from the database, are set here.
+ */
+const names = vi.hoisted(() => ({ mode: 'full' as 'full' | 'first_initial' }));
+vi.mock('@classmoji/services/learner-name', async () => {
+  const actual = await vi.importActual<typeof import('@classmoji/services/learner-name')>(
+    '@classmoji/services/learner-name'
+  );
+  const staff = new Set(['staff-1']);
+  return {
+    ...actual,
+    learnerNamerFor: async ({ viewerId }: { viewerId: string }) =>
+      actual.namerFrom({
+        mode: staff.has(viewerId) ? 'full' : names.mode,
+        viewerId,
+        staff,
+        testStudents: new Set(),
+      }),
+  };
+});
+
 // The real grade-line entry point, below the mocked barrel. Its quiz gate is a
 // read too: answered here, so no quiz items are loaded.
 vi.mock('../../../../../../packages/services/src/classmoji/entitlement.service.ts', () => ({
@@ -563,6 +585,27 @@ describe('student dashboard loader — team card', () => {
 
     expect(data.needsTeam).toBeNull();
     expect(data.team?.repoUrl).toContain('hw3-pair');
+  });
+
+  it("shows teammates in the classroom's learner-name mode, the student in full", async () => {
+    names.mode = 'first_initial';
+    selfFormedMock.mockResolvedValue([
+      {
+        ...selfFormed('hw3', 'pair'),
+        team: {
+          name: 'pair',
+          memberships: [
+            { user: { id: 'student-1', name: 'Ada Lovelace', login: 'ada', image: null } },
+            { user: { id: 'student-2', name: 'Grace Hopper', login: 'grace', image: null } },
+          ],
+        },
+      },
+    ]);
+
+    const data = await (await loader(loaderArgs())).data;
+    names.mode = 'full';
+
+    expect(data.team?.members.map(m => m.name)).toEqual(['Ada Lovelace', 'Grace H.']);
   });
 
   it('does not prompt once team formation has closed', async () => {

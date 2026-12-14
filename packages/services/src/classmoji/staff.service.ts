@@ -42,6 +42,7 @@ import { accountProviderId, scopeGitlabId, withLogin } from '@classmoji/utils';
 import { getGitProvider, ensureClassroomTeam } from '../git/index.ts';
 import type { GitLabProvider } from '../git/GitLabProvider.ts';
 import { buildRemoveUserPayload } from './removeUserPayload.ts';
+import { refuseLaunchOnly } from './launchOnly.ts';
 import { auditResourceTypeNames } from './auditResourceTypes.ts';
 import {
   NO_SERVICE_AUDIT,
@@ -297,6 +298,8 @@ const addStaffMembership = async ({
   // grant, not a no-op.
   const existingUser = await findUserByLoginInsensitive(cleanLogin, gitOrganization);
   if (existingUser) {
+    // An account an LTI launch made is never staff (`LaunchOnlyRefusal`).
+    await refuseLaunchOnly(existingUser.id);
     const existingMembership = await classroomMembershipService.findByClassroomAndUser(
       classroomId,
       existingUser.id,
@@ -359,6 +362,7 @@ const addStaffMembership = async ({
   const canonicalUser = canonicalAccount?.user ?? null;
 
   if (canonicalAccount && canonicalUser) {
+    await refuseLaunchOnly(canonicalUser.id);
     // The stored row is keyed to a different provider account than the one this
     // login resolves to today — refuse rather than relink the existing record.
     // A placeholder (`unresolved:`) account has no id yet and is claimed below.
@@ -558,6 +562,8 @@ const addGitLabStaff = async ({
   let user = account?.user ?? null;
 
   if (user) {
+    // An account an LTI launch made is never staff (`LaunchOnlyRefusal`).
+    await refuseLaunchOnly(user.id);
     const existing = await classroomMembershipService.findByClassroomAndUser(
       classroom.id,
       user.id,

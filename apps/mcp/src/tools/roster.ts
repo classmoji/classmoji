@@ -1,5 +1,6 @@
 /**
- * Roster tools — roster_add_student / roster_remove_student (plan §5.2 gap 5).
+ * Roster tools — roster_add_student / roster_remove_student /
+ * roster_block_lift.
  *
  * Tier: OWNER only (requireClassroomAdmin → ['OWNER'] on both web routes,
  * admin.$class.students add/remove).
@@ -26,6 +27,14 @@
  * an idempotency key for this membership, held for two minutes: a retry within
  * them gets the run the timed-out trigger started, if it did, rather than a
  * second one.
+ *
+ * Before the trigger, REMOVE writes the removal block (`ltiBlock`) in the
+ * request: LMS launches into the classroom no longer enrol the student. A
+ * block that cannot be written starts no removal. LIFT (OWNER only, refused
+ * under View as and for Ask Moji, which is never offered it) deletes the
+ * student's block rows in this classroom; adding the student back with
+ * roster_add_student lifts it too. `get_roster` lists the blocked students to
+ * the OWNER.
  */
 
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
@@ -39,12 +48,14 @@ import { z } from 'zod';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { isValidEmail } from '@classmoji/utils/email';
 import { reportError } from '@classmoji/utils/error-report';
+import { LaunchOnlyRefusal } from '@classmoji/services/launch-only';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
 import {
   noteServiceAudit,
   ok,
   OWNER_ONLY,
+  refuseAgentOrViewAs,
   requireClassroomCtx,
   scopedNotFound,
   serviceActor,
@@ -94,15 +105,26 @@ export const rosterAddStudentTool: ToolDefinition<RosterAddStudentArgs> = {
     const classroom = requireClassroomCtx(ctx);
 
     // classroomId is ALWAYS the authorized classroom, never request input.
-    const result = await ClassmojiService.roster.addStudents({
-      classroomId: classroom.classroomId,
-      students: args.students,
-      signInvite: email => signInviteToken({ email, classroomId: classroom.classroomId }),
-      // The service records the add (STUDENT_ROSTER, CREATE) for this caller
-      // once the memberships and invites are committed, before any email is
-      // sent here; a call that enrolled and invited nobody records nothing.
-      actor: serviceActor(ctx, 'roster_add_student'),
-    });
+    let result: Awaited<ReturnType<typeof ClassmojiService.roster.addStudents>>;
+    try {
+      result = await ClassmojiService.roster.addStudents({
+        classroomId: classroom.classroomId,
+        students: args.students,
+        signInvite: email => signInviteToken({ email, classroomId: classroom.classroomId }),
+        // The service records the add (STUDENT_ROSTER, CREATE) for this caller
+        // once the memberships and invites are committed, before any email is
+        // sent here; a call that enrolled and invited nobody records nothing.
+        // It also lifts the removal block of each existing user it names.
+        actor: serviceActor(ctx, 'roster_add_student'),
+      });
+    } catch (error: unknown) {
+      // An account an LTI launch made is never added by address; nothing was
+      // written. The caller's answer, not an access refusal.
+      if (error instanceof LaunchOnlyRefusal) {
+        throw new ToolError('invalid_params', error.message, 'LAUNCH_ONLY');
+      }
+      throw error;
+    }
     noteServiceAudit(ctx, result.audit);
 
     if (result.emails.length > 0) {
@@ -175,7 +197,9 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
     'on Github it removes them from the classroom Github team and, IF they are in no other class in that ' +
     'Github org, removes them from the org entirely (revoking access and DELETING their private ' +
     'forks) — this is not cleanly reversible. Deletes the classroom membership. Runs in the ' +
-    'background; does not delete their assignment repos, but org removal revokes access.',
+    'background; does not delete their assignment repos, but org removal revokes access. Also ' +
+    'blocks LMS (LTI) launches into the classroom for them until roster_block_lift or ' +
+    'roster_add_student lets them back in.',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -226,6 +250,29 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
       select: GIT_IDENTITY,
     });
     const targetLogin = gitUsername(identity, provider);
+
+    // The removal block first, in this request: LMS launches into this
+    // classroom stop re-enrolling the student before the run deletes the
+    // membership. No block, no removal.
+    let block: { written: number; keys: number };
+    try {
+      block = await ClassmojiService.ltiBlock.writeBlockForRemoval(getPrisma(), {
+        classroomId: classroom.classroomId,
+        userId: target.id,
+        writtenBy: ctx.viewer.userId,
+      });
+    } catch (error: unknown) {
+      console.error('[mcp] writing the removal block failed:', error);
+      reportError(error, { surface: 'mcp.roster.removal_block', tags: { user_id: target.id } });
+      throw new ToolError(
+        'internal',
+        'The removal was not started: it could not be saved. Nothing was changed and the ' +
+          'student is still enrolled. Call roster_remove_student again.',
+        undefined,
+        undefined,
+        { cause: error }
+      );
+    }
 
     // Trigger the single-source-of-truth removal task with a payload built
     // ENTIRELY from resolved DB records — never from client input — and field
@@ -285,9 +332,10 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
       }
       throw new ToolError(
         'internal',
-        'The removal was not started: the background job service did not accept it. Nothing ' +
-          'was changed and the student is still enrolled. Call roster_remove_student again; a ' +
-          'repeat starts at most one removal.',
+        'The removal was not started: the background job service did not accept it. The ' +
+          'student is still enrolled, and LMS launches into this classroom stay blocked for ' +
+          'them until the removal goes through or roster_block_lift lets them back in. Call ' +
+          'roster_remove_student again; a repeat starts at most one removal.',
         undefined,
         undefined,
         { cause: error }
@@ -306,6 +354,7 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
         login: targetLogin,
         had_accepted_invite: hasAcceptedInvite,
         removal: 'requested',
+        launch_block_rows: block.written,
       },
     });
 
@@ -315,6 +364,56 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
       user_id: target.id,
       login: targetLogin,
       message: `Student removal queued — removing ${gitTermsFor(ctx).platform} access and the membership in the background.`,
+    });
+  },
+};
+
+interface RosterBlockLiftArgs {
+  classroom: string;
+  user_id: string;
+}
+
+export const rosterBlockLiftTool: ToolDefinition<RosterBlockLiftArgs> = {
+  name: 'roster_block_lift',
+  // Gives back access a removal took (LMS launches); removing the student
+  // again writes the block again. A repeat lifts nothing more.
+  annotations: { destructive: false, idempotent: true },
+  title: 'Let a removed student back in',
+  description:
+    'Lets a removed student launch into the classroom from an LMS course (LTI) again: deletes ' +
+    'the launch block their removal wrote, for their account and their LMS identities here. ' +
+    'Owner only. Does not enrol them: their next LMS launch does, or roster_add_student (which ' +
+    'also lifts the block). get_roster lists blocked students in removed_students, with ' +
+    'user_id. Not found when the user has no block in this classroom.',
+  scope: 'write',
+  roles: OWNER_ONLY,
+  inputSchema: {
+    classroom: z.string().describe("Classroom reference as 'org/slug'"),
+    user_id: uuidString().describe('The removed student user id (get_roster removed_students)'),
+  },
+  handler: async (args, ctx) => {
+    // Access to the class is the owner's own decision: never a course
+    // assistant's, nor made in someone else's name.
+    refuseAgentOrViewAs(ctx);
+    const classroom = requireClassroomCtx(ctx);
+
+    // Scoped to the authorized classroom: a block of another classroom, or a
+    // user with none, deletes nothing and is answered as not found.
+    const result = await ClassmojiService.ltiBlock.liftBlock({
+      classroomId: classroom.classroomId,
+      userId: args.user_id,
+      // The service records the lift (STUDENT_ROSTER, DELETE, on the person)
+      // for this caller once the rows are deleted; nothing deleted records
+      // nothing.
+      actor: serviceActor(ctx, 'roster_block_lift'),
+    });
+    noteServiceAudit(ctx, result.audit);
+    if (result.lifted === 0) throw scopedNotFound('Removed student');
+
+    return ok({
+      success: true,
+      user_id: args.user_id,
+      message: 'The student can launch into this classroom from the LMS course again.',
     });
   },
 };

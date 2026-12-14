@@ -190,6 +190,13 @@ test.beforeAll(async () => {
         'export const findClassroomRole = async () => globalThis.__perPersonFakes.role;'
       ),
       '@classmoji/database': stubModule('export const GIT_IDENTITY = {};'),
+      // Learner names pass through unchanged here (forms-learner-names.spec.ts).
+      '@classmoji/services/learner-name': stubModule(`
+        export const learnerNamerFor = async () => ({ mode: 'full', name: p => p.name, shortens: () => false });
+        export const nameRosterOptions = async fields => fields;
+        export const nameReviewTarget = target => target;
+        export const nameSnapshotTargets = snapshot => snapshot;
+      `),
     }
   ));
 });

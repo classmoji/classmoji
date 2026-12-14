@@ -396,7 +396,8 @@ export const ASK_MOJI_TOOL_PREFIX = 'ask_moji_';
  * tools (`classroom_create_options`, `classroom_create`) and its import job's
  * (`import_job_get`, `import_job_retry`) act on the person's account and
  * classes as a whole; the LTI setup tools (`lti_*`) register installs and
- * unlink courses in the owner's name. All of them also refuse in their
+ * unlink courses in the owner's name, and `roster_block_lift` lets a removed
+ * student back in, the owner's own decision. All of them also refuse in their
  * handlers (`refuseAgentOrViewAs`).
  */
 export const ASK_MOJI_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
@@ -410,6 +411,7 @@ export const ASK_MOJI_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'lti_install_withdraw',
   'lti_course_unbind',
   'lti_course_link_update',
+  'roster_block_lift',
 ]);
 
 export function hiddenFromClient(name: string, viewer: Pick<Viewer, 'clientId'>): boolean {

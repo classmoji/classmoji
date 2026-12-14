@@ -26,6 +26,7 @@ import { FetcherContext } from '~/contexts';
 import { useClassroomStatusModals } from '~/utils/classroomStatusModals';
 import { gitTerms, teamProviderSkipReason } from '~/utils/gitWeb';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { learnerNamerFor, nameTeamMembers } from '@classmoji/services/learner-name';
 
 /**
  * A student reaches a repository's team page only once the repository is
@@ -71,8 +72,14 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     repository.slug!
   );
 
-  // Get all teams for this repository (by tag)
-  const teams = tag ? await ClassmojiService.team.findByTagId(classroom.id, tag.id) : [];
+  // Get all teams for this repository (by tag), each member's name as this
+  // viewer gets it: a learner sees other learners in the classroom's
+  // learner-name mode; staff see full names.
+  const [tagTeams, namer] = await Promise.all([
+    tag ? ClassmojiService.team.findByTagId(classroom.id, tag.id) : [],
+    learnerNamerFor({ classroomId: classroom.id, viewerId: userId }),
+  ]);
+  const teams = tagTeams.map(team => nameTeamMembers(team, namer));
 
   // Find user's current team
   const userTeam = teams.find(team => team.memberships.some(m => m.user_id === userId));

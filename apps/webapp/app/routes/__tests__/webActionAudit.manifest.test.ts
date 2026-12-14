@@ -277,6 +277,8 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.students#removeStudent': 'task:remove_user_from_organization',
   'admin.$class.students#updateJoinLink': 'route:web:roster.join_link',
   'admin.$class.students#revokeInvite': 'service:classroomInvite.deleteInviteInClassroom',
+  // The removal block's lift ("Let back in"): the service records it.
+  'admin.$class.students#liftBlock': 'service:ltiBlock.liftBlock',
   'admin.$class.students.add#*': 'service:roster.addStudents',
   'admin.$class.tokens.new#assignTokens': 'task:assign_tokens_to_student',
   'api.$operation#cancelTokenTransaction': 'service:token.cancelPurchase',
@@ -286,6 +288,7 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.settings.general#saveProfile': 'service:classroom.updateClassroomSettings',
   'admin.$class.settings.general#saveRecentViewers': 'service:classroom.updateSettings',
   'admin.$class.settings.general#saveTimeZone': 'service:classroom.updateSettings',
+  'admin.$class.settings.general#saveLearnerNames': 'service:classroom.updateSettings',
   'admin.$class.settings.general#saveDefaultPage': 'service:classroom.updateSettings',
   'admin.$class.settings.ai#saveQuizSettings': 'service:classroom.updateSettings',
   'admin.$class.settings.ai#saveAskMojiSettings': 'service:classroom.updateSettings',

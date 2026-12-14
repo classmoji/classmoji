@@ -315,6 +315,7 @@ describe('select-organization with an invite link for another address', () => {
       claimed: true,
       classroomId: 'class-x',
       membershipId: 'mem-x',
+      blocksLifted: 0,
     });
     findById.mockResolvedValueOnce(SERVICE_USER).mockResolvedValueOnce({
       ...SERVICE_USER,

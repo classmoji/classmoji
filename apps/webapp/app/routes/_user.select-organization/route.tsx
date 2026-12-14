@@ -198,6 +198,14 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
             resource_id: typedUser.id,
             data: { tool: 'web:roster.invite_token', membership_id: result.membershipId },
           });
+          // The invite was the staff adding them back: the claim lifted their
+          // removal block there, recorded for them as the claim is.
+          if (result.blocksLifted > 0) {
+            await ClassmojiService.ltiBlock.recordLift(
+              { userId: typedUser.id, role: 'STUDENT', tool: 'web:roster.invite_token' },
+              { classroomId: result.classroomId, userId: typedUser.id, rows: result.blocksLifted }
+            );
+          }
           const refreshedUser = await ClassmojiService.user.findById(typedUser.id, {
             includeMemberships: true,
           });

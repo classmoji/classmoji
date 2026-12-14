@@ -358,6 +358,18 @@ describe('staff_add', () => {
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
+  it('maps a launch-only account to invalid_params, recording no refusal', async () => {
+    const { LaunchOnlyRefusal } = await import('@classmoji/services/launch-only');
+    mocks.addStaff.mockRejectedValue(new LaunchOnlyRefusal());
+
+    await expect(staffAddTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      code: 'LAUNCH_ONLY',
+      message: new LaunchOnlyRefusal().message,
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
   it('carries a tighter rate-limit bucket than the default (each call can invite)', () => {
     expect(staffAddTool.rateLimit).toEqual({ capacity: 5, refillPerSecond: 0.05 });
   });

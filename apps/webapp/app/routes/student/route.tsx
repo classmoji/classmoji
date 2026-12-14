@@ -3,6 +3,7 @@ import type { Route } from './+types/route';
 import { CommonLayout, RequireRole } from '~/components';
 import { PagePeekProvider } from '~/components/features/pages';
 import { ClassmojiService } from '@classmoji/services';
+import { learnerNamerFor } from '@classmoji/services/learner-name';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
 import { DEFAULT_NAV_VISIBILITY, navVisibilityFromSettings } from '~/utils/navVisibility';
 import { EMPTY_PAGES_NAV, loadPagesNav } from '~/utils/pagesNav.server';
@@ -52,10 +53,23 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     });
 
     if (recentViewersEnabled) {
-      recentViewers = await ClassmojiService.resourceView.getRecentViewers({
-        resourcePath,
-        classroomId: classroom.id,
-      });
+      const [viewers, namer] = await Promise.all([
+        ClassmojiService.resourceView.getRecentViewers({
+          resourcePath,
+          classroomId: classroom.id,
+        }),
+        learnerNamerFor({ classroomId: classroom.id, viewerId: userId }),
+      ]);
+      // Other learners' names in the classroom's learner-name mode; a
+      // shortened name ships without the login, which would spell it out.
+      recentViewers = viewers.map(viewer => ({
+        ...viewer,
+        user: {
+          ...viewer.user,
+          name: namer.name(viewer.user),
+          login: namer.shortens(viewer.user.id) ? null : viewer.user.login,
+        },
+      }));
     }
 
     const [hasModules, hasAssignments, hasStandaloneRepos] = await Promise.all([

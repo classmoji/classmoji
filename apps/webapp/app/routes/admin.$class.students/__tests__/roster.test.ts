@@ -31,6 +31,17 @@ const mocks = vi.hoisted(() => ({
   findByClassroomAndUser: vi.fn(),
   userFindUnique: vi.fn(),
   updateJoinLink: vi.fn(),
+  writeBlockForRemoval: vi.fn(),
+  listBlockedForOwner: vi.fn(),
+  liftBlock: vi.fn(),
+  recordRefusal: vi.fn(),
+}));
+
+// The refusal recorder the lift calls under View as; the mutation recorder
+// stays real.
+vi.mock('@classmoji/auth/refusal-audit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/auth/refusal-audit')>()),
+  recordRefusal: (...a: unknown[]) => mocks.recordRefusal(...a),
 }));
 
 vi.mock('~/utils/routeAuth.server', () => ({
@@ -61,6 +72,11 @@ vi.mock('@classmoji/services', async () => ({
       updateJoinLink: (...a: unknown[]) => mocks.updateJoinLink(...a),
     },
     user: { findRegisteredEmails: (...a: unknown[]) => mocks.findRegisteredEmails(...a) },
+    ltiBlock: {
+      writeBlockForRemoval: (...a: unknown[]) => mocks.writeBlockForRemoval(...a),
+      listBlockedForOwner: (...a: unknown[]) => mocks.listBlockedForOwner(...a),
+      liftBlock: (...a: unknown[]) => mocks.liftBlock(...a),
+    },
   },
   // The real builder: the payload's shape is part of what these tests pin.
   buildRemoveUserPayload: (
@@ -119,6 +135,7 @@ vi.mock('~/constants', () => ({ ActionTypes: { REMOVE_USER: 'remove-user' } }));
 // The loader/action are what is under test; the view layer only needs to be
 // importable.
 vi.mock('../StudentsTable', () => ({ default: () => null }));
+vi.mock('../RemovedStudents', () => ({ default: () => null }));
 vi.mock('~/components', () => ({ SearchInput: () => null }));
 vi.mock('antd', () => ({ Button: () => null }));
 vi.mock('@ant-design/icons', () => ({ PlusCircleOutlined: () => null }));
@@ -185,6 +202,8 @@ beforeEach(() => {
   mocks.deleteInvite.mockResolvedValue({ deleted: true, audit: { written: 1, missed: 0 } });
   mocks.auditCreate.mockResolvedValue(undefined);
   mocks.findRegisteredEmails.mockResolvedValue(new Set<string>());
+  mocks.writeBlockForRemoval.mockResolvedValue({ written: 1, keys: 0 });
+  mocks.listBlockedForOwner.mockResolvedValue([]);
 });
 
 // ─── Loader: an invite nobody can claim is distinguishable from a patient one ─
@@ -747,6 +766,179 @@ describe('students action — removal payload', () => {
     const result = await action(actionArgs({ user: { id: 'someone-else' } }, 'removeStudent'));
 
     expect(mocks.taskTrigger).not.toHaveBeenCalled();
+    expect(mocks.writeBlockForRemoval).not.toHaveBeenCalled();
     expect(result).toEqual(expect.objectContaining({ error: expect.any(String) }));
+  });
+});
+
+// ─── Action: the removal block comes first ───────────────────────────────────
+
+describe('students action — the removal block', () => {
+  beforeEach(() => {
+    mocks.requireClassroomAdmin.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: CLASSROOM,
+      membership: { id: 'm-1', role: 'OWNER' },
+    });
+  });
+
+  it('writes the block for the resolved student, in this classroom, before the run', async () => {
+    await action(actionArgs({ user: { id: 'student-1' } }, 'removeStudent'));
+
+    expect(mocks.writeBlockForRemoval).toHaveBeenCalledWith(expect.anything(), {
+      classroomId: 'class-1',
+      userId: 'student-1',
+      writtenBy: 'owner-1',
+    });
+    expect(mocks.writeBlockForRemoval.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.taskTrigger.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('starts no removal when the block cannot be written, and says so', async () => {
+    mocks.writeBlockForRemoval.mockRejectedValue(new Error('db down'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await action(actionArgs({ user: { id: 'student-1' } }, 'removeStudent'));
+
+    expect(mocks.taskTrigger).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      action: 'remove-user',
+      error: 'The student was not removed: the removal could not be saved. Please try again.',
+    });
+  });
+});
+
+// ─── Removed students: the OWNER's list and "Let back in" ────────────────────
+
+describe('students loader — removed students', () => {
+  const BLOCKED = {
+    userId: 'gone-1',
+    name: 'Gone Student',
+    image: null,
+    removedAt: new Date('2026-12-01T00:00:00Z'),
+    hasMembership: false,
+  };
+
+  it('lists them to an OWNER on the /admin prefix', async () => {
+    grantLoader('OWNER');
+    mocks.listBlockedForOwner.mockResolvedValue([BLOCKED]);
+
+    const data = await loader(loaderArgs());
+
+    expect(mocks.listBlockedForOwner).toHaveBeenCalledWith('class-1');
+    expect(data.removedStudents).toEqual([
+      {
+        userId: 'gone-1',
+        name: 'Gone Student',
+        image: null,
+        removedAt: '2026-12-01T00:00:00.000Z',
+        hasMembership: false,
+      },
+    ]);
+  });
+
+  it.each([
+    ['TEACHER', 'teacher'],
+    ['ASSISTANT', 'assistant'],
+    ['OWNER', 'teacher'],
+  ] as const)('never reads or sends them to %s on /%s', async (role, prefix) => {
+    grantLoader(role);
+    mocks.listBlockedForOwner.mockResolvedValue([BLOCKED]);
+
+    const data = await loader(loaderArgs(prefix));
+
+    expect(data.removedStudents).toEqual([]);
+    expect(mocks.listBlockedForOwner).not.toHaveBeenCalled();
+  });
+});
+
+describe('students action — letting a removed student back in', () => {
+  const owner = (over: Record<string, unknown> = {}) =>
+    mocks.requireClassroomAdmin.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: CLASSROOM,
+      membership: { id: 'm-1', role: 'OWNER' },
+      ...over,
+    });
+
+  it('lifts the block for an OWNER, in the gate’s classroom, with their actor', async () => {
+    owner();
+    mocks.liftBlock.mockResolvedValue({ lifted: 2, audit: { written: 1, missed: 0 } });
+
+    const result = await action(actionArgs({ userId: 'gone-1' }, 'liftBlock'));
+
+    expect(mocks.liftBlock).toHaveBeenCalledWith({
+      classroomId: 'class-1',
+      userId: 'gone-1',
+      actor: {
+        userId: 'owner-1',
+        role: 'OWNER',
+        tool: 'web:students.lift_block',
+        impersonatedBy: null,
+      },
+    });
+    expect(result).toEqual({
+      action: 'LIFT_BLOCK',
+      success: 'They can join this class from the LMS course again.',
+    });
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
+  });
+
+  it('answers a user with no block here as not on the list', async () => {
+    owner();
+    mocks.liftBlock.mockResolvedValue({ lifted: 0, audit: { written: 0, missed: 0 } });
+
+    const result = await action(actionArgs({ userId: 'someone-of-another-class' }, 'liftBlock'));
+
+    expect(result).toEqual({
+      action: 'LIFT_BLOCK',
+      error: 'That student is not on the removed list.',
+    });
+  });
+
+  it('is refused for a TEACHER by the OWNER gate (which records it), before any lift', async () => {
+    // What requireClassroomAdmin does to a TEACHER: records the refusal, throws.
+    mocks.requireClassroomAdmin.mockRejectedValue(new Response('Forbidden', { status: 403 }));
+
+    await expect(action(actionArgs({ userId: 'gone-1' }, 'liftBlock'))).rejects.toMatchObject({
+      status: 403,
+    });
+
+    expect(mocks.requireClassroomAdmin).toHaveBeenCalledWith(expect.any(Request), CLASS_SLUG, {
+      resourceType: 'STUDENT_ROSTER',
+      action: 'remove_student',
+    });
+    expect(mocks.requireClassroomTeachingTeam).not.toHaveBeenCalled();
+    expect(mocks.liftBlock).not.toHaveBeenCalled();
+  });
+
+  it('is refused under View as, recorded as impersonating', async () => {
+    owner({ impersonatedBy: 'admin-1' });
+
+    const result = await action(actionArgs({ userId: 'gone-1' }, 'liftBlock'));
+
+    expect(result).toEqual({
+      action: 'LIFT_BLOCK',
+      error: "Removed students can't be let back in while viewing as another user.",
+    });
+    expect(mocks.liftBlock).not.toHaveBeenCalled();
+    expect(mocks.recordRefusal).toHaveBeenCalledWith(
+      expect.any(Request),
+      expect.objectContaining({ userId: 'owner-1', role: 'OWNER', impersonatedBy: 'admin-1' }),
+      { tool: 'web:admin.students', reason: 'impersonating' }
+    );
+  });
+
+  it('is refused in a classroom read-only for the caller (the mutation gate)', async () => {
+    owner();
+    mocks.assertClassroomMutationAllowed.mockImplementation(() => {
+      throw new Response('Locked', { status: 403 });
+    });
+
+    await expect(action(actionArgs({ userId: 'gone-1' }, 'liftBlock'))).rejects.toMatchObject({
+      status: 403,
+    });
+    expect(mocks.liftBlock).not.toHaveBeenCalled();
   });
 });

@@ -125,6 +125,7 @@ import * as classroomInviteService from './classroomInvite.service.ts';
 import * as authEmailService from './authEmail.service.ts';
 import * as addressCodeService from './addressCode.service.ts';
 import * as ltiService from './lti.service.ts';
+import * as ltiBlockService from './ltiBlock.service.ts';
 import * as contentManifestService from './contentManifest.service.ts';
 import * as contentAssetsService from './contentAssets.service.ts';
 import * as contentDeliveryService from './contentDelivery.service.ts';
@@ -280,6 +281,7 @@ const ClassmojiService = {
   addressCode: addressCodeService,
   // The LTI registry: platforms, installs, course links and the rollout flags.
   lti: ltiService,
+  ltiBlock: ltiBlockService,
   contentManifest: contentManifestService,
   contentAssets: contentAssetsService,
   contentDelivery: contentDeliveryService,

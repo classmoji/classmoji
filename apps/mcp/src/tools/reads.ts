@@ -178,7 +178,9 @@ export const getRosterTool = mirrorResourceTool({
   title: 'Get student roster',
   description:
     'Students enrolled in the classroom (teaching team only). OWNER additionally sees contact ' +
-    'fields (email, school_id). OWNER and TEACHER also see each letter_grade override and ' +
+    'fields (email, school_id) and removed_students (user_id, name, removed_at, still_enrolled: ' +
+    'students whose removal blocks their LMS launches here; roster_block_lift lets one back in). ' +
+    'OWNER and TEACHER also see each letter_grade override and ' +
     'comment, the private staff note (set with student_grade_update); assistants see identity + ' +
     'grader/invite flags only.',
 });
@@ -194,7 +196,9 @@ export const listTeamsTool = mirrorResourceTool({
   description:
     'Teams in the classroom with member identities (id, name, login — no contact PII), the team ' +
     'sets each belongs to (team_sets) and its repositories. Students see the teams they belong ' +
-    'to, and only those; the teaching team sees every team.',
+    "to, and only those, with other learners' names as the classroom shows them to learners " +
+    '(first name and last initial where it is set so); the teaching team sees every team, with ' +
+    'full names.',
 });
 
 export const listReposTool = mirrorResourceTool({

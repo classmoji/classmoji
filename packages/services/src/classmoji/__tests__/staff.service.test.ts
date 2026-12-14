@@ -30,6 +30,8 @@ vi.mock('@classmoji/database', async () => ({
     user: {
       findFirst: (...a: unknown[]) => userFindFirst(...a),
       create: (...a: unknown[]) => userCreate(...a),
+      // The launch-only check: none of these accounts was made by a launch.
+      findUnique: async () => ({ lti_created_at: null }),
     },
     account: {
       findUnique: (...a: unknown[]) => accountFindUnique(...a),

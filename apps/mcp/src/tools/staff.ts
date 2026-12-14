@@ -31,6 +31,7 @@ import {
   type UngradedSlotsOutcome,
 } from '@classmoji/services';
 import type { AuditActor } from '@classmoji/services/audit';
+import { LaunchOnlyRefusal } from '@classmoji/services/launch-only';
 import { z } from 'zod';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
@@ -79,6 +80,11 @@ const ROLE_MODEL_NOTE =
  *   anything else is returned unchanged for the registry's generic wrapper.
  */
 function mapStaffError(error: unknown): unknown {
+  // An account an LTI launch made is never staff: the caller's answer, not an
+  // access refusal.
+  if (error instanceof LaunchOnlyRefusal) {
+    return new ToolError('invalid_params', error.message, 'LAUNCH_ONLY');
+  }
   if (!(error instanceof StaffServiceError)) return error;
   switch (error.code) {
     case 'git_user_not_found':

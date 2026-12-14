@@ -35,6 +35,13 @@ vi.mock('@classmoji/database', async () => ({
   }),
 }));
 
+// The removal block's lift runs in the same transaction; its own rules are
+// pinned by ltiBlock.integration.test.ts.
+vi.mock('../ltiBlock.service.ts', () => ({
+  liftBlockInTx: async () => 0,
+  recordLift: async () => ({ written: 0, missed: 0 }),
+}));
+
 const { claimInviteByToken } = await import('../classroomInvite.service.ts');
 
 const TOKEN = { email: 'Ada@School.edu', classroomId: 'class-x' };
@@ -51,7 +58,13 @@ describe('claimInviteByToken', () => {
   it('enrols the user as a pending student and consumes the invite', async () => {
     const result = await claimInviteByToken('user-a', TOKEN);
 
-    expect(result).toEqual({ claimed: true, classroomId: 'class-x', membershipId: 'mem-1' });
+    // No removal block to lift here (the lift's own rules: ltiBlock.integration.test.ts).
+    expect(result).toEqual({
+      claimed: true,
+      classroomId: 'class-x',
+      membershipId: 'mem-1',
+      blocksLifted: 0,
+    });
     expect(inviteDeleteMany).toHaveBeenCalledWith({ where: { id: { in: ['invite-1'] } } });
     expect(membershipUpsert).toHaveBeenCalledWith(
       expect.objectContaining({

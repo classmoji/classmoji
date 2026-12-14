@@ -25,6 +25,11 @@
  *
  *   There is deliberately no student-facing roster (nothing to mirror).
  *
+ *   `removed_students` (OWNER only, as on the web's Students page): the
+ *   students whose removal blocked their LMS launches into the classroom
+ *   (`ltiBlock`), each with whether they are still enrolled (a removal not
+ *   finished). roster_block_lift lets one back in.
+ *
  * teams (any member):
  *   Web reality: admin.$class.teams (OWNER) returns members in the staff
  *   view of a user (id, name, avatar, email, school id); the student team view (student.$class.repos_.$repo.team) narrows to
@@ -39,6 +44,7 @@
  */
 
 import { ClassmojiService } from '@classmoji/services';
+import { learnerNamerFor } from '@classmoji/services/learner-name';
 import { isRepoSetUp } from '@classmoji/utils';
 import type { ResourceDefinition } from '../mcp/registry.ts';
 import { MEMBER, TEACHING_TEAM, classroomCtx, isStaff, publicUser } from './shape.ts';
@@ -62,7 +68,8 @@ export const rosterResource: ResourceDefinition = {
   title: 'Student roster',
   description:
     'Students enrolled in the classroom (teaching team only). OWNER additionally sees contact ' +
-    'fields; OWNER and TEACHER see each letter_grade override and private staff comment.',
+    'fields and removed_students; OWNER and TEACHER see each letter_grade override and private ' +
+    'staff comment.',
   scope: 'read',
   roles: TEACHING_TEAM,
   auditRead: { resourceType: 'STUDENT_ROSTER' },
@@ -76,6 +83,7 @@ export const rosterResource: ResourceDefinition = {
     const isOwner = role === 'OWNER';
     // The gradebook's tier (requireClassroomStaff): OWNER and TEACHER.
     const seesGradeFields = role === 'OWNER' || role === 'TEACHER';
+    const removed = isOwner ? await ClassmojiService.ltiBlock.listBlockedForOwner(classroomId) : [];
     return {
       count: students.length,
       students: students.map(s => ({
@@ -94,6 +102,16 @@ export const rosterResource: ResourceDefinition = {
             }
           : {}),
       })),
+      ...(isOwner
+        ? {
+            removed_students: removed.map(r => ({
+              user_id: r.userId,
+              name: r.name,
+              removed_at: r.removedAt.toISOString(),
+              still_enrolled: r.hasMembership,
+            })),
+          }
+        : {}),
     };
   },
 };
@@ -117,7 +135,8 @@ export const teamsResource: ResourceDefinition = {
   description:
     'Teams in the classroom with member identities (id, name, login only — no contact PII), ' +
     'the team sets each belongs to, and its repositories. Students see the teams they belong ' +
-    'to; the teaching team sees all teams.',
+    "to, other learners' names as the classroom shows them to learners; the teaching team sees " +
+    'all teams, with full names.',
   scope: 'read',
   roles: MEMBER,
   // Staff see every team and its members; a student reads only their own teams.
@@ -136,6 +155,13 @@ export const teamsResource: ResourceDefinition = {
       role === 'STUDENT'
         ? teams.filter(t => (t.memberships ?? []).some(m => m.user?.id === viewerId))
         : teams;
+    // Members' names as this caller gets them: a student sees other learners
+    // in the classroom's learner-name mode; the teaching team sees full names.
+    const namer = await learnerNamerFor({ classroomId, viewerId, viewerRole: role });
+    const member = (user: NonNullable<TeamRow['memberships']>[number]['user']) => {
+      const shown = publicUser(user);
+      return shown ? { ...shown, name: namer.name(shown) } : null;
+    };
 
     return {
       count: visible.length,
@@ -144,7 +170,7 @@ export const teamsResource: ResourceDefinition = {
         name: t.name,
         slug: t.slug,
         is_visible: t.is_visible,
-        members: (t.memberships ?? []).map(m => publicUser(m.user)).filter(Boolean),
+        members: (t.memberships ?? []).map(m => member(m.user)).filter(Boolean),
         tags: (t.tags ?? []).map(tt => tt.tag?.name).filter(Boolean),
         // A team set is named by its tag (TeamSet.tag_id); a plain tag is not one.
         team_sets: (t.tags ?? []).flatMap(tt => (tt.tag?.team_sets ?? []).map(s => s.name)),

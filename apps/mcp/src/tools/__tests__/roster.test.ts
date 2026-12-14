@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   auditCreate: vi.fn(),
   batchTrigger: vi.fn(),
   taskTrigger: vi.fn(),
+  writeBlockForRemoval: vi.fn(),
 }));
 
 // The payload builder is pure and has no dependencies, so the REAL one is used
@@ -34,6 +35,9 @@ const { buildRemoveUserPayload } = await import('@classmoji/services/remove-user
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     roster: { addStudents: (...a: unknown[]) => mocks.addStudents(...a) },
+    ltiBlock: {
+      writeBlockForRemoval: (...a: unknown[]) => mocks.writeBlockForRemoval(...a),
+    },
     user: { findByGitUsername: (...a: unknown[]) => mocks.findByGitUsername(...a) },
     classroomMembership: {
       findByClassroomAndUser: (...a: unknown[]) => mocks.findByClassroomAndUser(...a),
@@ -100,6 +104,7 @@ beforeEach(() => {
   mocks.auditCreate.mockResolvedValue(undefined);
   mocks.taskTrigger.mockResolvedValue({ id: 'run-1' });
   mocks.batchTrigger.mockResolvedValue(undefined);
+  mocks.writeBlockForRemoval.mockResolvedValue({ written: 1, keys: 0 });
 });
 
 describe('roster_add_student', () => {
@@ -212,6 +217,18 @@ describe('roster_add_student', () => {
     const { email } = students.element.shape;
     expect(email.safeParse('krishna@gmail.co.').success).toBe(false);
     expect(email.safeParse(' jane@school.edu ').data).toBe('jane@school.edu');
+  });
+
+  it('answers a launch-only account as invalid_params, sending nothing', async () => {
+    const { LaunchOnlyRefusal } = await import('@classmoji/services/launch-only');
+    mocks.addStudents.mockRejectedValue(new LaunchOnlyRefusal());
+
+    await expect(rosterAddStudentTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      code: 'LAUNCH_ONLY',
+    });
+    expect(mocks.batchTrigger).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('writes no audit row and sends nothing when the roster write fails', async () => {
@@ -333,9 +350,10 @@ describe('roster_remove_student', () => {
       await expect(rosterRemoveStudentTool.handler(ARGS, CTX)).rejects.toMatchObject({
         kind: 'internal',
         message:
-          'The removal was not started: the background job service did not accept it. Nothing ' +
-          'was changed and the student is still enrolled. Call roster_remove_student again; a ' +
-          'repeat starts at most one removal.',
+          'The removal was not started: the background job service did not accept it. The ' +
+          'student is still enrolled, and LMS launches into this classroom stay blocked for ' +
+          'them until the removal goes through or roster_block_lift lets them back in. Call ' +
+          'roster_remove_student again; a repeat starts at most one removal.',
       });
       expect(mocks.auditCreate).not.toHaveBeenCalled();
       expect(logged).toHaveBeenCalledWith(
@@ -480,5 +498,61 @@ describe('roster_remove_student', () => {
     await expect(
       rosterRemoveStudentTool.handler({ classroom: 'org/w26', confirm: true }, CTX)
     ).rejects.toMatchObject({ kind: 'invalid_params' });
+  });
+});
+
+describe('roster_remove_student — the removal block', () => {
+  const ARGS = {
+    classroom: 'org/w26',
+    user_id: '11111111-1111-4111-8111-111111111111',
+    confirm: true as const,
+  };
+
+  beforeEach(() => {
+    mocks.classroomFindById.mockResolvedValue({
+      id: 'class-1',
+      slug: 'w26',
+      git_organization: { id: 'gorg-1', login: 'myorg', provider: 'GITHUB' },
+    });
+    mocks.userFindUnique.mockResolvedValue({ accounts: [] });
+    mocks.findByClassroomAndUser.mockResolvedValue({
+      id: 'm-stu-1',
+      has_accepted_invite: true,
+      user: { id: 'stu-1', login: 'alice', name: 'Alice' },
+    });
+  });
+
+  it('writes the block for the resolved student, in the ctx classroom, before the run', async () => {
+    await rosterRemoveStudentTool.handler(ARGS, CTX);
+
+    expect(mocks.writeBlockForRemoval).toHaveBeenCalledWith(expect.anything(), {
+      classroomId: 'class-1',
+      userId: 'stu-1',
+      writtenBy: 'owner-1',
+    });
+    expect(mocks.writeBlockForRemoval.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.taskTrigger.mock.invocationCallOrder[0]
+    );
+    // The request row counts the rows it wrote.
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      data: { removal: 'requested', launch_block_rows: 1 },
+    });
+  });
+
+  it('starts no removal and writes no row when the block cannot be written', async () => {
+    mocks.writeBlockForRemoval.mockRejectedValue(new Error('db down'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(rosterRemoveStudentTool.handler(ARGS, CTX)).rejects.toMatchObject({
+        kind: 'internal',
+        message:
+          'The removal was not started: it could not be saved. Nothing was changed and the ' +
+          'student is still enrolled. Call roster_remove_student again.',
+      });
+    } finally {
+      logged.mockRestore();
+    }
+    expect(mocks.taskTrigger).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 });

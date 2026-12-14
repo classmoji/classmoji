@@ -16,6 +16,7 @@ import { auditActor } from '~/utils/auditActor.server';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { LaunchOnlyRefusal } from '@classmoji/services/launch-only';
 
 /** The roles this screen may grant. STUDENT is the roster's business. */
 const STAFF_ROLES = ['ASSISTANT', 'TEACHER', 'OWNER'] as const;
@@ -137,6 +138,8 @@ const removalMessage = (ungraded: UngradedSlotsOutcome | null): string => {
  * not a caller mistake, and keeps the generic fallback.
  */
 const staffErrorMessage = (error: unknown, fallback: string, isGitLab = false): string => {
+  // An account an LTI launch made is never staff.
+  if (error instanceof LaunchOnlyRefusal) return error.message;
   if (!(error instanceof StaffServiceError)) return fallback;
 
   switch (error.code) {

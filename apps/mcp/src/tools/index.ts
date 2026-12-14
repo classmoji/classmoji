@@ -106,7 +106,7 @@ import {
   repoContributionsCommitsTool,
   repoContributionsTool,
 } from './repoContributions.ts';
-import { rosterAddStudentTool, rosterRemoveStudentTool } from './roster.ts';
+import { rosterAddStudentTool, rosterBlockLiftTool, rosterRemoveStudentTool } from './roster.ts';
 import { staffAddTool, staffUpdateTool, staffRemoveTool } from './staff.ts';
 import { quizCreateTool, quizUpdateTool, quizPublishTool, quizDeleteTool } from './quizzes.ts';
 import { listQuizAttemptsTool } from './quizAttempts.ts';
@@ -364,6 +364,7 @@ export function registerAllTools(): void {
   // Roster (OWNER — add sends real emails; remove is destructive, confirm-gated)
   registerToolDefinition(rosterAddStudentTool);
   registerToolDefinition(rosterRemoveStudentTool);
+  registerToolDefinition(rosterBlockLiftTool);
 
   // Teaching staff — assistants/TAs, teachers and co-owners (OWNER — add sends
   // a real GitHub org invite and needs confirm for OWNER; remove is

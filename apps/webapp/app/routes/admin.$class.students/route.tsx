@@ -12,6 +12,7 @@ import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { gitUsername } from '@classmoji/utils';
 import StudentsTable from './StudentsTable';
 import InviteLinkModal from './InviteLinkModal';
+import RemovedStudents from './RemovedStudents';
 import { ActionTypes } from '~/constants';
 import { addClassroomAuditLog, waitForRunCompletion } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
@@ -25,7 +26,7 @@ import { pickOwnerOnlyContactFields } from '~/utils/studentFields.server';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { recordView } from '~/utils/viewAudit.server';
-import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * A roster row as it leaves the loader.
@@ -152,12 +153,31 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // who may manage the roster receive it.
   const joinLink = canManage ? await ClassmojiService.joinLink.getJoinLink(classroom.id) : null;
 
+  // Students a removal blocked from joining from an LMS course: the OWNER's
+  // list (with "Let back in"), never another role's or another prefix's.
+  const removedStudents = canManage
+    ? (await ClassmojiService.ltiBlock.listBlockedForOwner(classroom.id)).map(r => ({
+        userId: r.userId,
+        name: r.name,
+        image: r.image,
+        removedAt: r.removedAt.toISOString(),
+        hasMembership: r.hasMembership,
+      }))
+    : [];
+
   // The roster is other people's data: one VIEW row per load (the MCP's
   // get_roster row, STUDENT_ROSTER).
   await recordView(
     request,
     { userId, classroom, membership },
-    { resourceType: 'STUDENT_ROSTER', tool: 'web:students.view', data: { count: students.length } }
+    {
+      resourceType: 'STUDENT_ROSTER',
+      tool: 'web:students.view',
+      data: {
+        count: students.length,
+        ...(canManage ? { removed: removedStudents.length } : {}),
+      },
+    }
   );
 
   return {
@@ -167,11 +187,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     isOwner,
     canManage,
     joinLink,
+    removedStudents,
   };
 };
 
 const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
-  const { students, classroom, invitations, isOwner, canManage, joinLink } = loaderData;
+  const { students, classroom, invitations, isOwner, canManage, joinLink, removedStudents } =
+    loaderData;
   const [inviteLinkOpen, setInviteLinkOpen] = useState(false);
   const isGitLab = classroom.git_organization?.provider === 'GITLAB';
   const { class: classSlug } = useParams();
@@ -270,6 +292,8 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
         isOwner={isOwner}
         canManage={canManage}
       />
+
+      {canManage && removedStudents.length > 0 && <RemovedStudents students={removedStudents} />}
     </div>
   );
 };
@@ -313,6 +337,22 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           where: { id: membership.user.id },
           select: GIT_IDENTITY,
         });
+        // The removal block first, in this request: LMS launches into this
+        // class stop re-enrolling the student before the run deletes the
+        // membership. No block, no removal.
+        try {
+          await ClassmojiService.ltiBlock.writeBlockForRemoval(getPrisma(), {
+            classroomId: classroom.id,
+            userId: membership.user.id,
+            writtenBy: userId,
+          });
+        } catch (error: unknown) {
+          console.error('removeStudent: writing the removal block failed:', error);
+          return {
+            action: ActionTypes.REMOVE_USER,
+            error: 'The student was not removed: the removal could not be saved. Please try again.',
+          };
+        }
         const run = await tasks.trigger('remove_user_from_organization', {
           payload: buildRemoveUserPayload({
             user: {
@@ -378,6 +418,44 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         });
       }
       return { joinLink: { enabled: joinLink.enabled, code: joinLink.code } };
+    },
+
+    async liftBlock() {
+      // Letting a removed student back in is the owner's own decision: never
+      // made by a platform admin viewing as them.
+      if (gate.impersonatedBy) {
+        await recordRefusal(
+          request,
+          { userId, classroom, role: membership?.role, impersonatedBy: gate.impersonatedBy },
+          { tool: 'web:admin.students', reason: 'impersonating' }
+        );
+        return {
+          action: 'LIFT_BLOCK',
+          error: "Removed students can't be let back in while viewing as another user.",
+        };
+      }
+      let lifted: number;
+      try {
+        // Scoped to this classroom: any other user id, or a student with no
+        // block here, deletes nothing. The service records the lift for this
+        // owner once the rows are deleted.
+        const result = await ClassmojiService.ltiBlock.liftBlock({
+          classroomId: classroom.id,
+          userId: typeof data.userId === 'string' ? data.userId : '',
+          actor: await auditActor(request, gate, 'web:students.lift_block'),
+        });
+        lifted = result.lifted;
+      } catch (error: unknown) {
+        console.error('liftBlock failed:', error);
+        return { action: 'LIFT_BLOCK', error: 'Could not let them back in. Please try again.' };
+      }
+      if (lifted === 0) {
+        return { action: 'LIFT_BLOCK', error: 'That student is not on the removed list.' };
+      }
+      return {
+        action: 'LIFT_BLOCK',
+        success: 'They can join this class from the LMS course again.',
+      };
     },
 
     async revokeInvite() {

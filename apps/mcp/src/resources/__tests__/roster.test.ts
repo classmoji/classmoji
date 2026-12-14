@@ -30,8 +30,37 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     classroomMembership: { findUsersByRole: (...a: unknown[]) => findUsersByRole(...a) },
     team: { findByClassroomId: (...a: unknown[]) => teamFindByClassroomId(...a) },
+    // The OWNER's removed students (pinned by tools/__tests__/rosterBlockLift.test.ts).
+    ltiBlock: { listBlockedForOwner: async () => [] },
   },
 }));
+
+/**
+ * The learner-name rule's own logic runs (namerFrom); only the classroom's
+ * mode and its staff and test students, which come from the database, are
+ * set here.
+ */
+const names = vi.hoisted(() => ({
+  mode: 'full' as 'full' | 'first_initial',
+  calls: [] as unknown[],
+}));
+vi.mock('@classmoji/services/learner-name', async () => {
+  const actual = await vi.importActual<typeof import('@classmoji/services/learner-name')>(
+    '@classmoji/services/learner-name'
+  );
+  return {
+    ...actual,
+    learnerNamerFor: async (args: { viewerId: string; viewerRole?: string | null }) => {
+      names.calls.push(args);
+      return actual.namerFrom({
+        mode: actual.isTeachingRole(args.viewerRole) ? 'full' : names.mode,
+        viewerId: args.viewerId,
+        staff: new Set(['staff-1']),
+        testStudents: new Set(['tester']),
+      });
+    },
+  };
+});
 
 const { rosterResource, teamsResource } = await import('../roster.ts');
 
@@ -210,6 +239,69 @@ describe('teams resource', () => {
 
   beforeEach(() => {
     teamFindByClassroomId.mockResolvedValue(TEAMS);
+    names.mode = 'full';
+    names.calls = [];
+  });
+
+  describe('learner names', () => {
+    const NAMED = [
+      {
+        id: 't-own',
+        name: 'Team Own',
+        slug: 'team-own',
+        is_visible: false,
+        memberships: [
+          { user: { id: 'student-1', name: 'Ada Lovelace', login: 'ada', image: null } },
+          { user: { id: 'student-2', name: 'Grace Hopper', login: 'grace', image: null } },
+          { user: { id: 'staff-1', name: 'Alan Turing', login: 'alan', image: null } },
+          { user: { id: 'tester', name: 'Someone', login: null, image: null } },
+        ],
+        tags: [],
+      },
+    ];
+    const memberNames = async (role: Role, userId: string) => {
+      teamFindByClassroomId.mockResolvedValue(NAMED);
+      const payload = await read<{ teams: Array<{ members: Array<{ name: string | null }> }> }>(
+        teamsResource,
+        ctxFor(role, userId)
+      );
+      return payload.teams[0].members.map(m => m.name);
+    };
+
+    it('a student sees other learners as first name and initial in that mode', async () => {
+      names.mode = 'first_initial';
+      expect(await memberNames('STUDENT', 'student-1')).toEqual([
+        'Ada Lovelace',
+        'Grace H.',
+        'Alan Turing',
+        'Test student',
+      ]);
+      expect(names.calls).toEqual([
+        { classroomId: 'class-1', viewerId: 'student-1', viewerRole: 'STUDENT' },
+      ]);
+    });
+
+    it.each([['OWNER'], ['TEACHER'], ['ASSISTANT']] as const)(
+      '%s keeps full names in that mode',
+      async role => {
+        names.mode = 'first_initial';
+        expect(await memberNames(role, 'staff-1')).toEqual([
+          'Ada Lovelace',
+          'Grace Hopper',
+          'Alan Turing',
+          'Test student',
+        ]);
+      }
+    );
+
+    it('a student sees full names in full mode', async () => {
+      expect(await memberNames('STUDENT', 'student-1')).toEqual([
+        'Ada Lovelace',
+        'Grace Hopper',
+        'Alan Turing',
+        'Test student',
+      ]);
+    });
   });
 
   it('returns a STUDENT only the teams they belong to, whatever is_visible says', async () => {
