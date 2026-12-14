@@ -28,8 +28,8 @@ export const streamTimeout = 5_000;
 /**
  * React Router calls this for every error a loader, action or render throws:
  * logged as the default logs it, then reported when it is a real failure
- * (`reportRouteError`). React Router's mode is `NODE_ENV` under
- * react-router-serve.
+ * (`reportRouteError`). React Router's mode is `NODE_ENV` under the
+ * production server (server.ts).
  */
 export const handleError: HandleErrorFunction = (error, { request }) =>
   reportRouteError(error, request, { mode: process.env.NODE_ENV });

@@ -9,7 +9,7 @@
     "prestart": "node ../../scripts/check-no-default-secrets.mjs",
     "web:dev": "react-router dev",
     "web:build": "react-router build",
-    "web:start": "react-router-serve build/server/index.js",
+    "web:start": "NODE_ENV=production node --experimental-strip-types server.ts",
     "web:test": "npx playwright test",
     "web:test:ui": "npx playwright test --ui",
     "web:test:unit": "vitest run",

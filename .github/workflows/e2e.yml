@@ -123,12 +123,10 @@ jobs:
         run: npx vitest run
 
       - name: Start webapp (prod build, test-login enabled)
-        # MUST run from apps/webapp: react-router-serve resolves the client
-        # assets dir (build/client) relative to CWD for standard (non-RSC)
-        # builds. Started from the repo root, every /assets/* request 404s, the
-        # client bundle never loads, React never hydrates, and every page renders
-        # a permanent empty shell — which surfaced as a uniform ~13s timeout in
-        # every owner-tests spec.
+        # The production server (server.ts) serves build/client from its own
+        # directory. If the client assets are not served, React never hydrates
+        # and every page renders an empty shell: a uniform ~13s timeout in
+        # every owner-tests spec (the next step checks for it).
         working-directory: apps/webapp
         env:
           # Quizzes show only where Trigger is configured
@@ -140,7 +138,7 @@ jobs:
           # job-wide: the Vitest suites stub fetch and must not see a key.
           TRIGGER_SECRET_KEY: e2e-dummy-not-a-real-key
         run: |
-          ../../node_modules/.bin/react-router-serve build/server/index.js &
+          node --experimental-strip-types server.ts &
           echo "WEBAPP_PID=$!" >> "$GITHUB_ENV"
           npx wait-on http://localhost:3000 --timeout 120000
 
