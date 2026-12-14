@@ -20,21 +20,16 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import type { PlatformAuditRow } from '@classmoji/services/audit';
+import { authSecret } from '@classmoji/services/auth-secret';
 import { exportJWK, generateKeyPair, type JWK } from 'jose';
 
 /** How long LMS key caches get to fetch a new key before it signs. */
 export const TOOL_KEY_CACHE_WAIT_MS = 24 * 60 * 60 * 1000;
 
-const DEV_SECRET = 'dev-secret-change-in-production-32chars!';
 const CIPHER_VERSION = 'v1';
 
 /** The secret a key is sealed under; never the development one outside development and tests. */
-function currentSecret(): string {
-  const secret = process.env.BETTER_AUTH_SECRET;
-  if (secret) return secret;
-  if (process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test') return DEV_SECRET;
-  throw new Error('BETTER_AUTH_SECRET is not set: LTI tool keys cannot be sealed or opened');
-}
+const currentSecret = (): string => authSecret('LTI tool keys');
 
 const cipherKey = (secret: string): Buffer =>
   createHash('sha256').update(`classmoji:lti-tool-key:${secret}`).digest();

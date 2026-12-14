@@ -28,6 +28,7 @@ import {
   type PlatformAuditRow,
   type ServiceAudit,
 } from './audit.service.ts';
+import { authSecret } from './authSecret.ts';
 import { bumpSessionEpoch } from './sessionEpoch.ts';
 import { isPlatformAdminId } from './staffPowers.ts';
 
@@ -246,7 +247,7 @@ export function ltiToolUrls(webappUrl: string | undefined = process.env.WEBAPP_U
 /** The client address as stored on a pending install: a keyed hash, never the address. */
 export function requestIpKey(ip: string | null | undefined): string | null {
   if (!ip) return null;
-  const secret = process.env.BETTER_AUTH_SECRET || 'dev-secret-change-in-production-32chars!';
+  const secret = authSecret('the install request address');
   return createHmac('sha256', `classmoji:lti-request-ip:${secret}`).update(ip).digest('hex');
 }
 

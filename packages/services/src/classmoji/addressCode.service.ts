@@ -49,6 +49,7 @@ import { isValidEmail } from '@classmoji/utils/email';
 import { reportError } from '@classmoji/utils/error-report';
 import { clientIpHeader } from '@classmoji/utils/runtime';
 import { recordPlatformAudit } from './audit.service.ts';
+import { authSecret } from './authSecret.ts';
 import {
   addressChangedNoticeEmail,
   addressCodeEmail,
@@ -94,25 +95,11 @@ export const ADDRESS_CODE_SEND_LIMIT_MESSAGE = 'Too many codes requested. Try ag
 
 // ─── The key ──────────────────────────────────────────────────────────────
 
-const DEV_SECRET = 'dev-secret-change-in-production-32chars!';
 const KEY_LABEL = 'classmoji:address-code';
 
-/**
- * The HMAC key, derived from `BETTER_AUTH_SECRET` with the address-code label.
- * Read per call. The development secret is used only when NODE_ENV is
- * `development` or `test`; anywhere else a missing secret throws.
- */
-const addressCodeKey = (): Buffer => {
-  let secret = process.env.BETTER_AUTH_SECRET;
-  if (!secret) {
-    const env = process.env.NODE_ENV;
-    if (env !== 'development' && env !== 'test') {
-      throw new Error('BETTER_AUTH_SECRET is required for address codes');
-    }
-    secret = DEV_SECRET;
-  }
-  return createHmac('sha256', secret).update(KEY_LABEL).digest();
-};
+/** The HMAC key, derived from `BETTER_AUTH_SECRET` (`authSecret`) with the address-code label. */
+const addressCodeKey = (): Buffer =>
+  createHmac('sha256', authSecret('address codes')).update(KEY_LABEL).digest();
 
 /** Hex HMAC-SHA256 of `data` under the address-code key. */
 const keyedHex = (data: string): string =>
