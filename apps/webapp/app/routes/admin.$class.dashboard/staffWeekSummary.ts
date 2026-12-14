@@ -46,9 +46,8 @@ const draftLinkedToMeetingClause = (
  * `unpublishedSoon` is `null` for a TEACHER viewer — only OWNER can publish
  * an assignment, so only OWNER gets that clause (see daybook.ts's
  * `unpublished` card and `admin.$class.dashboard/route.tsx`'s own gate on
- * it). No at-risk-students clause, per the user's correction — that data
- * still informs `StaffAndStudentsCard`'s own "At risk" tab, just not the
- * generated narrative.
+ * it). No at-risk-students clause: that is not part of this generated
+ * narrative.
  */
 export const generateStaffWeekSummary = (
   needsAttentionCount: number,

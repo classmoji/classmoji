@@ -8,13 +8,11 @@ import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/Assignme
 import { PanelShell, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
 
 /**
- * Every role's bottom-right dashboard card: this signed-in person's own
+ * Every role's bottom-left dashboard card: this signed-in person's own
  * recently-viewed content in this classroom — individual pages, slide
  * decks, assignment pages, quizzes and forms — never the high-level list/
  * tab pages (Pages, Modules, Assignments, Grading, the dashboard itself,
- * …). Replaces the tabbed cards that used to sit here (StaffAndStudentsCard
- * for owner/teacher, ReposTeamCard for student, MyGradingActivityCard for
- * assistant) — a single plain list, no tabs, same for every role.
+ * …). A single plain list, no tabs, same for every role.
  *
  * The data comes from `ClassmojiService.resourceView.getRecentlyViewedByUser`
  * — the same `resource_views` table the "who else is viewing this" presence

@@ -8,10 +8,9 @@ import relativeTime from 'dayjs/plugin/relativeTime';
 dayjs.extend(relativeTime);
 
 /**
- * Shared primitives for the dashboard's tabbed cards (FeedbackResubmitCard,
- * ReposTeamCard) — split out of the single three-tab RetroTabsCard per the
- * port spec's resolved "two cards instead of one" decision. Kept here rather
- * than duplicated in both card files.
+ * Shared primitives for the dashboard's cards (GradingOverviewCard,
+ * GradingQueueCard, FeedbackResubmitCard, StaffRegradeRequestsPanel,
+ * RecentlyViewedCard). Kept here rather than duplicated in each card file.
  *
  * Relative-time display uses dayjs's own `.fromNow()` rather than a
  * hand-rolled formatter — the same convention already used by
