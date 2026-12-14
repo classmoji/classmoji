@@ -211,6 +211,11 @@ const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
 
   if (url.pathname.endsWith('/invitation')) return { user: null };
 
+  // The support confirmation link's page works in any browser, signed in as
+  // anyone or not, whatever the account's setup state: none of the redirects
+  // below may send it elsewhere. Its action reads only the link.
+  if (url.pathname === '/confirm-address') return { user: null };
+
   // The Ask Moji embed (framed by the pages and slides apps) renders the panel
   // alone and runs its own access check, signed-out state included: none of
   // the redirects below may send the frame elsewhere.

@@ -102,6 +102,8 @@ const EXPECTED_RULES: ReadonlyArray<
       '/revoke-other-sessions',
     ],
   },
+  // /update-user never writes the address (any `email` key is refused).
+  { name: 'update-user-no-address', only: ['/update-user'] },
   { name: 'send-code-type', only: ['/email-otp/send-verification-otp'] },
   { name: 'sign-up-plain-text', only: ['/sign-up/email'] },
   // The three endpoints that can issue a code. A saved authorization is

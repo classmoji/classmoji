@@ -96,6 +96,12 @@ const ACTIONS: Record<string, Entry> = {
   // recorded by the invite claim.
   'registration#*': 'service:classroomInvite.claimPendingInvites',
   'join.$code#*': 'route:web:roster.join_link',
+  // The support confirmation link's page (public; the link is the proof).
+  // Describing it changes nothing; confirming writes the user's own platform
+  // row in the service, after the change.
+  'confirm-address#describe': 'exempt:reads the support link it is handed, changes nothing',
+  'confirm-address#confirm': 'service:addressCode.confirmSupportChange',
+  'confirm-address#*': REFUSES,
   'reset-fetcher#*': 'exempt:clears a form helper, stores nothing',
   'api.auth.$#*': 'exempt:the sign-in service (sessions, sign-out)',
   'api.auth.clear-cache#*': 'exempt:development-only token cache reset',
@@ -332,6 +338,8 @@ const ACTIONS: Record<string, Entry> = {
  * builds no actor. As the MCP manifest's `actor: 'own'`.
  */
 const OWN_ACTOR = new Set([
+  // Writes the confirming user's own platform row (actor and target: the user).
+  'addressCode.confirmSupportChange',
   'askMojiSession.start',
   'askMojiSession.newConversation',
   'askMojiSession.end',

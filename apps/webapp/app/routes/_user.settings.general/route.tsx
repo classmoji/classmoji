@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useFetcher } from 'react-router';
+import { data, useFetcher } from 'react-router';
 import { Avatar, Input, Button, Alert } from 'antd';
 import { MailOutlined, UserOutlined } from '@ant-design/icons';
 import { IconId } from '@tabler/icons-react';
@@ -14,9 +14,16 @@ import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { ClassmojiService } from '@classmoji/services';
 import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import {
-  sendEmailVerificationCode,
-  consumeEmailVerificationCode,
-} from '~/utils/emailVerification.server';
+  addressCodeCheckMessage,
+  bindingForSend,
+  burnPendingAddressCodes,
+  checkAddressCode,
+  readBrowserBinding,
+  requestIp,
+  sendAddressChangedNotice,
+  sendAddressCode,
+} from '@classmoji/services/address-code';
+import { reportError } from '@classmoji/utils/error-report';
 import { allowEmailChangeStep, EMAIL_CHANGE_LIMIT_MESSAGE } from '~/utils/emailChangeRate.server';
 import { normalizeSchoolId, SCHOOL_ID_MAX_LENGTH } from '~/utils/schoolId';
 import { normalizeEmail, INVALID_EMAIL_MESSAGE } from '~/utils/email';
@@ -26,6 +33,19 @@ import type { Route } from './+types/route';
 const MIN_PASSWORD_LENGTH = 8;
 
 const EMAIL_IN_USE_MESSAGE = 'This email is already in use by another account.';
+const SAME_ADDRESS_MESSAGE = 'That is already your address.';
+const NEW_CODE_WRONG = 'The code sent to the new address is invalid or expired. Try resending.';
+const CURRENT_CODE_WRONG =
+  'The code sent to your current address is invalid or expired. Try resending.';
+
+/** The user's verified address, normalized, or null when they have none yet. */
+const verifiedAddressOf = async (userId: string): Promise<string | null> => {
+  const user = await getPrisma().user.findUnique({
+    where: { id: userId },
+    select: { email: true, emailVerified: true },
+  });
+  return user?.emailVerified && user.email ? user.email.trim().toLowerCase() : null;
+};
 
 /**
  * Whether another account already holds `email`: exact, ignoring case
@@ -40,11 +60,14 @@ const heldByAnotherAccount = async (email: string, userId: string): Promise<bool
 /**
  * Account edits, all scoped to the signed-in user's own row (#343):
  *  - update-school-id: the contact detail set once at registration
- *  - send-code: mail a one-time code to a NEW email address
- *  - change-email: burn the code and write the address; ClassmojiService.user
- *    .update then claims any classroom invite sent to it (#307), which is the
- *    whole point — a student who mistyped their address at sign-up gets into
- *    the classroom they were invited to.
+ *  - send-code: mail a `change-new` code to the NEW address and, when the
+ *    account has a verified address, a `change-current` code to that one
+ *    (keyed also by the new address; its email names it in full)
+ *  - change-email: takes both codes (only the new address's when there is no
+ *    verified address yet), uses them up and writes the address;
+ *    ClassmojiService.user.update then claims any classroom invite sent to it
+ *    (#307). The user's other pending address codes are deleted, and the old
+ *    address is told of the change.
  *  - set-password: add an email+password sign-in to an account that has none
  *    (a Github sign-up). Changing an existing password happens client-side
  *    through better-auth, which checks the current one.
@@ -65,6 +88,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
     intent?: string;
     email?: unknown;
     code?: unknown;
+    current_code?: unknown;
     school_id?: unknown;
     password?: unknown;
   };
@@ -111,18 +135,78 @@ export const action = async ({ request }: Route.ActionArgs) => {
   if (body.intent === 'send-code') {
     // Refuse an address another account already holds, before spending a code on it.
     if (await heldByAnotherAccount(email, userId)) return { error: EMAIL_IN_USE_MESSAGE };
-    const sent = await sendEmailVerificationCode(email, userId);
-    // Throttled: say why, and keep the code step open while a code is live.
-    if (!sent.sent) return { error: sent.error, ...(sent.codePending && { codeSent: true }) };
-    return { codeSent: true };
+    const current = await verifiedAddressOf(userId);
+    if (current === email) return { error: SAME_ADDRESS_MESSAGE };
+    const { binding, setCookie } = bindingForSend(request);
+    const cookie = { headers: { 'Set-Cookie': setCookie } };
+    const toNew = await sendAddressCode({ purpose: 'change-new', userId, address: email, binding });
+    // Over a send limit: say why. Three sends to this address already went
+    // out, so a code is live and the code step stays open.
+    if (!toNew.sent) {
+      return { error: toNew.error, ...(toNew.reason === 'address_limit' && { codeSent: true }) };
+    }
+    if (current) {
+      const toCurrent = await sendAddressCode({
+        purpose: 'change-current',
+        userId,
+        address: current,
+        newAddress: email,
+        binding,
+      });
+      if (!toCurrent.sent) {
+        return data({ error: toCurrent.error, codeSent: true, currentCodeSentTo: current }, cookie);
+      }
+    }
+    return data({ codeSent: true, currentCodeSentTo: current }, cookie);
   }
 
   if (body.intent === 'change-email') {
     if (await heldByAnotherAccount(email, userId)) return { error: EMAIL_IN_USE_MESSAGE };
-    const code = typeof body.code === 'string' ? body.code.trim() : '';
-    if (!(await consumeEmailVerificationCode(email, code))) {
-      return { error: 'Invalid or expired code. Try resending.' };
+    const current = await verifiedAddressOf(userId);
+    if (current === email) return { error: SAME_ADDRESS_MESSAGE };
+    const binding = readBrowserBinding(request);
+    const ip = requestIp(request);
+    const newCode = { purpose: 'change-new' as const, userId, address: email, binding, ip };
+    const currentCode = current
+      ? {
+          purpose: 'change-current' as const,
+          userId,
+          address: current,
+          newAddress: email,
+          binding,
+          ip,
+        }
+      : null;
+
+    // Each code is checked first (a try each), and only when both pass are
+    // they used up, so a mistyped second code does not cost the first.
+    const newCheck = await checkAddressCode({ ...newCode, code: body.code, mode: 'peek' });
+    if (!newCheck.ok) {
+      return {
+        error: newCheck.reason === 'wrong' ? NEW_CODE_WRONG : addressCodeCheckMessage(newCheck),
+      };
     }
+    if (currentCode) {
+      const currentCheck = await checkAddressCode({
+        ...currentCode,
+        code: body.current_code,
+        mode: 'peek',
+      });
+      if (!currentCheck.ok) {
+        return {
+          error:
+            currentCheck.reason === 'wrong'
+              ? CURRENT_CODE_WRONG
+              : addressCodeCheckMessage(currentCheck),
+        };
+      }
+    }
+    const used = await checkAddressCode({ ...newCode, code: body.code, mode: 'consume' });
+    const usedCurrent = currentCode
+      ? await checkAddressCode({ ...currentCode, code: body.current_code, mode: 'consume' })
+      : used;
+    if (!used.ok || !usedCurrent.ok) return { error: NEW_CODE_WRONG };
+
     // An invite for the new address is claimed here; each membership it
     // creates is recorded for this person.
     await ClassmojiService.user.update(
@@ -135,6 +219,14 @@ export const action = async ({ request }: Route.ActionArgs) => {
         },
       }
     );
+    await burnPendingAddressCodes(userId);
+    if (current) {
+      try {
+        await sendAddressChangedNotice(current, email);
+      } catch (error) {
+        reportError(error, { surface: 'settings.address_change_notice' });
+      }
+    }
     return { changed: true };
   }
 
@@ -169,7 +261,12 @@ const FieldRow = ({
 const SettingsGeneral = () => {
   const { user, setUser } = useStore();
 
-  const codeFetcher = useFetcher<{ codeSent?: boolean; limited?: boolean; error?: string }>();
+  const codeFetcher = useFetcher<{
+    codeSent?: boolean;
+    currentCodeSentTo?: string | null;
+    limited?: boolean;
+    error?: string;
+  }>();
   const saveFetcher = useFetcher<{ changed?: boolean; error?: string }>();
   const callout = useCallout();
   const schoolIdFetcher = useFetcher<{ schoolIdSaved?: boolean; error?: string }>();
@@ -179,6 +276,9 @@ const SettingsGeneral = () => {
   const [editing, setEditing] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [code, setCode] = useState('');
+  // With a verified address, the change also takes the code sent to it.
+  const [currentCode, setCurrentCode] = useState('');
+  const [currentCodeSentTo, setCurrentCodeSentTo] = useState<string | null>(null);
   const [changedTo, setChangedTo] = useState<string | null>(null);
   // The code step opens when a code is sent and stays open through a refused
   // Resend that says nothing about the code (`limited`); a send refused for
@@ -195,8 +295,12 @@ const SettingsGeneral = () => {
   useEffect(() => {
     if (codeFetcher.state !== 'idle' || !codeFetcher.data || !editing) return;
     setLastAnswer('code');
-    if (codeFetcher.data.codeSent) setCodeSent(true);
-    else if (!codeFetcher.data.limited) setCodeSent(false);
+    if (codeFetcher.data.codeSent) {
+      setCodeSent(true);
+      if (codeFetcher.data.currentCodeSentTo !== undefined) {
+        setCurrentCodeSentTo(codeFetcher.data.currentCodeSentTo);
+      }
+    } else if (!codeFetcher.data.limited) setCodeSent(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [codeFetcher.state, codeFetcher.data]);
 
@@ -212,6 +316,8 @@ const SettingsGeneral = () => {
         : undefined;
   const sending = codeFetcher.state !== 'idle';
   const saving = saveFetcher.state !== 'idle';
+  const codesReady =
+    code.trim().length === 8 && (!currentCodeSentTo || currentCode.trim().length === 8);
 
   // Seed the editable field once user data is in the store (after hydration).
   useEffect(() => {
@@ -243,6 +349,8 @@ const SettingsGeneral = () => {
       setEditing(false);
       setNewEmail('');
       setCode('');
+      setCurrentCode('');
+      setCurrentCodeSentTo(null);
       setCodeSent(false);
       setLastAnswer(null);
     }
@@ -252,7 +360,7 @@ const SettingsGeneral = () => {
   const submit = (intent: 'send-code' | 'change-email') => {
     const fetcher = intent === 'send-code' ? codeFetcher : saveFetcher;
     fetcher.submit(
-      { intent, email: newEmail, code },
+      { intent, email: newEmail, code, current_code: currentCode },
       { method: 'POST', encType: 'application/json' }
     );
   };
@@ -267,6 +375,8 @@ const SettingsGeneral = () => {
     setEditing(false);
     setNewEmail('');
     setCode('');
+    setCurrentCode('');
+    setCurrentCodeSentTo(null);
     setCodeSent(false);
     setLastAnswer(null);
   };
@@ -391,8 +501,9 @@ const SettingsGeneral = () => {
             <div className="mt-8 mb-8">
               <p className="text-sm font-semibold text-ink-0 mb-1">Change email address</p>
               <p className="text-sm text-ink-3 mb-4">
-                We will send a code to the new address to confirm it is yours. Classroom invitations
-                sent to that address are picked up automatically once it is verified.
+                We will send a code to the new address, and one to your current address, to confirm
+                the change. Classroom invitations sent to the new address are picked up
+                automatically once it is verified.
               </p>
 
               {error && <Alert type="error" showIcon title={error} className="mb-4" />}
@@ -421,25 +532,54 @@ const SettingsGeneral = () => {
                 </div>
 
                 {codeSent && (
-                  <div className="flex gap-2">
-                    <Input
-                      placeholder="6-digit code"
-                      maxLength={6}
-                      value={code}
-                      onChange={e => setCode(e.target.value)}
-                      onPressEnter={() => code && submit('change-email')}
-                    />
-                    <Button
-                      type="primary"
-                      onClick={() => submit('change-email')}
-                      loading={saving}
-                      disabled={code.length < 6}
-                    >
-                      Verify and save
-                    </Button>
-                    <Button type="text" onClick={() => submit('send-code')} loading={sending}>
-                      Resend
-                    </Button>
+                  <div className="flex flex-col gap-3">
+                    {currentCodeSentTo && (
+                      <div>
+                        <label
+                          htmlFor="current-address-code"
+                          className="block text-xs text-ink-2 mb-1"
+                        >
+                          Code sent to {currentCodeSentTo}
+                        </label>
+                        <Input
+                          id="current-address-code"
+                          placeholder="8-digit code"
+                          maxLength={8}
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          value={currentCode}
+                          onChange={e => setCurrentCode(e.target.value)}
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <label htmlFor="new-address-code" className="block text-xs text-ink-2 mb-1">
+                        Code sent to {newEmail.trim()}
+                      </label>
+                      <Input
+                        id="new-address-code"
+                        placeholder="8-digit code"
+                        maxLength={8}
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        value={code}
+                        onChange={e => setCode(e.target.value)}
+                        onPressEnter={() => codesReady && submit('change-email')}
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <Button
+                        type="primary"
+                        onClick={() => submit('change-email')}
+                        loading={saving}
+                        disabled={!codesReady}
+                      >
+                        Verify and save
+                      </Button>
+                      <Button type="text" onClick={() => submit('send-code')} loading={sending}>
+                        Resend
+                      </Button>
+                    </div>
                   </div>
                 )}
 

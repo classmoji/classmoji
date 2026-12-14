@@ -218,7 +218,7 @@ const SignInPage = ({
         return;
       }
       setVerifyAfterSignUp(true);
-      go('verify', `We sent a 6-digit code to ${email}.`);
+      go('verify', `We sent an 8-digit code to ${email}.`);
     });
   };
 
@@ -322,7 +322,7 @@ const SignInPage = ({
   const codeField = (
     <div>
       <label htmlFor="auth-code" className={labelClass}>
-        6-digit code
+        8-digit code
       </label>
       <input
         id="auth-code"
@@ -330,7 +330,7 @@ const SignInPage = ({
         inputMode="numeric"
         autoComplete="one-time-code"
         autoFocus
-        maxLength={6}
+        maxLength={8}
         value={code}
         onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
         required

@@ -21,6 +21,7 @@ import type { AskMojiAccess } from "@classmoji/services";
 import type { Role } from "@classmoji/database/client";
 import * as auditService from "@classmoji/services/audit";
 import * as authEmailService from "@classmoji/services/auth-email";
+import { betterAuthOtpHash } from "@classmoji/services/address-code";
 import * as classroomService from "@classmoji/services/classroom";
 import * as classroomMembershipService from "@classmoji/services/classroom-membership";
 import * as githubUserTokenService from "@classmoji/services/github-user-token";
@@ -396,6 +397,12 @@ export const ACCOUNT_CHANGE_PATHS: ReadonlySet<string> = new Set([
   "/revoke-sessions",
   "/revoke-other-sessions",
 ]);
+
+/** The profile endpoint (better-auth's /update-user). */
+export const UPDATE_USER_PATH = "/update-user";
+
+export const ADDRESS_NOT_UPDATABLE_MESSAGE =
+  "Your address can't be changed here. Change it in account settings.";
 
 export const ACCOUNT_CHANGE_VIEWING_AS_MESSAGE =
   "Changing a password, profile or sessions isn't available while viewing as another user.";
@@ -1208,6 +1215,20 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
     run: (ctx) => refuseWhileViewingAs(ctx, ACCOUNT_CHANGE_VIEWING_AS_MESSAGE),
   },
   {
+    // /update-user never writes the address. better-auth refuses a truthy
+    // `email` (api/routes/update-user.mjs:53) but passes a falsy one (`""`)
+    // on to the update as a user field; any `email` key is refused here. An
+    // address changes only through an address code or the support link.
+    name: "update-user-no-address",
+    paths: { only: new Set([UPDATE_USER_PATH]) },
+    run: async (ctx) => {
+      const body = ctx.body;
+      if (isRecord(body) && Object.prototype.hasOwnProperty.call(body, "email")) {
+        throw new APIError("BAD_REQUEST", { message: ADDRESS_NOT_UPDATABLE_MESSAGE });
+      }
+    },
+  },
+  {
     // This path sends address-verification codes only; a reset code has its
     // own path (/email-otp/request-password-reset).
     name: "send-code-type",
@@ -1623,8 +1644,9 @@ export const auth = betterAuth({
         }
       : {}),
   },
-  // Email + password sign-in. Addresses are confirmed with a 6-digit code (the
-  // emailOTP plugin below), the same way registration confirms a school email.
+  // Email + password sign-in. Addresses are confirmed with an 8-digit code (the
+  // emailOTP plugin below), as registration confirms a school email with an
+  // address code.
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
@@ -2066,14 +2088,16 @@ export const auth = betterAuth({
     },
   },
   plugins: [
-    // 6-digit codes for verifying a password account's email and for
+    // 8-digit codes for verifying a password account's email and for
     // resetting a password. Never a way to sign up (`disableSignUp`); a
-    // verified address signs its user in (see disabledPaths above).
+    // verified address signs its user in (see disabledPaths above). Stored
+    // as the same keyed HMAC as Classmoji's own address codes
+    // (@classmoji/services/address-code), five tries each.
     emailOTP({
-      otpLength: 6,
+      otpLength: 8,
       expiresIn: 10 * 60,
       allowedAttempts: 5,
-      storeOTP: "hashed",
+      storeOTP: { hash: betterAuthOtpHash },
       overrideDefaultEmailVerification: true,
       disableSignUp: true,
       sendVerificationOTP: async ({ email, otp, type }) => {

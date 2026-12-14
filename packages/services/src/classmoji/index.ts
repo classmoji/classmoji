@@ -123,6 +123,7 @@ import * as gitlabInstanceService from './gitlabInstance.service.ts';
 import * as orgRepoSettingsService from './orgRepoSettings.service.ts';
 import * as classroomInviteService from './classroomInvite.service.ts';
 import * as authEmailService from './authEmail.service.ts';
+import * as addressCodeService from './addressCode.service.ts';
 import * as contentManifestService from './contentManifest.service.ts';
 import * as contentAssetsService from './contentAssets.service.ts';
 import * as contentDeliveryService from './contentDelivery.service.ts';
@@ -273,6 +274,9 @@ const ClassmojiService = {
   orgRepoSettings: orgRepoSettingsService,
   classroomInvite: classroomInviteService,
   authEmail: authEmailService,
+  // Address codes (sign-up, address changes, LMS link) and the support
+  // confirmation link: one service, one stored shape, one set of limits.
+  addressCode: addressCodeService,
   contentManifest: contentManifestService,
   contentAssets: contentAssetsService,
   contentDelivery: contentDeliveryService,

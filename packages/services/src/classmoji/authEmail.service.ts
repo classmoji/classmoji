@@ -1,9 +1,13 @@
 /**
- * Mail for email+password accounts: the one-time codes better-auth's emailOTP
- * plugin issues for verifying an address and for resetting a password.
+ * Mail about an account's address and password: the one-time codes
+ * better-auth's emailOTP plugin issues (verifying an address, resetting a
+ * password), the address codes and the support confirmation link of
+ * addressCode.service.ts, and the notices an address change sends.
  *
- * Sent through the `send_email` Trigger task by id, so the auth package does
- * not import the task bundle.
+ * Every message is inline HTML, so each one carries its own purpose's wording
+ * (a code's email says what the code does, then "Never share it."). Sent
+ * through the `send_email` Trigger task by id, so the auth package does not
+ * import the task bundle.
  */
 
 import { tasks } from '@trigger.dev/sdk';
@@ -11,17 +15,149 @@ import { escapeHtml } from '../emails/escape.ts';
 
 export type AuthOtpType = 'sign-in' | 'email-verification' | 'forget-password' | 'change-email';
 
-const resetPasswordHtml = (code: string): string => {
-  const safe = escapeHtml(code);
+/** One message: a heading, a lead line, an optional code or button, a footer. */
+const messageHtml = ({
+  heading,
+  lead,
+  code,
+  button,
+  footer,
+}: {
+  heading: string;
+  lead: string;
+  code?: string;
+  button?: { label: string; href: string };
+  footer?: string;
+}): string => {
+  const codeRow = code
+    ? `<tr><td style="padding-top:20px;padding-left:32px;padding-right:32px;font-size:32px;font-weight:700;letter-spacing:6px;">${escapeHtml(code)}</td></tr>`
+    : '';
+  const buttonRow = button
+    ? `<tr><td style="padding-top:24px;padding-left:32px;padding-right:32px;"><a href="${escapeHtml(button.href)}" style="display:inline-block;background-color:#1c1917;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding-top:12px;padding-bottom:12px;padding-left:20px;padding-right:20px;border-radius:8px;">${escapeHtml(button.label)}</a></td></tr>`
+    : '';
+  const footerRow = footer
+    ? `<tr><td style="padding-top:20px;padding-bottom:32px;padding-left:32px;padding-right:32px;font-size:13px;line-height:20px;color:#78716c;">${escapeHtml(footer)}</td></tr>`
+    : '<tr><td style="padding-bottom:32px;"></td></tr>';
   return `<!doctype html><html><body style="margin:0;padding:0;background-color:#f5f5f4;" bgcolor="#f5f5f4">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f5f5f4" style="background-color:#f5f5f4;"><tr><td align="center" style="padding-top:32px;padding-bottom:32px;padding-left:16px;padding-right:16px;">
 <table role="presentation" width="480" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="background-color:#ffffff;border-radius:12px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1c1917;">
-<tr><td style="padding-top:32px;padding-left:32px;padding-right:32px;font-size:20px;font-weight:600;">Reset your password</td></tr>
-<tr><td style="padding-top:12px;padding-left:32px;padding-right:32px;font-size:15px;line-height:22px;color:#44403c;">Enter this code to choose a new password for your Classmoji account.</td></tr>
-<tr><td style="padding-top:20px;padding-left:32px;padding-right:32px;font-size:32px;font-weight:700;letter-spacing:6px;">${safe}</td></tr>
-<tr><td style="padding-top:20px;padding-bottom:32px;padding-left:32px;padding-right:32px;font-size:13px;line-height:20px;color:#78716c;">This code expires in 10 minutes. If you did not ask to reset your password, you can ignore this email; your password stays the same.</td></tr>
+<tr><td style="padding-top:32px;padding-left:32px;padding-right:32px;font-size:20px;font-weight:600;">${escapeHtml(heading)}</td></tr>
+<tr><td style="padding-top:12px;padding-left:32px;padding-right:32px;font-size:15px;line-height:22px;color:#44403c;">${escapeHtml(lead)}</td></tr>
+${codeRow}${buttonRow}${footerRow}
 </table></td></tr></table></body></html>`;
 };
+
+export const NEVER_SHARE = 'Never share it.';
+
+const CODE_FOOTER =
+  'This code expires in 10 minutes. If you did not ask for it, you can ignore this email.';
+
+/** The password-reset code's email (better-auth's `forget-password` code). */
+export const resetPasswordHtml = (code: string): string =>
+  messageHtml({
+    heading: 'Reset your password',
+    lead: `Enter this code to choose a new password for your Classmoji account. ${NEVER_SHARE}`,
+    code,
+    footer:
+      'This code expires in 10 minutes. If you did not ask to reset your password, you can ignore this email; your password stays the same.',
+  });
+
+/** The purposes of addressCode.service.ts's codes, each with its own email wording. */
+export type AddressCodeEmailPurpose = 'sign-up' | 'change-current' | 'change-new' | 'link';
+
+/**
+ * The lead line of an address code's email: what the code does, then "Never
+ * share it.". `change-current` names the new address in full; `link` is the
+ * only wording that speaks of an LMS.
+ */
+export const addressCodeLead = (
+  purpose: AddressCodeEmailPurpose,
+  { newAddress }: { newAddress?: string } = {}
+): string => {
+  switch (purpose) {
+    case 'sign-up':
+      return `This code finishes setting up your Classmoji account. ${NEVER_SHARE}`;
+    case 'change-current':
+      if (!newAddress) throw new Error('addressCodeLead: change-current needs the new address');
+      return `This code changes your Classmoji address to ${newAddress}. ${NEVER_SHARE}`;
+    case 'change-new':
+      return `This code confirms this address for your Classmoji account. ${NEVER_SHARE}`;
+    case 'link':
+      return `This code links your Classmoji account to your school's LMS. ${NEVER_SHARE}`;
+  }
+};
+
+/** An address code's email: subject and HTML. A `link` code's names the classroom. */
+export const addressCodeEmail = (
+  purpose: AddressCodeEmailPurpose,
+  code: string,
+  { newAddress, classroomName }: { newAddress?: string; classroomName?: string } = {}
+): { subject: string; html: string } => {
+  if (purpose === 'link' && !classroomName) {
+    throw new Error('addressCodeEmail: a link code names its classroom');
+  }
+  const subject =
+    purpose === 'link'
+      ? `Your Classmoji code for ${classroomName}`
+      : purpose === 'change-current'
+        ? 'Confirm your new Classmoji address'
+        : 'Your Classmoji code';
+  return {
+    subject,
+    html: messageHtml({
+      heading: subject,
+      lead: addressCodeLead(purpose, { newAddress }),
+      code,
+      footer: CODE_FOOTER,
+    }),
+  };
+};
+
+export const SUPPORT_CHANGE_LEAD =
+  "This link confirms this address for your Classmoji account, at Classmoji support's request. If you didn't ask Classmoji support for this, ignore it.";
+
+/** The support confirmation link's email, sent only to the new address. */
+export const supportChangeEmail = (link: string): { subject: string; html: string } => ({
+  subject: 'Confirm your Classmoji address',
+  html: messageHtml({
+    heading: 'Confirm your Classmoji address',
+    lead: SUPPORT_CHANGE_LEAD,
+    button: { label: 'Confirm this address', href: link },
+    footer: 'This link works once and expires in 24 hours.',
+  }),
+});
+
+/** To the old address after the account's own two-code change in settings. */
+export const addressChangedNoticeEmail = (
+  newAddress: string
+): { subject: string; html: string } => ({
+  subject: 'Your Classmoji address was changed',
+  html: messageHtml({
+    heading: 'Your Classmoji address was changed',
+    lead: `Your Classmoji address was changed to ${newAddress}. If this wasn't you, reply to support.`,
+  }),
+});
+
+export const SUPPORT_CHANGED_NOTICE =
+  "Classmoji support changed this account's address. If you didn't ask, reply to support.";
+
+/** To the old address after a support change is confirmed from the new one. */
+export const supportChangedNoticeEmail = (): { subject: string; html: string } => ({
+  subject: 'Your Classmoji address was changed',
+  html: messageHtml({
+    heading: 'Your Classmoji address was changed',
+    lead: SUPPORT_CHANGED_NOTICE,
+  }),
+});
+
+/** better-auth's address-verification code (the sign-in page's email sign-up). */
+export const verifyAddressHtml = (code: string): string =>
+  messageHtml({
+    heading: 'Your Classmoji code',
+    lead: addressCodeLead('change-new'),
+    code,
+    footer: CODE_FOOTER,
+  });
 
 /** Mails `otp` to `email` for the given better-auth emailOTP purpose. */
 export const sendAuthOtp = async (email: string, otp: string, type: AuthOtpType): Promise<void> => {
@@ -33,9 +169,9 @@ export const sendAuthOtp = async (email: string, otp: string, type: AuthOtpType)
     });
     return;
   }
-  // Same template registration and settings use for their codes.
   await tasks.trigger('send_email', {
     to: email,
-    template: { id: 'verify-email', variables: { CODE: otp } },
+    subject: 'Your Classmoji code',
+    html: verifyAddressHtml(otp),
   });
 };

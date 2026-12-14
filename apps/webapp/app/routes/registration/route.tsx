@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import WithAddon from '~/components/ui/inputs/WithAddon';
 import { Button, Form, Input, Spin, Card, Alert, Space } from 'antd';
-import { redirect, useFetcher, useNavigate } from 'react-router';
+import { data, redirect, useFetcher, useNavigate } from 'react-router';
 import { UserOutlined, MailOutlined, GithubOutlined, CheckCircleFilled } from '@ant-design/icons';
 import { IconId, IconInfoCircle } from '@tabler/icons-react';
 
@@ -15,14 +15,21 @@ import { generateId, gitUsername } from '@classmoji/utils';
 import { safeReturnPath } from '@classmoji/utils/return-path';
 import { ClassmojiService } from '@classmoji/services';
 import {
-  sendEmailVerificationCode,
-  isEmailVerificationCodeValid,
-  consumeEmailVerificationCode,
-} from '~/utils/emailVerification.server';
+  addressCodeCheckMessage,
+  bindingForSend,
+  checkAddressCode,
+  readBrowserBinding,
+  requestIp,
+  sendAddressCode,
+} from '@classmoji/services/address-code';
 import { verifyInviteToken, inviteTokenMatchesEmail } from '@classmoji/auth/invite-token';
 import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import { normalizeEmail, INVALID_EMAIL_MESSAGE } from '~/utils/email';
 import { ACCOUNT_DETAILS_IMPERSONATION_MESSAGE } from '~/utils/impersonationSession';
+
+/** Every intent's answer to an account that already has a verified address. */
+export const ALREADY_VERIFIED_MESSAGE =
+  'Your account already has a verified address. Change it in account settings.';
 
 /** Where to go once registered: a same-site path from `?next=`, else the picker. */
 const safeNext = (value: unknown): string => safeReturnPath(value, '/select-organization');
@@ -406,8 +413,10 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                   help={verifyError}
                 >
                   <Input
-                    placeholder="6-digit code"
-                    maxLength={6}
+                    placeholder="8-digit code"
+                    maxLength={8}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     className="text-center tracking-widest font-mono text-lg"
                   />
                 </Form.Item>
@@ -552,6 +561,15 @@ export const action = async ({ request }: Route.ActionArgs) => {
     return { error: ACCOUNT_DETAILS_IMPERSONATION_MESSAGE };
   }
 
+  // Registration sets a first address. An account that already has a
+  // verified one changes it only in settings (both addresses' codes), so
+  // every intent refuses it, with a code or an invite token for a new one.
+  const account = await getPrisma().user.findUnique({
+    where: { id: authData.userId },
+    select: { email: true, emailVerified: true },
+  });
+  if (account?.emailVerified && account.email) return { error: ALREADY_VERIFIED_MESSAGE };
+
   const formData = await request.json();
   const { intent } = formData;
 
@@ -562,20 +580,37 @@ export const action = async ({ request }: Route.ActionArgs) => {
   // Always a string: an absent code must never reach the lookup as undefined.
   const code = typeof formData.code === 'string' ? formData.code.trim() : '';
 
-  // ── Send verification code ──────────────────────────────────────────────
+  // ── Send a sign-up code, bound to this browser ──────────────────────────
   if (intent === 'send-code') {
     if (!email) return { error: INVALID_EMAIL_MESSAGE };
-    const sent = await sendEmailVerificationCode(email, authData.userId);
-    // Throttled: say why, and keep the code step open while a code is live.
-    if (!sent.sent) return { error: sent.error, ...(sent.codePending && { codeSent: true }) };
-    return { codeSent: true };
+    const { binding, setCookie } = bindingForSend(request);
+    const sent = await sendAddressCode({
+      purpose: 'sign-up',
+      userId: authData.userId,
+      address: email,
+      binding,
+    });
+    // Over a send limit: say why. Three sends to this address already went
+    // out, so a code is live and the code step stays open.
+    if (!sent.sent) {
+      return { error: sent.error, ...(sent.reason === 'address_limit' && { codeSent: true }) };
+    }
+    return data({ codeSent: true }, { headers: { 'Set-Cookie': setCookie } });
   }
 
-  // ── Verify code inline ──────────────────────────────────────────────────
+  // ── Check the code inline (a try; the code stays usable) ────────────────
   if (intent === 'verify-code') {
-    if (!email || !(await isEmailVerificationCodeValid(email, code))) {
-      return { verifyError: 'Invalid or expired code. Try resending.' };
-    }
+    if (!email) return { verifyError: addressCodeCheckMessage({ ok: false, reason: 'wrong' }) };
+    const check = await checkAddressCode({
+      purpose: 'sign-up',
+      userId: authData.userId,
+      address: email,
+      binding: readBrowserBinding(request),
+      code,
+      ip: requestIp(request),
+      mode: 'peek',
+    });
+    if (!check.ok) return { verifyError: addressCodeCheckMessage(check) };
     return { verified: true };
   }
 
@@ -584,8 +619,24 @@ export const action = async ({ request }: Route.ActionArgs) => {
   // Either a signed invite token for exactly this address, or a code.
   const invite = formData.invite_token ? verifyInviteToken(formData.invite_token) : null;
   const provenByInvite = invite !== null && inviteTokenMatchesEmail(invite, email);
-  if (!provenByInvite && !(await consumeEmailVerificationCode(email, code))) {
-    return { error: 'Verification code is invalid or expired. Please verify your email again.' };
+  if (!provenByInvite) {
+    const check = await checkAddressCode({
+      purpose: 'sign-up',
+      userId: authData.userId,
+      address: email,
+      binding: readBrowserBinding(request),
+      code,
+      ip: requestIp(request),
+      mode: 'consume',
+    });
+    if (!check.ok) {
+      return {
+        error:
+          check.reason === 'too_many_tries'
+            ? addressCodeCheckMessage(check)
+            : 'Verification code is invalid or expired. Please verify your email again.',
+      };
+    }
   }
 
   // Check if email is already in use by another user
