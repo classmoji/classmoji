@@ -296,11 +296,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       } catch (error: unknown) {
         if (error instanceof TeamServiceError) {
           return {
-            error: createErrorMessage(
-              error,
-              name,
-              classroom.git_organization?.provider === 'GITLAB'
-            ),
+            error: createErrorMessage(error, name),
             action: ActionTypes.SAVE_TEAM,
           };
         }
@@ -322,21 +318,17 @@ const TAG_REQUIRED_MESSAGE = 'A team needs at least one tag from this classroom.
 const isForeignKeyViolation = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2003';
 
-const createErrorMessage = (error: TeamServiceError, name: string, isGitLab = false) => {
+const createErrorMessage = (error: TeamServiceError, name: string) => {
   switch (error.code) {
     case 'invalid_name':
     case 'name_refused':
-      // A missing name, one longer than Github allows, or one Github refused.
+    case 'name_collision':
+      // A missing name, one longer than Github allows, one Github refused, or
+      // one a team of this classroom (or a Gitlab subgroup) has: the service
+      // says which, in the words every surface uses.
       return teamServiceErrorText(error);
     case 'reserved_name':
       return `Team name "${name}" is reserved for classroom teams. Please choose a different name.`;
-    case 'name_collision':
-      // Github: a name another team of the organization holds gets the
-      // class-specific one, so this is a team of this classroom, or a name
-      // neither form of which is free; the service says which.
-      return isGitLab
-        ? `A subgroup named "${name}" already exists in this Gitlab group. Please choose a different name.`
-        : teamServiceErrorText(error);
     case 'no_org_configured':
       return 'No Github organization or Gitlab group configured';
     case 'tag_required':

@@ -331,6 +331,7 @@ export type { RemoveUserPayload } from './classmoji/removeUserPayload.ts';
 export {
   TeamServiceError,
   describeTeamFailureReason,
+  holdsGithubTeamId,
   isReservedSlug,
   predictTeamSlug,
   teamServiceErrorText,
@@ -347,6 +348,7 @@ export type {
   MemberFailure,
   TagFailure,
   RepoRenameFailure,
+  ProviderSkip,
 } from './classmoji/teamAdmin.service.ts';
 export { ResourceLinkServiceError } from './classmoji/resourceLink.service.ts';
 export type {

@@ -12,8 +12,8 @@
  *   classroom id) and left unlinked. Nothing is asked of Github or written.
  * - Otherwise the row's team is looked up by its slug:
  *   - not found on Github: listed (`not_found`), nothing written;
- *   - found, and its id already stored on another row: listed
- *     (`held_elsewhere`), nothing written;
+ *   - found, and its id already stored on another row (with `provider`
+ *     GITHUB or none): listed (`held_elsewhere`), nothing written;
  *   - found: its id is stored (`provider` set to GITHUB when empty), by a
  *     write that applies only while the row still has no id.
  *
@@ -29,7 +29,6 @@ export const LINK_GITHUB_TEAMS_TOOL = 'script:link-github-teams';
 export interface LinkOrg {
   id: string;
   login: string;
-  provider_id: string | null;
   github_installation_id: string | null;
 }
 
@@ -44,7 +43,6 @@ export interface UnlinkedTeam {
 export interface GithubTeam {
   id: number;
   slug: string;
-  name: string;
 }
 
 /** The Github call a run makes for one organization. */
@@ -59,7 +57,10 @@ export interface LinkDeps {
   /** A classroom's own `-students` / `-assistants` slug (teamAdmin's isReservedSlug). */
   isReservedSlug(slug: string): boolean;
   provider(org: LinkOrg): Promise<LinkProvider>;
-  /** The id of the row (any classroom) that stores this Github team id, or null. */
+  /**
+   * The id of the row (any classroom) that stores this Github team id, with
+   * `provider` GITHUB or none, or null: one Github team is never two rows'.
+   */
   rowHoldingId(providerId: string): Promise<string | null>;
   /** Null on a dry run: nothing is written anywhere. */
   write: null | {

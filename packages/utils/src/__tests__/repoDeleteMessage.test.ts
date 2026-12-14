@@ -4,6 +4,7 @@ import {
   reposLeftNote,
   teamProviderDeleteNote,
   teamProviderSkippedNote,
+  teamProviderSkipReason,
 } from '../gitWeb.ts';
 
 describe('repoDeleteMessage', () => {
@@ -138,7 +139,18 @@ describe('teamProviderSkippedNote', () => {
       "This team isn't linked to a Github team, so nothing was changed on Github."
     );
     expect(teamProviderSkippedNote('gone')).toBe(
-      "This team's Github team was deleted, so nothing was changed on Github."
+      "This team's Github team was deleted or can't be reached, so nothing was changed on Github."
+    );
+  });
+});
+
+describe('teamProviderSkipReason', () => {
+  it('says each state in one wording, about any team', () => {
+    expect(teamProviderSkipReason('not_own', 'The team red')).toBe(
+      "The team red isn't linked to a Github team"
+    );
+    expect(teamProviderSkipReason('gone', 'The team red')).toBe(
+      "The team red's Github team was deleted or can't be reached"
     );
   });
 });

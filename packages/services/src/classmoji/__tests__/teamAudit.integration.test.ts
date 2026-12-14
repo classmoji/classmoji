@@ -100,6 +100,7 @@ vi.mock('../../git/index.ts', async importOriginal => ({
 const teamAdmin = await import('../teamAdmin.service.ts');
 const teamService = await import('../team.service.ts');
 const teamMembership = await import('../teamMembership.service.ts');
+const audit = await import('../audit.service.ts');
 
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
@@ -669,8 +670,8 @@ describe.skipIf(!RUN)('team services write their audit rows (integration)', () =
         },
       ]);
 
-      // The same name: the repositories are asked again under the names they
-      // have, nothing stored changes, and no row is written.
+      // The same name: nothing is asked of Github or changed, and no row is
+      // written.
       const same = await newRows(X, () =>
         teamAdmin.renameTeam({
           classroomId: X.classroomId,
@@ -679,9 +680,10 @@ describe.skipIf(!RUN)('team services write their audit rows (integration)', () =
           actor: webActor(X, 'web:teams.rename'),
         })
       );
-      expect(same.value.renamedRepos.sort()).toEqual([`hw1-${newSlug}`, `hw2-${newSlug}`]);
+      expect(same.value).toMatchObject({ unchanged: true, renamedRepos: [], newSlug });
       expect(same.value.audit).toEqual({ written: 0, missed: 0 });
       expect(same.rows).toEqual([]);
+      expect(await storedNames(repos.map(r => r.id))).toEqual([`hw1-${newSlug}`, `hw2-${newSlug}`]);
     });
 
     it('decides from the stored row its write replaced, when another save lands meanwhile', async () => {
@@ -694,8 +696,9 @@ describe.skipIf(!RUN)('team services write their audit rows (integration)', () =
         });
       };
 
-      // Asked for the name it had when read; another rename stored a new one
-      // meanwhile, which this write replaces: recorded, from that stored slug.
+      // Asked for a third name; another rename stored a new one meanwhile,
+      // which this write replaces: recorded, from that stored slug.
+      const third = `Overlap Third ${suite}`;
       provider.duringUpdateTeam = landOther;
       let back;
       try {
@@ -703,7 +706,7 @@ describe.skipIf(!RUN)('team services write their audit rows (integration)', () =
           teamAdmin.renameTeam({
             classroomId: X.classroomId,
             slugOrId: team.id,
-            newName: team.name,
+            newName: third,
             actor: webActor(X, 'web:teams.rename'),
           })
         );
@@ -711,13 +714,13 @@ describe.skipIf(!RUN)('team services write their audit rows (integration)', () =
         provider.duringUpdateTeam = null;
       }
       expect((await prisma.team.findUniqueOrThrow({ where: { id: team.id } })).slug).toBe(
-        team.slug
+        provider.slugOf(third)
       );
       expect(back.rows.map(r => r.data)).toEqual([
         {
           tool: 'web:teams.rename',
           team_id: team.id,
-          new_slug: team.slug,
+          new_slug: provider.slugOf(third),
           previous_slug: provider.slugOf(other),
           renamed_repos: 0,
           failed_repos: [],
@@ -982,7 +985,204 @@ describe.skipIf(!RUN)('team services write their audit rows (integration)', () =
       expect(again.value.count).toBe(0);
       expect(again.rows).toEqual([]);
     });
+
+    it('a join and a leave that left Github alone carry provider_skipped', async () => {
+      const team = await prisma.team.create({
+        data: {
+          classroom_id: X.classroomId,
+          name: `Unlinked self ${suite}`,
+          slug: `unlinked-self-${suite}`,
+        },
+      });
+      const joined = await newRows(X, () =>
+        teamMembership.addMemberToTeam(
+          team,
+          X.other.id,
+          studentActor(X, X.other, 'web:team_formation.join'),
+          'not_own'
+        )
+      );
+      expect(joined.rows.map(r => r.data)).toEqual([
+        {
+          tool: 'web:team_formation.join',
+          team_id: team.id,
+          slug: team.slug,
+          user_id: X.other.id,
+          added: true,
+          provider_skipped: 'not_own',
+        },
+      ]);
+      const left = await newRows(X, () =>
+        teamMembership.removeMemberFromTeam(
+          team,
+          X.other.id,
+          studentActor(X, X.other, 'web:team_formation.leave'),
+          'gone'
+        )
+      );
+      expect(left.rows.map(r => r.data)).toEqual([
+        {
+          tool: 'web:team_formation.leave',
+          team_id: team.id,
+          slug: team.slug,
+          user_id: X.other.id,
+          removed: true,
+          provider_skipped: 'gone',
+        },
+      ]);
+    });
   });
+
+  describe('names and Github team ids', () => {
+    it('refuses a team name the classroom has, ignoring case, on a create and a rename', async () => {
+      // A row whose slug is not its name's (renamed in Classmoji only, say):
+      // only the name check finds it.
+      await prisma.team.create({
+        data: {
+          classroom_id: X.classroomId,
+          name: `Odd Name ${suite}`,
+          slug: `odd-slug-${suite}`,
+        },
+      });
+      const second = await createTeam(X, 'Odd second', null);
+      const githubBefore = provider.teams.size;
+      const { rows } = await newRows(X, async () => {
+        await expect(
+          teamAdmin.createTeam({
+            classroomId: X.classroomId,
+            name: `odd NAME ${suite.toUpperCase()}`,
+            tagIds: [X.tagId],
+            actor: webActor(X, 'web:teams.create'),
+          })
+        ).rejects.toMatchObject({
+          code: 'name_collision',
+          message: '[team] A team with that name already exists in this classroom.',
+        });
+        await expect(
+          teamAdmin.renameTeam({
+            classroomId: X.classroomId,
+            slugOrId: second.team.id,
+            newName: `ODD name ${suite}`,
+            actor: webActor(X, 'web:teams.rename'),
+          })
+        ).rejects.toMatchObject({ code: 'name_collision' });
+      });
+      // Neither refusal reached Github or wrote a row.
+      expect(provider.teams.size).toBe(githubBefore);
+      expect(rows).toEqual([]);
+      // A wildcard in the name matches only itself.
+      await prisma.team.create({
+        data: {
+          classroom_id: X.classroomId,
+          name: `Fifty% ${suite}`,
+          slug: `fifty-pct-${suite}`,
+        },
+      });
+      await expect(createTeam(X, 'Fifty_', null)).resolves.toMatchObject({
+        team: { name: `Fifty_ ${suite}` },
+      });
+    });
+
+    it('finds a Github team id on a row with no stored provider, never on a Gitlab one', async () => {
+      const id = String(2e9 + Math.floor(Math.random() * 1e8));
+      const holders = () =>
+        prisma.team.findMany({ where: teamAdmin.holdsGithubTeamId(id), select: { id: true } });
+      expect(await holders()).toEqual([]);
+      const gitlab = await prisma.team.create({
+        data: {
+          classroom_id: X.classroomId,
+          name: `Gitlab id ${suite}`,
+          slug: `gitlab-id-${suite}`,
+          provider: 'GITLAB',
+          provider_id: id,
+        },
+      });
+      expect(await holders()).toEqual([]);
+      const bare = await prisma.team.create({
+        data: {
+          classroom_id: Y.classroomId,
+          name: `Bare id ${suite}`,
+          slug: `bare-id-${suite}`,
+          provider_id: id,
+        },
+      });
+      expect(await holders()).toEqual([{ id: bare.id }]);
+      await prisma.team.deleteMany({ where: { id: { in: [gitlab.id, bare.id] } } });
+    });
+
+    it('never takes a Github team whose id a row of the classroom holds with no provider', async () => {
+      // The Github team on the name is already this classroom's, by an id
+      // stored with no provider: a duplicate, never the class-specific name.
+      const name = `Held bare ${suite}`;
+      const githubTeam = { id: 3e9 + serial++, name, slug: provider.slugOf(name) };
+      provider.teams.set(githubTeam.slug, githubTeam);
+      await prisma.team.create({
+        data: {
+          classroom_id: X.classroomId,
+          name: `Held bare row ${suite}`,
+          slug: `held-bare-row-${suite}`,
+          provider_id: String(githubTeam.id),
+        },
+      });
+      const githubBefore = provider.teams.size;
+      await expect(
+        teamAdmin.createTeam({
+          classroomId: X.classroomId,
+          name,
+          tagIds: [X.tagId],
+          actor: null,
+        })
+      ).rejects.toMatchObject({ code: 'name_collision' });
+      expect(provider.teams.size).toBe(githubBefore);
+    });
+
+    it("the link script's system row is one the database takes", async () => {
+      const team = await prisma.team.create({
+        data: {
+          classroom_id: X.classroomId,
+          name: `Script linked ${suite}`,
+          slug: `script-linked-${suite}`,
+          provider: 'GITHUB',
+          provider_id: String(4e9 + serial++),
+        },
+      });
+      const { value, rows } = await newRows(X, () =>
+        audit.recordSystem({
+          classroomId: X.classroomId,
+          action: 'UPDATE',
+          resourceType: 'TEAMS',
+          resourceId: team.id,
+          source: 'script:link-github-teams',
+          data: {
+            team_id: team.id,
+            provider_id: team.provider_id,
+            linked: true,
+            provider_set: true,
+          },
+        })
+      );
+      expect(value).toMatchObject({ written: true });
+      expect(rows).toEqual([
+        {
+          user_id: null,
+          classroom_id: X.classroomId,
+          role: null,
+          resource_type: 'TEAMS',
+          resource_id: team.id,
+          action: 'UPDATE',
+          data: {
+            actor: 'system',
+            tool: 'script:link-github-teams',
+            team_id: team.id,
+            provider_id: team.provider_id,
+            linked: true,
+            provider_set: true,
+          },
+        },
+      ]);
+    });
+  });
+
   describe('every recording function: no row for actor: null; a change that stands when its row cannot be written', () => {
     interface Case {
       name: string;

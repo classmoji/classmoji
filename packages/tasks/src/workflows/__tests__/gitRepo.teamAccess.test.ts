@@ -2,7 +2,9 @@
  * A team repo is shared with the team's own Github team only: Github teams
  * are organization-wide, and the team on a team's slug may be another
  * class's. The task asks `teamAdmin.checkProviderTeam` (the team found by the
- * id on its row) before it gives any access, and uses the slug it answers.
+ * id on its row) before it gives the team access, and uses the slug it
+ * answers. A team with no Github team of its own stops the run, after the
+ * assistants team was given the repo.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -91,9 +93,15 @@ describe("sharing a team repo with the team's Github team", () => {
     );
   });
 
-  it.each(['not_own', 'gone'] as const)(
-    'shares nothing and stops, saying why, when the team is %s',
-    async state => {
+  it.each([
+    ['not_own', "lab-1-team-a was made, but the team team-a isn't linked to a Github team"],
+    [
+      'gone',
+      "lab-1-team-a was made, but the team team-a's Github team was deleted or can't be reached",
+    ],
+  ] as const)(
+    'gives the team nothing and stops, saying why, when it is %s: the assistants still get the repo',
+    async (state, says) => {
       mocks.checkProviderTeam.mockResolvedValue({ state });
 
       const error = await add().then(
@@ -102,13 +110,26 @@ describe("sharing a team repo with the team's Github team", () => {
       );
       expect(error).toMatchObject({
         name: 'AbortTaskRunError',
-        message: expect.stringContaining("lab-1-team-a was made, but the team team-a isn't linked"),
+        message: expect.stringContaining(says),
       });
-      // Never advice to delete the team: that takes its submissions and grades.
-      expect(error!.message).not.toMatch(/delete/i);
+      expect(error!.message).toContain('so the team has no access');
+      // Never advice to delete the team (that takes its submissions and
+      // grades), and no promise to link it.
+      expect(error!.message).not.toMatch(/delete the|link it/i);
       expect(error!.message).toContain('hello@classmoji.io');
-      expect(mocks.addTeamToRepo).not.toHaveBeenCalled();
+      // The repo is never left without staff access.
+      expect(mocks.addTeamToRepo.mock.calls).toEqual([
+        ['org', 'lab-1-team-a', 'cs1-assistants', 'maintain'],
+      ]);
       expect(mocks.metadataSet).toHaveBeenCalledWith('reason', 'team_not_own');
+      expect(mocks.metadataSet).toHaveBeenCalledWith('detail', 'team-a');
     }
   );
+
+  it("stops before anything when the team's check fails, so the run is retried", async () => {
+    mocks.checkProviderTeam.mockRejectedValue(new Error('Github unreachable'));
+
+    await expect(add()).rejects.toThrow('Github unreachable');
+    expect(mocks.metadataSet).not.toHaveBeenCalledWith('reason', 'team_not_own');
+  });
 });

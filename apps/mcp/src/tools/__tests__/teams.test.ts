@@ -599,17 +599,17 @@ describe('team_rename', () => {
     });
   });
 
-  it('maps name_refused (Github refused the name) to invalid_params, in its own words', async () => {
+  it('maps name_refused (taken or not allowed on Github) to invalid_params, in its own words', async () => {
     mocks.renameTeam.mockRejectedValue(
       new TeamServiceError(
         'name_refused',
-        '[team] Github refused the team name "Team Rocket!". Choose another name.'
+        '[team] That name is taken or not allowed on Github. Choose another name.'
       )
     );
 
     await expect(teamRenameTool.handler(ARGS, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
-      message: 'Github refused the team name "Team Rocket!". Choose another name.',
+      message: 'That name is taken or not allowed on Github. Choose another name.',
     });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
@@ -622,12 +622,50 @@ describe('team_rename', () => {
       renamedRepos: [],
       failed: [],
       providerSkipped: 'not_own',
+      unchanged: false,
       audit: WRITTEN,
     });
 
     const result = parse(await teamRenameTool.handler(ARGS, CTX));
     expect(result.provider_skipped).toBe('not_own');
-    expect(String(result.message)).toContain("isn't linked to a Github team");
+    expect(result.message).toBe(
+      "Team renamed to 'Team Blast' in Classmoji; its Github team and repositories keep their " +
+        "names. This team isn't linked to a Github team, so nothing was changed on Github."
+    );
+    expect(String(result.message)).not.toMatch(/slug/);
+  });
+
+  it('says nothing changed when the team already has the name', async () => {
+    mocks.renameTeam.mockResolvedValue({
+      teamId: 'team-1',
+      newName: 'Team Rocket',
+      newSlug: 'team-rocket',
+      renamedRepos: [],
+      failed: [],
+      providerSkipped: null,
+      unchanged: true,
+      audit: { written: 0, missed: 0 },
+    });
+
+    const result = parse(await teamRenameTool.handler(ARGS, CTX));
+    expect(result).toMatchObject({
+      unchanged: true,
+      message: 'The team already has that name; nothing was changed.',
+    });
+  });
+
+  it('refuses a name another team of the classroom has, in the words every surface uses', async () => {
+    mocks.renameTeam.mockRejectedValue(
+      new TeamServiceError(
+        'name_collision',
+        '[team] A team with that name already exists in this classroom.'
+      )
+    );
+
+    await expect(teamRenameTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message: 'A team with that name already exists in this classroom.',
+    });
   });
 });
 

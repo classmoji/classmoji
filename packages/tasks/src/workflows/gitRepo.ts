@@ -27,7 +27,12 @@ import {
   type CreateRepositoryPayload,
 } from '../helpers/createRepository.ts';
 import { provisionAutogradeWorkflowForRepo } from './autograde.ts';
-import { reportFailureReason, reportSkipped, reportStatus } from '../helpers/progress.ts';
+import {
+  reportFailureReason,
+  reportSkipped,
+  reportStatus,
+  type FailureReason,
+} from '../helpers/progress.ts';
 import { publishAssignment } from '../helpers/publishAssignment.ts';
 import { ensureGitInstallation, GitAppNotInstalledError } from '../helpers/gitInstallation.ts';
 import { withDatabaseRetry } from '../helpers/databaseRetry.ts';
@@ -48,9 +53,11 @@ import {
   repositoryDeletedMessage,
   templateNotFoundMessage,
 } from '../helpers/gitErrors.ts';
-import { TEAM_REPO_PERMISSION } from '../helpers/teamRepoAccess.ts';
 
 type GitOrganizationLike = Parameters<typeof getGitProvider>[0] & { login: string | null };
+
+/** The permission a team (or a student) gets on its own repositories. */
+const TEAM_REPO_PERMISSION = 'maintain';
 type RepositoryType = 'INDIVIDUAL' | 'GROUP';
 
 interface RepositoryAssignmentRecord {
@@ -87,7 +94,9 @@ interface StudentRecord {
 interface TeamRecord {
   id: string;
   slug: string;
-  /** The Github team id; a team acts through Github only while the team on its slug has it. */
+  /** The team's provider (null on rows made before it was stored). */
+  provider?: string | null;
+  /** The Github team id: the team's Github team is found by it. */
   provider_id?: string | null;
 }
 
@@ -750,6 +759,10 @@ export const addCollaboratorsToRepo = async (payload: AddCollaboratorsToRepoTask
       return;
     }
 
+    // Why the run stops once the assistants team has the repo: a student or
+    // team that can't be given it never leaves the repo without staff access.
+    let stop: { reason: FailureReason; detail?: string; message: string } | null = null;
+
     if (repository.type === 'INDIVIDUAL') {
       if (!payload.student?.login) {
         throw new Error(`Missing student login for repo ${repoName}`);
@@ -762,8 +775,10 @@ export const addCollaboratorsToRepo = async (payload: AddCollaboratorsToRepoTask
         { id: payload.student.id, login: payload.student.login }
       );
       if (!added) {
-        await reportFailureReason('github_account_gone');
-        throw new AbortTaskRunError(githubAccountGoneMessage(payload.student.login, repoName));
+        stop = {
+          reason: 'github_account_gone',
+          message: githubAccountGoneMessage(payload.student.login, repoName),
+        };
       }
     } else {
       if (!payload.team?.slug) {
@@ -773,21 +788,30 @@ export const addCollaboratorsToRepo = async (payload: AddCollaboratorsToRepoTask
       // Only the team's own Github team, found by the id on its row, is given
       // the repo (under its current slug): a team of the same name may be
       // another class's. A team not linked to one (or whose Github team is
-      // gone) stops here with the repo made and unshared.
+      // gone) stops the run with the repo made and the team without access.
       const own = await ClassmojiService.teamAdmin.checkProviderTeam(
         gitProvider,
         classroom.git_organization,
         payload.team
       );
-      if (own.state !== 'own') {
-        await reportFailureReason('team_not_own', payload.team.slug);
-        throw new AbortTaskRunError(teamNotOwnMessage(payload.team.slug, repoName));
+      if (own.state === 'own') {
+        await gitProvider.addTeamToRepo(gitOrgLogin, repoName, own.slug, TEAM_REPO_PERMISSION);
+      } else {
+        stop = {
+          reason: 'team_not_own',
+          detail: payload.team.slug,
+          message: teamNotOwnMessage(payload.team.slug, repoName, own.state),
+        };
       }
-      await gitProvider.addTeamToRepo(gitOrgLogin, repoName, own.slug, TEAM_REPO_PERMISSION);
     }
 
     const team = await ensureClassroomTeam(gitProvider, gitOrgLogin, classroom, 'ASSISTANT');
     await gitProvider.addTeamToRepo(gitOrgLogin, repoName, team.slug, TEAM_REPO_PERMISSION);
+
+    if (stop) {
+      await reportFailureReason(stop.reason, stop.detail);
+      throw new AbortTaskRunError(stop.message);
+    }
   } catch (error: unknown) {
     console.error('Error adding collaborator to repo', error);
     // Github said the app may not do this in the org: only an org owner can

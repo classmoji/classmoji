@@ -9,6 +9,7 @@ import {
   getGitProvider,
   TeamServiceError,
   teamServiceErrorText,
+  type ProviderSkip,
 } from '@classmoji/services';
 import { Button, useCallout, Pill } from '@classmoji/ui-components';
 import BackNavLink from '~/components/ui/links/BackNavLink';
@@ -23,7 +24,7 @@ import { auth } from '@trigger.dev/sdk';
 import { nanoid } from 'nanoid';
 import { FetcherContext } from '~/contexts';
 import { useClassroomStatusModals } from '~/utils/classroomStatusModals';
-import { gitTerms } from '~/utils/gitWeb';
+import { gitTerms, teamProviderSkipReason } from '~/utils/gitWeb';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
@@ -161,11 +162,38 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   const isGitLab = provider === 'GITLAB';
   const providerName = isGitLab ? 'Gitlab' : 'Github';
   // Told to the student when the change was made in Classmoji but not on the
-  // provider: the team has no team there of its own, or the call failed.
-  const providerAccessNote = (why: 'skipped' | 'failed') =>
-    why === 'skipped'
-      ? `This team isn't linked to a team on ${providerName}, so your ${providerName} access didn't change. Let your instructor know.`
-      : `Your ${providerName} team access couldn't be updated. Let your instructor know.`;
+  // provider: the team has no team there of its own (only on Github), or the
+  // call failed.
+  const providerAccessNote = (why: ProviderSkip | 'failed') =>
+    why === 'failed'
+      ? `Your ${providerName} team access couldn't be updated. Let your instructor know.`
+      : `${teamProviderSkipReason(why)}, so your ${providerName} access didn't change. Let your instructor know.`;
+  /**
+   * The team's own provider team, found by the id on its row, before the
+   * membership changes, so the row the change writes says when Github is left
+   * alone. A check that fails answers null: the change is still made in
+   * Classmoji, and the student is told their access did not change.
+   */
+  const checkTeam = async (team: {
+    slug: string;
+    provider: string | null;
+    provider_id: string | null;
+  }) => {
+    try {
+      return await ClassmojiService.teamAdmin.checkProviderTeam(
+        gitProvider,
+        classroomWithOrg!.git_organization,
+        team
+      );
+    } catch (error: unknown) {
+      console.error('Failed to look up the provider team:', error);
+      reportError(error, {
+        surface: 'team.check.github',
+        tags: { classroom_id: classroom.id, provider },
+      });
+      return null;
+    }
+  };
 
   const identity = await getPrisma().user.findUnique({
     where: { id: userId },
@@ -303,37 +331,36 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         return { error: 'This team is full' };
       }
 
+      // The student joins the team's own provider team, found by the id on
+      // its row (another class's team of the same name is never joined). A
+      // team with none (not linked, or deleted there) is joined in Classmoji
+      // only: the row says so (`provider_skipped`), and so does the note.
+      const own = await checkTeam(team);
+      const skipped = own && own.state !== 'own' ? own.state : null;
+
       // Add user to team — the RESOLVED row, not the raw body value. The
       // membership service records the join (TEAMS / UPDATE).
       await ClassmojiService.teamMembership.addMemberToTeam(
         team,
         userId,
-        await auditActor(request, gate, 'web:team_formation.join')
+        await auditActor(request, gate, 'web:team_formation.join'),
+        skipped
       );
 
-      // Add the student to the team's own provider team, found by the id on
-      // its row (another class's team of the same name is never joined). A
-      // team with none (not linked, or deleted there) is joined in Classmoji
-      // only, and the student is told so.
       let note: string | undefined;
-      try {
-        const own = await ClassmojiService.teamAdmin.checkProviderTeam(
-          gitProvider,
-          classroomWithOrg!.git_organization,
-          team
-        );
-        if (own.state === 'own') {
+      if (!own) note = providerAccessNote('failed');
+      else if (own.state !== 'own') note = providerAccessNote(own.state);
+      else {
+        try {
           await gitProvider.addTeamMember(orgLogin, own.slug, username);
-        } else {
-          note = providerAccessNote('skipped');
+        } catch (error: unknown) {
+          console.error('Failed to add user to the provider team:', error);
+          reportError(error, {
+            surface: 'team.join.github',
+            tags: { classroom_id: classroom.id, team_id: team.id, provider },
+          });
+          note = providerAccessNote('failed');
         }
-      } catch (error: unknown) {
-        console.error('Failed to add user to the provider team:', error);
-        reportError(error, {
-          surface: 'team.join.github',
-          tags: { classroom_id: classroom.id, team_id: team.id, provider },
-        });
-        note = providerAccessNote('failed');
       }
 
       return { success: `You have joined "${team.name}"`, note };
@@ -347,33 +374,33 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         return { error: 'You are not on a team' };
       }
 
+      // The student leaves the team's own provider team, checked first as
+      // on a join, so the row says when Github is left alone.
+      const own = await checkTeam(userTeam);
+      const skipped = own && own.state !== 'own' ? own.state : null;
+
       // Remove user from team; the membership service records the leave.
       await ClassmojiService.teamMembership.removeMemberFromTeam(
         userTeam,
         userId,
-        await auditActor(request, gate, 'web:team_formation.leave')
+        await auditActor(request, gate, 'web:team_formation.leave'),
+        skipped
       );
 
-      // Remove the student from the team's own provider team, as on a join.
       let note: string | undefined;
-      try {
-        const own = await ClassmojiService.teamAdmin.checkProviderTeam(
-          gitProvider,
-          classroomWithOrg!.git_organization,
-          userTeam
-        );
-        if (own.state === 'own') {
+      if (!own) note = providerAccessNote('failed');
+      else if (own.state !== 'own') note = providerAccessNote(own.state);
+      else {
+        try {
           await gitProvider.removeTeamMember(orgLogin, own.slug, username);
-        } else {
-          note = providerAccessNote('skipped');
+        } catch (error: unknown) {
+          console.error('Failed to remove user from the provider team:', error);
+          reportError(error, {
+            surface: 'team.leave.github',
+            tags: { classroom_id: classroom.id, team_id: userTeam.id, provider },
+          });
+          note = providerAccessNote('failed');
         }
-      } catch (error: unknown) {
-        console.error('Failed to remove user from the provider team:', error);
-        reportError(error, {
-          surface: 'team.leave.github',
-          tags: { classroom_id: classroom.id, team_id: userTeam.id, provider },
-        });
-        note = providerAccessNote('failed');
       }
 
       return { success: `You have left "${userTeam.name}"`, note };

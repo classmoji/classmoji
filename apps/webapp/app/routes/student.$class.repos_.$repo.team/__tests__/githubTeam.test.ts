@@ -122,8 +122,11 @@ const post = (intent: string, fields: Record<string, string>) => {
   } as never);
 };
 
-const SKIPPED_NOTE =
-  "This team isn't linked to a team on Github, so your Github access didn't change. Let your instructor know.";
+const SKIPPED_NOTES = {
+  not_own:
+    "This team isn't linked to a Github team, so your Github access didn't change. Let your instructor know.",
+  gone: "This team's Github team was deleted or can't be reached, so your Github access didn't change. Let your instructor know.",
+} as const;
 const FAILED_NOTE = "Your Github team access couldn't be updated. Let your instructor know.";
 
 beforeEach(() => {
@@ -244,19 +247,23 @@ describe('joining and leaving', () => {
     });
   });
 
-  it.each(['not_own', 'gone'])(
-    'joins in Classmoji only, telling the student, when the team has no Github team (%s)',
+  it.each(['not_own', 'gone'] as const)(
+    'joins in Classmoji only, the row and the student told, when the team has no Github team (%s)',
     async state => {
       mocks.findById.mockResolvedValue(TEAM);
       mocks.checkProviderTeam.mockResolvedValue({ state });
 
       const result = await post('join', { teamId: 'team-1' });
 
-      expect(mocks.addMemberToTeam).toHaveBeenCalled();
+      // Checked before the membership write, which records the skip.
+      expect(mocks.checkProviderTeam.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.addMemberToTeam.mock.invocationCallOrder[0]
+      );
+      expect(mocks.addMemberToTeam).toHaveBeenCalledWith(TEAM, 'user-1', null, state);
       expect(mocks.addTeamMember).not.toHaveBeenCalled();
       expect(result).toEqual({
         success: 'You have joined "Blue Team"',
-        note: SKIPPED_NOTE,
+        note: SKIPPED_NOTES[state],
       });
     }
   );
@@ -267,7 +274,8 @@ describe('joining and leaving', () => {
 
     const result = await post('join', { teamId: 'team-1' });
 
-    expect(mocks.addMemberToTeam).toHaveBeenCalled();
+    // Not known to be skipped: no provider_skipped on the row.
+    expect(mocks.addMemberToTeam).toHaveBeenCalledWith(TEAM, 'user-1', null, null);
     expect(result).toEqual({
       success: 'You have joined "Blue Team"',
       note: FAILED_NOTE,
@@ -284,21 +292,27 @@ describe('joining and leaving', () => {
 
     await post('leave', {});
 
-    expect(mocks.removeMemberFromTeam).toHaveBeenCalled();
+    expect(mocks.removeMemberFromTeam).toHaveBeenCalledWith(TEAM, 'user-1', null, null);
     expect(mocks.removeTeamMember).toHaveBeenCalledWith('cs1-org', 'blue-team', 'ada');
   });
 
-  it('leaves in Classmoji only, telling the student, when the team has no Github team', async () => {
-    mocks.findUserTeamByTag.mockResolvedValue(TEAM);
-    mocks.checkProviderTeam.mockResolvedValue({ state: 'not_own' });
+  it.each(['not_own', 'gone'] as const)(
+    'leaves in Classmoji only, the row and the student told, when the team has no Github team (%s)',
+    async state => {
+      mocks.findUserTeamByTag.mockResolvedValue(TEAM);
+      mocks.checkProviderTeam.mockResolvedValue({ state });
 
-    const result = await post('leave', {});
+      const result = await post('leave', {});
 
-    expect(mocks.removeMemberFromTeam).toHaveBeenCalled();
-    expect(mocks.removeTeamMember).not.toHaveBeenCalled();
-    expect(result).toEqual({
-      success: 'You have left "Blue Team"',
-      note: SKIPPED_NOTE,
-    });
-  });
+      expect(mocks.checkProviderTeam.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.removeMemberFromTeam.mock.invocationCallOrder[0]
+      );
+      expect(mocks.removeMemberFromTeam).toHaveBeenCalledWith(TEAM, 'user-1', null, state);
+      expect(mocks.removeTeamMember).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        success: 'You have left "Blue Team"',
+        note: SKIPPED_NOTES[state],
+      });
+    }
+  );
 });

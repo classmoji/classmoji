@@ -444,10 +444,12 @@ describe('a student’s own team page', () => {
     expect(await page('join', { teamId: 'team-9' })).toEqual({
       success: 'You have joined "Pairs"',
     });
+    // Its own Github team found: nothing skipped (null).
     expect(mocks.addMemberToTeam).toHaveBeenCalledExactlyOnceWith(
       TEAM,
       'student-1',
-      actorFor('web:team_formation.join')
+      actorFor('web:team_formation.join'),
+      null
     );
 
     mocks.userTeamByTag.mockResolvedValue(TEAM);
@@ -455,7 +457,8 @@ describe('a student’s own team page', () => {
     expect(mocks.removeMemberFromTeam).toHaveBeenCalledExactlyOnceWith(
       TEAM,
       'student-1',
-      actorFor('web:team_formation.leave')
+      actorFor('web:team_formation.leave'),
+      null
     );
     expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });

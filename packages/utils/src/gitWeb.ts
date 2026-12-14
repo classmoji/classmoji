@@ -178,8 +178,8 @@ export function teamProviderDeleteNote(
       ? `The team was deleted on ${platform}.`
       : result.providerTeamLeft
         ? deleted + left > 0
-          ? `This team isn't linked to a ${platform} team, so no team was deleted on ${platform}.`
-          : `This team isn't linked to a ${platform} team, so nothing was changed on ${platform}.`
+          ? `${teamProviderSkipReason('not_own')}, so no team was deleted on ${platform}.`
+          : `${teamProviderSkipReason('not_own')}, so nothing was changed on ${platform}.`
         : `The team was already gone on ${platform}.`,
   ];
   if (deleted + left > 0) {
@@ -201,15 +201,27 @@ export function teamProviderDeleteNote(
 }
 
 /**
+ * The words every surface uses for why Classmoji left a team's Github team
+ * alone: the team is not linked to one (`not_own`: no stored id), or its
+ * Github team was deleted or can't be reached (`gone`). Only Github teams are
+ * skipped; a Gitlab team is always the class's own.
+ */
+export const TEAM_NOT_LINKED = "isn't linked to a Github team";
+export const TEAM_GITHUB_GONE = "was deleted or can't be reached";
+
+/** The clause for one state, about `team` ("This team", "The team x"). */
+export function teamProviderSkipReason(skipped: 'not_own' | 'gone', team = 'This team'): string {
+  return skipped === 'not_own'
+    ? `${team} ${TEAM_NOT_LINKED}`
+    : `${team}'s Github team ${TEAM_GITHUB_GONE}`;
+}
+
+/**
  * Why a team change was made in Classmoji only, for every surface that reports
- * one (the web Teams page, the MCP team tools): the team is not linked to a
- * Github team (`not_own`), or its Github team was deleted (`gone`). Only
- * Github teams are skipped; a Gitlab team is always the class's own.
+ * one (the web Teams page, the MCP team tools).
  */
 export function teamProviderSkippedNote(skipped: 'not_own' | 'gone'): string {
-  return skipped === 'not_own'
-    ? "This team isn't linked to a Github team, so nothing was changed on Github."
-    : "This team's Github team was deleted, so nothing was changed on Github.";
+  return `${teamProviderSkipReason(skipped)}, so nothing was changed on Github.`;
 }
 
 export function gitWeb(ctx: GitWebContext) {

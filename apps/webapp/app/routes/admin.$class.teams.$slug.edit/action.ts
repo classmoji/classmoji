@@ -220,17 +220,19 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       );
       if (!result.ok) return result.payload;
 
-      const { newSlug, failed, providerSkipped } = result.value;
+      const { newSlug, failed, providerSkipped, unchanged } = result.value;
 
       return {
-        success: providerSkipped
-          ? withSkipNote(
-              `Renamed the team in Classmoji; its slug and repositories keep their names.`,
-              providerSkipped
-            )
-          : failed.length === 0
-            ? `Renamed team to @${newSlug}.`
-            : `Renamed team to @${newSlug}. ${failed.length} repo(s) failed to rename.`,
+        success: unchanged
+          ? 'The team already has that name; nothing was changed.'
+          : providerSkipped
+            ? withSkipNote(
+                'Renamed the team in Classmoji; its Github team and repositories keep their names.',
+                providerSkipped
+              )
+            : failed.length === 0
+              ? `Renamed team to @${newSlug}.`
+              : `Renamed team to @${newSlug}. ${failed.length} repo(s) failed to rename.`,
         action: ActionTypes.RENAME_TEAM,
         newSlug,
         failed: toDisplayFailures(failed),

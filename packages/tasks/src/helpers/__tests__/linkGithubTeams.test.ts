@@ -21,7 +21,6 @@ import {
 const ORG: LinkOrg = {
   id: 'org-1',
   login: 'cs-org',
-  provider_id: '500',
   github_installation_id: '1',
 };
 const notFound = () => Object.assign(new Error('Not Found'), { status: 404 });
@@ -39,7 +38,7 @@ function world() {
   let nextId = 100;
   const github = { teams: new Map<string, GithubTeam>(), lookups: [] as string[] };
   const addTeam = (name: string) => {
-    const team = { id: nextId++, name, slug: slugOf(name) };
+    const team = { id: nextId++, slug: slugOf(name) };
     github.teams.set(team.slug, team);
     return team;
   };

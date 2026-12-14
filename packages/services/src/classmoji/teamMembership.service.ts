@@ -14,15 +14,24 @@ interface TeamRef {
 }
 
 /**
+ * Why the caller leaves Github alone for this change (`teamAdmin`'s
+ * `ProviderSkip`): the team is not linked to a Github team, or its Github team
+ * was deleted or can't be reached. Recorded on the row as `provider_skipped`.
+ */
+type MembershipProviderSkip = 'not_own' | 'gone';
+
+/**
  * Put a user on a team. Idempotent: a membership that already exists is left
  * as it is (`added: false`). A membership this call created is recorded for
  * `actor`: TEAMS / UPDATE on the team, with its `team_id`, `slug`, the
- * `user_id` and `added: true`. Nothing created, or `actor: null`: no row.
+ * `user_id`, `added: true` and, when the caller left Github alone,
+ * `provider_skipped`. Nothing created, or `actor: null`: no row.
  */
 export const addMemberToTeam = async (
   team: TeamRef,
   userId: string,
-  actor: AuditActor | null
+  actor: AuditActor | null,
+  providerSkipped: MembershipProviderSkip | null = null
 ): Promise<{ added: boolean; audit: ServiceAudit }> => {
   // One statement that inserts or does nothing, so whether this call created
   // the row is the write's own answer.
@@ -36,7 +45,13 @@ export const addMemberToTeam = async (
     resourceType: 'TEAMS',
     resourceId: team.id,
     action: 'UPDATE',
-    data: { team_id: team.id, slug: team.slug, user_id: userId, added: true },
+    data: {
+      team_id: team.id,
+      slug: team.slug,
+      user_id: userId,
+      added: true,
+      ...(providerSkipped ? { provider_skipped: providerSkipped } : {}),
+    },
   });
   return { added: true, audit };
 };
@@ -47,13 +62,15 @@ export const addMemberToTeam = async (
  * repeated (or raced) removal into a 500.
  *
  * A membership this call removed is recorded for `actor`: TEAMS / UPDATE on
- * the team, with its `team_id`, `slug`, the `user_id` and `removed: true`.
- * Nothing removed, or `actor: null`: no row.
+ * the team, with its `team_id`, `slug`, the `user_id`, `removed: true` and,
+ * when the caller left Github alone, `provider_skipped`. Nothing removed, or
+ * `actor: null`: no row.
  */
 export const removeMemberFromTeam = async (
   team: TeamRef,
   userId: string,
-  actor: AuditActor | null
+  actor: AuditActor | null,
+  providerSkipped: MembershipProviderSkip | null = null
 ): Promise<{ count: number; audit: ServiceAudit }> => {
   const { count } = await getPrisma().teamMembership.deleteMany({
     where: {
@@ -67,7 +84,13 @@ export const removeMemberFromTeam = async (
     resourceType: 'TEAMS',
     resourceId: team.id,
     action: 'UPDATE',
-    data: { team_id: team.id, slug: team.slug, user_id: userId, removed: true },
+    data: {
+      team_id: team.id,
+      slug: team.slug,
+      user_id: userId,
+      removed: true,
+      ...(providerSkipped ? { provider_skipped: providerSkipped } : {}),
+    },
   });
   return { count, audit };
 };

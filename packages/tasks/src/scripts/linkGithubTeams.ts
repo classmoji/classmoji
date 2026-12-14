@@ -24,7 +24,11 @@
  * The report prints counts and row ids with their outcome (and a clash's
  * classroom id), never names.
  *
- * Usage (from the repo root, on the commit that is deployed):
+ * When: from a checkout of the code that finds Github teams by their stored
+ * id, before that code deploys to the environment, so no team goes unlinked
+ * while it serves; safe to run again after it deploys. It needs no migration.
+ *
+ * Usage (from the repo root):
  *   CLASSMOJI_DRY_RUN_ACK=read-only infisical run --env=sta -- \
  *     node --experimental-strip-types --no-warnings \
  *     packages/tasks/src/scripts/linkGithubTeams.ts
@@ -86,11 +90,12 @@ async function main(): Promise<void> {
     throw new Error('DATABASE_URL is required for --apply');
   }
 
-  const [{ getGitProvider, isReservedSlug }, { default: getPrisma }, audit] = await Promise.all([
-    import('@classmoji/services'),
-    import('@classmoji/database'),
-    import('@classmoji/services/audit'),
-  ]);
+  const [{ getGitProvider, holdsGithubTeamId, isReservedSlug }, { default: getPrisma }, audit] =
+    await Promise.all([
+      import('@classmoji/services'),
+      import('@classmoji/database'),
+      import('@classmoji/services/audit'),
+    ]);
   const servicesDb = getPrisma();
   if (!apply) {
     await assertStartedReadOnly(servicesDb);
@@ -117,7 +122,6 @@ async function main(): Promise<void> {
                 select: {
                   id: true,
                   login: true,
-                  provider_id: true,
                   github_installation_id: true,
                 },
               },
@@ -150,7 +154,7 @@ async function main(): Promise<void> {
     },
     async rowHoldingId(providerId) {
       const row = await db.team.findFirst({
-        where: { provider: 'GITHUB', provider_id: providerId },
+        where: holdsGithubTeamId(providerId),
         select: { id: true },
       });
       return row?.id ?? null;
