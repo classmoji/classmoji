@@ -79,6 +79,11 @@ const { auth, BEFORE_HOOK_RULES, beforeHookRuleCovers } = await import('../serve
 const EXPECTED_RULES: ReadonlyArray<
   { name: string; only: readonly string[] } | { name: string; everyPathBut: readonly string[] }
 > = [
+  // A session opened by an LMS launch reaches only these; a sign-in path ends it.
+  {
+    name: 'lti-confined',
+    everyPathBut: ['/get-session', '/sign-out', '/lti/continue', '/lti/continue-as', '/lti/bind'],
+  },
   { name: 'register-no-backchannel-logout', only: ['/oauth2/register'] },
   { name: 'register-no-dpop', only: ['/oauth2/register'] },
   { name: 'register-open', only: ['/oauth2/register'] },
@@ -154,6 +159,9 @@ const EXPECTED_DECLARED_PATHS = [
   '/link-social',
   '/list-accounts',
   '/list-sessions',
+  '/lti/bind',
+  '/lti/continue',
+  '/lti/continue-as',
   '/oauth2/authorize',
   '/oauth2/client/rotate-keys',
   '/oauth2/client/rotate-secret',
@@ -303,11 +311,16 @@ describe('the hooks.before rules', () => {
   });
 
   it('runs no rule on the token-issuing path but the DPoP and resource rules', () => {
-    expect(actualRulesFor('/oauth2/token')).toEqual(['token-no-dpop-proof', 'oauth-resource']);
+    expect(actualRulesFor('/oauth2/token')).toEqual([
+      'lti-confined',
+      'token-no-dpop-proof',
+      'oauth-resource',
+    ]);
   });
 
   it('runs the authorize rules in the order their changes build on each other', () => {
     expect(actualRulesFor('/oauth2/authorize')).toEqual([
+      'lti-confined',
       'authorize-no-dpop',
       'oauth-resource',
       'oauth-offline-access',
@@ -376,7 +389,7 @@ describe('the hook, through auth.handler', () => {
 
   it('includes a path the router turns off (/oauth2/continue), whose rules hold in-process', () => {
     expect(DISABLED.has('/oauth2/continue')).toBe(true);
-    expect(actualRulesFor('/oauth2/continue')).toEqual(['app-connection']);
+    expect(actualRulesFor('/oauth2/continue')).toEqual(['lti-confined', 'app-connection']);
   });
 });
 

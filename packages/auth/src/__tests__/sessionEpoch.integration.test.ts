@@ -106,11 +106,24 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
 
   const sessionFor = (cookie: string) => auth.api.getSession({ headers: new Headers({ cookie }) });
 
-  it('baseline: without a bump, the cached session outlives its deleted row', async () => {
+  it('a cached session whose row is gone is not trusted, even with no bump', async () => {
     const cookie = await signIn();
     expect((await sessionFor(cookie))?.user.id).toBe(userId);
     await db.session.deleteMany({ where: { user_id: userId } });
-    expect((await sessionFor(cookie))?.user.id).toBe(userId);
+    expect(await sessionFor(cookie)).toBeNull();
+  });
+
+  it('a cache written after its row was deleted carries a version no read accepts', async () => {
+    const { sessionCacheVersion } = await import('../server.ts');
+    const cookie = await signIn();
+    const session = await sessionFor(cookie);
+    const token = (session?.session as { token: string }).token;
+    expect(await sessionCacheVersion({ token }, { id: userId })).toMatch(/^e\d+$/);
+    await db.session.deleteMany({ where: { token } });
+    const written = await sessionCacheVersion({ token }, { id: userId });
+    const read = await sessionCacheVersion({ token }, { id: userId });
+    expect(written).toMatch(/^none:/);
+    expect(read).not.toBe(written);
   });
 
   it('a bump makes the cached copy read its row again: gone, so signed out', async () => {
@@ -124,7 +137,9 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
     const { sessionCacheVersion } = await import('../server.ts');
     await db.user.update({ where: { id: userId }, data: { session_epoch: 1 } });
     expect(await sessionCacheVersion(null, { id: userId })).toBe('e1');
-    expect(await sessionCacheVersion(null, { id: 'no-such-user' })).toBe('none');
+    const missing = await sessionCacheVersion(null, { id: 'no-such-user' });
+    expect(missing).toMatch(/^none:/);
+    expect(await sessionCacheVersion(null, { id: 'no-such-user' })).not.toBe(missing);
   });
 
   it('a live session survives a bump (its row is read and cached again)', async () => {

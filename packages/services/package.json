@@ -58,9 +58,15 @@
     "./session-epoch": "./src/classmoji/sessionEpoch.ts",
     "./address-code": "./src/classmoji/addressCode.service.ts",
     "./lti": "./src/classmoji/lti.service.ts",
+    "./lti-locks": "./src/classmoji/ltiLocks.ts",
+    "./launch-only": "./src/classmoji/launchOnly.ts",
+    "./lti-block": "./src/classmoji/ltiBlock.service.ts",
+    "./learner-name": "./src/classmoji/learnerName.ts",
     "./lti-fetch": "./src/classmoji/ltiFetch.ts",
     "./lti-tool-key-retire": "./src/classmoji/ltiToolKeyRetire.ts",
-    "./public-address": "./src/net/publicAddress.ts"
+    "./lti-claims": "./src/classmoji/ltiClaims.ts",
+    "./public-address": "./src/net/publicAddress.ts",
+    "./lti-launch": "./src/classmoji/ltiLaunch.service.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1136.0",

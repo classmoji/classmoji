@@ -1,0 +1,348 @@
+/**
+ * The LTI launch's better-auth endpoints, after `/lti/launch` has verified the
+ * id_token and stored a ticket:
+ *
+ *  - GET  /lti/continue?ticket=   consumes the ticket (its cookie must match)
+ *    and follows the launch's branches (`decideLaunch`): a notice, the proof,
+ *    the bind screen, a staff launch, "Continue as B?", or the learner's
+ *    enrolment and confined session.
+ *  - POST /lti/continue-as        signs the current session out and opens the
+ *    launch as the learner it names (JSON: `{ state }`).
+ *  - POST /lti/bind               binds the course to a classroom the session
+ *    owns, waiting for Classmoji approval (JSON: `{ state, classroomId, mode }`).
+ *
+ * Each screen's state is a row bound to the browser's ticket cookie. These
+ * endpoints set their `__Host-` cookies themselves (no Domain), and the
+ * confined session's cookies through `setConfinedSessionCookies`: a token
+ * cookie with better-auth's attributes but no Max-Age, the `dont_remember`
+ * cookie (so no read refreshes it or writes a cookie cache), and any
+ * `session_data` expired.
+ */
+
+import { APIError, createAuthEndpoint } from 'better-auth/api';
+import { createSessionStore, expireCookie } from 'better-auth/cookies';
+import type { BetterAuthPlugin } from 'better-auth';
+import type { GenericEndpointContext } from '@better-auth/core';
+import { generateId } from 'better-auth';
+import * as z from 'zod';
+import getPrisma from '@classmoji/database';
+import * as ltiLaunch from '@classmoji/services/lti-launch';
+import type { LaunchClaims } from '@classmoji/services/lti-claims';
+import { clientIp } from '../clientIp.ts';
+import { recordMemberOrNonMemberRefusal } from '../refusalAudit.ts';
+import { isSafeRelativePath } from '../siteReturnToken.ts';
+import { ticketCookieName, readCookie, LTI_BINDING_RE } from './cookies.ts';
+
+export const LTI_CONTINUE_PATH = '/lti/continue';
+export const LTI_CONTINUE_AS_PATH = '/lti/continue-as';
+export const LTI_BIND_PATH = '/lti/bind';
+/** The LTI endpoints: a confined session may reach them (BEFORE_HOOK_RULES). */
+export const LTI_ENDPOINT_PATHS: ReadonlySet<string> = new Set([
+  LTI_CONTINUE_PATH,
+  LTI_CONTINUE_AS_PATH,
+  LTI_BIND_PATH,
+]);
+
+/** The webapp's screens these endpoints send the browser to. */
+export const LTI_NOTICE_PATH = '/lti/notice';
+export const LTI_BIND_SCREEN_PATH = '/lti/bind';
+export const LTI_CONTINUE_AS_SCREEN_PATH = '/lti/continue-as';
+
+type Ctx = GenericEndpointContext;
+
+const notice = (reason: ltiLaunch.NoticeReason) =>
+  `${LTI_NOTICE_PATH}?reason=${encodeURIComponent(reason)}`;
+
+/** The browser's ticket cookie value (the binding every LTI state is tied to). */
+function bindingOf(ctx: Ctx): string | null {
+  const value = readCookie(ctx.headers, ticketCookieName());
+  return value && LTI_BINDING_RE.test(value) ? value : null;
+}
+
+interface BrowserSession {
+  id: string;
+  token: string;
+  userId: string;
+  confined: boolean;
+  viewingAs: boolean;
+}
+
+/** The session row the browser's token cookie names (live, unexpired), read from the database. */
+async function browserSession(ctx: Ctx): Promise<BrowserSession | null> {
+  const token = await ctx.getSignedCookie(
+    ctx.context.authCookies.sessionToken.name,
+    ctx.context.secret
+  );
+  if (!token) return null;
+  const row = await getPrisma().session.findUnique({
+    where: { token },
+    select: {
+      id: true,
+      user_id: true,
+      expires_at: true,
+      impersonatedBy: true,
+      lti_classroom_id: true,
+    },
+  });
+  if (!row || row.expires_at <= new Date()) return null;
+  return {
+    id: row.id,
+    token,
+    userId: row.user_id,
+    confined: row.lti_classroom_id !== null,
+    viewingAs: Boolean(row.impersonatedBy),
+  };
+}
+
+/**
+ * Sets a confined session's cookies: the token cookie with better-auth's own
+ * attributes (its cross-subdomain Domain, so the pages and slides hosts see
+ * it) and no Max-Age; `dont_remember`; every `session_data` chunk expired.
+ */
+export async function setConfinedSessionCookies(ctx: Ctx, token: string): Promise<void> {
+  const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
+  const { maxAge: _maxAge, ...attributes } = sessionToken.attributes as Record<string, unknown> & {
+    maxAge?: number;
+  };
+  await ctx.setSignedCookie(sessionToken.name, token, ctx.context.secret, attributes as never);
+  await ctx.setSignedCookie(
+    dontRememberToken.name,
+    'true',
+    ctx.context.secret,
+    dontRememberToken.attributes
+  );
+  expireCookie(ctx, sessionData);
+  const store = createSessionStore(sessionData.name, sessionData.attributes, ctx);
+  store.setCookies(store.clean());
+}
+
+/** Signs the browser's session out: its row (through better-auth, so its hooks run) and its cookies. */
+async function endBrowserSession(
+  ctx: Ctx,
+  session: BrowserSession,
+  { clearCookies }: { clearCookies: boolean }
+) {
+  await ctx.context.internalAdapter.deleteSession(session.token);
+  if (clearCookies) {
+    const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
+    expireCookie(ctx, sessionToken);
+    expireCookie(ctx, sessionData);
+    expireCookie(ctx, dontRememberToken);
+  }
+}
+
+/**
+ * Opens a learner launch: enrols them and replaces any session the browser
+ * holds with a confined one (`openLaunch`), then sends the browser to the item.
+ */
+async function openForBrowser(
+  ctx: Ctx,
+  claims: LaunchClaims,
+  outcome: Extract<ltiLaunch.LaunchOutcome, { kind: 'open' }>,
+  current: BrowserSession | null
+): Promise<string> {
+  const token = generateId(32);
+  const opened = await ltiLaunch.openLaunch(claims, {
+    linkId: outcome.linkId,
+    test: outcome.test,
+    token,
+    ip: ctx.headers ? clientIp(ctx.headers) : null,
+    userAgent: ctx.headers?.get('user-agent') ?? null,
+  });
+  if ('refused' in opened) {
+    const reason: ltiLaunch.NoticeReason =
+      opened.refused === 'ask_instructor'
+        ? 'ask_instructor'
+        : opened.refused === 'class_not_open'
+          ? 'class_not_open'
+          : opened.refused === 'not_set_up'
+            ? 'not_set_up'
+            : 'refused';
+    console.info(`[lti] open refused: ${opened.refused}`);
+    return notice(reason);
+  }
+  // Replaces the browser's session: its row is deleted, its cookies overwritten.
+  if (current) await ctx.context.internalAdapter.deleteSession(current.token).catch(() => {});
+  await setConfinedSessionCookies(ctx, token);
+  return isSafeRelativePath(opened.path, 2048) ? opened.path : '/';
+}
+
+export const lti = () =>
+  ({
+    id: 'classmoji-lti',
+    endpoints: {
+      ltiContinue: createAuthEndpoint(
+        LTI_CONTINUE_PATH,
+        { method: 'GET', query: z.object({ ticket: z.string().max(100).optional() }) },
+        async ctx => {
+          ctx.setHeader('cache-control', 'no-store');
+          const binding = bindingOf(ctx);
+          const data = await ltiLaunch.readState<{ claims: LaunchClaims }>(
+            'ticket',
+            ctx.query.ticket,
+            binding,
+            { consume: true }
+          );
+          if (!data || !binding) throw ctx.redirect(notice('expired'));
+          const { claims } = data;
+          const current = await browserSession(ctx);
+          const outcome = await ltiLaunch.decideLaunch(claims, {
+            userId: current?.userId ?? null,
+            confined: current?.confined ?? false,
+            viewingAs: current?.viewingAs ?? false,
+          });
+          switch (outcome.kind) {
+            case 'notice':
+              throw ctx.redirect(notice(outcome.reason));
+            case 'bind': {
+              const modes = await ltiLaunch.bindModes(outcome.classrooms.map(c => c.id));
+              const offered = Object.fromEntries(
+                outcome.classrooms.map(c => [c.id, [modes[c.id] ?? 'lms_only']])
+              );
+              const state = await ltiLaunch.storeState(
+                'bind',
+                { claims, installId: outcome.installId, tenant: outcome.tenant, offered },
+                binding,
+                ltiLaunch.STATE_TTL_MS
+              );
+              throw ctx.redirect(`${LTI_BIND_SCREEN_PATH}?state=${encodeURIComponent(state)}`);
+            }
+            case 'staff': {
+              // Student View leaves the test student's confined session: a staff launch ends it.
+              if (current?.confined) await endBrowserSession(ctx, current, { clearCookies: true });
+              const signedIn = current !== null && !current.confined;
+              // The class's student home sends staff on to their own section
+              // (staffRedirectFromStudentRoute).
+              const home = `/student/${encodeURIComponent(outcome.classroomSlug)}`;
+              if (signedIn) throw ctx.redirect(home);
+              throw ctx.redirect(`/?redirect=${encodeURIComponent(home)}`);
+            }
+            case 'continue_as': {
+              const state = await ltiLaunch.storeState(
+                'continue-as',
+                { claims },
+                binding,
+                ltiLaunch.STATE_TTL_MS
+              );
+              throw ctx.redirect(
+                `${LTI_CONTINUE_AS_SCREEN_PATH}?state=${encodeURIComponent(state)}`
+              );
+            }
+            case 'open':
+              throw ctx.redirect(await openForBrowser(ctx, claims, outcome, current));
+          }
+        }
+      ),
+
+      ltiContinueAs: createAuthEndpoint(
+        LTI_CONTINUE_AS_PATH,
+        { method: 'POST', body: z.object({ state: z.string().max(100) }) },
+        async ctx => {
+          ctx.setHeader('cache-control', 'no-store');
+          const binding = bindingOf(ctx);
+          const data = await ltiLaunch.readState<{ claims: LaunchClaims }>(
+            'continue-as',
+            ctx.body.state,
+            binding,
+            { consume: true }
+          );
+          if (!data) return ctx.json({ redirect: notice('expired') });
+          const current = await browserSession(ctx);
+          if (current?.viewingAs) return ctx.json({ redirect: notice('viewing_as') });
+          // Continuing signs the current session out, then follows the launch signed out.
+          if (current) await endBrowserSession(ctx, current, { clearCookies: true });
+          const outcome = await ltiLaunch.decideLaunch(data.claims, {
+            userId: null,
+            confined: false,
+            viewingAs: false,
+          });
+          if (outcome.kind === 'open') {
+            return ctx.json({ redirect: await openForBrowser(ctx, data.claims, outcome, null) });
+          }
+          if (outcome.kind === 'notice') return ctx.json({ redirect: notice(outcome.reason) });
+          return ctx.json({ redirect: notice('expired') });
+        }
+      ),
+
+      ltiBind: createAuthEndpoint(
+        LTI_BIND_PATH,
+        {
+          method: 'POST',
+          body: z.object({
+            state: z.string().max(100),
+            classroomId: z.string().max(100),
+            mode: z.string().max(20),
+          }),
+        },
+        async ctx => {
+          ctx.setHeader('cache-control', 'no-store');
+          const binding = bindingOf(ctx);
+          const current = await browserSession(ctx);
+          // Full sessions only: never a confined session or View as.
+          if (!current || current.confined) {
+            throw new APIError('UNAUTHORIZED', { message: 'Sign in to Classmoji first.' });
+          }
+          if (current.viewingAs) {
+            throw new APIError('FORBIDDEN', {
+              message: "This can't be done while viewing as someone.",
+            });
+          }
+          const state = await ltiLaunch.readState<ltiLaunch.BindState>(
+            'bind',
+            ctx.body.state,
+            binding,
+            { consume: false }
+          );
+          if (!state || !binding) return ctx.json({ refused: 'expired' as const });
+          const result = await ltiLaunch.bindCourse({
+            state,
+            classroomId: ctx.body.classroomId,
+            mode: ctx.body.mode,
+            userId: current.userId,
+          });
+          if ('refused' in result) {
+            if (
+              result.refused === 'not_owner' &&
+              state.offered[ctx.body.classroomId] !== undefined
+            ) {
+              const membership = await getPrisma().classroomMembership.findFirst({
+                where: { classroom_id: ctx.body.classroomId, user_id: current.userId },
+                select: { role: true },
+                orderBy: { role: 'asc' },
+              });
+              if (ctx.request) {
+                await recordMemberOrNonMemberRefusal(
+                  ctx.request,
+                  {
+                    userId: current.userId,
+                    classroom: { id: ctx.body.classroomId },
+                    role: membership?.role ?? null,
+                    impersonatedBy: null,
+                  },
+                  { tool: 'lti:bind', reason: 'not_owner' }
+                );
+              }
+            }
+            if (result.refused === 'mode_changed') {
+              // The screen is shown again with the mode now in force.
+              const modes = await ltiLaunch.bindModes(Object.keys(state.offered));
+              const offered = Object.fromEntries(
+                Object.keys(state.offered).map(id => [id, [modes[id] ?? 'lms_only']])
+              );
+              await ltiLaunch.dropState('bind', ctx.body.state);
+              const next = await ltiLaunch.storeState(
+                'bind',
+                { ...state, offered },
+                binding,
+                ltiLaunch.STATE_TTL_MS
+              );
+              return ctx.json({ refused: result.refused, state: next });
+            }
+            return ctx.json({ refused: result.refused });
+          }
+          await ltiLaunch.dropState('bind', ctx.body.state);
+          return ctx.json({ ok: true as const });
+        }
+      ),
+    },
+  }) satisfies BetterAuthPlugin;

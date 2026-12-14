@@ -1,0 +1,238 @@
+/**
+ * Reading a verified LTI 1.3 launch: the claims Classmoji uses, each checked
+ * and capped, and the rules that read them (roles, act-as, the course key,
+ * the tenant). Pure: the signature, issuer, audience and nonce are checked
+ * before any of this runs (@classmoji/auth's launch verifier).
+ */
+
+import type { LtiPlatformKind } from '@classmoji/database/client';
+
+const LTI = 'https://purl.imsglobal.org/spec/lti/claim/';
+export const CLAIM = {
+  messageType: `${LTI}message_type`,
+  version: `${LTI}version`,
+  deploymentId: `${LTI}deployment_id`,
+  targetLinkUri: `${LTI}target_link_uri`,
+  roles: `${LTI}roles`,
+  context: `${LTI}context`,
+  resourceLink: `${LTI}resource_link`,
+  toolPlatform: `${LTI}tool_platform`,
+  launchPresentation: `${LTI}launch_presentation`,
+  custom: `${LTI}custom`,
+  ags: 'https://purl.imsglobal.org/spec/lti-ags/claim/endpoint',
+  nrps: 'https://purl.imsglobal.org/spec/lti-nrps/claim/namesroleservice',
+} as const;
+
+const MEMBERSHIP = 'http://purl.imsglobal.org/vocab/lis/v2/membership#';
+const TA_SUB_ROLE =
+  'http://purl.imsglobal.org/vocab/lis/v2/membership/Instructor#TeachingAssistant';
+const TEST_USER = 'http://purl.imsglobal.org/vocab/lti/system/person#TestUser';
+
+/** The context roles that count, by their short name. */
+const CONTEXT_ROLES = [
+  'Administrator',
+  'ContentDeveloper',
+  'Instructor',
+  'Learner',
+  'Mentor',
+] as const;
+type ContextRole = (typeof CONTEXT_ROLES)[number];
+
+export interface LaunchRoles {
+  /** Context roles present (whole URIs or LTI's short forms only). */
+  context: ContextRole[];
+  /** The Instructor sub-role TeachingAssistant. */
+  teachingAssistant: boolean;
+  /** The system role TestUser (only a course's fake student has it). */
+  testUser: boolean;
+}
+
+/**
+ * Roles matched as whole URIs, or as LTI's short context forms (`Instructor`),
+ * never by suffix: `institution/person#Administrator` (a Canvas account admin)
+ * and `system/person#User` count for nothing.
+ */
+export function readRoles(value: unknown): LaunchRoles {
+  const roles = Array.isArray(value) ? value.filter((r): r is string => typeof r === 'string') : [];
+  const context = new Set<ContextRole>();
+  let teachingAssistant = false;
+  let testUser = false;
+  for (const role of roles.slice(0, 100)) {
+    if (role === TA_SUB_ROLE) teachingAssistant = true;
+    else if (role === TEST_USER) testUser = true;
+    else {
+      for (const name of CONTEXT_ROLES) {
+        if (role === `${MEMBERSHIP}${name}` || role === name) context.add(name);
+      }
+    }
+  }
+  return { context: [...context], teachingAssistant, testUser };
+}
+
+/** A Learner launch: `#Learner` and no other context role (no TA sub-role either). */
+export const isLearnerLaunch = (roles: LaunchRoles) =>
+  roles.context.length === 1 && roles.context[0] === 'Learner' && !roles.teachingAssistant;
+
+/** A principal Instructor or Administrator, without the Instructor sub-role TA. */
+export const isPrincipalInstructor = (roles: LaunchRoles) =>
+  (roles.context.includes('Instructor') || roles.context.includes('Administrator')) &&
+  !roles.teachingAssistant;
+
+/** What a Canvas launch's act-as field is when no one is acting as anyone. */
+export const CANVAS_MASQUERADING_UNEXPANDED = '$Canvas.masqueradingUser.userId';
+
+/** `product_family_code` a platform's launches carry (null: not checked). */
+const PRODUCT_FAMILY: Record<LtiPlatformKind, string | null> = {
+  canvas: 'canvas',
+  coursera: 'Coursera',
+  other: null,
+};
+
+const text = (value: unknown, max: number): string | null =>
+  typeof value === 'string' && value.length > 0 ? value.slice(0, max) : null;
+
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+/** What a verified launch carries forward, every field capped. */
+export interface LaunchClaims {
+  platformId: string;
+  clientId: string;
+  deploymentId: string;
+  sub: string;
+  /** The tenant (multi-tenant platforms): the pinned host or guid. */
+  tenant: string | null;
+  /** The host of the signed return URL (Canvas), for the proof's record. */
+  returnHost: string | null;
+  name: string | null;
+  email: string | null;
+  roles: LaunchRoles;
+  contextId: string;
+  courseKey: string;
+  contextTitle: string | null;
+  resourceLinkId: string | null;
+  custom: {
+    page: string | null;
+    assignment: string | null;
+    pageId: string | null;
+    quizId: string | null;
+  };
+  /** Canvas: the expanded act-as field (a TestUser launch only). */
+  actingId: string | null;
+  agsLineitems: string | null;
+  nrpsMemberships: string | null;
+}
+
+export type ClaimRefusal =
+  | 'bad_message'
+  | 'bad_version'
+  | 'bad_target'
+  | 'no_sub'
+  | 'no_context'
+  | 'no_deployment'
+  | 'product_family'
+  | 'act_as'
+  | 'no_tenant';
+
+/**
+ * The course key: `context.id`, except on a `coursera` platform, whose
+ * `ondemand~<course id>!~<session id>` changes every two weeks as a public
+ * course starts a new hidden session, so its course id alone.
+ */
+export function courseKeyFor(kind: LtiPlatformKind, contextId: string): string {
+  if (kind !== 'coursera') return contextId;
+  const match = /^ondemand~([^!]+)!~/.exec(contextId);
+  return match ? match[1]! : contextId;
+}
+
+const hostOf = (value: string | null): string | null => {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' ? url.hostname.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Reads a verified payload for `platform`, or names the first check it fails:
+ * message type, version, target link URI (ours), sub, context id, deployment
+ * id, `product_family_code` matching the platform's kind, the Canvas act-as
+ * field, and a tenant on a multi-tenant platform.
+ */
+export function readLaunchClaims(
+  payload: Record<string, unknown>,
+  platform: { id: string; kind: LtiPlatformKind; multi_tenant: boolean },
+  { clientId, launchUrl }: { clientId: string; launchUrl: string }
+): LaunchClaims | { refused: ClaimRefusal } {
+  if (payload[CLAIM.messageType] !== 'LtiResourceLinkRequest') return { refused: 'bad_message' };
+  if (payload[CLAIM.version] !== '1.3.0') return { refused: 'bad_version' };
+  if (payload[CLAIM.targetLinkUri] !== launchUrl) return { refused: 'bad_target' };
+  const sub = text(payload.sub, 255);
+  if (!sub) return { refused: 'no_sub' };
+  const context = record(payload[CLAIM.context]);
+  const contextId = text(context.id, 255);
+  if (!contextId) return { refused: 'no_context' };
+  const deploymentId = text(payload[CLAIM.deploymentId], 255);
+  if (!deploymentId) return { refused: 'no_deployment' };
+
+  const toolPlatform = record(payload[CLAIM.toolPlatform]);
+  const expectedFamily = PRODUCT_FAMILY[platform.kind];
+  if (expectedFamily !== null && toolPlatform.product_family_code !== expectedFamily) {
+    return { refused: 'product_family' };
+  }
+
+  const roles = readRoles(payload[CLAIM.roles]);
+  const custom = record(payload[CLAIM.custom]);
+  let actingId: string | null = null;
+  if (platform.kind === 'canvas') {
+    const field = custom.masquerading_user;
+    if (typeof field !== 'string') return { refused: 'act_as' };
+    if (field !== CANVAS_MASQUERADING_UNEXPANDED) {
+      // Only a course's fake student (Student View) may arrive acting.
+      if (!(roles.testUser && isLearnerLaunch(roles))) return { refused: 'act_as' };
+      actingId = field.slice(0, 64);
+    }
+  }
+
+  const presentation = record(payload[CLAIM.launchPresentation]);
+  const returnHost = hostOf(text(presentation.return_url, 2048));
+  let tenant: string | null = null;
+  if (platform.multi_tenant) {
+    // Canvas: the host of the signed return URL, never Origin or Referer.
+    tenant = platform.kind === 'canvas' ? returnHost : text(toolPlatform.guid, 255);
+    if (!tenant) return { refused: 'no_tenant' };
+  }
+
+  const ags = record(payload[CLAIM.ags]);
+  const nrps = record(payload[CLAIM.nrps]);
+  const resourceLink = record(payload[CLAIM.resourceLink]);
+  const customText = (key: string) => text(custom[key], 255);
+  return {
+    platformId: platform.id,
+    clientId,
+    deploymentId,
+    sub,
+    tenant,
+    returnHost,
+    name: text(payload.name, 200),
+    email: text(payload.email, 320),
+    roles,
+    contextId,
+    courseKey: courseKeyFor(platform.kind, contextId),
+    contextTitle: text(context.title, 200),
+    resourceLinkId: text(resourceLink.id, 255),
+    custom: {
+      page: customText('page'),
+      assignment: customText('assignment'),
+      pageId: customText('page_id'),
+      quizId: customText('quiz_id'),
+    },
+    actingId,
+    agsLineitems: text(ags.lineitems, 2048),
+    nrpsMemberships: text(nrps.context_memberships_url, 2048),
+  };
+}

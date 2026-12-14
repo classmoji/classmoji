@@ -1,0 +1,76 @@
+/**
+ * The launch's own cookies, set without better-auth (no cross-subdomain
+ * Domain): `__Host-` and Secure whenever the webapp is served over https, a
+ * plain name on a plain-http local webapp (where only the fake-platform test
+ * drives a launch: browsers refuse `SameSite=None` without Secure).
+ *
+ *  - The login state, one cookie per login named for its state (at most five),
+ *    `SameSite=None` so the platform's cross-site form post carries it back;
+ *    10 minutes. Its value is signed with the LTI key.
+ *  - The ticket binding, `SameSite=Lax`: a random value whose HMAC every
+ *    ticket and screen state stores; 10 minutes.
+ */
+
+import { COOKIE_PREFIX } from '../secret.ts';
+
+export const LTI_STATE_TTL_S = 10 * 60;
+export const LTI_TICKET_COOKIE_TTL_S = 10 * 60;
+export const MAX_LOGIN_STATES = 5;
+/** A ticket binding or login state id: base64url of 24–32 random bytes. */
+export const LTI_BINDING_RE = /^[A-Za-z0-9_-]{32,43}$/;
+
+const secure = () => (process.env.WEBAPP_URL ?? '').startsWith('https://');
+const prefix = () => (secure() ? '__Host-' : '');
+
+/** The login state cookie's name stem; each state adds its id. */
+export const stateCookieStem = () => `${prefix()}${COOKIE_PREFIX}.lti_state.`;
+export const stateCookieName = (state: string) => `${stateCookieStem()}${state}`;
+export const ticketCookieName = () => `${prefix()}${COOKIE_PREFIX}.lti_ticket`;
+
+/** Every cookie of a Cookie header, in order. */
+export function parseCookieHeader(header: string | null | undefined): [string, string][] {
+  const out: [string, string][] = [];
+  for (const pair of (header ?? '').split(';')) {
+    const at = pair.indexOf('=');
+    if (at < 0) continue;
+    out.push([pair.slice(0, at).trim(), pair.slice(at + 1).trim()]);
+  }
+  return out;
+}
+
+/** One cookie's value from request headers, or null. */
+export function readCookie(headers: Headers | undefined | null, name: string): string | null {
+  for (const [key, value] of parseCookieHeader(headers?.get('cookie'))) {
+    if (key === name) {
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function serialize(name: string, value: string, maxAge: number, sameSite: 'None' | 'Lax') {
+  const isSecure = secure();
+  return [
+    `${name}=${encodeURIComponent(value)}`,
+    'Path=/',
+    `Max-Age=${maxAge}`,
+    'HttpOnly',
+    // SameSite=None needs Secure; a plain-http local webapp falls back to Lax.
+    `SameSite=${isSecure ? sameSite : 'Lax'}`,
+    ...(isSecure ? ['Secure'] : []),
+  ].join('; ');
+}
+
+export const stateCookie = (state: string, value: string) =>
+  serialize(stateCookieName(state), value, LTI_STATE_TTL_S, 'None');
+export const expiredStateCookie = (name: string) => serialize(name, '', 0, 'None');
+export const ticketCookie = (binding: string) =>
+  serialize(ticketCookieName(), binding, LTI_TICKET_COOKIE_TTL_S, 'Lax');
+
+/** The login state cookies a request carries: name and value. */
+export const stateCookiesOf = (headers: Headers) =>
+  parseCookieHeader(headers.get('cookie')).filter(([name]) => name.startsWith(stateCookieStem()));

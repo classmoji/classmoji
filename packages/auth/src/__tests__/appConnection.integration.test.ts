@@ -601,12 +601,15 @@ describe('connecting an app while viewing as another user', () => {
       .map(c => c.split(';')[0]!)
       .find(c => c.startsWith(`${COOKIE_PREFIX}.session_data=`));
     expect(cache).toBeTruthy();
-    // The row is gone; the cache alone still says "viewing as".
+    // The row is gone; the cache alone still says "viewing as". A cache is not
+    // trusted without its row, so the browser counts as signed out: sent to
+    // sign in, with no code issued.
     mocks.state.sessions.length = 0;
 
     const res = await authorize({}, `${viewing}; ${cache}`);
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location') ?? '').not.toMatch(/[?&]code=/);
     expect(mocks.state.verifications).toHaveLength(0);
   });
 });

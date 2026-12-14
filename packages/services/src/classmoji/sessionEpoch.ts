@@ -119,3 +119,23 @@ export const endLaunchSessions = (
   )
   SELECT (SELECT count(*) FROM ended)::int AS sessions,
     (SELECT count(*) FROM bumped)::int AS users`;
+
+/**
+ * The cache version for one session: the user's epoch when the session's row
+ * still exists, else a version no cookie carries. Read in one statement, so a
+ * cookie cache written after its session ended (the row read, then a switch-off
+ * deleting it and bumping the epoch, then the cache written with the new
+ * epoch) never matches.
+ */
+export async function readSessionEpochFor(
+  userId: string,
+  sessionToken: string,
+  db: Pick<ReturnType<typeof getPrisma>, '$queryRaw'> = getPrisma()
+): Promise<string> {
+  const rows = await db.$queryRaw<{ session_epoch: number; live: boolean }[]>`
+    SELECT u.session_epoch,
+           EXISTS (SELECT 1 FROM sessions s WHERE s.token = ${sessionToken} AND s.user_id = u.id) AS live
+    FROM users u WHERE u.id = ${userId}`;
+  const row = rows[0];
+  return row?.live ? `e${row.session_epoch}` : 'none';
+}

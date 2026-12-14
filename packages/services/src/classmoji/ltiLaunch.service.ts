@@ -1,0 +1,1104 @@
+/**
+ * The database side of an LTI launch: the signed state of the login step,
+ * replay protection, rate limits, the single-use ticket and the short-lived
+ * states of the screens after it, and every branch that decides where a
+ * launch leads (proof, bind, staff, learner) up to the enrolment and the
+ * confined session row. The id_token's signature is checked before any of
+ * this runs (@classmoji/auth's launch verifier); nothing here logs a claim,
+ * a hint, a ticket or a token.
+ *
+ * Rows: tickets and screen states live in better-auth's `verification` table
+ * under the `lti:` prefix (its email-code endpoints never redeem them), keyed
+ * by an HMAC of their id and bound to the browser by an HMAC of a cookie
+ * value. Keys derive from BETTER_AUTH_SECRET with the LTI label, never a JWT
+ * signed with it.
+ */
+
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import getPrisma from '@classmoji/database';
+import type { LtiPlatformKind, Prisma } from '@classmoji/database/client';
+import { openToStudents } from '@classmoji/utils';
+import { recordForActor, recordPlatformAudit } from './audit.service.ts';
+import { authSecret } from './authSecret.ts';
+import { quizzesVisible } from './entitlement.service.ts';
+import { isLearnerLaunch, isPrincipalInstructor, type LaunchClaims } from './ltiClaims.ts';
+import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
+import { LTI_ADMINS_ONLY, ltiUserKey } from './lti.service.ts';
+import { userHoldsStaffPowers } from './staffPowers.ts';
+
+type Db = ReturnType<typeof getPrisma>;
+type Tx = Prisma.TransactionClient;
+
+// ─── Keys and signed values ───────────────────────────────────────────────────
+
+const ltiKey = () => `classmoji:lti-launch:${authSecret('LTI launch state')}`;
+
+/** A keyed HMAC (hex) of `parts`, joined by NUL. */
+export function ltiHmac(...parts: string[]): string {
+  return createHmac('sha256', ltiKey()).update(parts.join('\u0000')).digest('hex');
+}
+
+const b64 = (value: Buffer | string) => Buffer.from(value).toString('base64url');
+
+/** `<payload>.<mac>`: a JSON payload signed with the LTI key. */
+export function signValue(payload: Record<string, unknown>): string {
+  const body = b64(JSON.stringify(payload));
+  return `${body}.${b64(createHmac('sha256', ltiKey()).update(body).digest())}`;
+}
+
+/** The payload of a value `signValue` made, or null (bad MAC, malformed). */
+export function readSignedValue(value: string | null | undefined): Record<string, unknown> | null {
+  if (!value || value.length > 4096) return null;
+  const dot = value.indexOf('.');
+  if (dot <= 0) return null;
+  const body = value.slice(0, dot);
+  const mac = Buffer.from(value.slice(dot + 1), 'base64url');
+  const expected = createHmac('sha256', ltiKey()).update(body).digest();
+  if (mac.length !== expected.length || !timingSafeEqual(mac, expected)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A random URL-safe id (`bytes` of entropy). */
+export const randomToken = (bytes = 32) => randomBytes(bytes).toString('base64url');
+
+// ─── Rate limits ──────────────────────────────────────────────────────────────
+
+/** The launch limits: above a campus NAT, per IP before verification, per install after. */
+export const LTI_LIMITS = {
+  login_ip: { windowSeconds: 60, max: 600 },
+  launch_ip: { windowSeconds: 60, max: 600 },
+  launch_install: { windowSeconds: 60, max: 3000 },
+} as const;
+export type LtiLimitKind = keyof typeof LTI_LIMITS;
+
+/**
+ * Counts one hit in a fixed window (`lti_counters`) and answers whether it is
+ * within the limit. `key` is hashed for IPs by the caller (`ltiHmac`).
+ */
+export async function hitLimit(kind: LtiLimitKind, key: string, db: Db = getPrisma()) {
+  const { windowSeconds, max } = LTI_LIMITS[kind];
+  const now = Date.now();
+  const windowStart = new Date(now - (now % (windowSeconds * 1000)));
+  const rows = await db.$queryRaw<{ count: number }[]>`
+    INSERT INTO lti_counters (id, kind, key, window_start, count)
+    VALUES (${randomUUID()}, ${kind}, ${key}, ${windowStart}, 1)
+    ON CONFLICT (kind, key, window_start) DO UPDATE SET count = lti_counters.count + 1
+    RETURNING count`;
+  // Old windows go as new ones are counted (cheap, indexed).
+  if (Math.random() < 0.01) {
+    await db.ltiCounter
+      .deleteMany({ where: { window_start: { lt: new Date(now - 24 * 3600 * 1000) } } })
+      .catch(() => {});
+  }
+  return (rows[0]?.count ?? 1) <= max;
+}
+
+// ─── Nonces ───────────────────────────────────────────────────────────────────
+
+/**
+ * Records a launch's nonce once (after its signature checked). False when it
+ * was used before: a replayed id_token. Expired nonces are deleted on insert.
+ */
+export async function useNonce(nonce: string, expiresAt: Date, db: Db = getPrisma()) {
+  await db.ltiUsedNonce.deleteMany({ where: { expires_at: { lt: new Date() } } });
+  const inserted = await db.$executeRaw`
+    INSERT INTO lti_used_nonces (nonce, expires_at) VALUES (${nonce}, ${expiresAt})
+    ON CONFLICT (nonce) DO NOTHING`;
+  return inserted === 1;
+}
+
+// ─── Tickets and screen states ────────────────────────────────────────────────
+
+export const TICKET_TTL_MS = 2 * 60 * 1000;
+export const STATE_TTL_MS = 10 * 60 * 1000;
+
+type StateKind = 'ticket' | 'bind' | 'continue-as';
+
+const identifierFor = (kind: StateKind, id: string) => `lti:${kind}:${ltiHmac(kind, id)}`;
+
+/**
+ * Stores `data` under a new random id for `ttlMs`, bound to the browser by
+ * `binding` (the ticket cookie's value; only its HMAC is stored). Expired LTI
+ * rows are deleted on insert.
+ */
+export async function storeState(
+  kind: StateKind,
+  data: Record<string, unknown>,
+  binding: string,
+  ttlMs: number,
+  db: Db = getPrisma()
+): Promise<string> {
+  const id = randomToken(24);
+  await db.verification.deleteMany({
+    where: { identifier: { startsWith: 'lti:' }, expires_at: { lt: new Date() } },
+  });
+  await db.verification.create({
+    data: {
+      identifier: identifierFor(kind, id),
+      value: JSON.stringify({ binding: ltiHmac('binding', binding), data }),
+      expires_at: new Date(Date.now() + ttlMs),
+    },
+  });
+  return id;
+}
+
+/**
+ * The data stored under `id`, when the browser's binding matches and it has
+ * not expired. `consume` deletes it in the same statement, so it is used once.
+ */
+export async function readState<T extends Record<string, unknown>>(
+  kind: StateKind,
+  id: string | null | undefined,
+  binding: string | null | undefined,
+  { consume }: { consume: boolean },
+  db: Db = getPrisma()
+): Promise<T | null> {
+  if (!id || !binding || id.length > 100) return null;
+  const identifier = identifierFor(kind, id);
+  const rows = consume
+    ? await db.$queryRaw<{ value: string }[]>`
+        DELETE FROM verifications WHERE identifier = ${identifier} AND expires_at > now()
+        RETURNING value`
+    : await db.$queryRaw<{ value: string }[]>`
+        SELECT value FROM verifications WHERE identifier = ${identifier} AND expires_at > now()`;
+  const row = rows[0];
+  if (!row) return null;
+  try {
+    const parsed = JSON.parse(row.value) as { binding: string; data: T };
+    const expected = Buffer.from(ltiHmac('binding', binding));
+    const stored = Buffer.from(parsed.binding);
+    if (stored.length !== expected.length || !timingSafeEqual(stored, expected)) return null;
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+/** Deletes a state (a screen finished or refused). */
+export async function dropState(kind: StateKind, id: string, db: Db = getPrisma()) {
+  await db.verification.deleteMany({ where: { identifier: identifierFor(kind, id) } });
+}
+
+// ─── Registry reads for the login and launch steps ────────────────────────────
+
+export type LaunchPlatform = {
+  id: string;
+  kind: LtiPlatformKind;
+  issuer: string;
+  auth_url: string;
+  keys_url: string;
+  multi_tenant: boolean;
+  api_origin: string;
+  token_url: string;
+  replay_checked_at: Date | null;
+  disabled_at: Date | null;
+  updated_at: Date;
+};
+
+export const findPlatformByIssuer = (issuer: string, db: Db = getPrisma()) =>
+  db.ltiPlatform.findUnique({ where: { issuer } }) as Promise<LaunchPlatform | null>;
+
+export const findPlatformById = (id: string, db: Db = getPrisma()) =>
+  db.ltiPlatform.findUnique({ where: { id } }) as Promise<LaunchPlatform | null>;
+
+/**
+ * Whether `clientId` belongs to an approved install of the platform, or to
+ * one awaiting its proof launch (the login step's check; no deployment id is
+ * known yet).
+ */
+export async function clientKnown(platformId: string, clientId: string, db: Db = getPrisma()) {
+  const install = await db.ltiInstall.findFirst({
+    where: {
+      platform_id: platformId,
+      client_id: clientId,
+      disabled_at: null,
+      OR: [{ approved_at: { not: null } }, { proven_at: null }],
+    },
+    select: { id: true },
+  });
+  return install !== null;
+}
+
+/** The proven install for (platform, client, deployment), or the pending ones. */
+export async function installsFor(
+  claims: Pick<LaunchClaims, 'platformId' | 'clientId' | 'deploymentId'>,
+  db: Db = getPrisma()
+) {
+  const rows = await db.ltiInstall.findMany({
+    where: {
+      platform_id: claims.platformId,
+      client_id: claims.clientId,
+      deployment_id: claims.deploymentId,
+    },
+  });
+  const proven = rows.find(r => r.proven_at) ?? null;
+  return { proven, pending: proven ? [] : rows };
+}
+
+/**
+ * Whether a verified launch can lead anywhere, so a ticket is worth storing:
+ * an approved install with an approved link, a course with no approved link
+ * (a bind), or an install awaiting its proof (a principal Instructor or
+ * Administrator). Everything else answers "Not set up yet" with nothing
+ * stored. Disabled rows and a platform with no replay check lead nowhere.
+ */
+export async function launchCanLead(
+  claims: LaunchClaims,
+  platform: LaunchPlatform,
+  db: Db = getPrisma()
+): Promise<{ lead: boolean; installId: string | null }> {
+  if (platform.disabled_at || !platform.replay_checked_at) return { lead: false, installId: null };
+  const { proven, pending } = await installsFor(claims, db);
+  if (!proven) {
+    return { lead: pending.length > 0 && isPrincipalInstructor(claims.roles), installId: null };
+  }
+  if (proven.disabled_at) return { lead: false, installId: proven.id };
+  if (platform.multi_tenant && proven.tenant && proven.tenant !== claims.tenant) {
+    return { lead: false, installId: proven.id };
+  }
+  if (!proven.approved_at) return { lead: false, installId: proven.id };
+  const link = await approvedLinkFor(claims, proven.tenant ?? '', db);
+  if (link) return { lead: !link.disabled_at, installId: proven.id };
+  return { lead: isPrincipalInstructor(claims.roles), installId: proven.id };
+}
+
+const approvedLinkFor = (
+  claims: Pick<LaunchClaims, 'platformId' | 'courseKey'>,
+  tenant: string,
+  db: Db | Tx
+) =>
+  db.ltiCourseLink.findFirst({
+    where: {
+      platform_id: claims.platformId,
+      tenant,
+      course_key: claims.courseKey,
+      approved_at: { not: null },
+    },
+    include: { classroom: true, install: true },
+  });
+
+// ─── Where a launch leads ─────────────────────────────────────────────────────
+
+export type NoticeReason =
+  | 'not_set_up'
+  | 'class_not_open'
+  | 'ask_instructor'
+  | 'viewing_as'
+  | 'proven'
+  | 'bind_waiting'
+  | 'expired'
+  | 'lms_unreachable'
+  | 'refused'
+  | 'staff_account';
+
+/** Who the browser is, as the continue step sees it. */
+export interface LaunchViewer {
+  userId: string | null;
+  /** The session is a confined launch session. */
+  confined: boolean;
+  /** A platform admin is viewing as the user. */
+  viewingAs: boolean;
+}
+
+export type LaunchOutcome =
+  | { kind: 'notice'; reason: NoticeReason }
+  | {
+      kind: 'bind';
+      classrooms: { id: string; name: string; slug: string }[];
+      installId: string;
+      tenant: string;
+    }
+  | { kind: 'staff'; classroomId: string; classroomSlug: string; endConfined: boolean }
+  | { kind: 'continue_as'; targetName: string }
+  | { kind: 'open'; userId: string | null; test: boolean; linkId: string };
+
+/** The ids a resolved, approved launch reaches (the course link's, never `custom`'s). */
+interface ResolvedLink {
+  id: string;
+  classroom: { id: string; slug: string; status: string; is_archived: boolean };
+  install: { id: string; prerollout_user_keys: string[] };
+  embedded: boolean;
+  test_student_id: string | null;
+}
+
+/**
+ * The continue step's branches, in the order they apply, for a ticket's
+ * claims and the browser's session. Writes only the proof (an install's first
+ * launch by a registrant) and a staff launch's endpoint refresh; the bind, the
+ * enrolment and the session are the caller's next step.
+ */
+export async function decideLaunch(
+  claims: LaunchClaims,
+  viewer: LaunchViewer,
+  db: Db = getPrisma()
+): Promise<LaunchOutcome> {
+  if (viewer.viewingAs) return { kind: 'notice', reason: 'viewing_as' };
+  const platform = await findPlatformById(claims.platformId, db);
+  if (!platform || platform.disabled_at || !platform.replay_checked_at) {
+    return { kind: 'notice', reason: 'not_set_up' };
+  }
+  const { proven, pending } = await installsFor(claims, db);
+
+  // Install not yet proven: a principal Instructor or Administrator signed in
+  // as one of its registrants proves it.
+  if (!proven) {
+    const principal = isPrincipalInstructor(claims.roles);
+    const mine =
+      principal && viewer.userId && !viewer.confined
+        ? pending.find(p => p.registered_by === viewer.userId && !p.disabled_at)
+        : undefined;
+    if (!mine) return { kind: 'notice', reason: 'not_set_up' };
+    await proveInstall(mine.id, claims, platform, viewer.userId!, db);
+    return { kind: 'notice', reason: 'proven' };
+  }
+  if (proven.disabled_at) return { kind: 'notice', reason: 'not_set_up' };
+  if (platform.multi_tenant && proven.tenant !== claims.tenant) {
+    return { kind: 'notice', reason: 'not_set_up' };
+  }
+
+  const tenant = proven.tenant ?? '';
+  const link = await approvedLinkFor(claims, tenant, db);
+
+  // Course not bound: a principal Instructor signed in as OWNER of a class
+  // that can take it gets the bind screen.
+  if (!link) {
+    if (!proven.approved_at) return { kind: 'notice', reason: 'not_set_up' };
+    if (!isPrincipalInstructor(claims.roles) || !viewer.userId || viewer.confined) {
+      return { kind: 'notice', reason: 'not_set_up' };
+    }
+    const classrooms = await bindableClassrooms(viewer.userId, db);
+    if (classrooms.length === 0) return { kind: 'notice', reason: 'not_set_up' };
+    return { kind: 'bind', classrooms, installId: proven.id, tenant };
+  }
+
+  if (!proven.approved_at || link.disabled_at || link.install_id !== proven.id) {
+    return { kind: 'notice', reason: 'not_set_up' };
+  }
+  if (link.classroom.status !== 'ACTIVE' || link.classroom.is_archived) {
+    return { kind: 'notice', reason: 'class_not_open' };
+  }
+
+  if (!isLearnerLaunch(claims.roles)) {
+    await refreshEndpoints(link.id, claims, proven, platform, db);
+    return {
+      kind: 'staff',
+      classroomId: link.classroom_id,
+      classroomSlug: link.classroom.slug,
+      endConfined: viewer.confined,
+    };
+  }
+
+  const resolved = link as unknown as ResolvedLink;
+  const userKey = ltiUserKey(platform, claims.sub, platform.multi_tenant ? tenant : null);
+
+  // Blocked by key (the user's own block is checked once the user is known,
+  // and again inside the enrolment's locks).
+  const keyBlock = await db.ltiLaunchBlock.findFirst({
+    where: { classroom_id: link.classroom_id, user_key: userKey },
+    select: { id: true },
+  });
+  if (keyBlock) return { kind: 'notice', reason: 'ask_instructor' };
+
+  // The user this launch opens: the course's test student (the same `sub` for
+  // every staffer, so never anyone's own account), the classroom pairing, the
+  // key's launch-only account, or one made at the enrolment (null here).
+  let userId: string | null;
+  if (claims.roles.testUser) {
+    userId = resolved.test_student_id;
+  } else {
+    const pairing = await pairedUser(link.classroom_id, userKey, db);
+    // Before rollout, a key with no pairing here is linked or made only when listed.
+    if (
+      !pairing.paired &&
+      LTI_ADMINS_ONLY &&
+      !resolved.install.prerollout_user_keys.includes(userKey)
+    ) {
+      return { kind: 'notice', reason: 'not_set_up' };
+    }
+    userId = pairing.userId;
+  }
+  if (userId) {
+    const userBlock = await db.ltiLaunchBlock.findFirst({
+      where: { classroom_id: link.classroom_id, user_id: userId },
+      select: { id: true },
+    });
+    if (userBlock) return { kind: 'notice', reason: 'ask_instructor' };
+  }
+
+  // Never a silent swap: a browser signed in as someone else is asked first.
+  if (viewer.userId && viewer.userId !== userId) {
+    return {
+      kind: 'continue_as',
+      targetName: claims.roles.testUser ? TEST_STUDENT_NAME : (claims.name ?? 'this learner'),
+    };
+  }
+  return { kind: 'open', userId, test: claims.roles.testUser, linkId: link.id };
+}
+
+/** The test student's name (one per course link). */
+export const TEST_STUDENT_NAME = 'Test student';
+
+/**
+ * The user `userKey` opens in the classroom: its pairing there (`paired`),
+ * else the key's launch-only account (the `lti` Account), else none.
+ */
+async function pairedUser(
+  classroomId: string,
+  userKey: string,
+  db: Db | Tx
+): Promise<{ userId: string | null; paired: boolean }> {
+  const identity = await db.ltiClassroomIdentity.findUnique({
+    where: { classroom_id_user_key: { classroom_id: classroomId, user_key: userKey } },
+    select: { user_id: true },
+  });
+  if (identity?.user_id) return { userId: identity.user_id, paired: true };
+  const account = await db.account.findFirst({
+    where: { provider_id: 'lti', account_id: userKey },
+    select: { user_id: true },
+  });
+  return { userId: account?.user_id ?? null, paired: false };
+}
+
+/** Classrooms the user owns that may take a course link: active, not archived, not an example. */
+export async function bindableClassrooms(userId: string, db: Db | Tx = getPrisma()) {
+  const rows = await db.classroomMembership.findMany({
+    where: {
+      user_id: userId,
+      role: 'OWNER',
+      has_accepted_invite: true,
+      classroom: { status: 'ACTIVE', is_archived: false, is_example: false },
+    },
+    select: { classroom: { select: { id: true, name: true, slug: true } } },
+    orderBy: { classroom: { name: 'asc' } },
+  });
+  return rows.map(r => r.classroom);
+}
+
+const proofRecord = (claims: LaunchClaims) => ({
+  name: claims.name,
+  roles: claims.roles.context,
+  teaching_assistant: claims.roles.teachingAssistant,
+  tenant: claims.tenant,
+  host: claims.returnHost,
+  at: new Date().toISOString(),
+});
+
+/** API origin for an install: the platform's, or its pattern completed by the pinned host. */
+export function installApiOrigin(platform: LaunchPlatform, tenantHost: string | null) {
+  if (!platform.api_origin.startsWith('https://*.')) return platform.api_origin;
+  const suffix = platform.api_origin.slice('https://*'.length);
+  if (!tenantHost || !tenantHost.endsWith(suffix) || tenantHost.length <= suffix.length)
+    return null;
+  return `https://${tenantHost}`;
+}
+
+/**
+ * An install's proof launch: marks it proven, pins its tenant, its API origin
+ * and token URL, stores what the launch showed (no email), and deletes the
+ * other owners' pending registrations of the same client and deployment
+ * (the first proof wins). Platform-audited for the prover.
+ */
+async function proveInstall(
+  installId: string,
+  claims: LaunchClaims,
+  platform: LaunchPlatform,
+  userId: string,
+  db: Db
+) {
+  const apiOrigin = installApiOrigin(platform, claims.returnHost);
+  const removed = await db.$transaction(async tx => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM lti_installs WHERE id = ${installId} AND proven_at IS NULL FOR UPDATE`;
+    if (locked.length === 0) return null;
+    const others = await tx.ltiInstall.deleteMany({
+      where: {
+        platform_id: claims.platformId,
+        client_id: claims.clientId,
+        deployment_id: claims.deploymentId,
+        proven_at: null,
+        id: { not: installId },
+      },
+    });
+    await tx.ltiInstall.update({
+      where: { id: installId },
+      data: {
+        proven_at: new Date(),
+        tenant: platform.multi_tenant ? claims.tenant : null,
+        api_origin: apiOrigin,
+        token_url: platform.token_url,
+        proof_launch: proofRecord(claims),
+      },
+    });
+    return others.count;
+  });
+  if (removed === null) return;
+  await recordPlatformAudit({
+    actor_id: userId,
+    action: 'lti.install.prove',
+    target_type: 'lti_install',
+    target_id: installId,
+    classroom_id: null,
+    data: { platform_id: claims.platformId, removed_pending: removed },
+  });
+}
+
+/**
+ * A staff launch refreshes the course link's grade and roster endpoints, kept
+ * only on the install's API origin.
+ */
+async function refreshEndpoints(
+  linkId: string,
+  claims: LaunchClaims,
+  install: { api_origin: string | null },
+  platform: LaunchPlatform,
+  db: Db
+) {
+  const origin =
+    install.api_origin ?? (platform.api_origin.includes('*') ? null : platform.api_origin);
+  const onOrigin = (value: string | null) => {
+    if (!value || !origin) return null;
+    try {
+      return new URL(value).origin === origin ? value : null;
+    } catch {
+      return null;
+    }
+  };
+  await db.ltiCourseLink.update({
+    where: { id: linkId },
+    data: {
+      ags_lineitems_url: onOrigin(claims.agsLineitems),
+      nrps_memberships_url: onOrigin(claims.nrpsMemberships),
+    },
+  });
+}
+
+// ─── The bind ─────────────────────────────────────────────────────────────────
+
+export type BindRefusal =
+  | 'not_owner'
+  | 'class_not_open'
+  | 'course_bound'
+  | 'mode_changed'
+  | 'mode_not_offered'
+  | 'not_set_up';
+
+/** What a bind screen's state holds (signed into a state row, bound to the browser). */
+export interface BindState extends Record<string, unknown> {
+  claims: LaunchClaims;
+  installId: string;
+  tenant: string;
+  /** The classrooms the screen listed, each with the modes it offered. */
+  offered: Record<string, ('lms_only' | 'classmoji')[]>;
+}
+
+/**
+ * The modes a bind into each classroom may request, as its screen offers
+ * them: the classroom's mode, else its pending links' mode, else LMS only (the
+ * only mode until Classmoji accounts are built).
+ */
+export async function bindModes(classroomIds: string[], db: Db | Tx = getPrisma()) {
+  const [classrooms, pending] = await Promise.all([
+    db.classroom.findMany({
+      where: { id: { in: classroomIds } },
+      select: { id: true, lti_learner_accounts: true },
+    }),
+    db.ltiCourseLink.findMany({
+      where: { classroom_id: { in: classroomIds }, approved_at: null },
+      select: { classroom_id: true, learner_accounts: true },
+    }),
+  ]);
+  const modes: Record<string, 'lms_only' | 'classmoji'> = {};
+  for (const id of classroomIds) {
+    const set = classrooms.find(c => c.id === id)?.lti_learner_accounts;
+    const requested = pending.find(p => p.classroom_id === id)?.learner_accounts;
+    modes[id] = set ?? requested ?? 'lms_only';
+  }
+  return modes;
+}
+
+/**
+ * Binds the launch's course to `classroomId` as a pending link "waiting for
+ * Classmoji approval", under the classroom's row lock. The caller has checked
+ * the session is the classroom's OWNER (and full, not confined or View as).
+ * Refused when the mode in force is not one the screen offered (the screen is
+ * shown again), when the course already has an approved link, when the
+ * classroom is not open. Audited for the owner.
+ */
+export async function bindCourse(
+  {
+    state,
+    classroomId,
+    mode,
+    userId,
+  }: { state: BindState; classroomId: string; mode: string; userId: string },
+  db: Db = getPrisma()
+): Promise<{ linkId: string } | { refused: BindRefusal }> {
+  const offered = state.offered[classroomId];
+  if (!offered) return { refused: 'not_owner' };
+  if (mode !== 'lms_only' && mode !== 'classmoji') return { refused: 'mode_not_offered' };
+  if (!offered.includes(mode)) return { refused: 'mode_not_offered' };
+  const { claims } = state;
+  const result = await db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${classroomId} FOR UPDATE`;
+    const classroom = await tx.classroom.findUnique({
+      where: { id: classroomId },
+      select: { status: true, is_archived: true, is_example: true, lti_learner_accounts: true },
+    });
+    if (!classroom) return { refused: 'not_owner' as const };
+    if (classroom.status !== 'ACTIVE' || classroom.is_archived || classroom.is_example) {
+      return { refused: 'class_not_open' as const };
+    }
+    const owner = await tx.classroomMembership.findFirst({
+      where: {
+        classroom_id: classroomId,
+        user_id: userId,
+        role: 'OWNER',
+        has_accepted_invite: true,
+      },
+      select: { id: true },
+    });
+    if (!owner) return { refused: 'not_owner' as const };
+    const install = await tx.ltiInstall.findUnique({
+      where: { id: state.installId },
+      include: { platform: true },
+    });
+    if (!install || !install.approved_at || install.disabled_at || install.platform.disabled_at) {
+      return { refused: 'not_set_up' as const };
+    }
+    if (!install.platform.replay_checked_at) return { refused: 'not_set_up' as const };
+    const inForce = (await bindModes([classroomId], tx))[classroomId];
+    if (inForce !== mode) return { refused: 'mode_changed' as const };
+    if (mode === 'classmoji' && install.platform.kind !== 'canvas') {
+      return { refused: 'mode_not_offered' as const };
+    }
+    if (await approvedLinkFor(claims, state.tenant, tx))
+      return { refused: 'course_bound' as const };
+    const existing = await tx.ltiCourseLink.findFirst({
+      where: {
+        platform_id: claims.platformId,
+        tenant: state.tenant,
+        course_key: claims.courseKey,
+        classroom_id: classroomId,
+      },
+      select: { id: true },
+    });
+    if (existing) return { linkId: existing.id, created: false };
+    const link = await tx.ltiCourseLink.create({
+      data: {
+        install_id: install.id,
+        platform_id: claims.platformId,
+        tenant: state.tenant,
+        course_key: claims.courseKey,
+        classroom_id: classroomId,
+        bound_by: userId,
+        learner_accounts: mode,
+        bind_launch: proofRecord(claims),
+      },
+    });
+    return { linkId: link.id, created: true };
+  });
+  if ('refused' in result) return result;
+  if (result.created) {
+    await recordForActor(
+      { userId, role: 'OWNER', tool: 'lti:bind' },
+      {
+        classroomId,
+        resourceType: 'LTI_CONNECTION',
+        resourceId: result.linkId,
+        action: 'CREATE',
+        data: { kind: 'course_link', platform_id: claims.platformId, learner_accounts: mode },
+      }
+    );
+  }
+  return { linkId: result.linkId };
+}
+
+// ─── The enrolment and the confined session ───────────────────────────────────
+
+/** A confined launch session's fixed lifetime. */
+export const CONFINED_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+export type OpenRefusal =
+  | 'not_set_up'
+  | 'class_not_open'
+  | 'ask_instructor'
+  | 'refused'
+  | 'staff_account';
+
+export interface OpenedSession {
+  userId: string;
+  sessionId: string;
+  token: string;
+  expiresAt: Date;
+  classroomId: string;
+  path: string;
+}
+
+/**
+ * Opens the launch: in one transaction holding the course link, install and
+ * platform rows (so a switch-off running at the same time either ends this
+ * session too or refuses it) and the removal block's locks, it resolves the
+ * learner (the classroom pairing, the key's launch-only account, or a new one;
+ * the course's test student), checks the block again, enrols them as an
+ * accepted STUDENT with their course and classroom identities, and inserts the
+ * confined session row. `token` is the new session's token (the caller sets
+ * the cookie). The learner is their own actor for the membership row.
+ */
+export async function openLaunch(
+  claims: LaunchClaims,
+  {
+    linkId,
+    test,
+    token,
+    ip,
+    userAgent,
+  }: { linkId: string; test: boolean; token: string; ip: string | null; userAgent: string | null },
+  db: Db = getPrisma()
+): Promise<OpenedSession | { refused: OpenRefusal }> {
+  const outcome = await db.$transaction(
+    async tx => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT l.id FROM lti_course_links l
+          JOIN lti_installs i ON i.id = l.install_id
+          JOIN lti_platforms p ON p.id = l.platform_id
+        WHERE l.id = ${linkId}
+        FOR SHARE OF l, i, p`;
+      if (locked.length === 0) return { refused: 'not_set_up' as const };
+      const link = await tx.ltiCourseLink.findUnique({
+        where: { id: linkId },
+        include: { classroom: true, install: true, platform: true },
+      });
+      if (
+        !link ||
+        !link.approved_at ||
+        link.disabled_at ||
+        !link.install.approved_at ||
+        link.install.disabled_at ||
+        link.platform.disabled_at ||
+        !link.platform.replay_checked_at
+      ) {
+        return { refused: 'not_set_up' as const };
+      }
+      if (link.classroom.status !== 'ACTIVE' || link.classroom.is_archived) {
+        return { refused: 'class_not_open' as const };
+      }
+      const platform = link.platform as unknown as LaunchPlatform;
+      const userKey = ltiUserKey(platform, claims.sub, platform.multi_tenant ? link.tenant : null);
+      const classroomId = link.classroom_id;
+
+      let userId: string;
+      let createdUser = false;
+      if (test) {
+        if (link.test_student_id) {
+          userId = link.test_student_id;
+        } else {
+          const user = await tx.user.create({
+            data: { name: TEST_STUDENT_NAME, lti_created_at: new Date() },
+            select: { id: true },
+          });
+          await tx.ltiCourseLink.update({
+            where: { id: link.id },
+            data: { test_student_id: user.id },
+          });
+          userId = user.id;
+          createdUser = true;
+        }
+      } else {
+        await lockClassroomUserKey(tx, classroomId, userKey);
+        const pairing = await pairedUser(classroomId, userKey, tx);
+        if (
+          !pairing.paired &&
+          LTI_ADMINS_ONLY &&
+          !link.install.prerollout_user_keys.includes(userKey)
+        ) {
+          return { refused: 'not_set_up' as const };
+        }
+        if (pairing.userId) {
+          userId = pairing.userId;
+        } else {
+          const user = await tx.user.create({
+            data: { name: claims.name ?? 'Learner', lti_created_at: new Date() },
+            select: { id: true },
+          });
+          await tx.account.create({
+            data: { user_id: user.id, provider_id: 'lti', account_id: userKey },
+          });
+          userId = user.id;
+          createdUser = true;
+        }
+      }
+
+      // The removal block's locks (user, then key), and the block read inside them.
+      await lockClassroomUser(tx, classroomId, userId);
+      if (!test) await lockClassroomUserKey(tx, classroomId, userKey);
+      const blocked = await tx.ltiLaunchBlock.findFirst({
+        where: {
+          classroom_id: classroomId,
+          OR: [{ user_id: userId }, ...(test ? [] : [{ user_key: userKey }])],
+        },
+        select: { id: true },
+      });
+      if (blocked) return { refused: 'ask_instructor' as const };
+
+      // A launch-only account never holds staff powers; refuse if one does.
+      const account = await tx.user.findUnique({
+        where: { id: userId },
+        select: { lti_created_at: true },
+      });
+      if (!account?.lti_created_at) return { refused: 'refused' as const };
+      if (await userHoldsStaffPowers(userId, tx)) return { refused: 'staff_account' as const };
+
+      if (!test) {
+        const otherKey = await tx.ltiClassroomIdentity.findFirst({
+          where: { classroom_id: classroomId, user_id: userId, user_key: { not: userKey } },
+          select: { id: true },
+        });
+        if (otherKey) return { refused: 'refused' as const };
+        const otherCourseUser = await tx.ltiCourseIdentity.findFirst({
+          where: {
+            course_link_id: link.id,
+            OR: [
+              { user_key: userKey, user_id: { not: userId } },
+              { user_id: userId, user_key: { not: userKey } },
+            ],
+          },
+          select: { id: true },
+        });
+        if (otherCourseUser) return { refused: 'refused' as const };
+        await tx.ltiClassroomIdentity.upsert({
+          where: { classroom_id_user_key: { classroom_id: classroomId, user_key: userKey } },
+          create: { classroom_id: classroomId, user_id: userId, user_key: userKey },
+          update: {},
+        });
+        await tx.ltiCourseIdentity.upsert({
+          where: { course_link_id_user_key: { course_link_id: link.id, user_key: userKey } },
+          create: { course_link_id: link.id, user_id: userId, user_key: userKey },
+          update: {},
+        });
+      }
+
+      const existing = await tx.classroomMembership.findFirst({
+        where: { classroom_id: classroomId, user_id: userId, role: 'STUDENT' },
+        select: { id: true, has_accepted_invite: true },
+      });
+      let membershipId: string | null = null;
+      if (!existing) {
+        const created = await tx.classroomMembership.create({
+          data: {
+            classroom_id: classroomId,
+            user_id: userId,
+            role: 'STUDENT',
+            has_accepted_invite: true,
+            is_test_student: test,
+          },
+          select: { id: true },
+        });
+        membershipId = created.id;
+      } else if (!existing.has_accepted_invite) {
+        await tx.classroomMembership.update({
+          where: { id: existing.id },
+          data: { has_accepted_invite: true },
+        });
+      }
+
+      const sessionId = randomUUID();
+      const expiresAt = new Date(Date.now() + CONFINED_SESSION_TTL_MS);
+      await tx.session.create({
+        data: {
+          id: sessionId,
+          user_id: userId,
+          token,
+          expires_at: expiresAt,
+          ip_address: ip,
+          user_agent: userAgent?.slice(0, 500) ?? null,
+          lti_classroom_id: classroomId,
+          lti_course_link_id: link.id,
+          lti_user_key: test ? null : userKey,
+          lti_acting_id: test ? claims.actingId : null,
+        },
+      });
+      return {
+        userId,
+        sessionId,
+        expiresAt,
+        classroomId,
+        membershipId,
+        createdUser,
+        link,
+      };
+    },
+    { timeout: 15_000 }
+  );
+  if (outcome.refused) return { refused: outcome.refused };
+
+  if (outcome.membershipId) {
+    await recordForActor(
+      { userId: outcome.userId, role: 'STUDENT', tool: 'lti:launch' },
+      {
+        classroomId: outcome.classroomId,
+        resourceType: 'CLASSROOM_MEMBERSHIP',
+        resourceId: outcome.userId,
+        action: 'CREATE',
+        data: {
+          course_link_id: outcome.link.id,
+          new_account: outcome.createdUser,
+          ...(test ? { test_student: true, acting_id: claims.actingId } : {}),
+        },
+      }
+    );
+  }
+  const path = await itemPath(outcome.link, claims, db);
+  return {
+    userId: outcome.userId,
+    sessionId: outcome.sessionId,
+    token,
+    expiresAt: outcome.expiresAt,
+    classroomId: outcome.classroomId,
+    path,
+  };
+}
+
+// ─── The item a launch opens ──────────────────────────────────────────────────
+
+/**
+ * Where a learner launch lands: the item named by the launch's custom fields
+ * when it is in the bound classroom and open to students, else the class
+ * home. Only ids of rows resolved in the classroom reach the path; the
+ * classroom is the course link's, never `custom`'s.
+ */
+export async function itemPath(
+  link: { classroom_id: string; classroom: { slug: string } },
+  claims: Pick<LaunchClaims, 'custom'>,
+  db: Db = getPrisma()
+): Promise<string> {
+  const classroomId = link.classroom_id;
+  const base = `/student/${encodeURIComponent(link.classroom.slug)}`;
+  const { page, pageId, assignment, quizId } = claims.custom;
+
+  if (page || pageId) {
+    const row = await db.page.findFirst({
+      where: {
+        classroom_id: classroomId,
+        is_draft: false,
+        ...(pageId ? { id: pageId } : { slug: page! }),
+      },
+      select: { id: true },
+    });
+    if (row) return `${base}/pages/${row.id}`;
+  }
+  if (!assignment && !quizId) return base;
+  const now = new Date();
+  const context = { quizzesVisible: await quizzesVisible(classroomId) };
+  const include = {
+    repository: { select: { is_published: true } },
+    form: { select: { status: true } },
+  } as const;
+  if (assignment) {
+    // The slug is nullable and not unique: only exactly one published match counts.
+    const rows = await db.assignment.findMany({
+      where: { slug: assignment, is_published: true, module: { classroom_id: classroomId } },
+      include,
+      take: 2,
+    });
+    const row = rows.length === 1 ? rows[0]! : null;
+    if (row && openToStudents(row, now, context)) {
+      return row.type === 'QUIZ' && row.quiz_id
+        ? `${base}/quizzes/${row.quiz_id}`
+        : `${base}/assignments/${row.id}`;
+    }
+  }
+  if (quizId) {
+    const row = await db.assignment.findFirst({
+      where: { quiz_id: quizId, module: { classroom_id: classroomId } },
+      include,
+    });
+    if (row && openToStudents(row, now, context)) return `${base}/quizzes/${quizId}`;
+  }
+  return base;
+}
+
+// ─── The confined session, as readers see it ──────────────────────────────────
+
+export interface ConfinedSessionInfo {
+  sessionId: string;
+  userId: string;
+  classroomId: string;
+  classroomSlug: string;
+  courseLinkId: string;
+  userKey: string | null;
+  embedded: boolean;
+}
+
+/**
+ * A confined session's live state, or null when it no longer stands: its row
+ * gone or expired, its course link, install or platform switched off or
+ * unapproved, the classroom closed, or its user holding staff powers anywhere
+ * (a staff role granted ends it).
+ */
+export async function liveConfinedSession(
+  sessionId: string,
+  db: Db = getPrisma()
+): Promise<ConfinedSessionInfo | null> {
+  const row = await db.session.findUnique({
+    where: { id: sessionId },
+    select: {
+      id: true,
+      user_id: true,
+      expires_at: true,
+      lti_classroom_id: true,
+      lti_course_link_id: true,
+      lti_user_key: true,
+      lti_course_link: {
+        select: {
+          embedded: true,
+          approved_at: true,
+          disabled_at: true,
+          classroom_id: true,
+          install: { select: { approved_at: true, disabled_at: true } },
+          platform: { select: { disabled_at: true } },
+        },
+      },
+      lti_classroom: { select: { slug: true, status: true, is_archived: true } },
+      user: { select: { lti_created_at: true } },
+    },
+  });
+  const link = row?.lti_course_link;
+  if (
+    !row ||
+    row.expires_at <= new Date() ||
+    !row.lti_classroom_id ||
+    !link ||
+    !row.lti_classroom ||
+    link.classroom_id !== row.lti_classroom_id ||
+    !link.approved_at ||
+    link.disabled_at ||
+    !link.install.approved_at ||
+    link.install.disabled_at ||
+    link.platform.disabled_at ||
+    row.lti_classroom.status !== 'ACTIVE' ||
+    row.lti_classroom.is_archived ||
+    !row.user.lti_created_at
+  ) {
+    return null;
+  }
+  if (await userHoldsStaffPowers(row.user_id, db)) return null;
+  return {
+    sessionId: row.id,
+    userId: row.user_id,
+    classroomId: row.lti_classroom_id,
+    classroomSlug: row.lti_classroom.slug,
+    courseLinkId: row.lti_course_link_id!,
+    userKey: row.lti_user_key,
+    embedded: link.embedded,
+  };
+}
+
+/** Deletes one session row (a confined session that no longer stands, or one replaced). */
+export async function endSessionRow(sessionId: string, db: Db = getPrisma()) {
+  await db.session.deleteMany({ where: { id: sessionId } });
+}

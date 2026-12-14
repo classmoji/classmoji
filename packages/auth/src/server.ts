@@ -30,10 +30,16 @@ import * as classroomService from "@classmoji/services/classroom";
 import * as classroomMembershipService from "@classmoji/services/classroom-membership";
 import * as githubUserTokenService from "@classmoji/services/github-user-token";
 import * as subscriptionService from "@classmoji/services/subscription";
+import * as ltiLaunchService from "@classmoji/services/lti-launch";
 import {
   bumpSessionEpoch,
   readSessionEpoch,
+  readSessionEpochFor,
 } from "@classmoji/services/session-epoch";
+import {
+  isLaunchOnlyUser,
+  LAUNCH_ONLY_REFUSED_MESSAGE,
+} from "@classmoji/services/launch-only";
 import { clientIpHeader } from "@classmoji/utils";
 import { reportError } from "@classmoji/utils/error-report";
 import { noteSeen } from "./lastSeen.ts";
@@ -87,6 +93,14 @@ import {
   mapGitLabProfile,
   onAccountCreated,
 } from "./providerProfile.ts";
+import {
+  CONFINED_ALLOWED_PATHS,
+  CONFINED_REFUSED_MESSAGE,
+  confinedPathRule,
+  fixConfinedCookies,
+  redactConfinedGetSession,
+} from "./lti/confinedHooks.ts";
+import { lti } from "./lti/plugin.ts";
 
 export { AUTH_SECRET, COOKIE_PREFIX };
 export { CONNECT_APP_VIEWING_AS_MESSAGE } from "./appConnectionGuard.ts";
@@ -652,6 +666,8 @@ interface AuthSessionResult {
   token: string | null;
   userLogin: string;
   session: object;
+  /** A confined launch session's live state (getAuthSession `allowConfined`), else null. */
+  confined?: ltiLaunchService.ConfinedSessionInfo | null;
 }
 
 interface AccessOptions {
@@ -765,6 +781,8 @@ interface ClassroomAccessResult {
    * `impersonated_by` of the audit rows the caller writes.
    */
   impersonatedBy: string | null;
+  /** The confined launch session the caller holds (its classroom is this one), else null. */
+  confined: ltiLaunchService.ConfinedSessionInfo | null;
 }
 
 /** Privilege order for deterministic multi-role resolution (highest first). */
@@ -805,6 +823,23 @@ const ROLE_PRIORITY: readonly Role[] = [
  * their STUDENT membership is worse than no attribution at all, so both gates
  * and the audit trail resolve the caller the same way.
  */
+/**
+ * The one rule for which memberships a confined launch session sees: in its
+ * own classroom, STUDENT only (when the caller looks STUDENT up, or any role);
+ * in any other classroom, none. `undefined` for a full session (no change).
+ */
+export function confinedRoles(
+  confined: { classroomId: string } | null | undefined,
+  classroomId: string,
+  rolesForLookup: readonly Role[],
+): Role[] | "none" | undefined {
+  if (!confined) return undefined;
+  if (confined.classroomId !== classroomId) return "none";
+  if (rolesForLookup.length > 0 && !rolesForLookup.includes("STUDENT"))
+    return "none";
+  return ["STUDENT"];
+}
+
 export const resolveHighestMembership = async (
   classroomId: string,
   userId: string,
@@ -1125,6 +1160,15 @@ export const VIEW_AS_WHILE_CONNECTING_MESSAGE =
  *   - /admin/impersonate-user: who may view as whom is decided first.
  */
 export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
+  {
+    // A confined launch session reaches /get-session, /sign-out and the LTI
+    // endpoints only; a sign-in path ends it and runs signed out
+    // (./lti/confinedHooks.ts). One indexed read, only when a session cookie
+    // is sent.
+    name: "lti-confined",
+    paths: { allExcept: CONFINED_ALLOWED_PATHS },
+    run: async (ctx) => confinedPathRule(ctx),
+  },
   {
     // Client registration takes no back-channel logout endpoint.
     name: "register-no-backchannel-logout",
@@ -1599,14 +1643,24 @@ const CIMD_PLUGIN_OPTIONS: Parameters<typeof cimd>[0] = {
  * the read fails the answer is new each time, so it matches no cookie (not
  * even one written during another failed read) and the session is read from
  * its row instead.
+ *
+ * With the session's token it is the epoch only while the session's row
+ * exists (readSessionEpochFor): a cache written after a switch-off deleted the
+ * row and bumped the epoch (the row read first, the version after) is never
+ * trusted. "No live session" is new each time, like a failed read, so a cache
+ * written with it never matches a later read that finds the row still gone.
  */
 export async function sessionCacheVersion(
-  _session: unknown,
+  session: { token?: unknown } | null | undefined,
   user: { id?: unknown } | null | undefined,
 ): Promise<string> {
-  if (!user?.id) return "none";
+  if (!user?.id) return `none:${randomUUID()}`;
   try {
-    return await readSessionEpoch(String(user.id));
+    const version =
+      typeof session?.token === "string" && session.token
+        ? await readSessionEpochFor(String(user.id), session.token)
+        : await readSessionEpoch(String(user.id));
+    return version === "none" ? `none:${randomUUID()}` : version;
   } catch (error) {
     console.error("[auth] session epoch not read", error);
     return `unavailable:${randomUUID()}`;
@@ -1771,6 +1825,12 @@ export const auth = betterAuth({
     // The provider the session signed in with: its GitLab/Github mode.
     additionalFields: {
       sign_in_provider: { type: "string", required: false, input: false },
+      // A confined launch session's marker: the classroom and course link it
+      // opened (null on every other session). Never input; only the LTI
+      // helper writes them, through Prisma. A confined session never has a
+      // cookie cache, and /get-session hands out the classroom id only.
+      lti_classroom_id: { type: "string", required: false, input: false },
+      lti_course_link_id: { type: "string", required: false, input: false },
     },
   },
   advanced: {
@@ -1844,6 +1904,19 @@ export const auth = betterAuth({
             impersonatedBy?: unknown;
             userId?: unknown;
           };
+          // A launch-only account gets no session from better-auth on any
+          // path: its only sessions are the LTI helper's confined ones
+          // (written through Prisma, so no hook sees them) and a platform
+          // admin's View as.
+          if (
+            !impersonatedBy &&
+            userId &&
+            (await isLaunchOnlyUser(String(userId)))
+          ) {
+            throw new APIError("FORBIDDEN", {
+              message: LAUNCH_ONLY_REFUSED_MESSAGE,
+            });
+          }
           if (impersonatedBy) {
             if (!mayViewAs(String(impersonatedBy))) {
               throw new APIError("FORBIDDEN", {
@@ -1916,11 +1989,26 @@ export const auth = betterAuth({
             ctx?.context as
               | {
                   session?: {
-                    session?: { impersonatedBy?: unknown; expiresAt?: unknown };
+                    session?: {
+                      impersonatedBy?: unknown;
+                      expiresAt?: unknown;
+                      token?: unknown;
+                      lti_classroom_id?: unknown;
+                    };
                   } | null;
                 }
               | undefined
           )?.session?.session;
+          // A confined launch session is never refreshed: a read that would
+          // refresh it (its `dont_remember` cookie gone) deletes its row and
+          // writes nothing, and better-auth then clears the cookies and
+          // answers UNAUTHORIZED (session.mjs:203-207): signed out.
+          if (current?.lti_classroom_id && typeof current.token === "string") {
+            await getPrisma().session.deleteMany({
+              where: { token: current.token },
+            });
+            return false;
+          }
           if (!current?.impersonatedBy || !current.expiresAt) return;
           // A Date from the row; a string if it ever came from the cookie
           // cache (its payload is JSON).
@@ -1973,6 +2061,16 @@ export const auth = betterAuth({
     },
     account: {
       create: {
+        // A launch-only account takes no new Account through better-auth (its
+        // `lti` Account is written by the LTI helper through Prisma).
+        before: async (account) => {
+          const userId = (account as { userId?: unknown }).userId;
+          if (userId && (await isLaunchOnlyUser(String(userId)))) {
+            throw new APIError("FORBIDDEN", {
+              message: LAUNCH_ONLY_REFUSED_MESSAGE,
+            });
+          }
+        },
         // First sign-in or "Connect" in settings: record the provider profile
         // on the new account (see providerProfile.ts).
         after: async (account) => {
@@ -2031,9 +2129,16 @@ export const auth = betterAuth({
       applyBeforeHookRules(ctx as unknown as BeforeHookContext),
     ),
     after: createAuthMiddleware(async (ctx) => {
+      // Every path: a confined session never leaves with a cookie cache or
+      // a lasting token cookie, and /get-session hands out its user redacted.
+      const confinedCtx = ctx as unknown as Parameters<
+        typeof fixConfinedCookies
+      >[0];
+      await fixConfinedCookies(confinedCtx);
       await applyAfterHookRules(
         ctx as unknown as Parameters<typeof applyAfterHookRules>[0],
       );
+      return redactConfinedGetSession(confinedCtx) as undefined;
     }),
   },
   /**
@@ -2175,6 +2280,8 @@ export const auth = betterAuth({
     jwt(JWT_PLUGIN_OPTIONS),
     mcp(MCP_PLUGIN_OPTIONS),
     cimd(CIMD_PLUGIN_OPTIONS),
+    // The LTI launch's continue, continue-as and bind (./lti/plugin.ts).
+    lti(),
   ],
 });
 
@@ -2218,13 +2325,81 @@ async function githubUsernameFor(userId: string): Promise<string> {
  * for this `Request` as who is viewing as the user, if anyone
  * (`requestImpersonator`, ./requestImpersonator.ts), so the audit rows written
  * for the request after a gate need no second read.
+ *
+ * A confined launch session (an LTI learner's) is returned only to callers
+ * that pass `allowConfined` (the classroom gates, which confine it to its
+ * classroom as STUDENT, and the allowlisted routes); every other caller gets
+ * null, "signed out". Returned, it is checked live (`liveConfinedSession`:
+ * its link, install, platform and classroom on, its user holding no staff
+ * powers; a session that fails is deleted), with no Github token and its user
+ * redacted to id, name and image.
  */
 export async function getAuthSession(
   request: Request,
+  { allowConfined = false }: { allowConfined?: boolean } = {},
 ): Promise<AuthSessionResult | null> {
-  const authData = await readAuthSession(request);
+  const read = await readAuthSession(request);
+  const authData = read ? await confineAuthSession(read, allowConfined) : null;
   rememberSessionImpersonator(request, authData);
   return authData;
+}
+
+/** The confined-session marker of a session result (`lti_classroom_id`), or null. */
+export function confinedMarkerOf(
+  session: unknown,
+): { sessionId: string; classroomId: string } | null {
+  const row = (session as { session?: Record<string, unknown> } | null)
+    ?.session;
+  const classroomId = row?.lti_classroom_id;
+  const sessionId = row?.id;
+  return typeof classroomId === "string" &&
+    classroomId &&
+    typeof sessionId === "string"
+    ? { sessionId, classroomId }
+    : null;
+}
+
+/** A confined session's user as allowlisted responses hand it out. */
+export function redactedConfinedUser(user: unknown) {
+  const row = (user ?? {}) as Record<string, unknown>;
+  return {
+    id: row.id as string,
+    name: (row.name as string | null | undefined) ?? null,
+    image: (row.image as string | null | undefined) ?? null,
+  };
+}
+
+async function confineAuthSession(
+  read: AuthSessionResult,
+  allowConfined: boolean,
+): Promise<AuthSessionResult | null> {
+  const marker = confinedMarkerOf(read.session);
+  if (!marker) return { ...read, confined: null };
+  if (!allowConfined) return null;
+  const live = await ltiLaunchService.liveConfinedSession(marker.sessionId);
+  if (!live || live.userId !== read.userId) {
+    await ltiLaunchService.endSessionRow(marker.sessionId);
+    return null;
+  }
+  const { session } = read as {
+    session: { session?: Record<string, unknown>; user?: unknown };
+  };
+  return {
+    userId: read.userId,
+    token: null,
+    userLogin: "",
+    session: {
+      session: {
+        id: live.sessionId,
+        userId: live.userId,
+        expiresAt: session.session?.expiresAt,
+        lti_classroom_id: live.classroomId,
+        lti_course_link_id: live.courseLinkId,
+      },
+      user: redactedConfinedUser(session.user),
+    },
+    confined: live,
+  };
 }
 
 async function readAuthSession(
@@ -2236,8 +2411,16 @@ async function readAuthSession(
     request.headers.get("cookie") || "",
   );
 
-  // Try BetterAuth's getSession first (validates session cookie, not OAuth token)
-  const session = await auth.api.getSession({ headers: request.headers });
+  // Try BetterAuth's getSession first (validates session cookie, not OAuth token).
+  // A refusal (a confined session whose refresh ended it answers
+  // UNAUTHORIZED) is signed out, never a 500.
+  let session: Awaited<ReturnType<typeof auth.api.getSession>>;
+  try {
+    session = await auth.api.getSession({ headers: request.headers });
+  } catch (error) {
+    if (isAPIError(error)) return null;
+    throw error;
+  }
 
   if (session?.user) {
     const userId = session.user.id;
@@ -2495,7 +2678,9 @@ export const assertClassroomAccess = async ({
     );
   }
 
-  const authData = await getAuthSession(request);
+  // A confined launch session passes this gate only for its own classroom, as
+  // STUDENT (confinedRoles).
+  const authData = await getAuthSession(request, { allowConfined: true });
 
   if (!authData) {
     throw new Response("Unauthorized", {
@@ -2536,15 +2721,24 @@ export const assertClassroomAccess = async ({
   // return (the roster's owner-only fields, the slides list's drafts), so the
   // resolution has to be deterministic rather than whichever row Postgres
   // happened to return first.
-  let membership = await resolveHighestMembership(
+  const confinedLookup = confinedRoles(
+    authData.confined,
     classroom.id,
-    authData.userId,
-    rolesForLookup.length ? rolesForLookup : null,
+    rolesForLookup,
   );
+  let membership =
+    confinedLookup === "none"
+      ? null
+      : await resolveHighestMembership(
+          classroom.id,
+          authData.userId,
+          confinedLookup ?? (rolesForLookup.length ? rolesForLookup : null),
+        );
   // Student view: a class creator on a /student page is their test student
   // there, not the owner, so the page shows what students see (no drafts,
   // locked sections or staff extras). It only ever lowers the role.
   if (
+    !authData.confined &&
     membership &&
     membership.role !== "STUDENT" &&
     rolesForLookup.includes("STUDENT") &&
@@ -2606,9 +2800,16 @@ export const assertClassroomAccess = async ({
     // classroom" to someone who IS a member, just not in an admitted role
     // (#403). Re-resolve unfiltered, only for this denial's wording/audit
     // data; it decides nothing above, so no access decision changes.
+    const anyRole = confinedRoles(authData.confined, classroom.id, []);
     const actualMembership =
       membership ??
-      (await resolveHighestMembership(classroom.id, authData.userId, null));
+      (anyRole === "none"
+        ? null
+        : await resolveHighestMembership(
+            classroom.id,
+            authData.userId,
+            anyRole ?? null,
+          ));
 
     // Build detailed denial reasons
     const denialReasons = [];
@@ -2705,6 +2906,7 @@ export const assertClassroomAccess = async ({
     isResourceOwner,
     accessGrantedVia,
     impersonatedBy,
+    confined: authData.confined ?? null,
   };
 };
 
@@ -2752,6 +2954,14 @@ export async function assertAskMojiAccess(
     attemptedAction: options.action || "access",
     metadata: options.metadata,
   });
+  // A confined launch session's turns need tokens scoped to that session;
+  // until the minter and the MCP server carry that scope, Ask Moji refuses it.
+  if (access.confined) {
+    throw new Response(CONFINED_REFUSED_MESSAGE, {
+      status: 403,
+      headers: { "Content-Type": "text/plain" },
+    });
+  }
   // Every bot role held, in one read of the role (and acceptance) columns
   // only. Today's rule: any membership row counts, accepted or not, as
   // `assertClassroomAccess` admits it.
@@ -3090,8 +3300,11 @@ export async function assertSlideAccess({
     throw new Response("Slide not found", { status: 404 });
   }
 
-  // Get auth data (may be null for public access)
-  const authData = await getAuthSession(request);
+  // Get auth data (may be null for public access). A confined launch session
+  // counts only in its own classroom, as STUDENT; elsewhere it is anonymous.
+  const read = await getAuthSession(request, { allowConfined: true });
+  const confinedLookup = confinedRoles(read?.confined, slide.classroom_id, []);
+  const authData = confinedLookup === "none" ? null : read;
   let membership: SlideAccessMembership | null = null;
   const userId = authData?.userId || null;
 
@@ -3102,7 +3315,7 @@ export async function assertSlideAccess({
     membership = await resolveHighestMembership(
       slide.classroom_id,
       userId,
-      null,
+      confinedLookup === "none" ? null : (confinedLookup ?? null),
     );
   }
 

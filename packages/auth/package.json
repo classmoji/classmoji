@@ -25,7 +25,8 @@
     "./refusal-audit": "./src/refusalAudit.ts",
     "./session-response": "./src/sessionResponse.ts",
     "./cimd-worker": "./src/cimdWorker.ts",
-    "./lti-tool-key": "./src/ltiToolKey.ts"
+    "./lti-tool-key": "./src/ltiToolKey.ts",
+    "./lti": "./src/lti/handlers.ts"
   },
   "dependencies": {
     "@better-auth/cimd": "1.7.18",
