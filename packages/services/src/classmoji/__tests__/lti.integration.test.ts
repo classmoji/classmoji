@@ -413,6 +413,34 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         await db.user.delete({ where: { id: learner.id } });
       }
     });
+
+    it('deletes an install only without course links, with its row; never cascades', async () => {
+      const l = await link(ids.classX, 'course-del');
+      await expect(
+        lti.deleteInstall(install, { audit: audit('lti.install.delete') })
+      ).rejects.toMatchObject({ code: 'install_has_links' });
+      expect(await db.ltiInstall.findUnique({ where: { id: install } })).not.toBeNull();
+      expect(await db.ltiCourseLink.findUnique({ where: { id: l.id } })).not.toBeNull();
+      await db.ltiCourseLink.delete({ where: { id: l.id } });
+
+      const spare = await db.ltiInstall.create({
+        data: {
+          platform_id: ids.platform,
+          client_id: 'client-del',
+          deployment_id: 'dep-del',
+          registered_by: ids.ownerA,
+        },
+      });
+      await lti.deleteInstall(spare.id, {
+        audit: { ...audit('lti.install.delete'), target_id: spare.id },
+      });
+      expect(await db.ltiInstall.findUnique({ where: { id: spare.id } })).toBeNull();
+      const rows = await db.platformAuditLog.findMany({
+        where: { action: 'lti.install.delete', target_id: spare.id },
+      });
+      expect(rows).toHaveLength(1);
+      await expect(lti.deleteInstall(spare.id)).rejects.toMatchObject({ code: 'not_found' });
+    });
   });
 
   describe('the owner’s gate', () => {

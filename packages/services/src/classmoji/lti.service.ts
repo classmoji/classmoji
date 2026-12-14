@@ -66,7 +66,8 @@ export type LtiRefusalCode =
   | 'mode_conflict'
   | 'mode_not_canvas'
   | 'mode_not_ready'
-  | 'course_bound';
+  | 'course_bound'
+  | 'install_has_links';
 
 const MESSAGES: Record<LtiRefusalCode, string> = {
   not_found: 'Not found.',
@@ -87,6 +88,7 @@ const MESSAGES: Record<LtiRefusalCode, string> = {
   mode_not_canvas: 'Classmoji-accounts mode needs every link of the class on a Canvas platform.',
   mode_not_ready: 'Classmoji-accounts mode is not available yet.',
   course_bound: 'That course is already linked to a class.',
+  install_has_links: 'This install has course links. Reject or remove them first.',
 };
 
 export class LtiRefusal extends Error {
@@ -522,19 +524,28 @@ export function setInstallDisabled(
   );
 }
 
-/** Rejects (deletes) an install that has no course links. */
+/**
+ * Rejects (deletes) an install that has no course links. The install row is
+ * locked first, so no course link can be added between the check and the
+ * delete (a link's insert waits on that lock), and the delete never cascades
+ * to a link.
+ */
 export async function deleteInstall(
   id: string,
   { audit }: { audit?: PlatformAuditRow } = {},
   db: Db = getPrisma()
 ) {
-  const install = await db.ltiInstall.findUnique({
-    where: { id },
-    include: { _count: { select: { course_links: true } } },
+  return db.$transaction(async tx => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM lti_installs WHERE id = ${id} FOR UPDATE`;
+    if (locked.length === 0) return refuse('not_found');
+    if ((await tx.ltiCourseLink.count({ where: { install_id: id } })) > 0) {
+      refuse('install_has_links');
+    }
+    const deleted = await tx.ltiInstall.delete({ where: { id } });
+    if (audit) await tx.platformAuditLog.create({ data: audit });
+    return deleted;
   });
-  if (!install) return refuse('not_found');
-  if (install._count.course_links > 0) refuse('course_bound');
-  return withPlatformAudit(db.ltiInstall.delete({ where: { id } }), audit, db);
 }
 
 const USER_KEY_TEXT = /^[^\s|]{1,255}(?:\|[^\s|]{1,255}){1,2}$/;
