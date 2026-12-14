@@ -680,6 +680,18 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
       expect(await rowsOf(plain)).toHaveLength(0);
     });
 
+    it('leaves no link row when its email cannot be queued, and keeps none of the earlier one', async () => {
+      const u = await makeUser('sc-unsent');
+      await issue(u, addr('sc-unsent-1'));
+      expect(await rowsOf(u)).toHaveLength(1);
+      const { tasks } = await import('@trigger.dev/sdk');
+      vi.mocked(tasks.trigger).mockRejectedValueOnce(new Error('queue down'));
+      await expect(
+        svc.issueSupportChange({ userId: u, newAddress: addr('sc-unsent-2') })
+      ).rejects.toThrow('queue down');
+      expect(await rowsOf(u)).toHaveLength(0);
+    });
+
     it('is sent only to the new address, with its wording, the token stored only as the HMAC', async () => {
       const u = await makeUser('sc-send');
       const link = await issue(u, addr('sc-send-new'));

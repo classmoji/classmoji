@@ -500,7 +500,8 @@ const confirmLink = (userId: string, token: string) => {
 /**
  * Issues the support confirmation link for `userId` and `newAddress`, sent
  * only to the new address, and replaces any earlier one of that user. Throws
- * a `SupportChangeError` for every `supportChangeRefusal`.
+ * a `SupportChangeError` for every `supportChangeRefusal`. When the email
+ * cannot be queued, the new link's row is deleted and the error thrown on.
  *
  * Writes no audit row: the caller (apps/admin's Change address) writes its
  * platform row first, and calls this only once that row is written.
@@ -520,7 +521,7 @@ export async function issueSupportChange({
   const now = new Date();
   const expiresAt = new Date(now.getTime() + SUPPORT_CHANGE_TTL_MS);
   const prisma = getPrisma();
-  await prisma.$transaction([
+  const [, created] = await prisma.$transaction([
     prisma.verification.deleteMany({
       where: { identifier: { startsWith: userPurposePrefix('support-change', userId) } },
     }),
@@ -530,10 +531,17 @@ export async function issueSupportChange({
         value: supportValue(userId, address, token),
         expires_at: expiresAt,
       },
+      select: { id: true },
     }),
   ]);
   const email = supportChangeEmail(confirmLink(userId, token));
-  await tasks.trigger('send_email', { to: address, subject: email.subject, html: email.html });
+  try {
+    await tasks.trigger('send_email', { to: address, subject: email.subject, html: email.html });
+  } catch (error) {
+    // The link never left: its row goes, so no pending link remains that nobody holds.
+    await prisma.verification.deleteMany({ where: { id: created.id } });
+    throw error;
+  }
   return { newAddress: address, expiresAt };
 }
 
