@@ -25,6 +25,7 @@
 import {
   LtiRefusal,
   connectionsForOwner,
+  ltiRowState,
   ltiSetupRefusal,
   registerInstall,
   setCourseLinkEmbedded,
@@ -179,7 +180,7 @@ export const ltiInstallRegisterTool: ToolDefinition<RegisterArgs> = {
           platform_id: install.platform_id,
           client_id: install.client_id,
           deployment_id: install.deployment_id,
-          state: 'awaiting_first_launch',
+          state: ltiRowState(install),
           created_at: install.created_at,
         },
       });

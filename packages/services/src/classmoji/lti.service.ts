@@ -133,6 +133,23 @@ export function ltiSetupRefusal(
 // ─── Keys and URLs ────────────────────────────────────────────────────────────
 
 /**
+ * An install's or course link's state as owners see it (a course link has no
+ * `proven_at`: it exists only after a launch proved it).
+ */
+export const ltiRowState = (row: {
+  approved_at: Date | null;
+  disabled_at: Date | null;
+  proven_at?: Date | null;
+}) =>
+  row.disabled_at
+    ? ('disabled' as const)
+    : row.approved_at
+      ? ('approved' as const)
+      : row.proven_at === null
+        ? ('awaiting_first_launch' as const)
+        : ('awaiting_approval' as const);
+
+/**
  * `<platform id>|<sub>`, or `<platform id>|<tenant>|<sub>` on a multi-tenant
  * platform. A tenant or sub holding `|` is refused, so no two LMS users share
  * a key.
@@ -817,18 +834,7 @@ export async function connectionsForOwner(
         where: { git_org_id: classroom.git_org_id, id: { not: classroomId } },
       })
     : 0;
-  const state = (row: {
-    approved_at: Date | null;
-    disabled_at: Date | null;
-    proven_at?: Date | null;
-  }) =>
-    row.disabled_at
-      ? 'disabled'
-      : row.approved_at
-        ? 'approved'
-        : row.proven_at === null
-          ? 'awaiting_first_launch'
-          : 'awaiting_approval';
+  const state = ltiRowState;
   return {
     platforms,
     installs: installs.map(i => ({ ...i, state: state(i) })),

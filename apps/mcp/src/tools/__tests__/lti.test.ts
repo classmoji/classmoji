@@ -172,6 +172,9 @@ beforeEach(() => {
       client_id: 'c1',
       deployment_id: 'd1',
       created_at: new Date('2026-12-01T00:00:00Z'),
+      proven_at: null,
+      approved_at: null,
+      disabled_at: null,
       request_ip: 'hashed-address',
       prerollout_user_keys: ['p1|learner'],
       proof_launch: { roles: ['x'] },
@@ -387,6 +390,31 @@ describe('the tools', () => {
     for (const hidden of ['request_ip', 'hashed-address', 'prerollout', 'proof_launch']) {
       expect(text).not.toContain(hidden);
     }
+  });
+
+  it('a repeat registration answers the install as it stands (switched off: disabled)', async () => {
+    mocks.registerInstall.mockResolvedValueOnce({
+      created: false,
+      audit: { written: 0, missed: 0 },
+      install: {
+        id: 'i1',
+        platform_id: 'p1',
+        client_id: 'c1',
+        deployment_id: 'd1',
+        created_at: new Date('2026-12-01T00:00:00Z'),
+        proven_at: null,
+        approved_at: null,
+        disabled_at: new Date('2026-12-02T00:00:00Z'),
+      },
+    });
+    const { json, isError } = await call(viewer(ADMIN_OWNER), 'lti_install_register', {
+      classroom: 'org/x',
+      platform_id: 'p1',
+      client_id: 'c1',
+      deployment_id: 'd1',
+    });
+    expect(isError).toBeFalsy();
+    expect(json).toMatchObject({ created: false, install: { id: 'i1', state: 'disabled' } });
   });
 
   it('answers a service refusal as invalid_params, recording nothing', async () => {
