@@ -15,7 +15,8 @@
  *    the student needs the repo before any assignment releases;
  *  - drafts and GROUP repos are never provisioned individually;
  *  - it stays idempotent — a student who already has the repo is skipped, so
- *    webhook redelivery and re-joins don't duplicate;
+ *    webhook redelivery and re-joins don't duplicate; a repo still being set
+ *    up (its create stopped after claiming the name) is created again;
  *  - `has_accepted_invite` is flipped regardless of provisioning outcome;
  *  - on Github, a repo the student already has gets them re-added, because the
  *    invitation sent when it was created (before they joined) expires.
@@ -65,7 +66,16 @@ vi.mock('@classmoji/services', () => ({
     repository: {
       findByClassroomSlug: (...a: unknown[]) => mocks.findRepositoriesByClassroomSlug(...a),
     },
-    gitRepo: { findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a) },
+    gitRepo: {
+      findByRepository: async (...a: unknown[]) => {
+        // The service's `setUpOnly` read, on the rows the test hands back.
+        const rows = (await mocks.findGitReposByRepository(...a)) as {
+          setup_finished_at?: unknown;
+        }[];
+        const options = a[2] as { setUpOnly?: boolean } | undefined;
+        return options?.setUpOnly ? rows.filter(r => r.setup_finished_at != null) : rows;
+      },
+    },
   },
   getGitProvider: vi.fn(),
   getTeamNameForClassroom: vi.fn(),
@@ -120,6 +130,8 @@ beforeEach(() => {
   mocks.createRepositoriesTrigger.mockResolvedValue({ id: 'run-1' });
   mocks.addCollaboratorsTrigger.mockResolvedValue({ id: 'run-2' });
 });
+
+const SET_UP = new Date('2026-01-01T00:00:00Z');
 
 describe('activate_membership — join after publish', () => {
   it('provisions a repo for a published INDIVIDUAL repository the joiner lacks', async () => {
@@ -181,11 +193,24 @@ describe('activate_membership — join after publish', () => {
 
   it('skips a repository the student already has (idempotent on redelivery)', async () => {
     mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
-    mocks.findGitReposByRepository.mockResolvedValue([{ student_id: 'user-1' }]);
+    mocks.findGitReposByRepository.mockResolvedValue([
+      { student_id: 'user-1', setup_finished_at: SET_UP },
+    ]);
 
     await run();
 
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+  });
+
+  it('creates again a repo of theirs that is still being set up', async () => {
+    mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
+    mocks.findGitReposByRepository.mockResolvedValue([
+      { student_id: 'user-1', name: 'lab-1-newstudent', setup_finished_at: null },
+    ]);
+
+    await run();
+
+    expect(mocks.createRepositoriesTrigger).toHaveBeenCalledTimes(1);
   });
 
   it('still provisions when the repository has repos for OTHER students', async () => {
@@ -352,7 +377,7 @@ describe('activate_membership — access to repos created before joining', () =>
   it('re-adds the student to a repo they already have instead of creating it', async () => {
     mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
     mocks.findGitReposByRepository.mockResolvedValue([
-      { student_id: 'user-1', name: 'lab-1-newstudent' },
+      { student_id: 'user-1', name: 'lab-1-newstudent', setup_finished_at: SET_UP },
     ]);
 
     await run();
@@ -371,7 +396,7 @@ describe('activate_membership — access to repos created before joining', () =>
     // Payloads are stored and shown in the Trigger dashboard.
     mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
     mocks.findGitReposByRepository.mockResolvedValue([
-      { student_id: 'user-1', name: 'lab-1-newstudent' },
+      { student_id: 'user-1', name: 'lab-1-newstudent', setup_finished_at: SET_UP },
     ]);
 
     await run();
@@ -385,7 +410,9 @@ describe('activate_membership — access to repos created before joining', () =>
       repository({ id: 'repo-2', title: 'Lab 2' }),
     ]);
     mocks.findGitReposByRepository.mockImplementation(async (_slug: string, id: string) =>
-      id === 'repo-1' ? [{ student_id: 'user-1', name: 'lab-1-newstudent' }] : []
+      id === 'repo-1'
+        ? [{ student_id: 'user-1', name: 'lab-1-newstudent', setup_finished_at: SET_UP }]
+        : []
     );
 
     await run();
@@ -413,7 +440,7 @@ describe('activate_membership — access to repos created before joining', () =>
     mocks.findGitOrgById.mockResolvedValue(gitlabOrg);
     mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
     mocks.findGitReposByRepository.mockResolvedValue([
-      { student_id: 'user-1', name: 'lab-1-newstudent' },
+      { student_id: 'user-1', name: 'lab-1-newstudent', setup_finished_at: SET_UP },
     ]);
 
     await run();
@@ -437,7 +464,7 @@ describe('activate_membership — access to repos created before joining', () =>
     ]);
     mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
     mocks.findGitReposByRepository.mockResolvedValue([
-      { student_id: 'user-1', name: 'lab-1-newstudent' },
+      { student_id: 'user-1', name: 'lab-1-newstudent', setup_finished_at: SET_UP },
     ]);
 
     await run();

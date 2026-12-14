@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
+  classSpecificRepoName,
   classroomContentRepoName,
   defaultContentRepoName,
+  repoNameMax,
   gitlabQuizProject,
   maxContentNamespaceLength,
   sanitizeRepoName,
@@ -166,5 +168,28 @@ describe('gitlabQuizProject', () => {
     expect(gitlabQuizProject(classroom, 'dept/cs10/../evil/hw1', { fullPath: true })).toBeNull();
     expect(gitlabQuizProject(classroom, 'dept/cs10/./hw1', { fullPath: true })).toBeNull();
     expect(gitlabQuizProject(classroom, 'dept/cs10//hw1', { fullPath: true })).toBeNull();
+  });
+});
+
+describe('classSpecificRepoName', () => {
+  it('puts the class slug between the repository slug and the owner', () => {
+    expect(classSpecificRepoName('lab-1', 'cs52-26f', 'Alice', false)).toBe('lab-1-cs52-26f-Alice');
+    expect(classSpecificRepoName('lab-1', 'cs52-26f', 'team-a', false)).toBe(
+      'lab-1-cs52-26f-team-a'
+    );
+  });
+
+  it('lowercases the Gitlab form, as Gitlab project paths are', () => {
+    expect(classSpecificRepoName('Lab-1', 'cs52-26f', 'Alice-GL', true)).toBe(
+      'lab-1-cs52-26f-alice-gl'
+    );
+  });
+});
+
+describe('repoNameMax', () => {
+  it('is 100 on Github and 255 on Gitlab', () => {
+    expect(repoNameMax(false)).toBe(GITHUB_REPO_NAME_MAX);
+    expect(repoNameMax(false)).toBe(100);
+    expect(repoNameMax(true)).toBe(255);
   });
 });

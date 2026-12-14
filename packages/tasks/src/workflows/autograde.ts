@@ -261,9 +261,14 @@ export const provisionAutogradeWorkflowTask = task({
     // Fan out to existing student repos. We deliberately do NOT write the
     // workflow to the template repo: that would make every future repo-creation
     // push include a workflow file and couple repo creation to the App's
-    // `workflows` permission. New repos are handled at creation time instead.
+    // `workflows` permission. New repos are handled at creation time instead,
+    // which is also where a repo still being set up gets its workflow.
     const studentRepos = await getPrisma().gitRepo.findMany({
-      where: { classroom: { slug: classroomSlug }, repository_id: repositoryId },
+      where: {
+        classroom: { slug: classroomSlug },
+        repository_id: repositoryId,
+        ...ClassmojiService.gitRepo.SET_UP_REPO_WHERE,
+      },
       select: { name: true },
     });
 

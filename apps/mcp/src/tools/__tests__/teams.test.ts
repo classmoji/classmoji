@@ -48,6 +48,11 @@ vi.mock('@classmoji/services', () => {
     // non-empty phrase per code, so the fake keeps the test independent of the
     // exact wording.
     describeTeamFailureReason: (reason: string) => `reason:${reason}`,
+    // The real text rule: the message without its `[team]` tag, capitalized.
+    teamServiceErrorText: (error: Error) => {
+      const text = error.message.replace(/^\[team\]\s*/, '');
+      return text.charAt(0).toUpperCase() + text.slice(1);
+    },
     ClassmojiService: {
       teamAdmin: {
         createTeam: (...a: unknown[]) => mocks.createTeam(...a),
@@ -280,7 +285,7 @@ describe('team_create', () => {
 
     await expect(teamCreateTool.handler(ARGS, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
-      message: 'a team named "Team Rocket" already exists',
+      message: 'A team named "Team Rocket" already exists',
     });
   });
 
@@ -373,7 +378,114 @@ describe('team_delete', () => {
       'hw2-team-rocket',
       'hw3-team-rocket',
     ]);
-    expect(payload.message).toContain('3 linked repository record(s)');
+    expect(payload.message).toBe(
+      "Team 'team-rocket' was removed from Classmoji; the Github team and repositories were " +
+        'left in place. 3 linked repository record(s) were deleted with it, along with their ' +
+        'submissions, grades and analytics.'
+    );
+    expect(payload).not.toHaveProperty('provider_repos_deleted');
+  });
+
+  it('with delete_on_github, says how many repos went on Github and why the rest were left', async () => {
+    mocks.deleteTeam.mockResolvedValue({
+      audit: WRITTEN,
+      id: 'team-1',
+      name: 'Team Rocket',
+      slug: 'team-rocket',
+      removedFromProvider: true,
+      reposDeleted: 3,
+      deletedRepoNames: ['hw1-team-rocket', 'hw2-team-rocket', 'hw3-team-rocket'],
+      providerReposDeleted: 1,
+      providerReposLeft: { not_found: 1, elsewhere: 1 },
+    });
+
+    const payload = parse(await teamDeleteTool.handler({ ...ARGS, delete_on_github: true }, CTX));
+    expect(payload).toMatchObject({
+      provider_repos_deleted: 1,
+      provider_repos_left: { not_found: 1, elsewhere: 1 },
+    });
+    // The provider part is the note the web Teams page shows (teamProviderDeleteNote).
+    expect(payload.message).toBe(
+      "Team 'team-rocket' was removed from Classmoji. 3 linked repository record(s) were " +
+        'deleted with it, along with their submissions, grades and analytics. ' +
+        'The team was deleted on Github. ' +
+        "One of the team's repositories was deleted on Github. " +
+        "Classmoji can't find one of the team's repositories on Github (it was deleted, or " +
+        'Classmoji lost access to it). ' +
+        "One of the team's repositories is in another organization now, so it was left there."
+    );
+  });
+
+  it("with delete_on_github, says when the team isn't linked to a Github team, so none was deleted", async () => {
+    mocks.deleteTeam.mockResolvedValue({
+      audit: WRITTEN,
+      id: 'team-1',
+      name: 'Team Rocket',
+      slug: 'team-rocket',
+      removedFromProvider: false,
+      reposDeleted: 0,
+      deletedRepoNames: [],
+      providerReposDeleted: 0,
+      providerReposLeft: {},
+      providerTeamLeft: true,
+    });
+
+    const payload = parse(await teamDeleteTool.handler({ ...ARGS, delete_on_github: true }, CTX));
+    expect(payload).toMatchObject({ removed_from_provider: false, provider_team_left: true });
+    expect(payload.message).toBe(
+      "Team 'team-rocket' was removed from Classmoji. This team isn't linked to a Github team, " +
+        'so nothing was changed on Github.'
+    );
+  });
+
+  it('with delete_on_github, says when the team was already gone there', async () => {
+    mocks.deleteTeam.mockResolvedValue({
+      audit: WRITTEN,
+      id: 'team-1',
+      name: 'Team Rocket',
+      slug: 'team-rocket',
+      removedFromProvider: false,
+      reposDeleted: 0,
+      deletedRepoNames: [],
+      providerReposDeleted: 0,
+      providerReposLeft: {},
+    });
+
+    const payload = parse(await teamDeleteTool.handler({ ...ARGS, delete_on_github: true }, CTX));
+    expect(payload.removed_from_provider).toBe(false);
+    expect(payload.message).toBe(
+      "Team 'team-rocket' was removed from Classmoji. The team was already gone on Github."
+    );
+  });
+
+  it('uses Gitlab words on a Gitlab classroom', async () => {
+    mocks.deleteTeam.mockResolvedValue({
+      audit: WRITTEN,
+      id: 'team-1',
+      name: 'Team Rocket',
+      slug: 'team-rocket',
+      removedFromProvider: true,
+      reposDeleted: 2,
+      deletedRepoNames: ['hw1-team-rocket', 'hw2-team-rocket'],
+      providerReposDeleted: 0,
+      providerReposLeft: { elsewhere: 2 },
+    });
+    const gitlabCtx = {
+      ...CTX,
+      classroom: {
+        ...CTX.classroom,
+        classroom: { settings: {}, git_organization: { provider: 'GITLAB' } },
+      },
+    } as unknown as ToolContext;
+
+    const payload = parse(
+      await teamDeleteTool.handler({ ...ARGS, delete_on_github: true }, gitlabCtx)
+    );
+    expect(payload.message).toContain(
+      'The team was deleted on Gitlab. ' +
+        "None of the team's repositories were deleted on Gitlab. " +
+        "2 of the team's repositories are in another group now, so they were left there."
+    );
   });
 
   it('refuses an unknown / cross-classroom team and audits nothing', async () => {
@@ -483,7 +595,76 @@ describe('team_rename', () => {
 
     await expect(teamRenameTool.handler(ARGS, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
-      message: 'renaming a team is only supported for GitHub organizations',
+      message: 'Renaming a team is only supported for GitHub organizations',
+    });
+  });
+
+  it('maps name_refused (taken or not allowed on Github) to invalid_params, in its own words', async () => {
+    mocks.renameTeam.mockRejectedValue(
+      new TeamServiceError(
+        'name_refused',
+        '[team] That name is taken or not allowed on Github. Choose another name.'
+      )
+    );
+
+    await expect(teamRenameTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message: 'That name is taken or not allowed on Github. Choose another name.',
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('says so when the team is not linked to a Github team: renamed in Classmoji only', async () => {
+    mocks.renameTeam.mockResolvedValue({
+      teamId: 'team-1',
+      newName: 'Team Blast',
+      newSlug: 'team-rocket',
+      renamedRepos: [],
+      failed: [],
+      providerSkipped: 'not_own',
+      unchanged: false,
+      audit: WRITTEN,
+    });
+
+    const result = parse(await teamRenameTool.handler(ARGS, CTX));
+    expect(result.provider_skipped).toBe('not_own');
+    expect(result.message).toBe(
+      "Team renamed to 'Team Blast' in Classmoji; its Github team and repositories keep their " +
+        "names. This team isn't linked to a Github team, so nothing was changed on Github."
+    );
+    expect(String(result.message)).not.toMatch(/slug/);
+  });
+
+  it('says nothing changed when the team already has the name', async () => {
+    mocks.renameTeam.mockResolvedValue({
+      teamId: 'team-1',
+      newName: 'Team Rocket',
+      newSlug: 'team-rocket',
+      renamedRepos: [],
+      failed: [],
+      providerSkipped: null,
+      unchanged: true,
+      audit: { written: 0, missed: 0 },
+    });
+
+    const result = parse(await teamRenameTool.handler(ARGS, CTX));
+    expect(result).toMatchObject({
+      unchanged: true,
+      message: 'The team already has that name; nothing was changed.',
+    });
+  });
+
+  it('refuses a name another team of the classroom has, in the words every surface uses', async () => {
+    mocks.renameTeam.mockRejectedValue(
+      new TeamServiceError(
+        'name_collision',
+        '[team] A team with that name already exists in this classroom.'
+      )
+    );
+
+    await expect(teamRenameTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message: 'A team with that name already exists in this classroom.',
     });
   });
 });
@@ -519,6 +700,39 @@ describe('team_members_add', () => {
 
     // The service writes the row, for the actor above; the tool writes none.
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('says nothing changed on Github only when no login reached it', async () => {
+    mocks.addTeamMembers.mockResolvedValue({
+      audit: WRITTEN,
+      succeeded: [{ login: 'ada' }, { login: 'Grace' }],
+      failed: [],
+      providerSkipped: 'gone',
+      providerAdded: [],
+      providerSkippedLogins: ['ada', 'Grace'],
+    });
+
+    const payload = parse(await teamMembersAddTool.handler(ARGS, CTX));
+    expect(payload.provider_skipped).toBe('gone');
+    expect(payload).not.toHaveProperty('provider_skipped_logins');
+    expect(payload.message).toContain('so nothing was changed on Github');
+  });
+
+  it('names the logins added in Classmoji only when the Github team went partway through', async () => {
+    mocks.addTeamMembers.mockResolvedValue({
+      audit: WRITTEN,
+      succeeded: [{ login: 'ada' }, { login: 'Grace' }],
+      failed: [],
+      providerSkipped: 'gone',
+      providerAdded: ['ada'],
+      providerSkippedLogins: ['Grace'],
+    });
+
+    const payload = parse(await teamMembersAddTool.handler(ARGS, CTX));
+    expect(payload.provider_skipped).toBe('gone');
+    expect(payload.provider_skipped_logins).toEqual(['Grace']);
+    expect(payload.message).toContain('Grace was added in Classmoji only');
+    expect(payload.message).not.toContain('nothing was changed');
   });
 
   it('rejects logins that are not classroom members BEFORE any service call', async () => {

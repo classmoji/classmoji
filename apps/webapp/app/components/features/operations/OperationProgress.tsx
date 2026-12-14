@@ -4,6 +4,8 @@ import { TriggerAuthContext, useApiClient } from '@trigger.dev/react-hooks';
 
 import { FetcherContext, type ActiveOperation } from '~/contexts';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import { TEAM_GITHUB_GONE, TEAM_NOT_LINKED } from '~/utils/gitWeb';
+import { SUPPORT_EMAIL } from '~/components/features/support/SupportModal';
 import { watchSessionRuns, type RunSource } from './sessionRuns';
 import { OperationPanel, type FailureGroup, type PanelState } from './OperationPanel';
 
@@ -240,6 +242,10 @@ interface RunStatus {
   current?: string;
   /** Why the run failed, when it knew (packages/tasks helpers/progress). */
   reason?: string;
+  /** What the reason is about, shown beside the run's name (the names a repo could not take). */
+  detail?: string | null;
+  /** Why a run that completed did nothing (packages/tasks helpers/progress reportSkipped). */
+  skipped?: string;
 }
 
 export interface OperationRun {
@@ -299,22 +305,68 @@ const REASON_COPY = (label: string): Record<string, { title: string; fix?: strin
     title: 'Student account suspended',
     fix: 'The student must sign in with an account in good standing, then Sync.',
   },
+  repo_name_taken: {
+    title: 'Name already in use',
+    fix: `Run Sync first. If it fails again with this, each name listed is a repository in ${label} that is not that student's or team's: delete any that is an unused leftover there, then Sync.`,
+  },
+  repo_name_too_long: {
+    title: 'Name too long',
+    fix: `The usual name, listed, is a repository in ${label} that is not that student's or team's (often another class's), and no class-specific name fits ${label}'s length limit, so Classmoji cannot make this one. If that repository is an unused leftover, delete it there, then Sync; otherwise, email Classmoji support privately at ${SUPPORT_EMAIL}.`,
+  },
+  repo_missing: {
+    title: 'Repository can’t be reached',
+    fix: `Classmoji can’t reach the repository listed in ${label}: it was deleted, moved, is waiting to be deleted, or the Classmoji app lost access to it. Restore it (or the app’s access) if you can, then Sync. If not, delete that student’s or team’s repository on this repository’s page in Classmoji (its submissions and grades go with it), then Sync to make a new one.`,
+  },
+  team_not_own: {
+    title: `Team has no ${label} team`,
+    fix: `The repository was made, but the team listed ${TEAM_NOT_LINKED}, or its ${label} team ${TEAM_GITHUB_GONE}, so the team has no access. Write to Classmoji support (${SUPPORT_EMAIL}).`,
+  },
   timed_out: { title: 'Took too long' },
   unknown: { title: 'Something went wrong' },
 });
 
-/** Failed units grouped by reason, the largest group first. */
-const groupFailures = (failed: OperationRun[], label: string): FailureGroup[] => {
-  const copy = REASON_COPY(label);
+/** Why a completed unit did nothing, from what its run reported. */
+const SKIP_COPY: Record<string, { title: string; fix?: string }> = {
+  setup_not_finished: {
+    title: 'Set-up not finished',
+    fix: 'Run Sync on the repository, then run Update again.',
+  },
+  set_up_elsewhere: {
+    title: 'Already being set up',
+    fix: 'Run Sync again in a moment.',
+  },
+  unknown: { title: 'Skipped' },
+};
+
+/** Units grouped by why they ended as they did, the largest group first. */
+const groupRuns = (
+  runs: OperationRun[],
+  copy: Record<string, { title: string; fix?: string }>,
+  keyOf: (run: OperationRun) => string
+): FailureGroup[] => {
   const groups = new Map<string, FailureGroup>();
-  for (const run of failed) {
-    const key = reasonOf(run);
+  for (const run of runs) {
+    const key = keyOf(run);
     const group = groups.get(key) ?? { key, ...(copy[key] ?? copy.unknown), names: [] };
-    group.names.push(subjectOf(run));
+    const subject = subjectOf(run);
+    const detail = run.metadata?.detail;
+    group.names.push(detail && detail !== subject ? `${subject}: ${detail}` : subject);
     groups.set(key, group);
   }
   return [...groups.values()].sort((a, b) => b.names.length - a.names.length);
 };
+
+/** Failed units grouped by reason, the largest group first. */
+export const groupFailures = (failed: OperationRun[], label: string): FailureGroup[] =>
+  groupRuns(failed, REASON_COPY(label), reasonOf);
+
+/** Completed units that did nothing, grouped by why (an update skipping an unfinished repo). */
+export const groupSkips = (runs: OperationRun[]): FailureGroup[] =>
+  groupRuns(
+    runs.filter(r => outcome(r.status) === 'done' && r.metadata?.skipped),
+    SKIP_COPY,
+    r => r.metadata?.skipped ?? 'unknown'
+  );
 
 /** The repository a publish or sync was for, so Retry can run Sync on it. */
 interface RetryTarget {
@@ -357,7 +409,7 @@ export const OperationProgress = () => {
 
   // A clean finish says so, then gets out of the way.
   useEffect(() => {
-    if (panel?.status !== 'done' || panel.failures.length > 0) return;
+    if (panel?.status !== 'done' || panel.failures.length > 0 || panel.skipped?.length) return;
     const timer = setTimeout(() => setPanel(null), CLEAN_FINISH_CLOSE_MS);
     return () => clearTimeout(timer);
   }, [panel]);
@@ -448,7 +500,10 @@ const OperationRuns = ({ operation, onPanel, onRetryTarget }: WatcherProps) => {
 
     const unitRuns = all.filter(r => isUnitRun(unit, r));
     let done = 0;
-    for (const run of unitRuns) if (outcome(run.status) === 'done') done += 1;
+    // A run that skipped its repo (groupSkips) completed but did not do it.
+    for (const run of unitRuns) {
+      if (outcome(run.status) === 'done' && !run.metadata?.skipped) done += 1;
+    }
     // Failures are counted across the WHOLE batch, not just the runs that count
     // as a unit. Every repository can exist and the job still be wrong: an
     // invite that never landed leaves a student locked out of their own repo.
@@ -465,6 +520,7 @@ const OperationRuns = ({ operation, onPanel, onRetryTarget }: WatcherProps) => {
       total: unitRuns.length,
       done,
       failed,
+      skipped: groupSkips(all),
       complete: settledAll,
       current,
       retryTarget: key === 'PUBLISH' ? retryTargetOf(all) : null,
@@ -503,7 +559,7 @@ const OperationRuns = ({ operation, onPanel, onRetryTarget }: WatcherProps) => {
     }
     if (!progress) return;
 
-    const { spec, total, done, failed, complete, current, retryTarget } = progress;
+    const { spec, total, done, failed, skipped, complete, current, retryTarget } = progress;
     const unit = localizeUnit(progress.unit, terms.repos);
 
     // Whatever the caller put up before the work started is redundant now.
@@ -518,6 +574,7 @@ const OperationRuns = ({ operation, onPanel, onRetryTarget }: WatcherProps) => {
       current,
       noun: unit.noun,
       failures: groupFailures(failed, web.label),
+      skipped,
     };
 
     if (!complete) {

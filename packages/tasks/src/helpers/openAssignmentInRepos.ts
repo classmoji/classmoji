@@ -5,7 +5,8 @@
  * repos, so nothing chains into opening the assignment there: only the first
  * assignment on a repository arrives with its repos. This queues, for every
  * existing repo of the assignment's repository that has no submission row for
- * it yet, the same `gh-create_git_repo_assignment` run Sync queues (an issue in
+ * it yet and is set up (`setUpOnly`), the same `gh-create_git_repo_assignment`
+ * run Sync queues (an issue in
  * ISSUE mode, the submission row alone in REPO mode), then marks the
  * assignment published, as Sync does.
  *
@@ -15,10 +16,13 @@
  * assignment_update, and the hourly release for an assignment published ahead
  * of its date. It never publishes the repository (that is repo_publish / the
  * repos page). It creates student repos in one case only: the repository has
- * none at all, because they were waiting for its first release
- * (`studentReposDue`) and this assignment is that release. Then it hands over
- * to Sync, which makes the repos with the assignment in them. A repository
- * that has repos keeps the old rule: a student still without one is Sync's.
+ * none set up, because they were waiting for its first release
+ * (`studentReposDue`) and this assignment is that release (or their first
+ * create stopped part way). Then it hands over to Sync, which makes the repos
+ * with the assignment in them. A repository that has set-up repos keeps the
+ * old rule: a student still without one, or whose repo is still being set up,
+ * is Sync's (a create run opens the released assignments it was given; one
+ * published after it started reaches that repo through Sync or the release).
  *
  * Scope comes from `classroomId`, the classroom the caller was authorized for:
  * the assignment is loaded through its module's classroom and the repository
@@ -111,11 +115,14 @@ export const openAssignmentInExistingRepos = async ({
   const classroom = await ClassmojiService.classroom.findById(classroomId);
   if (!classroom) return skip('not_repo');
 
-  const repos = await ClassmojiService.gitRepo.findByRepository(classroom.slug, repository.id);
-  // No repo at all: they were waiting for this, the repository's first
-  // release. Sync makes them, each with its released assignments, and marks
-  // those published; a repository nobody can own a repo of yet (a self-formed
-  // one before its first team) queues nothing.
+  const repos = await ClassmojiService.gitRepo.findByRepository(classroom.slug, repository.id, {
+    setUpOnly: true,
+  });
+  // No set-up repo: they were waiting for this, the repository's first
+  // release. Sync makes them (or finishes those whose create stopped), each
+  // with its released assignments, and marks those published; a repository
+  // nobody can own a repo of yet (a self-formed one before its first team)
+  // queues nothing.
   if (repos.length === 0) {
     const synced = await syncRepository({ classroomId, repositoryId: repository.id, sessionId });
     if (synced.reposToCreate === 0) return skip('none_missing');

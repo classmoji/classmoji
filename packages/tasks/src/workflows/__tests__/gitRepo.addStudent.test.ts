@@ -50,7 +50,10 @@ vi.mock('@classmoji/services', () => ({
 }));
 
 vi.mock('../gitRepoAssignment.ts', () => ({ addAssignmentToRepo: vi.fn() }));
-vi.mock('../../helpers/createRepository.ts', () => ({ createRepository: vi.fn() }));
+vi.mock('../../helpers/createRepository.ts', () => ({
+  createOrFindRepository: vi.fn(),
+  setUpRepository: vi.fn(),
+}));
 vi.mock('../../helpers/updateRepository.ts', () => ({ updateRepository: vi.fn() }));
 vi.mock('../autograde.ts', () => ({ provisionAutogradeWorkflowForRepo: vi.fn() }));
 
@@ -136,6 +139,8 @@ describe('adding a student to their Github repo', () => {
       name: 'AbortTaskRunError',
       message: expect.stringContaining('Github no longer has the account ada'),
     });
+    // The assistants still get the repo before the run stops.
+    expect(mocks.addTeamToRepo).toHaveBeenCalledWith('org', 'lab-1-ada', 'assistants', 'maintain');
   });
 
   it('keeps the org-permission message when the login is still current', async () => {

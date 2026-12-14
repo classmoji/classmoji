@@ -28,6 +28,58 @@ export function classroomContentRepoName({
 /** GitHub caps repository names at 100 characters. */
 export const GITHUB_REPO_NAME_MAX = 100;
 
+/** Gitlab caps a project path at 255 characters. */
+export const GITLAB_PROJECT_PATH_MAX = 255;
+
+/** The longest repository name (on Gitlab, project path) the provider accepts. */
+export const repoNameMax = (isGitLab: boolean): number =>
+  isGitLab ? GITLAB_PROJECT_PATH_MAX : GITHUB_REPO_NAME_MAX;
+
+/**
+ * Whether a student or team repo is ready: the run that created it finished
+ * everything the student needs (template, Gitlab push hook, autograding,
+ * access). A row without the mark only claims the name: Sync and the release
+ * job create it again (the claim gives the row back and set-up resumes), and
+ * no assignment is opened in it until then.
+ */
+export const isRepoSetUp = (repo: { setup_finished_at: Date | string | null }): boolean =>
+  repo.setup_finished_at != null;
+
+/**
+ * The name a student or team repo takes when its usual one
+ * (`<repository slug>-<login, Gitlab username or team slug>`) is not free in
+ * the organization: the classroom's slug goes in between, so another class's
+ * repo of the same name (a student retaking the course, two classes sharing an
+ * organization) never blocks it. Lowercased on Gitlab, whose project paths
+ * are. It may exceed `repoNameMax`; the caller checks.
+ */
+export const classSpecificRepoName = (
+  repositorySlug: string,
+  classroomSlug: string,
+  ownerPart: string,
+  isGitLab: boolean
+): string => {
+  const name = `${repositorySlug}-${classroomSlug}-${ownerPart}`;
+  return isGitLab ? name.toLowerCase() : name;
+};
+
+/**
+ * The longest Github team name Classmoji makes. Github derives the team's slug
+ * from its name; past this the name is refused before Github is asked.
+ */
+export const GITHUB_TEAM_NAME_MAX = 100;
+
+/**
+ * The name a Github team takes when its usual one is not free in the
+ * organization (teams are organization-wide, so another class sharing the
+ * organization may have a team of the same name): the classroom's slug goes
+ * after it, as `classSpecificRepoName` does for repos. Github derives the slug
+ * `<team slug>-<classroom slug>` from it. It may exceed
+ * `GITHUB_TEAM_NAME_MAX`; the caller checks.
+ */
+export const classSpecificTeamName = (teamName: string, classroomSlug: string): string =>
+  `${teamName.trim()} ${classroomSlug}`;
+
 /**
  * Default content repo name for a NEW classroom: `content-{namespace}`.
  *

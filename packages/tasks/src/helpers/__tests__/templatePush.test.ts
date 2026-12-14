@@ -34,13 +34,49 @@ vi.mock('@trigger.dev/sdk', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+/**
+ * How a run reads the student repository's branches. A test swaps it to show
+ * the run a repo as it was before another run for it pushed.
+ */
+const headsRead = vi.hoisted(() => ({
+  stale: [] as string[],
+}));
+
+vi.mock('../gitRetry.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../gitRetry.ts')>();
+  return {
+    ...actual,
+    readNewRepo: async <T>(read: () => Promise<T>): Promise<T> => {
+      const stale = headsRead.stale.shift();
+      return stale === undefined ? actual.readNewRepo(read) : (stale as T);
+    },
+  };
+});
+
 vi.mock('@classmoji/services', () => ({
   CLASSMOJI_BOT_EMAIL: 'bot@classmoji.test',
   getGitProvider: () => provider,
   redactAccessTokens: (text: string) => text,
 }));
 
-const { createRepository } = await import('../createRepository.ts');
+const { createOrFindRepository, setUpRepository } = await import('../createRepository.ts');
+
+/**
+ * What the workflow does around its claim: create (or find) the repository,
+ * then set it up. Resolves to the provider's id of the repository.
+ */
+const createAndSetUp = async (repoName: string, templateRepo: string): Promise<string> => {
+  const payload = {
+    classroom: { git_organization: { login: ORG, provider: 'GITHUB' } as never },
+    repoName,
+    templateOwner: 'instructor',
+    templateRepo,
+    organizationGithubPlan: 'team',
+  };
+  const { id } = await createOrFindRepository(payload);
+  await setUpRepository(payload);
+  return id;
+};
 const { isAncestor, parseRemoteHeads, pushBranchInChunks, usesLfs } =
   await import('../templatePush.ts');
 
@@ -173,8 +209,8 @@ describe('pushBranchInChunks', () => {
     expect(pushes).toBe(3);
     const commits = (await git.raw(['rev-list', '--reverse', 'main'])).trim().split('\n');
     expect(pushSpy.mock.calls.map(call => (call as unknown[])[1])).toEqual([
-      `+${commits[1]}:refs/heads/main`,
-      `+${commits[3]}:refs/heads/main`,
+      `${commits[1]}:refs/heads/main`,
+      `${commits[3]}:refs/heads/main`,
       'main',
     ]);
     expect((await remoteHeads(bare)).get('main')).toBe(commits[4]);
@@ -245,14 +281,7 @@ describe('usesLfs', () => {
 });
 
 describe('createRepository', () => {
-  const create = (repoName: string, templateRepo: string) =>
-    createRepository({
-      classroom: { git_organization: { login: ORG, provider: 'GITHUB' } as never },
-      repoName,
-      templateOwner: 'instructor',
-      templateRepo,
-      organizationGithubPlan: 'team',
-    });
+  const create = createAndSetUp;
 
   it('copies the template and sets up main, feedback and updates', async () => {
     const { dir, git } = await makeTemplate('lab', [1000, 1000]);
@@ -394,6 +423,89 @@ describe('createRepository', () => {
     expect(provider.protectBranch).toHaveBeenCalledWith(ORG, 'prrefused-ha', 'updates');
   });
 
+  /**
+   * Sync and a join can each queue a run for one repo; both read it empty and
+   * copy the template. The one that pushes second must not rewind `main`
+   * over the first one's feedback commit, or over student work.
+   */
+  it('a run that read the repo empty before another run set it up leaves that set-up alone', async () => {
+    const { dir } = await makeTemplate('race', [1000, 1000]);
+    await publish(dir, 'instructor', 'race');
+    const target = await emptyStudentRepo('race-ji');
+    await create('race-ji', 'race');
+    // The student's first push, on top of that set-up.
+    const student = path.join(root, 'work', 'race-ji-student');
+    await run(root).clone(target, student);
+    await run(student).addConfig('user.name', 'Student');
+    await run(student).addConfig('user.email', 'student@example.com');
+    fs.writeFileSync(path.join(student, 'answer.txt'), 'my work');
+    await run(student).add('.');
+    await run(student).commit('my work');
+    await run(student).push('origin', 'main');
+    const setUp = await remoteHeads(target);
+    provider.listPulls.mockResolvedValue({ data: [{ number: 1 }] });
+    provider.createPullRequest.mockClear();
+
+    // The second run's view of the repo, read before the first one pushed.
+    headsRead.stale = [''];
+    await expect(create('race-ji', 'race')).resolves.toBe('42');
+
+    expect(await remoteHeads(target)).toEqual(setUp);
+    expect(headsRead.stale).toEqual([]);
+    expect(provider.createPullRequest).not.toHaveBeenCalled();
+  });
+
+  /** A repo another run has pushed `main` to (template plus its feedback commit) and nothing else. */
+  const partWaySetUp = async (name: string) => {
+    const { dir, git } = await makeTemplate(name, [1000]);
+    await publish(dir, 'instructor', name);
+    const target = await emptyStudentRepo(`${name}-ji`);
+    await git.checkoutLocalBranch('other-run');
+    await git.commit('Start your feedback space', undefined, { '--allow-empty': null });
+    await git.push(target, 'other-run:refs/heads/main');
+    return target;
+  };
+
+  const setUpOnly = (name: string) =>
+    setUpRepository({
+      classroom: { git_organization: { login: ORG, provider: 'GITHUB' } as never },
+      repoName: `${name}-ji`,
+      templateOwner: 'instructor',
+      templateRepo: name,
+      organizationGithubPlan: 'team',
+    });
+
+  it('leaves a repo another run is part-way through setting up to that run', async () => {
+    const target = await partWaySetUp('part');
+    const before = await remoteHeads(target);
+    provider.createPullRequest.mockClear();
+
+    // Read empty before the other run pushed: its push is refused, and the
+    // restart finds only that run's `main`.
+    headsRead.stale = [''];
+    await expect(setUpOnly('part')).resolves.toBe('set_up_elsewhere');
+
+    expect(await remoteHeads(target)).toEqual(before);
+    expect(headsRead.stale).toEqual([]);
+    expect(provider.createPullRequest).not.toHaveBeenCalled();
+    expect(provider.protectBranch).not.toHaveBeenCalled();
+  });
+
+  it('pushes no second time after a refusal: the restart leaves the set-up to the other run', async () => {
+    const target = await partWaySetUp('again');
+    const before = await remoteHeads(target);
+    provider.createPullRequest.mockClear();
+
+    // The restart, too, reads the repo as empty (the other run's push not seen
+    // yet): pushing again would be refused again, so nothing is pushed.
+    headsRead.stale = ['', ''];
+    await expect(setUpOnly('again')).resolves.toBe('set_up_elsewhere');
+
+    expect(await remoteHeads(target)).toEqual(before);
+    expect(headsRead.stale).toEqual([]);
+    expect(provider.createPullRequest).not.toHaveBeenCalled();
+  });
+
   it('leaves a repository with branches it did not make alone', async () => {
     const { dir, git } = await makeTemplate('quiz', [1000]);
     await publish(dir, 'instructor', 'quiz');
@@ -417,14 +529,7 @@ describe('createRepository', () => {
  * them as "already has branches".
  */
 describe('createRepository on a half-initialised repository', () => {
-  const create = (repoName: string, templateRepo: string) =>
-    createRepository({
-      classroom: { git_organization: { login: ORG, provider: 'GITHUB' } as never },
-      repoName,
-      templateOwner: 'instructor',
-      templateRepo,
-      organizationGithubPlan: 'team',
-    });
+  const create = createAndSetUp;
 
   /** A template copied as far as `main` and `feedback`, both at its tip. */
   const halfInitialised = async (name: string, extra?: (dir: string) => void) => {
@@ -521,5 +626,70 @@ describe('createRepository on a half-initialised repository', () => {
 
     expect(provider.createPullRequest).not.toHaveBeenCalled();
     expect((await remoteHeads(target)).has('updates')).toBe(true);
+  });
+});
+
+/**
+ * A name the provider says is taken: the repository holding it is found and
+ * handed back untouched (no token, no push, nobody added). Whether it may be
+ * set up for this student or team is the workflow's claim to decide.
+ */
+describe('createOrFindRepository', () => {
+  const find = (repoName: string) =>
+    createOrFindRepository({
+      classroom: { git_organization: { login: ORG, provider: 'GITHUB' } as never },
+      repoName,
+    });
+
+  const nameTaken = (message: string) => Object.assign(new Error(message), { status: 422 });
+
+  /** A repository part-way set up: setting it up would finish it. */
+  const halfMade = async (name: string) => {
+    const template = await makeTemplate(name, [1000]);
+    await publish(template.dir, 'instructor', name);
+    const target = await emptyStudentRepo(`${name}-student`);
+    await template.git.push(target, '+master:refs/heads/main');
+    await template.git.push(target, '+master:refs/heads/feedback');
+    return { target, repoName: `${name}-student` };
+  };
+
+  it('finds a repository already there and leaves it alone', async () => {
+    const { target, repoName } = await halfMade('taken1');
+    const before = await remoteHeads(target);
+    provider.createRepository.mockRejectedValueOnce(
+      nameTaken('Repository creation failed: name already exists on this account')
+    );
+    provider.getRepository.mockResolvedValueOnce({ id: '77' });
+
+    await expect(find(repoName)).resolves.toEqual({ id: '77', existed: true });
+
+    expect(provider.getRepository).toHaveBeenCalledWith(ORG, repoName);
+    expect(provider.getAccessToken).not.toHaveBeenCalled();
+    expect(provider.createPullRequest).not.toHaveBeenCalled();
+    expect(provider.protectBranch).not.toHaveBeenCalled();
+    expect(await remoteHeads(target)).toEqual(before);
+  });
+
+  it('reads Gitlab’s wording for a taken name too', async () => {
+    provider.createRepository.mockRejectedValueOnce(nameTaken('path has already been taken'));
+    provider.getRepository.mockResolvedValueOnce({ id: '78' });
+
+    await expect(find('taken2-student')).resolves.toEqual({ id: '78', existed: true });
+  });
+
+  it('says when this run created the repository', async () => {
+    await expect(find('fresh1-ada')).resolves.toEqual({ id: '42', existed: false });
+    expect(provider.getRepository).not.toHaveBeenCalled();
+  });
+
+  it('passes on any other refusal', async () => {
+    const otherRefusal = nameTaken('Repository creation failed: name is invalid');
+    provider.createRepository.mockRejectedValueOnce(otherRefusal);
+    await expect(find('bad name')).rejects.toBe(otherRefusal);
+
+    const outage = Object.assign(new Error('Server Error'), { status: 502 });
+    provider.createRepository.mockRejectedValueOnce(outage);
+    await expect(find('lab-ada')).rejects.toBe(outage);
+    expect(provider.getRepository).not.toHaveBeenCalled();
   });
 });

@@ -48,6 +48,7 @@ vi.mock('@classmoji/services', () => ({
 }));
 
 const { branchRef, updateRepository } = await import('../updateRepository.ts');
+const { metadata } = await import('@trigger.dev/sdk');
 
 const TOKEN = 'ghs_test';
 /** Several clones, pulls and pushes per test, on a busy machine. */
@@ -196,7 +197,11 @@ beforeEach(() => {
   provider.createPullRequest.mockResolvedValue({ url: 'https://mr' });
 });
 
-const update = (repo: string, host: Host = 'github') =>
+const update = (
+  repo: string,
+  host: Host = 'github',
+  { setupFinished }: { setupFinished?: boolean } = {}
+) =>
   updateRepository({
     gitOrganization: {
       login: ORG,
@@ -208,7 +213,14 @@ const update = (repo: string, host: Host = 'github') =>
     prDescription: '',
     templateOwner: TEMPLATE_OWNER,
     templateRepo: repo,
+    setupFinished,
   });
+
+const headsOf = async (bare: string) =>
+  (await run(bare).raw(['for-each-ref', '--format=%(refname)', 'refs/heads/']))
+    .split('\n')
+    .filter(Boolean)
+    .sort();
 
 describe('branchRef', () => {
   it('qualifies a branch name', () => {
@@ -368,5 +380,49 @@ describe('updateRepository when the student already has the template changes', T
     expect((await run(studentBare).raw(['rev-parse', 'refs/heads/updates'])).trim()).toBe(
       updatesBefore
     );
+  });
+});
+
+// A repo whose set-up has not finished is updated only once set-up has pushed
+// every branch it makes: before that, an `updates` branch pushed here would
+// make set-up's next run take the repo for finished.
+describe('updateRepository on a repo whose set-up has not finished', TIMEOUT, () => {
+  it.each(['github', 'gitlab'] as const)(
+    'skips one that lacks set-up branches on %s, pushing nothing',
+    async host => {
+      const repo = `lab12-${host}`;
+      const { studentBare } = await setUp(repo, 'main', { host });
+      const headsBefore = await headsOf(studentBare);
+
+      const result = await update(repo, host, { setupFinished: false });
+
+      expect(result).toMatchObject({ hasChanges: false, prUrl: '' });
+      expect(result.message).toMatch(/set-up not finished/i);
+      // The panel lists it as skipped, with why, not as updated.
+      expect(metadata.set).toHaveBeenCalledWith('skipped', 'setup_not_finished');
+      expect(await headsOf(studentBare)).toEqual(headsBefore);
+      expect(octokit.rest.pulls.create).not.toHaveBeenCalled();
+      expect(provider.createPullRequest).not.toHaveBeenCalled();
+    }
+  );
+
+  it('updates one whose set-up branches are all there', async () => {
+    const { studentBare } = await setUp('lab13', 'main', { updatesBranch: true });
+    await run(studentBare).raw(['update-ref', 'refs/heads/feedback', 'refs/heads/main']);
+
+    const result = await update('lab13', 'github', { setupFinished: false });
+
+    expect(result).toMatchObject({ hasChanges: true, prUrl: 'https://pr' });
+    expect(await filesOn(studentBare, 'updates')).toEqual(['README.md', 'mine.txt', 'new.txt']);
+  });
+
+  it('updates a finished repo whatever branches it has', async () => {
+    const { studentBare } = await setUp('lab14', 'main');
+
+    const result = await update('lab14', 'github', { setupFinished: true });
+    expect(metadata.set).not.toHaveBeenCalledWith('skipped', expect.anything());
+
+    expect(result).toMatchObject({ hasChanges: true });
+    expect(await filesOn(studentBare, 'updates')).toEqual(['README.md', 'mine.txt', 'new.txt']);
   });
 });

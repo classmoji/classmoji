@@ -184,7 +184,11 @@ describe('teams resource', () => {
         { tag: { name: 'project-1', team_sets: [{ name: 'Project 1 teams' }] } },
         { tag: { name: 'lab', team_sets: [] } },
       ],
-      git_repos: [{ name: 'project-1-team-own' }],
+      git_repos: [
+        { name: 'project-1-team-own', setup_finished_at: new Date('2026-12-01') },
+        // A second repository's repo, still being set up.
+        { name: 'project-2-team-own', setup_finished_at: null },
+      ],
     },
     {
       id: 't-other-visible',
@@ -262,5 +266,20 @@ describe('teams resource', () => {
       team_sets: ['Project 1 teams'],
       repositories: ['project-1-team-own'],
     });
+  });
+
+  it('shows a STUDENT only the repos whose set-up has finished, and staff every one', async () => {
+    const reposFor = async (role: 'STUDENT' | 'OWNER' | 'TEACHER' | 'ASSISTANT') =>
+      (
+        await read<{ teams: Array<{ id: string; repositories: string[] }> }>(
+          teamsResource,
+          ctxFor(role, role === 'STUDENT' ? 'student-1' : 'staff-1')
+        )
+      ).teams.find(t => t.id === 't-own')?.repositories;
+
+    expect(await reposFor('STUDENT')).toEqual(['project-1-team-own']);
+    for (const role of ['OWNER', 'TEACHER', 'ASSISTANT'] as const) {
+      expect(await reposFor(role)).toEqual(['project-1-team-own', 'project-2-team-own']);
+    }
   });
 });

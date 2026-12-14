@@ -4,12 +4,14 @@ import {
   ClassmojiService,
   TeamServiceError,
   describeTeamFailureReason,
+  teamServiceErrorText,
   type TeamFailureReason,
 } from '@classmoji/services';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
 import { GITLAB_UNSUPPORTED } from '~/utils/gitlabGuard.server';
+import { teamMembersSkippedNote, teamProviderSkippedNote } from '~/utils/gitWeb';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
@@ -18,12 +20,14 @@ import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
  * the team through the classroom before it touches GitHub. The route keeps the
  * auth gates and the callout payload shapes; the service owns validation,
  * ordering and per-item failure reporting, and records each change for the
- * actor every intent passes (`web:teams.<intent>`).
+ * actor every intent passes (`web:teams.<intent>`). A change the service made
+ * in Classmoji only (the team has no Github team of its own) says so.
  */
 const errorMessage = (error: TeamServiceError, slug: string) => {
   switch (error.code) {
     case 'invalid_name':
-      return 'New team name is required';
+      // A missing name, or one longer than Github allows.
+      return teamServiceErrorText(error);
     case 'no_org_configured':
       return 'No Github organization or Gitlab group configured';
     case 'provider_unsupported':
@@ -33,7 +37,8 @@ const errorMessage = (error: TeamServiceError, slug: string) => {
     case 'reserved_name':
       return 'That name is reserved for classroom teams. Please choose a different name.';
     case 'name_collision':
-      return 'A team with that name already exists in this classroom.';
+    case 'name_refused':
+      return teamServiceErrorText(error);
     case 'user_not_found':
       return 'No user with that login.';
     case 'tag_not_found':
@@ -54,6 +59,10 @@ const errorMessage = (error: TeamServiceError, slug: string) => {
  */
 const toDisplayFailures = <T extends { error: TeamFailureReason }>(failed: T[]) =>
   failed.map(f => ({ ...f, error: describeTeamFailureReason(f.error) }));
+
+/** A success message, with the note when Github was left alone. */
+const withSkipNote = (message: string, skipped: 'not_own' | 'gone' | null) =>
+  skipped ? `${message} ${teamProviderSkippedNote(skipped)}` : message;
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
@@ -106,7 +115,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       );
       if (!result.ok) return result.payload;
 
-      const { succeeded, failed } = result.value;
+      const { succeeded, failed, providerSkipped, providerAdded, providerSkippedLogins } =
+        result.value;
       const displayFailed = toDisplayFailures(failed);
       if (succeeded.length === 0 && failed.length > 0) {
         return {
@@ -116,11 +126,15 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         };
       }
 
+      const added =
+        failed.length === 0
+          ? `Added student(s) to @${slug}.`
+          : `Added ${succeeded.length} student(s) to @${slug}. ${failed.length} failed.`;
       return {
-        success:
-          failed.length === 0
-            ? `Added student(s) to @${slug}.`
-            : `Added ${succeeded.length} student(s) to @${slug}. ${failed.length} failed.`,
+        // Says which logins reached Github when its Github team went partway through.
+        success: providerSkipped
+          ? `${added} ${teamMembersSkippedNote(providerSkipped, providerSkippedLogins, providerAdded.length)}`
+          : added,
         action: ActionTypes.ADD_TEAM_MEMBER,
         failed: displayFailed,
       };
@@ -141,7 +155,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       if (!result.ok) return result.payload;
 
       return {
-        success: `Removed ${login} from @${slug}.`,
+        success: withSkipNote(`Removed ${login} from @${slug}.`, result.value.providerSkipped),
         action: ActionTypes.REMOVE_TEAM_MEMBER,
       };
     },
@@ -209,13 +223,19 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       );
       if (!result.ok) return result.payload;
 
-      const { newSlug, failed } = result.value;
+      const { newSlug, failed, providerSkipped, unchanged } = result.value;
 
       return {
-        success:
-          failed.length === 0
-            ? `Renamed team to @${newSlug}.`
-            : `Renamed team to @${newSlug}. ${failed.length} repo(s) failed to rename.`,
+        success: unchanged
+          ? 'The team already has that name; nothing was changed.'
+          : providerSkipped
+            ? withSkipNote(
+                'Renamed the team in Classmoji; its Github team and repositories keep their names.',
+                providerSkipped
+              )
+            : failed.length === 0
+              ? `Renamed team to @${newSlug}.`
+              : `Renamed team to @${newSlug}. ${failed.length} repo(s) failed to rename.`,
         action: ActionTypes.RENAME_TEAM,
         newSlug,
         failed: toDisplayFailures(failed),
