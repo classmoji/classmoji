@@ -25,7 +25,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { hashPassword } from 'better-auth/crypto';
-import { Jar, makeHarness, ROLE, RUN, WEBAPP, type FakeInstall } from './ltiHarness.ts';
+import { Jar, makeHarness, RUN, WEBAPP, type FakeInstall } from './ltiHarness.ts';
 
 const keysByUrl = vi.hoisted(() => new Map<string, unknown>());
 vi.mock('@classmoji/services/lti-fetch', async importOriginal => ({
