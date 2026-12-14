@@ -1,23 +1,22 @@
 import dayjs from 'dayjs';
+import relativeTime from 'dayjs/plugin/relativeTime';
+
+// Every card below renders a `.fromNow()` relative time; extended once here
+// rather than duplicated in each, same as admin.$class.quizzes_.$quizId and
+// admin.$class.forms do for their own `.fromNow()` calls (idempotent, so this
+// doesn't conflict with root.tsx's own app-wide `dayjs.extend`).
+dayjs.extend(relativeTime);
 
 /**
  * Shared primitives for the dashboard's tabbed cards (FeedbackResubmitCard,
  * ReposTeamCard) — split out of the single three-tab RetroTabsCard per the
  * port spec's resolved "two cards instead of one" decision. Kept here rather
  * than duplicated in both card files.
+ *
+ * Relative-time display uses dayjs's own `.fromNow()` rather than a
+ * hand-rolled formatter — the same convention already used by
+ * GitHubStatsPanel, the quizzes and forms pages, and student.$class.repos.
  */
-
-export const fromNow = (date: string | Date) => {
-  const diffMs = Date.now() - dayjs(date).valueOf();
-  const diffMin = Math.round(diffMs / 60000);
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.round(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const diffDay = Math.round(diffHr / 24);
-  if (diffDay < 30) return `${diffDay}d ago`;
-  return dayjs(date).format('MMM D');
-};
 
 export const PanelShell = ({
   title,

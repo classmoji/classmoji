@@ -1,7 +1,8 @@
+import dayjs from 'dayjs';
 import { Pill, type PillHue } from '@classmoji/ui-components';
 import ListRow from '~/components/ui/lists/ListRow';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
-import { PanelShell, fromNow } from '~/components/features/dashboard/daybook/dashboardPanels';
+import { PanelShell } from '~/components/features/dashboard/daybook/dashboardPanels';
 
 /**
  * A staff viewer's regrade-requests tab: the same shape and purpose as the
@@ -62,7 +63,7 @@ const StaffRegradeRequestsPanel = ({
               {item.kind === 'QUIZ' && (
                 <>Quiz{item.attemptNumber != null ? ` · Attempt ${item.attemptNumber}` : ''} · </>
               )}
-              {fromNow(item.createdAt)}
+              {dayjs(item.createdAt).fromNow()}
             </>
           );
           return (

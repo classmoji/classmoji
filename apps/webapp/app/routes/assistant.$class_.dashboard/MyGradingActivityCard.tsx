@@ -1,6 +1,7 @@
+import dayjs from 'dayjs';
 import ListRow from '~/components/ui/lists/ListRow';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
-import { PanelShell, fromNow } from '~/components/features/dashboard/daybook/dashboardPanels';
+import { PanelShell } from '~/components/features/dashboard/daybook/dashboardPanels';
 
 /** One submission this grader has graded, newest first — the mirror of the student dashboard's "feedback received" list, from the grader's side. */
 export interface GradedItem {
@@ -37,7 +38,7 @@ const MyGradingActivityCard = ({ items }: { items: GradedItem[] }) => {
               title={item.title}
               caption={
                 <>
-                  {item.studentName ?? 'Unknown'} · {fromNow(item.gradedAt)}
+                  {item.studentName ?? 'Unknown'} · {dayjs(item.gradedAt).fromNow()}
                 </>
               }
               action={<span className="text-lg leading-none">{item.emoji}</span>}

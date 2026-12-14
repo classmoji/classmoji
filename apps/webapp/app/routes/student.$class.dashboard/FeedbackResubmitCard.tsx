@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import dayjs from 'dayjs';
 import { Link } from 'react-router';
 import { IconEye } from '@tabler/icons-react';
 import { Pill, type PillHue } from '@classmoji/ui-components';
@@ -6,7 +7,7 @@ import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import RowActionAnchor from '~/components/ui/buttons/RowActionAnchor';
 import ListRow from '~/components/ui/lists/ListRow';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
-import { PanelShell, fromNow, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
+import { PanelShell, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
 
 /**
  * A recent grade: a repo assignment's released emoji grades (as on the
@@ -108,7 +109,7 @@ const FeedbackPanel = ({ items }: { items: FeedbackItem[] }) => {
                     .map(g => g.name)
                     .filter(Boolean)
                     .join(', ') || 'Graded'}
-              {item.closedAt && <> · {fromNow(item.closedAt)}</>}
+              {item.closedAt && <> · {dayjs(item.closedAt).fromNow()}</>}
             </>
           );
           return (
@@ -165,7 +166,7 @@ const ResubmitsPanel = ({ items }: { items: ResubmitItem[] }) => {
               {item.kind === 'QUIZ' && (
                 <>Quiz{item.attemptNumber != null ? ` · Attempt ${item.attemptNumber}` : ''} · </>
               )}
-              {fromNow(item.createdAt)}
+              {dayjs(item.createdAt).fromNow()}
             </>
           );
           return (

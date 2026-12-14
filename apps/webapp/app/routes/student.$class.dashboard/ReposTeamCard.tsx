@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import dayjs from 'dayjs';
 import { Link } from 'react-router';
 import { IconEye, IconExternalLink } from '@tabler/icons-react';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
@@ -6,7 +7,7 @@ import TextLink from '~/components/ui/links/TextLink';
 import AvatarStack from '~/components/ui/display/AvatarStack';
 import ListRow from '~/components/ui/lists/ListRow';
 import { useGitWeb } from '~/hooks/useGitWeb';
-import { PanelShell, fromNow, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
+import { PanelShell, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
 
 export interface TeamMemberLite {
   id: string;
@@ -86,7 +87,7 @@ const ReposPanel = ({ repositories }: { repositories: DashboardRepoRow[] }) => {
                 repo.title
               )
             }
-            caption={repo.lastPushAt && <>Last push {fromNow(repo.lastPushAt)}</>}
+            caption={repo.lastPushAt && <>Last push {dayjs(repo.lastPushAt).fromNow()}</>}
             action={
               repo.joinHref ? (
                 <Link to={repo.joinHref} className="btn btn-sm">

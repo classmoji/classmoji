@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import dayjs from 'dayjs';
 import { Link } from 'react-router';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import ListRow from '~/components/ui/lists/ListRow';
@@ -6,7 +7,7 @@ import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/Assignme
 import StaffRegradeRequestsPanel, {
   type StaffRegradeRequestItem,
 } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
-import { PanelShell, fromNow, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
+import { PanelShell, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
 
 /** One of this grader's own assigned submissions that needs attention (see `~/utils/gradingNeedsAttention`). */
 export interface GradingQueueItem {
@@ -50,7 +51,7 @@ const QueuePanel = ({ items, gradingHref }: { items: GradingQueueItem[]; grading
             title={item.title}
             caption={
               <>
-                {item.studentName ?? 'Unknown'} · {fromNow(item.lastTouchedAt)}
+                {item.studentName ?? 'Unknown'} · {dayjs(item.lastTouchedAt).fromNow()}
               </>
             }
             action={
