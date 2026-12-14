@@ -839,11 +839,10 @@ export async function connectionsForOwner(
         where: { git_org_id: classroom.git_org_id, id: { not: classroomId } },
       })
     : 0;
-  const state = ltiRowState;
   return {
     platforms,
-    installs: installs.map(i => ({ ...i, state: state(i) })),
-    courseLinks: links.map(l => ({ ...l, state: state(l) })),
+    installs: installs.map(i => ({ ...i, state: ltiRowState(i) })),
+    courseLinks: links.map(l => ({ ...l, state: ltiRowState(l) })),
     learnerAccounts: classroom?.lti_learner_accounts ?? null,
     otherClassroomsInOrganization: sharedOrganization,
     toolUrls: ltiToolUrls(),
