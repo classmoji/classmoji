@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   batchTrigger: vi.fn(),
   taskTrigger: vi.fn(),
   writeBlockForRemoval: vi.fn(),
+  recordBlockWrite: vi.fn(),
 }));
 
 // The payload builder is pure and has no dependencies, so the REAL one is used
@@ -37,6 +38,7 @@ vi.mock('@classmoji/services', () => ({
     roster: { addStudents: (...a: unknown[]) => mocks.addStudents(...a) },
     ltiBlock: {
       writeBlockForRemoval: (...a: unknown[]) => mocks.writeBlockForRemoval(...a),
+      recordBlockWrite: (...a: unknown[]) => mocks.recordBlockWrite(...a),
     },
     user: { findByGitUsername: (...a: unknown[]) => mocks.findByGitUsername(...a) },
     classroomMembership: {
@@ -105,6 +107,7 @@ beforeEach(() => {
   mocks.taskTrigger.mockResolvedValue({ id: 'run-1' });
   mocks.batchTrigger.mockResolvedValue(undefined);
   mocks.writeBlockForRemoval.mockResolvedValue({ written: 1, keys: 0 });
+  mocks.recordBlockWrite.mockResolvedValue({ written: 1, missed: 0 });
 });
 
 describe('roster_add_student', () => {
@@ -356,6 +359,11 @@ describe('roster_remove_student', () => {
           'roster_remove_student again; a repeat starts at most one removal.',
       });
       expect(mocks.auditCreate).not.toHaveBeenCalled();
+      // The block it wrote stays, and is on record (the service's row).
+      expect(mocks.recordBlockWrite).toHaveBeenCalledWith(
+        expect.objectContaining({ tool: 'roster_remove_student' }),
+        { classroomId: 'class-1', userId: 'stu-1', rows: 1 }
+      );
       expect(logged).toHaveBeenCalledWith(
         '[mcp] remove_user_from_organization trigger failed:',
         expect.any(Error)
@@ -533,6 +541,10 @@ describe('roster_remove_student — the removal block', () => {
     expect(mocks.writeBlockForRemoval.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.taskTrigger.mock.invocationCallOrder[0]
     );
+    // The block is recorded before the run is asked for.
+    expect(mocks.recordBlockWrite.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.taskTrigger.mock.invocationCallOrder[0]
+    );
     // The request row counts the rows it wrote.
     expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
       data: { removal: 'requested', launch_block_rows: 1 },
@@ -554,5 +566,6 @@ describe('roster_remove_student — the removal block', () => {
     }
     expect(mocks.taskTrigger).not.toHaveBeenCalled();
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(mocks.recordBlockWrite).not.toHaveBeenCalled();
   });
 });

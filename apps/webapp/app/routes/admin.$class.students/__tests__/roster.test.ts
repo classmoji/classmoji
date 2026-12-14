@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   userFindUnique: vi.fn(),
   updateJoinLink: vi.fn(),
   writeBlockForRemoval: vi.fn(),
+  recordBlockWrite: vi.fn(),
   listBlockedForOwner: vi.fn(),
   liftBlock: vi.fn(),
   recordRefusal: vi.fn(),
@@ -74,6 +75,7 @@ vi.mock('@classmoji/services', async () => ({
     user: { findRegisteredEmails: (...a: unknown[]) => mocks.findRegisteredEmails(...a) },
     ltiBlock: {
       writeBlockForRemoval: (...a: unknown[]) => mocks.writeBlockForRemoval(...a),
+      recordBlockWrite: (...a: unknown[]) => mocks.recordBlockWrite(...a),
       listBlockedForOwner: (...a: unknown[]) => mocks.listBlockedForOwner(...a),
       liftBlock: (...a: unknown[]) => mocks.liftBlock(...a),
     },
@@ -203,6 +205,7 @@ beforeEach(() => {
   mocks.auditCreate.mockResolvedValue(undefined);
   mocks.findRegisteredEmails.mockResolvedValue(new Set<string>());
   mocks.writeBlockForRemoval.mockResolvedValue({ written: 1, keys: 0 });
+  mocks.recordBlockWrite.mockResolvedValue({ written: 1, missed: 0 });
   mocks.listBlockedForOwner.mockResolvedValue([]);
 });
 
@@ -745,7 +748,7 @@ describe('students action — removal payload', () => {
     });
   });
 
-  it('a failed removal run answers as before (the run, not the route, writes the row)', async () => {
+  it('a failed removal run keeps the block, on record, and says so (no removal row)', async () => {
     ownerWithSecrets();
     mocks.waitForRunCompletion.mockRejectedValue(new Error('Task failed'));
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -754,8 +757,15 @@ describe('students action — removal payload', () => {
 
     expect(result).toEqual({
       action: 'remove-user',
-      error: 'Failed to remove student. Please try again.',
+      error:
+        'The removal did not finish. Launches from the LMS stay blocked for this student ' +
+        'until you remove them again or let them back in.',
     });
+    expect(mocks.recordBlockWrite).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'owner-1', role: 'OWNER', tool: 'web:students.remove' }),
+      { classroomId: 'class-1', userId: 'student-1', rows: 1 }
+    );
+    expect(mocks.liftBlock).not.toHaveBeenCalled();
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
@@ -793,6 +803,10 @@ describe('students action — the removal block', () => {
     expect(mocks.writeBlockForRemoval.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.taskTrigger.mock.invocationCallOrder[0]
     );
+    // The block is recorded before the run is started.
+    expect(mocks.recordBlockWrite.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.taskTrigger.mock.invocationCallOrder[0]
+    );
   });
 
   it('starts no removal when the block cannot be written, and says so', async () => {
@@ -802,6 +816,7 @@ describe('students action — the removal block', () => {
     const result = await action(actionArgs({ user: { id: 'student-1' } }, 'removeStudent'));
 
     expect(mocks.taskTrigger).not.toHaveBeenCalled();
+    expect(mocks.recordBlockWrite).not.toHaveBeenCalled();
     expect(result).toEqual({
       action: 'remove-user',
       error: 'The student was not removed: the removal could not be saved. Please try again.',

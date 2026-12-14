@@ -166,6 +166,28 @@ export async function inviteIsStale(
   return newest !== null && invitedAt.getTime() <= newest.created_at.getTime();
 }
 
+/**
+ * Records a removal's block that wrote `rows` rows, for `actor` (nothing when
+ * none was written). The removal request writes it once the block commits and
+ * before it starts the removal run, so the block is on record whatever the
+ * run does: a run that fails or never starts leaves the block in place (the
+ * student stays enrolled, and launches stay refused until the removal goes
+ * through or the OWNER lifts it).
+ */
+export function recordBlockWrite(
+  actor: AuditActor | null,
+  { classroomId, userId, rows }: { classroomId: string; userId: string; rows: number }
+): Promise<ServiceAudit> {
+  if (rows === 0) return Promise.resolve(NO_SERVICE_AUDIT);
+  return recordForActor(actor, {
+    classroomId,
+    resourceType: 'STUDENT_ROSTER',
+    resourceId: userId,
+    action: 'UPDATE',
+    data: { user_id: userId, launch_block: 'written', rows },
+  });
+}
+
 /** Records a lift that deleted `rows` rows, for `actor` (nothing when none was deleted). */
 export function recordLift(
   actor: AuditActor | null,

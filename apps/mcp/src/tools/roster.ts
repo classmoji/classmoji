@@ -273,6 +273,16 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
         { cause: error }
       );
     }
+    // The block is on record before the run is asked for, whatever happens
+    // to it: a removal that is not started leaves the block in place.
+    noteServiceAudit(
+      ctx,
+      await ClassmojiService.ltiBlock.recordBlockWrite(serviceActor(ctx, 'roster_remove_student'), {
+        classroomId: classroom.classroomId,
+        userId: target.id,
+        rows: block.written,
+      })
+    );
 
     // Trigger the single-source-of-truth removal task with a payload built
     // ENTIRELY from resolved DB records — never from client input — and field

@@ -368,6 +368,40 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
       expect(await liftRows(ids.classY, ids.s1)).toEqual([]);
     });
 
+    it("records a removal's block for the remover, and nothing when no row was written", async () => {
+      await expect(
+        block.recordBlockWrite(ownerActor('web:students.remove'), {
+          classroomId: ids.classY,
+          userId: ids.s3,
+          rows: 2,
+        })
+      ).resolves.toEqual({ written: 1, missed: 0 });
+      await expect(
+        block.recordBlockWrite(ownerActor('web:students.remove'), {
+          classroomId: ids.classY,
+          userId: ids.s3,
+          rows: 0,
+        })
+      ).resolves.toEqual({ written: 0, missed: 0 });
+      const rows = await db.auditLog.findMany({
+        where: { classroom_id: ids.classY, resource_id: ids.s3, action: 'UPDATE' },
+        select: { user_id: true, role: true, resource_type: true, data: true },
+      });
+      expect(rows).toEqual([
+        {
+          user_id: ids.owner,
+          role: 'OWNER',
+          resource_type: 'STUDENT_ROSTER',
+          data: {
+            tool: 'web:students.remove',
+            user_id: ids.s3,
+            launch_block: 'written',
+            rows: 2,
+          },
+        },
+      ]);
+    });
+
     it('lifts and records nothing for a user with no block here', async () => {
       await expect(
         block.liftBlock({

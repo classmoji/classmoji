@@ -331,6 +331,11 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.settings.lti#withdraw': 'service:lti.withdrawInstall',
   'admin.$class.settings.lti#unbind': 'service:lti.unbindCourseLink',
   'admin.$class.settings.lti#setEmbedded': 'service:lti.setCourseLinkEmbedded',
+  // The LMS's own requests, before anyone is known: login sends the browser
+  // to the platform, launch verifies its id_token and stores a one-time
+  // ticket. What the launch then decides is recorded where it is decided.
+  'lti.login#*': 'exempt:starts an LMS launch, stores nothing',
+  'lti.launch#*': 'exempt:verifies an LMS launch and stores a one-time ticket',
 
   // ── Ask Moji: the session service records its conversations and ratings ──
   'api.ask-moji.$class.start#*': 'service:askMojiSession.start',

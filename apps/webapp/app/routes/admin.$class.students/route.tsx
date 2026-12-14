@@ -340,8 +340,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         // The removal block first, in this request: LMS launches into this
         // class stop re-enrolling the student before the run deletes the
         // membership. No block, no removal.
+        const actor = await auditActor(request, gate, 'web:students.remove');
+        let block: { written: number };
         try {
-          await ClassmojiService.ltiBlock.writeBlockForRemoval(getPrisma(), {
+          block = await ClassmojiService.ltiBlock.writeBlockForRemoval(getPrisma(), {
             classroomId: classroom.id,
             userId: membership.user.id,
             writtenBy: userId,
@@ -353,23 +355,40 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
             error: 'The student was not removed: the removal could not be saved. Please try again.',
           };
         }
-        const run = await tasks.trigger('remove_user_from_organization', {
-          payload: buildRemoveUserPayload({
-            user: {
-              id: membership.user.id,
-              login: gitUsername(identity, classroom.git_organization?.provider),
-              has_accepted_invite: membership.has_accepted_invite,
-            },
-            classroom,
-            role: 'STUDENT',
-            // The run records the removal (STUDENT_ROSTER, DELETE) for this
-            // owner once it has deleted the membership; a failed run records
-            // nothing.
-            auditActor: await auditActor(request, gate, 'web:students.remove'),
-          }),
+        // The block is on record before the run starts, whatever the run does:
+        // a run that fails leaves it in place (it is not rolled back, since a
+        // run reported failed may still have removed the student's access).
+        await ClassmojiService.ltiBlock.recordBlockWrite(actor, {
+          classroomId: classroom.id,
+          userId: membership.user.id,
+          rows: block.written,
         });
-
-        await waitForRunCompletion(run.id);
+        try {
+          const run = await tasks.trigger('remove_user_from_organization', {
+            payload: buildRemoveUserPayload({
+              user: {
+                id: membership.user.id,
+                login: gitUsername(identity, classroom.git_organization?.provider),
+                has_accepted_invite: membership.has_accepted_invite,
+              },
+              classroom,
+              role: 'STUDENT',
+              // The run records the removal (STUDENT_ROSTER, DELETE) for this
+              // owner once it has deleted the membership; a failed run records
+              // nothing.
+              auditActor: actor,
+            }),
+          });
+          await waitForRunCompletion(run.id);
+        } catch (error: unknown) {
+          console.error('removeStudent: the removal run failed:', error);
+          return {
+            action: ActionTypes.REMOVE_USER,
+            error:
+              'The removal did not finish. Launches from the LMS stay blocked for this student ' +
+              'until you remove them again or let them back in.',
+          };
+        }
 
         return {
           success: 'Removed student',
