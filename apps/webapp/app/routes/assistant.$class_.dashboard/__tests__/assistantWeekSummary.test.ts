@@ -73,6 +73,17 @@ describe('generateAssistantWeekSummary', () => {
     expect(text(clauses[0])).toBe("We're covering Recursion Patterns Thursday in class.");
   });
 
+  it('includes an assessment callout, no chip, same copy as the student summary', () => {
+    const { clauses } = generate(
+      [],
+      [],
+      [event({ title: 'Midterm', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' })]
+    );
+    const clause = clauses.find(c => text(c).includes('quiz'))!;
+    expect(text(clause)).toBe("There's a quiz on Midterm today in class.");
+    expect(clause.chip).toBeNull();
+  });
+
   it('reports a needs-attention count with a chip to the grading queue', () => {
     const { clauses } = generate([queueItem(), queueItem({ repositoryAssignmentId: 'ra2' })]);
     const clause = clauses.find(c => text(c).includes('attention'))!;

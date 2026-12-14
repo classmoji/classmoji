@@ -2,7 +2,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import type { WeekSummaryClause, WeekSummaryResult } from '~/components/features/dashboard/daybook/weekSummary';
-import { chooseClauses, plain, strong, weekMeetingClause } from '~/components/features/dashboard/daybook/weekSummaryShared';
+import { assessmentClause, chooseClauses, plain, strong, weekMeetingClause } from '~/components/features/dashboard/daybook/weekSummaryShared';
 
 export interface UnpublishedSoonItem {
   assignmentId: string;
@@ -40,7 +40,12 @@ export const generateStaffWeekSummary = (
   const meeting = weekMeetingClause(calendarEvents, today, endOfWeek);
   if (meeting) candidates.push(meeting);
 
-  // 2. Needs attention, classroom-wide (the shared predicate, not raw
+  // 2. Assessment callout: nearest ASSESSMENT from today through Saturday —
+  // same copy the student summary uses, no chip (see assessmentClause's own doc).
+  const assessment = assessmentClause(calendarEvents, today, endOfWeek);
+  if (assessment) candidates.push(assessment);
+
+  // 3. Needs attention, classroom-wide (the shared predicate, not raw
   // ungraded — the user's own correction).
   if (needsAttentionCount > 0) {
     candidates.push({
@@ -54,7 +59,7 @@ export const generateStaffWeekSummary = (
     });
   }
 
-  // 3. OWNER only: due this week, still unpublished.
+  // 4. OWNER only: due this week, still unpublished.
   if (unpublishedSoon && unpublishedSoon.length > 0) {
     const n = unpublishedSoon.length;
     candidates.push({
@@ -68,7 +73,7 @@ export const generateStaffWeekSummary = (
     });
   }
 
-  // 4. Open regrade requests, classroom-wide.
+  // 5. Open regrade requests, classroom-wide.
   if (openRegradeRequests > 0) {
     candidates.push({
       segments: [

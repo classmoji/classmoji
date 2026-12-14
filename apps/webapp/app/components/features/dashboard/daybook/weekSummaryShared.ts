@@ -101,3 +101,34 @@ export const weekMeetingClause = (
     chip: null,
   };
 };
+
+/**
+ * Upcoming-assessment callout: the nearest ASSESSMENT event from today
+ * through the end of the week, always with the "there's a quiz on X"
+ * framing, never folded into the lead sentence. Every role's summary that
+ * wants it uses this one copy (student, assistant, owner/teacher). No chip:
+ * there's no study-guide/review-tool field on a calendar event or Quiz today
+ * (confirmed against schema.prisma) — omit the chip rather than link
+ * nowhere, per the design doc's own fallback rule, until that field exists.
+ */
+export const assessmentClause = (
+  calendarEvents: WeekEvent[],
+  today: Dayjs,
+  endOfWeek: Dayjs
+): WeekSummaryClause | null => {
+  const assessment = calendarEvents
+    .filter(e => e.event_type === 'ASSESSMENT')
+    .filter(e => {
+      const day = dayOf(e.start_time);
+      return !day.isBefore(today, 'day') && !day.isAfter(endOfWeek, 'day');
+    })
+    .sort((a, b) => dayjs(a.start_time).valueOf() - dayjs(b.start_time).valueOf())[0];
+  if (!assessment) return null;
+  const isToday = dayOf(assessment.start_time).isSame(today, 'day');
+  return {
+    segments: isToday
+      ? [plain("There's a quiz on "), strong(assessment.title), plain(' today in class.')]
+      : [plain('Later this week, there’s a quiz on '), strong(assessment.title), plain('.')],
+    chip: null,
+  };
+};

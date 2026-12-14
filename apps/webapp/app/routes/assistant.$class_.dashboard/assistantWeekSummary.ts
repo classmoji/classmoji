@@ -2,7 +2,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import type { WeekSummaryClause, WeekSummaryResult } from '~/components/features/dashboard/daybook/weekSummary';
-import { chooseClauses, plain, strong, weekMeetingClause } from '~/components/features/dashboard/daybook/weekSummaryShared';
+import { assessmentClause, chooseClauses, plain, strong, weekMeetingClause } from '~/components/features/dashboard/daybook/weekSummaryShared';
 
 /** One of this grader's own assigned submissions that needs attention (see `~/utils/gradingNeedsAttention`). */
 export interface AssistantQueueItem {
@@ -43,7 +43,12 @@ export const generateAssistantWeekSummary = (
   const meeting = weekMeetingClause(calendarEvents, today, endOfWeek);
   if (meeting) candidates.push(meeting);
 
-  // 2. Needs attention: the TA's own queue, not raw "ungraded" (the user's
+  // 2. Assessment callout: nearest ASSESSMENT from today through Saturday —
+  // same copy the student summary uses, no chip (see assessmentClause's own doc).
+  const assessment = assessmentClause(calendarEvents, today, endOfWeek);
+  if (assessment) candidates.push(assessment);
+
+  // 3. Needs attention: the TA's own queue, not raw "ungraded" (the user's
   // own correction — this is the grading queue's "Needs attention" rule,
   // `~/utils/gradingNeedsAttention`).
   if (queue.length > 0) {
@@ -57,7 +62,7 @@ export const generateAssistantWeekSummary = (
     });
   }
 
-  // 3. Oldest-waiting callout: the single item that has sat longest,
+  // 4. Oldest-waiting callout: the single item that has sat longest,
   // capped to one so the summary never turns into a second queue listing.
   const oldest = [...queue].sort(
     (a, b) => dayjs(a.lastTouchedAt).valueOf() - dayjs(b.lastTouchedAt).valueOf()
@@ -75,7 +80,7 @@ export const generateAssistantWeekSummary = (
     }
   }
 
-  // 4. Open regrade requests on this grader's own assignments.
+  // 5. Open regrade requests on this grader's own assignments.
   if (openRegradeRequests.length > 0) {
     const n = openRegradeRequests.length;
     candidates.push({

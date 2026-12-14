@@ -2,7 +2,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import { dayOf, relativeDayPhrase, startOfWeek } from './week';
 import type { WeekEvent } from './WeeklyCalendarCard';
-import { chooseClauses, meetingClause, plain, strong } from './weekSummaryShared';
+import { assessmentClause, chooseClauses, meetingClause, plain, strong } from './weekSummaryShared';
 
 /**
  * The "This week in {class}" generated paragraph above the daybook spine.
@@ -66,28 +66,10 @@ export const generateWeekSummary = (
   const meeting = meetingClause(calendarEvents, today);
   if (meeting) candidates.push(meeting);
 
-  // 2. Assessment callout: nearest ASSESSMENT from today through Saturday,
-  // always with the "Are you ready?" framing, never folded into clause 1.
-  // Its chip is meant to link to a study-guide/review tool, but no such field
-  // exists on a calendar event or Quiz today (confirmed against schema.prisma)
-  // — omit the chip rather than link nowhere, per the design doc's own
-  // fallback rule, until that field exists.
-  const assessment = calendarEvents
-    .filter(e => e.event_type === 'ASSESSMENT')
-    .filter(e => {
-      const day = dayOf(e.start_time);
-      return !day.isBefore(today, 'day') && !day.isAfter(endOfWeek, 'day');
-    })
-    .sort((a, b) => dayjs(a.start_time).valueOf() - dayjs(b.start_time).valueOf())[0];
-  if (assessment) {
-    const isToday = dayOf(assessment.start_time).isSame(today, 'day');
-    candidates.push({
-      segments: isToday
-        ? [plain("There's a quiz on "), strong(assessment.title), plain(' today in class.')]
-        : [plain('Later this week, there’s a quiz on '), strong(assessment.title), plain('.')],
-      chip: null,
-    });
-  }
+  // 2. Assessment callout: nearest ASSESSMENT from today through Saturday —
+  // see assessmentClause's own doc for why it has no chip.
+  const assessment = assessmentClause(calendarEvents, today, endOfWeek);
+  if (assessment) candidates.push(assessment);
 
   // 3. Due soon: NOT_SUBMITTED, deadline within this week, soonest first,
   // capped at 2 — deliberately says "Remember to submit", never "you haven't

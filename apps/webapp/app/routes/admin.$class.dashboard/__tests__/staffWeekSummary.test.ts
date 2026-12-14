@@ -63,6 +63,33 @@ describe('generateStaffWeekSummary', () => {
     expect(clauses.some(c => text(c).startsWith("We're covering"))).toBe(false);
   });
 
+  it('includes an assessment callout, no chip, same copy as the student summary', () => {
+    const { clauses } = generate(0, 0, null, [
+      event({ title: 'Midterm', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' }),
+    ]);
+    const clause = clauses.find(c => text(c).includes('quiz'))!;
+    expect(text(clause)).toBe("There's a quiz on Midterm today in class.");
+    expect(clause.chip).toBeNull();
+  });
+
+  it('phrases a later-in-week assessment as "Later this week"', () => {
+    const { clauses } = generate(0, 0, null, [
+      event({ title: 'Midterm', event_type: 'ASSESSMENT', start_time: '2026-12-04T14:00:00' }),
+    ]);
+    const clause = clauses.find(c => text(c).includes('quiz'))!;
+    expect(text(clause)).toBe('Later this week, there’s a quiz on Midterm.');
+  });
+
+  it('puts the assessment callout right after the lead sentence, before needs-attention', () => {
+    const { clauses } = generate(5, 0, null, [
+      event({ title: 'Week 1 Lecture', start_time: '2026-12-01T10:00:00' }),
+      event({ title: 'Midterm', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' }),
+    ]);
+    expect(text(clauses[0])).toContain('Week 1 Lecture');
+    expect(text(clauses[1])).toContain('Midterm');
+    expect(text(clauses[2])).toContain('submissions');
+  });
+
   it('reports the classroom-wide needs-attention count with a chip to the grading queue', () => {
     const { clauses } = generate(5);
     const clause = clauses.find(c => text(c).includes('need attention'))!;
