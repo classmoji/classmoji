@@ -33,7 +33,7 @@ const text = (value: unknown): string | null => {
 
 /**
  * A stored `proof_launch` or `bind_launch` as label and value lines, in the
- * order its keys were written. The launch (PR 1b) writes it; this shows
+ * order its keys were written. The launch writes it; this shows
  * whatever fields it holds rather than assuming a shape.
  */
 export function launchFields(json: unknown): LaunchField[] | null {

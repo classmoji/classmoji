@@ -1,7 +1,7 @@
 /**
  * Settings → LTI (`admin.$class.settings.lti`): its own OWNER gate on the
  * loader and the action, then the LTI rule (`ltiSetupRefusal`, real here):
- *   - LTI not open to the caller (not a platform admin before Rollout): a 404,
+ *   - LTI not open to the caller (not a platform admin while `LTI_ADMINS_ONLY`): a 404,
  *     with nothing recorded;
  *   - a classroom that is not open (locked, unpublished, archived, example):
  *     refused and recorded as `feature_off`;

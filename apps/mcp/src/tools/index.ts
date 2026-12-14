@@ -172,7 +172,7 @@ export function registerAllTools(): void {
   // retry of a failed one (rows written by the import service).
   registerToolDefinition(importJobGetTool);
   registerToolDefinition(importJobRetryTool);
-  // LTI setup (OWNER; platform admins only until Rollout), as Settings → LTI:
+  // LTI setup (OWNER; platform admins only while `LTI_ADMINS_ONLY`), as Settings → LTI:
   // hidden from Ask Moji and refused under View as; the LTI service writes
   // the rows for the caller (serviceActor).
   registerToolDefinition(ltiConnectionsListTool);

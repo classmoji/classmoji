@@ -271,9 +271,9 @@ model Session {
   // Provider this session signed in with ("GITHUB" | "GITLAB"): the session's
   // mode. A GitLab session sees only GitLab classrooms and GitLab identity.
   sign_in_provider   String?
-  // A confined launch session (LTI, PR 1b): the classroom and course link it
+  // A confined launch session (LTI): the classroom and course link it
   // opened, the launching LMS user key, the test student's act-as field, and
-  // (PR 1d) the link state's nonce. Null on every other session. Not
+  // the account-link state's nonce. Null on every other session. Not
   // better-auth additional fields, so they never reach a cookie or
   // /get-session.
   lti_classroom_id   String?
@@ -997,7 +997,7 @@ model ClassroomSettings {
   // stored); the CHECK in classroom_settings_timezone is a shape floor only,
   // same reasoning as the deprecated ClassroomSite.timezone it replaces.
   timezone                     String?
-  // How a learner's name shows to other learners (LTI, PR 1b): the full name,
+  // How a learner's name shows to other learners (LTI): the full name,
   // or the first name and initial. Null = the default (first name and initial
   // with a Coursera course link, else the full name).
   learner_name_display         LearnerNameDisplay?
@@ -3720,7 +3720,7 @@ model LtiInstall {
   approved_at          DateTime?
   approved_by          String?
   disabled_at          DateTime?
-  /// Before Rollout, the only LMS user keys a Learner launch may provision.
+  /// While LTI is for platform admins only, the only LMS user keys a Learner launch may provision.
   prerollout_user_keys String[]  @default([])
   created_at           DateTime  @default(now())
   updated_at           DateTime  @default(now()) @updatedAt
@@ -3757,7 +3757,7 @@ model LtiCourseLink {
   learner_accounts     LtiLearnerAccounts
   /// Items open in the reader with no Classmoji navigation.
   embedded             Boolean            @default(true)
-  /// PR 3: Classmoji makes LMS gradebook columns.
+  /// Classmoji makes LMS gradebook columns (unused until gradebook sync exists).
   gradebook_sync       Boolean            @default(false)
   test_student_id      String?
   /// The course's grade and roster endpoints, from its latest staff launch (on
@@ -3784,7 +3784,7 @@ model LtiCourseLink {
 }
 
 /// A classroom's pairing of an LMS user key with a user. An undo or a learner's
-/// report clears its user (PR 1d). Kept after an unbind.
+/// report clears its user. Kept after an unbind.
 model LtiClassroomIdentity {
   id              String    @id @default(uuid())
   classroom_id    String

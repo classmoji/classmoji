@@ -25,7 +25,7 @@ const ALL_TABS: FolderTabDef[] = [
 
 /**
  * The settings tabs: whether the LTI tab shows. LTI setup is open to platform
- * admins only until Rollout (`ltiOpenTo`); the LTI route gates itself.
+ * admins only while `LTI_ADMINS_ONLY` (`ltiOpenTo`); the LTI route gates itself.
  */
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { userId } = await requireClassroomAdmin(request, params.class!, {

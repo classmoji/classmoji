@@ -2,7 +2,7 @@
  * The LTI setup tools (`lti_connections_list`, `lti_install_register`,
  * `lti_course_unbind`, `lti_course_link_update`), through the real registry:
  *   - OWNER only: a TEACHER is refused by the role gate, recorded;
- *   - LTI not open to the caller (not a platform admin before Rollout):
+ *   - LTI not open to the caller (not a platform admin while `LTI_ADMINS_ONLY`):
  *     answered as not found, recording nothing;
  *   - a classroom that is not open (locked, archived, example): refused and
  *     recorded as `feature_off`;

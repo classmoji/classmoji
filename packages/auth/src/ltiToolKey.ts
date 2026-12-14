@@ -1,7 +1,7 @@
 /**
  * Classmoji's own signing keys as an LTI tool (`lti_tool_keys`), published at
  * `/lti/jwks.json` for the LMSs that verify what Classmoji signs (the client
- * assertions of its service calls, PR 2). Never the jwt plugin's `jwks` table,
+ * assertions of its LMS service calls). Never the jwt plugin's `jwks` table,
  * whose keys sign MCP access tokens: a tool key is not in `getJwks`, and the MCP
  * server refuses a token it signed (it trusts the `jwks` table only).
  *

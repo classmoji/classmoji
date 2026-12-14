@@ -13,7 +13,7 @@ import {
 
 /**
  * LTI course links: an LMS course bound to a classroom by its owner's bind
- * launch (PR 1b), stored with what that launch showed (`bind_launch`: an LMS
+ * launch, stored with what that launch showed (`bind_launch`: an LMS
  * name and roles). A platform admin approves it (which sets the classroom's
  * learner-account mode from the link's, once, and removes the course's other
  * pending links), rejects (deletes) a pending one, or turns one off (its

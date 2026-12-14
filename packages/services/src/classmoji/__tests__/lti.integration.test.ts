@@ -9,8 +9,8 @@
  *     proof launch and the replay check;
  *   - course links: approval under the mode rules (classroom mode set once,
  *     a pending sibling with the other mode refuses, `classmoji` refused
- *     before PR 1d), the course's other pending links deleted, the platform
- *     row in the same transaction; an owner sees and changes only their own
+ *     while `LTI_CLASSMOJI_ACCOUNTS_READY` is off), the course's other
+ *     pending links deleted, the platform row in the same transaction; an owner sees and changes only their own
  *     classroom's links (X vs Y) and only their own installs (A vs B);
  *     unbinding ends the link's confined sessions;
  *   - the owner's gate: the admins-only flag and the classroom's state.
@@ -305,7 +305,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       await lti.approveInstall(install, ids.admin);
     });
 
-    it('refuses classmoji mode before PR 1d', async () => {
+    it('refuses classmoji mode while accounts mode is not ready', async () => {
       const l = await link(ids.classY, 'course-cm', 'classmoji');
       await expect(lti.approveCourseLink(l.id, ids.admin)).rejects.toMatchObject({
         code: 'mode_not_ready',

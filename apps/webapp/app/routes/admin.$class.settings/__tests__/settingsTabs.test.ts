@@ -1,6 +1,6 @@
 /**
  * The settings layout's loader: its own OWNER gate, and whether the LTI tab
- * shows (`ltiOpenTo`: platform admins only until Rollout).
+ * shows (`ltiOpenTo`: platform admins only while `LTI_ADMINS_ONLY`).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

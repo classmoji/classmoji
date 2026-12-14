@@ -1,7 +1,7 @@
 /**
  * The LTI registry: platforms (LMSs Classmoji accepts launches from), installs
  * (one client ID + deployment ID registered on a platform) and course links
- * (one LMS course bound to one classroom). The launch itself (PR 1b) reads
+ * (one LMS course bound to one classroom). The launch itself reads
  * these; this module holds the rules for writing them.
  *
  * WHO
@@ -12,8 +12,8 @@
  *     OWNER of an active, non-archived, non-example classroom
  *     (`ltiSetupRefusal`, read by the webapp's `admin.$class.settings.lti` and
  *     the MCP's `lti_*` tools), each change with its `audit_logs` row for the
- *     caller's actor (`LTI_CONNECTION`). Binding a course is launch-only (PR 1b).
- *   - Until Rollout, LTI is for platform admins only (`LTI_ADMINS_ONLY`).
+ *     caller's actor (`LTI_CONNECTION`). Binding a course is launch-only.
+ *   - While `LTI_ADMINS_ONLY` is on, LTI is for platform admins only.
  *
  * The LMS user key (`ltiUserKey`) names one LMS user everywhere.
  */
@@ -31,12 +31,12 @@ import {
 import { bumpSessionEpoch } from './sessionEpoch.ts';
 import { isPlatformAdminId } from './staffPowers.ts';
 
-// ─── Flags (in code until Rollout) ────────────────────────────────────────────
+// ─── Flags (in code) ──────────────────────────────────────────────────────────
 
 /** LTI setup is open to platform admins only. */
 export const LTI_ADMINS_ONLY = true;
 
-/** Classmoji-accounts mode (PR 1d) can be approved. */
+/** Classmoji-accounts mode can be approved (off until account linking exists). */
 export const LTI_CLASSMOJI_ACCOUNTS_READY = false;
 
 /** Whether `userId` may see and use LTI setup. */
@@ -425,7 +425,7 @@ const ID_TEXT = /^[\x21-\x7e]{1,255}$/;
 
 /**
  * An OWNER registers a client ID + deployment ID on a platform, awaiting its
- * proof launch (PR 1b). Several owners may register the same one; the first
+ * proof launch. Several owners may register the same one; the first
  * proof launch wins. Refused when a proven install already holds it, and past
  * the pending caps per owner and per client address. Writes the audit row for
  * `actor` in `classroomId` (the classroom whose settings it was made from).
@@ -550,7 +550,10 @@ export async function deleteInstall(
 
 const USER_KEY_TEXT = /^[^\s|]{1,255}(?:\|[^\s|]{1,255}){1,2}$/;
 
-/** Before Rollout, the only LMS user keys a Learner launch may provision. One per line. */
+/**
+ * While LTI is for platform admins only, the only LMS user keys a Learner launch may provision.
+ * One per line.
+ */
 export function parsePrerolloutKeys(text: string): string[] | null {
   const keys = [
     ...new Set(
@@ -598,7 +601,8 @@ export const listCourseLinksForAdmin = (db: Db = getPrisma()) =>
  * that), and deletes the course's other pending links. Refused while its
  * install is not approved, while another pending link of the classroom
  * requests a different mode, for `classmoji` while any link of the classroom
- * is not on a `canvas` platform, and for `classmoji` until PR 1d.
+ * is not on a `canvas` platform, and for `classmoji` while
+ * `LTI_CLASSMOJI_ACCOUNTS_READY` is off.
  */
 export async function approveCourseLink(
   id: string,

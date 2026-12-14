@@ -13,10 +13,10 @@ import {
 
 /**
  * LTI installs: a client ID + deployment ID an owner registered on a platform.
- * Its first launch proves it (PR 1b) and stores what that launch showed
+ * Its first launch proves it and stores what that launch showed
  * (`proof_launch`: an LMS name and roles); a platform admin then approves it,
  * which the service refuses while the platform has no login-replay check.
- * Before Rollout, its pre-rollout LMS user keys are the only learners a
+ * While LTI is for platform admins only, its pre-rollout LMS user keys are the only learners a
  * launch may provision.
  *
  * The list names LMS users (the proof launches) and registrants, so each load

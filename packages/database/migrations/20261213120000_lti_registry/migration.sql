@@ -1,4 +1,4 @@
--- LTI 1.3 registry (PR 1a): platforms, installs, course links, identities,
+-- LTI 1.3 registry: platforms, installs, course links, identities,
 -- launch blocks, counters, tool keys and used nonces; the confined-session
 -- fields on sessions; users.lti_created_at and users.session_epoch (better-auth's
 -- cookie cache version); verifications.attempts for address codes; the

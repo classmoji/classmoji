@@ -7,7 +7,7 @@
  *
  * WHO: the OWNER (the registry's role gate), then the one rule the web screen
  * reads too, `ltiSetupRefusal`:
- *   - `not_available` (platform admins only until Rollout): answered as not
+ *   - `not_available` (platform admins only while `LTI_ADMINS_ONLY`): answered as not
  *     found, recording nothing;
  *   - `classroom_not_open` (not ACTIVE, archived or an example): refused and
  *     recorded as `feature_off`.

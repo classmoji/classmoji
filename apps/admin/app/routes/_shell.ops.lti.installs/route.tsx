@@ -79,7 +79,7 @@ const InstallActions = ({ row }: { row: InstallRow }) => {
   );
 };
 
-/** The LMS user keys a Learner launch may provision before Rollout. */
+/** The LMS user keys a Learner launch may provision while LTI is for platform admins only. */
 const PrerolloutKeys = ({ row }: { row: InstallRow }) => {
   const fetcher = useFetcher<Result>();
   return (
@@ -160,8 +160,8 @@ const LtiInstalls = () => {
     <Sheet className="min-h-[calc(100vh-14rem)]">
       <p className="text-xs text-ink-3 mb-3 px-1">
         Client and deployment IDs owners registered. The first launch proves one; approve it once
-        that launch shows the registrant on the expected LMS. Before Rollout, only the listed
-        learners can launch into it.
+        that launch shows the registrant on the expected LMS. While LTI is for platform admins only,
+        only the listed learners can launch into it.
       </p>
       {rows.length === 0 ? (
         <Empty title="No installs yet" hint="They appear here once an owner registers one." />
