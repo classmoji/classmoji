@@ -7,6 +7,7 @@ import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
+import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import PageTitle from '~/components/ui/display/PageTitle';
 import { needsAttention } from '~/utils/gradingNeedsAttention';
 import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
@@ -145,9 +146,11 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
         };
       });
 
-    // This viewer's own browsing history — not other people's data, so no
-    // audit row (Ship Runbook: "A user reading their own state on a normal
-    // page load is not logged").
+    // This viewer's own browsing history — not other people's data outside
+    // View as, so no audit row there (Ship Runbook: "A user reading their
+    // own state on a normal page load is not logged"). Under View as it
+    // genuinely is someone else's browsing history, and is audited below,
+    // same as the page reader's own ticks/unlocks are.
     const recentlyViewed = await ClassmojiService.resourceView.getRecentlyViewedByUser({
       userId,
       classroomId: classroom.id,
@@ -155,7 +158,16 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       classSlug: classSlug!,
       pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
       slidesUrl: process.env.SLIDES_URL || 'http://localhost:6500',
+      // Same canSeeDrafts precedent the calendar fetch above uses.
+      includeDrafts: true,
     });
+    if (await requestImpersonator(request)) {
+      await recordView(request, gate, {
+        resourceType: 'DASHBOARD',
+        tool: 'web:dashboard.recently_viewed',
+        data: { count: recentlyViewed.length },
+      });
+    }
 
     // Classroom-wide open regrade requests — the same scope every teaching-
     // team role already sees on the dedicated regrade-requests page.

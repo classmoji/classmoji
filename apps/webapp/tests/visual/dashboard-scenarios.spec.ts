@@ -84,13 +84,11 @@ interface ScenarioSpec {
   /**
    * role -> a FolderTabBar tab button's exact accessible name to click before
    * checking/screenshotting, for a scenario whose entire point lives behind a
-   * non-default tab (e.g. StaffAndStudentsCard defaults to "Assistants", not
-   * "At risk"; ReposTeamCard defaults to "Repos", not "Team";
-   * FeedbackResubmitCard defaults to "Feedback", not "Regrade/Resubmit") —
-   * without this, the capture only ever shows each card's default tab and the
-   * scenario's actual content is invisible in both the checks and the
-   * screenshot. Re-clicked after every `setTheme` call, since that reloads
-   * the page and resets tab state back to default.
+   * non-default tab (e.g. FeedbackResubmitCard defaults to "Feedback", not
+   * "Regrade/Resubmit") — without this, the capture only ever shows each
+   * card's default tab and the scenario's actual content is invisible in both
+   * the checks and the screenshot. Re-clicked after every `setTheme` call,
+   * since that reloads the page and resets tab state back to default.
    */
   activateTab?: (role: Role) => string | undefined;
 }
@@ -124,9 +122,11 @@ const SCENARIOS: ScenarioSpec[] = [
         : { expect: ['Binary Search Assignment', 'still a draft'] } },
   { name: 'student-recent-grades', roles: ['student'],
     checks: () => ({ expect: ['Linked List Assignment', 'Quiz 1: Arrays'] }) },
+  // The "Team" tab and its formed-team row were ReposTeamCard's, which no
+  // longer renders here (replaced by RecentlyViewedCard) — only the week
+  // summary's own "needs a team" clause is left to check.
   { name: 'student-team-formation', roles: ['student'],
-    checks: () => ({ expect: ['Team Formed', 'Choose a team for Group Project'] }),
-    activateTab: () => 'Team' },
+    checks: () => ({ expect: ['Choose a team for Group Project'] }) },
   { name: 'student-regrade-requests', roles: ['student'],
     checks: () => ({ expect: ['Sorting Assignment'] }),
     activateTab: () => 'Regrade/Resubmit' },
@@ -138,9 +138,11 @@ const SCENARIOS: ScenarioSpec[] = [
   { name: 'grading-queue-empty', roles: ['assistant', 'owner', 'teacher'],
     checks: () => ({ expect: ['caught up'] }) },
   { name: 'grading-queue-full', roles: ['assistant', 'owner', 'teacher'] },
-  { name: 'at-risk-populated', roles: ['owner', 'teacher'],
-    checks: () => ({ expect: ['Dev Student 2'] }),
-    activateTab: () => 'At risk' },
+  // The "At risk" tab was StaffAndStudentsCard's, which no longer renders
+  // here (replaced by RecentlyViewedCard) — nothing on this screen surfaces
+  // at-risk students anymore, so there's nothing left to check; the seeded
+  // data is still captured as a screenshot for visual review.
+  { name: 'at-risk-populated', roles: ['owner', 'teacher'] },
   { name: 'assistants-multiple', roles: ['owner', 'teacher'],
     checks: () => ({ expect: ['Dev TA 2'] }) },
   { name: 'assistants-none', roles: ['owner', 'teacher'] },

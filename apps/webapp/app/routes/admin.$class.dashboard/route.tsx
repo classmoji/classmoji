@@ -7,6 +7,7 @@ import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider } from '@classmoji/services';
 import { requireClassroomStaff } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
+import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import { needsAttention } from '~/utils/gradingNeedsAttention';
 import { BannerDismissButton, PageTitle } from '~/components';
 import ActiveClassLimitNotice, {
@@ -131,9 +132,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         ClassmojiService.gitRepoAssignment.findByClassroomId(classroom.id),
         ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
         ClassmojiService.module.listModuleContentsForClassroom(classroom.id),
-        // This viewer's own browsing history — not other people's data, so
-        // no audit row (Ship Runbook: "A user reading their own state on a
-        // normal page load is not logged").
+        // This viewer's own browsing history — not other people's data
+        // outside View as, so no audit row there (Ship Runbook: "A user
+        // reading their own state on a normal page load is not logged").
+        // Under View as it genuinely is someone else's browsing history, and
+        // is audited below, same as the page reader's own ticks/unlocks are.
         ClassmojiService.resourceView.getRecentlyViewedByUser({
           userId,
           classroomId: classroom.id,
@@ -141,6 +144,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
           classSlug: classSlug!,
           pagesUrl,
           slidesUrl,
+          // Owner/teacher: same canSeeDrafts precedent the calendar fetch above uses.
+          includeDrafts: true,
         }),
       ]);
 
@@ -151,6 +156,17 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       tool: 'web:dashboard.view',
       data: { submissions: submissions.length },
     });
+
+    // Recently viewed is the signed-in user's own state, so it is audited
+    // only under View as — there, it is a staff read of someone else's real
+    // browsing history.
+    if (await requestImpersonator(request)) {
+      await recordView(request, gate, {
+        resourceType: 'DASHBOARD',
+        tool: 'web:dashboard.recently_viewed',
+        data: { count: recentlyViewed.length },
+      });
+    }
 
     const weekEvents: WeekEvent[] = weekEventsRaw.map(e => ({
       id: String(e.id),

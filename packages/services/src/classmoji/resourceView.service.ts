@@ -420,6 +420,7 @@ export async function getRecentlyViewedByUser({
   classSlug,
   pagesUrl,
   slidesUrl,
+  includeDrafts,
   limit = 6,
 }: {
   userId: string;
@@ -428,6 +429,14 @@ export async function getRecentlyViewedByUser({
   classSlug: string;
   pagesUrl: string;
   slidesUrl: string;
+  /**
+   * Whether this viewer's own role may see draft/unpublished content (the
+   * teaching team) — required, no default, so a caller must decide it from
+   * its own gate rather than risk a student seeing a title that's since been
+   * taken back to draft. A STUDENT never does, even for something they
+   * genuinely opened before it was pulled back.
+   */
+  includeDrafts: boolean;
   limit?: number;
 }): Promise<RecentlyViewedItem[]> {
   const rows = await getPrisma().resourceView.findMany({
@@ -462,31 +471,51 @@ export async function getRecentlyViewedByUser({
   const [pages, slides, assignments, quizzes, forms] = await Promise.all([
     idsByKind.page.length
       ? getPrisma().page.findMany({
-          where: { id: { in: idsByKind.page }, classroom_id: classroomId },
+          where: {
+            id: { in: idsByKind.page },
+            classroom_id: classroomId,
+            is_draft: includeDrafts ? undefined : false,
+          },
           select: { id: true, title: true },
         })
       : [],
     idsByKind.slide.length
       ? getPrisma().slide.findMany({
-          where: { id: { in: idsByKind.slide }, classroom_id: classroomId },
+          where: {
+            id: { in: idsByKind.slide },
+            classroom_id: classroomId,
+            is_draft: includeDrafts ? undefined : false,
+          },
           select: { id: true, title: true },
         })
       : [],
     idsByKind.assignment.length
       ? getPrisma().assignment.findMany({
-          where: { id: { in: idsByKind.assignment }, module: { classroom_id: classroomId } },
+          where: {
+            id: { in: idsByKind.assignment },
+            module: { classroom_id: classroomId },
+            is_published: includeDrafts ? undefined : true,
+          },
           select: { id: true, title: true, type: true },
         })
       : [],
     idsByKind.quiz.length
       ? getPrisma().quiz.findMany({
-          where: { id: { in: idsByKind.quiz }, classroom_id: classroomId },
+          where: {
+            id: { in: idsByKind.quiz },
+            classroom_id: classroomId,
+            status: includeDrafts ? undefined : { not: 'DRAFT' },
+          },
           select: { id: true, name: true },
         })
       : [],
     idsByKind.form.length
       ? getPrisma().form.findMany({
-          where: { slug: { in: idsByKind.form }, classroom_id: classroomId },
+          where: {
+            slug: { in: idsByKind.form },
+            classroom_id: classroomId,
+            status: includeDrafts ? undefined : { not: 'DRAFT' },
+          },
           select: { slug: true, title: true },
         })
       : [],
