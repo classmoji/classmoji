@@ -10,6 +10,11 @@ const loadQuizzesVisibleMock = vi.fn();
 const listForStudentMock = vi.fn();
 const listPublishedAssignmentsMock = vi.fn();
 const recentlyViewedMock = vi.fn().mockResolvedValue([]);
+const recordViewMock = vi.fn();
+
+vi.mock('~/utils/viewAudit.server', () => ({
+  recordView: (...a: unknown[]) => recordViewMock(...a),
+}));
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
@@ -529,5 +534,40 @@ describe('student dashboard loader — repositories (Repos tab + repo-only daybo
     const data = await (await loader(loaderArgs())).data;
 
     expect(data.isRepoOnly).toBe(false);
+  });
+});
+
+describe('student dashboard loader — View as audit for Recently Viewed', () => {
+  it('writes no VIEW row for the signed-in student’s own history', async () => {
+    recentlyViewedMock.mockResolvedValue([{ kind: 'page', id: 'p1', title: 'Intro' }]);
+
+    await (await loader(loaderArgs())).data;
+
+    expect(recordViewMock).not.toHaveBeenCalled();
+  });
+
+  it('under View as, records a DASHBOARD VIEW row naming the viewed-as count', async () => {
+    const { rememberSessionImpersonator } = await import('@classmoji/auth/request-impersonator');
+    recentlyViewedMock.mockResolvedValue([
+      { kind: 'page', id: 'p1', title: 'Intro' },
+      { kind: 'assignment', id: 'a1', title: 'PS1' },
+    ]);
+    const request = new Request('http://localhost/student/test-class/dashboard');
+    rememberSessionImpersonator(request, {
+      userId: 'student-1',
+      session: { session: { impersonatedBy: 'admin-1' } },
+    });
+
+    await (await loader({ params: { class: 'test-class' }, request } as unknown as Parameters<typeof loader>[0])).data;
+
+    expect(recordViewMock).toHaveBeenCalledWith(
+      request,
+      {
+        userId: 'student-1',
+        classroom: expect.objectContaining({ id: 'class-1' }),
+        membership: { role: 'STUDENT', letter_grade: null },
+      },
+      { resourceType: 'DASHBOARD', tool: 'web:dashboard.recently_viewed', data: { count: 2 } }
+    );
   });
 });
