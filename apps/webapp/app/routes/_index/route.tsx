@@ -23,6 +23,18 @@ import type { Route } from './+types/route';
  */
 const REDIRECT_PARAM_MAX_LENGTH = 1024;
 
+/**
+ * The sign-in page is never framed, so no other site (an LMS page among them)
+ * can show it inside its own. The loader's headers (a sign-out's cookies) are
+ * kept.
+ */
+export const headers: Route.HeadersFunction = ({ loaderHeaders }) => {
+  const out = new Headers(loaderHeaders);
+  out.set('X-Frame-Options', 'DENY');
+  out.set('Content-Security-Policy', "frame-ancestors 'none'");
+  return out;
+};
+
 export const loader = async ({ request }: Route.LoaderArgs) => {
   const url = new URL(request.url);
 

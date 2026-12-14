@@ -85,6 +85,15 @@ describe('landing loader, confined launch session', () => {
     await expect(load()).rejects.toThrow('database down');
   });
 
+  it('is never framed and keeps the loader headers', async () => {
+    const { headers } = await import('../route.tsx');
+    const loaderHeaders = new Headers({ 'Set-Cookie': 'classmoji.session_token=; Max-Age=0' });
+    const out = new Headers(headers({ loaderHeaders } as never));
+    expect(out.get('X-Frame-Options')).toBe('DENY');
+    expect(out.get('Content-Security-Policy')).toBe("frame-ancestors 'none'");
+    expect(out.get('Set-Cookie')).toContain('classmoji.session_token=');
+  });
+
   it('still sends a whole session to the picker', async () => {
     mocks.getSession.mockResolvedValue({ user: { id: 'user-1' }, session: { id: 's-1' } });
 
