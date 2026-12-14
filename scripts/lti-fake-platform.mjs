@@ -50,8 +50,30 @@
  *    keyed by its issuer ($PLATFORM): a new tunnel address is a new platform.
  *
  * 5. Open $PLATFORM in a browser, pick a user and a role, and press Launch. A
- *    learner lands on the class (or the page named by its slug); an
- *    instructor goes to the class, through the sign-in page when signed out.
+ *    learner lands on the class (or the page or assignment named by its
+ *    slug); an instructor goes to the class, through the sign-in page when
+ *    signed out.
+ *
+ * ── Grades (LTI Advantage AGS) ──────────────────────────────────────────────
+ *
+ * Each launch carries the AGS claim (unless "Send a line item" is unticked):
+ * the score scope and a line item per resource link on this server. A learner
+ * launch of a page or an assignment makes the webapp record a grade target;
+ * from then on its `lti-grade-sync` task asks this server for a token
+ * (`POST /token`: client credentials, with a client assertion this server
+ * checks against the webapp's key set at $TOOL/lti/jwks.json) and posts
+ * scores to `<line item>/scores`. Every score received is listed at
+ * $PLATFORM/scores (newest first) and printed on this server's console.
+ *
+ * The task runs on Trigger.dev: the webapp needs TRIGGER_SECRET_KEY, and a
+ * worker (`npm run trigger:dev`, on the same local database) must be running,
+ * or nothing is posted. The worker reaches this server through its tunnel,
+ * like the webapp. The AGS client is also tested against this server
+ * without tunnels (packages/services ltiFakePlatform.test.ts).
+ *
+ * `--refuse <sub>` answers 403 to every score for that LMS user (an auditor
+ * who cannot be graded); `--fail-scores <n>` answers 503 to the next n score
+ * posts (to see the task retry).
  *
  * Without tunnels (`--tool http://localhost:3030 --public http://localhost:7810`,
  * `WEBAPP_URL=http://localhost:3030`, the platform seeded with that issuer)
@@ -61,7 +83,8 @@
  *
  * Options (serve): --port (7810), --client (fake-client), --deployment
  * (fake-deployment), --course (fake-course), --kind (other | canvas |
- * coursera; the product family code it sends). Options (seed): the same
+ * coursera; the product family code it sends), --refuse <sub> (repeatable),
+ * --fail-scores <n>. Options (seed): the same
  * --client, --deployment, --course and --kind, plus --owner <user id> (the
  * classroom's first owner when left out).
  *
@@ -70,9 +93,14 @@
 
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { pathToFileURL } from 'node:url';
+import { createRemoteJWKSet, exportJWK, generateKeyPair, jwtVerify, SignJWT } from 'jose';
 
 const LTI = 'https://purl.imsglobal.org/spec/lti/claim/';
+const AGS_CLAIM = 'https://purl.imsglobal.org/spec/lti-ags/claim/endpoint';
+const AGS_SCOPE = 'https://purl.imsglobal.org/spec/lti-ags/scope/';
+const SCORE_SCOPE = `${AGS_SCOPE}score`;
+const SCORE_TYPE = 'application/vnd.ims.lis.v1.score+json';
 const ROLES = {
   learner: ['http://purl.imsglobal.org/vocab/lis/v2/membership#Learner'],
   instructor: ['http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor'],
@@ -85,7 +113,7 @@ const FAMILY = { other: null, canvas: 'canvas', coursera: 'Coursera' };
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
-  const options = { learner: [] };
+  const options = { learner: [], refuse: [] };
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (!arg.startsWith('--')) continue;
@@ -96,6 +124,7 @@ function parseArgs(argv) {
     }
     const value = rest[++i];
     if (name === 'learner') options.learner.push(value);
+    else if (name === 'refuse') options.refuse.push(value);
     else options[name] = value;
   }
   return { command, options };
@@ -119,7 +148,28 @@ const userKey = (platformId, sub) => `${platformId}|${keyPart(sub)}`;
 
 // ─── serve ────────────────────────────────────────────────────────────────────
 
-async function serve(options) {
+/** Reads a request body (at most 64 KiB). */
+const readBody = req =>
+  new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > 64 * 1024) {
+        reject(new Error('body too large'));
+        req.destroy();
+      } else chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+
+/**
+ * The fake platform. Returns the http server once it listens. `toolJwks`
+ * (tests) is the webapp's key set as an object, instead of fetching
+ * `<tool>/lti/jwks.json`; `scores` collects every score received.
+ */
+export async function serve(options, { toolJwks, scores = [] } = {}) {
   const tool = origin(options.tool);
   const issuer = origin(options.public);
   if (!tool || !issuer) {
@@ -141,6 +191,19 @@ async function serve(options) {
   const launchUrl = `${tool}/lti/launch`;
   /** Pending launches by login hint: who to sign for. */
   const pending = new Map();
+  /** Access tokens this server issued, with their expiry (ms). */
+  const tokens = new Map();
+  const refused = new Set(options.refuse ?? []);
+  let failScores = Number(options['fail-scores'] ?? 0);
+  const tokenUrl = `${issuer}/token`;
+  const toolKeys = toolJwks
+    ? async (header, token) => {
+        const { createLocalJWKSet } = await import('jose');
+        return createLocalJWKSet(toolJwks)(header, token);
+      }
+    : createRemoteJWKSet(new URL(`${tool}/lti/jwks.json`));
+  const lineitemUrl = (course, resourceLinkId) =>
+    `${issuer}/api/lti/courses/${encodeURIComponent(course)}/line_items/${encodeURIComponent(resourceLinkId)}`;
 
   const send = (res, status, body, type = 'text/html; charset=utf-8', extra = {}) => {
     res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', ...extra });
@@ -157,9 +220,112 @@ async function serve(options) {
 <label>Role <select name="role"><option>learner</option><option>instructor</option><option>test-student</option></select></label>
 <label>Course (context id) <input name="course" value="${escapeHtml(defaultCourse)}"></label>
 <label>Page slug (optional) <input name="page" value=""></label>
+<label>Assignment slug (optional) <input name="assignment" value=""></label>
+<label><input type="checkbox" name="ags" value="1" checked> Send a line item (grades)</label>
 <label>Act-as field (Canvas only; empty means not acting) <input name="acting" value=""></label>
 <button>Launch</button>
-</form>`;
+</form>
+<p><a href="/scores">Scores received</a></p>`;
+
+  const scoresPage = () => `<!doctype html><meta charset="utf-8"><title>Fake LMS scores</title>
+<meta http-equiv="refresh" content="5">
+<style>body{font:15px system-ui;margin:2rem}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.3rem .6rem;text-align:left}</style>
+<h1>Scores received</h1><p><a href="/">Launch</a> · refreshes every 5 s</p>
+${
+  scores.length === 0
+    ? '<p>None yet.</p>'
+    : `<table><tr><th>Received</th><th>Line item</th><th>LMS user</th><th>Score</th><th>Progress</th><th>Timestamp</th><th>Answer</th></tr>${[
+        ...scores,
+      ]
+        .reverse()
+        .map(
+          s =>
+            `<tr><td>${escapeHtml(s.receivedAt)}</td><td>${escapeHtml(s.lineitem)}</td><td>${escapeHtml(s.userId)}</td><td>${escapeHtml(
+              s.scoreGiven === undefined ? '(cleared)' : `${s.scoreGiven} / ${s.scoreMaximum}`
+            )}</td><td>${escapeHtml(`${s.activityProgress} / ${s.gradingProgress}`)}</td><td>${escapeHtml(s.timestamp)}</td><td>${s.status}</td></tr>`
+        )
+        .join('')}</table>`
+}`;
+
+  /** `POST /token`: client credentials with a client assertion signed by the tool's key. */
+  const issueToken = async (req, res) => {
+    const form = new URLSearchParams(await readBody(req));
+    if (form.get('grant_type') !== 'client_credentials') {
+      return send(
+        res,
+        400,
+        JSON.stringify({ error: 'unsupported_grant_type' }),
+        'application/json'
+      );
+    }
+    if (
+      form.get('client_assertion_type') !== 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'
+    ) {
+      return send(res, 400, JSON.stringify({ error: 'invalid_client' }), 'application/json');
+    }
+    const scope = (form.get('scope') ?? '').split(' ').filter(Boolean);
+    if (!scope.includes(SCORE_SCOPE)) {
+      return send(res, 400, JSON.stringify({ error: 'invalid_scope' }), 'application/json');
+    }
+    try {
+      await jwtVerify(form.get('client_assertion') ?? '', toolKeys, {
+        issuer: clientId,
+        subject: clientId,
+        audience: tokenUrl,
+        algorithms: ['RS256'],
+        maxTokenAge: '10m',
+      });
+    } catch (error) {
+      console.error(
+        '[fake-lms] client assertion refused:',
+        error instanceof Error ? (error.code ?? error.message) : error
+      );
+      return send(res, 401, JSON.stringify({ error: 'invalid_client' }), 'application/json');
+    }
+    const token = randomBytes(24).toString('base64url');
+    tokens.set(token, Date.now() + 3600_000);
+    console.log('[fake-lms] issued an access token for the score scope');
+    return send(
+      res,
+      200,
+      JSON.stringify({
+        access_token: token,
+        token_type: 'Bearer',
+        expires_in: 3600,
+        scope: SCORE_SCOPE,
+      }),
+      'application/json'
+    );
+  };
+
+  /** `POST <line item>/scores`: one score for one LMS user. */
+  const receiveScore = async (req, res, lineitem) => {
+    const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+    if (!bearer || !((tokens.get(bearer) ?? 0) > Date.now())) {
+      return send(res, 401, 'unknown or expired token', 'text/plain');
+    }
+    if ((req.headers['content-type'] ?? '').split(';')[0].trim() !== SCORE_TYPE) {
+      return send(res, 415, `expected ${SCORE_TYPE}`, 'text/plain');
+    }
+    let body;
+    try {
+      body = JSON.parse(await readBody(req));
+    } catch {
+      return send(res, 400, 'not JSON', 'text/plain');
+    }
+    let status = 200;
+    if (failScores > 0) {
+      failScores -= 1;
+      status = 503;
+    } else if (refused.has(body.userId)) status = 403;
+    const row = { receivedAt: new Date().toISOString(), lineitem, ...body, status };
+    scores.push(row);
+    console.log(
+      `[fake-lms] score ${status}: ${body.userId} → ${body.scoreGiven === undefined ? '(cleared)' : `${body.scoreGiven}/${body.scoreMaximum}`} on ${lineitem}`
+    );
+    // Coursera answers a score with an empty text/plain 200.
+    return send(res, status, '', 'text/plain');
+  };
 
   const server = createServer(async (req, res) => {
     try {
@@ -168,6 +334,13 @@ async function serve(options) {
         return send(res, 200, JSON.stringify(jwks), 'application/json');
       }
       if (url.pathname === '/') return send(res, 200, startPage());
+      if (url.pathname === '/scores' && req.method === 'GET') return send(res, 200, scoresPage());
+      if (url.pathname === '/token' && req.method === 'POST') return issueToken(req, res);
+      const scoreMatch = /^(\/api\/lti\/courses\/[^/]+\/line_items\/[^/]+)\/scores$/.exec(
+        url.pathname
+      );
+      if (scoreMatch && req.method === 'POST')
+        return receiveScore(req, res, `${issuer}${scoreMatch[1]}`);
 
       if (url.pathname === '/start') {
         const role = url.searchParams.get('role') ?? 'learner';
@@ -179,6 +352,8 @@ async function serve(options) {
           roles: ROLES[role],
           course: url.searchParams.get('course') || defaultCourse,
           page: url.searchParams.get('page') || '',
+          assignment: url.searchParams.get('assignment') || '',
+          ags: url.searchParams.get('ags') === '1',
           acting: url.searchParams.get('acting') || '',
           at: Date.now(),
         });
@@ -212,6 +387,8 @@ async function serve(options) {
 
         const custom = {};
         if (who.page) custom.page = who.page;
+        if (who.assignment) custom.assignment = who.assignment;
+        const resourceLinkId = `rl-${who.page ? `page-${who.page}` : who.assignment ? `assignment-${who.assignment}` : 'home'}`;
         if (kind === 'canvas')
           custom.masquerading_user = who.acting || '$Canvas.masqueradingUser.userId';
         const family = FAMILY[kind];
@@ -224,7 +401,16 @@ async function serve(options) {
           [`${LTI}deployment_id`]: deploymentId,
           [`${LTI}target_link_uri`]: launchUrl,
           [`${LTI}context`]: { id: who.course, title: `Fake course ${who.course}` },
-          [`${LTI}resource_link`]: { id: `rl-${who.page || 'home'}` },
+          [`${LTI}resource_link`]: { id: resourceLinkId },
+          ...(who.ags
+            ? {
+                [AGS_CLAIM]: {
+                  scope: [`${AGS_SCOPE}lineitem`, `${AGS_SCOPE}result.readonly`, SCORE_SCOPE],
+                  lineitems: `${issuer}/api/lti/courses/${encodeURIComponent(who.course)}/line_items`,
+                  lineitem: lineitemUrl(who.course, resourceLinkId),
+                },
+              }
+            : {}),
           [`${LTI}roles`]: who.roles,
           [`${LTI}custom`]: custom,
           [`${LTI}tool_platform`]: family
@@ -255,10 +441,12 @@ async function serve(options) {
     }
   });
 
-  server.listen(port, () => {
-    console.log(`[fake-lms] serving on http://localhost:${port} as ${issuer}`);
-    console.log(`[fake-lms] key set: ${issuer}/jwks.json; start a launch at ${issuer}/`);
-  });
+  await new Promise(resolve => server.listen(port, resolve));
+  console.log(`[fake-lms] serving on http://localhost:${server.address().port} as ${issuer}`);
+  console.log(
+    `[fake-lms] key set: ${issuer}/jwks.json; start a launch at ${issuer}/; scores at ${issuer}/scores`
+  );
+  return server;
 }
 
 // ─── seed ─────────────────────────────────────────────────────────────────────
@@ -382,12 +570,15 @@ UPDATE classrooms SET lti_learner_accounts = 'lms_only' WHERE id = '<classroom i
 
 // ─── main ─────────────────────────────────────────────────────────────────────
 
-const { command, options } = parseArgs(process.argv.slice(2));
-if (command === 'serve') await serve(options);
-else if (command === 'seed') await seed(options);
-else {
-  console.log(
-    'Usage: node scripts/lti-fake-platform.mjs serve|seed [options] (see the header comment)'
-  );
-  process.exit(command ? 1 : 0);
+// Run as a script only: a test imports `serve`.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { command, options } = parseArgs(process.argv.slice(2));
+  if (command === 'serve') await serve(options);
+  else if (command === 'seed') await seed(options);
+  else {
+    console.log(
+      'Usage: node scripts/lti-fake-platform.mjs serve|seed [options] (see the header comment)'
+    );
+    process.exit(command ? 1 : 0);
+  }
 }
