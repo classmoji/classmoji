@@ -63,6 +63,18 @@ const NOTICES: Record<string, { title: string; body: string }> = {
     title: "This account can't open the class here",
     body: 'Ask your instructor.',
   },
+  not_joined: {
+    title: "You didn't join",
+    body: 'Open the class from Canvas again whenever you want to join.',
+  },
+  signed_in_as_other: {
+    title: 'You signed in as someone else',
+    body: 'Sign out of Classmoji, then open the class from Canvas again to sign in as the linked account.',
+  },
+  reported: {
+    title: 'Account unlinked',
+    body: 'Open the class from Canvas again to link your own Classmoji account.',
+  },
 };
 
 const LtiNotice = () => {
