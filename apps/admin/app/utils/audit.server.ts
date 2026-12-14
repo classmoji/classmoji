@@ -58,6 +58,7 @@ export interface PlatformAuditEntry {
     | 'gitlab_instance.reject'
     | 'gitlab_instance.toggle'
     | 'gitlab_instance.credentials'
+    | 'address.support_change.issue'
     | LtiAuditAction;
   targetType:
     | 'user'

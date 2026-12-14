@@ -1,14 +1,26 @@
-import { useState } from 'react';
-import { Link, useLoaderData } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useFetcher, useLoaderData } from 'react-router';
 import { IconCopy } from '@tabler/icons-react';
 import { Pill } from '@classmoji/ui-components';
-import { Avatar, BTN_XS, Empty, PageHeader, Panel, RolePill, StatusPills } from '~/components/ui';
+import {
+  Avatar,
+  BTN_PRIMARY_XS,
+  BTN_XS,
+  Empty,
+  PageHeader,
+  Panel,
+  RolePill,
+  StatusPills,
+} from '~/components/ui';
+import { ActionError, INPUT_CLASS } from '~/components/lti';
 import { ViewAsButton } from '~/components/ViewAsButton';
 import { useNow } from '~/hooks/useNow';
 import { formatDate, relativeTime } from '~/utils/time';
-import { loadPerson } from './route.server';
+import { CHANGE_ADDRESS_REFUSALS } from '~/utils/changeAddress';
+import { loadPerson, personAction } from './route.server';
 
 export const loader = loadPerson;
+export const action = personAction;
 
 export const meta = ({ loaderData }: { loaderData?: { person?: { name: string } } }) => [
   {
@@ -55,6 +67,86 @@ const Field = ({ label, children }: { label: string; children: React.ReactNode }
   </div>
 );
 
+type ChangeAddressAnswer = { error?: string; ok?: true; sentTo?: string; expiresAt?: string };
+
+/**
+ * Change address, for a person who lost their inbox: type the address they
+ * gave support, confirm, and the link goes to that address only. Refused
+ * (and said so) for a launch-only account or anyone with staff powers.
+ */
+const ChangeAddress = ({ block }: { block: keyof typeof CHANGE_ADDRESS_REFUSALS | null }) => {
+  const fetcher = useFetcher<ChangeAddressAnswer>();
+  const [address, setAddress] = useState('');
+  const [asking, setAsking] = useState(false);
+  const busy = fetcher.state !== 'idle';
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy && fetcher.data?.ok) {
+      setAsking(false);
+      setAddress('');
+    }
+    wasBusy.current = busy;
+  }, [busy, fetcher.data]);
+
+  if (block) {
+    return <p className="px-4 pb-3 text-xs text-ink-3">{CHANGE_ADDRESS_REFUSALS[block]}</p>;
+  }
+  const answer = fetcher.data;
+  return (
+    <div className="px-4 pb-3 space-y-2">
+      <p className="text-xs text-ink-3">
+        For someone who lost their inbox. The link goes only to the new address; their address
+        changes when they open it.
+      </p>
+      <fetcher.Form method="post" className="space-y-2">
+        <input type="hidden" name="intent" value="change-address" />
+        <input
+          type="email"
+          name="newAddress"
+          aria-label="New address"
+          placeholder="New address"
+          required
+          className={INPUT_CLASS}
+          value={address}
+          readOnly={asking}
+          onChange={e => setAddress(e.target.value)}
+        />
+        {asking ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-ink-2">Send the link to {address.trim()}?</span>
+            <button type="submit" className={BTN_PRIMARY_XS} disabled={busy}>
+              Send link
+            </button>
+            <button
+              type="button"
+              className={BTN_XS}
+              disabled={busy}
+              onClick={() => setAsking(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={BTN_XS}
+            disabled={busy || !address.trim()}
+            onClick={() => setAsking(true)}
+          >
+            Change address
+          </button>
+        )}
+      </fetcher.Form>
+      <ActionError error={answer?.error} />
+      {answer?.ok ? (
+        <p role="status" className="text-[11px] text-mint-ink">
+          Link sent to {answer.sentTo}.
+        </p>
+      ) : null}
+    </div>
+  );
+};
+
 const Person = () => {
   const now = useNow();
   const {
@@ -68,6 +160,7 @@ const Person = () => {
     askMojiConversations,
     activeDays30,
     history,
+    changeAddressBlock,
   } = useLoaderData<typeof loader>();
   const [historyFilter, setHistoryFilter] = useState<'all' | 'admin' | 'classroom'>('all');
   const shownHistory =
@@ -239,63 +332,68 @@ const Person = () => {
           </Panel>
         </div>
 
-        <Panel title="Account">
-          <dl className="px-4 pb-3">
-            <Field label="Role">
-              {person.role ? <RolePill of={person.role} /> : '—'}
-              {person.classes ? (
-                <span className="text-ink-3">
-                  {' '}
-                  in {person.classes} class{person.classes === 1 ? '' : 'es'}
-                </span>
-              ) : null}
-            </Field>
-            <Field label="Signs in with">
-              {accounts.length === 0 ? (
-                '—'
-              ) : (
-                <ul className="space-y-0.5">
-                  {accounts.map(a => (
-                    <li key={`${a.provider}-${a.host ?? ''}-${a.username ?? ''}`}>
-                      {PROVIDER[a.provider] ?? a.provider}
-                      {a.username ? ` @${a.username}` : ''}
-                      {a.host ? <span className="text-ink-4"> · self-managed</span> : null}
-                      <span className={a.connected ? 'text-mint-ink' : 'text-ink-4'}>
-                        {a.connected ? ' · connected' : ' · placeholder'}
+        <div className="space-y-4">
+          <Panel title="Account">
+            <dl className="px-4 pb-3">
+              <Field label="Role">
+                {person.role ? <RolePill of={person.role} /> : '—'}
+                {person.classes ? (
+                  <span className="text-ink-3">
+                    {' '}
+                    in {person.classes} class{person.classes === 1 ? '' : 'es'}
+                  </span>
+                ) : null}
+              </Field>
+              <Field label="Signs in with">
+                {accounts.length === 0 ? (
+                  '—'
+                ) : (
+                  <ul className="space-y-0.5">
+                    {accounts.map(a => (
+                      <li key={`${a.provider}-${a.host ?? ''}-${a.username ?? ''}`}>
+                        {PROVIDER[a.provider] ?? a.provider}
+                        {a.username ? ` @${a.username}` : ''}
+                        {a.host ? <span className="text-ink-4"> · self-managed</span> : null}
+                        <span className={a.connected ? 'text-mint-ink' : 'text-ink-4'}>
+                          {a.connected ? ' · connected' : ' · placeholder'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Field>
+              <Field label="Active days">{activeDays30} in the last 30</Field>
+              <Field label="Sessions">
+                {sessions.own} active
+                {sessions.impersonated ? ` · ${sessions.impersonated} viewed-as` : ''}
+              </Field>
+              <Field label="Plan">{person.plan}</Field>
+              <Field label="Email invites">
+                {invites.length === 0
+                  ? 'none waiting'
+                  : invites.map(i => (
+                      <span key={i.classroom.slug} className="block">
+                        {i.classroom.name} · {relativeTime(i.createdAt, now)}
                       </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Field>
-            <Field label="Active days">{activeDays30} in the last 30</Field>
-            <Field label="Sessions">
-              {sessions.own} active
-              {sessions.impersonated ? ` · ${sessions.impersonated} viewed-as` : ''}
-            </Field>
-            <Field label="Plan">{person.plan}</Field>
-            <Field label="Email invites">
-              {invites.length === 0
-                ? 'none waiting'
-                : invites.map(i => (
-                    <span key={i.classroom.slug} className="block">
-                      {i.classroom.name} · {relativeTime(i.createdAt, now)}
-                    </span>
-                  ))}
-            </Field>
-            <Field label="Feedback">
-              {feedback.posts} post{feedback.posts === 1 ? '' : 's'} · {feedback.votes} vote
-              {feedback.votes === 1 ? '' : 's'}
-            </Field>
-            <Field label="Ask Moji">
-              {askMojiConversations} conversation{askMojiConversations === 1 ? '' : 's'}
-            </Field>
-            <Field label="Row created">{fmt(person.createdAt)}</Field>
-            <Field label="User id">
-              <span className="font-mono text-xs select-all">{person.id}</span>
-            </Field>
-          </dl>
-        </Panel>
+                    ))}
+              </Field>
+              <Field label="Feedback">
+                {feedback.posts} post{feedback.posts === 1 ? '' : 's'} · {feedback.votes} vote
+                {feedback.votes === 1 ? '' : 's'}
+              </Field>
+              <Field label="Ask Moji">
+                {askMojiConversations} conversation{askMojiConversations === 1 ? '' : 's'}
+              </Field>
+              <Field label="Row created">{fmt(person.createdAt)}</Field>
+              <Field label="User id">
+                <span className="font-mono text-xs select-all">{person.id}</span>
+              </Field>
+            </dl>
+          </Panel>
+          <Panel title="Change address">
+            <ChangeAddress block={changeAddressBlock} />
+          </Panel>
+        </div>
       </div>
     </>
   );

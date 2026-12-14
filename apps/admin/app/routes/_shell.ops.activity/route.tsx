@@ -32,6 +32,8 @@ const ACTION_CHIP: Record<string, { label: string; hue: PillHue }> = {
   'gitlab_instance.reject': { label: 'Gitlab declined', hue: 'rose' },
   'gitlab_instance.toggle': { label: 'Gitlab on/off', hue: 'indigo' },
   'gitlab_instance.credentials': { label: 'Gitlab credentials', hue: 'indigo' },
+  'address.support_change.issue': { label: 'Change address sent', hue: 'amber' },
+  'address.support_change.confirm': { label: 'Address changed', hue: 'amber' },
   'lti.installs.view': { label: 'Opened LTI installs', hue: 'neutral' },
   'lti.course_links.view': { label: 'Opened LTI course links', hue: 'neutral' },
   'lti.platform.create': { label: 'LTI platform added', hue: 'mint' },

@@ -459,6 +459,10 @@ export const describeAdminAction = (action: string, data: unknown): string => {
         : `cleared the login-replay check of ${ltiKind(d)} LTI platform`;
     case 'lti.platform.disable':
       return `turned ${ltiKind(d)} LTI platform ${d.disabled ? 'off' : 'on'}`;
+    case 'address.support_change.issue':
+      return 'sent a Change address link';
+    case 'address.support_change.confirm':
+      return 'confirmed a new address from a Change address link';
     case 'lti.install.approve':
       return 'approved an LTI install';
     case 'lti.install.disable':
