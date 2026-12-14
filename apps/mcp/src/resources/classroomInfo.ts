@@ -12,6 +12,7 @@
  * the organization is narrowed to public identity fields.
  */
 
+import { learnerNameMode } from '@classmoji/services/learner-name';
 import type { ResourceDefinition } from '../mcp/registry.ts';
 import { MEMBER, classroomCtx } from './shape.ts';
 
@@ -38,7 +39,9 @@ export const classroomInfoResource: ResourceDefinition = {
   title: 'Classroom info',
   description:
     'Classroom name, status, archive flag, and sanitized settings (feature flags, LLM model ' +
-    'choices, has_anthropic_key/has_openai_key booleans — never raw keys), plus your role in it.',
+    'choices, has_anthropic_key/has_openai_key booleans — never raw keys), plus your role in it ' +
+    'and `learner_names`, how learners see each other’s names (full or first_initial: the ' +
+    'setting, else first_initial with a Coursera link).',
   scope: 'read',
   roles: MEMBER,
   handler: async (_vars, ctx) => {
@@ -63,6 +66,9 @@ export const classroomInfoResource: ResourceDefinition = {
           }
         : null,
       viewer_role: resolved.role,
+      // The mode in force (the settings page shows the same): the stored
+      // `settings.learner_name_display`, else the Coursera default.
+      learner_names: await learnerNameMode(classroom.id),
       // The zone every `*_local` field in this request is rendered in, and
       // where it came from: 'classroom' (the course setting), 'caller' (the
       // requester's browser zone, sent by Ask Moji when the course has none),
