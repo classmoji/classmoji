@@ -27,7 +27,12 @@ import {
   type CreateRepositoryPayload,
 } from '../helpers/createRepository.ts';
 import { provisionAutogradeWorkflowForRepo } from './autograde.ts';
-import { reportFailureReason, reportSkipped, reportStatus } from '../helpers/progress.ts';
+import {
+  reportFailureReason,
+  reportSkipped,
+  reportStatus,
+  type FailureReason,
+} from '../helpers/progress.ts';
 import { publishAssignment } from '../helpers/publishAssignment.ts';
 import { ensureGitInstallation, GitAppNotInstalledError } from '../helpers/gitInstallation.ts';
 import { withDatabaseRetry } from '../helpers/databaseRetry.ts';
@@ -44,11 +49,15 @@ import {
   repoMissingMessage,
   repoNameTakenMessage,
   repoNameTooLongMessage,
+  teamNotOwnMessage,
   repositoryDeletedMessage,
   templateNotFoundMessage,
 } from '../helpers/gitErrors.ts';
 
 type GitOrganizationLike = Parameters<typeof getGitProvider>[0] & { login: string | null };
+
+/** The permission a team (or a student) gets on its own repositories. */
+const TEAM_REPO_PERMISSION = 'maintain';
 type RepositoryType = 'INDIVIDUAL' | 'GROUP';
 
 interface RepositoryAssignmentRecord {
@@ -85,6 +94,10 @@ interface StudentRecord {
 interface TeamRecord {
   id: string;
   slug: string;
+  /** The team's provider (null on rows made before it was stored). */
+  provider?: string | null;
+  /** The Github team id: the team's Github team is found by it. */
+  provider_id?: string | null;
 }
 
 interface ClassroomRecord {
@@ -680,7 +693,7 @@ const addStudentToGithubRepo = async (
   const accountId = await ClassmojiService.user.githubAccountId(student.id);
   let failure: unknown = null;
   try {
-    const invite = await provider.addCollaborator(org, repo, student.login, 'maintain');
+    const invite = await provider.addCollaborator(org, repo, student.login, TEAM_REPO_PERMISSION);
     // No invitation (they already had access) or no id to compare: nothing to check.
     if (!accountId || !invite?.inviteeId || String(invite.inviteeId) === accountId) return true;
     // The stored login now belongs to someone else: withdraw their invitation.
@@ -702,7 +715,7 @@ const addStudentToGithubRepo = async (
     // Still the student's login, so the refusal was about something else.
     throw failure ?? new Error(`Github invited someone other than ${login} to ${org}/${repo}`);
   }
-  await provider.addCollaborator(org, repo, login, 'maintain');
+  await provider.addCollaborator(org, repo, login, TEAM_REPO_PERMISSION);
   return true;
 };
 
@@ -746,6 +759,10 @@ export const addCollaboratorsToRepo = async (payload: AddCollaboratorsToRepoTask
       return;
     }
 
+    // Why the run stops once the assistants team has the repo: a student or
+    // team that can't be given it never leaves the repo without staff access.
+    let stop: { reason: FailureReason; detail?: string; message: string } | null = null;
+
     if (repository.type === 'INDIVIDUAL') {
       if (!payload.student?.login) {
         throw new Error(`Missing student login for repo ${repoName}`);
@@ -758,19 +775,55 @@ export const addCollaboratorsToRepo = async (payload: AddCollaboratorsToRepoTask
         { id: payload.student.id, login: payload.student.login }
       );
       if (!added) {
-        await reportFailureReason('github_account_gone');
-        throw new AbortTaskRunError(githubAccountGoneMessage(payload.student.login, repoName));
+        stop = {
+          reason: 'github_account_gone',
+          message: githubAccountGoneMessage(payload.student.login, repoName),
+        };
       }
     } else {
       if (!payload.team?.slug) {
         throw new Error(`Missing team slug for repo ${repoName}`);
       }
 
-      await gitProvider.addTeamToRepo(gitOrgLogin, repoName, payload.team.slug, 'maintain');
+      // Only the team's own Github team, found by the id on its row, is given
+      // the repo (under its current slug): a team of the same name may be
+      // another class's. A team not linked to one (or whose Github team is
+      // gone) stops the run with the repo made and the team without access.
+      const own = await ClassmojiService.teamAdmin.checkProviderTeam(
+        gitProvider,
+        classroom.git_organization,
+        payload.team
+      );
+      if (own.state === 'own') {
+        await gitProvider.addTeamToRepo(gitOrgLogin, repoName, own.slug, TEAM_REPO_PERMISSION);
+      } else {
+        stop = {
+          reason: 'team_not_own',
+          detail: payload.team.slug,
+          message: teamNotOwnMessage(payload.team.slug, repoName, own.state),
+        };
+      }
     }
 
-    const team = await ensureClassroomTeam(gitProvider, gitOrgLogin, classroom, 'ASSISTANT');
-    await gitProvider.addTeamToRepo(gitOrgLogin, repoName, team.slug, 'maintain');
+    try {
+      const team = await ensureClassroomTeam(gitProvider, gitOrgLogin, classroom, 'ASSISTANT');
+      await gitProvider.addTeamToRepo(gitOrgLogin, repoName, team.slug, TEAM_REPO_PERMISSION);
+    } catch (error: unknown) {
+      // The run already stops for the student or team, and that stays its
+      // reason, unless a retry or an org owner can still fix this step: a
+      // Github blip goes to the retry policy, a missing app permission to the
+      // permission message below.
+      if (!stop || isTransientGitError(error) || isAppPermissionDenied(error)) throw error;
+      logger.error('Could not give the assistants team the repo', {
+        repoName,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    if (stop) {
+      await reportFailureReason(stop.reason, stop.detail);
+      throw new AbortTaskRunError(stop.message);
+    }
   } catch (error: unknown) {
     console.error('Error adding collaborator to repo', error);
     // Github said the app may not do this in the org: only an org owner can
@@ -1096,7 +1149,20 @@ const copyProjectForRepo = async (payload: CreateProjectForRepoTaskPayload) => {
   await gitProvider.linkRepoToProject(project.id, repo.node_id);
 
   if (team?.slug) {
-    await gitProvider.addTeamToProject(project.id, org, team.slug, 'WRITER');
+    // As with the repo, only the team's own Github team.
+    const own = await ClassmojiService.teamAdmin.checkProviderTeam(
+      gitProvider,
+      classroom.git_organization,
+      team
+    );
+    if (own.state === 'own') {
+      await gitProvider.addTeamToProject(project.id, org, own.slug, 'WRITER');
+    } else {
+      logger.warn('The team has no Github team of its own; not added to the project', {
+        repoName,
+        teamSlug: team.slug,
+      });
+    }
   }
 
   const assistantsTeam = await ensureClassroomTeam(gitProvider, org, classroom, 'ASSISTANT');

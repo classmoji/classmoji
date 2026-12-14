@@ -4,6 +4,7 @@ import { TriggerAuthContext, useApiClient } from '@trigger.dev/react-hooks';
 
 import { FetcherContext, type ActiveOperation } from '~/contexts';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import { TEAM_GITHUB_GONE, TEAM_NOT_LINKED } from '~/utils/gitWeb';
 import { SUPPORT_EMAIL } from '~/components/features/support/SupportModal';
 import { watchSessionRuns, type RunSource } from './sessionRuns';
 import { OperationPanel, type FailureGroup, type PanelState } from './OperationPanel';
@@ -315,6 +316,10 @@ const REASON_COPY = (label: string): Record<string, { title: string; fix?: strin
   repo_missing: {
     title: 'Repository can’t be reached',
     fix: `Classmoji can’t reach the repository listed in ${label}: it was deleted, moved, is waiting to be deleted, or the Classmoji app lost access to it. Restore it (or the app’s access) if you can, then Sync. If not, delete that student’s or team’s repository on this repository’s page in Classmoji (its submissions and grades go with it), then Sync to make a new one.`,
+  },
+  team_not_own: {
+    title: `Team has no ${label} team`,
+    fix: `The repository was made, but the team listed ${TEAM_NOT_LINKED}, or its ${label} team ${TEAM_GITHUB_GONE}, so the team has no access. Write to Classmoji support (${SUPPORT_EMAIL}).`,
   },
   timed_out: { title: 'Took too long' },
   unknown: { title: 'Something went wrong' },

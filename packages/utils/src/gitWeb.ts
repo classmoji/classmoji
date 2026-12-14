@@ -165,6 +165,8 @@ export function teamProviderDeleteNote(
     removedFromProvider: boolean;
     providerReposDeleted: number;
     providerReposLeft: Partial<Record<RepoDeleteSkip, number>>;
+    /** The team is not linked to a Github team (no stored id), so none was deleted. */
+    providerTeamLeft?: boolean;
   },
   isGitLab: boolean
 ): string {
@@ -174,7 +176,11 @@ export function teamProviderDeleteNote(
   const sentences = [
     result.removedFromProvider
       ? `The team was deleted on ${platform}.`
-      : `The team was already gone on ${platform}.`,
+      : result.providerTeamLeft
+        ? deleted + left > 0
+          ? `${teamProviderSkipReason('not_own')}, so no team was deleted on ${platform}.`
+          : `${teamProviderSkipReason('not_own')}, so nothing was changed on ${platform}.`
+        : `The team was already gone on ${platform}.`,
   ];
   if (deleted + left > 0) {
     sentences.push(
@@ -192,6 +198,51 @@ export function teamProviderDeleteNote(
   const why = reposLeftNote(result.providerReposLeft, isGitLab);
   if (why) sentences.push(why);
   return sentences.join(' ');
+}
+
+/**
+ * The words every surface uses for why Classmoji left a team's Github team
+ * alone: the team is not linked to one (`not_own`: no stored id), or its
+ * Github team was deleted or can't be reached (`gone`). Only Github teams are
+ * skipped; a Gitlab team is always the class's own.
+ */
+export const TEAM_NOT_LINKED = "isn't linked to a Github team";
+export const TEAM_GITHUB_GONE = "was deleted or can't be reached";
+
+/** The clause for one state, about `team` ("This team", "The team x"). */
+export function teamProviderSkipReason(skipped: 'not_own' | 'gone', team = 'This team'): string {
+  return skipped === 'not_own'
+    ? `${team} ${TEAM_NOT_LINKED}`
+    : `${team}'s Github team ${TEAM_GITHUB_GONE}`;
+}
+
+/**
+ * Why a team change was made in Classmoji only, for every surface that reports
+ * one (the web Teams page, the MCP team tools).
+ */
+export function teamProviderSkippedNote(skipped: 'not_own' | 'gone'): string {
+  return `${teamProviderSkipReason(skipped)}, so nothing was changed on Github.`;
+}
+
+/**
+ * Why members were added in Classmoji only, for an add of several logins: the
+ * whole call when none reached Github (`teamProviderSkippedNote`), else the
+ * logins added after the team's Github team was found gone partway through.
+ * `reachedGithub` counts the logins that reached Github, a login whose
+ * Classmoji write then failed included, so the note says "reached Github",
+ * never "added".
+ */
+export function teamMembersSkippedNote(
+  skipped: 'not_own' | 'gone',
+  skippedLogins: string[],
+  reachedGithub: number
+): string {
+  if (reachedGithub === 0) return teamProviderSkippedNote(skipped);
+  const reason = `${teamProviderSkipReason(skipped)} partway through`;
+  const before = `${reachedGithub} ${reachedGithub === 1 ? 'login' : 'logins'} reached Github before that`;
+  if (skippedLogins.length === 0) return `${reason}; ${before}.`;
+  const verb = skippedLogins.length === 1 ? 'was' : 'were';
+  return `${reason}, so ${skippedLogins.join(', ')} ${verb} added in Classmoji only; ${before}.`;
 }
 
 export function gitWeb(ctx: GitWebContext) {

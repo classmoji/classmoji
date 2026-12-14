@@ -88,6 +88,14 @@ vi.mock('@classmoji/services', () => ({
     },
     // No Gitlab push webhook configured: the hook step only logs.
     gitlabInstance: { webhookUrl: () => null, webhookSecret: () => null },
+    // The team's stored id finds its own Github team, on its slug.
+    teamAdmin: {
+      checkProviderTeam: async (_p: unknown, _org: unknown, team: { slug: string }) => ({
+        state: 'own',
+        slug: team.slug,
+        name: null,
+      }),
+    },
     // No stored Github id: the add is not cross-checked.
     user: {
       githubAccountId: async () => null,

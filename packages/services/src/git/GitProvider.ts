@@ -308,6 +308,14 @@ export class GitProvider {
     throw new Error('getTeam() must be implemented by subclass');
   }
 
+  /** Github only: a team of the organization by its id, null when there is none. */
+  async getTeamById(
+    orgId: string,
+    teamId: string
+  ): Promise<{ id: number; slug: string; name: string } | null> {
+    throw new Error('getTeamById() must be implemented by subclass');
+  }
+
   async updateTeam(
     org: string,
     currentSlug: string,

@@ -5,6 +5,7 @@
  * end the run (AbortTaskRunError) rather than let it retry.
  */
 import { ClassmojiService } from '@classmoji/services';
+import { teamProviderSkipReason } from '@classmoji/utils';
 
 /**
  * Github's 403 when the Classmoji app lacks a permission in the org: an update
@@ -135,6 +136,20 @@ export const repoNameTakenMessage = (repoNames: string[], isTeam = false): strin
     `them that is an unused leftover in the organization, then run Sync.`
   );
 };
+
+/**
+ * What to tell the instructor when a team has no Github team of its own (not
+ * linked, or its Github team was deleted or can't be reached), so the repo was
+ * made but the team has no access. Never advises deleting the team: that takes
+ * its repos' submissions and grades with it in Classmoji.
+ */
+export const teamNotOwnMessage = (
+  teamSlug: string,
+  repoName: string,
+  skipped: 'not_own' | 'gone'
+): string =>
+  `${repoName} was made, but ${teamProviderSkipReason(skipped, `the team ${teamSlug}`)}, so the ` +
+  `team has no access. Write to Classmoji support (${SUPPORT_EMAIL}).`;
 
 /**
  * What to tell the instructor when the usual name is not free and the

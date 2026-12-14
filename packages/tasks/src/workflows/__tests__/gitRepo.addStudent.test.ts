@@ -139,6 +139,8 @@ describe('adding a student to their Github repo', () => {
       name: 'AbortTaskRunError',
       message: expect.stringContaining('Github no longer has the account ada'),
     });
+    // The assistants still get the repo before the run stops.
+    expect(mocks.addTeamToRepo).toHaveBeenCalledWith('org', 'lab-1-ada', 'assistants', 'maintain');
   });
 
   it('keeps the org-permission message when the login is still current', async () => {

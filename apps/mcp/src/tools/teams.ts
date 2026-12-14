@@ -43,12 +43,15 @@ import {
   ClassmojiService,
   TeamServiceError,
   describeTeamFailureReason,
+  teamServiceErrorText,
   type TeamFailureReason,
 } from '@classmoji/services';
 import {
   gitTerms,
   gitUsername,
+  teamMembersSkippedNote,
   teamProviderDeleteNote,
+  teamProviderSkippedNote,
   type WithGitAccounts,
 } from '@classmoji/utils';
 import { z } from 'zod';
@@ -87,10 +90,11 @@ export const TAG_REQUIRED_MESSAGES = {
  *   not on a classroom-scoped record, so there is nothing to leak.
  * - `no_org_configured` → invalid_params with a neutral message of our own; the
  *   service's message embeds the internal classroom id.
- * - `invalid_name` / `reserved_name` / `name_collision` / `provider_unsupported`
- *   → invalid_params carrying the service's own message (minus its log prefix):
- *   it names the offending team/organization, which is what the caller needs to
- *   fix the call, and every one of those checks already ran classroom-scoped.
+ * - `invalid_name` / `reserved_name` / `name_collision` / `name_refused` /
+ *   `provider_unsupported` → invalid_params carrying the service's own sentence
+ *   (`teamServiceErrorText`): it names the offending team/organization, which
+ *   is what the caller needs to fix the call, and every one of those checks
+ *   already ran classroom-scoped. `name_refused` never carries Github's text.
  * - `tag_required` → invalid_params with code `tag_required` and a fixed
  *   sentence. The service raises it on two paths that mean different things (a
  *   create with no tag of this classroom, the removal of a team's last tag), so
@@ -128,8 +132,9 @@ function mapTeamError(error: unknown, tagRequired?: keyof typeof TAG_REQUIRED_ME
     case 'invalid_name':
     case 'reserved_name':
     case 'name_collision':
+    case 'name_refused':
     case 'provider_unsupported':
-      return new ToolError('invalid_params', error.message.replace(/^\[team\]\s*/, ''));
+      return new ToolError('invalid_params', teamServiceErrorText(error));
     default:
       return error;
   }
@@ -236,9 +241,11 @@ export const teamCreateTool: ToolDefinition<TeamCreateArgs> = {
   title: 'Create a team',
   description:
     'Creates a team in the classroom: a real team in the classroom GitHub organization plus its ' +
-    'Classmoji record. Owner only. GitHub derives the slug from the name. Names that would ' +
-    "collide with an existing org team, or that end in '-students' / '-assistants' (reserved for " +
-    "the classroom's own membership teams), are refused before anything is created. is_visible " +
+    'Classmoji record. Owner only. Github derives the slug from the name. A name another ' +
+    'team of the Github organization holds gets a class-specific Github name and slug ' +
+    '(<slug>-<classroom slug>; the team keeps its name); an existing team is never taken over. ' +
+    "A name this classroom already uses (ignoring case), or ending in '-students' / '-assistants' (reserved for " +
+    "the classroom's own membership teams), is refused before anything is created. is_visible " +
     'is recorded on the team but no read path currently varies on it: in list_teams a student ' +
     'sees the teams they belong to and the teaching team sees them all, either way. tag_ids is ' +
     'required: every team is created under at least one tag of this classroom (list_tags; make ' +
@@ -327,7 +334,9 @@ export const teamDeleteTool: ToolDefinition<TeamDeleteArgs> = {
     'repos_deleted — check it against list_repos BEFORE confirming if you are unsure what the ' +
     'team owns. If the team is already gone on GitHub the local record is still removed and ' +
     'removed_from_provider comes back false. With delete_on_github, provider_repos_deleted and ' +
-    'provider_repos_left (counts by reason) say which repos went on GitHub and why any were left.',
+    'provider_repos_left (counts by reason) say which repos went on GitHub and why any were left; ' +
+    "provider_team_left true: the team isn't linked to a Github team (no stored id), so no " +
+    'Github team was deleted.',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -385,6 +394,7 @@ export const teamDeleteTool: ToolDefinition<TeamDeleteArgs> = {
         ? {
             provider_repos_deleted: result.providerReposDeleted,
             provider_repos_left: result.providerReposLeft,
+            provider_team_left: result.providerTeamLeft,
           }
         : {}),
       // On the provider, the same note the web Teams page shows: the team
@@ -413,9 +423,13 @@ export const teamRenameTool: ToolDefinition<TeamRenameArgs> = {
   title: 'Rename a team',
   description:
     'Renames a team on GitHub and in Classmoji, then renames every linked repository so it ' +
-    'carries the new team slug. Owner only, GitHub organizations only. A name already used by ' +
-    "another team in this classroom, or one ending in '-students' / '-assistants', is refused " +
-    'before the rename runs. IMPORTANT: repositories are renamed one at a time and any that fail ' +
+    'carries the new team slug. Owner only, GitHub organizations only. The name the team already ' +
+    'has changes nothing (unchanged: true). A name another team in this classroom uses (ignoring ' +
+    "case), or one ending in '-students' / '-assistants', is refused " +
+    'before the rename runs; a name another team of the Github organization holds gets the ' +
+    'class-specific Github name (<slug>-<classroom slug>). A team not linked to a Github team ' +
+    "(not_own), or whose Github team was deleted or can't be reached (gone), is renamed in " +
+    'Classmoji only, its Github team and repos unchanged, with provider_skipped set. IMPORTANT: repositories are renamed one at a time and any that fail ' +
     'come back in `failed`. Those CANNOT be fixed by running team_rename again — the team already ' +
     'carries the new slug, so a second pass no longer matches the old repository names, and each ' +
     'listed repository has to be renamed by hand on GitHub. Always report `failed` to the user.',
@@ -452,6 +466,7 @@ export const teamRenameTool: ToolDefinition<TeamRenameArgs> = {
       renamed_repo_count: result.renamedRepos.length,
       failed,
       failed_count: failed.length,
+      ...(result.providerSkipped ? { provider_skipped: result.providerSkipped } : {}),
       // Surfaced at the top level so a partial rename is not lost in the payload.
       ...(failed.length > 0
         ? {
@@ -461,10 +476,15 @@ export const teamRenameTool: ToolDefinition<TeamRenameArgs> = {
               failed.map(f => f.name).join(', '),
           }
         : {}),
-      message:
-        failed.length > 0
-          ? `Team renamed to '${result.newSlug}', but some repositories still carry the old name.`
-          : `Team renamed to '${result.newSlug}'.`,
+      ...(result.unchanged ? { unchanged: true } : {}),
+      message: result.unchanged
+        ? 'The team already has that name; nothing was changed.'
+        : result.providerSkipped
+          ? `Team renamed to '${result.newName}' in Classmoji; its Github team and repositories ` +
+            `keep their names. ${teamProviderSkippedNote(result.providerSkipped)}`
+          : failed.length > 0
+            ? `Team renamed to '${result.newSlug}', but some repositories still carry the old name.`
+            : `Team renamed to '${result.newSlug}'.`,
     });
   },
 };
@@ -488,7 +508,10 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
     'with the offending logins named, if any is not (get_roster and list_teaching_team show who ' +
     'is). Members are added one at a time and throttled, so a large list takes a while; each ' +
     'login is reported in succeeded or failed and one failure does not stop the rest. Re-adding ' +
-    'an existing member is a no-op.',
+    'an existing member is a no-op. A team not linked to a Github team (not_own), or whose ' +
+    "Github team was deleted or can't be reached (gone), gets them in Classmoji only, with " +
+    'provider_skipped set; if it went partway through, provider_skipped_logins names the ' +
+    'logins added in Classmoji only.',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -555,6 +578,20 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
       succeeded_count: result.succeeded.length,
       failed: result.failed.map(f => ({ login: f.login, ...describeFailure(f.error) })),
       failed_count: result.failed.length,
+      ...(result.providerSkipped
+        ? {
+            provider_skipped: result.providerSkipped,
+            // Only when some logins reached Github before its team went.
+            ...(result.providerAdded.length > 0
+              ? { provider_skipped_logins: result.providerSkippedLogins }
+              : {}),
+            message: teamMembersSkippedNote(
+              result.providerSkipped,
+              result.providerSkippedLogins,
+              result.providerAdded.length
+            ),
+          }
+        : {}),
     });
   },
 };
@@ -579,7 +616,9 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
     'other login is refused. This only drops the team membership — it does not remove them from ' +
     'the classroom or the GitHub organization, and no repository is deleted; they simply lose the ' +
     'access the team granted. Idempotent: if they were not a member of the team, the call still ' +
-    'succeeds and reports removed:false.',
+    'succeeds and reports removed:false. A team not linked to a Github team (not_own), or ' +
+    "whose Github team was deleted or can't be reached (gone), loses them in Classmoji only, " +
+    'with provider_skipped set.',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -633,9 +672,13 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
       team_id: result.teamId,
       login: result.login,
       removed: result.removed,
-      message: result.removed
-        ? `${result.login} was removed from the team.`
-        : `${result.login} held no membership row on this team — the GitHub team membership was cleared anyway.`,
+      ...(result.providerSkipped ? { provider_skipped: result.providerSkipped } : {}),
+      message: result.providerSkipped
+        ? `${result.removed ? `${result.login} was removed from the team.` : `${result.login} held no membership on this team.`} ` +
+          teamProviderSkippedNote(result.providerSkipped)
+        : result.removed
+          ? `${result.login} was removed from the team.`
+          : `${result.login} held no membership row on this team — the Github team membership was cleared anyway.`,
     });
   },
 };

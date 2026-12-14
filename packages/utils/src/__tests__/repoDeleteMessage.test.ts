@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { repoDeleteMessage, reposLeftNote, teamProviderDeleteNote } from '../gitWeb.ts';
+import {
+  repoDeleteMessage,
+  reposLeftNote,
+  teamMembersSkippedNote,
+  teamProviderDeleteNote,
+  teamProviderSkippedNote,
+  teamProviderSkipReason,
+} from '../gitWeb.ts';
 
 describe('repoDeleteMessage', () => {
   it('keeps the plain success when the repository went on the provider too', () => {
@@ -103,6 +110,69 @@ describe('teamProviderDeleteNote', () => {
       'The team was already gone on Gitlab. ' +
         "One of the team's repositories was deleted on Gitlab. " +
         "One of the team's repositories is in another group now, so it was left there."
+    );
+  });
+
+  it('says a team not linked to a Github team changed nothing there, or deleted no team', () => {
+    const unlinked = (deleted: number) =>
+      teamProviderDeleteNote(
+        {
+          removedFromProvider: false,
+          providerReposDeleted: deleted,
+          providerReposLeft: {},
+          providerTeamLeft: true,
+        },
+        false
+      );
+    expect(unlinked(0)).toBe(
+      "This team isn't linked to a Github team, so nothing was changed on Github."
+    );
+    expect(unlinked(2)).toBe(
+      "This team isn't linked to a Github team, so no team was deleted on Github. " +
+        "The team's 2 repositories were deleted on Github."
+    );
+  });
+});
+
+describe('teamProviderSkippedNote', () => {
+  it('says why Github was left as it was', () => {
+    expect(teamProviderSkippedNote('not_own')).toBe(
+      "This team isn't linked to a Github team, so nothing was changed on Github."
+    );
+    expect(teamProviderSkippedNote('gone')).toBe(
+      "This team's Github team was deleted or can't be reached, so nothing was changed on Github."
+    );
+  });
+});
+
+describe('teamProviderSkipReason', () => {
+  it('says each state in one wording, about any team', () => {
+    expect(teamProviderSkipReason('not_own', 'The team red')).toBe(
+      "The team red isn't linked to a Github team"
+    );
+    expect(teamProviderSkipReason('gone', 'The team red')).toBe(
+      "The team red's Github team was deleted or can't be reached"
+    );
+  });
+});
+
+describe('teamMembersSkippedNote', () => {
+  it('says nothing changed on Github only when no login reached it', () => {
+    expect(teamMembersSkippedNote('gone', ['ada', 'grace'], 0)).toBe(
+      teamProviderSkippedNote('gone')
+    );
+  });
+
+  it('names the logins added in Classmoji only when the team went partway through', () => {
+    const note = teamMembersSkippedNote('gone', ['grace', 'lin'], 1);
+    expect(note).toBe(
+      "This team's Github team was deleted or can't be reached partway through, so grace, lin " +
+        'were added in Classmoji only; 1 login reached Github before that.'
+    );
+    expect(note).not.toContain('nothing was changed');
+    expect(teamMembersSkippedNote('gone', [], 2)).toBe(
+      "This team's Github team was deleted or can't be reached partway through; 2 logins " +
+        'reached Github before that.'
     );
   });
 });
