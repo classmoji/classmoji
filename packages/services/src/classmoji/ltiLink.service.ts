@@ -315,13 +315,21 @@ async function linkCandidate(
   ]);
   if (otherKey) return { refused: 'other_identity' };
   if (block) return { refused: 'blocked' };
+  const login = maskLogin(user.accounts);
   return {
     id: user.id,
     email: user.email,
-    masked: maskAccount({ login: maskLogin(user.accounts), email: user.email }),
+    masked: maskAccount({ login, email: user.email }),
     maskedAddress: maskAddress(user.email) ?? 'your address',
+    staffSee: staffSeeFor(login !== null),
   };
 }
+
+/** What a class's staff see of a student: the name, the address, and the git login if any. */
+const staffSeeFor = (hasLogin: boolean) =>
+  hasLogin
+    ? 'your name, your Classmoji address and your git username'
+    : 'your name and your Classmoji address';
 
 /** What the link screen shows for a signed-in user: both sides, masked. */
 export async function linkView(
@@ -332,7 +340,7 @@ export async function linkView(
   classroomName: string;
   lmsName: string | null;
   lmsEmail: string | null;
-  account: { masked: string; maskedAddress: string } | null;
+  account: { masked: string; maskedAddress: string; staffSee: string } | null;
   refusal: LinkRefusal | null;
   member: boolean;
   codeSent: boolean;
@@ -384,7 +392,11 @@ export async function linkView(
   });
   return {
     ...base,
-    account: { masked: candidate.masked, maskedAddress: candidate.maskedAddress },
+    account: {
+      masked: candidate.masked,
+      maskedAddress: candidate.maskedAddress,
+      staffSee: candidate.staffSee,
+    },
     refusal: null,
     member: Boolean(member),
     codeSent: state.codeUserId === userId && state.codeAddress === candidate.email,
@@ -786,9 +798,7 @@ export async function joinView(state: JoinState, db: Db = getPrisma()) {
     classroomName: link?.classroom.name ?? 'this class',
     account: maskAccount({ login, email: user?.email }),
     // Staff of a class see a student's name, address and git login.
-    staffSee: login
-      ? 'your name, your Classmoji address and your git username'
-      : 'your name and your Classmoji address',
+    staffSee: staffSeeFor(login !== null),
   };
 }
 

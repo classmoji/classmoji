@@ -149,7 +149,8 @@ const GithubIcon = () => (
   </svg>
 );
 
-const STAFF_SEE = 'Its staff will see your name, your Classmoji address and your git username.';
+// A new account has no git login yet.
+const NEW_ACCOUNT_STAFF_SEE = 'Its staff will see your name and your Classmoji address.';
 
 const LtiLink = () => {
   const data = useLoaderData<typeof loader>();
@@ -604,7 +605,7 @@ const LtiLink = () => {
         )}
         <p className="mt-4 text-sm text-ink-2">
           Linking <span className="font-medium text-ink-0">{data.create?.maskedAddress}</span> to{' '}
-          {lmsSide} for {classroom}. {STAFF_SEE}
+          {lmsSide} for {classroom}. {NEW_ACCOUNT_STAFF_SEE}
         </p>
         {messages}
         {codeForm('Link and open the class')}
@@ -679,7 +680,9 @@ const LtiLink = () => {
             <dd className="min-w-0 break-words text-ink-0">{data.account?.masked}</dd>
           </div>
         </dl>
-        {!data.member && <p className="mt-4 text-sm text-ink-2">{STAFF_SEE}</p>}
+        {!data.member && data.account && (
+          <p className="mt-4 text-sm text-ink-2">Its staff will see {data.account.staffSee}.</p>
+        )}
         {messages}
         <div className="mt-6 flex flex-col gap-2">
           <Button

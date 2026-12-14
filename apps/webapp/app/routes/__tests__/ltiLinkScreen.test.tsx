@@ -80,7 +80,11 @@ const linkData = (over: Record<string, unknown> = {}) => ({
   lmsName: 'Ada Lovelace',
   lmsEmail: 'ada@school.edu',
   signedIn: true,
-  account: { masked: 'ada-gh', maskedAddress: 'a***@example.com' },
+  account: {
+    masked: 'ada-gh',
+    maskedAddress: 'a***@example.com',
+    staffSee: 'your name, your Classmoji address and your git username',
+  },
   refusalMessage: null,
   member: false,
   codeSent: false,
@@ -370,7 +374,7 @@ describe('link screen', () => {
     expect(posted(0)).toEqual({ path: '/api/auth/lti/link/code/send', body: { state: STATE } });
     expect(container.textContent).toContain('We sent a code to a***@example.com.');
     expect(container.textContent).toContain(
-      'Linking a***@example.com to Ada Lovelace (ada@school.edu) for Web Dev. Its staff will see your name, your Classmoji address and your git username.'
+      'Linking a***@example.com to Ada Lovelace (ada@school.edu) for Web Dev. Its staff will see your name and your Classmoji address.'
     );
 
     await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
