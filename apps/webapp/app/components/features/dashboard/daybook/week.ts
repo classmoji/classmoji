@@ -11,6 +11,14 @@ import dayjs, { type Dayjs } from 'dayjs';
 export const startOfWeek = (now: Dayjs = dayjs()) => now.day(0).startOf('day');
 
 /**
+ * Which calendar `EventType`s (packages/database/schema.prisma) count as a
+ * class meeting — shared by the daybook spine and the weekly-summary clause
+ * generators, which each need the same answer to "is this a meeting". Not
+ * `SECTION`: that is not a value of the `EventType` enum today.
+ */
+export const MEETING_TYPES = new Set(['LECTURE', 'LAB']);
+
+/**
  * The span of events the loader fetches. The server cannot know the browser's
  * time zone, and the browser's date is at most a day either side of the
  * server's, so its week is this week or, across a Saturday/Sunday boundary, the

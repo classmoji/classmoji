@@ -1,7 +1,7 @@
 import dayjs, { type Dayjs } from 'dayjs';
 import type { ClassmojiService } from '@classmoji/services';
 import type { CalendarResource } from '~/components/features/calendar/ResourceLink';
-import { dayOf, relativeDayPhrase } from './week';
+import { dayOf, MEETING_TYPES, relativeDayPhrase } from './week';
 
 /**
  * What `buildDaybook` reads off a coursework row — the fields of the
@@ -88,7 +88,7 @@ export interface DaybookEvent {
   title: string;
   start_time: string | Date;
   end_time?: string | Date | null;
-  /** LECTURE/LAB/SECTION become a meeting card, ASSESSMENT an assessment card. OFFICE_HOURS and anything else are left out, same as the week-strip. */
+  /** LECTURE/LAB become a meeting card, ASSESSMENT an assessment card. OFFICE_HOURS and anything else are left out, same as the week-strip. */
   event_type: string;
   location?: string | null;
   /** Linked pages/slides/assignments, already flattened (see resourcesForEvent). */
@@ -179,8 +179,6 @@ export interface DaybookRow {
 export interface DaybookResult {
   rows: DaybookRow[];
 }
-
-const MEETING_TYPES = new Set(['LECTURE', 'LAB', 'SECTION']);
 
 /**
  * Caps the agenda's total length (including today), the same spirit as the

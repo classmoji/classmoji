@@ -1,5 +1,5 @@
 import dayjs, { type Dayjs } from 'dayjs';
-import { dayOf, relativeDayPhrase } from './week';
+import { dayOf, MEETING_TYPES, relativeDayPhrase } from './week';
 import type { WeekEvent } from './WeeklyCalendarCard';
 import type { WeekSummaryClause, WeekSummarySegment } from './weekSummary';
 
@@ -21,8 +21,6 @@ export const MAX_CLAUSES = 4;
  * routinely over- or under-shoots.
  */
 export const CHAR_BUDGET = 300;
-
-const MEETING_TYPES = new Set(['LECTURE', 'LAB']);
 
 export const plain = (text: string): WeekSummarySegment => ({ text });
 export const strong = (text: string): WeekSummarySegment => ({ text, emphasis: true });
