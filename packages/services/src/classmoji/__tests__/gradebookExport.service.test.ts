@@ -133,6 +133,7 @@ describe('buildGradebookExport', () => {
       'Git Username',
       'Email',
       'School ID',
+      'User ID',
       'Lab 1',
       'Lab 2',
       'Quiz 1',
@@ -146,9 +147,9 @@ describe('buildGradebookExport', () => {
 
     expect(studentCount).toBe(2);
     expect(rows).toEqual([
-      ['Ada', 'ada', 'ada@school.edu', 'ID-u1', 100, 80, 75, 90, 'A'],
+      ['Ada', 'ada', 'ada@school.edu', 'ID-u1', 'u1', 100, 80, 75, 90, 'A'],
       // Ungraded is blank, never 0; the staff letter override wins.
-      ['Bob', 'bob', 'bob@school.edu', 'ID-u2', null, null, null, null, 'C'],
+      ['Bob', 'bob', 'bob@school.edu', 'ID-u2', 'u2', null, null, null, null, 'C'],
     ]);
   });
 
@@ -166,7 +167,7 @@ describe('buildGradebookExport', () => {
     ]);
     const { headers } = await buildGradebookExport(CLASSROOM);
 
-    expect(headers.slice(4, 6)).toEqual(['Lab', 'Lab (2)']);
+    expect(headers.slice(5, 7)).toEqual(['Lab', 'Lab (2)']);
   });
 });
 

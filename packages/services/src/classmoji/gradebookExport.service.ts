@@ -26,7 +26,12 @@ import { loadQuizGradeItems } from './quizGradeItems.service.ts';
  * classroom id the caller's gate resolved.
  */
 
-const BASE_HEADERS = ['Name', 'Git Username', 'Email', 'School ID'] as const;
+/**
+ * `User ID` is the student's Classmoji id: the one key every row has (a learner
+ * an LMS launch enrolled has no git username, email or school id), and the id
+ * the student report opens by (`students/id/:userId`).
+ */
+const BASE_HEADERS = ['Name', 'Git Username', 'Email', 'School ID', 'User ID'] as const;
 
 export interface GradebookExport {
   headers: string[];
@@ -137,6 +142,7 @@ export const buildGradebookExport = async (classroom: {
       student.login ?? null,
       student.email ?? null,
       student.school_id ?? null,
+      student.id,
       ...grades,
       course >= 0 ? round1(course) : null,
       letter ?? null,
