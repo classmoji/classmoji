@@ -15,10 +15,17 @@
  * lti-grade-sync-fanout — queue the sync of every pair a wide change touches
  * (a release, a scale or late-penalty change), in batches.
  *
- * NOT in `src/index.ts`: the services trigger both by id.
+ * lti-grade-deadline-sync — hourly: queue the sync of each student with no
+ * submission once an assignment's deadline (plus the hours they bought) has
+ * passed, so the LMS gets the gradebook's 0 (`queueDeadlineSyncs`). One run at
+ * a time; each target is marked with the deadline it handled, so no deadline
+ * is queued twice.
+ *
+ * NOT in `src/index.ts`: the services trigger the first two by id, and the
+ * third runs on its schedule.
  */
 
-import { AbortTaskRunError, logger, task, tasks } from '@trigger.dev/sdk';
+import { AbortTaskRunError, logger, schedules, task, tasks } from '@trigger.dev/sdk';
 import { AgsError } from '@classmoji/services/lti-ags';
 import {
   isGradeSyncScope,
@@ -27,7 +34,12 @@ import {
   type GradePair,
   type GradeSyncScope,
 } from '@classmoji/services/lti-grade-queue';
-import { fanOutGradeSync, syncGradePair } from '@classmoji/services/lti-passback';
+import {
+  fanOutGradeSync,
+  LTI_GRADE_DEADLINE_TASK_ID,
+  queueDeadlineSyncs,
+  syncGradePair,
+} from '@classmoji/services/lti-passback';
 
 const isPair = (payload: unknown): payload is GradePair => {
   if (!payload || typeof payload !== 'object') return false;
@@ -74,5 +86,26 @@ export const ltiGradeSyncFanout = task({
     return fanOutGradeSync(scope, {
       batchTrigger: (id, items) => tasks.batchTrigger(id, items as never),
     });
+  },
+});
+
+export const ltiGradeDeadlineSync = schedules.task({
+  id: LTI_GRADE_DEADLINE_TASK_ID,
+  // Runs again on its schedule, and that next run is the retry (a batch that
+  // fails leaves no mark: its marks and its queueing share one transaction).
+  retry: { maxAttempts: 1 },
+  // One run at a time: a run that outlasts the hour is not joined by the next.
+  queue: { concurrencyLimit: 1 },
+  // Every hour, off the release job's minute.
+  cron: '17 * * * *',
+  run: async () => {
+    const result = await queueDeadlineSyncs({
+      batchTrigger: (id, items) => tasks.batchTrigger(id, items as never),
+    });
+    logger.info('Queued the LMS sync of missing work past its deadline', {
+      source: LTI_GRADE_DEADLINE_TASK_ID,
+      ...result,
+    });
+    return result;
   },
 });

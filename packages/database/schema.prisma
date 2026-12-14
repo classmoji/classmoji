@@ -3838,22 +3838,25 @@ model LtiCourseIdentity {
 /// or page the launch resolved, exactly one of the two (CHECK
 /// `lti_grade_targets_one_item`). Deleted with its course link, user or item.
 model LtiGradeTarget {
-  id               String    @id @default(uuid())
-  user_id          String
-  user_key         String
-  lms_user_id      String
-  course_link_id   String
-  resource_link_id String
+  id                   String    @id @default(uuid())
+  user_id              String
+  user_key             String
+  lms_user_id          String
+  course_link_id       String
+  resource_link_id     String
   /// The resource link's line item (on the install's API origin only).
-  lineitem_url     String
-  assignment_id    String?
-  page_id          String?
+  lineitem_url         String
+  assignment_id        String?
+  page_id              String?
   /// The last score posted (0-100), null until one is, and after a cleared one.
-  last_score_sent  Float?
+  last_score_sent      Float?
   /// When the last score (or clear) was computed: an older run never overwrites it.
-  last_sent_at     DateTime?
-  created_at       DateTime  @default(now())
-  updated_at       DateTime  @default(now()) @updatedAt
+  last_sent_at         DateTime?
+  /// The passed deadline (the assignment's, plus the student's bought hours) the
+  /// hourly deadline run last handled for this target: it never queues the same one twice.
+  deadline_handled_for DateTime?
+  created_at           DateTime  @default(now())
+  updated_at           DateTime  @default(now()) @updatedAt
 
   user        User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
   course_link LtiCourseLink @relation(fields: [course_link_id], references: [id], onDelete: Cascade)

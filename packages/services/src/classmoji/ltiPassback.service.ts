@@ -25,6 +25,7 @@
  */
 
 import getPrisma from '@classmoji/database';
+import { Prisma } from '@classmoji/database/client';
 import { checkTargetIds } from '@classmoji/page-schema/sections';
 import {
   gradebookCellValue,
@@ -39,9 +40,11 @@ import { AgsError, postScore, type AgsFetchSeams } from './ltiAgs.ts';
 import {
   isGradeSyncScope,
   LTI_GRADE_SYNC_TASK_ID,
+  pairKey,
   pairsFor,
   scopeWhere,
   syncTriggerOptions,
+  withTimeLimit,
   type GradePair,
   type GradeSyncScope,
 } from './ltiGradeQueue.ts';
@@ -395,4 +398,193 @@ export async function fanOutGradeSync(
     );
   }
   return { pairs: pairs.length };
+}
+
+// ─── Missing work at a passed deadline ────────────────────────────────────────
+
+/** The hourly task that queues the sync of missing work once its deadline passes. */
+export const LTI_GRADE_DEADLINE_TASK_ID = 'lti-grade-deadline-sync';
+/** Grade targets one deadline run handles at most; the rest wait for the next run. */
+export const DEADLINE_RUN_LIMIT = 2000;
+/** Pairs a deadline run marks and queues in one transaction. */
+const DEADLINE_BATCH = 100;
+/** How long one batch of a deadline run waits on Trigger.dev before the run stops. */
+const DEADLINE_BATCH_LIMIT_MS = 10_000;
+
+/** A time as `timestamp(3)` (UTC, like Prisma's own writes), whatever the session's zone. */
+const sqlTime = (date: Date) => Prisma.sql`${date.toISOString()}::timestamp`;
+
+interface DueTarget {
+  id: string;
+  userId: string;
+  assignmentId: string;
+  effective: Date;
+  missing: boolean;
+}
+
+/**
+ * Marks each target with its deadline where no run has yet (a conditional
+ * update: a run that marks the same rows first is waited for, and its marks
+ * stand). The ids this call marked.
+ */
+async function markDeadlines(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  rows: DueTarget[]
+): Promise<Set<string>> {
+  if (rows.length === 0) return new Set();
+  // In id order, so two writers of overlapping rows lock them in one order.
+  const sorted = [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const ids = sorted.map(row => row.id);
+  const deadlines = sorted.map(row => row.effective.toISOString());
+  const marked = await db.$queryRaw<{ id: string }[]>`
+    UPDATE lti_grade_targets t
+       SET deadline_handled_for = v.effective
+      FROM unnest(${ids}::text[], ${deadlines}::timestamp[]) AS v(id, effective)
+     WHERE t.id = v.id AND t.deadline_handled_for IS DISTINCT FROM v.effective
+    RETURNING t.id`;
+  return new Set(marked.map(row => row.id));
+}
+
+/**
+ * The hourly deadline run (`lti-grade-deadline-sync`): a score that changes
+ * with no write reaches the LMS. Once a REPO or QUIZ assignment's deadline,
+ * plus the hours that student bought, has passed, a student with no
+ * submission (a REPO submission still open, a quiz with no completed attempt)
+ * gets their pair's sync queued, and the sync posts what the gradebook shows:
+ * its 0, under the same gates as every score (a REPO once its grades are
+ * released, a quiz while quizzes are visible). A later submission, grade or
+ * extension queues the pair itself and replaces it.
+ *
+ * Each grade target is marked with the deadline handled (`deadline_handled_for`)
+ * by a conditional update, so two runs never queue the same deadline and a
+ * re-run queues nothing new; a moved deadline or newly bought hours make a
+ * new one. Every target whose deadline passed is marked, queued or not: a
+ * submitted student needs nothing, and an unreleased REPO assignment's pairs
+ * are queued by its release. At most `limit` targets per run, oldest
+ * deadline first. Pairs to queue are marked and queued in batches, each in
+ * one transaction: a batch that fails, or a run that stops part way, leaves
+ * that batch and the ones after it unmarked, so the next run queues them; the
+ * batches before it stand.
+ */
+export async function queueDeadlineSyncs({
+  batchTrigger,
+  db = getPrisma(),
+  now = new Date(),
+  limit = DEADLINE_RUN_LIMIT,
+  batchSize = DEADLINE_BATCH,
+  classroomIds,
+}: {
+  batchTrigger: (
+    id: string,
+    items: { payload: GradePair; options: ReturnType<typeof syncTriggerOptions> }[]
+  ) => Promise<unknown>;
+  db?: Db;
+  now?: Date;
+  limit?: number;
+  /** Pairs marked and queued in one transaction. */
+  batchSize?: number;
+  /** Only these classrooms' targets (a one-off run); every classroom when omitted. */
+  classroomIds?: string[];
+}): Promise<{ handled: number; queued: number }> {
+  if (classroomIds && classroomIds.length === 0) return { handled: 0, queued: 0 };
+  const inClassrooms = classroomIds
+    ? Prisma.sql`AND m.classroom_id IN (${Prisma.join(classroomIds)})`
+    : Prisma.empty;
+  const at = sqlTime(now);
+  // The submission is the one `pairScore` reads (the student's own repo, or a
+  // team's they are in, in this classroom; the oldest); its bought hours are
+  // on it. A quiz's bought hours are the student's on that assignment.
+  const due = await db.$queryRaw<DueTarget[]>`
+    WITH candidates AS (
+      SELECT t.id, t.user_id, t.assignment_id, t.deadline_handled_for AS previous,
+             a.student_deadline
+               + make_interval(hours => GREATEST(COALESCE(h.hours, 0), 0)::int) AS effective,
+             CASE
+               WHEN a.type = 'QUIZ' THEN NOT EXISTS (
+                 SELECT 1 FROM quiz_attempts qa
+                  WHERE qa.quiz_id = a.quiz_id AND qa.user_id = t.user_id
+                    AND qa.completed_at IS NOT NULL)
+               ELSE COALESCE(a.grades_released AND g.status = 'OPEN', false)
+             END AS missing
+        FROM lti_grade_targets t
+        JOIN assignments a ON a.id = t.assignment_id
+        JOIN modules m ON m.id = a.module_id
+        JOIN lti_course_links l ON l.id = t.course_link_id AND l.classroom_id = m.classroom_id
+        LEFT JOIN LATERAL (
+          SELECT gra.id, gra.status
+            FROM git_repo_assignments gra
+            JOIN git_repos r ON r.id = gra.git_repo_id
+           WHERE a.type = 'REPO' AND gra.assignment_id = a.id AND r.classroom_id = m.classroom_id
+             AND (r.student_id = t.user_id OR EXISTS (
+                   SELECT 1 FROM team_memberships tm JOIN teams tt ON tt.id = tm.team_id
+                    WHERE tm.team_id = r.team_id AND tm.user_id = t.user_id
+                      AND tt.classroom_id = m.classroom_id))
+           ORDER BY gra.created_at ASC
+           LIMIT 1
+        ) g ON true
+        LEFT JOIN LATERAL (
+          SELECT SUM(x.hours_purchased) AS hours
+            FROM token_transactions x
+           WHERE (a.type = 'REPO' AND x.git_repo_assignment_id = g.id)
+              OR (a.type = 'QUIZ' AND x.assignment_id = a.id AND x.student_id = t.user_id
+                  AND x.classroom_id = m.classroom_id)
+        ) h ON true
+       WHERE a.type IN ('REPO', 'QUIZ')
+         AND a.is_published
+         AND a.student_deadline IS NOT NULL
+         AND a.student_deadline <= ${at}
+         ${inClassrooms}
+    )
+    SELECT c.id, c.user_id AS "userId", c.assignment_id AS "assignmentId", c.effective, c.missing
+      FROM candidates c
+     WHERE c.effective <= ${at} AND c.previous IS DISTINCT FROM c.effective
+     ORDER BY c.effective, c.id
+     LIMIT ${limit}`;
+
+  // A submitted student's target needs nothing queued: only marked.
+  let handled = (
+    await markDeadlines(
+      db,
+      due.filter(row => !row.missing)
+    )
+  ).size;
+  const byPair = new Map<string, { pair: GradePair; rows: DueTarget[] }>();
+  for (const row of due) {
+    if (!row.missing) continue;
+    const pair: GradePair = { assignmentId: row.assignmentId, userId: row.userId };
+    const entry = byPair.get(pairKey(pair)) ?? { pair, rows: [] };
+    entry.rows.push(row);
+    byPair.set(pairKey(pair), entry);
+  }
+  const groups = [...byPair.values()];
+  let queued = 0;
+  for (let i = 0; i < groups.length; i += batchSize) {
+    const batch = groups.slice(i, i + batchSize);
+    const done = await db.$transaction(
+      async tx => {
+        const marked = await markDeadlines(
+          tx,
+          batch.flatMap(group => group.rows)
+        );
+        // Only pairs this run marked: another run's marks are its own to queue.
+        const pairs = batch
+          .filter(group => group.rows.some(row => marked.has(row.id)))
+          .map(group => group.pair);
+        if (pairs.length > 0) {
+          await withTimeLimit(
+            batchTrigger(
+              LTI_GRADE_SYNC_TASK_ID,
+              pairs.map(pair => ({ payload: pair, options: syncTriggerOptions(pair) }))
+            ),
+            DEADLINE_BATCH_LIMIT_MS
+          );
+        }
+        return { marked: marked.size, queued: pairs.length };
+      },
+      { timeout: DEADLINE_BATCH_LIMIT_MS + 10_000 }
+    );
+    handled += done.marked;
+    queued += done.queued;
+  }
+  return { handled, queued };
 }

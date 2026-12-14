@@ -19,7 +19,11 @@
  *   - an LMS refusal is `refused`, not thrown, with nothing stored or audited;
  *     a retryable failure throws after the other targets were tried;
  *   - one system audit row per posted score, none otherwise;
- *   - the queue's reads on the same rows (distinct pairs, team expansion).
+ *   - the queue's reads on the same rows (distinct pairs, team expansion);
+ *   - the hourly deadline run: missing work queued once its deadline (plus
+ *     bought hours) passed, never before, never twice, at most `limit` a run,
+ *     a REPO pair left to its release, marks put back when queueing fails, A
+ *     vs B and X vs Y.
  *
  * Runs only against a local database that is not the shared dev one. Every
  * row carries the suite's suffix and is deleted in afterAll.
@@ -1264,6 +1268,535 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
   });
 
   // ─── The queue on the same rows ────────────────────────────────────────────
+
+  // ─── Missing work at a passed deadline ─────────────────────────────────────
+
+  describe('missing work at a passed deadline (the hourly deadline run)', () => {
+    const savedKey = process.env.TRIGGER_SECRET_KEY;
+    const savedToken = process.env.TRIGGER_ACCESS_TOKEN;
+    /** Classrooms of their own, so other cases' targets never reach these runs. */
+    let z: { classroomId: string; moduleId: string; linkId: string };
+    let w: { classroomId: string; moduleId: string; linkId: string };
+    const ago = (hours: number) => new Date(Date.now() - hours * H);
+
+    async function classroomWithLink(tag: string) {
+      const classroomId = (
+        await db.classroom.create({
+          data: {
+            slug: `${tag}-${suite}`,
+            git_org_id: made.org,
+            name: `${tag} ${suite}`,
+            content_namespace: `${tag}-${suite}`,
+            content_repo: `content-${tag}-${suite}`,
+          },
+        })
+      ).id;
+      const owner = await user(`owner-${tag}`);
+      await enrol(classroomId, owner, 'OWNER');
+      await db.subscription.create({ data: { user_id: owner, tier: 'PRO' } });
+      await db.classroomSettings.create({
+        data: { classroom_id: classroomId, late_penalty_points_per_hour: 0 },
+      });
+      await db.emojiMapping.create({ data: { classroom_id: classroomId, emoji: '👍', grade: 80 } });
+      const moduleId = (await db.module.create({ data: { classroom_id: classroomId, title: tag } }))
+        .id;
+      return { classroomId, moduleId, linkId: await linkTo(classroomId) };
+    }
+
+    const lab = (c: typeof z, over: Parameters<typeof repoAssignment>[0] = {}) =>
+      repoAssignment({ moduleId: c.moduleId, classroomId: c.classroomId, ...over });
+    const openSub = (
+      c: typeof z,
+      l: { assignmentId: string; repositoryId: string },
+      studentId: string
+    ) => submission(l, { studentId }, [], { classroomId: c.classroomId });
+
+    async function quizLab(c: typeof z, deadline: Date | null) {
+      const quiz = await db.quiz.create({
+        data: { classroom_id: c.classroomId, name: `DQ ${next()}`, rubric_prompt: 'r' },
+      });
+      const row = await db.assignment.create({
+        data: {
+          module_id: c.moduleId,
+          type: 'QUIZ',
+          quiz_id: quiz.id,
+          title: `DQ ${next()}`,
+          weight: 10,
+          is_published: true,
+          student_deadline: deadline,
+        },
+      });
+      return { assignmentId: row.id, quizId: quiz.id };
+    }
+
+    let batches: { id: string; items: { payload: { assignmentId: string; userId: string } }[] }[];
+    const batchTrigger = vi.fn(async (id: string, items: unknown[]) => {
+      batches.push({ id, items: items as (typeof batches)[number]['items'] });
+    });
+    const deadlineRun = (over: Partial<Parameters<typeof passback.queueDeadlineSyncs>[0]> = {}) =>
+      passback.queueDeadlineSyncs({
+        batchTrigger,
+        classroomIds: [z.classroomId, w.classroomId],
+        ...over,
+      });
+    const queuedPairs = () =>
+      batches.flatMap(b => b.items.map(i => `${i.payload.assignmentId}:${i.payload.userId}`));
+    const marked = async (targetId: string) =>
+      (
+        await db.ltiGradeTarget.findUniqueOrThrow({
+          where: { id: targetId },
+          select: { deadline_handled_for: true },
+        })
+      ).deadline_handled_for;
+
+    beforeAll(async () => {
+      process.env.TRIGGER_SECRET_KEY = 'tr_dev_passback_test';
+      delete process.env.TRIGGER_ACCESS_TOKEN;
+      z = await classroomWithLink('dz');
+      w = await classroomWithLink('dw');
+    });
+
+    beforeEach(() => {
+      batches = [];
+      batchTrigger.mockClear();
+    });
+
+    afterAll(async () => {
+      await db.classroom.deleteMany({
+        where: { id: { in: [z?.classroomId, w?.classroomId].filter(Boolean) as string[] } },
+      });
+      if (savedKey === undefined) delete process.env.TRIGGER_SECRET_KEY;
+      else process.env.TRIGGER_SECRET_KEY = savedKey;
+      if (savedToken !== undefined) process.env.TRIGGER_ACCESS_TOKEN = savedToken;
+    });
+
+    it('after the deadline: queues each student with no submission, and the sync posts the 0', async () => {
+      const repo = await lab(z, { deadline: ago(2) });
+      const quiz = await quizLab(z, ago(2));
+      const a = await student('dl-a', [z.classroomId]);
+      await openSub(z, repo, a);
+      const tRepo = await target(a, repo, { linkId: z.linkId });
+      const tQuiz = await target(a, quiz, { linkId: z.linkId });
+
+      expect(await deadlineRun()).toEqual({ handled: 2, queued: 2 });
+      expect(batches.every(b => b.id === queue.LTI_GRADE_SYNC_TASK_ID)).toBe(true);
+      expect(new Set(queuedPairs())).toEqual(
+        new Set([`${repo.assignmentId}:${a}`, `${quiz.assignmentId}:${a}`])
+      );
+      expect(batches[0]!.items[0]).toMatchObject({
+        options: { concurrencyKey: expect.any(String), debounce: expect.any(Object) },
+      });
+      // The sync of each queued pair posts the gradebook's 0.
+      await run({ assignmentId: repo.assignmentId, userId: a });
+      await run({ assignmentId: quiz.assignmentId, userId: a });
+      expect(posted().map(p => p.score)).toEqual([0, 0]);
+      expect((await stored(tRepo.id)).last_score_sent).toBe(0);
+      expect((await stored(tQuiz.id)).last_score_sent).toBe(0);
+    });
+
+    it('before the deadline: queues and marks nothing', async () => {
+      const repo = await lab(z, { deadline: new Date(Date.now() + H) });
+      const quiz = await quizLab(z, new Date(Date.now() + H));
+      const a = await student('dl-before', [z.classroomId]);
+      await openSub(z, repo, a);
+      const t1 = await target(a, repo, { linkId: z.linkId });
+      const t2 = await target(a, quiz, { linkId: z.linkId });
+      await deadlineRun();
+      expect(queuedPairs().filter(k => k.endsWith(`:${a}`))).toEqual([]);
+      expect(await marked(t1.id)).toBeNull();
+      expect(await marked(t2.id)).toBeNull();
+    });
+
+    it('bought hours delay it, for a repo and a quiz, until the extended deadline passes', async () => {
+      const repo = await lab(z, { deadline: ago(2) });
+      const quiz = await quizLab(z, ago(2));
+      const a = await student('dl-ext', [z.classroomId]);
+      const subId = await openSub(z, repo, a);
+      await db.tokenTransaction.create({
+        data: {
+          classroom_id: z.classroomId,
+          student_id: a,
+          git_repo_assignment_id: subId,
+          amount: -3,
+          type: 'PURCHASE',
+          hours_purchased: 3,
+          balance_after: 0,
+        },
+      });
+      await db.tokenTransaction.create({
+        data: {
+          classroom_id: z.classroomId,
+          student_id: a,
+          assignment_id: quiz.assignmentId,
+          amount: -3,
+          type: 'PURCHASE',
+          hours_purchased: 3,
+          balance_after: 0,
+        },
+      });
+      const tRepo = await target(a, repo, { linkId: z.linkId });
+      const tQuiz = await target(a, quiz, { linkId: z.linkId });
+      // Deadline two hours ago plus three bought: an hour still to go.
+      await deadlineRun();
+      expect(queuedPairs().filter(k => k.endsWith(`:${a}`))).toEqual([]);
+      expect(await marked(tRepo.id)).toBeNull();
+      // Two hours on, the extended deadline has passed (other cases' later
+      // deadlines may pass too: only this student's pairs are checked).
+      await deadlineRun({ now: new Date(Date.now() + 2 * H) });
+      expect(new Set(queuedPairs().filter(k => k.endsWith(`:${a}`)))).toEqual(
+        new Set([`${repo.assignmentId}:${a}`, `${quiz.assignmentId}:${a}`])
+      );
+      const repoDeadline = await db.assignment.findUniqueOrThrow({
+        where: { id: repo.assignmentId },
+        select: { student_deadline: true },
+      });
+      expect((await marked(tRepo.id))?.getTime()).toBe(
+        repoDeadline.student_deadline!.getTime() + 3 * H
+      );
+      expect(await marked(tQuiz.id)).not.toBeNull();
+    });
+
+    it('a later submission replaces the 0; a re-run queues nothing new', async () => {
+      const repo = await lab(z, { deadline: ago(2) });
+      const a = await student('dl-later', [z.classroomId]);
+      const subId = await openSub(z, repo, a);
+      const t = await target(a, repo, { linkId: z.linkId });
+      await deadlineRun();
+      await run({ assignmentId: repo.assignmentId, userId: a });
+      expect((await stored(t.id)).last_score_sent).toBe(0);
+
+      // Submitted late and graded: the submission's own sync posts its grade.
+      await db.gitRepoAssignment.update({
+        where: { id: subId },
+        data: { status: 'CLOSED', closed_at: new Date() },
+      });
+      await db.assignmentGrade.create({ data: { git_repo_assignment_id: subId, emoji: '👍' } });
+      post.mockClear();
+      await run({ assignmentId: repo.assignmentId, userId: a });
+      expect(posted().map(p => p.score)).toEqual([80]);
+      expect((await stored(t.id)).last_score_sent).toBe(80);
+
+      batches = [];
+      expect(await deadlineRun()).toEqual({ handled: 0, queued: 0 });
+    });
+
+    it('a later extension replaces the 0 (a clear), and its new deadline queues once more', async () => {
+      const repo = await lab(z, { deadline: ago(2) });
+      const a = await student('dl-later-ext', [z.classroomId]);
+      const subId = await openSub(z, repo, a);
+      const t = await target(a, repo, { linkId: z.linkId });
+      await deadlineRun();
+      await run({ assignmentId: repo.assignmentId, userId: a });
+      expect((await stored(t.id)).last_score_sent).toBe(0);
+
+      // Hours bought after the 0 went out: the purchase's own sync clears it.
+      await db.tokenTransaction.create({
+        data: {
+          classroom_id: z.classroomId,
+          student_id: a,
+          git_repo_assignment_id: subId,
+          amount: -5,
+          type: 'PURCHASE',
+          hours_purchased: 5,
+          balance_after: 0,
+        },
+      });
+      post.mockClear();
+      await run({ assignmentId: repo.assignmentId, userId: a });
+      expect(posted().map(p => p.score)).toEqual([null]);
+
+      batches = [];
+      await deadlineRun();
+      expect(queuedPairs()).toEqual([]);
+      await deadlineRun({ now: new Date(Date.now() + 4 * H) });
+      expect(queuedPairs().filter(k => k.endsWith(`:${a}`))).toEqual([`${repo.assignmentId}:${a}`]);
+    });
+
+    it('a REPO 0 waits for release: the run queues nothing, the release queues the pair', async () => {
+      const repo = await lab(z, { deadline: ago(2), released: false });
+      const a = await student('dl-unrel', [z.classroomId]);
+      await openSub(z, repo, a);
+      const t = await target(a, repo, { linkId: z.linkId });
+      expect(await deadlineRun()).toEqual({ handled: 1, queued: 0 });
+      expect(await marked(t.id)).not.toBeNull();
+      expect(await run({ assignmentId: repo.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'unreleased' },
+      ]);
+
+      await db.assignment.update({
+        where: { id: repo.assignmentId },
+        data: { grades_released: true },
+      });
+      const trigger = vi.fn(async (..._args: unknown[]) => undefined);
+      await queue.queueGradeSync(
+        { assignmentId: repo.assignmentId },
+        { configured: () => true, trigger }
+      );
+      expect(trigger.mock.calls.map(c => c[1])).toEqual([
+        { assignmentId: repo.assignmentId, userId: a },
+      ]);
+      await run({ assignmentId: repo.assignmentId, userId: a });
+      expect((await stored(t.id)).last_score_sent).toBe(0);
+    });
+
+    it('re-runs never queue a deadline twice, run one after another or at once', async () => {
+      const repo = await lab(z, { deadline: ago(3) });
+      const students = [
+        await student('dl-rr-1', [z.classroomId]),
+        await student('dl-rr-2', [z.classroomId]),
+        await student('dl-rr-3', [z.classroomId]),
+      ];
+      for (const s of students) {
+        await openSub(z, repo, s);
+        await target(s, repo, { linkId: z.linkId });
+      }
+      const [first, second] = await Promise.all([deadlineRun(), deadlineRun()]);
+      expect(first!.queued + second!.queued).toBe(3);
+      expect(queuedPairs().sort()).toEqual(students.map(s => `${repo.assignmentId}:${s}`).sort());
+      batches = [];
+      expect(await deadlineRun()).toEqual({ handled: 0, queued: 0 });
+      expect(batches).toEqual([]);
+    });
+
+    it('two runs that pick the same targets before either marks them queue each pair once', async () => {
+      const repo = await lab(z, { deadline: ago(3) });
+      const pupils = [
+        await student('dl-race-1', [z.classroomId]),
+        await student('dl-race-2', [z.classroomId]),
+      ];
+      const ids: string[] = [];
+      for (const s of pupils) {
+        await openSub(z, repo, s);
+        ids.push((await target(s, repo, { linkId: z.linkId })).id);
+      }
+      // Hold the rows: both runs read them as unmarked, then wait on the lock.
+      let runs: Promise<Awaited<ReturnType<typeof deadlineRun>>[]> | undefined;
+      await db.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM lti_grade_targets WHERE id = ANY(${ids}) FOR UPDATE`;
+        runs = Promise.all([deadlineRun(), deadlineRun()]);
+        await new Promise(resolve => setTimeout(resolve, 500));
+      });
+      const results = await runs!;
+      expect(results.reduce((sum, r) => sum + r.queued, 0)).toBe(2);
+      expect(queuedPairs().sort()).toEqual(pupils.map(s => `${repo.assignmentId}:${s}`).sort());
+    });
+
+    it('two targets of one pair queue one sync; a moved deadline is a new one', async () => {
+      const repo = await lab(z, { deadline: ago(3) });
+      const a = await student('dl-two', [z.classroomId]);
+      await openSub(z, repo, a);
+      await target(a, repo, { linkId: z.linkId });
+      await target(a, repo, { linkId: z.linkId });
+      expect(await deadlineRun()).toEqual({ handled: 2, queued: 1 });
+
+      await db.assignment.update({
+        where: { id: repo.assignmentId },
+        data: { student_deadline: ago(1) },
+      });
+      batches = [];
+      expect(await deadlineRun()).toEqual({ handled: 2, queued: 1 });
+    });
+
+    it('handles at most `limit` targets a run, oldest deadline first; the rest wait', async () => {
+      const older = await lab(z, { deadline: ago(5) });
+      const newer = await lab(z, { deadline: ago(1) });
+      const a = await student('dl-limit', [z.classroomId]);
+      await openSub(z, older, a);
+      await openSub(z, newer, a);
+      await target(a, older, { linkId: z.linkId });
+      await target(a, newer, { linkId: z.linkId });
+      expect(await deadlineRun({ limit: 1 })).toEqual({ handled: 1, queued: 1 });
+      expect(queuedPairs()).toEqual([`${older.assignmentId}:${a}`]);
+      batches = [];
+      expect(await deadlineRun({ limit: 1 })).toEqual({ handled: 1, queued: 1 });
+      expect(queuedPairs()).toEqual([`${newer.assignmentId}:${a}`]);
+      expect(await deadlineRun({ limit: 1 })).toEqual({ handled: 0, queued: 0 });
+    });
+
+    it('a failed queue leaves no mark, so the next run queues them', async () => {
+      const repo = await lab(z, { deadline: ago(2) });
+      const a = await student('dl-fail', [z.classroomId]);
+      await openSub(z, repo, a);
+      const t = await target(a, repo, { linkId: z.linkId });
+      const failing = vi.fn(async () => {
+        throw new Error('Trigger.dev unreachable');
+      });
+      await expect(deadlineRun({ batchTrigger: failing })).rejects.toThrow('unreachable');
+      expect(await marked(t.id)).toBeNull();
+      expect(await deadlineRun()).toEqual({ handled: 1, queued: 1 });
+    });
+
+    it('a batch that fails keeps the batches before it, and leaves its own and later ones to the next run', async () => {
+      const older = await lab(z, { deadline: ago(4) });
+      const middle = await lab(z, { deadline: ago(3) });
+      const newer = await lab(z, { deadline: ago(2) });
+      const a = await student('dl-batches', [z.classroomId]);
+      for (const repo of [older, middle, newer]) await openSub(z, repo, a);
+      const tOlder = await target(a, older, { linkId: z.linkId });
+      const tMiddle = await target(a, middle, { linkId: z.linkId });
+      const tNewer = await target(a, newer, { linkId: z.linkId });
+      let calls = 0;
+      const secondFails = vi.fn(async (id: string, items: unknown[]) => {
+        calls += 1;
+        if (calls === 2) throw new Error('Trigger.dev unreachable');
+        await batchTrigger(id, items);
+      });
+      await expect(deadlineRun({ batchTrigger: secondFails, batchSize: 1 })).rejects.toThrow(
+        'unreachable'
+      );
+      expect(queuedPairs()).toEqual([`${older.assignmentId}:${a}`]);
+      expect(await marked(tOlder.id)).not.toBeNull();
+      expect(await marked(tMiddle.id)).toBeNull();
+      expect(await marked(tNewer.id)).toBeNull();
+
+      batches = [];
+      expect(await deadlineRun({ batchSize: 1 })).toEqual({ handled: 2, queued: 2 });
+      expect(queuedPairs()).toEqual([`${middle.assignmentId}:${a}`, `${newer.assignmentId}:${a}`]);
+    });
+
+    it('a team repo: the team’s hours move every member’s deadline; work submitted in another classroom counts for nothing', async () => {
+      const repo = await lab(z, { deadline: ago(2), group: true });
+      const m1 = await student('dl-team-1', [z.classroomId]);
+      const m2 = await student('dl-team-2', [z.classroomId]);
+      const elsewhere = await student('dl-team-w', [z.classroomId, w.classroomId]);
+      const team = await db.team.create({
+        data: {
+          classroom_id: z.classroomId,
+          name: `DT ${next()}`,
+          slug: `dt-${next()}`,
+          memberships: { create: [{ user_id: m1 }, { user_id: m2 }] },
+        },
+      });
+      const subId = await submission(repo, { teamId: team.id }, [], {
+        classroomId: z.classroomId,
+      });
+      await db.tokenTransaction.create({
+        data: {
+          classroom_id: z.classroomId,
+          student_id: m1,
+          git_repo_assignment_id: subId,
+          amount: -3,
+          type: 'PURCHASE',
+          hours_purchased: 3,
+          balance_after: 0,
+        },
+      });
+      // Work submitted in W (a team's and their own, older than the student's
+      // own open one in Z) never counts as Z's work.
+      const teamW = await db.team.create({
+        data: {
+          classroom_id: w.classroomId,
+          name: `DTW ${next()}`,
+          slug: `dtw-${next()}`,
+          memberships: { create: [{ user_id: elsewhere }] },
+        },
+      });
+      await submission(repo, { teamId: teamW.id }, [], {
+        classroomId: w.classroomId,
+        closedAt: ago(3),
+      });
+      await submission(repo, { studentId: elsewhere }, [], {
+        classroomId: w.classroomId,
+        closedAt: ago(3),
+      });
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await openSub(z, repo, elsewhere);
+      const t1 = await target(m1, repo, { linkId: z.linkId });
+      const t2 = await target(m2, repo, { linkId: z.linkId });
+      await target(elsewhere, repo, { linkId: z.linkId });
+      const mine = () =>
+        new Set(queuedPairs().filter(k => [m1, m2, elsewhere].some(id => k.endsWith(`:${id}`))));
+
+      // Two hours past the deadline, with three bought: only the outsider is due.
+      await deadlineRun();
+      expect(mine()).toEqual(new Set([`${repo.assignmentId}:${elsewhere}`]));
+      expect(await marked(t1.id)).toBeNull();
+      expect(await marked(t2.id)).toBeNull();
+
+      batches = [];
+      await deadlineRun({ now: new Date(Date.now() + 2 * H) });
+      expect(mine()).toEqual(new Set([`${repo.assignmentId}:${m1}`, `${repo.assignmentId}:${m2}`]));
+    });
+
+    it('a student no longer enrolled is queued, and the sync posts nothing for them', async () => {
+      const repo = await lab(z, { deadline: ago(2) });
+      const gone = await student('dl-gone', [z.classroomId]);
+      const t = await target(gone, repo, { linkId: z.linkId });
+      await openSub(z, repo, gone);
+      await db.classroomMembership.deleteMany({
+        where: { classroom_id: z.classroomId, user_id: gone },
+      });
+      await deadlineRun();
+      expect(queuedPairs()).toContain(`${repo.assignmentId}:${gone}`);
+      post.mockClear();
+      await run({ assignmentId: repo.assignmentId, userId: gone });
+      expect(posted()).toEqual([]);
+      expect((await stored(t.id)).last_score_sent).toBeNull();
+    });
+
+    it('A vs B: only the student with no submission is queued; one’s hours never move the other’s deadline', async () => {
+      const repo = await lab(z, { deadline: ago(2) });
+      const quiz = await quizLab(z, ago(2));
+      const a = await student('dl-ab-a', [z.classroomId]);
+      const b = await student('dl-ab-b', [z.classroomId]);
+      // A submitted the repo and finished the quiz; B did neither.
+      await submission(repo, { studentId: a }, [], {
+        classroomId: z.classroomId,
+        closedAt: ago(3),
+      });
+      await db.quizAttempt.create({
+        data: {
+          quiz_id: quiz.quizId,
+          user_id: a,
+          started_at: ago(4),
+          completed_at: ago(3),
+          partial_credit_percentage: 90,
+        },
+      });
+      const subB = await openSub(z, repo, b);
+      // A bought hours on the quiz: B's deadline stays.
+      await db.tokenTransaction.create({
+        data: {
+          classroom_id: z.classroomId,
+          student_id: a,
+          assignment_id: quiz.assignmentId,
+          amount: -9,
+          type: 'PURCHASE',
+          hours_purchased: 9,
+          balance_after: 0,
+        },
+      });
+      for (const s of [a, b]) {
+        await target(s, repo, { linkId: z.linkId });
+        await target(s, quiz, { linkId: z.linkId });
+      }
+      await deadlineRun();
+      expect(new Set(queuedPairs())).toEqual(
+        new Set([`${repo.assignmentId}:${b}`, `${quiz.assignmentId}:${b}`])
+      );
+      expect(subB).toBeTruthy();
+    });
+
+    it('X vs Y: a target through another classroom’s link is never handled, and one run is scoped to its classrooms', async () => {
+      const repoZ = await lab(z, { deadline: ago(2) });
+      const repoW = await lab(w, { deadline: ago(2) });
+      const a = await student('dl-xy', [z.classroomId, w.classroomId]);
+      await openSub(z, repoZ, a);
+      await openSub(w, repoW, a);
+      // Z's assignment through W's link: the link's classroom is not the item's.
+      const stray = await target(a, repoZ, { linkId: w.linkId });
+      const tW = await target(a, repoW, { linkId: w.linkId });
+
+      await deadlineRun({ classroomIds: [z.classroomId] });
+      expect(queuedPairs()).toEqual([]);
+      expect(await marked(stray.id)).toBeNull();
+      expect(await marked(tW.id)).toBeNull();
+
+      await deadlineRun({ classroomIds: [w.classroomId] });
+      expect(queuedPairs()).toEqual([`${repoW.assignmentId}:${a}`]);
+      expect(await marked(stray.id)).toBeNull();
+    });
+  });
 
   describe('the queue on real rows', () => {
     it('one direct run per (item, student) pair, even with two targets per pair', async () => {
