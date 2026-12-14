@@ -5,6 +5,8 @@
  *     signs only after TOOL_KEY_CACHE_WAIT_MS;
  *   - /lti/jwks.json's set carries public members only, and a retired key's
  *     public half stays published for TOOL_KEY_CACHE_WAIT_MS after it retired;
+ *   - a rotation retires the older keys at its key's signs_from and deletes
+ *     the private halves of keys already retired;
  *   - a platform row passed with a create is written with it;
  *   - a tool key is never in `auth.api.getJwks()` (the jwt plugin's `jwks`
  *     table), and an access token it signs is refused by the check the MCP
@@ -82,18 +84,30 @@ describe.skipIf(!RUN)('LTI tool keys (real database)', async () => {
     for (const key of published.keys) {
       expect(Object.keys(key).sort()).toEqual(['alg', 'e', 'kid', 'kty', 'n', 'use']);
     }
+
+    // The older key retires when the new one takes over, and keeps its private half till then.
+    const older = await db.ltiToolKey.findUniqueOrThrow({ where: { kid: first.kid } });
+    expect(older.retired_at?.getTime()).toBe(second.signsFrom.getTime());
+    expect(older.private_key).not.toBeNull();
   });
 
   it("a retired key's public half stays published a day after it retired", async () => {
-    const retiredAt = new Date(second.signsFrom.getTime() + 1000);
-    await db.ltiToolKey.update({
-      where: { kid: first.kid },
-      data: { private_key: null, retired_at: retiredAt },
-    });
+    const retiredAt = second.signsFrom;
     const dayLater = new Date(retiredAt.getTime() + keys.TOOL_KEY_CACHE_WAIT_MS - 1000);
     expect((await keys.publishedJwks(dayLater)).keys.map(k => k.kid)).toContain(first.kid);
     const pastIt = new Date(retiredAt.getTime() + keys.TOOL_KEY_CACHE_WAIT_MS + 1000);
     expect((await keys.publishedJwks(pastIt)).keys.map(k => k.kid)).toEqual([second.kid]);
+  });
+
+  it("the next rotation deletes a retired key's private half, not a retiring one's", async () => {
+    const at = new Date(second.signsFrom.getTime() + HOUR);
+    const third = await keys.createToolKey({ now: at });
+    const rows = await db.ltiToolKey.findMany({});
+    const byKid = new Map(rows.map(r => [r.kid, r]));
+    expect(byKid.get(first.kid)?.private_key).toBeNull();
+    expect(byKid.get(second.kid)?.private_key).not.toBeNull();
+    expect(byKid.get(second.kid)?.retired_at?.getTime()).toBe(third.signsFrom.getTime());
+    expect(byKid.get(third.kid)?.retired_at).toBeNull();
   });
 
   it('is never in getJwks, and a token it signs is refused by the MCP server check', async () => {

@@ -15,8 +15,9 @@ export const meta = () => [{ title: 'LTI tool keys · Classmoji Admin' }];
 type Result = { ok?: boolean; error?: string; rotation?: boolean; signsFrom?: string };
 
 const KeyState = ({ row, now }: { row: ToolKeyRow; now: Date }) => {
-  if (row.retiredAt) return <Pill hue="neutral">Retired</Pill>;
+  if (row.retiredAt && new Date(row.retiredAt) <= now) return <Pill hue="neutral">Retired</Pill>;
   if (!row.canSign) return <Pill hue="neutral">Cannot sign</Pill>;
+  if (row.retiredAt) return <Pill hue="amber">Retires {formatDateTime(row.retiredAt)}</Pill>;
   if (new Date(row.signsFrom) > now) return <Pill hue="amber">Published, not signing yet</Pill>;
   return <Pill hue="mint">Signing</Pill>;
 };

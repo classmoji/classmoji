@@ -5,9 +5,9 @@ import { requirePlatformAdmin } from '~/utils/db.server';
 
 /**
  * Classmoji's own LTI signing keys, published at /lti/jwks.json. "Generate"
- * makes the first key, which signs at once; "Rotate" makes a new one that
- * signs a day later, once LMS key caches have fetched it (the older key is
- * retired then). Both are one call, saved with its platform row in ONE
+ * makes the first key, which may sign at once; "Rotate" makes a new one that
+ * may sign a day later, once LMS key caches have fetched it, and the older key
+ * retires then. Both are one call, saved with its platform row in ONE
  * transaction; the row says whether it was a rotation, never a key.
  */
 

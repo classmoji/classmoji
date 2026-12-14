@@ -13,8 +13,10 @@
  *
  * Rotation publishes the new key at once and lets it sign only after
  * TOOL_KEY_CACHE_WAIT_MS (`signs_from`), so every LMS's cached copy of the key
- * set has it by then. A retired key's public half stays published for
- * TOOL_KEY_CACHE_WAIT_MS after `retired_at`.
+ * set has it by then; the older keys retire at that moment (`retired_at`).
+ * A key may sign from its `signs_from` until its `retired_at`. A retired key's
+ * public half stays published for TOOL_KEY_CACHE_WAIT_MS after `retired_at`,
+ * and its private half is deleted at the next rotation.
  */
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -107,9 +109,12 @@ export async function listToolKeys(db: ToolKeyDb = getPrisma()): Promise<ToolKey
 }
 
 /**
- * Makes a key: the first one signs at once; while another key can sign, the
- * new one signs after TOOL_KEY_CACHE_WAIT_MS (a rotation). With `audit`, the
- * platform row is saved in the same transaction (both or neither).
+ * Makes a key: the first one may sign at once. While another key is current
+ * (stored private half, no `retired_at`), the new one may sign after
+ * TOOL_KEY_CACHE_WAIT_MS and every older key retires at that moment (a
+ * rotation); the private halves of keys already retired are deleted. All in
+ * one transaction, with the platform row when `audit` is given (all or
+ * nothing).
  */
 export async function createToolKey(
   { audit, now = new Date() }: { audit?: PlatformAuditRow; now?: Date } = {},
@@ -127,19 +132,27 @@ export async function createToolKey(
     select: { id: true },
   });
   const signsFrom = signer ? new Date(now.getTime() + TOOL_KEY_CACHE_WAIT_MS) : now;
-  const create = db.ltiToolKey.create({
-    data: {
-      kid,
-      public_jwk: publicJwk as object,
-      private_key: sealPrivateJwk(privateJwk),
-      signs_from: signsFrom,
-      created_at: now,
-    },
-  });
-  const row = audit
-    ? (await db.$transaction([create, db.platformAuditLog.create({ data: audit })]))[0]
-    : await create;
-  return toView(row);
+  const [row] = await db.$transaction([
+    db.ltiToolKey.create({
+      data: {
+        kid,
+        public_jwk: publicJwk as object,
+        private_key: sealPrivateJwk(privateJwk),
+        signs_from: signsFrom,
+        created_at: now,
+      },
+    }),
+    db.ltiToolKey.updateMany({
+      where: { kid: { not: kid }, retired_at: null },
+      data: { retired_at: signsFrom },
+    }),
+    db.ltiToolKey.updateMany({
+      where: { retired_at: { lte: now }, private_key: { not: null } },
+      data: { private_key: null },
+    }),
+    ...(audit ? [db.platformAuditLog.create({ data: audit })] : []),
+  ]);
+  return toView(row as Parameters<typeof toView>[0]);
 }
 
 /** The key set published at /lti/jwks.json: public members only. */
