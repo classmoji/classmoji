@@ -353,6 +353,60 @@ export const ACCOUNT_LINK_PATHS: ReadonlySet<string> = new Set([
   "/unlink-account",
 ]);
 
+/** better-auth's unlink endpoint. */
+export const UNLINK_ACCOUNT_PATH = "/unlink-account";
+
+/**
+ * The accounts a person signs in with: the only ones /unlink-account removes.
+ * The others (the LMS identities `lti` and `lti-linked`, the repo accounts)
+ * only the LTI endpoints add and remove.
+ */
+export const SIGN_IN_PROVIDERS: ReadonlySet<string> = new Set([
+  "credential",
+  "github",
+  "gitlab",
+]);
+
+export const UNLINK_NOT_HERE_MESSAGE = "This account can't be removed here.";
+export const UNLINK_LAST_SIGN_IN_MESSAGE =
+  "Add another way to sign in before removing this one.";
+
+/**
+ * /unlink-account refuses an LMS or repo account, and a user's last sign-in
+ * account: better-auth counts every Account (api/routes/account.mjs), so an
+ * LMS identity alone would otherwise let the last way to sign in go. The body
+ * names the Account row by its id (`accountId`, better-auth 1.7); the row is
+ * looked up among the session user's own, and one that is not theirs is left
+ * to better-auth, which answers it as not found.
+ */
+async function refuseUnlinkRule(ctx: {
+  body?: unknown;
+  context: { session?: unknown };
+  headers?: Headers;
+}): Promise<void> {
+  const body = isRecord(ctx.body) ? ctx.body : {};
+  const rowId = typeof body.accountId === "string" ? body.accountId : "";
+  if (!rowId) return;
+  const sessions = await lookupViewAsSessionsForHook(ctx);
+  const userId = sessions.find((read) => read?.user?.id)?.user?.id;
+  if (!userId) return; // better-auth answers the unauthenticated call itself.
+  const accounts = await getPrisma().account.findMany({
+    where: { user_id: userId },
+    select: { id: true, provider_id: true },
+  });
+  const target = accounts.find((a) => a.id === rowId);
+  if (!target) return;
+  if (!SIGN_IN_PROVIDERS.has(target.provider_id)) {
+    throw new APIError("FORBIDDEN", { message: UNLINK_NOT_HERE_MESSAGE });
+  }
+  const otherSignIns = accounts.filter(
+    (a) => a.id !== rowId && SIGN_IN_PROVIDERS.has(a.provider_id),
+  );
+  if (otherSignIns.length === 0) {
+    throw new APIError("FORBIDDEN", { message: UNLINK_LAST_SIGN_IN_MESSAGE });
+  }
+}
+
 /**
  * The emailOTP plugin's "send a code" endpoint. Its body's `type` may be
  * email-verification, sign-in or forget-password; the sign-in page only ever
@@ -1244,6 +1298,12 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
     name: "account-link-while-viewing-as",
     paths: { only: ACCOUNT_LINK_PATHS },
     run: (ctx) => refuseWhileViewingAs(ctx, ACCOUNT_LINK_VIEWING_AS_MESSAGE),
+  },
+  {
+    // No LMS or repo account, and never the last sign-in account.
+    name: "unlink-account-keeps-sign-in",
+    paths: { only: new Set([UNLINK_ACCOUNT_PATH]) },
+    run: (ctx) => refuseUnlinkRule(ctx),
   },
   {
     // No password, profile or session is changed while viewing as another user.

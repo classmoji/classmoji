@@ -97,6 +97,7 @@ const EXPECTED_RULES: ReadonlyArray<
     name: 'account-link-while-viewing-as',
     only: ['/link-social', '/gitlab-instance/link', '/unlink-account'],
   },
+  { name: 'unlink-account-keeps-sign-in', only: ['/unlink-account'] },
   {
     name: 'account-change-while-viewing-as',
     only: [

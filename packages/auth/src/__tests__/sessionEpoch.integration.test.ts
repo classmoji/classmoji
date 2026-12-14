@@ -4,8 +4,8 @@
  * written under, and a cached session whose epoch is no longer the user's is
  * read from its row again (gone: signed out).
  *
- *   - baseline: with no bump, a cached session outlives its deleted row (so
- *     the cache is what is being tested);
+ *   - a cached session is trusted only while its row exists, bump or not,
+ *     and a cache written after its row went matches no later read;
  *   - a bump makes every cached copy read its row again;
  *   - changing a password with "sign out other sessions" signs out the other
  *     browser's cached session, and the browser that changed it stays in;
