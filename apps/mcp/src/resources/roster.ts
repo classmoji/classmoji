@@ -157,11 +157,23 @@ export const teamsResource: ResourceDefinition = {
         : teams;
     // Members' names as this caller gets them: a student sees other learners
     // in the classroom's learner-name mode; the teaching team sees full names.
+    // A login is withheld wherever the name is shortened, except from a
+    // teammate, who sees it on the team's repository anyway.
     const namer = await learnerNamerFor({ classroomId, viewerId, viewerRole: role });
-    const member = (user: NonNullable<TeamRow['memberships']>[number]['user']) => {
+    const member = (
+      user: NonNullable<TeamRow['memberships']>[number]['user'],
+      teammate: boolean
+    ) => {
       const shown = publicUser(user);
-      return shown ? { ...shown, name: namer.name(shown) } : null;
+      return shown
+        ? {
+            ...shown,
+            name: namer.name(shown),
+            login: namer.login(shown.id, shown.login, { teammate }),
+          }
+        : null;
     };
+    const isOwnTeam = (t: TeamRow) => (t.memberships ?? []).some(m => m.user?.id === viewerId);
 
     return {
       count: visible.length,
@@ -170,7 +182,7 @@ export const teamsResource: ResourceDefinition = {
         name: t.name,
         slug: t.slug,
         is_visible: t.is_visible,
-        members: (t.memberships ?? []).map(m => member(m.user)).filter(Boolean),
+        members: (t.memberships ?? []).map(m => member(m.user, isOwnTeam(t))).filter(Boolean),
         tags: (t.tags ?? []).map(tt => tt.tag?.name).filter(Boolean),
         // A team set is named by its tag (TeamSet.tag_id); a plain tag is not one.
         team_sets: (t.tags ?? []).flatMap(tt => (tt.tag?.team_sets ?? []).map(s => s.name)),

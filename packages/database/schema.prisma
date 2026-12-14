@@ -526,6 +526,9 @@ model McpInternalToken {
   expires_at               DateTime
   impersonation_session_id String?
   impersonated_by          String?
+  // A turn of a confined launch session: that session and its classroom.
+  confined_session_id      String?
+  confined_classroom_id    String?
   created_at               DateTime @default(now())
 
   user User @relation(fields: [user_id], references: [id], onDelete: Cascade)

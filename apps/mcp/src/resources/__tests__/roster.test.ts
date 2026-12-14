@@ -43,6 +43,8 @@ vi.mock('@classmoji/services', () => ({
 const names = vi.hoisted(() => ({
   mode: 'full' as 'full' | 'first_initial',
   calls: [] as unknown[],
+  /** Each `login` call: the member and whether it was asked as a teammate. */
+  loginCalls: [] as Array<{ id: string | null | undefined; teammate: boolean | undefined }>,
 }));
 vi.mock('@classmoji/services/learner-name', async () => {
   const actual = await vi.importActual<typeof import('@classmoji/services/learner-name')>(
@@ -52,12 +54,19 @@ vi.mock('@classmoji/services/learner-name', async () => {
     ...actual,
     learnerNamerFor: async (args: { viewerId: string; viewerRole?: string | null }) => {
       names.calls.push(args);
-      return actual.namerFrom({
+      const namer = actual.namerFrom({
         mode: actual.isTeachingRole(args.viewerRole) ? 'full' : names.mode,
         viewerId: args.viewerId,
         staff: new Set(['staff-1']),
         testStudents: new Set(['tester']),
       });
+      return {
+        ...namer,
+        login: (...a: Parameters<typeof namer.login>) => {
+          names.loginCalls.push({ id: a[0], teammate: a[2]?.teammate });
+          return namer.login(...a);
+        },
+      };
     },
   };
 });
@@ -241,6 +250,7 @@ describe('teams resource', () => {
     teamFindByClassroomId.mockResolvedValue(TEAMS);
     names.mode = 'full';
     names.calls = [];
+    names.loginCalls = [];
   });
 
   describe('learner names', () => {
@@ -293,6 +303,39 @@ describe('teams resource', () => {
         ]);
       }
     );
+
+    // MUTATION: drop `teammate` from the login call → their teammates' logins go; fails.
+    it('a student keeps their own teammates’ logins in that mode', async () => {
+      names.mode = 'first_initial';
+      teamFindByClassroomId.mockResolvedValue(NAMED);
+      const payload = await read<{ teams: Array<{ members: Array<{ login: string | null }> }> }>(
+        teamsResource,
+        ctxFor('STUDENT', 'student-1')
+      );
+      expect(payload.teams[0].members.map(m => m.login)).toEqual(['ada', 'grace', 'alan', null]);
+      expect(names.loginCalls.every(c => c.teammate === true)).toBe(true);
+    });
+
+    // MUTATION: pass `teammate: true` for every team → staff reading a team
+    // they are not on ask as teammates; fails.
+    it('asks the namer as a teammate only for a team the viewer is on', async () => {
+      teamFindByClassroomId.mockResolvedValue([
+        ...NAMED,
+        {
+          id: 't-else',
+          name: 'Team Else',
+          slug: 'team-else',
+          is_visible: true,
+          memberships: [
+            { user: { id: 'student-3', name: 'Mary Somerville', login: 'mary', image: null } },
+          ],
+          tags: [],
+        },
+      ]);
+      await read(teamsResource, ctxFor('OWNER', 'staff-1'));
+      expect(names.loginCalls.find(c => c.id === 'student-2')?.teammate).toBe(true);
+      expect(names.loginCalls.find(c => c.id === 'student-3')?.teammate).toBe(false);
+    });
 
     it('a student sees full names in full mode', async () => {
       expect(await memberNames('STUDENT', 'student-1')).toEqual([

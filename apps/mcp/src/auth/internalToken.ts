@@ -10,10 +10,17 @@
  *   - its user is not banned (a ban with an end date counts until then);
  *   - when it was minted for a View as session, that session still exists, is
  *     the same user's, names the same admin, and has not expired. The admin
- *     the viewer records is the row's, never a header's.
+ *     the viewer records is the row's, never a header's;
+ *   - when it was minted for a confined launch session, that session still
+ *     stands (`liveConfinedSession`), is the same user's and is still in the
+ *     classroom the row names. The viewer is then confined to that classroom
+ *     (`Viewer.confined`);
+ *   - its user is not a launch-only account, unless it was minted for one of
+ *     those two sessions: such an account has no other session to speak for it.
  */
 
 import getPrisma from '@classmoji/database';
+import { liveConfinedSession } from '@classmoji/services/lti-launch';
 import {
   hashInternalToken,
   INTERNAL_CLIENT_IDS,
@@ -50,7 +57,9 @@ export async function resolveInternalToken(bearer: string, now = Date.now()): Pr
         expires_at: true,
         impersonation_session_id: true,
         impersonated_by: true,
-        user: { select: { banned: true, ban_expires_at: true } },
+        confined_session_id: true,
+        confined_classroom_id: true,
+        user: { select: { banned: true, ban_expires_at: true, lti_created_at: true } },
       },
     })
   );
@@ -85,11 +94,30 @@ export async function resolveInternalToken(bearer: string, now = Date.now()): Pr
     }
   }
 
+  let confined: Viewer['confined'] = null;
+  if (row.confined_session_id || row.confined_classroom_id) {
+    const sessionId = row.confined_session_id;
+    const live = sessionId ? await read(() => liveConfinedSession(sessionId)) : null;
+    if (
+      !live ||
+      row.impersonation_session_id ||
+      row.impersonated_by ||
+      live.userId !== row.user_id ||
+      live.classroomId !== row.confined_classroom_id
+    ) {
+      throw new UnauthorizedError('The session this token was minted for has ended');
+    }
+    confined = { sessionId: live.sessionId, classroomId: live.classroomId };
+  } else if (row.user.lti_created_at && !row.impersonated_by) {
+    throw new UnauthorizedError('Missing or invalid access token');
+  }
+
   return {
     tokenKind: 'internal',
     userId: row.user_id,
     clientId: row.client_id,
     scopes: new Set(row.scopes),
     impersonatedBy: row.impersonated_by ?? null,
+    confined,
   };
 }

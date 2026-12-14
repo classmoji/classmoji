@@ -96,6 +96,13 @@ export const writeContextKey = async (
  * membership and the classroom every turn; this record is what those checks
  * and the audit trail read. `web_session_id` is kept for the audit trail only.
  *
+ * `confined_session_id`: the confined launch session (an LMS learner's) the
+ * grant was issued under, else null; absent on grants written before it
+ * existed, which reads as null. Each turn's MCP token is minted for that
+ * session (`mintMcpAccessToken`'s `confinedSessionId`), and so stops when the
+ * session does; an Ask Moji conversation belongs to that session alone
+ * (`scopeMatches`).
+ *
  * The webapp's quiz session route declares the same shape
  * (apps/webapp/app/routes/api.quiz-chat.session/session.server.ts).
  */
@@ -106,8 +113,15 @@ export interface ChatGrant {
   role: string;
   web_session_id: string | null;
   impersonation: { by: string; session_id: string | null; expires_at: string | null } | null;
+  confined_session_id?: string | null;
   issued_at: string;
 }
+
+/** A grant's confined launch session, or null (none, or a grant from before the field). */
+export const grantConfinedSessionId = (grant: unknown): string | null => {
+  const id = isObject(grant) ? grant.confined_session_id : undefined;
+  return typeof id === 'string' && id !== '' ? id : null;
+};
 
 /**
  * Whether a chat grant still holds for the conversation's owner in its

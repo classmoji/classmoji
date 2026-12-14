@@ -173,3 +173,24 @@ export function applyRoleCeiling<M extends MembershipLike>(
   }
   return kept;
 }
+
+// ─── Confined launch sessions (an LMS learner's turn) ────────────────────────
+
+/**
+ * The roles a confined viewer may be looked up in, in `classroomId`: the
+ * webapp's rule (`confinedRoles`, packages/auth/src/server.ts), restated over
+ * plain inputs so this module stays free of the auth server (a parity test
+ * holds the two together). In its own classroom, STUDENT only (when the
+ * lookup admits STUDENT, or any role); in any other classroom, none.
+ * `undefined` for a viewer that is not confined: no change.
+ */
+export function confinedRoles(
+  confined: { classroomId: string } | null | undefined,
+  classroomId: string,
+  rolesForLookup: readonly Role[]
+): Role[] | 'none' | undefined {
+  if (!confined) return undefined;
+  if (confined.classroomId !== classroomId) return 'none';
+  if (rolesForLookup.length > 0 && !rolesForLookup.includes('STUDENT')) return 'none';
+  return ['STUDENT'];
+}

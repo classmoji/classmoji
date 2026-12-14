@@ -20,8 +20,8 @@
  * on every request; each makes revoking at the server take effect at once:
  *   - `azp` is not one of the two client ids only Classmoji mints for;
  *   - the client exists and is not disabled;
- *   - the user exists and is not banned (a ban with an end date counts until
- *     then);
+ *   - the user exists, is not banned (a ban with an end date counts until
+ *     then) and is not a launch-only account;
  *   - a consent for (client, user) exists, and the token was issued no
  *     earlier than the second it was given (`iat >= floor(createdAt / 1 s)`):
  *     disconnecting an app deletes its consent, and a token from before a
@@ -172,7 +172,7 @@ export async function resolveJwtAccessToken(bearer: string, now = Date.now()): P
       prisma.oauthClient.findUnique({ where: { clientId: azp }, select: { disabled: true } }),
       prisma.user.findUnique({
         where: { id: sub },
-        select: { banned: true, ban_expires_at: true },
+        select: { banned: true, ban_expires_at: true, lti_created_at: true },
       }),
       prisma.oauthConsent.findFirst({
         where: { clientId: azp, userId: sub },
@@ -186,6 +186,11 @@ export async function resolveJwtAccessToken(bearer: string, now = Date.now()): P
   }
   if (!user || isBanned(user, now)) {
     throw new UnauthorizedError('Access token user is banned or unknown');
+  }
+  // A launch-only account (one an LMS launch made) connects no app: its only
+  // sessions are confined to a classroom, and the consent page refuses them.
+  if (user.lti_created_at) {
+    throw new UnauthorizedError('Missing or invalid access token');
   }
   if (!consent) {
     throw new UnauthorizedError('The app is no longer connected');

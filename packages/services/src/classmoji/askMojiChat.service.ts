@@ -17,10 +17,11 @@
  * someone else's row get the same answer.
  *
  * SCOPE (R2). A conversation belongs to the request scope that started it:
- * the grant's `actor_user_id` and its impersonation session id. A request
- * under an impersonation never finds, continues, ends or rates a conversation
- * the user started themselves, nor one from another impersonation session,
- * and the reverse.
+ * the grant's `actor_user_id`, its impersonation session id and its confined
+ * launch session id. A request under an impersonation never finds, continues,
+ * ends or rates a conversation the user started themselves, nor one from
+ * another impersonation session, and the reverse; a confined session's
+ * request sees only the conversations started in that same session.
  *
  * Messages live in `ai_conversation_messages` as UIMessage parts
  * (`format: 'ui_message_v1'`), keyed by `(conversation_id, ui_message_id)`.
@@ -89,6 +90,7 @@ import {
   MIN_TURN_INTERVAL_MS,
   classroomAllowsTurn,
   findStoredMessage,
+  grantConfinedSessionId,
   grantHolds,
   isObject,
   nextCreatedAt,
@@ -152,14 +154,16 @@ const refusal = (code: AskMojiRefusalCode): AskMojiRefusal => ({
 });
 
 /**
- * The request a call is made for: the effective user, who is acting, and the
- * impersonation behind it (`assertAskMojiAccess`'s result fits as it is).
- * Omitted fields mean the user acting as themselves, not impersonated.
+ * The request a call is made for: the effective user, who is acting, the
+ * impersonation behind it, and the confined launch session it comes from
+ * (`assertAskMojiAccess`'s result fits as it is). Omitted fields mean the
+ * user acting as themselves, not impersonated, in a full session.
  */
 export type AskMojiScope = {
   userId: string;
   actorUserId?: string;
   impersonation?: { sessionId: string | null } | null;
+  confinedSessionId?: string | null;
 };
 
 /** A conversation the caller may continue: its id, grant, last activity and Trigger session. */
@@ -195,6 +199,9 @@ export const readGrant = (context: unknown): AskMojiGrant | null => {
   if (!nullableString(grant.browser_timezone) || !nullableString(grant.web_session_id)) return null;
   if (typeof grant.contract_version !== 'number') return null;
   if (grant.impersonation !== null && !isObject(grant.impersonation)) return null;
+  if (grant.confined_session_id !== undefined && !nullableString(grant.confined_session_id)) {
+    return null;
+  }
   return grant as unknown as AskMojiGrant;
 };
 
@@ -214,6 +221,7 @@ type NormalizedScope = {
   actorUserId: string;
   sessionId: string | null;
   impersonated: boolean;
+  confinedSessionId: string | null;
 };
 
 const normalizeScope = (s: AskMojiScope): NormalizedScope => ({
@@ -221,12 +229,19 @@ const normalizeScope = (s: AskMojiScope): NormalizedScope => ({
   actorUserId: s.actorUserId ?? s.userId,
   impersonated: Boolean(s.impersonation),
   sessionId: s.impersonation?.sessionId ?? null,
+  confinedSessionId: s.confinedSessionId || null,
 });
 
-/** Whether a grant was issued to this request scope (R2). */
+/**
+ * Whether a grant was issued to this request scope (R2): the same user and
+ * actor, the same impersonation session, and the same confined launch session
+ * (none on both sides, or the same one), so a conversation started in one
+ * confined session never resumes in another, nor in a full session.
+ */
 export const scopeMatches = (grant: AskMojiGrant, scope: AskMojiScope): boolean => {
   const s = normalizeScope(scope);
   if (grant.effective_user_id !== s.userId || grant.actor_user_id !== s.actorUserId) return false;
+  if (grantConfinedSessionId(grant) !== s.confinedSessionId) return false;
   if (!grant.impersonation) return !s.impersonated;
   return s.impersonated && (grant.impersonation.session_id ?? null) === s.sessionId;
 };
@@ -463,6 +478,7 @@ const start = async (
     impersonation: requested.impersonation
       ? { sessionId: requested.impersonation.session_id ?? null }
       : null,
+    confinedSessionId: requested.confined_session_id ?? null,
   };
 
   const result = await getPrisma().$transaction(async (tx): Promise<FindOrCreateResult> => {
@@ -1641,6 +1657,12 @@ export type TurnContext = {
   instructions: string | null;
   actorUserId: string;
   impersonation: ChatGrant['impersonation'];
+  /**
+   * The confined launch session the conversation was started in (the grant's
+   * `confined_session_id`), else null: what the turn's MCP token is minted
+   * for (`mintMcpAccessToken`'s `confinedSessionId`).
+   */
+  confinedSessionId: string | null;
   contractVersion: number;
 };
 
@@ -1715,6 +1737,7 @@ export const contextForTurn = async (conversationId: string): Promise<TurnContex
     instructions,
     actorUserId: grant.actor_user_id,
     impersonation: grant.impersonation,
+    confinedSessionId: grantConfinedSessionId(grant),
     contractVersion: grant.contract_version,
   };
 };

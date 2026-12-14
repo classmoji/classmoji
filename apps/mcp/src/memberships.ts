@@ -9,6 +9,7 @@
  */
 
 import type { Role } from '@classmoji/database/client';
+import { confinedRoles } from './authz/pure.ts';
 
 export interface MembershipSummary {
   classroom: string;
@@ -35,6 +36,24 @@ interface MembershipRow {
   is_archived: boolean;
   git_organization?: { login: string | null } | null;
   membership: { role: Role };
+}
+
+/**
+ * The membership rows a viewer may see listed: every row, unless the viewer
+ * is confined to one classroom by a launch session (an LMS learner's turn),
+ * in which case only its STUDENT row there (the rule `authz/pure.ts`'s
+ * `confinedRoles` states). The identity surface (`whoami`, `me`,
+ * `my_classrooms`) and the resources/list callbacks read through this.
+ */
+export function visibleMemberships<R extends { id: string; membership: { role: Role } }>(
+  rows: readonly R[],
+  confined: { classroomId: string } | null | undefined
+): R[] {
+  if (!confined) return [...rows];
+  return rows.filter(row => {
+    const allowed = confinedRoles(confined, row.id, []);
+    return allowed !== undefined && allowed !== 'none' && allowed.includes(row.membership.role);
+  });
 }
 
 /** Group membership rows by classroom, keeping the first-seen classroom order. */

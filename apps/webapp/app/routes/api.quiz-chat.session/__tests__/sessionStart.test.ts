@@ -61,6 +61,7 @@ describe('the attempt writes', () => {
       role: 'STUDENT',
       web_session_id: 's-1',
       impersonation: null,
+      confined_session_id: null,
       issued_at: '2026-09-30T00:00:00.000Z',
     };
     await writeChatGrant('attempt-1', grant);

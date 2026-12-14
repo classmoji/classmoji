@@ -29,9 +29,22 @@
  * lookups stop when View as ends, and the admin it records is the one the
  * session names.
  *
- * WHAT THIS TOKEN DOES *NOT* CONFINE (intended v1 behaviour — finding 15)
- * ----------------------------------------------------------------------
- * The token carries a user and a scope set. It carries NO classroom confinement
+ * A CONFINED LAUNCH SESSION
+ * -------------------------
+ * A turn of an LMS learner's confined session (`sessions.lti_classroom_id`)
+ * passes that session's id. The mint checks it is live
+ * (`liveConfinedSession`) and this user's, and the token names the session and
+ * its classroom. apps/mcp refuses the token once the session no longer stands
+ * and in any other classroom, sees the user there as STUDENT only, and refuses
+ * the tools that name no classroom. A launch-only account (one an LMS launch
+ * made) has no other session to speak for it, so its turns get a token only
+ * under a confined session or a View as session; any other mint for it is
+ * refused, and apps/mcp refuses such a token too.
+ *
+ * WHAT A FULL ACCOUNT'S TOKEN DOES *NOT* CONFINE (intended v1 behaviour — finding 15)
+ * ----------------------------------------------------------------------------------
+ * Outside a confined session the token carries a user and a scope set. It
+ * carries NO classroom confinement
  * and NO role ceiling. A user who is a STUDENT in classroom A and an ASSISTANT in
  * classroom B can open Ask Moji inside A and, by naming B, read B's drafts through
  * the MCP. That is authorized by their real membership in B — every tool call
@@ -93,6 +106,12 @@ export interface MintMcpTokenOptions {
    * user's own turn.
    */
   impersonationSessionId?: string | null;
+  /**
+   * The confined launch session the turn runs under (the conversation grant's
+   * `confined_session_id`), when it runs under one. Never together with
+   * `impersonationSessionId`.
+   */
+  confinedSessionId?: string | null;
 }
 
 /**
@@ -111,7 +130,7 @@ export function newInternalToken(): string {
 /** The subset of the Prisma client this module uses — also what tests stand in for. */
 type MintClient = Pick<
   PrismaClient,
-  'mcpInternalToken' | 'session' | '$executeRaw' | '$transaction'
+  'mcpInternalToken' | 'session' | 'user' | '$executeRaw' | '$transaction'
 >;
 type MintTx = Omit<MintClient, '$transaction'>;
 
@@ -175,6 +194,35 @@ async function viewAsBinding(
 }
 
 /**
+ * The confined binding for a turn: the session and its classroom, after
+ * checking the session is a live confined session of this user
+ * (`liveConfinedSession`). Throws otherwise, so a turn whose session has ended
+ * gets no token rather than an unconfined one.
+ */
+async function confinedBinding(
+  client: MintTx,
+  userId: string,
+  sessionId: string
+): Promise<{ sessionId: string; classroomId: string }> {
+  // Loaded on this path only: the services module is not on every reader's path.
+  const { liveConfinedSession } = await import('@classmoji/services/lti-launch');
+  const live = await liveConfinedSession(sessionId, client as never);
+  if (!live || live.userId !== userId) {
+    throw new Error('mintMcpAccessToken: the confined session is not a live session of this user');
+  }
+  return { sessionId: live.sessionId, classroomId: live.classroomId };
+}
+
+/** Whether the user is a launch-only account (an LMS launch made it). */
+async function isLaunchOnly(client: MintTx, userId: string): Promise<boolean> {
+  const user = await client.user.findUnique({
+    where: { id: userId },
+    select: { lti_created_at: true },
+  });
+  return user?.lti_created_at != null;
+}
+
+/**
  * Mint a read-only MCP access token for `userId`, one per turn.
  *
  * The caller must already have proven the user's identity — this function does no
@@ -182,7 +230,9 @@ async function viewAsBinding(
  * tasks, for the user id on the conversation's row.
  *
  * @throws if `userId` is empty (a token bound to nobody would only be refused),
- *   or if `impersonationSessionId` names no live View as session of this user.
+ *   if `impersonationSessionId` names no live View as session of this user,
+ *   if `confinedSessionId` names no live confined session of this user, if
+ *   both are given, or if the user is a launch-only account and neither is.
  */
 export async function mintMcpAccessToken(
   userId: string,
@@ -192,6 +242,12 @@ export async function mintMcpAccessToken(
     throw new Error('mintMcpAccessToken: userId is required');
   }
   const impersonationSessionId = options.impersonationSessionId || null;
+  const confinedSessionId = options.confinedSessionId || null;
+  if (impersonationSessionId && confinedSessionId) {
+    throw new Error(
+      'mintMcpAccessToken: a turn runs under View as or a confined session, not both'
+    );
+  }
 
   const prisma = getPrisma() as MintClient;
 
@@ -210,6 +266,14 @@ export async function mintMcpAccessToken(
     const impersonatedBy = impersonationSessionId
       ? await viewAsBinding(client, userId, impersonationSessionId, now)
       : null;
+    const confined = confinedSessionId
+      ? await confinedBinding(client, userId, confinedSessionId)
+      : null;
+    if (!impersonatedBy && !confined && (await isLaunchOnly(client, userId))) {
+      throw new Error(
+        'mintMcpAccessToken: a launch-only account gets a token only under its confined session'
+      );
+    }
 
     // Hygiene: this user's dead Ask Moji rows go now. Scoped to the user rather
     // than the whole client so concurrent mints never contend on the same rows;
@@ -234,6 +298,8 @@ export async function mintMcpAccessToken(
         expires_at: expiresAt,
         impersonation_session_id: impersonationSessionId,
         impersonated_by: impersonatedBy,
+        confined_session_id: confined?.sessionId ?? null,
+        confined_classroom_id: confined?.classroomId ?? null,
       },
     });
 

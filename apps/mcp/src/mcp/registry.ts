@@ -66,6 +66,7 @@ import { auditRead, withAuditIncomplete, type ReadAudit } from './audit.ts';
 import { recordRefusal } from './refusalAudit.ts';
 import { toolInputSchema, type ToolInputSchema } from './toolInputSchema.ts';
 import { MAX_TOOL_INPUT_ELEMENTS, type HandlerTracker } from './inputLimits.ts';
+import { visibleMemberships } from '../memberships.ts';
 
 export type Scope = 'read' | 'write';
 
@@ -421,6 +422,29 @@ export function hiddenFromClient(name: string, viewer: Pick<Viewer, 'clientId'>)
 }
 
 /**
+ * The surfaces that name no classroom (`roles: null`) which a confined launch
+ * session's token (an LMS learner's turn) may use: the identity ones, which
+ * list its one classroom only (memberships.ts `visibleMemberships`). Every
+ * other `roles: null` tool and resource acts on the person's account as a
+ * whole (the feedback board, the plan, creating classes) and is refused it:
+ * left out of the listing, and refused again at call or read time. A new
+ * `roles: null` surface is refused until it is added here
+ * (confinedSurfaces.manifest.test.ts lists them all).
+ */
+export const CONFINED_UNBOUND_SURFACES: ReadonlySet<string> = new Set([
+  'whoami',
+  'my_classrooms',
+  'me',
+]);
+
+export function refusedToConfined(
+  def: { name: string; roles: readonly Role[] | null },
+  viewer: Pick<Viewer, 'confined'>
+): boolean {
+  return Boolean(viewer.confined) && def.roles === null && !CONFINED_UNBOUND_SURFACES.has(def.name);
+}
+
+/**
  * What a tool answers, without running, when its request is already gone (the
  * response has closed, or the SDK aborted the request). No client receives it.
  */
@@ -469,6 +493,12 @@ function runHandler(def: ToolDefinition<never>, viewer: Viewer) {
       }
       if (hiddenFromClient(def.name, viewer)) {
         throw new ToolError('forbidden', `Tool '${def.name}' is not available to Ask Moji`);
+      }
+      if (refusedToConfined(def, viewer)) {
+        throw new ToolError(
+          'forbidden',
+          `Tool '${def.name}' is not available in a class opened from an LMS`
+        );
       }
 
       // 2. Rate limit (S6).
@@ -580,6 +610,12 @@ function wrapResourceRead(def: ResourceDefinition, viewer: Viewer) {
       }
       if (hiddenFromClient(def.name, viewer)) {
         throw new ToolError('forbidden', `Resource '${def.name}' is not available to Ask Moji`);
+      }
+      if (refusedToConfined(def, viewer)) {
+        throw new ToolError(
+          'forbidden',
+          `Resource '${def.name}' is not available in a class opened from an LMS`
+        );
       }
 
       // 2. Rate limit (S6 — reads are rate-limited too). Namespaced so a
@@ -757,6 +793,7 @@ export function buildMcpServer(viewer: Viewer, tracker?: HandlerTracker): McpSer
   for (const def of toolDefinitions.values()) {
     if (!viewer.scopes.has(def.scope)) continue;
     if (hiddenFromClient(def.name, viewer)) continue;
+    if (refusedToConfined(def, viewer)) continue;
     server.registerTool(
       def.name,
       {
@@ -772,13 +809,17 @@ export function buildMcpServer(viewer: Viewer, tracker?: HandlerTracker): McpSer
   // Memoized membership fetch shared by every template's list callback.
   let membershipsPromise: Promise<MembershipListing> | null = null;
   const fetchMemberships = () => {
-    membershipsPromise ??= ClassmojiService.classroom.findByUserId(viewer.userId);
+    // A confined launch session's token lists its one classroom only.
+    membershipsPromise ??= ClassmojiService.classroom
+      .findByUserId(viewer.userId)
+      .then(rows => visibleMemberships(rows, viewer.confined));
     return membershipsPromise;
   };
 
   for (const def of resourceDefinitions.values()) {
     if (!viewer.scopes.has(def.scope)) continue;
     if (hiddenFromClient(def.name, viewer)) continue;
+    if (refusedToConfined(def, viewer)) continue;
     const metadata = {
       title: def.title,
       description: def.description,

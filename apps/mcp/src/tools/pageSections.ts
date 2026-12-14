@@ -191,10 +191,18 @@ export type SectionReaderRule = Awaited<
   ReturnType<typeof ClassmojiService.pageSections.sectionViewer>
 >;
 
-/** The caller's reader rule in the bound classroom (one membership read). */
+/**
+ * The caller's reader rule in the bound classroom (one membership read). A
+ * confined launch session's token passes its confinement, as the pages app
+ * does: only its STUDENT rows count.
+ */
 export async function readerRuleFor(ctx: ToolContext): Promise<SectionReaderRule> {
   const { classroomId } = requireClassroomCtx(ctx);
-  return ClassmojiService.pageSections.sectionViewer({ userId: ctx.viewer.userId, classroomId });
+  return ClassmojiService.pageSections.sectionViewer({
+    userId: ctx.viewer.userId,
+    classroomId,
+    confined: ctx.viewer.confined ?? null,
+  });
 }
 
 /**

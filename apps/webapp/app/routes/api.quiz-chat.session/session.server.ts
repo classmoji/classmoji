@@ -24,6 +24,9 @@ export { isTriggerConfigured } from '@classmoji/services/trigger-config';
  * starts. The task re-checks the attempt, the membership and the classroom
  * every turn; this record is what those checks and the audit trail read.
  * `web_session_id` is kept for the audit trail only (Q20).
+ * `confined_session_id` names the confined launch session (an LMS learner's)
+ * the session was issued under, else null: each turn's MCP token is minted
+ * for it, so the task's lookups stop when it ends.
  */
 export interface ChatGrant {
   actor_user_id: string;
@@ -32,6 +35,7 @@ export interface ChatGrant {
   role: string;
   web_session_id: string | null;
   impersonation: { by: string; session_id: string | null; expires_at: string | null } | null;
+  confined_session_id: string | null;
   issued_at: string;
 }
 

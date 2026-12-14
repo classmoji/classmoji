@@ -11,7 +11,7 @@ import { gitUsername } from '@classmoji/utils';
 import { jsonText } from '../mcp/jsonText.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
 import { buildSuggestions } from '../suggestions.ts';
-import { summarizeMemberships } from '../memberships.ts';
+import { summarizeMemberships, visibleMemberships } from '../memberships.ts';
 
 export const whoamiTool: ToolDefinition<Record<string, never>> = {
   name: 'whoami',
@@ -27,7 +27,11 @@ export const whoamiTool: ToolDefinition<Record<string, never>> = {
   inputSchema: {},
   handler: async (_args, { viewer }) => {
     const user = await ClassmojiService.user.findById(viewer.userId);
-    const classrooms = await ClassmojiService.classroom.findByUserId(viewer.userId);
+    // A confined launch session's token lists its one classroom only.
+    const classrooms = visibleMemberships(
+      await ClassmojiService.classroom.findByUserId(viewer.userId),
+      viewer.confined
+    );
     const memberships = summarizeMemberships(classrooms);
 
     const result = {

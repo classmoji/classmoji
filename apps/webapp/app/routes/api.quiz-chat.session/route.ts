@@ -177,7 +177,11 @@ export async function action({ request }: Route.ActionArgs) {
       } | null
     )?.session?.session;
     const impersonatedBy = sessionImpersonator(authData);
-    const webSessionId = typeof webSession?.id === 'string' ? webSession.id : null;
+    // A confined launch session (an LMS learner's), as the gate read it: the
+    // read above returns none for it. Each turn's MCP token is minted for it.
+    const confinedSessionId = access.confined?.sessionId ?? null;
+    const webSessionId =
+      confinedSessionId ?? (typeof webSession?.id === 'string' ? webSession.id : null);
 
     // 5. Strict ownership.
     if (String(attempt.user_id) !== String(userId)) {
@@ -236,6 +240,7 @@ export async function action({ request }: Route.ActionArgs) {
                   : null,
           }
         : null,
+      confined_session_id: confinedSessionId,
       issued_at: now.toISOString(),
     });
 

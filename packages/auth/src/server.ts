@@ -95,7 +95,6 @@ import {
 } from "./providerProfile.ts";
 import {
   CONFINED_ALLOWED_PATHS,
-  CONFINED_REFUSED_MESSAGE,
   confinedPathRule,
   fixConfinedCookies,
   redactConfinedGetSession,
@@ -3014,13 +3013,22 @@ export async function assertAskMojiAccess(
     attemptedAction: options.action || "access",
     metadata: options.metadata,
   });
-  // A confined launch session's turns need tokens scoped to that session;
-  // until the minter and the MCP server carry that scope, Ask Moji refuses it.
+  // A confined launch session (an LMS learner's) asks as STUDENT in its own
+  // classroom (the gate above admitted nothing else). Its conversations belong
+  // to that session alone, and each turn's MCP token is minted for it
+  // (`confinedSessionId`), so the lookups stop when the session does.
   if (access.confined) {
-    throw new Response(CONFINED_REFUSED_MESSAGE, {
-      status: 403,
-      headers: { "Content-Type": "text/plain" },
-    });
+    return {
+      userId: access.userId,
+      actorUserId: access.userId,
+      impersonation: null,
+      confinedSessionId: access.confined.sessionId,
+      webSessionId: access.confined.sessionId,
+      classroom: access.classroom,
+      roles: ["STUDENT"],
+      highestRole: "STUDENT",
+      membership: access.membership,
+    };
   }
   // Every bot role held, in one read of the role (and acceptance) columns
   // only. Today's rule: any membership row counts, accepted or not, as
@@ -3068,6 +3076,7 @@ export async function assertAskMojiAccess(
     impersonation: impersonatedBy
       ? { by: impersonatedBy, sessionId: webSessionId, expiresAt }
       : null,
+    confinedSessionId: null,
     webSessionId,
     classroom: access.classroom,
     roles: roles.length > 0 ? [...roles] : [highestRole],
