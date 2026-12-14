@@ -14,6 +14,7 @@ import { GITLAB_UNSUPPORTED } from '~/utils/gitlabGuard.server';
 import { teamMembersSkippedNote, teamProviderSkippedNote } from '~/utils/gitWeb';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { uuidString } from '@classmoji/utils/zod-formats';
 
 /**
  * Every mutation here delegates to ClassmojiService.teamAdmin, which resolves
@@ -60,9 +61,22 @@ const errorMessage = (error: TeamServiceError, slug: string) => {
 const toDisplayFailures = <T extends { error: TeamFailureReason }>(failed: T[]) =>
   failed.map(f => ({ ...f, error: describeTeamFailureReason(f.error) }));
 
-/** A JSON list of strings, or none: anything else in the body is dropped. */
-const stringList = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+/** At most this many people per request, as `team_members_add` allows. */
+const MAX_MEMBERS = 100;
+
+/** A JSON list of logins (1–100 characters each), or none: anything else is dropped. */
+const loginList = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value
+        .filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length <= 100)
+        .slice(0, MAX_MEMBERS)
+    : [];
+
+const isUuid = (value: unknown): value is string => uuidString().safeParse(value).success;
+
+/** A JSON list of user ids, or none: anything not in uuid form is dropped. */
+const userIdList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter(isUuid).slice(0, MAX_MEMBERS) : [];
 
 /** A success message, with the note when Github was left alone. */
 const withSkipNote = (message: string, skipped: 'not_own' | 'gone' | null) =>
@@ -107,7 +121,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   return namedAction(request, {
     async addMembersToTeam() {
       // The picker sends user ids (a learner an LMS launch enrolled has no
-      // login); `members` (logins) is what older pages sent.
+      // login); `members` (logins) is still taken from a page loaded earlier.
       const { members, userIds } = data as { members?: unknown; userIds?: unknown };
 
       const actor = await auditActor(request, gate, 'web:teams.add_members');
@@ -115,8 +129,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         ClassmojiService.teamAdmin.addTeamMembers({
           classroomId: classroom.id,
           slugOrId: slug,
-          logins: stringList(members),
-          userIds: stringList(userIds),
+          logins: loginList(members),
+          userIds: userIdList(userIds),
           actor,
         })
       );
@@ -158,7 +172,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
     async removeMemberFromTeam() {
       const { login, userId } = data as { login?: unknown; userId?: unknown };
-      if (typeof userId !== 'string' && typeof login !== 'string') {
+      if (!isUuid(userId) && typeof login !== 'string') {
         return { error: 'Invalid request.', action: ActionTypes.REMOVE_TEAM_MEMBER };
       }
 
@@ -167,7 +181,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         ClassmojiService.teamAdmin.removeTeamMember({
           classroomId: classroom.id,
           slugOrId: slug,
-          ...(typeof userId === 'string' ? { userId } : { login: login as string }),
+          ...(isUuid(userId) ? { userId } : { login: login as string }),
           actor,
         })
       );

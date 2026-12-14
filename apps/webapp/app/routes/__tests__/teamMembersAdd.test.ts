@@ -131,24 +131,41 @@ describe('addMembersToTeam', () => {
     expect(result.success).toContain("isn't linked to a Github team, so nothing was changed");
   });
 
+  const U_A = '6f1c2b9e-3d4a-4c5b-8e7f-1a2b3c4d5e6f';
+  const U_LEARNER = '9a8b7c6d-5e4f-4a3b-9c2d-1e0f2a3b4c5d';
+
   it('passes the picker’s user ids, and says who joined in Classmoji only', async () => {
     mocks.addTeamMembers.mockResolvedValue({
       succeeded: [
-        { login: 'ada', user_id: 'u-a' },
-        { login: null, user_id: 'u-learner' },
+        { login: 'ada', user_id: U_A },
+        { login: null, user_id: U_LEARNER },
       ],
       failed: [],
-      noGitAccountUserIds: ['u-learner'],
+      noGitAccountUserIds: [U_LEARNER],
     });
 
-    // Anything but strings in the list is dropped before the service sees it.
-    const result = await post({ userIds: ['u-a', 'u-learner', 7, { id: 'x' }] });
+    // Anything but a uuid in the list is dropped before the service sees it.
+    const result = await post({ userIds: [U_A, U_LEARNER, 'not-an-id', 7, { id: 'x' }] });
 
     expect(mocks.addTeamMembers).toHaveBeenCalledWith(
-      expect.objectContaining({ classroomId: 'class-x', logins: [], userIds: ['u-a', 'u-learner'] })
+      expect.objectContaining({ classroomId: 'class-x', logins: [], userIds: [U_A, U_LEARNER] })
     );
     expect(result.success).toContain(
       '1 with no Github or Gitlab account joined the team in Classmoji only'
     );
+  });
+
+  it('passes at most 100 people, and no login longer than 100 characters', async () => {
+    mocks.addTeamMembers.mockResolvedValue({ succeeded: [], failed: [], noGitAccountUserIds: [] });
+    const ids = Array.from(
+      { length: 150 },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+    );
+
+    await post({ userIds: ids, members: ['ada', 'x'.repeat(101)] });
+
+    const args = mocks.addTeamMembers.mock.calls[0][0] as { userIds: string[]; logins: string[] };
+    expect(args.userIds).toEqual(ids.slice(0, 100));
+    expect(args.logins).toEqual(['ada']);
   });
 });

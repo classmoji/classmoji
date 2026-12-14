@@ -1025,6 +1025,27 @@ describe('team_member_remove', () => {
       for (const mock of teamAdminMocks()) expect(mock).not.toHaveBeenCalled();
     });
 
+    it('removes someone who left the classroom but is still on the team', async () => {
+      mocks.findTeamsByClassroomId.mockResolvedValue([
+        { ...TEAM_ROW, memberships: [{ id: 'tm-2', user_id: OUTSIDER, user: { id: OUTSIDER } }] },
+      ]);
+      mocks.removeTeamMember.mockResolvedValue({
+        audit: WRITTEN,
+        teamId: 'team-1',
+        login: null,
+        userId: OUTSIDER,
+        removed: true,
+      });
+
+      const payload = parse(
+        await teamMemberRemoveTool.handler({ ...BY_ID, user_id: OUTSIDER }, CTX)
+      );
+      expect(payload).toMatchObject({ user_id: OUTSIDER, removed: true });
+      expect(mocks.removeTeamMember).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: OUTSIDER })
+      );
+    });
+
     it('takes exactly one of login and user_id', async () => {
       await expect(
         teamMemberRemoveTool.handler({ ...BY_ID, login: 'ada' }, CTX)

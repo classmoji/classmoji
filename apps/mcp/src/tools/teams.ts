@@ -147,13 +147,14 @@ const isForeignKeyViolation = (error: unknown): boolean =>
 
 // ─── Shared shapes + helpers ────────────────────────────────────────────────
 
-/** The subset of team.findByClassroomId we read (never the memberships). */
+/** The subset of team.findByClassroomId we read (of the memberships, user ids only). */
 interface TeamRecord {
   id: string;
   name: string;
   slug: string;
   is_visible: boolean;
   tags?: Array<{ id: string; tag_id: string; tag?: { id: string; name: string } | null }>;
+  memberships?: Array<{ user_id: string }>;
 }
 
 /**
@@ -515,12 +516,13 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
   annotations: { destructive: false, openWorld: true },
   title: 'Add members to a team',
   description:
-    'Adds people to a team by GitHub username (logins) or user id (user_ids, from get_roster), ' +
-    'on GitHub and in Classmoji. Owner only. Every person must already be a member of THIS ' +
-    'classroom in some role; the whole call is refused, naming them, if any is not. Someone ' +
-    'with no git account (an LMS learner) can only be named by id and joins in Classmoji only ' +
-    '(no_git_account_user_ids). Members are added one at a time and throttled; each is ' +
-    'reported in succeeded or failed and one failure does not stop the rest. Re-adding an ' +
+    'Adds people to a team by GitHub username (logins) or user id (user_ids: the id of a ' +
+    'get_roster row), on GitHub and in Classmoji. Owner only. Every person must already be a ' +
+    'member of THIS classroom in some role; the whole call is refused, naming them, if any is ' +
+    'not. Someone with no git account (an LMS learner) can only be named by id and joins in ' +
+    'Classmoji only (no_git_account_user_ids, when newly added). Members are added one at a ' +
+    'time and throttled; each is reported in succeeded_user_ids (with a login in succeeded) ' +
+    'or failed, and one failure does not stop the rest. Re-adding an ' +
     'existing member is a no-op. A team not linked to a Github team (not_own), or whose ' +
     "Github team was deleted or can't be reached (gone), gets them in Classmoji only, with " +
     'provider_skipped set; if it went partway through, provider_skipped_logins names the ' +
@@ -652,7 +654,8 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
   description:
     'Removes one person from a team, on GitHub and in Classmoji. Owner only. Name them by login ' +
     'or user_id (an LMS learner has no login); they must be a member of THIS classroom in some ' +
-    'role (get_roster and list_teaching_team show who is); anyone else is refused. This only drops the team membership — it does not remove them from ' +
+    'role (get_roster and list_teaching_team show who is), or, by user_id, still on this team ' +
+    '(list_teams); anyone else is refused. This only drops the team membership — it does not remove them from ' +
     'the classroom or the GitHub organization, and no repository is deleted; they simply lose the ' +
     'access the team granted. Idempotent: if they were not a member of the team, the call still ' +
     'succeeds and reports removed:false. A team not linked to a Github team (not_own), or ' +
@@ -679,7 +682,7 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
     // Same order as team_members_add: the team is resolved inside the
     // authorized classroom first (S1), then the login is checked against
     // classroom membership.
-    await resolveTeamInClassroom(args.team, ctx);
+    const team = await resolveTeamInClassroom(args.team, ctx);
 
     // ONE uniform refusal for both "no such Classmoji user" and "not in this
     // classroom": without it the tool's two error shapes would differ, and the
@@ -690,9 +693,12 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
     }
     const members = await classroomMembers(classroom.classroomId, orgProvider(ctx));
     const named = args.login ?? args.user_id!;
+    // By id, also someone still on this team who has left the classroom (team
+    // rows outlive a roster removal), as the web's team page allows.
     const isMember =
       args.user_id !== undefined
-        ? members.ids.has(args.user_id)
+        ? members.ids.has(args.user_id) ||
+          (team.memberships ?? []).some(m => m.user_id === args.user_id)
         : members.logins.has(normalizeLogin(args.login!));
     if (!isMember) {
       throw new ToolError(

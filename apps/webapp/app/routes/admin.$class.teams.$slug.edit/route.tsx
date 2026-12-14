@@ -32,8 +32,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       is_test_student: false,
     }
   );
-  // Keyed by user id: a learner an LMS launch enrolled has no login, and
-  // keying by login folded every such student into one entry.
+  // Keyed by user id: a learner an LMS launch enrolled has no login.
   // Only what the picker shows: no contact fields in the page.
   const studentsObjects = _.keyBy(
     students.map(({ id, name, login }) => ({ id, name, login })),
