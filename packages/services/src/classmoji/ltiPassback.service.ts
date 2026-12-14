@@ -300,6 +300,18 @@ export async function syncGradePair(
         outcomes.push({ targetId: target.id, result: 'skipped', reason: error.code });
         continue;
       }
+      // This LMS refused the token for good (its client removed, say): the
+      // pair's targets on other installs still post. No tool key to sign
+      // with fails every target alike, so it ends the run.
+      if (error instanceof AgsError && error.code !== 'no_tool_key') {
+        outcomes.push({
+          targetId: target.id,
+          result: 'refused',
+          reason: error.code,
+          ...(error.status ? { status: error.status } : {}),
+        });
+        continue;
+      }
       throw error;
     }
     if (!outcome.posted) {

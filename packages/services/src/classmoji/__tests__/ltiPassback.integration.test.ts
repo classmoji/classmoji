@@ -1,0 +1,1265 @@
+/**
+ * The LMS grade passback on a real database (ltiPassback.service.ts):
+ *   - REPO: the gradebook number (emoji scale, late penalty, one decimal) once
+ *     grades are released and the assignment published; nothing before
+ *     release; unreleasing after a post posts nothing and keeps what was sent;
+ *   - QUIZ: as soon as the counting attempt is graded, while quizzes are
+ *     visible (Trigger configured, Pro, `quizzes_enabled`);
+ *   - FORM: never;
+ *   - pages: 100 when complete (no check targets, or every target ticked by
+ *     that student), else nothing, or a clear once a score was sent; a draft
+ *     page posts nothing;
+ *   - an equal score is not posted again; a newer stored send makes a run
+ *     stale, and the conditional write never lets an older computation win;
+ *   - a removed grade after a post clears it;
+ *   - the per-target gates: link, install and platform approved and on; the
+ *     line item on the API origin; the user an accepted STUDENT of the link's
+ *     classroom; the item in the link's classroom (X vs Y);
+ *   - A vs B, and a team grade reaching every member's target;
+ *   - an LMS refusal is `refused`, not thrown, with nothing stored or audited;
+ *     a retryable failure throws after the other targets were tried;
+ *   - one system audit row per posted score, none otherwise;
+ *   - the queue's reads on the same rows (distinct pairs, team expansion).
+ *
+ * Runs only against a local database that is not the shared dev one. Every
+ * row carries the suite's suffix and is deleted in afterAll.
+ */
+
+import { randomBytes } from 'node:crypto';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const DATABASE_URL = process.env.DATABASE_URL ?? '';
+const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
+const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
+const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+
+const H = 60 * 60 * 1000;
+
+describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
+  const { default: getPrisma } = await import('@classmoji/database');
+  const passback = await import('../ltiPassback.service.ts');
+  const queue = await import('../ltiGradeQueue.ts');
+  const ags = await import('../ltiAgs.ts');
+  const { sealPrivateJwk } = await import('../ltiToolKeySeal.ts');
+  const db = getPrisma();
+  const suite = `pb${randomBytes(4).toString('hex')}`;
+  const made = {
+    users: [] as string[],
+    platforms: [] as string[],
+    org: '',
+    toolKey: '',
+  };
+  let classX = '';
+  let classY = '';
+  let ownerX = '';
+  let ownerY = '';
+  let moduleX = '';
+  let moduleY = '';
+  /** The shared course: one platform and install, a link to X and a link to Y. */
+  let base: Awaited<ReturnType<typeof course>>;
+  let linkY = '';
+
+  // ─── Fixtures ──────────────────────────────────────────────────────────────
+
+  let serial = 0;
+  const next = () => `${suite}-${++serial}`;
+
+  const user = async (tag: string) => {
+    const row = await db.user.create({
+      data: { name: `${tag} ${suite}`, email: `${tag}-${next()}@example.test` },
+    });
+    made.users.push(row.id);
+    return row.id;
+  };
+
+  const enrol = (classroomId: string, userId: string, role = 'STUDENT', accepted = true) =>
+    db.classroomMembership.create({
+      data: {
+        classroom_id: classroomId,
+        user_id: userId,
+        role: role as 'STUDENT',
+        has_accepted_invite: accepted,
+      },
+    });
+
+  const student = async (tag: string, classrooms: string[] = [classX]) => {
+    const id = await user(tag);
+    for (const c of classrooms) await enrol(c, id);
+    return id;
+  };
+
+  /** A platform, install and course link to `classroomId` (approved and on unless told otherwise). */
+  async function course(
+    classroomId: string,
+    over: {
+      platform?: Record<string, unknown>;
+      install?: Record<string, unknown>;
+      link?: Record<string, unknown>;
+    } = {}
+  ) {
+    const tag = next();
+    const issuer = `https://${tag}.lms.example.com`;
+    const platform = await db.ltiPlatform.create({
+      data: {
+        name: `LMS ${tag}`,
+        issuer,
+        auth_url: `${issuer}/auth`,
+        keys_url: `${issuer}/jwks`,
+        api_origin: issuer,
+        token_url: `${issuer}/token`,
+        kind: 'other',
+        multi_tenant: false,
+        replay_checked_at: new Date(),
+        ...over.platform,
+      },
+    });
+    made.platforms.push(platform.id);
+    const install = await db.ltiInstall.create({
+      data: {
+        platform_id: platform.id,
+        client_id: `client-${tag}`,
+        deployment_id: `dep-${tag}`,
+        registered_by: ownerX,
+        proven_at: new Date(),
+        approved_at: new Date(),
+        ...over.install,
+      },
+    });
+    const link = await db.ltiCourseLink.create({
+      data: {
+        install_id: install.id,
+        platform_id: platform.id,
+        course_key: `course-${tag}`,
+        classroom_id: classroomId,
+        approved_at: new Date(),
+        learner_accounts: 'lms_only',
+        ...over.link,
+      },
+    });
+    return { issuer, platformId: platform.id, installId: install.id, linkId: link.id };
+  }
+
+  const linkTo = async (classroomId: string) =>
+    (
+      await db.ltiCourseLink.create({
+        data: {
+          install_id: base.installId,
+          platform_id: base.platformId,
+          course_key: `course-${next()}`,
+          classroom_id: classroomId,
+          approved_at: new Date(),
+          learner_accounts: 'lms_only',
+        },
+      })
+    ).id;
+
+  type Item = { assignmentId: string } | { pageId: string };
+  /** A grade target for `userId` on `item`, through `linkId` (the shared X link by default). */
+  async function target(
+    userId: string,
+    item: Item,
+    over: {
+      linkId?: string;
+      lineitem?: string;
+      last_score_sent?: number | null;
+      last_sent_at?: Date | null;
+      created_at?: Date;
+    } = {}
+  ) {
+    const tag = next();
+    return db.ltiGradeTarget.create({
+      data: {
+        user_id: userId,
+        user_key: `key-${tag}`,
+        lms_user_id: `sub-${tag}`,
+        course_link_id: over.linkId ?? base.linkId,
+        resource_link_id: `rl-${tag}`,
+        lineitem_url: over.lineitem ?? `${base.issuer}/api/lti/courses/1/line_items/${tag}`,
+        assignment_id: 'assignmentId' in item ? item.assignmentId : null,
+        page_id: 'pageId' in item ? item.pageId : null,
+        last_score_sent: over.last_score_sent ?? null,
+        last_sent_at: over.last_sent_at ?? null,
+        ...(over.created_at ? { created_at: over.created_at } : {}),
+      },
+    });
+  }
+
+  /** A REPO assignment with its repository, in X unless told otherwise. */
+  async function repoAssignment(
+    over: {
+      released?: boolean;
+      published?: boolean;
+      deadline?: Date | null;
+      group?: boolean;
+      moduleId?: string;
+      classroomId?: string;
+    } = {}
+  ) {
+    const tag = next();
+    const repository = await db.repository.create({
+      data: {
+        classroom_id: over.classroomId ?? classX,
+        title: `lab-${tag}`,
+        template: 'org/template',
+        type: over.group ? 'GROUP' : 'INDIVIDUAL',
+        is_published: true,
+      },
+    });
+    const assignment = await db.assignment.create({
+      data: {
+        module_id: over.moduleId ?? moduleX,
+        type: 'REPO',
+        repository_id: repository.id,
+        title: `Lab ${tag}`,
+        slug: `lab-${tag}`,
+        weight: 10,
+        is_published: over.published ?? true,
+        grades_released: over.released ?? true,
+        // Ahead by default: not late, and never a missing-work zero.
+        student_deadline:
+          over.deadline === undefined ? new Date(Date.now() + 7 * 24 * H) : over.deadline,
+      },
+    });
+    return { assignmentId: assignment.id, repositoryId: repository.id };
+  }
+
+  /** A submission of `owner` (a student or a team) with `emojis` as its grades. */
+  async function submission(
+    lab: { assignmentId: string; repositoryId: string },
+    owner: { studentId?: string; teamId?: string },
+    emojis: string[],
+    over: { closedAt?: Date; classroomId?: string } = {}
+  ) {
+    const tag = next();
+    const gitRepo = await db.gitRepo.create({
+      data: {
+        provider: 'GITHUB',
+        provider_id: `gr-${tag}`,
+        name: `repo-${tag}`,
+        classroom_id: over.classroomId ?? classX,
+        repository_id: lab.repositoryId,
+        student_id: owner.studentId ?? null,
+        team_id: owner.teamId ?? null,
+      },
+    });
+    const sub = await db.gitRepoAssignment.create({
+      data: {
+        provider: 'GITHUB',
+        git_repo_id: gitRepo.id,
+        assignment_id: lab.assignmentId,
+        closed_at: over.closedAt ?? null,
+        status: over.closedAt ? 'CLOSED' : 'OPEN',
+      },
+    });
+    for (const emoji of emojis) {
+      await db.assignmentGrade.create({ data: { git_repo_assignment_id: sub.id, emoji } });
+    }
+    return sub.id;
+  }
+
+  async function page(over: { draft?: boolean; classroomId?: string } = {}) {
+    const tag = next();
+    const row = await db.page.create({
+      data: {
+        classroom_id: over.classroomId ?? classX,
+        title: `Page ${tag}`,
+        slug: `page-${tag}`,
+        content_path: `pages/${tag}`,
+        created_by: ownerX,
+        is_draft: over.draft ?? false,
+      },
+    });
+    return row.id;
+  }
+
+  // ─── Seams ─────────────────────────────────────────────────────────────────
+
+  const blocksByPage = new Map<string, unknown>();
+  const loadBlocks = vi.fn(async (p: { id: string }) => blocksByPage.get(p.id) ?? []);
+  type PostArgs = Parameters<typeof ags.postScore>[0];
+  let post = vi.fn(async (_args: PostArgs, _options?: unknown) => ({ posted: true as const }));
+  const run = (pair: Parameters<typeof passback.syncGradePair>[0], deps = {}) =>
+    passback.syncGradePair(pair, { post: post as never, loadBlocks: loadBlocks as never, ...deps });
+  const stored = async (id: string) =>
+    db.ltiGradeTarget.findUniqueOrThrow({
+      where: { id },
+      select: { last_score_sent: true, last_sent_at: true },
+    });
+  const auditRows = (targetId: string) =>
+    db.auditLog.findMany({
+      where: { resource_type: 'LTI_GRADE', data: { path: ['target_id'], equals: targetId } },
+    });
+  const posted = () => post.mock.calls.map(c => c[0]);
+
+  beforeEach(() => {
+    post = vi.fn(async (_args: PostArgs, _options?: unknown) => ({ posted: true as const }));
+    loadBlocks.mockClear();
+  });
+
+  beforeAll(async () => {
+    made.org = (
+      await db.gitOrganization.create({
+        data: { provider: 'GITHUB', provider_id: suite, login: `org-${suite}` },
+      })
+    ).id;
+    const classroom = async (tag: string) =>
+      (
+        await db.classroom.create({
+          data: {
+            slug: `${tag}-${suite}`,
+            git_org_id: made.org,
+            name: `${tag} ${suite}`,
+            content_namespace: `${tag}-${suite}`,
+            content_repo: `content-${tag}-${suite}`,
+          },
+        })
+      ).id;
+    classX = await classroom('x');
+    classY = await classroom('y');
+    ownerX = await user('owner-x');
+    ownerY = await user('owner-y');
+    await enrol(classX, ownerX, 'OWNER');
+    await enrol(classY, ownerY, 'OWNER');
+    await db.classroomSettings.create({
+      data: { classroom_id: classX, late_penalty_points_per_hour: 2 },
+    });
+    await db.classroomSettings.create({
+      data: { classroom_id: classY, late_penalty_points_per_hour: 0 },
+    });
+    await db.emojiMapping.createMany({
+      data: [
+        { classroom_id: classX, emoji: '🔥', grade: 100 },
+        { classroom_id: classX, emoji: '👍', grade: 80 },
+        { classroom_id: classX, emoji: '😐', grade: 50 },
+        { classroom_id: classY, emoji: '🔥', grade: 100 },
+      ],
+    });
+    moduleX = (await db.module.create({ data: { classroom_id: classX, title: `M ${suite}` } })).id;
+    moduleY = (await db.module.create({ data: { classroom_id: classY, title: `M ${suite}` } })).id;
+    base = await course(classX);
+    linkY = await linkTo(classY);
+  });
+
+  afterAll(async () => {
+    if (made.toolKey) await db.ltiToolKey.deleteMany({ where: { id: made.toolKey } });
+    // Grade targets, course links, audit rows, pages, assignments and repos go with the classrooms.
+    await db.classroom.deleteMany({ where: { id: { in: [classX, classY].filter(Boolean) } } });
+    await db.ltiCourseLink.deleteMany({ where: { platform_id: { in: made.platforms } } });
+    await db.ltiInstall.deleteMany({ where: { platform_id: { in: made.platforms } } });
+    await db.ltiPlatform.deleteMany({ where: { id: { in: made.platforms } } });
+    if (made.org) await db.gitOrganization.deleteMany({ where: { id: made.org } });
+    await db.user.deleteMany({ where: { id: { in: made.users } } });
+  });
+
+  // ─── REPO ──────────────────────────────────────────────────────────────────
+
+  describe('a REPO assignment', () => {
+    it('posts the gradebook number (emoji scale, one decimal, out of 100) once released', async () => {
+      const lab = await repoAssignment();
+      const a = await student('repo-a');
+      await submission(lab, { studentId: a }, ['🔥', '👍', '👍']);
+      const t = await target(a, lab);
+      const outcomes = await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(outcomes).toEqual([{ targetId: t.id, result: 'posted' }]);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(posted()[0]).toMatchObject({
+        score: 86.7,
+        lmsUserId: t.lms_user_id,
+        lineitemUrl: t.lineitem_url,
+        apiOrigin: base.issuer,
+        install: { id: base.installId, token_url: `${base.issuer}/token` },
+      });
+      expect((await stored(t.id)).last_score_sent).toBe(86.7);
+    });
+
+    it('applies the late penalty (hours late × points per hour), then rounds', async () => {
+      const deadline = new Date(Date.now() - 10 * H);
+      const lab = await repoAssignment({ deadline });
+      const a = await student('repo-late');
+      await submission(lab, { studentId: a }, ['🔥', '👍', '👍'], {
+        closedAt: new Date(deadline.getTime() + 3 * H),
+      });
+      const t = await target(a, lab);
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      // 86.67 − 3 h × 2 = 80.67
+      expect(posted()[0]!.score).toBe(80.7);
+      expect((await stored(t.id)).last_score_sent).toBe(80.7);
+    });
+
+    it('before release posts nothing (unreleased)', async () => {
+      const lab = await repoAssignment({ released: false });
+      const a = await student('repo-unrel');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab);
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'unreleased' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+      expect(await stored(t.id)).toEqual({ last_score_sent: null, last_sent_at: null });
+      expect(await auditRows(t.id)).toHaveLength(0);
+    });
+
+    it('unreleasing after a post posts nothing, and keeps what was sent', async () => {
+      const lab = await repoAssignment();
+      const a = await student('repo-rerel');
+      await submission(lab, { studentId: a }, ['👍']);
+      const t = await target(a, lab);
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      const sent = await stored(t.id);
+      expect(sent.last_score_sent).toBe(80);
+      await db.assignment.update({
+        where: { id: lab.assignmentId },
+        data: { grades_released: false },
+      });
+      post.mockClear();
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'unreleased' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+      expect(await stored(t.id)).toEqual(sent);
+    });
+
+    it('an unpublished assignment posts nothing', async () => {
+      const lab = await repoAssignment({ published: false });
+      const a = await student('repo-unpub');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab);
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'unpublished' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('a removed grade after a post posts a clear and stores null', async () => {
+      const lab = await repoAssignment();
+      const a = await student('repo-clear');
+      const sub = await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab);
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect((await stored(t.id)).last_score_sent).toBe(100);
+      await db.assignmentGrade.deleteMany({ where: { git_repo_assignment_id: sub } });
+      post.mockClear();
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'posted' },
+      ]);
+      expect(posted()[0]!.score).toBeNull();
+      const after = await stored(t.id);
+      expect(after.last_score_sent).toBeNull();
+      expect(after.last_sent_at).not.toBeNull();
+      const rows = await auditRows(t.id);
+      expect(rows).toHaveLength(2);
+      expect(rows.map(r => r.data).find(d => (d as { cleared?: boolean }).cleared)).toMatchObject({
+        cleared: true,
+      });
+    });
+
+    it('no grade and nothing ever sent: null equals null, nothing posted', async () => {
+      const lab = await repoAssignment();
+      const a = await student('repo-none');
+      await submission(lab, { studentId: a }, []);
+      const t = await target(a, lab);
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'same_score' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── Equal score, latest wins ─────────────────────────────────────────────
+
+  describe('equal scores and the latest computation', () => {
+    it('a score equal to the last one sent is not posted again', async () => {
+      const lab = await repoAssignment();
+      const a = await student('same');
+      await submission(lab, { studentId: a }, ['👍']);
+      const t = await target(a, lab);
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(post).toHaveBeenCalledTimes(1);
+      post.mockClear();
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'same_score' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+      expect(await auditRows(t.id)).toHaveLength(1);
+    });
+
+    it('a stored send at or after this computation makes the run stale', async () => {
+      const lab = await repoAssignment();
+      const a = await student('stale');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const T = new Date('2026-12-14T12:00:00Z');
+      const equal = await target(a, lab, { last_score_sent: 50, last_sent_at: T });
+      const later = await target(a, lab, {
+        last_score_sent: 50,
+        last_sent_at: new Date(T.getTime() + 1000),
+      });
+      const outcomes = await run({ assignmentId: lab.assignmentId, userId: a }, { now: () => T });
+      expect(outcomes).toEqual(
+        expect.arrayContaining([
+          { targetId: equal.id, result: 'skipped', reason: 'stale' },
+          { targetId: later.id, result: 'skipped', reason: 'stale' },
+        ])
+      );
+      expect(post).not.toHaveBeenCalled();
+      expect((await stored(equal.id)).last_score_sent).toBe(50);
+    });
+
+    it('the conditional write never lets an older computation overwrite a newer send', async () => {
+      const lab = await repoAssignment();
+      const a = await student('cond');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab, { last_score_sent: 50 });
+      const T = new Date('2026-12-14T12:00:00Z');
+      const newer = new Date(T.getTime() + H);
+      // A run that computed later stores its send while this one is posting.
+      post = vi.fn(async (_args: PostArgs) => {
+        await db.ltiGradeTarget.update({
+          where: { id: t.id },
+          data: { last_score_sent: 99, last_sent_at: newer },
+        });
+        return { posted: true as const };
+      });
+      const outcomes = await run({ assignmentId: lab.assignmentId, userId: a }, { now: () => T });
+      expect(outcomes).toEqual([{ targetId: t.id, result: 'posted' }]);
+      expect(await stored(t.id)).toEqual({ last_score_sent: 99, last_sent_at: newer });
+      expect(await auditRows(t.id)).toHaveLength(0);
+    });
+
+    it('the score is read when the run runs, not when it was queued', async () => {
+      const lab = await repoAssignment();
+      const a = await student('latest');
+      const sub = await submission(lab, { studentId: a }, ['😐']);
+      const t = await target(a, lab);
+      await db.assignmentGrade.create({ data: { git_repo_assignment_id: sub, emoji: '🔥' } });
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(posted()[0]!.score).toBe(75);
+      expect((await stored(t.id)).last_score_sent).toBe(75);
+    });
+  });
+
+  // ─── QUIZ ──────────────────────────────────────────────────────────────────
+
+  describe('a QUIZ assignment', () => {
+    const savedKey = process.env.TRIGGER_SECRET_KEY;
+    const savedToken = process.env.TRIGGER_ACCESS_TOKEN;
+    let quizLab = '';
+    let quizA = '';
+    let subId = '';
+
+    beforeAll(async () => {
+      process.env.TRIGGER_SECRET_KEY = 'tr_dev_passback_test';
+      delete process.env.TRIGGER_ACCESS_TOKEN;
+      subId = (await db.subscription.create({ data: { user_id: ownerX, tier: 'PRO' } })).id;
+      const quiz = await db.quiz.create({
+        data: { classroom_id: classX, name: `Quiz ${suite}`, rubric_prompt: 'r' },
+      });
+      quizLab = (
+        await db.assignment.create({
+          data: {
+            module_id: moduleX,
+            type: 'QUIZ',
+            quiz_id: quiz.id,
+            title: `Quiz ${suite}`,
+            weight: 10,
+            is_published: true,
+            grades_released: false,
+            student_deadline: null,
+          },
+        })
+      ).id;
+      quizA = await student('quiz-a');
+      await db.quizAttempt.create({
+        data: {
+          quiz_id: quiz.id,
+          user_id: quizA,
+          started_at: new Date(Date.now() - H),
+          completed_at: new Date(Date.now() - H / 2),
+          partial_credit_percentage: 75,
+        },
+      });
+    });
+
+    // Each case makes its own target on the one quiz.
+    afterEach(async () => {
+      await db.ltiGradeTarget.deleteMany({ where: { assignment_id: quizLab } });
+    });
+
+    afterAll(() => {
+      if (savedKey === undefined) delete process.env.TRIGGER_SECRET_KEY;
+      else process.env.TRIGGER_SECRET_KEY = savedKey;
+      if (savedToken !== undefined) process.env.TRIGGER_ACCESS_TOKEN = savedToken;
+    });
+
+    it('posts the counting attempt’s grade with no release', async () => {
+      const t = await target(quizA, { assignmentId: quizLab });
+      expect(await run({ assignmentId: quizLab, userId: quizA })).toEqual([
+        { targetId: t.id, result: 'posted' },
+      ]);
+      expect(posted()[0]!.score).toBe(75);
+    });
+
+    it('posts nothing while the quiz runtime is not configured', async () => {
+      const t = await target(quizA, { assignmentId: quizLab });
+      delete process.env.TRIGGER_SECRET_KEY;
+      try {
+        expect(await run({ assignmentId: quizLab, userId: quizA })).toEqual([
+          { targetId: t.id, result: 'skipped', reason: 'quizzes_hidden' },
+        ]);
+      } finally {
+        process.env.TRIGGER_SECRET_KEY = 'tr_dev_passback_test';
+      }
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('posts nothing when the classroom is not Pro', async () => {
+      const t = await target(quizA, { assignmentId: quizLab });
+      await db.subscription.update({
+        where: { id: subId },
+        data: { ends_at: new Date(Date.now() - H) },
+      });
+      try {
+        expect(await run({ assignmentId: quizLab, userId: quizA })).toEqual([
+          { targetId: t.id, result: 'skipped', reason: 'quizzes_hidden' },
+        ]);
+      } finally {
+        await db.subscription.update({ where: { id: subId }, data: { ends_at: null } });
+      }
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('posts nothing when quizzes are switched off in the class', async () => {
+      const t = await target(quizA, { assignmentId: quizLab });
+      await db.classroomSettings.update({
+        where: { classroom_id: classX },
+        data: { quizzes_enabled: false },
+      });
+      try {
+        expect(await run({ assignmentId: quizLab, userId: quizA })).toEqual([
+          { targetId: t.id, result: 'skipped', reason: 'quizzes_hidden' },
+        ]);
+      } finally {
+        await db.classroomSettings.update({
+          where: { classroom_id: classX },
+          data: { quizzes_enabled: true },
+        });
+      }
+      expect(post).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── FORM ──────────────────────────────────────────────────────────────────
+
+  it('a FORM assignment never posts', async () => {
+    const form = await db.form.create({
+      data: {
+        classroom_id: classX,
+        title: `Form ${suite}`,
+        slug: `form-${next()}`,
+        access: 'CLASSROOM',
+        status: 'OPEN',
+        created_by: ownerX,
+      },
+    });
+    const formLab = await db.assignment.create({
+      data: {
+        module_id: moduleX,
+        type: 'FORM',
+        form_id: form.id,
+        title: `Form ${suite}`,
+        weight: 10,
+        is_published: true,
+        grades_released: true,
+      },
+    });
+    const a = await student('form');
+    const t = await target(a, { assignmentId: formLab.id });
+    expect(await run({ assignmentId: formLab.id, userId: a })).toEqual([
+      { targetId: t.id, result: 'skipped', reason: 'no_grade' },
+    ]);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  // ─── Pages ─────────────────────────────────────────────────────────────────
+
+  describe('a page', () => {
+    it('with no check targets: 100 (complete once opened)', async () => {
+      const p = await page();
+      blocksByPage.set(p, [
+        { id: 'para', type: 'paragraph', props: {}, content: [] },
+        { id: 'plain-check', type: 'checkListItem', props: { personal: false } },
+        { id: 'plain-heading', type: 'heading', props: { level: 2 } },
+      ]);
+      const a = await student('page-none');
+      const t = await target(a, { pageId: p });
+      expect(await run({ pageId: p, userId: a })).toEqual([{ targetId: t.id, result: 'posted' }]);
+      expect(posted()[0]!.score).toBe(100);
+      expect(loadBlocks).toHaveBeenCalled();
+    });
+
+    it('with check targets: complete only once that student ticked every one', async () => {
+      const p = await page();
+      blocksByPage.set(p, [
+        { id: 'h-1', type: 'heading', props: { level: 2, checkable: true }, children: [] },
+        {
+          id: 'col',
+          type: 'paragraph',
+          children: [{ id: 'c-1', type: 'checkListItem', props: { personal: true } }],
+        },
+        { id: 'c-shared', type: 'checkListItem', props: { personal: false } },
+      ]);
+      const a = await student('page-a');
+      const b = await student('page-b');
+      const ta = await target(a, { pageId: p });
+      // B ticked everything; that never completes A's page.
+      await db.pageSectionCheck.createMany({
+        data: [
+          { page_id: p, user_id: b, block_id: 'h-1' },
+          { page_id: p, user_id: b, block_id: 'c-1' },
+        ],
+      });
+      expect(await run({ pageId: p, userId: a })).toEqual([
+        { targetId: ta.id, result: 'skipped', reason: 'same_score' },
+      ]);
+      await db.pageSectionCheck.create({ data: { page_id: p, user_id: a, block_id: 'h-1' } });
+      expect(await run({ pageId: p, userId: a })).toEqual([
+        { targetId: ta.id, result: 'skipped', reason: 'same_score' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+      await db.pageSectionCheck.create({ data: { page_id: p, user_id: a, block_id: 'c-1' } });
+      expect(await run({ pageId: p, userId: a })).toEqual([{ targetId: ta.id, result: 'posted' }]);
+      expect(posted()[0]!.score).toBe(100);
+      // Unticked again: a score had been sent, so it is cleared.
+      await db.pageSectionCheck.deleteMany({ where: { page_id: p, user_id: a, block_id: 'c-1' } });
+      post.mockClear();
+      expect(await run({ pageId: p, userId: a })).toEqual([{ targetId: ta.id, result: 'posted' }]);
+      expect(posted()[0]!.score).toBeNull();
+      expect((await stored(ta.id)).last_score_sent).toBeNull();
+    });
+
+    it('a draft page posts nothing', async () => {
+      const p = await page({ draft: true });
+      const a = await student('page-draft');
+      const t = await target(a, { pageId: p });
+      expect(await run({ pageId: p, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'unpublished' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── Gates per target ──────────────────────────────────────────────────────
+
+  describe('each target’s gates', () => {
+    it.each([
+      ['the course link not approved', { link: { approved_at: null } }],
+      ['the course link switched off', { link: { disabled_at: new Date() } }],
+      ['the install not approved', { install: { approved_at: null } }],
+      ['the install switched off', { install: { disabled_at: new Date() } }],
+      ['the platform switched off', { platform: { disabled_at: new Date() } }],
+    ])('%s → not_set_up', async (_label, over) => {
+      const c = await course(classX, over);
+      const lab = await repoAssignment();
+      const a = await student('gate');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab, {
+        linkId: c.linkId,
+        lineitem: `${c.issuer}/lineitems/1`,
+      });
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'not_set_up' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('a line item off the install’s API origin → off_origin', async () => {
+      const lab = await repoAssignment();
+      const a = await student('off-origin');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab, { lineitem: 'https://elsewhere.example.net/lineitems/1' });
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'off_origin' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('the install’s own API origin wins over the platform’s', async () => {
+      const c = await course(classX, { install: { api_origin: 'https://tenant.lms.example.org' } });
+      const lab = await repoAssignment();
+      const a = await student('install-origin');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const onPlatform = await target(a, lab, {
+        linkId: c.linkId,
+        lineitem: `${c.issuer}/lineitems/1`,
+      });
+      const onInstall = await target(a, lab, {
+        linkId: c.linkId,
+        lineitem: 'https://tenant.lms.example.org/lineitems/1',
+      });
+      const outcomes = await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(outcomes).toEqual(
+        expect.arrayContaining([
+          { targetId: onPlatform.id, result: 'skipped', reason: 'off_origin' },
+          { targetId: onInstall.id, result: 'posted' },
+        ])
+      );
+      expect(posted()[0]!.apiOrigin).toBe('https://tenant.lms.example.org');
+    });
+
+    it.each([
+      ['a pending student (invite not accepted)', 'pending'],
+      ['an assistant', 'assistant'],
+      ['a teacher', 'teacher'],
+      ['a removed student (no membership left)', 'removed'],
+      ['a student of the other classroom only', 'other'],
+    ])('%s → not_student', async (_label, kind) => {
+      const lab = await repoAssignment();
+      const u = await user(`ns-${kind}`);
+      if (kind === 'pending') await enrol(classX, u, 'STUDENT', false);
+      if (kind === 'assistant') await enrol(classX, u, 'ASSISTANT');
+      if (kind === 'teacher') await enrol(classX, u, 'TEACHER');
+      if (kind === 'other') await enrol(classY, u);
+      // The repo and its released grade are still there.
+      await submission(lab, { studentId: u }, ['🔥']);
+      const t = await target(u, lab, { last_score_sent: 50 });
+      expect(await run({ assignmentId: lab.assignmentId, userId: u })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'not_student' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+      expect((await stored(t.id)).last_score_sent).toBe(50);
+    });
+
+    it('X vs Y: a link of Y naming an assignment of X posts nothing', async () => {
+      const lab = await repoAssignment();
+      const a = await student('xy-repo', [classX, classY]);
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab, { linkId: linkY, last_score_sent: 50 });
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'other_classroom' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+      expect((await stored(t.id)).last_score_sent).toBe(50);
+    });
+
+    it('X vs Y: a link of Y naming a page of X posts nothing, while X’s own link posts', async () => {
+      const p = await page();
+      blocksByPage.set(p, []);
+      const a = await student('xy-page', [classX, classY]);
+      const viaY = await target(a, { pageId: p }, { linkId: linkY });
+      const viaX = await target(a, { pageId: p });
+      const outcomes = await run({ pageId: p, userId: a });
+      expect(outcomes).toEqual(
+        expect.arrayContaining([
+          { targetId: viaY.id, result: 'skipped', reason: 'other_classroom' },
+          { targetId: viaX.id, result: 'posted' },
+        ])
+      );
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(posted()[0]!.lmsUserId).toBe(viaX.lms_user_id);
+      expect((await stored(viaY.id)).last_score_sent).toBeNull();
+    });
+
+    it('pairScore reads only the classroom it is given', async () => {
+      const lab = await repoAssignment();
+      const a = await student('ps', [classX, classY]);
+      await submission(lab, { studentId: a }, ['🔥']);
+      expect(
+        await passback.pairScore({ assignmentId: lab.assignmentId, userId: a }, classY)
+      ).toEqual({ skip: 'item_gone' });
+      expect(
+        await passback.pairScore({ assignmentId: lab.assignmentId, userId: a }, classX)
+      ).toEqual({ score: 100 });
+    });
+  });
+
+  // ─── A vs B, teams ─────────────────────────────────────────────────────────
+
+  describe('who gets which score', () => {
+    it('A vs B: each target gets its own student’s score, never the other’s', async () => {
+      const lab = await repoAssignment();
+      const a = await student('ab-a');
+      const b = await student('ab-b');
+      await submission(lab, { studentId: a }, ['🔥']);
+      await submission(lab, { studentId: b }, ['😐']);
+      const ta = await target(a, lab);
+      const tb = await target(b, lab);
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: ta.id, result: 'posted' },
+      ]);
+      expect(posted()).toHaveLength(1);
+      expect(posted()[0]).toMatchObject({ lmsUserId: ta.lms_user_id, score: 100 });
+      expect((await stored(tb.id)).last_score_sent).toBeNull();
+      post.mockClear();
+      await run({ assignmentId: lab.assignmentId, userId: b });
+      expect(posted()).toEqual([expect.objectContaining({ lmsUserId: tb.lms_user_id, score: 50 })]);
+      expect((await stored(ta.id)).last_score_sent).toBe(100);
+      expect((await stored(tb.id)).last_score_sent).toBe(50);
+    });
+
+    it('a team repo’s grade reaches every team member’s target', async () => {
+      const lab = await repoAssignment({ group: true });
+      const t1 = await student('team-1');
+      const t2 = await student('team-2');
+      const outsider = await student('team-out');
+      const team = await db.team.create({
+        data: {
+          classroom_id: classX,
+          name: `Team ${suite}`,
+          slug: `team-${next()}`,
+          memberships: { create: [{ user_id: t1 }, { user_id: t2 }] },
+        },
+      });
+      const sub = await submission(lab, { teamId: team.id }, ['👍']);
+      const target1 = await target(t1, lab);
+      const target2 = await target(t2, lab);
+      const targetOut = await target(outsider, lab);
+      await run({ assignmentId: lab.assignmentId, userId: t1 });
+      await run({ assignmentId: lab.assignmentId, userId: t2 });
+      await run({ assignmentId: lab.assignmentId, userId: outsider });
+      expect((await stored(target1.id)).last_score_sent).toBe(80);
+      expect((await stored(target2.id)).last_score_sent).toBe(80);
+      expect((await stored(targetOut.id)).last_score_sent).toBeNull();
+
+      // The queue expands the team's submission to every member.
+      expect(await queue.submissionScopes([sub])).toEqual([
+        { assignmentId: lab.assignmentId, userIds: expect.arrayContaining([t1, t2]) },
+      ]);
+    });
+  });
+
+  // ─── LMS refusals and retries ──────────────────────────────────────────────
+
+  describe('LMS answers', () => {
+    it('a refusal (an auditor the LMS will not grade) is refused, not thrown; nothing stored or audited', async () => {
+      const lab = await repoAssignment();
+      const a = await student('refused');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab, { last_score_sent: 50 });
+      post = vi.fn(async (_args: PostArgs) => ({
+        posted: false as const,
+        refused: 'http_error',
+        status: 403,
+      })) as never;
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'refused', reason: 'http_error', status: 403 },
+      ]);
+      expect(await stored(t.id)).toEqual({ last_score_sent: 50, last_sent_at: null });
+      expect(await auditRows(t.id)).toHaveLength(0);
+    });
+
+    it('a retryable failure throws after the other targets were tried; nothing stored for it', async () => {
+      const lab = await repoAssignment();
+      const a = await student('retry');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const failing = await target(a, lab, { created_at: new Date(Date.now() - 2000) });
+      const fine = await target(a, lab, { created_at: new Date(Date.now() - 1000) });
+      post = vi.fn(async (args: PostArgs) => {
+        if (args.lineitemUrl === failing.lineitem_url) {
+          throw new ags.AgsError('score_http_error', { status: 503, retry: true });
+        }
+        return { posted: true as const };
+      }) as never;
+      const error = await run({ assignmentId: lab.assignmentId, userId: a }).catch(e => e);
+      expect(error).toBeInstanceOf(ags.AgsError);
+      expect(error).toMatchObject({ retry: true, status: 503 });
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(await stored(failing.id)).toEqual({ last_score_sent: null, last_sent_at: null });
+      expect((await stored(fine.id)).last_score_sent).toBe(100);
+      expect(await auditRows(failing.id)).toHaveLength(0);
+      expect(await auditRows(fine.id)).toHaveLength(1);
+    });
+
+    it('no tool key throws AgsError retry false', async () => {
+      const lab = await repoAssignment();
+      const a = await student('nokey');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab);
+      post = vi.fn(async () => {
+        throw new ags.AgsError('no_tool_key', { retry: false });
+      }) as never;
+      await expect(run({ assignmentId: lab.assignmentId, userId: a })).rejects.toMatchObject({
+        code: 'no_tool_key',
+        retry: false,
+      });
+      expect(await stored(t.id)).toEqual({ last_score_sent: null, last_sent_at: null });
+    });
+  });
+
+  // ─── Audit ─────────────────────────────────────────────────────────────────
+
+  describe('audit', () => {
+    it('one system row per posted score, with ids and the score only', async () => {
+      const lab = await repoAssignment();
+      const a = await student('audit');
+      await submission(lab, { studentId: a }, ['👍']);
+      const t = await target(a, lab);
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      const rows = await auditRows(t.id);
+      expect(rows).toHaveLength(1);
+      const [row] = rows;
+      expect(row).toMatchObject({
+        user_id: null,
+        role: null,
+        classroom_id: classX,
+        resource_type: 'LTI_GRADE',
+        resource_id: a,
+        action: 'UPDATE',
+      });
+      expect(row!.data).toEqual({
+        target_id: t.id,
+        course_link_id: base.linkId,
+        assignment_id: lab.assignmentId,
+        score: 80,
+        actor: 'system',
+        tool: 'lti-grade-sync',
+      });
+    });
+
+    it('a page’s row names the page', async () => {
+      const p = await page();
+      const a = await student('audit-page');
+      const t = await target(a, { pageId: p });
+      await run({ pageId: p, userId: a });
+      const [row] = await auditRows(t.id);
+      expect(row!.data).toEqual({
+        target_id: t.id,
+        course_link_id: base.linkId,
+        page_id: p,
+        score: 100,
+        actor: 'system',
+        tool: 'lti-grade-sync',
+      });
+    });
+
+    it('no row when nothing was posted', async () => {
+      const lab = await repoAssignment({ released: false });
+      const a = await student('audit-none');
+      await submission(lab, { studentId: a }, ['👍']);
+      const t = await target(a, lab);
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(await auditRows(t.id)).toHaveLength(0);
+    });
+  });
+
+  // ─── The real AGS call ─────────────────────────────────────────────────────
+
+  describe('through the real AGS client (fake LMS behind ltiFetch’s seams)', () => {
+    const lms = (scoreStatus: number) => {
+      const requests: { url: string; body?: string; headers: Record<string, string> }[] = [];
+      const agsSeams = {
+        resolveAll: async () => [{ address: '93.184.216.34', family: 4 as const }],
+        send: async (
+          url: URL,
+          _pinned: unknown,
+          init: { headers: Record<string, string>; body?: string }
+        ) => {
+          requests.push({ url: url.toString(), body: init.body, headers: init.headers });
+          const isToken = url.pathname === '/token';
+          const status = isToken ? 200 : scoreStatus;
+          const body = isToken ? JSON.stringify({ access_token: 'tok', expires_in: 3600 }) : '';
+          return {
+            status,
+            headers: {},
+            chunks: (async function* () {
+              if (body) yield body;
+            })(),
+            destroy() {},
+          };
+        },
+      };
+      return { agsSeams, requests };
+    };
+
+    beforeAll(async () => {
+      const { generateKeyPairSync } = await import('node:crypto');
+      const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      made.toolKey = (
+        await db.ltiToolKey.create({
+          data: {
+            kid: `${suite}-key`,
+            public_jwk: publicKey.export({ format: 'jwk' }) as object,
+            private_key: sealPrivateJwk(privateKey.export({ format: 'jwk' }) as never),
+            signs_from: new Date(Date.now() - 60_000),
+          },
+        })
+      ).id;
+    });
+    beforeEach(() => ags.clearTokenCache());
+
+    it('a 403 from the LMS is refused: no throw, nothing stored, no audit row', async () => {
+      const lab = await repoAssignment();
+      const a = await student('real-403');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab, { last_score_sent: 50 });
+      const { agsSeams, requests } = lms(403);
+      const outcomes = await passback.syncGradePair(
+        { assignmentId: lab.assignmentId, userId: a },
+        { agsSeams: agsSeams as never, loadBlocks: loadBlocks as never }
+      );
+      expect(outcomes).toEqual([
+        { targetId: t.id, result: 'refused', reason: 'http_error', status: 403 },
+      ]);
+      expect(requests.some(r => r.url.endsWith('/scores'))).toBe(true);
+      expect(await stored(t.id)).toEqual({ last_score_sent: 50, last_sent_at: null });
+      expect(await auditRows(t.id)).toHaveLength(0);
+    });
+
+    it('a 200 posts the score body to the line item’s scores for that LMS user', async () => {
+      const lab = await repoAssignment();
+      const a = await student('real-200');
+      await submission(lab, { studentId: a }, ['🔥', '👍', '👍']);
+      const t = await target(a, lab);
+      const { agsSeams, requests } = lms(200);
+      const outcomes = await passback.syncGradePair(
+        { assignmentId: lab.assignmentId, userId: a },
+        { agsSeams: agsSeams as never, loadBlocks: loadBlocks as never }
+      );
+      expect(outcomes).toEqual([{ targetId: t.id, result: 'posted' }]);
+      const score = requests.find(r => r.url === `${t.lineitem_url}/scores`)!;
+      expect(score.headers.authorization).toBe('Bearer tok');
+      expect(JSON.parse(score.body!)).toMatchObject({
+        userId: t.lms_user_id,
+        scoreGiven: 86.7,
+        scoreMaximum: 100,
+        gradingProgress: 'FullyGraded',
+      });
+      expect((await stored(t.id)).last_score_sent).toBe(86.7);
+      expect(await auditRows(t.id)).toHaveLength(1);
+    });
+
+    // One LMS refusing Classmoji's token request is that LMS's refusal: the
+    // pair's targets on other LMSs are still posted.
+    it('a token refusal from one LMS does not stop the targets on another', async () => {
+      const refusing = await course(classX);
+      const lab = await repoAssignment();
+      const a = await student('real-token-400');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const onRefusing = await target(a, lab, {
+        linkId: refusing.linkId,
+        lineitem: `${refusing.issuer}/lineitems/1`,
+        created_at: new Date(Date.now() - 2000),
+      });
+      const onBase = await target(a, lab, { created_at: new Date(Date.now() - 1000) });
+      const refusingHost = new URL(refusing.issuer).host;
+      const agsSeams = {
+        resolveAll: async () => [{ address: '93.184.216.34', family: 4 as const }],
+        send: async (url: URL) => {
+          const isToken = url.pathname === '/token';
+          const status = isToken && url.host === refusingHost ? 400 : 200;
+          const body =
+            isToken && status === 200
+              ? JSON.stringify({ access_token: 'tok', expires_in: 3600 })
+              : '';
+          return {
+            status,
+            headers: {},
+            chunks: (async function* () {
+              if (body) yield body;
+            })(),
+            destroy() {},
+          };
+        },
+      };
+      const outcomes = await passback.syncGradePair(
+        { assignmentId: lab.assignmentId, userId: a },
+        { agsSeams: agsSeams as never, loadBlocks: loadBlocks as never }
+      );
+      expect(outcomes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ targetId: onRefusing.id, result: 'refused' }),
+          { targetId: onBase.id, result: 'posted' },
+        ])
+      );
+      expect((await stored(onBase.id)).last_score_sent).toBe(100);
+    });
+
+    it('a 503 throws a retryable AgsError and stores nothing', async () => {
+      const lab = await repoAssignment();
+      const a = await student('real-503');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab);
+      const { agsSeams } = lms(503);
+      await expect(
+        passback.syncGradePair(
+          { assignmentId: lab.assignmentId, userId: a },
+          { agsSeams: agsSeams as never, loadBlocks: loadBlocks as never }
+        )
+      ).rejects.toMatchObject({ name: 'AgsError', retry: true, status: 503 });
+      expect(await stored(t.id)).toEqual({ last_score_sent: null, last_sent_at: null });
+    });
+  });
+
+  // ─── The queue on the same rows ────────────────────────────────────────────
+
+  describe('the queue on real rows', () => {
+    it('one direct run per (item, student) pair, even with two targets per pair', async () => {
+      const lab = await repoAssignment();
+      const users: string[] = [];
+      for (let i = 0; i < queue.DIRECT_PAIR_LIMIT; i++) {
+        const u = await student(`q-${i}`);
+        users.push(u);
+        await target(u, lab);
+        await target(u, lab);
+      }
+      const trigger = vi.fn(async (..._args: unknown[]) => undefined);
+      await queue.queueGradeSync(
+        { assignmentId: lab.assignmentId },
+        {
+          configured: () => true,
+          trigger,
+        }
+      );
+      expect(trigger).toHaveBeenCalledTimes(queue.DIRECT_PAIR_LIMIT);
+      expect(new Set(trigger.mock.calls.map(c => (c[1] as { userId: string }).userId))).toEqual(
+        new Set(users)
+      );
+      expect(trigger.mock.calls.every(c => c[0] === queue.LTI_GRADE_SYNC_TASK_ID)).toBe(true);
+
+      // One more student tips it over into a single fan-out run.
+      const extra = await student('q-extra');
+      await target(extra, lab);
+      trigger.mockClear();
+      await queue.queueGradeSync(
+        { assignmentId: lab.assignmentId },
+        {
+          configured: () => true,
+          trigger,
+        }
+      );
+      expect(trigger).toHaveBeenCalledTimes(1);
+      expect(trigger.mock.calls[0]![0]).toBe(queue.LTI_GRADE_FANOUT_TASK_ID);
+    });
+
+    it('a classroom scope names that classroom’s assignment targets only, never pages or Y', async () => {
+      const labX = await repoAssignment();
+      const labY = await repoAssignment({ classroomId: classY, moduleId: moduleY });
+      const p = await page();
+      const a = await student('scope', [classX, classY]);
+      await target(a, labX);
+      await target(a, { pageId: p });
+      await target(a, labY, { linkId: linkY });
+      const pairs = await queue.pairsFor({ classroomId: classX, userIds: [a] });
+      expect(pairs).toEqual([{ assignmentId: labX.assignmentId, userId: a }]);
+    });
+
+    it('a quiz scope names the targets of that quiz’s assignment', async () => {
+      const quiz = await db.quiz.create({
+        data: { classroom_id: classX, name: `QS ${suite}`, rubric_prompt: 'r' },
+      });
+      const lab = await db.assignment.create({
+        data: {
+          module_id: moduleX,
+          type: 'QUIZ',
+          quiz_id: quiz.id,
+          title: `QS ${suite}`,
+          weight: 1,
+          is_published: true,
+        },
+      });
+      const a = await student('quiz-scope');
+      await target(a, { assignmentId: lab.id });
+      expect(await queue.pairsFor({ quizId: quiz.id })).toEqual([
+        { assignmentId: lab.id, userId: a },
+      ]);
+    });
+  });
+});
