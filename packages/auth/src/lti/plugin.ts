@@ -29,6 +29,7 @@ import getPrisma from '@classmoji/database';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
 import { bumpSessionEpoch } from '@classmoji/services/session-epoch';
 import type { LaunchClaims } from '@classmoji/services/lti-claims';
+import { findClassroomRole } from '../classroomRole.ts';
 import { clientIp } from '../clientIp.ts';
 import { recordMemberOrNonMemberRefusal } from '../refusalAudit.ts';
 import { isSafeRelativePath } from '../siteReturnToken.ts';
@@ -309,10 +310,11 @@ export const lti = () =>
               result.refused === 'not_owner' &&
               state.offered[ctx.body.classroomId] !== undefined
             ) {
-              const membership = await getPrisma().classroomMembership.findFirst({
-                where: { classroom_id: ctx.body.classroomId, user_id: current.userId },
-                select: { role: true },
-                orderBy: { role: 'asc' },
+              // The highest accepted role, as the bind's own owner check reads it.
+              const role = await findClassroomRole({
+                userId: current.userId,
+                classroomId: ctx.body.classroomId,
+                acceptedOnly: true,
               });
               if (ctx.request) {
                 await recordMemberOrNonMemberRefusal(
@@ -320,7 +322,7 @@ export const lti = () =>
                   {
                     userId: current.userId,
                     classroom: { id: ctx.body.classroomId },
-                    role: membership?.role ?? null,
+                    role,
                     impersonatedBy: null,
                   },
                   { tool: 'lti:bind', reason: 'not_owner' }

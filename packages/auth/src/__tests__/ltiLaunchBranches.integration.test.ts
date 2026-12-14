@@ -414,10 +414,19 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       const jar = new Jar();
       await h.signIn(jar, owner.id);
       const screen = await h.launch(jar, i, { roles: instructor, contextId: 'own-course' });
-      // The owner loses the classroom before posting.
+      // The owner loses the classroom before posting: an assistant now, also
+      // enrolled as a student.
       await db.classroomMembership.updateMany({
         where: { classroom_id: mine.id, user_id: owner.id },
-        data: { role: 'TEACHER' },
+        data: { role: 'ASSISTANT' },
+      });
+      await db.classroomMembership.create({
+        data: {
+          classroom_id: mine.id,
+          user_id: owner.id,
+          role: 'STUDENT',
+          has_accepted_invite: true,
+        },
       });
       const posted = await h.postJson(jar, '/lti/bind', {
         state: stateOf(where(screen)),
@@ -429,6 +438,8 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         where: { classroom_id: mine.id, user_id: owner.id, action: 'ACCESS_DENIED' },
       });
       expect(refusal?.data).toMatchObject({ tool: 'lti:bind', reason: 'not_owner' });
+      // Recorded under the highest role held, as the gates read it.
+      expect(refusal?.role).toBe('ASSISTANT');
       expect(await db.ltiCourseLink.count({ where: { platform_id: p.id } })).toBe(0);
     });
   });
