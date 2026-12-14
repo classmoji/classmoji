@@ -3,6 +3,8 @@ import { reportError } from '@classmoji/utils/error-report';
 import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
 import * as classroomInviteService from './classroomInvite.service.ts';
+import { isBlocked } from './ltiBlock.service.ts';
+import { lockClassroomUser } from './ltiLocks.ts';
 
 /**
  * The shareable class invite link, `/join/<code>`: the Github Classroom way of
@@ -157,7 +159,9 @@ export type JoinByCodeResult =
  * (Github org invite, or Gitlab activation) is what makes it active.
  *
  * Idempotent: a second call finds the membership and writes nothing. Staff of
- * the classroom are never given a student role by opening the link.
+ * the classroom are never given a student role by opening the link. A student
+ * removed from the classroom (a removal block names them) is refused as
+ * `inactive`, like every other refusal.
  */
 export const joinByCode = async ({
   userId,
@@ -209,16 +213,31 @@ export const joinByCode = async ({
     });
   }
 
-  await prisma.classroomMembership.createMany({
-    data: [
-      { classroom_id: classroom.id, user_id: userId, role: 'STUDENT', has_accepted_invite: false },
-    ],
-    skipDuplicates: true,
+  // A student the OWNER removed (their removal block) does not come back
+  // through the link: only the OWNER lets them back in, or a roster invite
+  // sent after the removal (claimed above, which lifts the block). Checked
+  // under the lock a removal and a launch take, beside the insert.
+  const membershipId = await prisma.$transaction(async tx => {
+    await lockClassroomUser(tx, classroom.id, userId);
+    if (await isBlocked(tx, { classroomId: classroom.id, userId })) return null;
+    await tx.classroomMembership.createMany({
+      data: [
+        {
+          classroom_id: classroom.id,
+          user_id: userId,
+          role: 'STUDENT',
+          has_accepted_invite: false,
+        },
+      ],
+      skipDuplicates: true,
+    });
+    const membership = await tx.classroomMembership.findFirstOrThrow({
+      where: { classroom_id: classroom.id, user_id: userId, role: 'STUDENT' },
+      select: { id: true },
+    });
+    return membership.id;
   });
-  const membership = await prisma.classroomMembership.findFirstOrThrow({
-    where: { classroom_id: classroom.id, user_id: userId, role: 'STUDENT' },
-    select: { id: true },
-  });
+  if (!membershipId) return { status: 'inactive' };
 
-  return { status: 'joined', classroom, membershipId: membership.id, matchedRosterInvite };
+  return { status: 'joined', classroom, membershipId, matchedRosterInvite };
 };
