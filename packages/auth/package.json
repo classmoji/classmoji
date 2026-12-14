@@ -24,7 +24,8 @@
     "./media-http": "./src/mediaHttp.ts",
     "./refusal-audit": "./src/refusalAudit.ts",
     "./session-response": "./src/sessionResponse.ts",
-    "./cimd-worker": "./src/cimdWorker.ts"
+    "./cimd-worker": "./src/cimdWorker.ts",
+    "./lti-tool-key": "./src/ltiToolKey.ts"
   },
   "dependencies": {
     "@better-auth/cimd": "1.7.18",
@@ -35,6 +36,7 @@
     "@classmoji/services": "*",
     "@classmoji/utils": "*",
     "better-auth": "1.7.18",
+    "jose": "^5.10.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

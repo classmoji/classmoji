@@ -1,0 +1,155 @@
+/**
+ * LTI tool keys on a real database (`lti_tool_keys`), through the real
+ * exported `auth`:
+ *   - the first key signs at once; a rotation's key is published at once and
+ *     signs only after TOOL_KEY_CACHE_WAIT_MS;
+ *   - /lti/jwks.json's set carries public members only;
+ *   - once the new key signs, the older one's private half is deleted, and its
+ *     public half stays published for TOOL_KEY_CACHE_WAIT_MS more;
+ *   - a platform row passed with a create is written with it;
+ *   - a tool key is never in `auth.api.getJwks()` (the jwt plugin's `jwks`
+ *     table), and an access token it signs is refused by the check the MCP
+ *     server runs (`verifyJwsAccessToken` over getJwks, apps/mcp
+ *     jwtAccessToken.ts);
+ *   - a key sealed before BETTER_AUTH_SECRET was rotated still signs while
+ *     BETTER_AUTH_SECRET_PREVIOUS holds the old value, and is stored resealed.
+ *
+ * Runs only against a local database that is not the shared dev one
+ * (`/classmoji`): it deletes every tool key.
+ */
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SignJWT } from 'jose';
+
+const DATABASE_URL = process.env.DATABASE_URL ?? '';
+const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
+const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
+const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+
+process.env.WEBAPP_URL ??= 'http://localhost:3000';
+process.env.BETTER_AUTH_SECRET = 'lti-tool-key-test-secret-at-least-32-chars';
+
+const HOUR = 60 * 60 * 1000;
+
+describe.skipIf(!RUN)('LTI tool keys (real database)', async () => {
+  const { default: getPrisma } = await import('@classmoji/database');
+  const keys = await import('../ltiToolKey.ts');
+  const { auth, verifyJwsAccessToken } = await import('../server.ts');
+  const { AUTH_ISSUER, MCP_RESOURCE } = await import('../mcpResource.ts');
+  const db = getPrisma();
+  const t0 = new Date('2026-12-01T12:00:00Z');
+  let actorId: string;
+
+  beforeAll(async () => {
+    await db.ltiToolKey.deleteMany({});
+    const actor = await db.user.create({
+      data: { name: 'Tool key test admin', email: `toolkey-${Date.now()}@example.test` },
+    });
+    actorId = actor.id;
+  });
+
+  afterAll(async () => {
+    await db.ltiToolKey.deleteMany({});
+    await db.platformAuditLog.deleteMany({ where: { actor_id: actorId } });
+    await db.user.delete({ where: { id: actorId } });
+  });
+
+  let first: Awaited<ReturnType<typeof keys.createToolKey>>;
+  let second: Awaited<ReturnType<typeof keys.createToolKey>>;
+
+  it('the first key signs at once, with its platform row written in the same step', async () => {
+    first = await keys.createToolKey({
+      now: t0,
+      audit: {
+        actor_id: actorId,
+        action: 'lti.key.create',
+        target_type: 'lti_tool_key',
+        target_id: null,
+        classroom_id: null,
+        data: {},
+      },
+    });
+    expect(first.signsFrom.getTime()).toBe(t0.getTime());
+    expect(first.canSign).toBe(true);
+    const rows = await db.platformAuditLog.findMany({ where: { actor_id: actorId } });
+    expect(rows.map(r => r.action)).toEqual(['lti.key.create']);
+    expect((await keys.signingToolKey(t0))?.kid).toBe(first.kid);
+  });
+
+  it('a rotation publishes the new key at once and lets it sign a day later', async () => {
+    const at = new Date(t0.getTime() + HOUR);
+    second = await keys.createToolKey({ now: at });
+    expect(second.signsFrom.getTime()).toBe(at.getTime() + keys.TOOL_KEY_CACHE_WAIT_MS);
+
+    const published = await keys.publishedJwks(at);
+    expect(published.keys.map(k => k.kid).sort()).toEqual([first.kid, second.kid].sort());
+    for (const key of published.keys) {
+      expect(Object.keys(key).sort()).toEqual(['alg', 'e', 'kid', 'kty', 'n', 'use']);
+    }
+    // Before its wait is over, the old key still signs.
+    expect((await keys.signingToolKey(new Date(at.getTime() + HOUR)))?.kid).toBe(first.kid);
+  });
+
+  it('once the new key signs, the old private half is deleted and its public half stays a day', async () => {
+    const signsAt = new Date(second.signsFrom.getTime() + 1000);
+    expect((await keys.signingToolKey(signsAt))?.kid).toBe(second.kid);
+    const old = await db.ltiToolKey.findUniqueOrThrow({ where: { kid: first.kid } });
+    expect(old.private_key).toBeNull();
+    expect(old.retired_at?.getTime()).toBe(signsAt.getTime());
+
+    const dayLater = new Date(signsAt.getTime() + keys.TOOL_KEY_CACHE_WAIT_MS - 1000);
+    expect((await keys.publishedJwks(dayLater)).keys.map(k => k.kid)).toContain(first.kid);
+    const pastIt = new Date(signsAt.getTime() + keys.TOOL_KEY_CACHE_WAIT_MS + 1000);
+    expect((await keys.publishedJwks(pastIt)).keys.map(k => k.kid)).toEqual([second.kid]);
+  });
+
+  it('is never in getJwks, and a token it signs is refused by the MCP server check', async () => {
+    const jwks = (await auth.api.getJwks()) as { keys: { kid?: string }[] };
+    const kids = jwks.keys.map(k => k.kid);
+    expect(kids).not.toContain(first.kid);
+    expect(kids).not.toContain(second.kid);
+
+    const signer = await keys.signingToolKey(new Date(second.signsFrom.getTime() + 2000));
+    const now = Math.floor(Date.now() / 1000);
+    const token = await new SignJWT({ azp: 'some-client', scope: 'read write' })
+      .setProtectedHeader({ alg: 'RS256', kid: signer!.kid, typ: 'at+jwt' })
+      .setIssuer(AUTH_ISSUER)
+      .setAudience(MCP_RESOURCE)
+      .setSubject('someone')
+      .setIssuedAt(now)
+      .setExpirationTime(now + 600)
+      .sign(signer!.key);
+    await expect(
+      verifyJwsAccessToken(token, {
+        jwksFetch: (() => auth.api.getJwks()) as never,
+        jwksCacheKey: {},
+        verifyOptions: {
+          issuer: AUTH_ISSUER,
+          audience: MCP_RESOURCE,
+          typ: 'at+jwt',
+          requiredClaims: ['sub', 'azp', 'iat', 'exp'],
+        },
+      })
+    ).rejects.toThrow();
+  });
+
+  it('still signs after BETTER_AUTH_SECRET is rotated, and is stored resealed', async () => {
+    const before = await db.ltiToolKey.findUniqueOrThrow({ where: { kid: second.kid } });
+    const old = process.env.BETTER_AUTH_SECRET!;
+    process.env.BETTER_AUTH_SECRET = 'rotated-lti-tool-key-secret-at-least-32-chars';
+    try {
+      const at = new Date(second.signsFrom.getTime() + 3000);
+      delete process.env.BETTER_AUTH_SECRET_PREVIOUS;
+      await expect(keys.signingToolKey(at)).rejects.toThrow();
+      process.env.BETTER_AUTH_SECRET_PREVIOUS = old;
+      expect((await keys.signingToolKey(at))?.kid).toBe(second.kid);
+      const after = await db.ltiToolKey.findUniqueOrThrow({ where: { kid: second.kid } });
+      expect(after.private_key).not.toBe(before.private_key);
+      delete process.env.BETTER_AUTH_SECRET_PREVIOUS;
+      expect((await keys.signingToolKey(at))?.kid).toBe(second.kid);
+    } finally {
+      process.env.BETTER_AUTH_SECRET = old;
+      delete process.env.BETTER_AUTH_SECRET_PREVIOUS;
+    }
+  });
+});
