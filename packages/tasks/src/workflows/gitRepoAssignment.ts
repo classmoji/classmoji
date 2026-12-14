@@ -174,6 +174,9 @@ async function gitlabServerPushTime(
 interface ClassroomRecord {
   id: string;
   slug: string;
+  /** Read by the release job's no-owner branch (absent in task payloads). */
+  status?: string;
+  is_archived?: boolean;
   git_organization: GitOrganizationLike;
 }
 
@@ -231,38 +234,18 @@ const repoNameForLogin = (repositorySlug: string, login: string): string =>
   `${repositorySlug}-${login}`;
 
 /**
- * login -> the student repo's name, as `create_git_repos` named it. Github
- * repos use the login itself. GitLab projects use the student's GitLab
- * username, lowercased (`User.login` is the Github one when Github is
- * connected), so looking them up by login alone would never find them.
- * Team repos use the team slug on both.
+ * login -> the student repo's name, as `create_git_repos` named it. A
+ * student's login is their username on the classroom's provider (on a
+ * self-managed Gitlab, on that server); team repos use the team slug.
+ * GitLab project paths are lowercase.
  */
-const repoNamerFor = async (
+const repoNamerFor = (
   classroom: ClassroomRecord,
   repositorySlug: string
-): Promise<(login: string) => string> => {
-  if (classroom.git_organization.provider !== 'GITLAB') {
-    return login => repoNameForLogin(repositorySlug, login);
-  }
-  const students = await ClassmojiService.classroomMembership.findStudentsWithGitLogin(
-    classroom.id
-  );
-  const usernames = await ClassmojiService.user.findProviderUsernames(
-    students.map(student => student.id),
-    'GITLAB'
-  );
-  const gitlabByLogin = new Map(students.map(s => [s.login, usernames.get(s.id)]));
-  return login => {
-    const gitlabUsername = gitlabByLogin.get(login);
-    // A team slug (or a student without GitLab) falls through; GitLab
-    // project paths are lowercase either way.
-    return (
-      gitlabUsername
-        ? `${repositorySlug}-${gitlabUsername}`
-        : repoNameForLogin(repositorySlug, login)
-    ).toLowerCase();
-  };
-};
+): ((login: string) => string) =>
+  classroom.git_organization.provider === 'GITLAB'
+    ? login => repoNameForLogin(repositorySlug, login).toLowerCase()
+    : login => repoNameForLogin(repositorySlug, login);
 
 /**
  * login (a student's, or a team slug) -> their existing repo for this
@@ -289,7 +272,7 @@ export const repoFinderFor = async (
   const byStudent = new Map(repos.filter(r => r.student_id).map(r => [r.student_id, r]));
   const byTeam = new Map(repos.filter(r => r.team?.slug).map(r => [r.team?.slug, r]));
   const byName = new Map(repos.map(r => [r.name, r]));
-  const nameFor = await repoNamerFor(classroom, repositorySlug);
+  const nameFor = repoNamerFor(classroom, repositorySlug);
 
   return login => {
     const studentId = studentIdByLogin.get(login);
@@ -1070,14 +1053,18 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
           if (
             !repository.is_published &&
             repository.type === 'INDIVIDUAL' &&
-            uniqueLogins(logins).length === 0
+            uniqueLogins(logins).length === 0 &&
+            classroom.status === 'ACTIVE' &&
+            !classroom.is_archived
           ) {
-            // No student here can own a repo (none has a git account: a class
-            // of LMS learners, or none enrolled yet). Publish the
-            // repository as the web's Publish does with no students, then
+            // No student here can own a repo (none has a git account on the
+            // classroom's provider, as in a class of LMS learners). Publish
+            // the repository as the web's Publish does with no students, then
             // release its due assignments below like any published one, so
             // they open for the class instead of waiting for a repo that no
             // one can get (and this run selecting them again every hour).
+            // Only in an active classroom: a locked or archived one keeps its
+            // drafts parked, and its students get no notice.
             // Listed on the row only when this write is the one that published it.
             const { changed } = await ClassmojiService.repository.setPublished(
               repository.id,

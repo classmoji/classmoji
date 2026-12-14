@@ -316,15 +316,9 @@ export const createRepositoriesTask = task({
     const teams: TeamRecord[] = await ClassmojiService.team.findByClassroomId(classroom.id);
 
     // GitLab: projects are named after, and shared with, each student's GitLab
-    // username. Callers still identify students by `login`.
+    // username on the classroom's server, which is their `login` here.
     const isGitLab = classroom.git_organization.provider === 'GITLAB';
-    const gitlabUsernames =
-      isGitLab && repository.type === 'INDIVIDUAL'
-        ? await ClassmojiService.user.findProviderUsernames(
-            students.map(student => student.id),
-            'GITLAB'
-          )
-        : null;
+    const gitlabIndividual = isGitLab && repository.type === 'INDIVIDUAL';
 
     // No installation token in the payloads: each run mints its own. One
     // minted here expired an hour later however long the runs queued, and sat
@@ -363,11 +357,11 @@ export const createRepositoriesTask = task({
       // the team slug.
       let ownerPart = login;
       let gitlabStudent: StudentRecord | undefined;
-      if (gitlabUsernames) {
+      if (gitlabIndividual) {
         const student = studentByLogin.get(login);
-        const gitLogin = student ? gitlabUsernames.get(student.id) : undefined;
+        const gitLogin = student?.login;
         if (!student || !gitLogin) {
-          logger.warn('Skipping repo creation: student has no Gitlab account connected', {
+          logger.warn('Skipping repo creation for unknown student login', {
             classroomSlug: org,
             repositoryId: repository.id,
             login,

@@ -387,8 +387,17 @@ describe('create_git_repos — the name each run is handed', () => {
       git_namespace: 'cs52/26f',
       git_organization: { login: 'cs52', provider: 'GITLAB', gitlab_instance_id: null },
     });
+    // On Gitlab a student's login is their username on the classroom's server.
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-1', login: 'Student-A-GL' }]);
 
-    await runCreateRepositories();
+    await (
+      createRepositoriesTask as unknown as { run: (p: Record<string, unknown>) => Promise<unknown> }
+    ).run({
+      logins: ['Student-A-GL'],
+      assignmentTitle: 'Lab 1',
+      org: 'cs52-26f',
+      sessionId: 'session-1',
+    });
 
     expect(handedPayloads()).toEqual([
       expect.objectContaining({

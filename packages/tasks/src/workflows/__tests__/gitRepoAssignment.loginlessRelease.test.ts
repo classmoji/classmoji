@@ -105,10 +105,18 @@ const runCron = (): Promise<unknown> =>
 const CLASSROOM = {
   id: 'class-mooc',
   slug: 'mooc',
+  status: 'ACTIVE',
+  is_archived: false,
   git_organization: { id: 'org-mooc', provider: 'GITHUB', login: 'mooc-org' },
 };
 
-const draft = (id: string, { repoPublished = false } = {}) => ({
+const draft = (
+  id: string,
+  {
+    repoPublished = false,
+    classroom = CLASSROOM,
+  }: { repoPublished?: boolean; classroom?: typeof CLASSROOM } = {}
+) => ({
   id,
   title: `Assignment ${id}`,
   is_published: false,
@@ -121,7 +129,7 @@ const draft = (id: string, { repoPublished = false } = {}) => ({
     type: 'INDIVIDUAL',
     tag_id: null,
     is_published: repoPublished,
-    classroom: CLASSROOM,
+    classroom,
   },
 });
 
@@ -179,6 +187,19 @@ describe('release job, a class of learners with no git login', () => {
     await runCron();
 
     expect(releaseRow()).toMatchObject({ released_assignment_ids: ['a-1'], repository_ids: [] });
+  });
+
+  it.each([
+    ['locked', { ...CLASSROOM, status: 'LOCKED' }],
+    ['archived', { ...CLASSROOM, is_archived: true }],
+  ])('leaves the drafts parked in a %s classroom, with no notice', async (_, classroom) => {
+    mocks.findReadyForRelease.mockResolvedValue([draft('a-1', { classroom })]);
+
+    await runCron();
+
+    expect(mocks.setPublished).not.toHaveBeenCalled();
+    expect(mocks.updateWithPrevious).not.toHaveBeenCalled();
+    expect(mocks.createRepositoriesTriggerAndWait).not.toHaveBeenCalled();
   });
 
   it("opens a published repository's due drafts with no repo read", async () => {
