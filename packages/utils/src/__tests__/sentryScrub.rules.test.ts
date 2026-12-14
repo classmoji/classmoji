@@ -528,6 +528,7 @@ describe('SENSITIVE_PATHS against every app route', () => {
         'webapp admin.$class.repos_.$title.update :title',
         'webapp admin.$class.staff.$login :login',
         'webapp admin.$class.students_.$login :login',
+        'webapp admin.$class.students_.id.$userId :userId',
         'webapp admin.$class.teams.$slug.edit :slug',
         'webapp api.calendar.$slug.$signature[.ics] :signature',
         // `**/projects/[project]` (Gitlab paths) also takes this classroom slug.
@@ -536,6 +537,7 @@ describe('SENSITIVE_PATHS against every app route', () => {
         'webapp join.$code :code',
         'webapp student.$class.repos_.$repo.team :repo',
         'webapp teacher.$class_.students_.$login :login',
+        'webapp teacher.$class_.students_.id.$userId :userId',
       ].sort()
     );
   });
@@ -544,6 +546,31 @@ describe('SENSITIVE_PATHS against every app route', () => {
 // ---------------------------------------------------------------------------
 // Provider URLs inside error messages
 // ---------------------------------------------------------------------------
+
+describe('the student report by user id', () => {
+  it.each([
+    [
+      'https://classmoji.io/admin/cs52/students/id/0b6c7e2a-1f4d-4c1e-9a7b-3d2e1f0a9b8c',
+      'https://classmoji.io/admin/cs52/students/id/[id]',
+    ],
+    [
+      '/teacher/cs52/students/id/0b6c7e2a-1f4d-4c1e-9a7b-3d2e1f0a9b8c?tab=grades',
+      '/teacher/cs52/students/id/[id]',
+    ],
+    // The login path is unchanged, and a student whose login is `id` keeps it.
+    ['/admin/cs52/students/jane-doe', '/admin/cs52/students/[login]'],
+    ['/admin/cs52/students/id', '/admin/cs52/students/id'],
+  ])('%s', (url, expected) => expect(scrubUrl(url)).toBe(expected));
+
+  it('in a transaction name and in free text', () => {
+    expect(scrubTransaction('GET /admin/cs52/students/id/u-123')).toBe(
+      'GET /admin/cs52/students/id/[id]'
+    );
+    expect(scrubText('failed at /admin/cs52/students/id/u-123 (500)')).toBe(
+      'failed at /admin/cs52/students/id/[id] (500)'
+    );
+  });
+});
 
 describe('logins in Github URLs that Octokit errors quote', () => {
   it.each([

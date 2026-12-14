@@ -40,9 +40,24 @@ import { canMutate } from '~/utils/mutationRefusal.server';
 import { normalizeSchoolId } from '~/utils/schoolId';
 import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import { studentReportPath } from '~/utils/studentReport';
 import { lateTileSummary, latePillText, quizScoreNote, repoPointsLost } from './reportLateness';
 import type { Route } from './+types/route';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
+
+/**
+ * The report's student, from the URL: `students/:login`, or `students/id/:userId`
+ * (the same module serves both). The id path is what every staff link opens,
+ * since a learner an LMS launch enrolled has no git login. Both lookups are
+ * scoped by the gated classroom and pinned to the STUDENT role.
+ */
+const findReportStudent = (classroomId: string, params: { login?: string; userId?: string }) =>
+  params.userId !== undefined
+    ? ClassmojiService.classroomMembership.findStudentByIdInClassroom(classroomId, params.userId)
+    : ClassmojiService.classroomMembership.findStudentByLoginInClassroom(
+        classroomId,
+        params.login ?? ''
+      );
 
 /**
  * One student, every assignment: the report a grade appeal or an office-hours
@@ -53,7 +68,6 @@ import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-au
  */
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const classSlug = params.class!;
-  const login = params.login!;
 
   const {
     userId: viewerId,
@@ -65,12 +79,11 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   });
 
   // Classroom-scoped, role-pinned, projected: never the global user graph.
-  const enrollment = await ClassmojiService.classroomMembership.findStudentByLoginInClassroom(
-    classroom.id,
-    login
-  );
+  const enrollment = await findReportStudent(classroom.id, params);
   if (!enrollment) throw new Response('Student not found', { status: 404 });
   const studentId = enrollment.user.id;
+  // A learner an LMS launch enrolled: no git login, and no school id set here.
+  const launchOnly = enrollment.user.launch_only;
 
   const [
     publishedAssignments,
@@ -234,6 +247,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       login: enrollment.user.login,
       school_id: enrollment.user.school_id,
       image: enrollment.user.image,
+      launchOnly,
     },
     // Staff who are also enrolled, on their own report: the note about them
     // and their override (staff-only until release) are not theirs to read or
@@ -295,7 +309,6 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
  */
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
-  const login = params.login!;
 
   const { userId, classroom, membership } = await requireClassroomStaff(request, classSlug, {
     resourceType: 'STUDENT_GRADES_SCREEN',
@@ -315,10 +328,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     school_id?: unknown;
   };
 
-  const enrollment = await ClassmojiService.classroomMembership.findStudentByLoginInClassroom(
-    classroom.id,
-    login
-  );
+  const enrollment = await findReportStudent(classroom.id, params);
   if (!enrollment) throw new Response('Student not found', { status: 404 });
 
   // A row about a student names them by user id; the membership the change
@@ -871,7 +881,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         backLabel="Back"
         items={[
           { key: 'grades', label: 'Grades', to: `${base}/grades` },
-          { key: 'current', label: student.name ?? student.login },
+          { key: 'current', label: student.name ?? student.login ?? 'Student' },
         ]}
       />
 
@@ -880,17 +890,25 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
           image={student.image}
           name={student.name}
           login={student.login}
+          seed={student.login ? null : student.id}
           size={48}
           ringClassName="ring-1 ring-line"
         />
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-ink-1 truncate">
-            {student.name ?? student.login}
+            {student.name ?? student.login ?? 'Unnamed student'}
           </h1>
           <div className="flex items-center gap-2 text-sm text-ink-3 flex-wrap">
-            <span>@{student.login}</span>
+            {student.login ? (
+              <span>@{student.login}</span>
+            ) : (
+              <span>{student.launchOnly ? 'Joins from an LMS course' : 'No git account'}</span>
+            )}
             <span>·</span>
-            <SchoolIdField value={student.school_id ?? null} editable={isOwner} />
+            <SchoolIdField
+              value={student.school_id ?? null}
+              editable={isOwner && !student.launchOnly}
+            />
             <span>·</span>
             <span>
               {tokenBalance} Extension Tokens
@@ -1000,16 +1018,12 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                     {team.teammates.map((mate, j) => (
                       <span key={mate.id}>
                         {j > 0 && ', '}
-                        {mate.login ? (
-                          <Link
-                            to={`${base}/students/${mate.login}`}
-                            className="!text-ink-2 hover:!text-ink-1 hover:underline"
-                          >
-                            {mate.name ?? mate.login}
-                          </Link>
-                        ) : (
-                          (mate.name ?? 'Unnamed')
-                        )}
+                        <Link
+                          to={studentReportPath(base, mate.id)}
+                          className="!text-ink-2 hover:!text-ink-1 hover:underline"
+                        >
+                          {mate.name ?? mate.login ?? 'Unnamed'}
+                        </Link>
                       </span>
                     ))}
                   </div>

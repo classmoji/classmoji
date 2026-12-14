@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   requireClassroomStaff: vi.fn(),
   findStudentByLoginInClassroom: vi.fn(),
+  findStudentByIdInClassroom: vi.fn(),
   listForClassroom: vi.fn(),
   findAllAssignmentsForStudent: vi.fn(),
   findForUserByQuizIds: vi.fn(),
@@ -43,6 +44,7 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     classroomMembership: {
       findStudentByLoginInClassroom: (...a: unknown[]) => mocks.findStudentByLoginInClassroom(...a),
+      findStudentByIdInClassroom: (...a: unknown[]) => mocks.findStudentByIdInClassroom(...a),
     },
     assignment: { listForClassroom: (...a: unknown[]) => mocks.listForClassroom(...a) },
     helper: {
@@ -182,6 +184,59 @@ describe('student report loader — quiz visibility', () => {
     expect(mocks.addAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'VIEW', resourceType: 'STUDENT_GRADES_SCREEN' })
     );
+  });
+
+  describe('by user id (a learner an LMS launch enrolled has no login)', () => {
+    const loadById = async (routeModule: string, userId: string) => {
+      const { loader: idLoader } = (await import(routeModule)) as typeof import('../route');
+      return idLoader({
+        request: new Request(`http://x/admin/cs101/students/id/${userId}`),
+        params: { class: 'cs101', userId },
+        context: {},
+      } as never);
+    };
+    const learner = {
+      id: 'm-2',
+      comment: null,
+      letter_grade: null,
+      user: {
+        id: 'u-2',
+        name: 'Lee',
+        login: null,
+        school_id: null,
+        image: null,
+        launch_only: true,
+      },
+    };
+
+    it.each([
+      ['../../admin.$class.students_.id.$userId/route'],
+      ['../../teacher.$class_.students_.id.$userId/route'],
+    ])('%s loads the student of the gated classroom, with its VIEW row', async routeModule => {
+      mocks.findStudentByIdInClassroom.mockResolvedValue(learner);
+      const data = (await loadById(routeModule, 'u-2')) as unknown as {
+        student: Record<string, unknown>;
+      };
+      expect(mocks.findStudentByIdInClassroom).toHaveBeenCalledWith('c-1', 'u-2');
+      expect(mocks.findStudentByLoginInClassroom).not.toHaveBeenCalled();
+      expect(data.student).toMatchObject({ id: 'u-2', login: null, launchOnly: true });
+      expect(mocks.addAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'VIEW',
+          resourceType: 'STUDENT_GRADES_SCREEN',
+          resourceId: 'u-2',
+        })
+      );
+    });
+
+    it('404s for an id that is not a student of this classroom, and records no view', async () => {
+      mocks.findStudentByIdInClassroom.mockResolvedValue(null);
+      await expect(
+        loadById('../../admin.$class.students_.id.$userId/route', 'u-elsewhere')
+      ).rejects.toMatchObject({ status: 404 });
+      expect(mocks.addAuditLog).not.toHaveBeenCalled();
+      expect(mocks.findAllAssignmentsForStudent).not.toHaveBeenCalled();
+    });
   });
 
   it('lists the quiz assignment with its attempt when quizzes are visible', async () => {

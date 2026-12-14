@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   requireClassroomStaff: vi.fn(),
   assertClassroomMutationAllowed: vi.fn(),
   findStudentByLoginInClassroom: vi.fn(),
+  findStudentByIdInClassroom: vi.fn(),
   updateInClassroom: vi.fn(),
   userUpdate: vi.fn(),
   addAuditLog: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     classroomMembership: {
       findStudentByLoginInClassroom: (...a: unknown[]) => mocks.findStudentByLoginInClassroom(...a),
+      findStudentByIdInClassroom: (...a: unknown[]) => mocks.findStudentByIdInClassroom(...a),
       updateInClassroom: (...a: unknown[]) => mocks.updateInClassroom(...a),
     },
     user: { update: (...a: unknown[]) => mocks.userUpdate(...a) },
@@ -249,5 +251,49 @@ describe('student report action', () => {
 
   it('rejects an unknown intent', async () => {
     expect(await call({ intent: 'nope' })).toEqual({ error: 'Unknown action.' });
+  });
+});
+
+describe('student report action, by user id', () => {
+  const byId = async (routeModule: string, userId: string) => {
+    const { action: idAction } = (await import(routeModule)) as typeof import('../route');
+    return idAction({
+      request: new Request(`http://x/admin/cs101/students/id/${userId}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ intent: 'update-comment', comment: 'x' }),
+      }),
+      params: { class: 'cs101', userId },
+      context: {},
+    } as never);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireClassroomStaff.mockResolvedValue({
+      userId: 'staff-1',
+      classroom: { id: 'c-1', status: 'ACTIVE' },
+      membership: { role: 'TEACHER' },
+    });
+    mocks.findStudentByIdInClassroom.mockResolvedValue(enrollment);
+  });
+
+  it.each([
+    ['../../admin.$class.students_.id.$userId/route'],
+    ['../../teacher.$class_.students_.id.$userId/route'],
+  ])('%s resolves the student by id inside the gated classroom', async routeModule => {
+    await byId(routeModule, 'u-1');
+    expect(mocks.findStudentByIdInClassroom).toHaveBeenCalledWith('c-1', 'u-1');
+    expect(mocks.findStudentByLoginInClassroom).not.toHaveBeenCalled();
+    expect(mocks.updateInClassroom).toHaveBeenCalledWith('m-1', 'c-1', { comment: 'x' });
+  });
+
+  it('404s for an id that is not a student of this classroom, writing nothing', async () => {
+    mocks.findStudentByIdInClassroom.mockResolvedValue(null);
+    await expect(
+      byId('../../admin.$class.students_.id.$userId/route', 'u-elsewhere')
+    ).rejects.toMatchObject({ status: 404 });
+    expect(mocks.updateInClassroom).not.toHaveBeenCalled();
+    expect(mocks.addClassroomAuditLog).not.toHaveBeenCalled();
   });
 });

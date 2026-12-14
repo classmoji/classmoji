@@ -3,7 +3,7 @@ import { Table, Tooltip } from 'antd';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher } from '~/hooks';
-import { useCallout, Panel, Pill } from '@classmoji/ui-components';
+import { Panel, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 
 interface Student {
@@ -49,7 +49,6 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { fetcher, notify } = useGlobalFetcher();
-  const callout = useCallout();
 
   const removeStudent = async (student: Student) => {
     if (student._isInvite) {
@@ -153,19 +152,14 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
       width: 240,
       render: (_: unknown, student: Student) => {
         // The report the name opens is staff-only (canManage, not isOwner —
-        // see the Actions column) and doesn't exist for a pending invite.
+        // see the Actions column) and doesn't exist for a pending invite. It
+        // opens by user id: a learner an LMS launch enrolled has no login.
         return (
           <UserThumbnailView
             user={student}
             onClick={
               canManage && !student._isInvite
-                ? () => {
-                    if (student.login) {
-                      navigate(`${pathname}/${student.login}`);
-                    } else {
-                      callout.show({ variant: 'error', title: 'Student has not accepted invite.' });
-                    }
-                  }
+                ? () => navigate(`${pathname}/id/${encodeURIComponent(student.id)}`)
                 : undefined
             }
           />

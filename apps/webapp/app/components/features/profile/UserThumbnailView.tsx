@@ -3,6 +3,9 @@ import { rowClickProps } from '~/components/ui/links/RowTitleLink';
 
 interface UserThumbnailViewProps {
   user?: {
+    /** Seeds the initials colour of someone with no login (a learner an LMS
+     * launch enrolled), so two learners of one name are told apart. */
+    id?: string | null;
     avatar_url?: string | null;
     name?: string | null;
     login?: string | null;
@@ -24,6 +27,7 @@ const UserThumbnailView = ({ user, truncate = false, onClick }: UserThumbnailVie
         image={user?.avatar_url}
         name={user?.name}
         login={user?.login || user?.slug}
+        seed={user?.login || user?.slug ? null : user?.id}
         size={40}
       />
 

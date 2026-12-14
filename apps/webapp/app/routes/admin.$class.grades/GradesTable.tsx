@@ -33,6 +33,7 @@ import { useDarkMode } from '~/hooks';
 import EmojiGrader from '~/components/features/grading/EmojiGrader';
 import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
+import { studentReportPath } from '~/utils/studentReport';
 import {
   firstInColumn,
   freezeWalk,
@@ -919,7 +920,7 @@ const GradesTable = (props: GradesTableProps) => {
             return (
               <div className="flex items-center gap-1">
                 <Link
-                  to={student.login ? `${base}/students/${student.login}` : '#'}
+                  to={studentReportPath(base, String(student.id))}
                   className="block min-w-0 flex-1 hover:underline underline-offset-2"
                 >
                   <UserThumbnailView user={student} truncate />
