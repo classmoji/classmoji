@@ -6,8 +6,8 @@ import { ltiActionError, notFound, userNames } from '~/utils/lti.server';
 
 /**
  * LTI platforms: the LMSs Classmoji accepts launches from. A platform admin
- * adds one (the Coursera and Canvas registrations are entered here, never
- * seeded in code), edits it, records or clears its login-replay check, and
+ * adds one (Coursera's comes with the migration that seeds it; any other is
+ * entered here), edits it, records or clears its login-replay check, and
  * turns it off or on. Each change is saved with its `platform_audit_logs` row
  * in ONE transaction (the service runs it): a change that cannot be recorded
  * does not happen. The row holds the platform's id, its kind and which fields

@@ -3875,7 +3875,7 @@ model AddressCodeCounter {
 /// Classmoji's own signing keys as an LTI tool, published at /lti/jwks.json.
 /// Never the jwt plugin's `jwks` table (MCP tokens). The private half is
 /// encrypted under a key of its own derived from BETTER_AUTH_SECRET
-/// (ltiToolKey.service.ts), and deleted once a newer key signs.
+/// (packages/auth/src/ltiToolKey.ts); a retired key keeps no private half.
 model LtiToolKey {
   id          String    @id @default(uuid())
   kid         String    @unique

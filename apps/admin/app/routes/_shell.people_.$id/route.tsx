@@ -96,7 +96,7 @@ const ChangeAddress = ({ block }: { block: keyof typeof CHANGE_ADDRESS_REFUSALS 
     <div className="px-4 pb-3 space-y-2">
       <p className="text-xs text-ink-3">
         For someone who lost their inbox. The link goes only to the new address; their address
-        changes when they open it.
+        changes when they confirm it there.
       </p>
       <fetcher.Form method="post" className="space-y-2">
         <input type="hidden" name="intent" value="change-address" />
