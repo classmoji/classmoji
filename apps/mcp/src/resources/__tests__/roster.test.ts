@@ -26,6 +26,7 @@ import type { ResourceDefinition, ToolContext } from '../../mcp/registry.ts';
 const findUsersByRole = vi.fn();
 const countByRole = vi.fn();
 const teamFindByClassroomId = vi.fn();
+const undoableUserIds = vi.fn();
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
@@ -36,6 +37,8 @@ vi.mock('@classmoji/services', () => ({
     team: { findByClassroomId: (...a: unknown[]) => teamFindByClassroomId(...a) },
     // The OWNER's removed students (pinned by tools/__tests__/rosterBlockLift.test.ts).
     ltiBlock: { listBlockedForOwner: async () => [] },
+    // The OWNER's undoable LMS links (lms_linked).
+    ltiPairing: { undoableUserIds: (...a: unknown[]) => undoableUserIds(...a) },
   },
 }));
 
@@ -118,9 +121,11 @@ const GRADE_FIELDS = ['letter_grade', 'comment'] as const;
 beforeEach(() => {
   findUsersByRole.mockReset();
   teamFindByClassroomId.mockReset();
+  undoableUserIds.mockReset();
   findUsersByRole.mockResolvedValue([STUDENT_ROW]);
   countByRole.mockReset();
   countByRole.mockResolvedValue(1);
+  undoableUserIds.mockResolvedValue(new Set(['student-1']));
 });
 
 // ─── roster: teaching-team read, OWNER-only fields ───────────────────────────
@@ -143,7 +148,9 @@ describe('roster resource', () => {
       school_id: 'F00123',
       letter_grade: 'A-',
       comment: 'strong on recursion',
+      lms_linked: true,
     });
+    expect(undoableUserIds).toHaveBeenCalledWith('class-1');
   });
 
   it('reads the first page by keyset, with the total and no next page', async () => {
@@ -164,6 +171,27 @@ describe('roster resource', () => {
     expect(countByRole).toHaveBeenCalledWith('class-1', 'STUDENT');
     expect(payload).toMatchObject({ count: 1, next_cursor: null });
   });
+
+  it('marks lms_linked false for an OWNER where the student has no undoable LMS link', async () => {
+    undoableUserIds.mockResolvedValue(new Set(['someone-else']));
+    const payload = await read<{ students: Array<Record<string, unknown>> }>(
+      rosterResource,
+      ctxFor('OWNER', 'owner-1')
+    );
+    expect(payload.students[0]!.lms_linked).toBe(false);
+  });
+
+  it.each(['TEACHER', 'ASSISTANT'] as const)(
+    'gives a %s no lms_linked and reads no LMS links',
+    async role => {
+      const payload = await read<{ students: Array<Record<string, unknown>> }>(
+        rosterResource,
+        ctxFor(role, 'staff-1')
+      );
+      expect('lms_linked' in payload.students[0]!).toBe(false);
+      expect(undoableUserIds).not.toHaveBeenCalled();
+    }
+  );
 
   it('gives a TEACHER the grade fields but not the contact fields (absent, not null)', async () => {
     const payload = await read<{

@@ -49,6 +49,12 @@ import { uuidString } from '@classmoji/utils/zod-formats';
 import { isValidEmail } from '@classmoji/utils/email';
 import { reportError } from '@classmoji/utils/error-report';
 import { LaunchOnlyRefusal } from '@classmoji/services/launch-only';
+import {
+  REMOVAL_IDEMPOTENCY_TTL,
+  REMOVAL_TRIGGER_TIMEOUT_MS,
+  RemovalTriggerTimeout,
+  withinRemovalBudget,
+} from '@classmoji/services/remove-user-payload';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
 import {
@@ -148,35 +154,9 @@ export const rosterAddStudentTool: ToolDefinition<RosterAddStudentArgs> = {
   },
 };
 
-/**
- * How long roster_remove_student waits for Trigger.dev to accept the removal
- * run before answering that it was not started. One attempt, no retries: an
- * outage answers within this budget, not after the SDK's backoff.
- */
-export const REMOVAL_TRIGGER_TIMEOUT_MS = 5_000;
-
-/**
- * How long a removal's idempotency key holds. It only has to cover a retry of
- * a trigger that timed out here but reached Trigger.dev after all, so it is
- * short: Trigger.dev clears the key of a run that failed but keeps it for one
- * that completed or was cancelled, and a long key would hand a later retry
- * that old run instead of a new one. The key names the membership, which a
- * completed removal deletes, so a removal of the same person after they join
- * again is a new run.
- */
-const REMOVAL_IDEMPOTENCY_TTL = '2m';
-
-/** Thrown when the trigger did not answer within the budget. */
-class TriggerTimeoutError extends Error {}
-
-/** Answer `promise`, or throw TriggerTimeoutError after `ms`. */
-const withinBudget = <T>(promise: Promise<T>, ms: number): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new TriggerTimeoutError(`no answer in ${ms} ms`)), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-};
+// The removal trigger's budget and idempotency window, shared with the LMS
+// link's "undo and remove" (`ltiPairing.undoPairing`).
+export { REMOVAL_TRIGGER_TIMEOUT_MS };
 
 interface RosterRemoveStudentArgs {
   classroom: string;
@@ -297,7 +277,7 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
     // membership, `REMOVAL_IDEMPOTENCY_TTL`) hands a retry within its window
     // the run a timed-out trigger started instead of starting a second.
     try {
-      await withinBudget(
+      await withinRemovalBudget(
         tasks.trigger(
           'remove_user_from_organization',
           {
@@ -329,7 +309,7 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
         surface: 'mcp.trigger.remove_user_from_organization',
         tags: { user_id: target.id },
       });
-      if (error instanceof TriggerTimeoutError) {
+      if (error instanceof RemovalTriggerTimeout) {
         throw new ToolError(
           'internal',
           'The background job service did not answer in time, so the removal may or may not ' +

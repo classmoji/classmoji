@@ -14,7 +14,6 @@ const mocks = vi.hoisted(() => ({
   getAuthSession: vi.fn(),
   signOut: vi.fn(),
   requestImpersonator: vi.fn(),
-  userFindUnique: vi.fn(),
   reportPairing: vi.fn(),
 }));
 
@@ -24,9 +23,6 @@ vi.mock('@classmoji/auth/server', () => ({
 }));
 vi.mock('@classmoji/auth/request-impersonator', () => ({
   requestImpersonator: (...a: unknown[]) => mocks.requestImpersonator(...a),
-}));
-vi.mock('@classmoji/database', () => ({
-  default: () => ({ user: { findUnique: (...a: unknown[]) => mocks.userFindUnique(...a) } }),
 }));
 vi.mock('@classmoji/services/lti-pairing', () => {
   class LtiPairingRefusal extends Error {
@@ -49,6 +45,7 @@ const CONFINED = {
   courseLinkId: 'link-x',
   userKey: 'platform-1|sub-1',
   embedded: true,
+  launchOnly: false,
 };
 
 const post = (
@@ -67,7 +64,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.getAuthSession.mockResolvedValue({ userId: 'user-1', session: {}, confined: CONFINED });
   mocks.requestImpersonator.mockResolvedValue(null);
-  mocks.userFindUnique.mockResolvedValue({ lti_created_at: null });
   mocks.reportPairing.mockResolvedValue({ endedSessions: 1, linkedAccount: true });
   const out = new Headers();
   out.append('Set-Cookie', 'classmoji.session_token=; Max-Age=0; Path=/');
@@ -141,7 +137,11 @@ describe('POST /lti/report', () => {
   it('refuses View as and an account an LMS launch made', async () => {
     mocks.requestImpersonator.mockResolvedValueOnce('admin-1');
     expect((await post()).status).toBe(403);
-    mocks.userFindUnique.mockResolvedValueOnce({ lti_created_at: new Date() });
+    mocks.getAuthSession.mockResolvedValueOnce({
+      userId: 'user-1',
+      session: {},
+      confined: { ...CONFINED, launchOnly: true },
+    });
     expect((await post()).status).toBe(403);
     expect(mocks.reportPairing).not.toHaveBeenCalled();
   });

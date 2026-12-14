@@ -37,6 +37,10 @@
  *   null on the last page; `removed_students` comes with the first page only.
  *   The resource reads the first page; get_roster takes `cursor` and `limit`.
  *
+ *   `lms_linked` (OWNER only, as on the web's Students page): whether the
+ *   student's LMS link in a Classmoji-accounts class can be undone
+ *   (`ltiPairing.undoableUserIds`, lti_pairing_undo).
+ *
  * teams (any member):
  *   Web reality: admin.$class.teams (OWNER) returns members in the staff
  *   view of a user (id, name, avatar, email, school id); the student team view (student.$class.repos_.$repo.team) narrows to
@@ -87,8 +91,8 @@ export const rosterResource: ResourceDefinition = {
   description:
     'Students enrolled in the classroom (teaching team only), the first page of ' +
     `${ROSTER_PAGE_DEFAULT} in user id order (get_roster pages on with next_cursor); count is ` +
-    'the total. OWNER additionally sees contact fields and removed_students; OWNER and TEACHER ' +
-    'see each letter_grade override and private staff comment.',
+    'the total. OWNER additionally sees contact fields, lms_linked and removed_students; OWNER ' +
+    'and TEACHER see each letter_grade override and private staff comment.',
   scope: 'read',
   roles: TEACHING_TEAM,
   auditRead: { resourceType: 'STUDENT_ROSTER' },
@@ -118,6 +122,10 @@ export const rosterResource: ResourceDefinition = {
     // With the first page only: one list for the whole roster.
     const removed =
       isOwner && !cursor ? await ClassmojiService.ltiBlock.listBlockedForOwner(classroomId) : [];
+    // OWNER only, as on the web's Students page: whose LMS link lti_pairing_undo can undo.
+    const lmsLinked = isOwner
+      ? await ClassmojiService.ltiPairing.undoableUserIds(classroomId)
+      : new Set<string>();
     return {
       count: total,
       next_cursor: nextCursor,
@@ -126,7 +134,13 @@ export const rosterResource: ResourceDefinition = {
         is_grader: s.is_grader,
         has_accepted_invite: s.has_accepted_invite,
         // OWNER-only contact fields (mirrors the roster route's loader).
-        ...(isOwner ? { email: s.email ?? null, school_id: s.school_id ?? null } : {}),
+        ...(isOwner
+          ? {
+              email: s.email ?? null,
+              school_id: s.school_id ?? null,
+              lms_linked: lmsLinked.has(s.id),
+            }
+          : {}),
         // The letter override and the staff note (mirrors the gradebook),
         // except on the caller's own row (staff who are also enrolled): the
         // note about them and their override (staff-only until release).

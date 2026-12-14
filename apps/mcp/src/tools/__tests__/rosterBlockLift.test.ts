@@ -52,6 +52,7 @@ vi.mock('@classmoji/services', () => ({
       liftBlock: (...a: unknown[]) => mocks.liftBlock(...a),
       listBlockedForOwner: (...a: unknown[]) => mocks.listBlockedForOwner(...a),
     },
+    ltiPairing: { undoableUserIds: async () => new Set<string>() },
     audit: {
       create: (...a: unknown[]) => mocks.auditCreate(...a),
       recordNonMemberRefusal: (...a: unknown[]) => mocks.nonMember(...a),

@@ -185,8 +185,8 @@ export const getRosterTool = mirrorResourceTool({
     'Students enrolled in the classroom (teaching team only), one page at a time in user id ' +
     `order: up to \`limit\` (default ${ROSTER_PAGE_DEFAULT}, at most ${ROSTER_PAGE_MAX}); pass ` +
     "the answer's next_cursor as `cursor` for the next page (null on the last). count is the " +
-    'total. OWNER additionally sees contact ' +
-    'fields (email, school_id) and, on the first page, removed_students (user_id, name, ' +
+    'total. OWNER additionally sees contact fields (email, school_id), lms_linked (an LMS ' +
+    'link lti_pairing_undo can undo) and, on the first page, removed_students (user_id, name, ' +
     'removed_at, still_enrolled: students whose removal blocks their LMS launches here; ' +
     'roster_block_lift lets one back in). ' +
     'OWNER and TEACHER also see each letter_grade override and ' +

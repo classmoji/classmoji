@@ -8,19 +8,21 @@
  * undoes a student's LMS link in a Classmoji-accounts class (the web's
  * "Undo LMS link" and "Undo and remove" on the Students page).
  *
- * WHO: the OWNER (the registry's role gate), then the one rule the web screen
- * reads too, `ltiSetupRefusal`:
+ * WHO: the OWNER (the registry's role gate). The setup tools then apply the
+ * one rule the web screen reads too, `ltiSetupRefusal`:
  *   - `not_available` (platform admins only while `LTI_ADMINS_ONLY`): answered as not
  *     found, recording nothing;
  *   - `classroom_not_open` (not ACTIVE, archived or an example): refused and
  *     recorded as `feature_off`.
+ * `lti_pairing_undo` is not setup: like the web Students page it takes the
+ * OWNER gate and the registry's mutation rule only.
  * Every tool is hidden from Ask Moji (`ASK_MOJI_HIDDEN_TOOLS`) and refused
  * for it and for a token minted under View as (`refuseAgentOrViewAs`): an
  * install binds the owner's LMS in their name. Linking a course is done only
  * by a launch from the LMS course, which proves its instructor controls it:
  * no tool links one.
  *
- * Audit: the LTI service writes each change's `LTI_CONNECTION` row for the
+ * Audit: the LTI and pairing services write each change's rows for the
  * caller (`serviceActor`); the tools write none. The list is the owner's own
  * registrations and the classroom's settings: no VIEW row.
  */
@@ -329,35 +331,68 @@ interface PairingUndoArgs {
   classroom: string;
   user_id: string;
   remove?: boolean;
+  confirm?: true;
 }
+
+/** How "undo and remove" answers each way its removal started. */
+const REMOVAL_ANSWER = {
+  started: 'started',
+  not_started:
+    'not_started: the LMS link was undone and LMS launches are blocked for them, but the ' +
+    'removal did not start. Call roster_remove_student, or roster_block_lift to let them back in.',
+  timed_out:
+    'timed_out: the LMS link was undone and LMS launches are blocked for them, but the ' +
+    'background job service did not answer in time, so the removal may or may not have ' +
+    'started. Check get_roster in a minute; calling roster_remove_student within two minutes ' +
+    'will not start a second removal.',
+} as const;
 
 export const ltiPairingUndoTool: ToolDefinition<PairingUndoArgs> = {
   name: 'lti_pairing_undo',
   title: "Undo a student's LMS link",
   description:
-    "Undoes a student's LMS link in a class you own whose LMS learners sign in with their " +
-    'Classmoji account: their next launch from the LMS asks them to link an account again, ' +
-    'and their LMS sessions here end. Their work, repositories, grades and membership stay; ' +
-    'other classes keep their link. remove: true also removes them from the class, as ' +
+    "Undoes a student's or former student's LMS link in a class you own whose LMS learners " +
+    'sign in with their Classmoji account: their next launch from the LMS asks them to link an ' +
+    'account again, and their LMS sessions here end. Their work, repositories, grades and ' +
+    'membership stay; other classes keep their link; a block from an earlier removal stays. ' +
+    'remove: true (with confirm: true) also removes a current student from the class, as ' +
     'roster_remove_student does (it can remove them from the Github organization). Refused ' +
     'for an account an LMS launch made. Owner only.',
   scope: 'write',
   roles: OWNER_ONLY,
-  annotations: { destructive: true, idempotent: false, openWorld: false },
+  // With remove it starts the removal, which can reach the Github organization.
+  annotations: { destructive: true, idempotent: false, openWorld: true },
   rateLimit: { capacity: 10, refillPerSecond: 0.2 },
   inputSchema: {
     classroom: classroomArg,
-    user_id: uuidString().describe("The student's user id (get_roster)"),
+    user_id: uuidString().describe(
+      "The student's user id (get_roster: rows with lms_linked: true)"
+    ),
     remove: z.boolean().optional().describe('Also remove the student from the class'),
+    confirm: z
+      .literal(true)
+      .optional()
+      .describe(
+        'Required with remove — acknowledges this can remove the student from the Github org'
+      ),
   },
   handler: async (args, ctx) => {
-    const classroom = ltiClassroom(ctx);
+    const classroom = requireClassroomCtx(ctx);
+    refuseAgentOrViewAs(ctx);
+    const remove = args.remove === true;
+    if (remove && args.confirm !== true) {
+      throw new ToolError(
+        'invalid_params',
+        'remove: true needs confirm: true: it can remove the student from the Github organization.',
+        'CONFIRM_REQUIRED'
+      );
+    }
     try {
       const { keys, endedSessions, removal, audit } = await undoPairing({
         classroomId: classroom.classroomId,
         userId: args.user_id,
         actor: serviceActor(ctx, 'lti_pairing_undo'),
-        remove: args.remove === true,
+        remove,
       });
       noteServiceAudit(ctx, audit);
       return ok({
@@ -366,13 +401,7 @@ export const ltiPairingUndoTool: ToolDefinition<PairingUndoArgs> = {
         keys,
         ended_sessions: endedSessions,
         ...(removal
-          ? {
-              removal:
-                'runId' in removal
-                  ? 'started'
-                  : 'not_started: the LMS link was undone and LMS launches are blocked for ' +
-                    'them, but the removal did not start. Call roster_remove_student.',
-            }
+          ? { removal: REMOVAL_ANSWER['runId' in removal ? 'started' : removal.error] }
           : {}),
       });
     } catch (error) {

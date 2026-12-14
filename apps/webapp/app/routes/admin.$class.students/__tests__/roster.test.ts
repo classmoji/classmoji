@@ -1076,6 +1076,18 @@ describe("students action — undoing a student's LMS link", () => {
     mocks.undoPairing.mockResolvedValueOnce({
       keys: 1,
       endedSessions: 0,
+      removal: { error: 'timed_out' },
+      audit: { written: 2, missed: 0 },
+    });
+    const timedOut = await action(actionArgs({ userId: 'student-1' }, 'undoLtiLinkAndRemove'));
+    expect(timedOut).toMatchObject({
+      error: expect.stringContaining('may or may not have started'),
+    });
+    expect(mocks.waitForRunCompletion).not.toHaveBeenCalled();
+
+    mocks.undoPairing.mockResolvedValueOnce({
+      keys: 1,
+      endedSessions: 0,
       removal: { runId: 'run-9' },
       audit: { written: 2, missed: 0 },
     });

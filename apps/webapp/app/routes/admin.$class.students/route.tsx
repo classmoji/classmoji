@@ -388,8 +388,12 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       return {
         action: intent,
         error:
-          'The LMS link was undone, but the removal did not start. Launches from the LMS stay ' +
-          'blocked for this student until you remove them again or let them back in.',
+          result.removal.error === 'timed_out'
+            ? 'The LMS link was undone, but the removal may or may not have started. Reload to ' +
+              'see whether the student is still enrolled. Launches from the LMS stay blocked for ' +
+              'them until you remove them again or let them back in.'
+            : 'The LMS link was undone, but the removal did not start. Launches from the LMS stay ' +
+              'blocked for this student until you remove them again or let them back in.',
       };
     }
     try {

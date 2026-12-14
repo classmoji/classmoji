@@ -4,10 +4,13 @@
  * `lti_pairing_undo`, through the real registry:
  *   - OWNER only: a TEACHER is refused by the role gate, recorded; the gate
  *     is the shared OWNER gate, applied as every OWNER tool applies it;
- *   - LTI not open to the caller (not a platform admin while `LTI_ADMINS_ONLY`):
- *     answered as not found, recording nothing;
- *   - a classroom that is not open (locked, archived, example): refused and
- *     recorded as `feature_off`;
+ *   - setup tools only: LTI not open to the caller (not a platform admin while
+ *     `LTI_ADMINS_ONLY`) answered as not found, recording nothing, and a
+ *     classroom that is not open (locked, archived, example) refused and
+ *     recorded as `feature_off`; `lti_pairing_undo` is not setup, so any
+ *     OWNER may undo;
+ *   - `lti_pairing_undo` with remove needs confirm: true, and says whether
+ *     the removal started, did not, or may have (timed out);
  *   - refused under View as (`impersonating`) and for Ask Moji, which is
  *     never offered them;
  *   - each change goes through the LTI service with the resolved classroom
@@ -149,6 +152,9 @@ const CALLS = (slug = 'x'): Array<[string, Record<string, unknown>]> => [
   ],
   ['lti_pairing_undo', { classroom: `org/${slug}`, user_id: STUDENT_ID }],
 ];
+/** The setup tools: `ltiSetupRefusal` applies to these, not to `lti_pairing_undo`. */
+const SETUP_CALLS = (slug = 'x') => CALLS(slug).filter(([name]) => name !== 'lti_pairing_undo');
+const SETUP_NAMES = NAMES.filter(name => name !== 'lti_pairing_undo');
 
 beforeAll(() => {
   for (const tool of TOOLS) registerToolDefinition(tool as never);
@@ -294,7 +300,7 @@ describe('the gate', () => {
     ]);
   });
 
-  it.each(CALLS())(
+  it.each(SETUP_CALLS())(
     'answers an owner LTI is not open to (%s) as not found, recording nothing',
     async (name, args) => {
       const { isError, json } = await call(viewer('plain-owner'), name, args);
@@ -311,16 +317,28 @@ describe('the gate', () => {
     ['unpublished', { status: 'UNPUBLISHED' }],
     ['archived', { is_archived: true }],
     ['an example', { is_example: true }],
-  ])('refuses every tool in a classroom that is %s, recorded', async (_label, over) => {
+  ])('refuses every setup tool in a classroom that is %s, recorded', async (_label, over) => {
     classrooms = [classroomRow('class-x', 'x', over)];
-    for (const [name, args] of CALLS()) {
+    for (const [name, args] of SETUP_CALLS()) {
       const { isError, json } = await call(viewer(ADMIN_OWNER), name, args);
       expect(isError).toBe(true);
       expect(json).toMatchObject({ error: 'forbidden', code: 'LTI_CLASSROOM_NOT_OPEN' });
     }
     expect(serviceCalls()).toBe(0);
     expect(refusals().map(r => [r.data?.tool, r.data?.reason, r.role])).toEqual(
-      NAMES.map(name => [name, 'feature_off', 'OWNER'])
+      SETUP_NAMES.map(name => [name, 'feature_off', 'OWNER'])
+    );
+  });
+
+  it('lets an OWNER who is not a platform admin undo a link (not setup)', async () => {
+    const { isError, json } = await call(viewer('plain-owner'), 'lti_pairing_undo', {
+      classroom: 'org/x',
+      user_id: STUDENT_ID,
+    });
+    expect(isError).toBeFalsy();
+    expect(json).toMatchObject({ undone: true });
+    expect(mocks.undoPairing).toHaveBeenCalledWith(
+      expect.objectContaining({ classroomId: 'class-x', userId: STUDENT_ID })
     );
   });
 
@@ -386,6 +404,7 @@ describe('the gate', () => {
     expect(toolAnnotations(ltiPairingUndoTool as never)).toMatchObject({
       readOnlyHint: false,
       destructiveHint: true,
+      openWorldHint: true,
     });
     for (const tool of TOOLS) {
       expect(Buffer.byteLength(tool.description, 'utf8'), tool.name).toBeLessThan(1500);
@@ -605,31 +624,47 @@ describe('lti_pairing_undo', () => {
   });
 
   it('undo and remove says whether the removal started', async () => {
-    mocks.undoPairing.mockResolvedValueOnce({
-      keys: 1,
-      endedSessions: 0,
-      removal: { runId: 'run-1' },
-      audit: { written: 2, missed: 0 },
-    });
-    const started = await call(viewer(ADMIN_OWNER), 'lti_pairing_undo', {
-      classroom: 'org/x',
-      user_id: STUDENT_ID,
-      remove: true,
-    });
+    const removeCall = () =>
+      call(viewer(ADMIN_OWNER), 'lti_pairing_undo', {
+        classroom: 'org/x',
+        user_id: STUDENT_ID,
+        remove: true,
+        confirm: true,
+      });
+    const answer = (removal: unknown) =>
+      mocks.undoPairing.mockResolvedValueOnce({
+        keys: 1,
+        endedSessions: 0,
+        removal,
+        audit: { written: 2, missed: 0 },
+      });
+    answer({ runId: 'run-1' });
+    const started = await removeCall();
     expect(mocks.undoPairing.mock.calls[0][0]).toMatchObject({ remove: true });
     expect(started.json).toMatchObject({ removal: 'started' });
-    mocks.undoPairing.mockResolvedValueOnce({
-      keys: 1,
-      endedSessions: 0,
-      removal: { error: 'not_started' },
-      audit: { written: 2, missed: 0 },
-    });
-    const notStarted = await call(viewer(ADMIN_OWNER), 'lti_pairing_undo', {
+
+    answer({ error: 'not_started' });
+    const notStarted = (await removeCall()).json.removal as string;
+    expect(notStarted).toMatch(/^not_started/);
+    expect(notStarted).toContain('roster_remove_student');
+    expect(notStarted).toContain('roster_block_lift');
+
+    answer({ error: 'timed_out' });
+    const timedOut = (await removeCall()).json.removal as string;
+    expect(timedOut).toMatch(/^timed_out/);
+    expect(timedOut).toContain('may or may not have started');
+  });
+
+  it('refuses remove without confirm: true before any change', async () => {
+    const { isError, json } = await call(viewer(ADMIN_OWNER), 'lti_pairing_undo', {
       classroom: 'org/x',
       user_id: STUDENT_ID,
       remove: true,
     });
-    expect(notStarted.json.removal).toMatch(/^not_started/);
+    expect(isError).toBe(true);
+    expect(json).toMatchObject({ error: 'invalid_params', code: 'CONFIRM_REQUIRED' });
+    expect(mocks.undoPairing).not.toHaveBeenCalled();
+    expect(refusals()).toEqual([]);
   });
 
   it('refuses a classroom whose LMS learners do not sign in with Classmoji, recorded', async () => {

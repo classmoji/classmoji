@@ -2,14 +2,19 @@
  * Ending a Classmoji-accounts pairing (ltiPairing.service.ts) on a real
  * database:
  *   - the OWNER's undo in X clears X's pairing (user cleared, `undone_at`
- *     set), deletes that key's and user's course identities, grade targets
- *     and block rows on X, ends X's confined sessions (session epoch bumped),
- *     keeps the key's `lti-linked` Account, and leaves Y's rows, sessions and
- *     the membership as they were; recorded once, with counts and no key;
- *   - refused: a launch-only account's pairing, a user with no pairing, a
+ *     set), deletes that key's and user's course identities and grade targets
+ *     on X, ends X's confined sessions (session epoch bumped), keeps the key's
+ *     `lti-linked` Account and its block rows, and leaves Y's rows, sessions
+ *     and the membership as they were; recorded once, with counts and no key;
+ *   - refused: a launch-only account's pairing, a user with no pairing (an
+ *     unknown id and a launch-only account not paired there alike), a
  *     classroom that does not link LMS learners to Classmoji accounts;
  *   - "Undo and remove" writes the removal block with no key row and starts
- *     the removal run;
+ *     the removal run, answering `timed_out` when the trigger does not answer
+ *     in time;
+ *   - no undo and no report lifts a removal's block: a removed student's
+ *     report, the OWNER's undo of a former student and an admin's undo leave
+ *     the block rows, and the student stays blocked;
  *   - a platform admin's undo covers every classroom, deletes the Account,
  *     and writes its platform row in the same transaction;
  *   - the learner's report unlinks that classroom only, deletes the Account
@@ -38,6 +43,7 @@ const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
 describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
   const { default: getPrisma } = await import('@classmoji/database');
   const pairing = await import('../ltiPairing.service.ts');
+  const ltiBlock = await import('../ltiBlock.service.ts');
   const db = getPrisma();
   const suite = `pair${Date.now().toString(36)}`;
   const ids = {
@@ -265,12 +271,13 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
     sessions: 1,
     membership: 1,
   };
+  // The key's block row stays: only the OWNER's lift paths end a block.
   const cleared = {
     paired: false,
     undone: true,
     courseIdentities: 0,
     gradeTargets: 0,
-    blocks: 0,
+    blocks: 1,
     sessions: 0,
     membership: 1,
   };
@@ -316,12 +323,12 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
             keys: 1,
             course_identities: 1,
             grade_targets: 1,
-            blocks: 1,
             ended_sessions: 1,
             removed: false,
           }),
         },
       ]);
+      expect(rows[0]!.data).not.toHaveProperty('blocks');
       expect(JSON.stringify(rows)).not.toContain(key);
       expect(await pairingRows(ids.classY, userId)).toEqual([]);
     });
@@ -333,6 +340,38 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
         pairing.undoPairing({ classroomId: ids.classX, userId, actor: ownerActor })
       ).rejects.toMatchObject({ code: 'not_paired' });
       expect(await pairingRows(ids.classX, userId)).toHaveLength(1);
+    });
+
+    it('answers an unknown id and a launch-only account not paired here the same', async () => {
+      const unknown = '00000000-0000-4000-8000-000000000000';
+      const launchOnly = (
+        await db.user.create({
+          data: { name: 'lo', email: email(`lo${++seq}`), lti_created_at: new Date() },
+        })
+      ).id;
+      // Paired in Y only: in X it is as unknown as an id naming no account.
+      await db.ltiClassroomIdentity.create({
+        data: {
+          classroom_id: ids.classY,
+          user_id: launchOnly,
+          user_key: `${ids.platform}|sub-lo-${seq}`,
+        },
+      });
+      const answers = await Promise.all(
+        [unknown, launchOnly].flatMap(userId =>
+          [false, true].map(remove =>
+            pairing
+              .undoPairing({ classroomId: ids.classX, userId, actor: ownerActor, remove })
+              .then(
+                () => 'resolved',
+                (error: { code?: string; message?: string }) => `${error.code}: ${error.message}`
+              )
+          )
+        )
+      );
+      expect(new Set(answers)).toEqual(
+        new Set([`not_paired: ${new pairing.LtiPairingRefusal('not_paired').message}`])
+      );
     });
 
     it("refuses a launch-only account's pairing and a classroom in LMS-only mode", async () => {
@@ -372,15 +411,17 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
         remove: true,
       });
       expect(result.removal).toEqual({ runId: 'run-1' });
+      // The removal's row names the user and no key; the key's earlier row stays.
       expect(
         await db.ltiLaunchBlock.findMany({
           where: { classroom_id: ids.classX, written_for: userId },
           select: { user_id: true, user_key: true },
+          orderBy: { created_at: 'asc' },
         })
-      ).toEqual([{ user_id: userId, user_key: null }]);
-      expect(
-        await db.ltiLaunchBlock.count({ where: { user_key: key, classroom_id: ids.classX } })
-      ).toBe(0);
+      ).toEqual([
+        { user_id: null, user_key: key },
+        { user_id: userId, user_key: null },
+      ]);
       expect(trigger).toHaveBeenCalledTimes(1);
       const [taskId, body, options] = trigger.mock.calls[0] as unknown as [
         string,
@@ -415,10 +456,109 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
       expect(trigger).not.toHaveBeenCalled();
     });
 
+    it('undo and remove answers timed_out when the trigger does not answer in time', async () => {
+      const { userId } = await seedLinked();
+      trigger.mockImplementationOnce(() => new Promise(() => {}));
+      const result = await pairing.undoPairing({
+        classroomId: ids.classX,
+        userId,
+        actor: ownerActor,
+        remove: true,
+      });
+      expect(result.removal).toEqual({ error: 'timed_out' });
+      expect(trigger).toHaveBeenCalledTimes(1);
+      // One attempt only.
+      expect(trigger.mock.calls[0]).toContainEqual({ retry: { maxAttempts: 1 } });
+      expect(await ltiBlock.isBlocked(db, { classroomId: ids.classX, userId })).toBe(true);
+    }, 15_000);
+
     it('lists the undoable students of a Classmoji-accounts classroom only', async () => {
       const { userId } = await seedLinked();
       expect((await pairing.undoableUserIds(ids.classX)).has(userId)).toBe(true);
       expect((await pairing.undoableUserIds(ids.classZ)).size).toBe(0);
+    });
+
+    it('lists only members: a paired user with no membership there is left out', async () => {
+      const { userId } = await seedLinked();
+      await db.classroomMembership.deleteMany({
+        where: { classroom_id: ids.classX, user_id: userId },
+      });
+      expect((await pairing.undoableUserIds(ids.classX)).has(userId)).toBe(false);
+      expect((await pairing.undoableUserIds(ids.classY)).has(userId)).toBe(true);
+    });
+  });
+
+  describe("a removal's block outlives every undo and report", () => {
+    /** U removed from X: the removal's block (user and key rows), the membership gone. */
+    async function seedRemoved() {
+      const seeded = await seedLinked();
+      await db.ltiLaunchBlock.deleteMany({
+        where: { classroom_id: ids.classX, written_for: seeded.userId },
+      });
+      await ltiBlock.writeBlockForRemoval(db, {
+        classroomId: ids.classX,
+        userId: seeded.userId,
+        writtenBy: ids.owner,
+      });
+      await db.classroomMembership.deleteMany({
+        where: { classroom_id: ids.classX, user_id: seeded.userId },
+      });
+      return seeded;
+    }
+    const blockRows = (userId: string) =>
+      db.ltiLaunchBlock.count({ where: { classroom_id: ids.classX, written_for: userId } });
+    const stillBlocked = async (userId: string, key: string) => {
+      expect(await blockRows(userId)).toBe(2);
+      expect(await ltiBlock.isBlocked(db, { classroomId: ids.classX, userId })).toBe(true);
+      expect(await ltiBlock.isBlocked(db, { classroomId: ids.classX, userKey: key })).toBe(true);
+    };
+
+    it("a removed student's report from the account page leaves the block", async () => {
+      const { userId, key } = await seedRemoved();
+      await pairing.reportEverywhere({ userId, userKey: key });
+      expect((await rowsIn(ids.classX, userId, key)).paired).toBe(false);
+      await stillBlocked(userId, key);
+    });
+
+    it("a removed student's report from a launch session leaves the block", async () => {
+      const { userId, key } = await seedRemoved();
+      await db.session.create({
+        data: {
+          id: `s-removed-${userId}`,
+          user_id: userId,
+          token: `t-removed-${userId}`,
+          expires_at: new Date(Date.now() + 3_600_000),
+          lti_classroom_id: ids.classX,
+          lti_course_link_id: ids.linkX,
+          lti_user_key: key,
+        },
+      });
+      await pairing.reportPairing({
+        classroomId: ids.classX,
+        userId,
+        userKey: key,
+        sessionId: `s-removed-${userId}`,
+      });
+      expect((await rowsIn(ids.classX, userId, key)).paired).toBe(false);
+      await stillBlocked(userId, key);
+    });
+
+    it("the OWNER's undo of a former student ends the pairing and leaves the block", async () => {
+      const { userId, key } = await seedRemoved();
+      const result = await pairing.undoPairing({
+        classroomId: ids.classX,
+        userId,
+        actor: ownerActor,
+      });
+      expect(result.keys).toBe(1);
+      expect((await rowsIn(ids.classX, userId, key)).paired).toBe(false);
+      await stillBlocked(userId, key);
+    });
+
+    it("a platform admin's undo leaves the block", async () => {
+      const { userId, key } = await seedRemoved();
+      await pairing.undoPairingEverywhere({ userId, adminId: ids.owner });
+      await stillBlocked(userId, key);
     });
   });
 
