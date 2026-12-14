@@ -39,6 +39,7 @@ import { uuidString } from '@classmoji/utils/zod-formats';
 import type { ResourceDefinition, ToolDefinition, ToolInputShape } from '../mcp/registry.ts';
 import { parseClassroomRef } from '../authz/pure.ts';
 import type { ClassroomContext } from '../authz/classroomContext.ts';
+import { ToolError } from '../mcp/errors.ts';
 import { idArgs, type ReadAudit } from '../mcp/audit.ts';
 import {
   ok,
@@ -47,7 +48,8 @@ import {
   submissionIdSchema,
   TEACHING_TEAM,
 } from './shared.ts';
-import { orgGit, orgProvider, type SubmissionLike } from '../resources/shape.ts';
+import { MEMBER, orgGit, orgProvider, type SubmissionLike } from '../resources/shape.ts';
+import { webappRolePrefix } from '@classmoji/utils/webapp-links';
 import { meResource } from '../resources/me.ts';
 import { classroomInfoResource } from '../resources/classroomInfo.ts';
 import { rosterResource, teamsResource } from '../resources/roster.ts';
@@ -387,6 +389,88 @@ export const myTokensTool = mirrorResourceTool({
     'quiz extensions included. Students only.',
 });
 
+// ─── my_recently_viewed ──────────────────────────────────────────────────────
+
+const RECENTLY_VIEWED_LIMIT_DEFAULT = 6;
+const RECENTLY_VIEWED_LIMIT_MAX = 20;
+
+/** Matches pageRender.ts's and deck.ts's own PAGES_URL/SLIDES_URL resolution. */
+const pagesOrigin = () =>
+  (
+    process.env.PAGES_URL?.trim() ||
+    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:7100')
+  ).replace(/\/+$/, '');
+const slidesOrigin = () =>
+  (
+    process.env.SLIDES_URL?.trim() ||
+    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:6500')
+  ).replace(/\/+$/, '');
+
+interface MyRecentlyViewedArgs {
+  classroom: string;
+  limit?: number;
+}
+
+export const myRecentlyViewedTool: ToolDefinition<MyRecentlyViewedArgs> = {
+  name: 'my_recently_viewed',
+  title: 'My recently viewed content',
+  description:
+    "Your own recently-viewed content in this classroom: individual pages, slide decks, " +
+    'assignment pages, quizzes and forms, newest first — the same list the dashboard\'s ' +
+    '"Recently Viewed" card shows you. Never a high-level list page (Pages, Modules, ' +
+    'Assignments, Grading, the dashboard itself, …): those have no second path segment and ' +
+    'are filtered out. A draft, unpublished, or SCHEDULED (published but not yet released) ' +
+    'item never appears for a student, even one they opened before it changed that way; the ' +
+    'teaching team (owner, teacher, assistant) sees drafts and scheduled items too. Each row ' +
+    'has kind (page|slide|assignment|quiz|form), id, title, href (a relative Classmoji path ' +
+    'for a page, assignment or quiz; an absolute URL for a slide deck or form, which live on ' +
+    'another app — external says which), viewed_at, and assignment_type (REPO|QUIZ|FORM) for ' +
+    'an assignment row. Not audited: this is only ever your own history, never anyone else\'s.',
+  scope: 'read',
+  roles: MEMBER,
+  inputSchema: {
+    classroom: z.string().describe("Classroom reference as 'org/slug'"),
+    limit: z
+      .number()
+      .int()
+      .positive()
+      .max(RECENTLY_VIEWED_LIMIT_MAX)
+      .optional()
+      .describe(`Max items to return (default ${RECENTLY_VIEWED_LIMIT_DEFAULT})`),
+  },
+  handler: async (args, ctx) => {
+    const classroom = requireClassroomCtx(ctx);
+    if (!classroom.classroom) {
+      throw new ToolError('internal', 'Classroom context missing (tool misregistered?)');
+    }
+    const items = await ClassmojiService.resourceView.getRecentlyViewedByUser({
+      userId: ctx.viewer.userId,
+      classroomId: classroom.classroomId,
+      rolePrefix: webappRolePrefix(classroom.role),
+      classSlug: classroom.classroom.slug as string,
+      pagesUrl: pagesOrigin(),
+      slidesUrl: slidesOrigin(),
+      // The teaching team previews drafts and scheduled work everywhere else
+      // in the app; a student never does, even for something they opened
+      // before it changed under them.
+      includeDrafts: classroom.role !== 'STUDENT',
+      limit: args.limit ?? RECENTLY_VIEWED_LIMIT_DEFAULT,
+    });
+    return ok({
+      count: items.length,
+      items: items.map(item => ({
+        kind: item.kind,
+        id: item.id,
+        title: item.title,
+        href: item.href,
+        external: item.external,
+        viewed_at: item.viewedAt,
+        assignment_type: item.assignmentType,
+      })),
+    });
+  },
+};
+
 // ─── list_submissions (grading-queue data + server-side filters) ────────────
 
 const LIST_SUBMISSIONS_LIMIT_DEFAULT = 100;
@@ -674,4 +758,5 @@ export const readTools: ToolDefinition<never>[] = [
   listCalendarTool,
   listCalendarRangeTool,
   myTokensTool,
+  myRecentlyViewedTool,
 ];
