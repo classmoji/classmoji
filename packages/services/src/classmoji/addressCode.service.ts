@@ -22,7 +22,9 @@
  * tries were counted. Postgres re-checks `attempts < 5` on the locked row, so
  * parallel tries never get past five, and the fifth wrong try leaves the row
  * dead. A matching `consume` sets the count to 1000 (used); a `peek` counts
- * the try and leaves a matching row usable (registration's verify step).
+ * the try and leaves a matching row usable (registration's verify step); a
+ * `read` counts only a wrong try (the support link's confirmation page, so
+ * opening the link, however often, changes nothing).
  *
  * The support confirmation link (`support-change`, apps/admin's Change
  * address): a 32-byte random token, stored the same way, for one user and one
@@ -260,19 +262,25 @@ async function ipMayTry(ip: string | null | undefined): Promise<boolean> {
 /**
  * The one conditional update of a check (see the module comment). Answers
  * whether the row's value matched; a missing, expired, used or dead row
- * answers false. `consume` marks a match used; `peek` leaves it usable.
- * Either way the try is counted, in the same statement.
+ * answers false. `consume` marks a match used; `peek` leaves it usable and
+ * counts the try; `read` leaves it as it was. A wrong try is always counted,
+ * in the same statement.
  */
 async function tryRow(
   db: Pick<ReturnType<typeof getPrisma>, '$queryRaw'>,
   where: { identifier: string } | { id: string },
   expected: string,
-  mode: 'consume' | 'peek'
+  mode: 'consume' | 'peek' | 'read'
 ): Promise<boolean> {
   const now = new Date();
   const target =
     'id' in where ? Prisma.sql`id = ${where.id}` : Prisma.sql`identifier = ${where.identifier}`;
-  const onMatch = mode === 'consume' ? Prisma.sql`${USED}` : Prisma.sql`attempts + 1`;
+  const onMatch =
+    mode === 'consume'
+      ? Prisma.sql`${USED}`
+      : mode === 'peek'
+        ? Prisma.sql`attempts + 1`
+        : Prisma.sql`attempts`;
   const rows = await db.$queryRaw<{ matched: boolean }[]>`
     UPDATE verifications
     SET attempts = CASE WHEN value = ${expected} THEN ${onMatch} ELSE attempts + 1 END,
@@ -578,8 +586,9 @@ const wellFormedLink = (userId: unknown, token: unknown): userId is string =>
 
 /**
  * What the confirmation page shows: the link's new address, if `token` is
- * that user's live link. One try on the link (a peek), counted toward `ip`'s
- * tries; it changes nothing else.
+ * that user's live link. A wrong token counts a try on the link; the right
+ * one changes nothing (opening the link is not using it). Counted toward
+ * `ip`'s tries either way.
  */
 export async function describeSupportChange({
   userId,
@@ -599,7 +608,7 @@ export async function describeSupportChange({
     prisma,
     { id: row.id },
     supportValue(userId, row.newAddress, token as string),
-    'peek'
+    'read'
   );
   return matched ? { ok: true, newAddress: row.newAddress } : { ok: false, reason: 'invalid' };
 }

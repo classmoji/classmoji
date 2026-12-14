@@ -709,6 +709,32 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
       });
     });
 
+    it('opening the link any number of times uses none of its tries; wrong tokens do', async () => {
+      const u = await makeUser('sc-opens');
+      const link = await issue(u, addr('sc-opens-new'));
+      for (let i = 0; i <= svc.ADDRESS_CODE_MAX_TRIES; i++) {
+        expect(await svc.describeSupportChange({ userId: u, token: link.token })).toEqual({
+          ok: true,
+          newAddress: addr('sc-opens-new'),
+        });
+      }
+      expect(await svc.confirmSupportChange({ userId: u, token: link.token })).toMatchObject({
+        ok: true,
+      });
+
+      const v = await makeUser('sc-guessed');
+      const guessed = await issue(v, addr('sc-guessed-new'));
+      for (let i = 0; i < svc.ADDRESS_CODE_MAX_TRIES; i++) {
+        expect(await svc.describeSupportChange({ userId: v, token: 'x'.repeat(43) })).toMatchObject(
+          { ok: false }
+        );
+      }
+      expect(await svc.describeSupportChange({ userId: v, token: guessed.token })).toEqual({
+        ok: false,
+        reason: 'invalid',
+      });
+    });
+
     it('is sent only to the new address, with its wording, the token stored only as the HMAC', async () => {
       const u = await makeUser('sc-send');
       const link = await issue(u, addr('sc-send-new'));
