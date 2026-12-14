@@ -2,7 +2,7 @@
  * The staff dashboards show other people's data, so each load writes a VIEW
  * row once its data is read: the owner/teacher dashboard (`admin.$class
  * .dashboard`, re-exported by `teacher.$class_.dashboard`) writes a GRADES
- * row (every submission and assistant's progress read) under
+ * row (every submission read) under
  * `web:dashboard.view`, then a REGRADE_REQUEST row under
  * `web:dashboard.regrade_requests`; the assistant dashboard writes a
  * GIT_REPO_ASSIGNMENT row (this grader's own queue) under
@@ -104,6 +104,9 @@ vi.mock('@classmoji/services', () => ({
     regradeRequest: {
       findManyForDisplay: vi.fn(async () => []),
     },
+    resourceView: {
+      getRecentlyViewedByUser: vi.fn(async () => []),
+    },
     audit: {
       create: (...a: unknown[]) => mocks.auditCreate(...a),
       logAuditMiss: vi.fn(),
@@ -164,7 +167,7 @@ const gradesRow = (userId: string, role: string, classroomId = 'class-x') => ({
   action: 'VIEW',
   resource_type: 'GRADES',
   resource_id: null,
-  data: { tool: 'web:dashboard.view', submissions: 2, graders: 1, at_risk: 0 },
+  data: { tool: 'web:dashboard.view', submissions: 2 },
 });
 
 const regradeRow = (userId: string, role: string, classroomId = 'class-x') => ({
@@ -175,6 +178,17 @@ const regradeRow = (userId: string, role: string, classroomId = 'class-x') => ({
   resource_type: 'REGRADE_REQUEST',
   resource_id: null,
   data: { tool: 'web:dashboard.regrade_requests', count: 0 },
+});
+
+/** Only written under View as: Recently Viewed is otherwise the caller's own state. */
+const recentlyViewedRow = (userId: string, role: string, classroomId = 'class-x') => ({
+  user_id: userId,
+  classroom_id: classroomId,
+  role,
+  action: 'VIEW',
+  resource_type: 'DASHBOARD',
+  resource_id: null,
+  data: { tool: 'web:dashboard.recently_viewed', count: 0 },
 });
 
 describe("the owner's dashboard", () => {
@@ -198,6 +212,7 @@ describe("the owner's dashboard", () => {
     await load(ownerDashboard.loader as AnyLoader, '/admin/y/dashboard');
     expect(rows()).toEqual([
       { ...gradesRow('owner-1', 'OWNER'), data: { ...gradesRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' } },
+      { ...recentlyViewedRow('owner-1', 'OWNER'), data: { ...recentlyViewedRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' } },
       { ...regradeRow('owner-1', 'OWNER'), data: { ...regradeRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' } },
       gradesRow('owner-1', 'OWNER', 'class-y'),
       regradeRow('owner-1', 'OWNER', 'class-y'),

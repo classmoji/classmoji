@@ -75,6 +75,7 @@ vi.mock('@classmoji/services', () => ({
     resourceView: {
       getRecentViewersForPaths: vi.fn(async () => new Map()),
       getRecentViewers: vi.fn(async () => []),
+      getRecentlyViewedByUser: vi.fn(async () => []),
       normalizePath: vi.fn(() => '/x'),
       recordView: vi.fn(),
     },

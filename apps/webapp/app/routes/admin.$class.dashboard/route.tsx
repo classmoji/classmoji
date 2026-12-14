@@ -111,6 +111,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const assignmentsHref = `/${rolePrefix}/${classSlug}/assignments`;
   const pagesUrl = process.env.PAGES_URL || 'http://localhost:7100';
   const slidesUrl = process.env.SLIDES_URL || 'http://localhost:6500';
+  // Independent of recent_viewers_enabled (the "who else is viewing this"
+  // presence feature, read by the /admin layout loader): this dashboard card
+  // has its own flag, so turning one off never silences the other.
+  const recentlyViewedEnabled = classroom.settings?.recently_viewed_enabled ?? true;
 
   const dataPromise = (async (): Promise<DashboardData> => {
     const [weekEventsRaw, submissions, gradingProgressRaw, modules, recentlyViewed] =
@@ -137,16 +141,18 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         // reading their own state on a normal page load is not logged").
         // Under View as it genuinely is someone else's browsing history, and
         // is audited below, same as the page reader's own ticks/unlocks are.
-        ClassmojiService.resourceView.getRecentlyViewedByUser({
-          userId,
-          classroomId: classroom.id,
-          rolePrefix,
-          classSlug: classSlug!,
-          pagesUrl,
-          slidesUrl,
-          // Owner/teacher: same canSeeDrafts precedent the calendar fetch above uses.
-          includeDrafts: true,
-        }),
+        recentlyViewedEnabled
+          ? ClassmojiService.resourceView.getRecentlyViewedByUser({
+              userId,
+              classroomId: classroom.id,
+              rolePrefix,
+              classSlug: classSlug!,
+              pagesUrl,
+              slidesUrl,
+              // Owner/teacher: same canSeeDrafts precedent the calendar fetch above uses.
+              includeDrafts: true,
+            })
+          : Promise.resolve([]),
       ]);
 
     // Every submission (other people's data): recorded once read, before it

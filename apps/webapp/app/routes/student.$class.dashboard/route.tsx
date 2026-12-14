@@ -407,17 +407,24 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // own state on a normal page load is not logged"). Under View as it
     // genuinely is someone else's browsing history, and is audited below,
     // same as the page reader's own ticks/unlocks are.
-    const recentlyViewed = await ClassmojiService.resourceView.getRecentlyViewedByUser({
-      userId,
-      classroomId: classroom.id,
-      rolePrefix: 'student',
-      classSlug,
-      pagesUrl: resourceContext.pagesUrl!,
-      slidesUrl: resourceContext.slidesUrl!,
-      // A student never sees draft/unpublished content, including something
-      // they genuinely opened before it was taken back to draft.
-      includeDrafts: false,
-    });
+    //
+    // Independent of recent_viewers_enabled (the "who else is viewing this"
+    // presence feature, read by the /student layout loader): this dashboard
+    // card has its own flag, so turning one off never silences the other.
+    const recentlyViewedEnabled = classroom.settings?.recently_viewed_enabled ?? true;
+    const recentlyViewed = recentlyViewedEnabled
+      ? await ClassmojiService.resourceView.getRecentlyViewedByUser({
+          userId,
+          classroomId: classroom.id,
+          rolePrefix: 'student',
+          classSlug,
+          pagesUrl: resourceContext.pagesUrl!,
+          slidesUrl: resourceContext.slidesUrl!,
+          // A student never sees draft/unpublished content, including something
+          // they genuinely opened before it was taken back to draft.
+          includeDrafts: false,
+        })
+      : [];
     if (await requestImpersonator(request)) {
       await recordView(request, { userId, classroom, membership }, {
         resourceType: 'DASHBOARD',

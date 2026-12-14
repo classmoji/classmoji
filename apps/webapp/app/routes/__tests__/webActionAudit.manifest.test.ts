@@ -278,6 +278,7 @@ const ACTIONS: Record<string, Entry> = {
   // ── settings ──
   'admin.$class.settings.general#saveProfile': 'service:classroom.updateClassroomSettings',
   'admin.$class.settings.general#saveRecentViewers': 'service:classroom.updateSettings',
+  'admin.$class.settings.general#saveRecentlyViewed': 'service:classroom.updateSettings',
   'admin.$class.settings.general#saveTimeZone': 'service:classroom.updateSettings',
   'admin.$class.settings.general#saveDefaultPage': 'service:classroom.updateSettings',
   'admin.$class.settings.ai#saveQuizSettings': 'service:classroom.updateSettings',

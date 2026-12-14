@@ -47,8 +47,12 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     // the peek drawer's ↗ needs.
     const pagesNav = await loadPagesNav(classroom.id);
 
-    // Check if recent viewers feature is enabled (settings included from findBySlug)
+    // Two independent reads of the same resource_views table: recent_viewers_enabled
+    // gates the "who else is viewing this" presence read below; recently_viewed_enabled
+    // gates only the dashboard's own "what did I open recently" read elsewhere. The
+    // write fires whenever either is on, so turning one off never starves the other.
     const recentViewersEnabled = classroom.settings?.recent_viewers_enabled ?? true;
+    const recentlyViewedEnabled = classroom.settings?.recently_viewed_enabled ?? true;
 
     let recentViewers: {
       user: { id: string; name: string | null; login: string | null; avatar_url: string | null };
@@ -56,7 +60,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       role?: string | null;
     }[] = [];
 
-    if (recentViewersEnabled) {
+    if (recentViewersEnabled || recentlyViewedEnabled) {
       // Normalize the current path for view tracking
       const resourcePath = ClassmojiService.resourceView.normalizePath(url.pathname);
 
@@ -76,11 +80,13 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       });
 
       // Fetch recent viewers for this resource (with roles for teaching team view)
-      recentViewers = await ClassmojiService.resourceView.getRecentViewers({
-        resourcePath,
-        classroomId: classroom.id,
-        includeRoles: true,
-      });
+      recentViewers = recentViewersEnabled
+        ? await ClassmojiService.resourceView.getRecentViewers({
+            resourcePath,
+            classroomId: classroom.id,
+            includeRoles: true,
+          })
+        : [];
     }
 
     return {
