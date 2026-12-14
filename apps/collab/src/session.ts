@@ -16,6 +16,7 @@ import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { auth, confinedMarkerOf } from '@classmoji/auth/server';
 import { sessionTokenFromCookieHeader } from '@classmoji/auth/secret';
 import { endSessionRow, liveConfinedSession } from '@classmoji/services/lti-launch';
+import { isLinkSession } from '@classmoji/services/lti-link';
 import { withLogin } from '@classmoji/utils';
 
 import type { CollabSession, SessionResolver } from './auth.ts';
@@ -42,6 +43,7 @@ const confinementDeps: ConfinementDeps = {
   markerOf: confinedMarkerOf,
   live: sessionId => liveConfinedSession(sessionId),
   end: sessionId => endSessionRow(sessionId),
+  isLinkSession: sessionId => isLinkSession({ id: sessionId }),
 };
 
 /**

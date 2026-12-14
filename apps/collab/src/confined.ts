@@ -40,13 +40,16 @@ export interface ConfinementDeps {
   live(sessionId: string): Promise<{ userId: string; classroomId: string } | null>;
   /** `endSessionRow` from `@classmoji/services/lti-launch`. */
   end(sessionId: string): Promise<unknown>;
+  /** `isLinkSession` from `@classmoji/services/lti-link`. */
+  isLinkSession(sessionId: string): Promise<boolean>;
 }
 
 /**
  * A session's confinement, checked live as `getAuthSession` checks it: null
  * for a full session; the classroom for a confined one that still stands;
  * `'ended'` for one that no longer does (its row is deleted), which is
- * signed out.
+ * signed out. A link session (an LMS link in progress) is signed out here
+ * too, but only the link flow ends it, as `getAuthSession` leaves it.
  */
 export async function resolveConfinement(
   session: unknown,
@@ -57,6 +60,7 @@ export async function resolveConfinement(
   if (!marker) return null;
   const live = await deps.live(marker.sessionId);
   if (!live || live.userId !== userId) {
+    if (!live && (await deps.isLinkSession(marker.sessionId))) return 'ended';
     await deps.end(marker.sessionId);
     return 'ended';
   }

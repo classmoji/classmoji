@@ -41,11 +41,12 @@ describe('confinedRole', () => {
 });
 
 describe('resolveConfinement', () => {
-  const deps = (live: { userId: string; classroomId: string } | null) => {
+  const deps = (live: { userId: string; classroomId: string } | null, linkSession = false) => {
     const ended: string[] = [];
     return {
       ended,
       deps: {
+        isLinkSession: async () => linkSession,
         markerOf: (session: unknown) => {
           const row = (session as { session?: { id?: string; lti_classroom_id?: string | null } })
             .session;
@@ -94,6 +95,18 @@ describe('resolveConfinement', () => {
       )
     ).toBe('ended');
     expect(other.ended).toEqual(['s2']);
+  });
+
+  it('signs out a link session without ending it (only the link flow does)', async () => {
+    const link = deps(null, true);
+    expect(
+      await resolveConfinement(
+        { session: { id: 's3', lti_classroom_id: CLASS_X } },
+        'u1',
+        link.deps
+      )
+    ).toBe('ended');
+    expect(link.ended).toEqual([]);
   });
 });
 
