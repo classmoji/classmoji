@@ -176,6 +176,14 @@ export interface AddTeamMembersResult {
   failed: MemberFailure[];
   /** Github was left alone (no Github team to add to): added in Classmoji only. */
   providerSkipped: ProviderSkip | null;
+  /** The logins added on Github (a login whose Classmoji write then failed included). */
+  providerAdded: string[];
+  /**
+   * The succeeded logins added in Classmoji only. All of them when the team
+   * had no Github team from the start; the ones after the 404 when its Github
+   * team went partway through (`providerAdded` then names those before it).
+   */
+  providerSkippedLogins: string[];
   audit: ServiceAudit;
 }
 
@@ -1559,13 +1567,16 @@ const assertSlugFree = async ({
  * again, once per call: found under a new slug, the add is made there and the
  * rest follow it; gone, that login and the rest are added in Classmoji only;
  * found under the same slug, the 404 was the login's and it fails alone.
+ * `providerAdded` and `providerSkippedLogins` say which logins reached Github.
  *
  * Recorded for `actor` when at least one membership was created: ONE TEAMS /
  * UPDATE row on the team, with `team_id`, `slug`, the `succeeded` and
  * `failed` logins (as team_members_add recorded them), the `user_ids` of
  * the members this call added and, when Github was left alone,
- * `provider_skipped`. Nobody added (every login failed, or each was already
- * on the team): no row.
+ * `provider_skipped`; when its Github team went partway through, after some
+ * logins reached it, also the `provider_skipped_logins` added in Classmoji
+ * only. Nobody added (every login failed, or each was already on the team):
+ * no row.
  */
 export const addTeamMembers = async ({
   classroomId,
@@ -1593,10 +1604,13 @@ export const addTeamMembers = async ({
     github.check = await checkProviderTeam(github.provider, gitOrganization, team);
     return github.check;
   };
-  /** Add the login on the team's own provider team; nothing when it has none. */
-  const addOnProvider = async (canonicalLogin: string): Promise<void> => {
+  /**
+   * Add the login on the team's own provider team; nothing when it has none.
+   * Answers whether the login reached Github.
+   */
+  const addOnProvider = async (canonicalLogin: string): Promise<boolean> => {
     const check = github.check ?? (await providerTeam());
-    if (check.state !== 'own') return;
+    if (check.state !== 'own') return false;
     const provider = github.provider ?? getGitProvider(gitOrganization);
     try {
       await provider.addTeamMember(orgLogin, check.slug, canonicalLogin);
@@ -1605,11 +1619,12 @@ export const addTeamMembers = async ({
       github.rechecked = true;
       const now = await providerTeam();
       // Deleted on Github: this login and the rest are added in Classmoji only.
-      if (now.state !== 'own') return;
+      if (now.state !== 'own') return false;
       // Still there under the same slug: the 404 was about the login.
       if (now.slug === check.slug) throw error;
       await provider.addTeamMember(orgLogin, now.slug, canonicalLogin);
     }
+    return true;
   };
 
   // Only members of this classroom (any role, any invite state) join its
@@ -1626,6 +1641,8 @@ export const addTeamMembers = async ({
   const succeeded: { login: string }[] = [];
   const failed: MemberFailure[] = [];
   const addedUserIds: string[] = [];
+  const providerAdded: string[] = [];
+  const providerSkippedLogins: string[] = [];
 
   const membersQueue = queue<string>(async login => {
     try {
@@ -1643,11 +1660,13 @@ export const addTeamMembers = async ({
         failed.push({ login, error: 'not_found' });
         return;
       }
-      await addOnProvider(canonicalLogin);
+      const reached = await addOnProvider(canonicalLogin);
+      if (reached) providerAdded.push(canonicalLogin);
       // This call's own row below records the added members.
       const { added } = await teamMembershipService.addMemberToTeam(team, user.id, null);
       if (added) addedUserIds.push(user.id);
       succeeded.push({ login: canonicalLogin });
+      if (!reached) providerSkippedLogins.push(canonicalLogin);
     } catch (error: unknown) {
       failed.push({
         login,
@@ -1677,11 +1696,14 @@ export const addTeamMembers = async ({
             failed: failed.map(f => f.login),
             user_ids: addedUserIds,
             ...(providerSkipped ? { provider_skipped: providerSkipped } : {}),
+            ...(providerSkipped && providerAdded.length > 0
+              ? { provider_skipped_logins: providerSkippedLogins }
+              : {}),
           },
         })
       : NO_SERVICE_AUDIT;
 
-  return { succeeded, failed, providerSkipped, audit };
+  return { succeeded, failed, providerSkipped, providerAdded, providerSkippedLogins, audit };
 };
 
 /**

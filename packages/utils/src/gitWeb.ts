@@ -224,6 +224,24 @@ export function teamProviderSkippedNote(skipped: 'not_own' | 'gone'): string {
   return `${teamProviderSkipReason(skipped)}, so nothing was changed on Github.`;
 }
 
+/**
+ * Why members were added in Classmoji only, for an add of several logins: the
+ * whole call when none reached Github (`teamProviderSkippedNote`), else the
+ * logins added after the team's Github team was found gone partway through.
+ */
+export function teamMembersSkippedNote(
+  skipped: 'not_own' | 'gone',
+  skippedLogins: string[],
+  reachedGithub: number
+): string {
+  if (reachedGithub === 0) return teamProviderSkippedNote(skipped);
+  const reason = `${teamProviderSkipReason(skipped)} partway through`;
+  const before = `the ${reachedGithub} added before that ${reachedGithub === 1 ? 'was' : 'were'} added on Github`;
+  if (skippedLogins.length === 0) return `${reason}; ${before}.`;
+  const verb = skippedLogins.length === 1 ? 'was' : 'were';
+  return `${reason}, so ${skippedLogins.join(', ')} ${verb} added in Classmoji only; ${before}.`;
+}
+
 export function gitWeb(ctx: GitWebContext) {
   const isGitLab = ctx.provider === 'GITLAB';
   const host = isGitLab ? (ctx.base_url || GITLAB_COM).replace(/\/+$/, '') : GITHUB_WEB;

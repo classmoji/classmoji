@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   repoDeleteMessage,
   reposLeftNote,
+  teamMembersSkippedNote,
   teamProviderDeleteNote,
   teamProviderSkippedNote,
   teamProviderSkipReason,
@@ -151,6 +152,27 @@ describe('teamProviderSkipReason', () => {
     );
     expect(teamProviderSkipReason('gone', 'The team red')).toBe(
       "The team red's Github team was deleted or can't be reached"
+    );
+  });
+});
+
+describe('teamMembersSkippedNote', () => {
+  it('says nothing changed on Github only when no login reached it', () => {
+    expect(teamMembersSkippedNote('gone', ['ada', 'grace'], 0)).toBe(
+      teamProviderSkippedNote('gone')
+    );
+  });
+
+  it('names the logins added in Classmoji only when the team went partway through', () => {
+    const note = teamMembersSkippedNote('gone', ['grace', 'lin'], 1);
+    expect(note).toBe(
+      "This team's Github team was deleted or can't be reached partway through, so grace, lin " +
+        'were added in Classmoji only; the 1 added before that was added on Github.'
+    );
+    expect(note).not.toContain('nothing was changed');
+    expect(teamMembersSkippedNote('gone', [], 2)).toBe(
+      "This team's Github team was deleted or can't be reached partway through; the 2 added " +
+        'before that were added on Github.'
     );
   });
 });

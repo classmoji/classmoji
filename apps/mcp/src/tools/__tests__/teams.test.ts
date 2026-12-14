@@ -702,6 +702,39 @@ describe('team_members_add', () => {
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
+  it('says nothing changed on Github only when no login reached it', async () => {
+    mocks.addTeamMembers.mockResolvedValue({
+      audit: WRITTEN,
+      succeeded: [{ login: 'ada' }, { login: 'Grace' }],
+      failed: [],
+      providerSkipped: 'gone',
+      providerAdded: [],
+      providerSkippedLogins: ['ada', 'Grace'],
+    });
+
+    const payload = parse(await teamMembersAddTool.handler(ARGS, CTX));
+    expect(payload.provider_skipped).toBe('gone');
+    expect(payload).not.toHaveProperty('provider_skipped_logins');
+    expect(payload.message).toContain('so nothing was changed on Github');
+  });
+
+  it('names the logins added in Classmoji only when the Github team went partway through', async () => {
+    mocks.addTeamMembers.mockResolvedValue({
+      audit: WRITTEN,
+      succeeded: [{ login: 'ada' }, { login: 'Grace' }],
+      failed: [],
+      providerSkipped: 'gone',
+      providerAdded: ['ada'],
+      providerSkippedLogins: ['Grace'],
+    });
+
+    const payload = parse(await teamMembersAddTool.handler(ARGS, CTX));
+    expect(payload.provider_skipped).toBe('gone');
+    expect(payload.provider_skipped_logins).toEqual(['Grace']);
+    expect(payload.message).toContain('Grace was added in Classmoji only');
+    expect(payload.message).not.toContain('nothing was changed');
+  });
+
   it('rejects logins that are not classroom members BEFORE any service call', async () => {
     await expect(
       teamMembersAddTool.handler({ ...ARGS, logins: ['ada', 'mallory'] }, CTX)

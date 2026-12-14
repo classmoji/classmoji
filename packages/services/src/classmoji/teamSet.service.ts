@@ -3138,13 +3138,21 @@ export function renameTaken(
   });
 }
 
-/** The classroom's team slugs — what a new team name must not collide with. */
+/**
+ * What a new team name must not collide with, as slugs: each of the
+ * classroom's teams' slug and the slug its name predicts. A name equal to a
+ * team's name ignoring case predicts that same slug, so a plan never names a
+ * team as `createTeam` refuses (`assertNameFreeInClassroom`), even for a team
+ * whose slug no longer follows its name (renamed, or a class-specific slug).
+ */
 async function classroomTeamSlugs(classroomId: string, exceptTeamIds: Set<string> = new Set()) {
   const teams = await getPrisma().team.findMany({
     where: { classroom_id: classroomId },
-    select: { id: true, slug: true },
+    select: { id: true, slug: true, name: true },
   });
-  return teams.filter(team => !exceptTeamIds.has(team.id)).map(team => team.slug);
+  return teams
+    .filter(team => !exceptTeamIds.has(team.id))
+    .flatMap(team => [team.slug, predictTeamSlug(team.name)]);
 }
 
 /**

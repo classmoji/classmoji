@@ -49,6 +49,7 @@ import {
 import {
   gitTerms,
   gitUsername,
+  teamMembersSkippedNote,
   teamProviderDeleteNote,
   teamProviderSkippedNote,
   type WithGitAccounts,
@@ -509,7 +510,8 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
     'login is reported in succeeded or failed and one failure does not stop the rest. Re-adding ' +
     'an existing member is a no-op. A team not linked to a Github team (not_own), or whose ' +
     "Github team was deleted or can't be reached (gone), gets them in Classmoji only, with " +
-    'provider_skipped set.',
+    'provider_skipped set; if it went partway through, provider_skipped_logins names the ' +
+    'logins added in Classmoji only.',
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -579,7 +581,15 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
       ...(result.providerSkipped
         ? {
             provider_skipped: result.providerSkipped,
-            message: teamProviderSkippedNote(result.providerSkipped),
+            // Only when some logins reached Github before its team went.
+            ...(result.providerAdded.length > 0
+              ? { provider_skipped_logins: result.providerSkippedLogins }
+              : {}),
+            message: teamMembersSkippedNote(
+              result.providerSkipped,
+              result.providerSkippedLogins,
+              result.providerAdded.length
+            ),
           }
         : {}),
     });

@@ -805,8 +805,17 @@ export const addCollaboratorsToRepo = async (payload: AddCollaboratorsToRepoTask
       }
     }
 
-    const team = await ensureClassroomTeam(gitProvider, gitOrgLogin, classroom, 'ASSISTANT');
-    await gitProvider.addTeamToRepo(gitOrgLogin, repoName, team.slug, TEAM_REPO_PERMISSION);
+    try {
+      const team = await ensureClassroomTeam(gitProvider, gitOrgLogin, classroom, 'ASSISTANT');
+      await gitProvider.addTeamToRepo(gitOrgLogin, repoName, team.slug, TEAM_REPO_PERMISSION);
+    } catch (error: unknown) {
+      // The run already stops for the student or team: that stays its reason.
+      if (!stop) throw error;
+      logger.error('Could not give the assistants team the repo', {
+        repoName,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
 
     if (stop) {
       await reportFailureReason(stop.reason, stop.detail);

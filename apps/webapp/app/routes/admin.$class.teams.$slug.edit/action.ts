@@ -11,7 +11,7 @@ import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
 import { GITLAB_UNSUPPORTED } from '~/utils/gitlabGuard.server';
-import { teamProviderSkippedNote } from '~/utils/gitWeb';
+import { teamMembersSkippedNote, teamProviderSkippedNote } from '~/utils/gitWeb';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
@@ -115,7 +115,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       );
       if (!result.ok) return result.payload;
 
-      const { succeeded, failed, providerSkipped } = result.value;
+      const { succeeded, failed, providerSkipped, providerAdded, providerSkippedLogins } =
+        result.value;
       const displayFailed = toDisplayFailures(failed);
       if (succeeded.length === 0 && failed.length > 0) {
         return {
@@ -125,13 +126,15 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         };
       }
 
+      const added =
+        failed.length === 0
+          ? `Added student(s) to @${slug}.`
+          : `Added ${succeeded.length} student(s) to @${slug}. ${failed.length} failed.`;
       return {
-        success: withSkipNote(
-          failed.length === 0
-            ? `Added student(s) to @${slug}.`
-            : `Added ${succeeded.length} student(s) to @${slug}. ${failed.length} failed.`,
-          providerSkipped
-        ),
+        // Says which logins reached Github when its Github team went partway through.
+        success: providerSkipped
+          ? `${added} ${teamMembersSkippedNote(providerSkipped, providerSkippedLogins, providerAdded.length)}`
+          : added,
         action: ActionTypes.ADD_TEAM_MEMBER,
         failed: displayFailed,
       };

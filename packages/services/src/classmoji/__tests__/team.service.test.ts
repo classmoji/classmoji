@@ -2001,6 +2001,8 @@ describe('teamAdmin.addTeamMembers', () => {
       succeeded: [{ login: 'ada' }],
       failed: [],
       providerSkipped: null,
+      providerAdded: ['ada'],
+      providerSkippedLogins: [],
       audit: NO_AUDIT,
     });
   });
@@ -2049,6 +2051,8 @@ describe('teamAdmin.addTeamMembers', () => {
       succeeded: [{ login: 'ada' }],
       failed: [{ login: 'lin', error: 'invalid' }],
       providerSkipped: null,
+      providerAdded: ['ada'],
+      providerSkippedLogins: [],
       audit: NO_AUDIT,
     });
     expect(addTeamMember).toHaveBeenCalledTimes(1);
@@ -2571,8 +2575,52 @@ describe('teamAdmin.addTeamMembers when an add answers 404', () => {
       succeeded: [{ login: 'ada' }, { login: 'grace' }],
       failed: [],
       providerSkipped: 'gone',
+      providerAdded: [],
+      providerSkippedLogins: ['ada', 'grace'],
     });
     expect(addMemberToTeam).toHaveBeenCalledTimes(2);
+  });
+
+  it('says which logins reached Github when the team goes partway through', async () => {
+    twoMembers();
+    getTeamById
+      .mockResolvedValueOnce({ id: 7, slug: 'blue-team', name: 'Blue Team' })
+      .mockResolvedValueOnce(null);
+    // ada reaches Github; grace's add answers 404 and the team is gone.
+    addTeamMember.mockResolvedValueOnce(undefined).mockRejectedValueOnce(notFound());
+
+    const result = await teamAdmin.addTeamMembers({
+      actor: { userId: 'u-9', role: 'OWNER', via: 'web', tool: 'web:teams.add_members' } as never,
+      classroomId: 'class-1',
+      slugOrId: 'blue-team',
+      logins: ['ada', 'grace'],
+    });
+
+    expect(result).toMatchObject({
+      succeeded: [{ login: 'ada' }, { login: 'grace' }],
+      providerSkipped: 'gone',
+      providerAdded: ['ada'],
+      providerSkippedLogins: ['grace'],
+    });
+    expect(recordForActor.mock.calls[0][1]).toMatchObject({
+      data: { provider_skipped: 'gone', provider_skipped_logins: ['grace'] },
+    });
+  });
+
+  it('names no logins on the row when none reached Github', async () => {
+    twoMembers();
+    getTeamById.mockResolvedValueOnce(null);
+
+    await teamAdmin.addTeamMembers({
+      actor: { userId: 'u-9', role: 'OWNER', via: 'web', tool: 'web:teams.add_members' } as never,
+      classroomId: 'class-1',
+      slugOrId: 'blue-team',
+      logins: ['ada', 'grace'],
+    });
+
+    expect(addTeamMember).not.toHaveBeenCalled();
+    expect(recordForActor.mock.calls[0][1].data).toMatchObject({ provider_skipped: 'gone' });
+    expect(recordForActor.mock.calls[0][1].data).not.toHaveProperty('provider_skipped_logins');
   });
 
   it("fails only that login when the team is still on its slug (the 404 was the login's)", async () => {

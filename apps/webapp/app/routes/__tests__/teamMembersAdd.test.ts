@@ -93,4 +93,33 @@ describe('addMembersToTeam', () => {
       failed: [{ login: 'outsider', error: 'not valid for this classroom' }],
     });
   });
+
+  it('says which logins reached Github when its Github team went partway through', async () => {
+    mocks.addTeamMembers.mockResolvedValue({
+      succeeded: [{ login: 'ada' }, { login: 'grace' }],
+      failed: [],
+      providerSkipped: 'gone',
+      providerAdded: ['ada'],
+      providerSkippedLogins: ['grace'],
+    });
+
+    const result = await post({ members: ['ada', 'grace'] });
+
+    expect(result.success).toContain('grace was added in Classmoji only');
+    expect(result.success).not.toContain('nothing was changed');
+  });
+
+  it('says nothing changed on Github when no login reached it', async () => {
+    mocks.addTeamMembers.mockResolvedValue({
+      succeeded: [{ login: 'ada' }],
+      failed: [],
+      providerSkipped: 'not_own',
+      providerAdded: [],
+      providerSkippedLogins: ['ada'],
+    });
+
+    const result = await post({ members: ['ada'] });
+
+    expect(result.success).toContain("isn't linked to a Github team, so nothing was changed");
+  });
 });

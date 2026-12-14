@@ -126,6 +126,29 @@ describe("sharing a team repo with the team's Github team", () => {
     }
   );
 
+  it('keeps the team reason when giving the assistants the repo then fails too', async () => {
+    mocks.checkProviderTeam.mockResolvedValue({ state: 'gone' });
+    mocks.addTeamToRepo.mockRejectedValue(new Error('Github 502'));
+
+    const error = await add().then(
+      () => null,
+      (e: Error) => e
+    );
+    expect(error).toMatchObject({
+      name: 'AbortTaskRunError',
+      message: expect.stringContaining('so the team has no access'),
+    });
+    expect(mocks.metadataSet).toHaveBeenCalledWith('reason', 'team_not_own');
+  });
+
+  it('fails as Github answered when only the assistants step fails', async () => {
+    mocks.checkProviderTeam.mockResolvedValue({ state: 'own', slug: 'team-a', name: 'team-a' });
+    mocks.addTeamToRepo.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('Github 502'));
+
+    await expect(add()).rejects.toThrow('Github 502');
+    expect(mocks.metadataSet).not.toHaveBeenCalled();
+  });
+
   it("stops before anything when the team's check fails, so the run is retried", async () => {
     mocks.checkProviderTeam.mockRejectedValue(new Error('Github unreachable'));
 

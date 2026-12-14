@@ -274,10 +274,25 @@ describe('joining and leaving', () => {
 
     const result = await post('join', { teamId: 'team-1' });
 
-    // Not known to be skipped: no provider_skipped on the row.
-    expect(mocks.addMemberToTeam).toHaveBeenCalledWith(TEAM, 'user-1', null, null);
+    // Github was not touched, and the row says why.
+    expect(mocks.addMemberToTeam).toHaveBeenCalledWith(TEAM, 'user-1', null, 'unreachable');
+    expect(mocks.addTeamMember).not.toHaveBeenCalled();
     expect(result).toEqual({
       success: 'You have joined "Blue Team"',
+      note: FAILED_NOTE,
+    });
+  });
+
+  it('leaves in Classmoji and tells the student when Github cannot be reached', async () => {
+    mocks.findUserTeamByTag.mockResolvedValue(TEAM);
+    mocks.checkProviderTeam.mockRejectedValue(new Error('rate limited'));
+
+    const result = await post('leave', {});
+
+    expect(mocks.removeMemberFromTeam).toHaveBeenCalledWith(TEAM, 'user-1', null, 'unreachable');
+    expect(mocks.removeTeamMember).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      success: 'You have left "Blue Team"',
       note: FAILED_NOTE,
     });
   });

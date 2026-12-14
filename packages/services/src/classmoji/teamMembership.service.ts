@@ -14,11 +14,12 @@ interface TeamRef {
 }
 
 /**
- * Why the caller leaves Github alone for this change (`teamAdmin`'s
- * `ProviderSkip`): the team is not linked to a Github team, or its Github team
- * was deleted or can't be reached. Recorded on the row as `provider_skipped`.
+ * Why the caller leaves Github alone for this change: `teamAdmin`'s
+ * `ProviderSkip` (the team is not linked to a Github team, or its Github team
+ * was deleted or can't be reached), or `unreachable` (the check for the
+ * team's Github team itself failed). Recorded on the row as `provider_skipped`.
  */
-type MembershipProviderSkip = 'not_own' | 'gone';
+type MembershipProviderSkip = 'not_own' | 'gone' | 'unreachable';
 
 /**
  * Put a user on a team. Idempotent: a membership that already exists is left

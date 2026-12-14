@@ -1220,6 +1220,23 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
     expect(suffixed.teams[0]!.name).toBe(`${freshNames[0]}-2`);
     await prisma.team.delete({ where: { id: clash.id } });
 
+    // So is one a team holds by name in another case under a slug that no
+    // longer follows it (renamed, or class-specific): createTeam refuses it.
+    const byName = await prisma.team.create({
+      data: {
+        classroom_id: classroomId,
+        name: freshNames[0]!.toUpperCase(),
+        slug: `${freshNames[0]}-cs1-25f`,
+      },
+    });
+    const suffixedByName = await teamSetService.previewCreate({
+      classroomId,
+      teamSetId: setId,
+      runRef: fresh.number,
+    });
+    expect(suffixedByName.teams[0]!.name).toBe(`${freshNames[0]}-2`);
+    await prisma.team.delete({ where: { id: byName.id } });
+
     const preview = await teamSetService.previewCreate({
       classroomId,
       teamSetId: setId,

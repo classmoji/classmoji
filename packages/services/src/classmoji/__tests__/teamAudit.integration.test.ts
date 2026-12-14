@@ -1030,6 +1030,19 @@ describe.skipIf(!RUN)('team services write their audit rows (integration)', () =
           provider_skipped: 'gone',
         },
       ]);
+
+      // The check for its Github team failed: Github was not touched either.
+      const rejoined = await newRows(X, () =>
+        teamMembership.addMemberToTeam(
+          team,
+          X.other.id,
+          studentActor(X, X.other, 'web:team_formation.join'),
+          'unreachable'
+        )
+      );
+      expect(rejoined.rows.map(r => r.data)).toEqual([
+        expect.objectContaining({ added: true, provider_skipped: 'unreachable' }),
+      ]);
     });
   });
 

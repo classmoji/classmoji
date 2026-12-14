@@ -172,7 +172,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
    * The team's own provider team, found by the id on its row, before the
    * membership changes, so the row the change writes says when Github is left
    * alone. A check that fails answers null: the change is still made in
-   * Classmoji, and the student is told their access did not change.
+   * Classmoji, recorded `unreachable`, and the student is told their access
+   * did not change.
    */
   const checkTeam = async (team: {
     slug: string;
@@ -194,6 +195,9 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       return null;
     }
   };
+  /** What the row records when Github is left alone: a failed check is `unreachable`. */
+  const skippedFor = (own: Awaited<ReturnType<typeof checkTeam>>) =>
+    !own ? ('unreachable' as const) : own.state !== 'own' ? own.state : null;
 
   const identity = await getPrisma().user.findUnique({
     where: { id: userId },
@@ -336,7 +340,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       // team with none (not linked, or deleted there) is joined in Classmoji
       // only: the row says so (`provider_skipped`), and so does the note.
       const own = await checkTeam(team);
-      const skipped = own && own.state !== 'own' ? own.state : null;
+      const skipped = skippedFor(own);
 
       // Add user to team — the RESOLVED row, not the raw body value. The
       // membership service records the join (TEAMS / UPDATE).
@@ -377,7 +381,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       // The student leaves the team's own provider team, checked first as
       // on a join, so the row says when Github is left alone.
       const own = await checkTeam(userTeam);
-      const skipped = own && own.state !== 'own' ? own.state : null;
+      const skipped = skippedFor(own);
 
       // Remove user from team; the membership service records the leave.
       await ClassmojiService.teamMembership.removeMemberFromTeam(
