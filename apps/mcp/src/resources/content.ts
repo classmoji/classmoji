@@ -59,6 +59,7 @@
 
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import {
   countingQuizScore,
   effectiveDeadline,
@@ -312,7 +313,9 @@ function assignmentMaterials(assignment: ModuleAssignmentRow, staff: boolean, cl
  * (`availability`), as the web Modules and Assignments pages show it:
  * SCHEDULED, published with its release date ahead (`opens_at` says when; no
  * materials until then); PREPARING, a released REPO assignment not in their
- * repository yet; OPEN otherwise. Not the target: the
+ * repository yet; NEEDS_GIT_ACCOUNT, a released REPO assignment for a learner
+ * an LMS launch made, who has no Github or Gitlab account (no materials, as
+ * every web screen shows it); OPEN otherwise. Not the target: the
  * service's student filter (`openToStudents`) already leaves out an assignment
  * whose quiz or form is a draft, but the target's own name is still not what a
  * student's module row shows. Not weight, extra credit or submission mode
@@ -334,7 +337,9 @@ function moduleAssignmentSummary(
   classroomId: string,
   /** STUDENT only: the assignments already in the caller's own (or team's) repository. */
   inMyRepo: ReadonlySet<string> = new Set(),
-  now: Date = new Date()
+  now: Date = new Date(),
+  /** STUDENT only: the caller has no git account (`isLaunchOnlyUser`). */
+  needsGitAccount = false
 ) {
   const base = {
     id: assignment.id,
@@ -350,6 +355,14 @@ function moduleAssignmentSummary(
         ...base,
         availability: 'SCHEDULED' as const,
         opens_at: assignment.release_at ?? null,
+        materials: [],
+      };
+    }
+    if (assignment.type === 'REPO' && needsGitAccount) {
+      return {
+        ...base,
+        availability: 'NEEDS_GIT_ACCOUNT' as const,
+        opens_at: null,
         materials: [],
       };
     }
@@ -389,7 +402,8 @@ export const modulesResource: ResourceDefinition = {
     'published modules, items and assignments only, each assignment by title, type, due ' +
     'date, its published linked pages/decks (`materials`) and `availability`: SCHEDULED ' +
     '(published, opens at `opens_at`; no materials yet), PREPARING (a released repo ' +
-    'assignment not in their repository yet) or OPEN; staff also see unpublished, ' +
+    'assignment not in their repository yet), NEEDS_GIT_ACCOUNT (a repo assignment for a ' +
+    'learner with no Github or Gitlab account; no materials) or OPEN; staff also see unpublished, ' +
     'with each assignment’s target, grading fields and draft materials flagged is_draft. ' +
     'Returns {enabled:false} when the classroom hides modules (show_modules).',
   scope: 'read',
@@ -409,7 +423,7 @@ export const modulesResource: ResourceDefinition = {
     // too, have quiz assignments dropped below where quizzes are hidden.
     const staff = isStaff(role);
     const quizzesVisible = await ClassmojiService.entitlement.quizzesVisible(classroomId);
-    const [listed, mySubmissions] = await Promise.all([
+    const [listed, mySubmissions, needsGitAccount] = await Promise.all([
       ClassmojiService.module.listForClassroom(vars.slug, {
         includeUnpublished: staff,
         quizzesVisible,
@@ -419,6 +433,9 @@ export const modulesResource: ResourceDefinition = {
       // The caller's own submission rows, to tell a repo assignment that is in
       // their repository from one that is not yet. Read for a student only.
       staff ? Promise.resolve([]) : findMySubmissions(ctx),
+      // An account an LMS launch made has no Github or Gitlab login yet: its
+      // repo assignments say only that, as the web Modules page does.
+      staff ? Promise.resolve(false) : isLaunchOnlyUser(ctx.viewer.userId),
     ]);
     const modules = listed as ModuleRow[];
     const inMyRepo = new Set(
@@ -456,7 +473,7 @@ export const modulesResource: ResourceDefinition = {
           .map((item, index) => moduleItemSummary(item, index)),
         assignments: (m.assignments ?? [])
           .filter(a => quizzesVisible || a.type !== 'QUIZ')
-          .map(a => moduleAssignmentSummary(a, staff, classroomId, inMyRepo, now)),
+          .map(a => moduleAssignmentSummary(a, staff, classroomId, inMyRepo, now, needsGitAccount)),
       })),
     };
   },

@@ -331,8 +331,9 @@ export const listModulesTool = mirrorResourceTool({
     'unpublished modules, items and assignments too, and for each assignment the repository, ' +
     'quiz or form it points at (target_id), weight and publish state. Students see published ' +
     'ones only, each assignment by title, type, due date and availability: OPEN, SCHEDULED ' +
-    '(published, opens at opens_at, no materials yet) or PREPARING (a released repo ' +
-    'assignment not in their repository yet). Every assignment lists its linked ' +
+    '(published, opens at opens_at, no materials yet), PREPARING (a released repo ' +
+    'assignment not in their repository yet) or NEEDS_GIT_ACCOUNT (a repo assignment for a ' +
+    'learner with no Github or Gitlab account; no materials). Every assignment lists its linked ' +
     'pages/decks as `materials` ({type, id, title}; students published only, staff all with ' +
     'is_draft). A REPO assignment’s materials mark its one instructions page, if it has one, ' +
     '`primary: true` (the explicit pin, when a teacher set one, else the first linked page, ' +
