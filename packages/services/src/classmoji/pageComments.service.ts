@@ -50,6 +50,7 @@ import {
   sectionViewer,
   type SectionViewer,
 } from './pageSections.service.ts';
+import type { ConfinedScope } from './confinedScope.ts';
 
 // ── Limits ─────────────────────────────────────────────────────────────────
 
@@ -342,19 +343,23 @@ export function commentContext({
 
 /**
  * `commentContext` with the viewer and their unlocks read from the database.
- * `page.classroom.status` is the page's own classroom's status.
+ * `page.classroom.status` is the page's own classroom's status. `confined` is
+ * the caller's confined launch session, if any (`sectionViewer`'s rule: its
+ * own classroom as STUDENT, no other).
  */
 export async function loadCommentContext({
   userId,
   page,
   blocks,
+  confined,
 }: {
   userId: string;
   page: CommentPage & { classroom: { status: ClassroomStatus | string } };
   blocks: unknown;
+  confined?: ConfinedScope | null;
 }): Promise<CommentContext> {
   const [viewer, state] = await Promise.all([
-    sectionViewer({ userId, classroomId: page.classroom_id }),
+    sectionViewer({ userId, classroomId: page.classroom_id, confined }),
     readerState({ pageId: page.id, userId }),
   ]);
   return commentContext({

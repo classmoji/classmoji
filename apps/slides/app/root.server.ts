@@ -28,6 +28,33 @@ type SlidesAppUser = ReturnType<
 >;
 
 /**
+ * An LMS learner's confined session as the browser gets it: id, name and
+ * image, no login, and only its STUDENT rows in its own classroom.
+ */
+async function findConfinedUser(userId: string, classroomId: string) {
+  const found = await getPrisma().user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      name: true,
+      image: true,
+      classroom_memberships: {
+        where: { classroom_id: classroomId, role: 'STUDENT' },
+        select: ROOT_USER_INCLUDE.classroom_memberships.select,
+      },
+    },
+  });
+  return found ? { ...found, login: null } : null;
+}
+
+/** The classroom a confined session is held to, or null for a full session. */
+const confinedClassroomOf = (authData: { confined?: unknown }): string | null => {
+  const classroomId = (authData.confined as { classroomId?: unknown } | null | undefined)
+    ?.classroomId;
+  return typeof classroomId === 'string' && classroomId ? classroomId : null;
+};
+
+/**
  * Whether this session is a platform admin viewing as someone (better-auth's
  * admin plugin sets `session.impersonatedBy`): the browser then names no user.
  */
@@ -55,6 +82,7 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
     /^\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(?:\/(?:follow|present|speaker))?$/i
   );
 
+  let slideClassroomId: string | null = null;
   if (slideIdMatch) {
     const potentialSlideId = slideIdMatch[1];
 
@@ -62,7 +90,7 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
     try {
       const slide = await getPrisma().slide.findUnique({
         where: { id: potentialSlideId },
-        select: { is_public: true, is_draft: true },
+        select: { is_public: true, is_draft: true, classroom_id: true },
       });
 
       // If slide is public (and not draft), allow unauthenticated access
@@ -70,13 +98,19 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
       if (slide && slide.is_public && !slide.is_draft) {
         return { user: null, isPublicAccess: true };
       }
+      slideClassroomId = slide?.classroom_id ?? null;
     } catch {
       // If lookup fails, continue with normal auth flow
     }
   }
 
-  // Use Better Auth for authentication
-  const authData = await getAuthSession(request);
+  // Use Better Auth for authentication. A deck is a reader surface: an LMS
+  // learner's confined session is admitted on a slide of its own classroom
+  // (as a STUDENT, which the slide route's gate decides again), and is no
+  // session at all anywhere else in this app.
+  let authData = await getAuthSession(request, { allowConfined: Boolean(slideIdMatch) });
+  const confinedTo = authData ? confinedClassroomOf(authData) : null;
+  if (confinedTo && confinedTo !== slideClassroomId) authData = null;
 
   if (!authData) {
     // Redirect to main app login
@@ -85,13 +119,17 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
   }
 
   // Get full user with classroom memberships
-  let user: SlidesAppUser | null = null;
+  let user: SlidesAppUser | Awaited<ReturnType<typeof findConfinedUser>> = null;
   try {
-    const found = await getPrisma().user.findUnique({
-      where: { id: authData.userId },
-      include: ROOT_USER_INCLUDE,
-    });
-    user = found ? withLogin(found) : null;
+    if (confinedTo) {
+      user = await findConfinedUser(authData.userId, confinedTo);
+    } else {
+      const found = await getPrisma().user.findUnique({
+        where: { id: authData.userId },
+        include: ROOT_USER_INCLUDE,
+      });
+      user = found ? withLogin(found) : null;
+    }
   } catch (error: unknown) {
     console.error('User lookup failed:', error);
     // A database failure sends a signed-in user back to the web app: reported.

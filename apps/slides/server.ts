@@ -8,64 +8,29 @@ import { createRequestHandler } from '@react-router/express';
 import compression from 'compression';
 import morgan from 'morgan';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { auth } from '@classmoji/auth/server';
-// The light subpath: the cookie-name builder with none of betterAuth/Prisma
-// behind it (server.ts already pulls those in, but provenance matters — this
-// is the same module apps/pages reads the prefix from).
-import { sessionTokenFromCookieHeader } from '@classmoji/auth/secret';
+import { confinedRoles, getAuthSession } from '@classmoji/auth/server';
 import { RoomStateStore, withLogin } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import { setupExpressErrorHandler } from '@classmoji/utils/sentry-node';
 import { createJoinHandler } from './server/multiplexJoin.ts';
+import { socketSessionUser } from './server/socketSession.ts';
 
-// Helper to get session from socket cookie header
-async function getSocketAuthSession(cookieHeader: string) {
-  // Create a mock Request object with the cookie header for Better Auth
-  const mockHeaders = new Headers();
-  mockHeaders.set('cookie', cookieHeader);
-
-  // Try BetterAuth's getSession
-  const session = await auth.api.getSession({ headers: mockHeaders });
-
-  if (session?.user) {
-    // Get user with classroom memberships
-    const user = await getPrisma().user.findUnique({
-      where: { id: session.user.id },
-      include: { classroom_memberships: { include: { classroom: true } }, ...GIT_IDENTITY },
-    });
-    return user ? withLogin(user) : null;
-  }
-
-  // Fallback: Direct DB lookup for dev test sessions.
-  //
-  // Read by the CONFIGURED cookie name. This used to be a regex literal with
-  // the production prefix baked into it, which meant a deployment running
-  // COOKIE_PREFIX=classmoji-staging had a socket auth path that could never
-  // match its own cookie — and, worse, one that would still match a leftover
-  // PRODUCTION cookie sitting in the same browser under the shared parent
-  // domain. See `sessionCookieRegexFor` in packages/auth/src/secret.ts.
-  // `tests/unit/session-cookie.spec.ts` fails if the literal comes back.
-  if (process.env.NODE_ENV === 'development') {
-    const tokenFromCookie = sessionTokenFromCookieHeader(cookieHeader);
-
-    if (tokenFromCookie) {
-      const tokenOnly = tokenFromCookie.split('.')[0];
-      const directSession = await getPrisma().session.findUnique({
-        where: { token: tokenOnly },
-        include: { user: true },
+// The user behind a socket's cookie header. The session is read by
+// `getAuthSession` (the configured cookie name, its dev test-login fallback
+// included), and a confined LMS learner's session is confined to its own
+// classroom as a STUDENT (`./server/socketSession.ts`).
+function getSocketAuthSession(cookieHeader: string) {
+  return socketSessionUser(cookieHeader, {
+    readSession: request => getAuthSession(request, { allowConfined: true }),
+    loadUser: async userId => {
+      const user = await getPrisma().user.findUnique({
+        where: { id: userId },
+        include: { classroom_memberships: { include: { classroom: true } }, ...GIT_IDENTITY },
       });
-
-      if (directSession?.user && directSession.expires_at > new Date()) {
-        const user = await getPrisma().user.findUnique({
-          where: { id: directSession.user.id },
-          include: { classroom_memberships: { include: { classroom: true } }, ...GIT_IDENTITY },
-        });
-        return user ? withLogin(user) : null;
-      }
-    }
-  }
-
-  return null;
+      return user ? withLogin(user) : null;
+    },
+    confinedRoles,
+  });
 }
 
 const app = express();

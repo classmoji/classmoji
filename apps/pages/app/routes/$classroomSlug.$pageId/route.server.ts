@@ -39,6 +39,7 @@ import { coverChangeData } from '~/utils/pageEditAudit.ts';
 import { resolutionList } from '~/utils/collabAccept.server.ts';
 import { pageMutationBlocked } from '~/utils/auth.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
+import { confinementOf, sessionInClassroom } from '~/utils/confined.ts';
 import { parseRoleCeiling } from '~/utils/roleCeiling.ts';
 import {
   loadPageContent,
@@ -218,8 +219,14 @@ export const loader = async ({
     throw new Response('Page not found', { status: 404 });
   }
 
-  // Check user auth and membership
-  const authData = await getAuthSession(request).catch(sessionReadFailed);
+  // Check user auth and membership. An LMS learner's confined session reads
+  // this page as a STUDENT of its own classroom, and as no session at all on
+  // another classroom's page (`~/utils/confined.ts`).
+  const authData = sessionInClassroom(
+    await getAuthSession(request, { allowConfined: true }).catch(sessionReadFailed),
+    page.classroom.id
+  );
+  const confined = confinementOf(authData);
 
   // ── Who this reader is (page sections included) ──────────────────────────
   // ONE membership read, the reader rule every surface shares
@@ -243,6 +250,7 @@ export const loader = async ({
           userId: authData.userId,
           classroomId: page.classroom.id,
           roleCeiling,
+          confined,
         }),
         ClassmojiService.pageSections.readerState({
           pageId: page.id,
@@ -570,12 +578,10 @@ export const loader = async ({
   // everyone else gets none.
   const editorModulesPending: Promise<Array<{ id: string; title: string }>> | null =
     !readerShown && canEdit && canDefine
-      ? ClassmojiService.lexicon
-          .moduleChoices({ classroomId: page.classroom.id })
-          .catch(error => {
-            console.warn('[pages] modules for the Define form unavailable:', error);
-            return [];
-          })
+      ? ClassmojiService.lexicon.moduleChoices({ classroomId: page.classroom.id }).catch(error => {
+          console.warn('[pages] modules for the Define form unavailable:', error);
+          return [];
+        })
       : null;
 
   // Which blocks the pending preview adds or edits — the changes the preview
@@ -828,9 +834,7 @@ export const loader = async ({
     // may) the classroom's modules for the Define form. ABSENT for the
     // reader (its cards and "Know it" access are in `reader.terms` /
     // `reader.lexicon`).
-    ...(editorTerms
-      ? { lexicon: { terms: editorTerms, canDefine, modules: editorModules } }
-      : {}),
+    ...(editorTerms ? { lexicon: { terms: editorTerms, canDefine, modules: editorModules } } : {}),
     userRole,
     canEdit,
     uploadCapability,
@@ -1632,8 +1636,7 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       if (!(await ClassmojiService.pageContent.coverMediaRefAllowed(actionPage, coverUrl))) {
         return Response.json({ error: 'Image not found' }, { status: 404 });
       }
-      const coverStyle =
-        data.style === 'inset' || data.style === 'glass' ? data.style : undefined;
+      const coverStyle = data.style === 'inset' || data.style === 'glass' ? data.style : undefined;
       const coverImage = coverUrl
         ? {
             url: coverUrl,

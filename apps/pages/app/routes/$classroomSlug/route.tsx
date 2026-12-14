@@ -37,6 +37,7 @@ import { reportError } from '@classmoji/utils/error-report';
 import { recordAudit } from '~/utils/audit.server.ts';
 import { impersonatorOf } from '~/utils/pageSections.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
+import { confinementOf, sessionInClassroom } from '~/utils/confined.ts';
 import { applyRoleCeiling, parseRoleCeiling } from '~/utils/roleCeiling.ts';
 import { pageMutationBlocked } from '~/utils/auth.server.ts';
 import { closeLivePageForDelete } from '~/utils/collab.server.ts';
@@ -87,8 +88,17 @@ export const loader = async ({
     };
   };
 
-  // Try to get auth (nullable for public access)
-  const authData = await getAuthSession(request).catch(sessionReadFailed);
+  // Try to get auth (nullable for public access). An LMS learner's confined
+  // session is a STUDENT of its own classroom here and no session at all in
+  // any other (`~/utils/confined.ts`).
+  const authData = sessionInClassroom(
+    await getAuthSession(request, { allowConfined: true }).catch(sessionReadFailed),
+    classroom.id
+  );
+  const confined = confinementOf(authData);
+  // Its course link may show the reader without Classmoji's navigation: drawn
+  // like the webapp's frame, but with no message bridge (its parent is the LMS).
+  const chromeless = Boolean(confined?.embedded);
 
   let view = 'public';
   let membership: { role: string } | null = null;
@@ -107,6 +117,7 @@ export const loader = async ({
     const realRole = await findClassroomRole({
       userId: authData.userId,
       classroomId: classroom.id,
+      confined,
     });
     const role = realRole ? applyRoleCeiling(realRole, roleCeiling) : realRole;
     membership = role ? { role } : null;
@@ -185,8 +196,9 @@ export const loader = async ({
 
   // The sidebar's pinned "Lexicon" row (its own rule, `lexiconSidebarRow`):
   // read only where the sidebar is drawn, never inside the webapp's frame.
+  // Not for a confined session, which the Lexicon page does not admit.
   const lexicon =
-    authData && membership && !isEmbedded
+    authData && membership && !isEmbedded && !confined
       ? await loadLexiconSidebarRow({
           userId: authData.userId,
           classroomId: classroom.id,
@@ -200,7 +212,8 @@ export const loader = async ({
   const askMoji = await askMojiHostData({
     userId: authData?.userId,
     classroom,
-    embedded: isEmbedded,
+    embedded: isEmbedded || chromeless,
+    confined,
   });
 
   // The top bar's way back: the Classmoji logo to the webapp, the class name to
@@ -214,6 +227,7 @@ export const loader = async ({
   return {
     view,
     isEmbedded,
+    chromeless,
     // The single origin this document may talk to when embedded (null = stay
     // silent). Resolved from server config, with the URL's parentOrigin claim
     // used only as a cross-check — see embedBridge.ts.
@@ -470,6 +484,7 @@ export const action = async ({
 const ClassroomLayout = () => {
   const {
     isEmbedded,
+    chromeless,
     embedParentOrigin,
     classroom,
     pages,
@@ -716,12 +731,12 @@ const ClassroomLayout = () => {
   // Resolve the authored page-directory hub. NavGridStatic deliberately emits
   // `href="#"` + data-page-id and leaves the real URL to its consumer; without
   // this the hub is dead inside the reader, and the hub IS the navigation.
-  // Gated on `isEmbedded || framed` to match the render guard — a framed-but-
-  // bare pass still renders the chrome-less hub, so its links must resolve too.
-  // Passing the live search shares embed/parentOrigin/theme forwarding with the
-  // pageLink block (see buildEmbeddedPageHref).
+  // Gated on `isEmbedded || framed || chromeless` to match the render guard — a
+  // framed-but-bare pass still renders the chrome-less hub, so its links must
+  // resolve too. Passing the live search shares embed/parentOrigin/theme
+  // forwarding with the pageLink block (see buildEmbeddedPageHref).
   useEffect(() => {
-    if ((!isEmbedded && !framed) || typeof document === 'undefined') return;
+    if ((!isEmbedded && !framed && !chromeless) || typeof document === 'undefined') return;
     const handleClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0) return;
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -737,11 +752,12 @@ const ClassroomLayout = () => {
     };
     document.addEventListener('click', handleClick);
     return () => document.removeEventListener('click', handleClick);
-  }, [isEmbedded, framed, classroom.slug, navigate]);
+  }, [isEmbedded, framed, chromeless, classroom.slug, navigate]);
 
   // If embedded (or merely framed — a bare in-frame landing), render without
-  // sidebar so the editor chrome never pops into the host's drawer.
-  if (isEmbedded || framed) {
+  // sidebar so the editor chrome never pops into the host's drawer. An LMS
+  // course link that embeds the reader (`chromeless`) is drawn the same way.
+  if (isEmbedded || framed || chromeless) {
     return (
       <div className="h-full w-full">
         <Outlet
@@ -750,7 +766,7 @@ const ClassroomLayout = () => {
             userRole: membership?.role,
             canEdit,
             pages,
-            isEmbedded,
+            isEmbedded: isEmbedded || chromeless,
             // Set when the host draws the page's cover itself, and who to tell.
             coverHost: coverHost ? { parentOrigin: parentOriginRef.current } : null,
             // Whether the embedded controls should track the live viewport

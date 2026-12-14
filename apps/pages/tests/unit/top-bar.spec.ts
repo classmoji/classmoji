@@ -98,7 +98,7 @@ test.describe('where the reader came from (?from=)', () => {
 
 test.describe('where the bar is mounted', () => {
   test('in the full layout, after the embedded branch has returned', () => {
-    const embeddedBranch = LAYOUT.indexOf('if (isEmbedded || framed) {');
+    const embeddedBranch = LAYOUT.indexOf('if (isEmbedded || framed || chromeless) {');
     const fullLayout = LAYOUT.indexOf('return (\n    <PagesLayout', embeddedBranch);
     const bar = LAYOUT.indexOf('<TopBar');
     expect(embeddedBranch).toBeGreaterThan(0);

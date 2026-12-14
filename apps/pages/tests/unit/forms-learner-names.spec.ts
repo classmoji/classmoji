@@ -49,8 +49,18 @@ const SNAPSHOT = {
 type Fakes = {
   manyRows: boolean;
   namerCalls: unknown[];
+  /** A confined launch session's classroom, or null for a full session. */
+  confinedTo: string | null;
+  sessionOptions: unknown[];
+  roleCalls: unknown[];
 };
-const fakes: Fakes = { manyRows: false, namerCalls: [] };
+const fakes: Fakes = {
+  manyRows: false,
+  namerCalls: [],
+  confinedTo: null,
+  sessionOptions: [],
+  roleCalls: [],
+};
 (globalThis as unknown as { __namesFakes: Fakes }).__namesFakes = fakes;
 
 const DB_SERVER = stubModule(`
@@ -66,7 +76,12 @@ const own = {
   submission_state: 'SUBMITTED',
   submitted_at: new Date('2026-11-01T10:00:00.000Z'),
 };
-export const getAuthSession = async () => ({ userId: '${SESSION_USER}' });
+export const getAuthSession = async (_request, options) => {
+  f().sessionOptions.push(options ?? null);
+  const confinedTo = f().confinedTo;
+  if (confinedTo && !options?.allowConfined) return null;
+  return { userId: '${SESSION_USER}', confined: confinedTo ? { classroomId: confinedTo } : null };
+};
 export const prisma = {
   user: {
     findUnique: async () => ({ id: '${SESSION_USER}', name: 'Ada Lovelace', email: 'ada@x.test', accounts: [] }),
@@ -117,7 +132,13 @@ const f = () => globalThis.__namesFakes;
 const mark = name => 'named:' + name;
 export const learnerNamerFor = async args => {
   f().namerCalls.push(args);
-  return { mode: 'first_initial', name: p => mark(p.name), shortens: () => true };
+  return {
+    mode: 'first_initial',
+    name: p => mark(p.name),
+    shortens: () => true,
+    // Every name is shortened here, so a login shows to a teammate only.
+    login: (id, login, options) => (login && options?.teammate ? login : null),
+  };
 };
 export const nameRosterOptions = async (fields, namer) =>
   fields.map(field =>
@@ -153,7 +174,7 @@ test.beforeAll(async () => {
     {
       '/app/utils/db.server.ts': DB_SERVER,
       '/app/utils/classroomRole.server.ts': stubModule(
-        "export const findClassroomRole = async () => 'STUDENT';"
+        "export const findClassroomRole = async args => { globalThis.__namesFakes.roleCalls.push(args); return 'STUDENT'; };"
       ),
       '@classmoji/database': stubModule('export const GIT_IDENTITY = {};'),
       '@classmoji/services/learner-name': LEARNER_NAME,
@@ -164,6 +185,9 @@ test.beforeAll(async () => {
 
 test.beforeEach(() => {
   fakes.namerCalls = [];
+  fakes.confinedTo = null;
+  fakes.sessionOptions = [];
+  fakes.roleCalls = [];
 });
 
 const load = (perPerson: 'REPLACE' | 'MANY', viewResponseId: string | null = null) =>
@@ -229,4 +253,69 @@ test('an earlier response opened read-only is named the same way', async () => {
     'named:Grace Hopper',
     'named:Old Teammate',
   ]);
+});
+
+/**
+ * A learner's git login, beside a name the page shortens, is withheld
+ * (`namer.login`): a current teammate keeps it (they see it on the shared
+ * repository anyway); a departed one and every entry of a stored snapshot,
+ * which records the team as it was, do not.
+ */
+test.describe('logins beside shortened names', () => {
+  test('a current teammate keeps their login; a departed one does not', async () => {
+    const loaded = await load('REPLACE');
+    const targets = (
+      loaded.reviewTargets as Record<string, Array<{ user_id: string; login: unknown }>>
+    ).reviews;
+    expect(targets.map(t => [t.user_id, t.login])).toEqual([
+      ['user-b', 'grace'],
+      ['user-gone', null],
+    ]);
+  });
+
+  test('the stored snapshot carries no login', async () => {
+    const loaded = await load('REPLACE');
+    const snapshot = loaded.resolvedContext as { targets: { reviews: Array<{ login: unknown }> } };
+    expect(snapshot.targets.reviews.map(t => t.login)).toEqual([null, null]);
+  });
+
+  test('nor does an earlier response opened read-only', async () => {
+    const loaded = await load('MANY', 'resp-1');
+    const viewing = loaded.viewing as {
+      resolvedContext: { targets: { reviews: Array<{ login: unknown }> } };
+    };
+    expect(viewing.resolvedContext.targets.reviews.map(t => t.login)).toEqual([null, null]);
+  });
+});
+
+/**
+ * A confined launch session (an LMS learner's) fills its own classroom's
+ * forms as a STUDENT; on another classroom's form it is no session at all.
+ */
+test.describe('a confined session', () => {
+  test('reads the session with allowConfined, and holds the role read to its confinement', async () => {
+    fakes.confinedTo = 'class-1';
+    const loaded = await load('REPLACE');
+    expect(loaded.view).toBe('classroom-fill');
+    expect(fakes.sessionOptions).toEqual([{ allowConfined: true }]);
+    expect(fakes.roleCalls).toEqual([
+      {
+        userId: SESSION_USER,
+        classroomId: 'class-1',
+        confined: { classroomId: 'class-1', embedded: false },
+      },
+    ]);
+    // Named as the STUDENT it is here.
+    expect(fakes.namerCalls).toEqual([
+      { classroomId: 'class-1', viewerId: SESSION_USER, viewerRole: 'STUDENT' },
+    ]);
+  });
+
+  test("another classroom's form: the sign-in view, nothing read", async () => {
+    fakes.confinedTo = 'class-other';
+    const loaded = await load('REPLACE');
+    expect(loaded.view).toBe('signin');
+    expect(fakes.roleCalls).toEqual([]);
+    expect(fakes.namerCalls).toEqual([]);
+  });
 });

@@ -77,3 +77,116 @@ export default () => prisma;
   const own = await load('own', { session: { impersonatedBy: null } });
   expect(own.impersonating).toBe(false);
 });
+
+/**
+ * A confined launch session (an LMS learner's): admitted only on a slide
+ * route of its own classroom, where the browser gets id, name and image and
+ * its STUDENT rows there; anywhere else it is no session (the sign-in
+ * redirect a signed-out visitor gets).
+ */
+test.describe('a confined session', () => {
+  const SLIDE = '11111111-2222-3333-4444-555555555555';
+  type State = {
+    options: unknown[];
+    userQueries: unknown[];
+    slideClassroom: string;
+    confinedTo: string | null;
+  };
+  const load = async (
+    instance: string,
+    path: string,
+    state: Omit<State, 'options' | 'userQueries'>
+  ) => {
+    const shared: State = { ...state, options: [], userQueries: [] };
+    (globalThis as unknown as { __rootConfined: State }).__rootConfined = shared;
+    const { loader } = await importWithStubs<{
+      loader: (args: { request: Request; url: URL }) => Promise<unknown>;
+    }>(new URL(`../../app/root.server.ts?${instance}`, import.meta.url), {
+      '@classmoji/auth/server': stubModule(`
+export const getAuthSession = async (_request, options) => {
+  const s = globalThis.__rootConfined;
+  s.options.push(options ?? null);
+  if (s.confinedTo && !options?.allowConfined) return null;
+  return {
+    userId: 'learner',
+    session: {},
+    confined: s.confinedTo ? { classroomId: s.confinedTo } : null,
+  };
+};`),
+      '@classmoji/database': stubModule(`
+export const GIT_IDENTITY = { accounts: true };
+const prisma = {
+  slide: {
+    findUnique: async () => ({
+      is_public: false,
+      is_draft: false,
+      classroom_id: globalThis.__rootConfined.slideClassroom,
+    }),
+  },
+  user: {
+    findUnique: async (args) => {
+      globalThis.__rootConfined.userQueries.push(args);
+      return { id: 'learner', name: 'Lee Learner', image: null, email: 'lee@example.com', accounts: [], classroom_memberships: [] };
+    },
+  },
+};
+export default () => prisma;
+`),
+    });
+    const result = await loader(routerArgs(`http://localhost${path}`)).catch(
+      (thrown: unknown) => thrown
+    );
+    return { result, state: shared };
+  };
+
+  test('on a slide of its own classroom: a narrow user, its STUDENT rows there only', async () => {
+    const { result, state } = await load('confinedOwn', `/${SLIDE}`, {
+      slideClassroom: 'class-x',
+      confinedTo: 'class-x',
+    });
+    expect(state.options[0]).toEqual({ allowConfined: true });
+    const query = state.userQueries[0] as {
+      select: Record<string, unknown> & {
+        classroom_memberships: { where: Record<string, unknown> };
+      };
+    };
+    expect(Object.keys(query.select).sort()).toEqual([
+      'classroom_memberships',
+      'id',
+      'image',
+      'name',
+    ]);
+    expect(query.select.classroom_memberships.where).toEqual({
+      classroom_id: 'class-x',
+      role: 'STUDENT',
+    });
+    expect((result as { user: { login: unknown } }).user.login).toBeNull();
+  });
+
+  test("on another classroom's slide it is no session: the sign-in redirect", async () => {
+    const { result, state } = await load('confinedOther', `/${SLIDE}`, {
+      slideClassroom: 'class-y',
+      confinedTo: 'class-x',
+    });
+    expect(result).toBeInstanceOf(Response);
+    expect((result as Response).status).toBe(302);
+    expect(state.userQueries).toEqual([]);
+  });
+
+  test('off a slide route it is not admitted at all', async () => {
+    const { result, state } = await load('confinedElsewhere', '/class-x/new', {
+      slideClassroom: 'class-x',
+      confinedTo: 'class-x',
+    });
+    expect(state.options[0]).toEqual({ allowConfined: false });
+    expect((result as Response).status).toBe(302);
+  });
+
+  test('a full session on a slide route reads the full user, as before', async () => {
+    const { state } = await load('fullOnSlide', `/${SLIDE}`, {
+      slideClassroom: 'class-y',
+      confinedTo: null,
+    });
+    expect((state.userQueries[0] as { include?: unknown }).include).toBeTruthy();
+  });
+});

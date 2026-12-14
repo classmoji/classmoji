@@ -4,6 +4,7 @@ import {
   nameReviewTarget,
   nameRosterOptions,
   nameSnapshotTargets,
+  type LearnerNamer,
 } from '@classmoji/services/learner-name';
 
 import { GIT_IDENTITY } from '@classmoji/database';
@@ -11,6 +12,7 @@ import { displayUsername, gitAccount } from '@classmoji/utils';
 import { ClassmojiService, getAuthSession, prisma } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
+import { confinementOf, sessionInClassroom, type ReaderConfinement } from '~/utils/confined.ts';
 import type { ReviewTarget } from '~/components/forms/FormRenderer.tsx';
 import {
   classroomIdentityPlan,
@@ -52,6 +54,8 @@ interface SessionMember {
   userId: string;
   name: string;
   email: string;
+  /** An LMS learner's confined session: a STUDENT of this classroom only. */
+  confined: ReaderConfinement | null;
 }
 
 /**
@@ -217,8 +221,16 @@ export type ClassroomFormRow = NonNullable<
  * names the form, and a non-member must not be told the form's name whatever
  * else is wrong with their account.
  */
-async function sessionAccount(request: Request): Promise<SessionMember | null> {
-  const session = await getAuthSession(request).catch(sessionReadFailed);
+async function sessionAccount(
+  request: Request,
+  classroomId: string
+): Promise<SessionMember | null> {
+  // An LMS learner's confined session fills its own classroom's forms as a
+  // STUDENT; on another classroom's form it is no session at all.
+  const session = sessionInClassroom(
+    await getAuthSession(request, { allowConfined: true }).catch(sessionReadFailed),
+    classroomId
+  );
   const userId = session?.userId;
   if (!userId) return null;
 
@@ -232,7 +244,35 @@ async function sessionAccount(request: Request): Promise<SessionMember | null> {
     userId: user.id,
     name: (user.name || displayUsername(user) || '').trim(),
     email: (user.email || gitAccount(user)?.email || '').trim(),
+    confined: confinementOf(session),
   };
+}
+
+/**
+ * A stored Tier-2 snapshot as this member's page shows it: names for the
+ * namer's viewer, and each target's login withheld wherever their name is
+ * shortened. A snapshot records who was on the team then, not now, so no
+ * entry counts as a teammate here.
+ */
+function snapshotForViewer(snapshot: unknown, namer: LearnerNamer): unknown {
+  const named = nameSnapshotTargets(ClassmojiService.formTeam.withoutTargetEmails(snapshot), namer);
+  if (!named || typeof named !== 'object') return named;
+  const context = named as { targets?: unknown };
+  if (!context.targets || typeof context.targets !== 'object') return named;
+  const targets: Record<string, unknown> = {};
+  for (const [groupId, value] of Object.entries(context.targets as Record<string, unknown>)) {
+    targets[groupId] = Array.isArray(value)
+      ? value.map(entry => {
+          if (!entry || typeof entry !== 'object') return entry;
+          const row = entry as { user_id?: unknown; login?: unknown };
+          if (!('login' in row)) return entry;
+          const login = typeof row.login === 'string' ? row.login : null;
+          const userId = typeof row.user_id === 'string' ? row.user_id : null;
+          return { ...entry, login: namer.login(userId, login) };
+        })
+      : value;
+  }
+  return { ...context, targets };
 }
 
 /**
@@ -272,7 +312,7 @@ export async function resolveClassroomForm({
     description: form.description,
   };
 
-  const account = await sessionAccount(request);
+  const account = await sessionAccount(request, classroom.id);
   if (!account) return { view: 'signin', theme, classroomName, loginUrl };
 
   // ANY member role may fill — a TA answering a planning survey is filling in a
@@ -282,7 +322,11 @@ export async function resolveClassroomForm({
   // the no-email view names the form and the not-member view does not. Deciding
   // them the other way round would hand a members-only form's title to a
   // non-member who happens to have an incomplete account.
-  const role = await findClassroomRole({ userId: account.userId, classroomId: classroom.id });
+  const role = await findClassroomRole({
+    userId: account.userId,
+    classroomId: classroom.id,
+    confined: account.confined,
+  });
 
   if (!role) {
     /**
@@ -375,7 +419,12 @@ export async function resolveClassroomForm({
   // Other learners' names on this page (roster options, teammates to review)
   // as this member gets them: shortened for a learner when the classroom shows
   // first names and initials; teaching staff and the member's own name in full.
-  const namer = await learnerNamerFor({ classroomId: classroom.id, viewerId: member.userId });
+  // A confined session names as the STUDENT it is here, whatever its rows say.
+  const namer = await learnerNamerFor({
+    classroomId: classroom.id,
+    viewerId: member.userId,
+    ...(member.confined ? { viewerRole: role } : {}),
+  });
 
   const mode: 'fill' | 'update' | 'recorded' | 'listed' = many
     ? accepting && !capFull
@@ -423,10 +472,7 @@ export async function resolveClassroomForm({
         namer
       ),
       answers: (row.answers ?? {}) as Record<string, unknown>,
-      resolvedContext: nameSnapshotTargets(
-        ClassmojiService.formTeam.withoutTargetEmails(row.resolved_context ?? null),
-        namer
-      ),
+      resolvedContext: snapshotForViewer(row.resolved_context ?? null, namer),
       revisionChanged: answered.id !== revision.id,
     };
   }
@@ -513,9 +559,16 @@ export async function resolveClassroomForm({
       const resolution = resolutions[group.id];
       if (!resolution) continue;
 
+      // Live targets are the member's own team (the resolver reads the team
+      // they are on), so each is a teammate and keeps their login; a departed
+      // one is not, and keeps it only where their name is not shortened.
       const live: ReviewTarget[] = resolution.targets.map(target =>
         nameReviewTarget(
-          { user_id: target.user_id, name: target.name, login: target.login ?? null },
+          {
+            user_id: target.user_id,
+            name: target.name,
+            login: namer.login(target.user_id, target.login, { teammate: true }),
+          },
           namer
         )
       );
@@ -527,7 +580,7 @@ export async function resolveClassroomForm({
             {
               user_id: target.user_id,
               name: target.name,
-              login: target.login ?? null,
+              login: namer.login(target.user_id, target.login),
               optional: true,
             },
             namer
@@ -567,12 +620,7 @@ export async function resolveClassroomForm({
     // renders `name` and nothing else, so shipping those addresses into a
     // member's browser would hand them a list the UI has no use for — and one
     // the course never offered them.
-    resolvedContext: showStored
-      ? nameSnapshotTargets(
-          ClassmojiService.formTeam.withoutTargetEmails(own?.resolved_context ?? null),
-          namer
-        )
-      : null,
+    resolvedContext: showStored ? snapshotForViewer(own?.resolved_context ?? null, namer) : null,
     // On a MANY form `own` is only ever the draft, and earlier responses do not
     // make it any less one.
     restoredDraft: Boolean(own && (many ? fillable : !submitted) && !revisionChanged),

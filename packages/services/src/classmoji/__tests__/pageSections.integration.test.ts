@@ -449,4 +449,38 @@ describe.skipIf(!RUN)('pageSections.service (integration)', () => {
     expect(await prisma.pageSectionUnlock.count({ where: { page_id: page.id } })).toBe(0);
     expect(await prisma.pageSectionCheck.count({ where: { page_id: page.id } })).toBe(0);
   });
+
+  it('holds a confined session to STUDENT in its own classroom and to nothing in another', async () => {
+    // One person: STUDENT and ASSISTANT in X (staffStudent), and OWNER of Y too.
+    await join(Y.classroomId, X.staffStudent, 'OWNER');
+    const viewer = (classroomId: string, confined: { classroomId: string } | null) =>
+      sections.sectionViewer({ userId: X.staffStudent, classroomId, confined });
+
+    // A full session reads every accepted row.
+    expect(await viewer(X.classroomId, null)).toMatchObject({
+      acceptedRole: 'ASSISTANT',
+      revealAll: true,
+    });
+    expect(await viewer(Y.classroomId, null)).toMatchObject({ acceptedRole: 'OWNER' });
+
+    // Confined to X: a student there, whatever staff rows it holds.
+    expect(await viewer(X.classroomId, { classroomId: X.classroomId })).toMatchObject({
+      role: 'STUDENT',
+      acceptedRole: 'STUDENT',
+      student: true,
+      teachingTeam: false,
+      revealAll: false,
+      canUnlock: true,
+      canSeeActivity: false,
+      canViewDrafts: false,
+    });
+    // Confined to X: nothing in Y, though it owns Y.
+    expect(await viewer(Y.classroomId, { classroomId: X.classroomId })).toEqual(
+      sections.NO_SECTION_VIEWER
+    );
+    // Confined to Y, where it holds no STUDENT row: nothing there either.
+    expect(await viewer(Y.classroomId, { classroomId: Y.classroomId })).toEqual(
+      sections.NO_SECTION_VIEWER
+    );
+  });
 });

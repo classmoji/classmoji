@@ -27,6 +27,7 @@ import {
 import { prisma, getAuthSession, GIT_IDENTITY } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
 import { isImpersonatedSession } from '~/utils/pageSections.server.ts';
+import { confinementOf, sessionInClassroom, type ReaderConfinement } from '~/utils/confined.ts';
 import { classifyFormsPath } from '~/utils/formsPaths.ts';
 import { LEXICON_SEGMENT } from '~/routes/$classroomSlug/embedBridge.ts';
 import { VIEW_PENDING_ATTRIBUTE } from '@classmoji/services/render-contract';
@@ -104,11 +105,36 @@ const ROOT_USER_INCLUDE = {
   ...GIT_IDENTITY,
 } as const;
 
-/** Load the signed-in user, flattened to carry their git `login`. */
-const findRootUser = async (userId: string) => {
+/**
+ * Load the signed-in user, flattened to carry their git `login`.
+ *
+ * For an LMS learner's confined session (`~/utils/confined.ts`), only its id,
+ * name and image, and its STUDENT membership of its own classroom: never an
+ * address, a git account or another classroom.
+ */
+const findRootUser = async (userId: string, confined: ReaderConfinement | null = null) => {
+  if (confined) {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        name: true,
+        image: true,
+        classroom_memberships: {
+          where: { classroom_id: confined.classroomId, role: 'STUDENT' },
+          select: ROOT_USER_INCLUDE.classroom_memberships.select,
+        },
+      },
+    });
+    return user ? { ...user, login: null } : null;
+  }
   const user = await prisma.user.findUnique({ where: { id: userId }, include: ROOT_USER_INCLUDE });
   return user ? withLogin(user) : null;
 };
+
+/** The root's user for a session result (confined or full). */
+const rootUserFor = (authData: { userId: string } & object) =>
+  findRootUser(authData.userId, confinementOf(authData));
 
 const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
   // Class websites are public, anonymous and script-less. This MUST come before
@@ -127,11 +153,15 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
   // Health check, API routes, and root index don't require auth from here.
   // Their own route loaders handle responses appropriately.
   if (url.pathname === '/health' || url.pathname.startsWith('/api/') || url.pathname === '/') {
-    // Still try to get user if available (non-blocking)
+    // Still try to get user if available (non-blocking). The reader's API
+    // routes admit a confined session (each confines it to its classroom);
+    // the class picker at `/` does not.
     try {
-      const authData = await getAuthSession(request).catch(sessionReadFailed);
+      const authData = await getAuthSession(request, {
+        allowConfined: url.pathname.startsWith('/api/'),
+      }).catch(sessionReadFailed);
       if (authData) {
-        const user = await findRootUser(authData.userId);
+        const user = await rootUserFor(authData);
         return { user, impersonating: isImpersonatedSession(authData), isSite: false };
       }
     } catch (error) {
@@ -163,10 +193,14 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
   if (formsRoute === 'public') {
     // Best-effort session, exactly like the public-page branch: a signed-in
     // member filling a public form should still see themselves in the chrome.
-    const authData = await getAuthSession(request).catch(sessionReadFailed);
+    // A confined session fills its own classroom's forms (the fill page
+    // confines it).
+    const authData = await getAuthSession(request, { allowConfined: true }).catch(
+      sessionReadFailed
+    );
     let user = null;
     if (authData) {
-      user = await findRootUser(authData.userId).catch(() => null);
+      user = await rootUserFor(authData).catch(() => null);
     }
     return {
       user,
@@ -182,24 +216,37 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
 
   // `/{class}/lexicon` has that shape too, but it is no page: members only,
   // through the standard check below.
-  if (pageViewMatch && pageViewMatch[2] !== LEXICON_SEGMENT) {
+  // A page view and a classroom's page index are the reader: an LMS learner's
+  // confined session reaches them (each loader confines it to its classroom).
+  // Every other path here treats it as signed out.
+  const isPageView = Boolean(pageViewMatch && pageViewMatch[2] !== LEXICON_SEGMENT);
+  const readerPath = isPageView || (formsRoute === null && /^\/[^/]+\/?$/.test(url.pathname));
+  // The viewed page's classroom, when the lookup below found the page.
+  let pageClassroomId: string | null = null;
+
+  if (pageViewMatch && isPageView) {
     const [, , pageId] = pageViewMatch;
 
     try {
       // Look up the page to check if it's public
       const page = await prisma.page.findUnique({
         where: { id: pageId },
-        select: { is_public: true, is_draft: true },
+        select: { is_public: true, is_draft: true, classroom_id: true },
       });
+      pageClassroomId = page?.classroom_id ?? null;
 
       // If page is public and not a draft, allow unauthenticated access
       if (page && page.is_public && !page.is_draft) {
-        // Try to get auth anyway (user might be logged in)
-        const authData = await getAuthSession(request).catch(sessionReadFailed);
+        // Try to get auth anyway (user might be logged in). A confined
+        // session of another classroom reads as none.
+        const authData = sessionInClassroom(
+          await getAuthSession(request, { allowConfined: true }).catch(sessionReadFailed),
+          page.classroom_id
+        );
         let user = null;
 
         if (authData) {
-          user = await findRootUser(authData.userId);
+          user = await rootUserFor(authData);
         }
 
         return {
@@ -214,8 +261,10 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
     }
   }
 
-  // Standard auth via Better Auth
-  const authData = await getAuthSession(request);
+  // Standard auth via Better Auth. On another classroom's page a confined
+  // session is no session.
+  const read = await getAuthSession(request, { allowConfined: readerPath });
+  const authData = pageClassroomId ? sessionInClassroom(read, pageClassroomId) : read;
 
   if (!authData) {
     // Redirect to main app login
@@ -226,7 +275,7 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
   // Get full user with classroom memberships
   let user = null;
   try {
-    user = await findRootUser(authData.userId);
+    user = await rootUserFor(authData);
   } catch (error) {
     console.error('User lookup failed:', error);
     const webappUrl = process.env.WEBAPP_URL || 'http://localhost:3000';
