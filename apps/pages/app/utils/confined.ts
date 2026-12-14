@@ -11,8 +11,9 @@
  * more; anywhere else it reads as no session at all.
  *
  * The rule is `confinedRoles` (`@classmoji/auth/server`) and its services
- * twin, `ClassmojiService.pageSections.confinedRoles`, which the reads of
- * membership rows go through. This module is pure (no imports), so the
+ * twin (`packages/services/src/classmoji/confinedScope.ts`), whose
+ * `confinedMembershipWhere` the reads of membership rows go through (the
+ * pageSections service exports it). This module is pure (no imports), so the
  * modules the specs load with stubs can use it as it is.
  */
 

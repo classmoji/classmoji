@@ -847,6 +847,23 @@ const ROLE_PRIORITY: readonly Role[] = [
 ];
 
 /**
+ * The one rule for which memberships a confined launch session sees: in its
+ * own classroom, STUDENT only (when the caller looks STUDENT up, or any role);
+ * in any other classroom, none. `undefined` for a full session (no change).
+ */
+export function confinedRoles(
+  confined: { classroomId: string } | null | undefined,
+  classroomId: string,
+  rolesForLookup: readonly Role[],
+): Role[] | "none" | undefined {
+  if (!confined) return undefined;
+  if (confined.classroomId !== classroomId) return "none";
+  if (rolesForLookup.length > 0 && !rolesForLookup.includes("STUDENT"))
+    return "none";
+  return ["STUDENT"];
+}
+
+/**
  * Resolve the CALLER's membership in a classroom, deterministically.
  *
  * ClassroomMembership is unique on (classroom_id, user_id, role), so one person
@@ -876,23 +893,6 @@ const ROLE_PRIORITY: readonly Role[] = [
  * their STUDENT membership is worse than no attribution at all, so both gates
  * and the audit trail resolve the caller the same way.
  */
-/**
- * The one rule for which memberships a confined launch session sees: in its
- * own classroom, STUDENT only (when the caller looks STUDENT up, or any role);
- * in any other classroom, none. `undefined` for a full session (no change).
- */
-export function confinedRoles(
-  confined: { classroomId: string } | null | undefined,
-  classroomId: string,
-  rolesForLookup: readonly Role[],
-): Role[] | "none" | undefined {
-  if (!confined) return undefined;
-  if (confined.classroomId !== classroomId) return "none";
-  if (rolesForLookup.length > 0 && !rolesForLookup.includes("STUDENT"))
-    return "none";
-  return ["STUDENT"];
-}
-
 export const resolveHighestMembership = async (
   classroomId: string,
   userId: string,
