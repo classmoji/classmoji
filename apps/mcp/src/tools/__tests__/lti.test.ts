@@ -327,7 +327,7 @@ describe('the gate', () => {
     expect(toolAnnotations(ltiConnectionsListTool as never)).toMatchObject({ readOnlyHint: true });
     expect(toolAnnotations(ltiInstallRegisterTool as never)).toMatchObject({
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: true,
     });
     expect(toolAnnotations(ltiCourseUnbindTool as never)).toMatchObject({

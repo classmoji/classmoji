@@ -144,8 +144,9 @@ export const ltiInstallRegisterTool: ToolDefinition<RegisterArgs> = {
     'installs one owner may have waiting for a first launch. Owner only.',
   scope: 'write',
   roles: OWNER_ONLY,
-  // Adds a pending registration; repeating it adds nothing.
-  annotations: { destructive: false, idempotent: true, openWorld: false },
+  // A claim in the owner's name that only Classmoji can withdraw, counted toward
+  // their pending installs: destructive, so clients ask first. Repeating it adds nothing.
+  annotations: { destructive: true, idempotent: true, openWorld: false },
   rateLimit: { capacity: 5, refillPerSecond: 1 / 60 },
   inputSchema: {
     classroom: classroomArg,
