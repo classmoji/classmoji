@@ -3887,7 +3887,8 @@ model LtiToolKey {
   /// had time to fetch it for a rotation.
   signs_from  DateTime  @default(now())
   created_at  DateTime  @default(now())
-  /// When a newer key takes over (set by the rotation that made it).
+  /// When it stops signing: set when a newer key is made, to the newer key's
+  /// `signs_from`.
   retired_at  DateTime?
 
   @@map("lti_tool_keys")

@@ -62,6 +62,17 @@ export function openPrivateJwk(sealed: string): JWK {
   return JSON.parse(plain.toString('utf8')) as JWK;
 }
 
+/** Whether a sealed private half opens under the current secret (one sealed under an earlier secret does not). */
+const opens = (sealed: string | null): boolean => {
+  if (sealed === null) return false;
+  try {
+    openPrivateJwk(sealed);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /** The public members of an RSA JWK, as published. */
 const publicMembers = (jwk: JWK, kid: string): JWK => ({
   kty: jwk.kty,
@@ -83,7 +94,7 @@ export interface ToolKeyView {
   createdAt: Date;
   signsFrom: Date;
   retiredAt: Date | null;
-  /** Whether its private half is still stored. */
+  /** Whether its private half is stored and opens under the current secret. */
   canSign: boolean;
 }
 
@@ -100,7 +111,7 @@ const toView = (row: {
   createdAt: row.created_at,
   signsFrom: row.signs_from,
   retiredAt: row.retired_at,
-  canSign: row.private_key !== null,
+  canSign: opens(row.private_key),
 });
 
 export async function listToolKeys(db: ToolKeyDb = getPrisma()): Promise<ToolKeyView[]> {
@@ -109,12 +120,13 @@ export async function listToolKeys(db: ToolKeyDb = getPrisma()): Promise<ToolKey
 }
 
 /**
- * Makes a key: the first one may sign at once. While another key is current
- * (stored private half, no `retired_at`), the new one may sign after
+ * Makes a key. While another key is current (no `retired_at`, and a private
+ * half that opens under the current secret), the new one may sign after
  * TOOL_KEY_CACHE_WAIT_MS and every older key retires at that moment (a
- * rotation); the private halves of keys already retired are deleted. All in
- * one transaction, with the platform row when `audit` is given (all or
- * nothing).
+ * rotation). Otherwise (the first key, or none that can sign, as after a
+ * secret change) the new key may sign at once and the older keys retire at
+ * once. The private halves of keys retired by then are deleted. All in one
+ * transaction, with the platform row when `audit` is given (all or nothing).
  */
 export async function createToolKey(
   { audit, now = new Date() }: { audit?: PlatformAuditRow; now?: Date } = {},
@@ -127,10 +139,11 @@ export async function createToolKey(
   const kid = randomUUID();
   const publicJwk = publicMembers(await exportJWK(publicKey), kid);
   const privateJwk = { ...(await exportJWK(privateKey)), kid, alg: 'RS256' };
-  const signer = await db.ltiToolKey.findFirst({
+  const current = await db.ltiToolKey.findMany({
     where: { private_key: { not: null }, retired_at: null },
-    select: { id: true },
+    select: { private_key: true },
   });
+  const signer = current.some(k => opens(k.private_key));
   const signsFrom = signer ? new Date(now.getTime() + TOOL_KEY_CACHE_WAIT_MS) : now;
   const [row] = await db.$transaction([
     db.ltiToolKey.create({

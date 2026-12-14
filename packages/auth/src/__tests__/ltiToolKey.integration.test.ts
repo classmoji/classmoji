@@ -140,4 +140,32 @@ describe.skipIf(!RUN)('LTI tool keys (real database)', async () => {
       })
     ).rejects.toThrow();
   });
+
+  it('a second rotation within a day retires the waiting key and leaves the earlier retirement', async () => {
+    const third = (await keys.listToolKeys()).find(k => !k.retiredAt)!;
+    const at = new Date(third.createdAt.getTime() + HOUR);
+    const fourth = await keys.createToolKey({ now: at });
+    const rows = new Map((await db.ltiToolKey.findMany({})).map(r => [r.kid, r]));
+    expect(rows.get(third.kid)?.retired_at?.getTime()).toBe(fourth.signsFrom.getTime());
+    expect(rows.get(second.kid)?.retired_at?.getTime()).toBe(third.signsFrom.getTime());
+  });
+
+  it('after a secret change no key can sign, so a new key signs at once and the old ones retire', async () => {
+    const original = process.env.BETTER_AUTH_SECRET;
+    process.env.BETTER_AUTH_SECRET = 'a-different-secret-for-the-tool-key-test!';
+    try {
+      expect((await keys.listToolKeys()).some(k => k.canSign)).toBe(false);
+      const at = new Date(t0.getTime() + 10 * 24 * HOUR);
+      const fresh = await keys.createToolKey({ now: at });
+      expect(fresh.signsFrom.getTime()).toBe(at.getTime());
+      expect(fresh.canSign).toBe(true);
+      const others = await db.ltiToolKey.findMany({ where: { kid: { not: fresh.kid } } });
+      for (const row of others) {
+        expect(row.retired_at!.getTime()).toBeLessThanOrEqual(at.getTime());
+        expect(row.private_key).toBeNull();
+      }
+    } finally {
+      process.env.BETTER_AUTH_SECRET = original;
+    }
+  });
 });
