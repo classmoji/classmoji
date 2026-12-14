@@ -26,7 +26,13 @@ import { quizzesVisible } from './entitlement.service.ts';
 import { isLearnerLaunch, isPrincipalInstructor, type LaunchClaims } from './ltiClaims.ts';
 import { queueGradeSync, type GradeSyncScope } from './ltiGradeQueue.ts';
 import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
-import { installApiOrigin, LTI_ADMINS_ONLY, ltiUserKey, platformStamp } from './lti.service.ts';
+import {
+  classmojiAccountsReady,
+  installApiOrigin,
+  LTI_ADMINS_ONLY,
+  ltiUserKey,
+  platformStamp,
+} from './lti.service.ts';
 import { endLaunchSessions } from './sessionEpoch.ts';
 import { userHoldsStaffPowers } from './staffPowers.ts';
 
@@ -77,6 +83,13 @@ export const LTI_LIMITS = {
   login_ip: { windowSeconds: 60, max: 600 },
   launch_ip: { windowSeconds: 60, max: 600 },
   launch_install: { windowSeconds: 60, max: 3000 },
+  /** `link` code sends per LMS user key. */
+  link_send_key: { windowSeconds: 3600, max: 10 },
+  /** `link` code sends per install: past it the admins are alerted; nothing is refused. */
+  link_send_install: { windowSeconds: 3600, max: 2000 },
+  /** Link notices per LMS user key and per address (an HMAC of it). */
+  link_notice_key: { windowSeconds: 24 * 3600, max: 5 },
+  link_notice_address: { windowSeconds: 24 * 3600, max: 5 },
 } as const;
 export type LtiLimitKind = keyof typeof LTI_LIMITS;
 
@@ -121,7 +134,7 @@ export async function useNonce(nonce: string, expiresAt: Date, db: Db = getPrism
 export const TICKET_TTL_MS = 2 * 60 * 1000;
 export const STATE_TTL_MS = 10 * 60 * 1000;
 
-type StateKind = 'ticket' | 'bind' | 'continue-as' | 'staff-landing';
+type StateKind = 'ticket' | 'bind' | 'continue-as' | 'staff-landing' | 'link' | 'join' | 'staff';
 
 const identifierFor = (kind: StateKind, id: string) => `lti:${kind}:${ltiHmac(kind, id)}`;
 
@@ -181,6 +194,25 @@ export async function readState<T extends Record<string, unknown>>(
   } catch {
     return null;
   }
+}
+
+/**
+ * Replaces the data of a state the browser's binding holds, keeping its id
+ * and expiry. False when it is gone, expired or bound to another browser.
+ */
+export async function rewriteState(
+  kind: StateKind,
+  id: string,
+  binding: string,
+  data: Record<string, unknown>,
+  db: Db = getPrisma()
+): Promise<boolean> {
+  if (!(await readState(kind, id, binding, { consume: false }, db))) return false;
+  const { count } = await db.verification.updateMany({
+    where: { identifier: identifierFor(kind, id), expires_at: { gt: new Date() } },
+    data: { value: JSON.stringify({ binding: ltiHmac('binding', binding), data }) },
+  });
+  return count === 1;
 }
 
 /** Deletes a state (a screen finished or refused). */
@@ -299,7 +331,10 @@ export type NoticeReason =
   | 'lms_unreachable'
   | 'busy'
   | 'refused'
-  | 'staff_account';
+  | 'staff_account'
+  | 'reported'
+  | 'not_joined'
+  | 'signed_in_as_other';
 
 /** Who the browser is, as the continue step sees it. */
 export interface LaunchViewer {
@@ -326,12 +361,24 @@ export type LaunchOutcome =
     }
   | { kind: 'staff'; classroomId: string; classroomSlug: string; endConfined: boolean }
   | { kind: 'continue_as'; targetName: string }
-  | { kind: 'open'; userId: string | null; test: boolean; linkId: string };
+  | { kind: 'open'; userId: string | null; test: boolean; linkId: string }
+  /** Classmoji accounts: no account pairs with this LMS user here yet. */
+  | { kind: 'link'; linkId: string; classroomId: string; userKey: string }
+  /** Classmoji accounts: the key's linked account is not in this classroom yet. */
+  | { kind: 'join'; linkId: string; userId: string; classroomId: string; userKey: string }
+  /** Classmoji accounts: the linked account holds staff powers (never a launch session). */
+  | { kind: 'staff_powers'; userId: string; classroomSlug: string };
 
 /** The ids a resolved, approved launch reaches (the course link's, never `custom`'s). */
 interface ResolvedLink {
   id: string;
-  classroom: { id: string; slug: string; status: string; is_archived: boolean };
+  classroom: {
+    id: string;
+    slug: string;
+    status: string;
+    is_archived: boolean;
+    lti_learner_accounts: LearnerAccountsMode | null;
+  };
   install: { id: string; prerollout_user_keys: string[] };
   embedded: boolean;
   test_student_id: string | null;
@@ -423,7 +470,16 @@ export async function decideLaunch(
           ? null
           : claims.roles.testUser
             ? resolved.test_student_id
-            : (await pairedUser(link.classroom_id, userKey, db)).userId;
+            : resolved.classroom.lti_learner_accounts
+              ? (
+                  await pairedUser(
+                    link.classroom_id,
+                    userKey,
+                    resolved.classroom.lti_learner_accounts,
+                    db
+                  )
+                ).userId
+              : null;
       return classNotOpen(refused);
     }
   }
@@ -438,6 +494,11 @@ export async function decideLaunch(
     };
   }
 
+  // The classroom's approved mode decides which pairing the launch reads; a
+  // Classmoji-accounts classroom links only on a `canvas` platform.
+  const mode = resolved.classroom.lti_learner_accounts;
+  if (!launchModeHolds(mode, platform.kind)) return { kind: 'notice', reason: 'not_set_up' };
+
   // Blocked by key (the user's own block is checked once the user is known,
   // and again inside the enrolment's locks).
   const keyBlock = await db.ltiLaunchBlock.findFirst({
@@ -450,10 +511,11 @@ export async function decideLaunch(
   // every staffer, so never anyone's own account), the classroom pairing, the
   // key's launch-only account, or one made at the enrolment (null here).
   let userId: string | null;
+  let pairedHere = false;
   if (claims.roles.testUser) {
     userId = resolved.test_student_id;
   } else {
-    const pairing = await pairedUser(link.classroom_id, userKey, db);
+    const pairing = await pairedUser(link.classroom_id, userKey, mode!, db);
     // Before rollout, a key with no pairing here is linked or made only when listed.
     if (
       !pairing.paired &&
@@ -463,6 +525,7 @@ export async function decideLaunch(
       return { kind: 'notice', reason: 'not_set_up' };
     }
     userId = pairing.userId;
+    pairedHere = pairing.paired;
   }
   if (userId) {
     const userBlock = await db.ltiLaunchBlock.findFirst({
@@ -479,6 +542,28 @@ export async function decideLaunch(
     !(userId && (await holdsStudentRow(userId, link.classroom_id, db)))
   ) {
     return classNotOpen(userId);
+  }
+
+  if (mode === 'classmoji' && !claims.roles.testUser) {
+    // No account pairs with this LMS user here: the link screen.
+    if (!userId) {
+      return { kind: 'link', linkId: link.id, classroomId: link.classroom_id, userKey };
+    }
+    // A launch-only account never pairs in a Classmoji-accounts classroom.
+    const user = await db.user.findUnique({
+      where: { id: userId },
+      select: { lti_created_at: true },
+    });
+    if (!user || user.lti_created_at) return { kind: 'notice', reason: 'refused' };
+    // Staff and launch sessions never meet.
+    if (await userHoldsStaffPowers(userId, db)) {
+      return { kind: 'staff_powers', userId, classroomSlug: link.classroom.slug };
+    }
+    // The key's linked account, not in this classroom yet: the Join screen
+    // (it names the account before any staff of this class sees it).
+    if (!pairedHere && !(await isAcceptedStudent(link.classroom_id, userId, db))) {
+      return { kind: 'join', linkId: link.id, userId, classroomId: link.classroom_id, userKey };
+    }
   }
 
   // Never a silent swap: a browser signed in as someone else is asked first.
@@ -514,25 +599,78 @@ const holdsAcceptedOwner = async (userId: string, classroomId: string, db: Db | 
 /** The test student's name (one per course link). */
 export const TEST_STUDENT_NAME = 'Test student';
 
+/** A classroom's learner-account mode (`classrooms.lti_learner_accounts`). */
+export type LearnerAccountsMode = 'lms_only' | 'classmoji';
+
+/**
+ * Whether a learner launch may use the classroom's mode on this platform: a
+ * mode is set (an approved link set it), and Classmoji accounts only on a
+ * `canvas` platform.
+ */
+export function launchModeHolds(
+  mode: LearnerAccountsMode | null | undefined,
+  kind: LtiPlatformKind
+): boolean {
+  if (mode === 'lms_only') return true;
+  return mode === 'classmoji' && kind === 'canvas';
+}
+
+/** The Account provider of each mode's pairing: one launch-only and one linked account per key. */
+export const PAIRING_PROVIDER: Record<LearnerAccountsMode, 'lti' | 'lti-linked'> = {
+  lms_only: 'lti',
+  classmoji: 'lti-linked',
+};
+
 /**
  * The user `userKey` opens in the classroom: its pairing there (`paired`),
- * else the key's launch-only account (the `lti` Account), else none.
+ * else the key's account for the classroom's mode (the `lti` Account on an
+ * LMS-only classroom, the `lti-linked` one on a Classmoji-accounts
+ * classroom), else none. A Classmoji-accounts pairing an undo or a report
+ * cleared reads as none, without the key's linked Account, so the next launch
+ * links again.
  */
-async function pairedUser(
+export async function pairedUser(
   classroomId: string,
   userKey: string,
-  db: Db | Tx
+  mode: LearnerAccountsMode,
+  db: Db | Tx = getPrisma()
 ): Promise<{ userId: string | null; paired: boolean }> {
   const identity = await db.ltiClassroomIdentity.findUnique({
     where: { classroom_id_user_key: { classroom_id: classroomId, user_key: userKey } },
     select: { user_id: true },
   });
   if (identity?.user_id) return { userId: identity.user_id, paired: true };
+  if (identity && mode === 'classmoji') return { userId: null, paired: false };
   const account = await db.account.findFirst({
-    where: { provider_id: 'lti', account_id: userKey },
+    where: { provider_id: PAIRING_PROVIDER[mode], account_id: userKey },
     select: { user_id: true },
   });
   return { userId: account?.user_id ?? null, paired: false };
+}
+
+const ROLE_ORDER = ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'] as const;
+
+/** The user's highest role in the classroom (STUDENT when they hold none there). */
+async function highestRoleIn(classroomId: string, userId: string, db: Db | Tx) {
+  const rows = await db.classroomMembership.findMany({
+    where: { classroom_id: classroomId, user_id: userId },
+    select: { role: true },
+  });
+  return ROLE_ORDER.find(role => rows.some(row => row.role === role)) ?? 'STUDENT';
+}
+
+/** Whether the user is an accepted STUDENT of the classroom. */
+export async function isAcceptedStudent(classroomId: string, userId: string, db: Db | Tx) {
+  const row = await db.classroomMembership.findFirst({
+    where: {
+      classroom_id: classroomId,
+      user_id: userId,
+      role: 'STUDENT',
+      has_accepted_invite: true,
+    },
+    select: { id: true },
+  });
+  return row !== null;
 }
 
 /** Classrooms the user owns that may take a course link: active, not archived, not an example. */
@@ -742,9 +880,48 @@ export interface BindState extends Record<string, unknown> {
 }
 
 /**
- * The modes a bind into each classroom may request, as its screen offers
- * them: the classroom's mode, else its pending links' mode, else LMS only (the
- * only mode until Classmoji accounts are built).
+ * The mode in force for a bind into each classroom: the classroom's mode,
+ * else its pending links' mode, else null (the bind chooses).
+ */
+export async function modesInForce(classroomIds: string[], db: Db | Tx = getPrisma()) {
+  const [classrooms, pending] = await Promise.all([
+    db.classroom.findMany({
+      where: { id: { in: classroomIds } },
+      select: { id: true, lti_learner_accounts: true },
+    }),
+    db.ltiCourseLink.findMany({
+      where: { classroom_id: { in: classroomIds }, approved_at: null },
+      select: { classroom_id: true, learner_accounts: true },
+    }),
+  ]);
+  const modes: Record<string, LearnerAccountsMode | null> = {};
+  for (const id of classroomIds) {
+    const set = classrooms.find(c => c.id === id)?.lti_learner_accounts;
+    const requested = pending.find(p => p.classroom_id === id)?.learner_accounts;
+    modes[id] = set ?? requested ?? null;
+  }
+  return modes;
+}
+
+/**
+ * The modes a bind screen offers for each classroom: the mode in force when
+ * there is one; else, on a `canvas` platform once Classmoji accounts may be
+ * chosen, LMS only and Classmoji accounts; else LMS only.
+ */
+export async function bindOffers(
+  classroomIds: string[],
+  kind: LtiPlatformKind,
+  db: Db | Tx = getPrisma()
+): Promise<Record<string, LearnerAccountsMode[]>> {
+  const inForce = await modesInForce(classroomIds, db);
+  const free: LearnerAccountsMode[] =
+    kind === 'canvas' && classmojiAccountsReady() ? ['lms_only', 'classmoji'] : ['lms_only'];
+  return Object.fromEntries(classroomIds.map(id => [id, inForce[id] ? [inForce[id]!] : free]));
+}
+
+/**
+ * The single mode a bind into each classroom shows when one is in force,
+ * else LMS only (kept for callers that show one mode).
  */
 export async function bindModes(classroomIds: string[], db: Db | Tx = getPrisma()) {
   const [classrooms, pending] = await Promise.all([
@@ -816,9 +993,18 @@ export async function bindCourse(
       return { refused: 'not_set_up' as const };
     }
     if (!install.platform.replay_checked_at) return { refused: 'not_set_up' as const };
-    const inForce = (await bindModes([classroomId], tx))[classroomId];
-    if (inForce !== mode) return { refused: 'mode_changed' as const };
-    if (mode === 'classmoji' && install.platform.kind !== 'canvas') {
+    // The classroom's mode, else its pending links' mode, decides; with
+    // neither, the bind chooses among what its screen offered.
+    const inForce = (await modesInForce([classroomId], tx))[classroomId];
+    // A screen that showed one mode in force, when none is now (or another
+    // is), is shown again with what holds now.
+    if (inForce ? inForce !== mode : offered.length === 1 && offered[0] !== 'lms_only') {
+      return { refused: 'mode_changed' as const };
+    }
+    if (
+      mode === 'classmoji' &&
+      (install.platform.kind !== 'canvas' || (!inForce && !classmojiAccountsReady()))
+    ) {
       return { refused: 'mode_not_offered' as const };
     }
     if (await approvedLinkFor(claims, state.tenant, tx))
@@ -875,15 +1061,33 @@ export type OpenRefusal =
   | 'class_not_open'
   | 'ask_instructor'
   | 'refused'
-  | 'staff_account';
+  | 'staff_account'
+  | 'needs_join'
+  | 'other_identity';
 
 export interface OpenedSession {
   userId: string;
-  sessionId: string;
+  /** Null when the browser's own full session for this user was kept. */
+  sessionId: string | null;
   token: string;
   expiresAt: Date;
   classroomId: string;
   path: string;
+  /** Classmoji accounts: a staff user was linked and opens no launch session. */
+  staff?: { classroomSlug: string };
+}
+
+/** What a Classmoji-accounts open adds to a launch's. */
+export interface LinkedOpenOptions {
+  /**
+   * The link's confirm: point the key's `lti-linked` Account at this user and
+   * fill the classroom pairing (the key must not pair with anyone here).
+   */
+  pairWith?: string;
+  /** The Join screen was accepted for the key's linked account. */
+  joined?: boolean;
+  /** The browser holds a full session for this user the link flow did not make: keep it. */
+  keepSessionOf?: string | null;
 }
 
 /**
@@ -905,7 +1109,7 @@ export async function openLaunch(
     token: string;
     ip: string | null;
     userAgent: string | null;
-  },
+  } & LinkedOpenOptions,
   db: Db = getPrisma()
 ): Promise<OpenedSession | { refused: OpenRefusal }> {
   // The course's test student is made, once, in its own short transaction: a
@@ -971,7 +1175,16 @@ async function enrolOnce(
     token,
     ip,
     userAgent,
-  }: { linkId: string; test: boolean; token: string; ip: string | null; userAgent: string | null },
+    pairWith,
+    joined,
+    keepSessionOf,
+  }: {
+    linkId: string;
+    test: boolean;
+    token: string;
+    ip: string | null;
+    userAgent: string | null;
+  } & LinkedOpenOptions,
   madeTestStudent: boolean,
   db: Db
 ): Promise<OpenedSession | { refused: OpenRefusal } | 'retry'> {
@@ -1004,6 +1217,12 @@ async function enrolOnce(
       const platform = link.platform as unknown as LaunchPlatform;
       const userKey = ltiUserKey(platform, claims.sub, platform.multi_tenant ? link.tenant : null);
       const classroomId = link.classroom_id;
+      // The mode, read under the locks: it decides which pairing is read, and
+      // a Classmoji-accounts classroom never makes or reads a launch-only one.
+      const mode = link.classroom.lti_learner_accounts;
+      if (!launchModeHolds(mode, platform.kind)) return { refused: 'not_set_up' as const };
+      const linked = mode === 'classmoji' && !test;
+      if (!linked && (pairWith || joined)) return { refused: 'refused' as const };
       // A LOCKED or archived class: members only, decided before anyone, any
       // account or any identity is made.
       const membersOnly = !classroomTakesNewcomers(link.classroom);
@@ -1012,6 +1231,7 @@ async function enrolOnce(
 
       let userId: string;
       let createdUser = false;
+      let pairedHere = false;
       if (test) {
         if (await notMember(link.test_student_id)) return { refused: 'class_not_open' as const };
         if (!link.test_student_id) return { refused: 'not_set_up' as const };
@@ -1021,10 +1241,13 @@ async function enrolOnce(
         // The lock order is the user's, then the key's (ltiLocks.ts), as the
         // removal block takes them. The pairing is read first without a lock,
         // then again under both; a pairing that moved in between starts over.
-        const seen = await pairedUser(classroomId, userKey, tx);
-        if (seen.userId) await lockClassroomUser(tx, classroomId, seen.userId);
+        const seen = await pairedUser(classroomId, userKey, mode!, tx);
+        // The confirm's user is locked in place of the key's earlier account:
+        // the key must not pair with anyone here, so no other user's lock matters.
+        const lockUser = pairWith ?? seen.userId;
+        if (lockUser) await lockClassroomUser(tx, classroomId, lockUser);
         await lockClassroomUserKey(tx, classroomId, userKey);
-        const pairing = await pairedUser(classroomId, userKey, tx);
+        const pairing = await pairedUser(classroomId, userKey, mode!, tx);
         if (pairing.userId !== seen.userId) return { retry: true as const };
         if (
           !pairing.paired &&
@@ -1033,9 +1256,28 @@ async function enrolOnce(
         ) {
           return { refused: 'not_set_up' as const };
         }
-        if (await notMember(pairing.userId)) return { refused: 'class_not_open' as const };
-        if (pairing.userId) {
+        if (pairWith) {
+          // The confirm links only a key that pairs with nobody here.
+          if (pairing.paired) return { refused: 'refused' as const };
+          // Members only: a staff member of this class links too (no STUDENT
+          // row is made for one).
+          if (
+            membersOnly &&
+            (await tx.classroomMembership.count({
+              where: { classroom_id: classroomId, user_id: pairWith },
+            })) === 0
+          ) {
+            return { refused: 'class_not_open' as const };
+          }
+          userId = pairWith;
+        } else if (await notMember(pairing.userId)) {
+          return { refused: 'class_not_open' as const };
+        } else if (pairing.userId) {
           userId = pairing.userId;
+          pairedHere = pairing.paired;
+        } else if (linked) {
+          // Classmoji accounts: no account is made by a launch.
+          return { refused: 'not_set_up' as const };
         } else {
           const user = await tx.user.create({
             data: { name: claims.name ?? 'Learner', lti_created_at: new Date() },
@@ -1064,20 +1306,48 @@ async function enrolOnce(
       });
       if (blocked) return { refused: 'ask_instructor' as const };
 
-      // A launch-only account never holds staff powers; refuse if one does.
+      // Each mode's account only: a launch-only account on an LMS-only link
+      // (and the test student), a regular account on a Classmoji-accounts one.
       const account = await tx.user.findUnique({
         where: { id: userId },
         select: { lti_created_at: true },
       });
-      if (!account?.lti_created_at) return { refused: 'refused' as const };
-      if (await userHoldsStaffPowers(userId, tx)) return { refused: 'staff_account' as const };
+      if (!account || Boolean(account.lti_created_at) === linked) {
+        return { refused: 'refused' as const };
+      }
+      const staff = await userHoldsStaffPowers(userId, tx);
+      if (staff && !(linked && pairWith)) return { refused: 'staff_account' as const };
 
       if (!test) {
         const otherKey = await tx.ltiClassroomIdentity.findFirst({
           where: { classroom_id: classroomId, user_id: userId, user_key: { not: userKey } },
           select: { id: true },
         });
-        if (otherKey) return { refused: 'refused' as const };
+        if (otherKey)
+          return { refused: linked ? ('other_identity' as const) : ('refused' as const) };
+        if (linked && pairWith) {
+          // The confirm: the key's linked account is this user (one per key),
+          // and the classroom pairing names them.
+          await tx.account.upsert({
+            where: {
+              provider_id_account_id: { provider_id: 'lti-linked', account_id: userKey },
+            },
+            create: { user_id: userId, provider_id: 'lti-linked', account_id: userKey },
+            update: { user_id: userId },
+          });
+          await tx.ltiClassroomIdentity.upsert({
+            where: { classroom_id_user_key: { classroom_id: classroomId, user_key: userKey } },
+            create: { classroom_id: classroomId, user_id: userId, user_key: userKey },
+            update: { user_id: userId, undone_at: null, first_launch_at: new Date() },
+          });
+          // A staff user is linked and goes on as staff: no STUDENT row, no launch session.
+          if (staff) return { staffLinked: true as const, userId, link };
+        } else if (linked && !pairedHere && !joined) {
+          // The key's linked account joins a new classroom only through the Join screen.
+          if (!(await isAcceptedStudent(classroomId, userId, tx))) {
+            return { refused: 'needs_join' as const };
+          }
+        }
         const otherCourseUser = await tx.ltiCourseIdentity.findFirst({
           where: {
             course_link_id: link.id,
@@ -1127,8 +1397,22 @@ async function enrolOnce(
         acceptedNow = true;
       }
 
-      const sessionId = randomUUID();
       const expiresAt = new Date(Date.now() + CONFINED_SESSION_TTL_MS);
+      // A full session the browser holds for this same user, made outside the
+      // link flow, is kept: it opens the class as it is.
+      if (linked && keepSessionOf === userId) {
+        return {
+          userId,
+          sessionId: null,
+          expiresAt,
+          classroomId,
+          membershipId,
+          acceptedNow,
+          createdUser,
+          link,
+        };
+      }
+      const sessionId = randomUUID();
       await tx.session.create({
         data: {
           id: sessionId,
@@ -1156,13 +1440,54 @@ async function enrolOnce(
     },
     { timeout: 15_000 }
   );
-  if (outcome.retry) return 'retry';
-  if (outcome.refused) return { refused: outcome.refused };
+  if ('retry' in outcome) return 'retry';
+  if ('refused' in outcome && outcome.refused) return { refused: outcome.refused };
+  if (pairWith) {
+    // The link: the learner, as their own actor, paired their LMS identity with this account.
+    await recordForActor(
+      {
+        userId: outcome.userId,
+        role:
+          'staffLinked' in outcome
+            ? await highestRoleIn(outcome.link.classroom_id, outcome.userId, db)
+            : 'STUDENT',
+        tool: 'lti:link',
+      },
+      {
+        classroomId: 'staffLinked' in outcome ? outcome.link.classroom_id : outcome.classroomId,
+        resourceType: 'LTI_CONNECTION',
+        resourceId: outcome.userId,
+        action: 'CREATE',
+        data: {
+          kind: 'pairing',
+          user_id: outcome.userId,
+          course_link_id: outcome.link.id,
+          staff: 'staffLinked' in outcome,
+        },
+      }
+    );
+  }
+  if ('staffLinked' in outcome) {
+    return {
+      userId: outcome.userId,
+      sessionId: null,
+      token,
+      expiresAt: new Date(),
+      classroomId: outcome.link.classroom_id,
+      path: `/student/${encodeURIComponent(outcome.link.classroom.slug)}`,
+      staff: { classroomSlug: outcome.link.classroom.slug },
+    };
+  }
 
   // The learner is their own actor. A membership made, or turned accepted,
   // is a row; so is every Student View launch, so each staffer behind the
   // test student is named by the platform's act-as field.
-  const actor = { userId: outcome.userId, role: 'STUDENT' as const, tool: 'lti:launch' };
+  const actor = {
+    userId: outcome.userId,
+    role: 'STUDENT' as const,
+    tool: pairWith ? 'lti:link' : joined ? 'lti:join' : 'lti:launch',
+  };
+  const via = pairWith ? { via: 'link' } : joined ? { via: 'join' } : {};
   const testData = test ? { test_student: true, acting_id: claims.actingId } : {};
   if (outcome.membershipId) {
     await recordForActor(actor, {
@@ -1170,7 +1495,12 @@ async function enrolOnce(
       resourceType: 'CLASSROOM_MEMBERSHIP',
       resourceId: outcome.userId,
       action: 'CREATE',
-      data: { course_link_id: outcome.link.id, new_account: outcome.createdUser, ...testData },
+      data: {
+        course_link_id: outcome.link.id,
+        new_account: outcome.createdUser,
+        ...via,
+        ...testData,
+      },
     });
   } else if (outcome.acceptedNow) {
     await recordForActor(actor, {
@@ -1178,7 +1508,7 @@ async function enrolOnce(
       resourceType: 'CLASSROOM_MEMBERSHIP',
       resourceId: outcome.userId,
       action: 'UPDATE',
-      data: { course_link_id: outcome.link.id, has_accepted_invite: true, ...testData },
+      data: { course_link_id: outcome.link.id, has_accepted_invite: true, ...via, ...testData },
     });
   } else if (test) {
     await recordForActor(actor, {
@@ -1431,6 +1761,8 @@ export interface ConfinedSessionInfo {
   courseLinkId: string;
   userKey: string | null;
   embedded: boolean;
+  /** Its user is a launch-only account (else a Classmoji account linked in a Classmoji-accounts classroom). */
+  launchOnly: boolean;
 }
 
 /**
@@ -1438,7 +1770,9 @@ export interface ConfinedSessionInfo {
  * gone or expired, its course link, install or platform switched off or
  * unapproved, the classroom unpublished, its user no longer an accepted STUDENT
  * there or named by a removal's block, or its user holding staff powers
- * anywhere (a staff role granted ends it).
+ * anywhere (a staff role granted ends it). Its user is a launch-only account,
+ * or, in a Classmoji-accounts classroom on a `canvas` platform, the account
+ * the session's LMS user still pairs with there (an undo or a report ends it).
  */
 export async function liveConfinedSession(
   sessionId: string,
@@ -1453,6 +1787,7 @@ export async function liveConfinedSession(
       lti_classroom_id: true,
       lti_course_link_id: true,
       lti_user_key: true,
+      lti_link_nonce: true,
       lti_course_link: {
         select: {
           embedded: true,
@@ -1460,13 +1795,16 @@ export async function liveConfinedSession(
           disabled_at: true,
           classroom_id: true,
           install: { select: { approved_at: true, disabled_at: true } },
-          platform: { select: { disabled_at: true } },
+          platform: { select: { disabled_at: true, kind: true, replay_checked_at: true } },
         },
       },
-      lti_classroom: { select: { slug: true, status: true } },
+      lti_classroom: { select: { slug: true, status: true, lti_learner_accounts: true } },
       user: { select: { lti_created_at: true } },
     },
   });
+  // A link session (the link screen's sign-in) is never a launch session:
+  // only the link flow's own endpoints read it (ltiLink.service.ts).
+  if (row?.lti_link_nonce) return null;
   if (row?.lti_classroom_id) {
     // The membership removed, or a removal's block written: it no longer stands.
     const [membership, block] = await Promise.all([
@@ -1506,9 +1844,29 @@ export async function liveConfinedSession(
     link.install.disabled_at ||
     link.platform.disabled_at ||
     !canEnterClassroom({ status: row.lti_classroom.status, role: 'STUDENT' }) ||
-    !row.user.lti_created_at
+    !link.platform.replay_checked_at
   ) {
     return null;
+  }
+  const launchOnly = row.user.lti_created_at !== null;
+  if (!launchOnly) {
+    // A Classmoji account's launch session stands only while its pairing does.
+    if (
+      !launchModeHolds(row.lti_classroom.lti_learner_accounts, link.platform.kind) ||
+      row.lti_classroom.lti_learner_accounts !== 'classmoji' ||
+      !row.lti_user_key
+    ) {
+      return null;
+    }
+    const pairing = await db.ltiClassroomIdentity.findFirst({
+      where: {
+        classroom_id: row.lti_classroom_id,
+        user_key: row.lti_user_key,
+        user_id: row.user_id,
+      },
+      select: { id: true },
+    });
+    if (!pairing) return null;
   }
   if (await userHoldsStaffPowers(row.user_id, db)) return null;
   return {
@@ -1519,6 +1877,7 @@ export async function liveConfinedSession(
     courseLinkId: row.lti_course_link_id!,
     userKey: row.lti_user_key,
     embedded: link.embedded,
+    launchOnly,
   };
 }
 

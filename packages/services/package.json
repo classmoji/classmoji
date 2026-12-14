@@ -70,7 +70,9 @@
     "./lti-tool-key-seal": "./src/classmoji/ltiToolKeySeal.ts",
     "./lti-ags": "./src/classmoji/ltiAgs.ts",
     "./lti-grade-queue": "./src/classmoji/ltiGradeQueue.ts",
-    "./lti-passback": "./src/classmoji/ltiPassback.service.ts"
+    "./lti-passback": "./src/classmoji/ltiPassback.service.ts",
+    "./lti-link": "./src/classmoji/ltiLink.service.ts",
+    "./lti-pairing": "./src/classmoji/ltiPairing.service.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1136.0",

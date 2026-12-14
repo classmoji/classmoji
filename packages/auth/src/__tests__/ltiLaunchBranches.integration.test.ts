@@ -1016,7 +1016,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       // A session the launch opened first was ended by the removal.
       expect(await sessionsOf(user, classroom.id)).toHaveLength(0);
       if (!('refused' in opened)) {
-        expect(await db.session.findUnique({ where: { id: opened.sessionId } })).toBeNull();
+        expect(await db.session.findUnique({ where: { id: opened.sessionId! } })).toBeNull();
       }
     });
   });

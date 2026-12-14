@@ -23,6 +23,11 @@ vi.mock('@classmoji/services/lti-launch', async importOriginal => ({
   liveConfinedSession: (...a: unknown[]) => mocks.liveConfinedSession(...a),
   endSessionRow: (...a: unknown[]) => mocks.endSessionRow(...a),
 }));
+// No link session here (the LTI link screen's sign-in): every session read is a launch's.
+vi.mock('@classmoji/services/lti-link', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  isLinkSession: async () => false,
+}));
 
 vi.mock('better-auth', () => ({
   betterAuth: () => ({ api: { getSession: (...a: unknown[]) => mocks.getSession(...a) } }),

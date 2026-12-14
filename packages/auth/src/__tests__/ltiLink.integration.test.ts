@@ -1,0 +1,562 @@
+/**
+ * The LTI link screen (a Classmoji-accounts classroom on a `canvas`
+ * platform), on a real database against a fake platform, through the real
+ * handlers and the real exported `auth`:
+ *  - a learner launch with no pairing leads to the link screen (its state and
+ *    nonce cookie); out of mode (another platform kind, an LMS-only class) it
+ *    never does;
+ *  - each link endpoint refuses no session, another user's full session, a
+ *    confined session, a stale or foreign cookie, View as;
+ *  - a password sign-in naming the link screen makes a stamped link session
+ *    (its nonce mark, the state's expiry, no Max-Age, `dont_remember`) that
+ *    every other reader refuses; one naming a state the cookie doesn't hold,
+ *    and a sign-up there, are refused; their answers name no account;
+ *  - the code goes only to the signed-in account's verified address, and
+ *    only that user's code, under that state, verifies; the confirm pairs,
+ *    enrols, ends the link session and state, and sends the notices;
+ *  - every step runs the launch's branches again (a link switched off, the
+ *    platform's kind changed);
+ *  - the Join screen: join, don't join, "This isn't my account";
+ *  - a linked staff user gets no launch session.
+ *
+ *   DATABASE_URL=postgresql://…@localhost:5432/<scratch> npx vitest run src/__tests__/ltiLink.integration.test.ts
+ */
+
+import { randomBytes, randomUUID } from 'node:crypto';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { hashPassword } from 'better-auth/crypto';
+import { Jar, makeHarness, ROLE, RUN, WEBAPP, type FakeInstall } from './ltiHarness.ts';
+
+const keysByUrl = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('@classmoji/services/lti-fetch', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/services/lti-fetch')>()),
+  ltiFetchJson: vi.fn(async (url: string) => {
+    const keys = keysByUrl.get(url);
+    if (!keys) throw new Error('unreachable');
+    return keys;
+  }),
+}));
+
+// Codes and notices go out through Trigger's `send_email`: stand in for the client.
+const trigger = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ id: 'run_1' })));
+vi.mock('@trigger.dev/sdk', async importOriginal => {
+  const real = await importOriginal<typeof import('@trigger.dev/sdk')>();
+  return { ...real, tasks: { ...real.tasks, trigger } };
+});
+
+const PASSWORD = 'correct horse battery staple 42';
+
+describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
+  const h = makeHarness(keysByUrl);
+  const { db, launch: ltiLaunch, server } = await h.m();
+  const ltiLink = await import('@classmoji/services/lti-link');
+  const passwordHash = await hashPassword(PASSWORD);
+
+  let owner: { id: string };
+  let install: FakeInstall;
+  let classroom: { id: string; slug: string; name: string };
+  let courseKey: string;
+  let link: { id: string };
+  const SUBS: string[] = [];
+
+  afterAll(() => h.cleanup());
+  afterEach(() => trigger.mockClear());
+
+  /** A fresh learner `sub`, listed for rollout on the install. */
+  async function learner() {
+    const sub = `learner-${randomBytes(4).toString('hex')}`;
+    SUBS.push(await h.userKey(install.platform, sub));
+    await db.ltiInstall.update({ where: { id: install.id }, data: { prerollout_user_keys: SUBS } });
+    return sub;
+  }
+
+  /** A set-up Classmoji account with a password (address verified). */
+  async function account(options: { verified?: boolean; login?: string } = {}) {
+    const user = await h.createUser('Linker');
+    await db.user.update({
+      where: { id: user.id },
+      data: { emailVerified: options.verified ?? true },
+    });
+    await db.account.create({
+      data: {
+        user_id: user.id,
+        provider_id: 'credential',
+        account_id: user.id,
+        password: passwordHash,
+      },
+    });
+    if (options.login) {
+      await db.account.create({
+        data: {
+          user_id: user.id,
+          provider_id: 'github',
+          account_id: `gh-${randomUUID()}`,
+          username: options.login,
+        },
+      });
+    }
+    return db.user.findUniqueOrThrow({ where: { id: user.id } });
+  }
+
+  const where = (response: Response) => response.headers.get('location') ?? '';
+  const stateOf = (location: string) => new URL(location, WEBAPP).searchParams.get('state')!;
+  const linkCookie = (jar: Jar) => decodeURIComponent(jar.get('classmoji.lti_link') ?? '');
+
+  /** A launch to the link screen: the jar, its state id and nonce. */
+  async function toLinkScreen(sub: string, jar = new Jar()) {
+    const response = await h.launch(jar, install, { sub, email: 'claim@lms.example' });
+    expect(where(response)).toMatch(/^\/lti\/link\?state=/);
+    const stateId = stateOf(where(response));
+    const cookie = ltiLink.parseLinkCookie(linkCookie(jar));
+    expect(cookie?.stateId).toBe(stateId);
+    return { jar, stateId, nonce: cookie!.nonce };
+  }
+
+  /** better-auth's password sign-in from the link screen. */
+  async function signInFromLink(jar: Jar, email: string, stateId: string, password = PASSWORD) {
+    return h.postJson(jar, '/sign-in/email', {
+      email,
+      password,
+      callbackURL: `/lti/link?state=${stateId}`,
+    });
+  }
+
+  /** The 8-digit code of the last `send_email` to `to`. */
+  function lastCodeTo(to: string) {
+    const call = trigger.mock.calls
+      .filter(c => c[0] === 'send_email' && (c[1] as { to: string }).to === to)
+      .at(-1);
+    const html = (call?.[1] as { html?: string } | undefined)?.html ?? '';
+    return /letter-spacing:6px;">(\d{8})</.exec(html)?.[1] ?? null;
+  }
+
+  async function json(response: Response) {
+    return (await response.json()) as Record<string, unknown>;
+  }
+
+  beforeAll(async () => {
+    owner = await h.createUser('Link owner');
+    const platform = await h.createPlatform({ kind: 'canvas' });
+    install = await h.createInstall(platform, { registeredBy: owner.id });
+    classroom = await h.createClassroom(owner.id, { mode: 'classmoji', name: 'Linking 101' });
+    courseKey = (await h.claimsFor(install)).courseKey;
+    link = await h.createLink(install, classroom.id, {
+      courseKey,
+      boundBy: owner.id,
+      mode: 'classmoji',
+    });
+  });
+
+  describe('where a launch leads', () => {
+    it('a learner with no pairing gets the link screen, with a state and a nonce cookie', async () => {
+      const sub = await learner();
+      const { jar, stateId, nonce } = await toLinkScreen(sub);
+      const state = await ltiLink.readLink(stateId, nonce);
+      expect(state?.classroomId).toBe(classroom.id);
+      expect(state?.linkId).toBe(link.id);
+      // Bound to the nonce: another browser's cookie reads nothing.
+      expect(await ltiLink.readLink(stateId, randomBytes(32).toString('base64url'))).toBeNull();
+      expect(jar.sessionToken()).toBeNull();
+    });
+
+    it('a Classmoji-accounts class on another platform kind never links', async () => {
+      const platform = await h.createPlatform({ kind: 'other' });
+      const other = await h.createInstall(platform, { registeredBy: owner.id });
+      const room = await h.createClassroom(owner.id, { mode: 'classmoji' });
+      await h.createLink(other, room.id, {
+        courseKey: (await h.claimsFor(other)).courseKey,
+        boundBy: owner.id,
+        mode: 'classmoji',
+      });
+      const sub = `x-${randomBytes(3).toString('hex')}`;
+      await db.ltiInstall.update({
+        where: { id: other.id },
+        data: { prerollout_user_keys: [await h.userKey(platform, sub)] },
+      });
+      const response = await h.launch(new Jar(), other, { sub });
+      expect(where(response)).toBe('/lti/notice?reason=not_set_up');
+    });
+  });
+
+  describe('the link session', () => {
+    it('a password sign-in naming the link screen is stamped and reaches nothing else', async () => {
+      const sub = await learner();
+      const user = await account();
+      const { jar, stateId, nonce } = await toLinkScreen(sub);
+      const response = await signInFromLink(jar, user.email!, stateId);
+      expect(response.status).toBe(200);
+      const token = jar.sessionToken()!;
+      const row = await db.session.findUniqueOrThrow({ where: { token } });
+      expect(row.lti_link_nonce).toBe(ltiLink.linkSessionMark(nonce));
+      expect(row.lti_classroom_id).toBe(classroom.id);
+      expect(row.lti_course_link_id).toBe(link.id);
+      expect(row.expires_at.getTime()).toBeLessThanOrEqual(Date.now() + ltiLink.LINK_STATE_TTL_MS);
+      // No lasting cookie, no cookie cache, and `dont_remember`.
+      const cookies = response.headers.getSetCookie();
+      const tokenCookie = cookies.filter(c => c.startsWith('classmoji.session_token=')).at(-1)!;
+      expect(tokenCookie).not.toMatch(/max-age/i);
+      expect(cookies.some(c => /^classmoji\.dont_remember=[^;]+/.test(c))).toBe(true);
+      expect(
+        cookies.some(c => c.startsWith('classmoji.session_data=') && !/max-age=0/i.test(c))
+      ).toBe(false);
+
+      // /get-session answers no session; other better-auth paths refuse it.
+      const got = await h.follow(jar, '/api/auth/get-session');
+      expect(await got.json()).toBeNull();
+      const renamed = await h.postJson(jar, '/update-user', { name: 'Renamed' });
+      expect(renamed.status).toBe(403);
+      expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).name).not.toBe(
+        'Renamed'
+      );
+      // The app's session reader sees no one, and leaves the row for the flow.
+      const request = new Request(`${WEBAPP}/`, { headers: { cookie: jar.header() } });
+      expect(await server.getAuthSession(request, { allowConfined: true })).toBeNull();
+      expect(await server.getAuthSession(request)).toBeNull();
+      expect(await ltiLaunch.liveConfinedSession(row.id)).toBeNull();
+      expect(await db.session.findUnique({ where: { id: row.id } })).not.toBeNull();
+    });
+
+    it('a sign-in naming a state the cookie does not hold is refused, and makes no session', async () => {
+      const sub = await learner();
+      const user = await account();
+      const { stateId } = await toLinkScreen(sub);
+      const stranger = new Jar();
+      const response = await signInFromLink(stranger, user.email!, stateId);
+      expect(response.status).toBe(403);
+      expect(stranger.sessionToken()).toBeNull();
+      expect(await db.session.count({ where: { user_id: user.id } })).toBe(0);
+    });
+
+    it('a sign-up from the link screen is refused', async () => {
+      const sub = await learner();
+      const { jar, stateId } = await toLinkScreen(sub);
+      const email = `new-${randomUUID()}@example.test`;
+      const response = await h.postJson(jar, '/sign-up/email', {
+        email,
+        password: PASSWORD,
+        name: 'New',
+        callbackURL: `/lti/link?state=${stateId}`,
+      });
+      expect(response.status).toBe(403);
+      expect(await db.user.count({ where: { email } })).toBe(0);
+    });
+
+    it('a wrong password answers the same bytes for an existing and a missing address', async () => {
+      const sub = await learner();
+      const user = await account();
+      const { jar, stateId } = await toLinkScreen(sub);
+      const existing = await signInFromLink(jar, user.email!, stateId, 'wrong password 123456');
+      const missing = await signInFromLink(
+        jar,
+        `nobody-${randomUUID()}@example.test`,
+        stateId,
+        'wrong password 123456'
+      );
+      expect(existing.status).toBe(missing.status);
+      expect(await existing.text()).toBe(await missing.text());
+    });
+  });
+
+  describe('the link endpoints refuse', () => {
+    it('no session, another user’s full session, a confined session, no cookie', async () => {
+      const sub = await learner();
+      const { jar, stateId } = await toLinkScreen(sub);
+      for (const path of ['/lti/link/code/send', '/lti/link/confirm']) {
+        const none = await json(await h.postJson(jar, path, { state: stateId }));
+        expect(none.refused).toBe('not_signed_in');
+      }
+      const verify = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: '12345678' })
+      );
+      expect(verify.refused).toBe('not_signed_in');
+
+      // A full session (not made by this link screen) is not the link session.
+      const other = await account();
+      await h.signIn(jar, other.id);
+      const full = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
+      expect(full.refused).toBe('not_signed_in');
+      expect(trigger).not.toHaveBeenCalled();
+
+      // A stale or foreign cookie: the state is not this browser's.
+      const stranger = new Jar();
+      const foreign = await json(
+        await h.postJson(stranger, '/lti/link/code/send', { state: stateId })
+      );
+      expect(foreign.refused).toBe('expired');
+    });
+
+    it('a link session of View as is never stamped', async () => {
+      const { linkStampFor } = await import('../lti/linkHooks.ts');
+      expect(await linkStampFor({ path: '/sign-in/email' }, { impersonated: true })).toBeNull();
+    });
+  });
+
+  describe('the code and the confirm', () => {
+    it('links the signed-in account: code to its address, confirm pairs, enrols and ends the flow', async () => {
+      const sub = await learner();
+      const user = await account({ login: `octo-${randomBytes(2).toString('hex')}` });
+      const { jar, stateId, nonce } = await toLinkScreen(sub);
+      await signInFromLink(jar, user.email!, stateId);
+      const linkToken = jar.sessionToken()!;
+
+      const sent = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
+      expect(sent.sent).toBe(true);
+      const code = lastCodeTo(user.email!);
+      expect(code).toMatch(/^\d{8}$/);
+
+      // Confirm before the code is refused, and keeps the flow going.
+      const early = await json(await h.postJson(jar, '/lti/link/confirm', { state: stateId }));
+      expect(early.refused).toBe('not_verified');
+
+      const wrong = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: '00000000' })
+      );
+      expect(wrong.refused).toBe('wrong_code');
+      const verified = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
+      );
+      expect(verified.verified).toBe(true);
+
+      const confirmed = await h.postJson(jar, '/lti/link/confirm', { state: stateId });
+      const body = await json(confirmed);
+      expect(typeof body.redirect).toBe('string');
+      const key = await h.userKey(install.platform, sub);
+      // The pairing, the linked Account, the enrolment.
+      expect(
+        await db.ltiClassroomIdentity.findFirst({
+          where: { classroom_id: classroom.id, user_key: key, user_id: user.id },
+        })
+      ).not.toBeNull();
+      expect(
+        await db.account.findFirst({
+          where: { provider_id: 'lti-linked', account_id: key, user_id: user.id },
+        })
+      ).not.toBeNull();
+      expect(
+        await db.classroomMembership.findFirst({
+          where: { classroom_id: classroom.id, user_id: user.id, role: 'STUDENT' },
+        })
+      ).toMatchObject({ has_accepted_invite: true });
+      // The link session, the state and its cookie end; a confined session opens.
+      expect(await db.session.findUnique({ where: { token: linkToken } })).toBeNull();
+      expect(await ltiLink.readLink(stateId, nonce)).toBeNull();
+      expect(jar.get('classmoji.lti_link')).toBeUndefined();
+      const confined = await db.session.findUniqueOrThrow({
+        where: { token: jar.sessionToken()! },
+      });
+      expect(confined.lti_classroom_id).toBe(classroom.id);
+      expect(confined.lti_link_nonce).toBeNull();
+      expect(await ltiLaunch.liveConfinedSession(confined.id)).toMatchObject({
+        userId: user.id,
+        launchOnly: false,
+      });
+      // Audited: the pairing and the membership.
+      const rows = await db.auditLog.findMany({
+        where: { classroom_id: classroom.id, user_id: user.id },
+        select: { action: true, data: true },
+      });
+      expect(rows.some(r => (r.data as { tool?: string }).tool === 'lti:link')).toBe(true);
+      // Notices: to the account's address and once to the claim.
+      const notices = trigger.mock.calls.filter(
+        c =>
+          c[0] === 'send_email' &&
+          String((c[1] as { subject: string }).subject).startsWith('A Classmoji account was linked')
+      );
+      expect(notices.map(c => (c[1] as { to: string }).to).sort()).toEqual(
+        ['claim@lms.example', user.email!].sort()
+      );
+      // Its next launch opens straight away.
+      const again = await h.launch(new Jar(), install, { sub });
+      expect(where(again)).toMatch(/^\/student\//);
+    });
+
+    it('only the user a code was sent to verifies it, and a code works only under its state', async () => {
+      const sub = await learner();
+      const alice = await account();
+      const bob = await account();
+      const { jar, stateId } = await toLinkScreen(sub);
+      await signInFromLink(jar, alice.email!, stateId);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const aliceCode = lastCodeTo(alice.email!)!;
+      // Bob signs in on the same link screen: Alice's code is not his.
+      await signInFromLink(jar, bob.email!, stateId);
+      const asBob = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: aliceCode })
+      );
+      expect(asBob.refused).toBe('wrong_code');
+      // A second launch's state: Alice's code from the first does not verify there.
+      const second = await toLinkScreen(sub);
+      await signInFromLink(second.jar, alice.email!, second.stateId);
+      await h.postJson(second.jar, '/lti/link/code/send', { state: second.stateId });
+      const foreign = await json(
+        await h.postJson(second.jar, '/lti/link/code/verify', {
+          state: second.stateId,
+          code: aliceCode,
+        })
+      );
+      expect(foreign.refused).toBe('wrong_code');
+    });
+
+    it('refuses an account with another LMS identity in the class, and an unfinished one', async () => {
+      const sub = await learner();
+      const user = await account();
+      await db.ltiClassroomIdentity.create({
+        data: {
+          classroom_id: classroom.id,
+          user_id: user.id,
+          user_key: `${install.platform.id}|other`,
+        },
+      });
+      const { jar, stateId } = await toLinkScreen(sub);
+      await signInFromLink(jar, user.email!, stateId);
+      const sent = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
+      expect(sent.refused).toBe('other_identity');
+      expect(trigger).not.toHaveBeenCalled();
+
+      const unfinished = await account({ verified: false });
+      const sub2 = await learner();
+      const two = await toLinkScreen(sub2);
+      const state = (await ltiLink.readLink(two.stateId, two.nonce))!;
+      const result = await ltiLink.sendLinkCode({
+        stateId: two.stateId,
+        nonce: two.nonce,
+        state,
+        userId: unfinished.id,
+      });
+      expect(result).toEqual({ refused: 'unfinished' });
+    });
+
+    it('runs the launch branches again: a link switched off, the platform kind changed', async () => {
+      const sub = await learner();
+      const user = await account();
+      const { jar, stateId } = await toLinkScreen(sub);
+      await signInFromLink(jar, user.email!, stateId);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const code = lastCodeTo(user.email!)!;
+      await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code });
+      await db.ltiCourseLink.update({ where: { id: link.id }, data: { disabled_at: new Date() } });
+      try {
+        const refused = await json(await h.postJson(jar, '/lti/link/confirm', { state: stateId }));
+        expect(refused).toMatchObject({ refused: 'not_set_up', final: true });
+        expect(jar.get('classmoji.lti_link')).toBeUndefined();
+        expect(
+          await db.ltiClassroomIdentity.count({
+            where: { classroom_id: classroom.id, user_id: user.id },
+          })
+        ).toBe(0);
+      } finally {
+        await db.ltiCourseLink.update({ where: { id: link.id }, data: { disabled_at: null } });
+      }
+
+      const sub2 = await learner();
+      const two = await toLinkScreen(sub2);
+      await signInFromLink(two.jar, user.email!, two.stateId);
+      await db.ltiPlatform.update({ where: { id: install.platform.id }, data: { kind: 'other' } });
+      try {
+        const refused = await json(
+          await h.postJson(two.jar, '/lti/link/code/send', { state: two.stateId })
+        );
+        expect(refused.refused).toBe('not_set_up');
+      } finally {
+        await db.ltiPlatform.update({
+          where: { id: install.platform.id },
+          data: { kind: 'canvas' },
+        });
+      }
+    });
+  });
+
+  describe('the Join screen', () => {
+    /** A learner already linked to `user` in this class; answers the key and sub. */
+    async function linkedLearner(user: { id: string }) {
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+      });
+      return { sub, key };
+    }
+
+    it('the key’s linked account not in the class: join enrols it', async () => {
+      const user = await account();
+      const { sub, key } = await linkedLearner(user);
+      const jar = new Jar();
+      const response = await h.launch(jar, install, { sub });
+      expect(where(response)).toMatch(/^\/lti\/join\?state=/);
+      const joined = await json(
+        await h.postJson(jar, '/lti/join', { state: stateOf(where(response)), choice: 'join' })
+      );
+      expect(String(joined.redirect)).toMatch(/^\/student\//);
+      expect(
+        await db.ltiClassroomIdentity.findFirst({
+          where: { classroom_id: classroom.id, user_key: key, user_id: user.id },
+        })
+      ).not.toBeNull();
+    });
+
+    it("don't join enrols nothing; this isn't my account removes the link and shows the link screen", async () => {
+      const user = await account();
+      const { sub, key } = await linkedLearner(user);
+      const jar = new Jar();
+      const first = await h.launch(jar, install, { sub });
+      const declined = await json(
+        await h.postJson(jar, '/lti/join', { state: stateOf(where(first)), choice: 'decline' })
+      );
+      expect(declined.redirect).toBe('/lti/notice?reason=not_joined');
+      expect(
+        await db.classroomMembership.count({
+          where: { classroom_id: classroom.id, user_id: user.id },
+        })
+      ).toBe(0);
+
+      const second = await h.launch(jar, install, { sub });
+      const disowned = await json(
+        await h.postJson(jar, '/lti/join', { state: stateOf(where(second)), choice: 'not_mine' })
+      );
+      expect(String(disowned.redirect)).toMatch(/^\/lti\/link\?state=/);
+      expect(
+        await db.account.count({ where: { provider_id: 'lti-linked', account_id: key } })
+      ).toBe(0);
+      expect(
+        await db.auditLog.count({
+          where: { classroom_id: classroom.id, resource_id: user.id, action: 'DELETE' },
+        })
+      ).toBe(1);
+    });
+  });
+
+  describe('staff and launches never meet', () => {
+    it('a linked user with staff powers gets no launch session', async () => {
+      const user = await account();
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+      });
+      await db.ltiClassroomIdentity.create({
+        data: { classroom_id: classroom.id, user_id: user.id, user_key: key },
+      });
+      const other = await h.createClassroom(user.id);
+      expect(other).toBeTruthy();
+      const home = `/student/${encodeURIComponent(classroom.slug)}`;
+
+      const signedOut = new Jar();
+      const response = await h.launch(signedOut, install, { sub });
+      expect(where(response)).toBe(`/?redirect=${encodeURIComponent(home)}`);
+      expect(signedOut.sessionToken()).toBeNull();
+
+      const asThem = new Jar();
+      await h.signIn(asThem, user.id);
+      expect(where(await h.launch(asThem, install, { sub }))).toBe(home);
+
+      const asOther = new Jar();
+      await h.signIn(asOther, owner.id);
+      expect(where(await h.launch(asOther, install, { sub }))).toBe(
+        '/lti/notice?reason=signed_in_as_other'
+      );
+      expect(
+        await db.session.count({ where: { user_id: user.id, lti_classroom_id: { not: null } } })
+      ).toBe(0);
+    });
+  });
+});

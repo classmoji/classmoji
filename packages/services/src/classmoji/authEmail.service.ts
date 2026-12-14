@@ -113,6 +113,25 @@ export const addressCodeEmail = (
   };
 };
 
+/**
+ * The notice of a new LMS link (Classmoji accounts): to the account's address
+ * and, once, to the launch's email claim. Fixed text: the classroom and the
+ * account, masked, never the claim.
+ */
+export const linkNoticeEmail = ({
+  classroomName,
+  maskedAccount,
+}: {
+  classroomName: string;
+  maskedAccount: string;
+}): { subject: string; html: string } => ({
+  subject: `A Classmoji account was linked for ${classroomName}`,
+  html: messageHtml({
+    heading: `A Classmoji account was linked for ${classroomName}`,
+    lead: `${maskedAccount} was linked to an LMS account for ${classroomName}. If this wasn't you, open the class from Canvas and choose "This isn't my account" in the account menu.`,
+  }),
+});
+
 export const SUPPORT_CHANGE_LEAD =
   "This link confirms this address for your Classmoji account, at Classmoji support's request. If you didn't ask Classmoji support for this, ignore it.";
 

@@ -100,6 +100,14 @@ import {
   redactConfinedGetSession,
 } from "./lti/confinedHooks.ts";
 import { lti } from "./lti/plugin.ts";
+import {
+  LINK_NO_SIGN_UP_MESSAGE,
+  LINK_SIGN_IN_PATHS,
+  linkSignInRule,
+  linkStampFor,
+  refusesNewLinkUser,
+} from "./lti/linkHooks.ts";
+import * as ltiLinkService from "@classmoji/services/lti-link";
 
 export { AUTH_SECRET, COOKIE_PREFIX };
 export { CONNECT_APP_VIEWING_AS_MESSAGE } from "./appConnectionGuard.ts";
@@ -1225,6 +1233,15 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
     run: async (ctx) => confinedPathRule(ctx),
   },
   {
+    // A sign-in naming the LTI link screen names the link state the browser's
+    // cookie holds; a provider sign-in carries it to the callback in the
+    // OAuth state's server context; a sign-up there is refused
+    // (./lti/linkHooks.ts).
+    name: "lti-link-sign-in",
+    paths: { only: LINK_SIGN_IN_PATHS },
+    run: async (ctx) => linkSignInRule(ctx),
+  },
+  {
     // Client registration takes no back-channel logout endpoint.
     name: "register-no-backchannel-logout",
     paths: { only: new Set([OAUTH_REGISTER_PATH]) },
@@ -1893,8 +1910,10 @@ export const auth = betterAuth({
       lti_classroom_id: { type: "string", required: false, input: false },
       lti_course_link_id: { type: "string", required: false, input: false },
       // The confined session's LMS user key and, for the test student, the
-      // platform's act-as field: kept on the row for the live check and
-      // its audit rows, never handed out.
+      // platform's act-as field: kept on the row for the live check and its
+      // audit rows; a link session's LMS user key and nonce mark
+      // (./lti/linkHooks.ts), written only by `session.create.before`. None
+      // is handed out.
       lti_user_key: {
         type: "string",
         required: false,
@@ -1902,6 +1921,12 @@ export const auth = betterAuth({
         returned: false,
       },
       lti_acting_id: {
+        type: "string",
+        required: false,
+        input: false,
+        returned: false,
+      },
+      lti_link_nonce: {
         type: "string",
         required: false,
         input: false,
@@ -2005,13 +2030,25 @@ export const auth = betterAuth({
               });
             }
           }
+          // A sign-in from the LTI link screen makes a link session: stamped
+          // with its state, reaching only the link flow (./lti/linkHooks.ts).
+          const stamp = await linkStampFor(
+            ctx as Parameters<typeof linkStampFor>[0],
+            { impersonated: Boolean(impersonatedBy) },
+          );
           // A self-managed GitLab signs in through its own callback path.
           if (ctx?.path === GITLAB_INSTANCE_CALLBACK_PATH) {
-            return { data: { ...session, sign_in_provider: "GITLAB" } };
+            return {
+              data: { ...session, sign_in_provider: "GITLAB", ...stamp },
+            };
           }
           const id = (ctx?.params as { id?: string } | undefined)?.id;
-          if (id !== "github" && id !== "gitlab") return;
-          return { data: { ...session, sign_in_provider: id.toUpperCase() } };
+          if (id !== "github" && id !== "gitlab") {
+            return stamp ? { data: { ...session, ...stamp } } : undefined;
+          }
+          return {
+            data: { ...session, sign_in_provider: id.toUpperCase(), ...stamp },
+          };
         },
         // A real sign-in (not "View as"): stamp first sign-in and last seen
         // right away, unthrottled. "View as": record that it started.
@@ -2155,6 +2192,16 @@ export const auth = betterAuth({
       },
     },
     user: {
+      create: {
+        // The LTI link screen links accounts that already exist: a sign-in
+        // there makes no new account (./lti/linkHooks.ts). The LTI helper's
+        // own accounts are written through Prisma, so no hook sees them.
+        before: async (_user, ctx) => {
+          if (await refusesNewLinkUser(ctx as Parameters<typeof refusesNewLinkUser>[0])) {
+            throw new APIError("FORBIDDEN", { message: LINK_NO_SIGN_UP_MESSAGE });
+          }
+        },
+      },
       update: {
         // A banned user's app connections end with their sessions. Nothing
         // in the app bans anyone today (the admin plugin's ban endpoint is
@@ -2214,7 +2261,7 @@ export const auth = betterAuth({
       await applyAfterHookRules(
         ctx as unknown as Parameters<typeof applyAfterHookRules>[0],
       );
-      return redactConfinedGetSession(confinedCtx) as undefined;
+      return (await redactConfinedGetSession(confinedCtx)) as undefined;
     }),
   },
   /**
@@ -2454,6 +2501,11 @@ async function confineAuthSession(
   if (!allowConfined) return null;
   const live = await ltiLaunchService.liveConfinedSession(marker.sessionId);
   if (!live || live.userId !== read.userId) {
+    // A link session is no session to any reader, and only the link flow
+    // ends it (the link screen's own page loads read it here too).
+    if (!live && (await ltiLinkService.isLinkSession({ id: marker.sessionId }))) {
+      return null;
+    }
     await ltiLaunchService.endSessionRow(marker.sessionId);
     return null;
   }

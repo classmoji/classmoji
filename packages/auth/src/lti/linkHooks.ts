@@ -1,0 +1,133 @@
+/**
+ * better-auth's side of the LTI link screen (Classmoji accounts):
+ *
+ *  - `linkSignInRule` (a `hooks.before` rule on the sign-in and sign-up
+ *    paths): a sign-in whose `callbackURL` is a link screen must name the
+ *    state the browser's link cookie holds, live; a Github or Gitlab sign-in
+ *    then carries that state across the provider round trip in the OAuth
+ *    state's server context (which no client can set). A sign-up there is
+ *    refused: the link screen links accounts that already exist.
+ *  - `linkStampFor` (`session.create.before`): the stamp of a session made by
+ *    such a sign-in (`/sign-in/email` naming the link screen, or a provider
+ *    callback whose server context names the state), checked against the
+ *    cookie again; a sign-in that names a link state it can't be stamped
+ *    with is refused, so it never becomes a full session.
+ *  - `refusesNewLinkUser` (`user.create.before`): a provider sign-in on the
+ *    link screen makes no new account.
+ *
+ * Never for View as, and never for the LTI helper's own sessions (written
+ * through Prisma, so no hook sees them).
+ */
+
+import { APIError, addOAuthServerContext, getOAuthState } from 'better-auth/api';
+import * as ltiLink from '@classmoji/services/lti-link';
+import { GITLAB_INSTANCE_CALLBACK_PATH } from '../gitlabInstances.ts';
+import { linkCookieName, readCookie } from './cookies.ts';
+
+/** The webapp's link screen. */
+export const LINK_SCREEN_PATH = '/lti/link';
+
+export const LINK_EXPIRED_MESSAGE = 'This link has expired. Open the class from Canvas again.';
+export const LINK_NO_SIGN_UP_MESSAGE =
+  'Sign in to a Classmoji account you already have. To make one, sign up at Classmoji first, then open the class from Canvas again.';
+
+/** The provider sign-ins a link screen offers, and the email sign-in and sign-up. */
+export const LINK_SIGN_IN_PATHS: ReadonlySet<string> = new Set([
+  '/sign-in/social',
+  '/gitlab-instance/sign-in',
+  '/sign-in/email',
+  '/sign-up/email',
+]);
+
+const OAUTH_SIGN_IN_PATHS = new Set(['/sign-in/social', '/gitlab-instance/sign-in']);
+const CALLBACK_PATHS = new Set(['/callback/:id', GITLAB_INSTANCE_CALLBACK_PATH]);
+
+/** The link state a `callbackURL` names (`/lti/link?state=…`, on any origin), or null. */
+export function linkStateOfCallback(callbackURL: unknown): string | null {
+  if (typeof callbackURL !== 'string' || callbackURL.length > 2048) return null;
+  let url: URL;
+  try {
+    url = new URL(callbackURL, 'http://link.invalid');
+  } catch {
+    return null;
+  }
+  // Any spelling of the path counts (a trailing slash, case): the stricter reading.
+  const path = url.pathname.replace(/\/+$/, '').toLowerCase();
+  if (path !== LINK_SCREEN_PATH) return null;
+  return url.searchParams.get('state') ?? '';
+}
+
+/** The browser's link cookie: its state id and nonce, or null. */
+export function linkCookieOf(headers: Headers | undefined | null) {
+  return ltiLink.parseLinkCookie(readCookie(headers, linkCookieName()));
+}
+
+interface RuleContext {
+  path?: string;
+  headers?: Headers;
+  body?: unknown;
+}
+
+const callbackOf = (body: unknown) =>
+  body && typeof body === 'object' ? (body as { callbackURL?: unknown }).callbackURL : undefined;
+
+/** The `hooks.before` rule (BEFORE_HOOK_RULES `lti-link-sign-in`). */
+export async function linkSignInRule(ctx: RuleContext) {
+  const stateId = linkStateOfCallback(callbackOf(ctx.body));
+  if (stateId === null) return undefined;
+  if (ctx.path === '/sign-up/email') {
+    throw new APIError('FORBIDDEN', { message: LINK_NO_SIGN_UP_MESSAGE });
+  }
+  const cookie = linkCookieOf(ctx.headers);
+  if (!cookie || cookie.stateId !== stateId || !(await ltiLink.readLink(stateId, cookie.nonce))) {
+    throw new APIError('FORBIDDEN', { message: LINK_EXPIRED_MESSAGE });
+  }
+  if (ctx.path && OAUTH_SIGN_IN_PATHS.has(ctx.path)) {
+    await addOAuthServerContext({ ltiLink: stateId });
+  }
+  return undefined;
+}
+
+/** The link state a provider callback carries in its OAuth state's server context, or null. */
+async function callbackLinkState(path: string | undefined): Promise<string | null> {
+  if (!path || !CALLBACK_PATHS.has(path)) return null;
+  const value = (await getOAuthState())?.serverContext?.ltiLink;
+  return typeof value === 'string' ? value : null;
+}
+
+interface HookContext {
+  path?: string;
+  headers?: Headers;
+  body?: unknown;
+}
+
+/**
+ * The stamp for a session a link-screen sign-in makes (`session.create.before`),
+ * or null for any other session. Throws when the sign-in names a link state
+ * whose cookie or row is gone: it never becomes a full session.
+ */
+export async function linkStampFor(
+  ctx: HookContext | undefined,
+  { impersonated }: { impersonated: boolean }
+): Promise<Awaited<ReturnType<typeof ltiLink.linkStamp>>> {
+  if (!ctx || impersonated) return null;
+  const stateId =
+    ctx.path === '/sign-in/email'
+      ? linkStateOfCallback(callbackOf(ctx.body))
+      : await callbackLinkState(ctx.path);
+  if (stateId === null) return null;
+  const cookie = linkCookieOf(ctx.headers);
+  const stamp =
+    cookie && cookie.stateId === stateId ? await ltiLink.linkStamp(stateId, cookie.nonce) : null;
+  if (!stamp) throw new APIError('FORBIDDEN', { message: LINK_EXPIRED_MESSAGE });
+  return stamp;
+}
+
+/** `user.create.before`: true when a link-screen provider sign-in would make a new account. */
+export async function refusesNewLinkUser(ctx: HookContext | undefined): Promise<boolean> {
+  if (!ctx) return false;
+  if (ctx.path === '/sign-up/email' || ctx.path === '/sign-in/email') {
+    return linkStateOfCallback(callbackOf(ctx.body)) !== null;
+  }
+  return (await callbackLinkState(ctx.path)) !== null;
+}

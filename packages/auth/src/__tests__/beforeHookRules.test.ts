@@ -82,7 +82,22 @@ const EXPECTED_RULES: ReadonlyArray<
   // A session opened by an LMS launch reaches only these; a sign-in path ends it.
   {
     name: 'lti-confined',
-    everyPathBut: ['/get-session', '/sign-out', '/lti/continue', '/lti/continue-as', '/lti/bind'],
+    everyPathBut: [
+      '/get-session',
+      '/sign-out',
+      '/lti/continue',
+      '/lti/continue-as',
+      '/lti/bind',
+      '/lti/link/code/send',
+      '/lti/link/code/verify',
+      '/lti/link/confirm',
+      '/lti/join',
+    ],
+  },
+  // A sign-in or sign-up naming the LTI link screen names the browser's link state.
+  {
+    name: 'lti-link-sign-in',
+    only: ['/sign-in/social', '/gitlab-instance/sign-in', '/sign-in/email', '/sign-up/email'],
   },
   { name: 'register-no-backchannel-logout', only: ['/oauth2/register'] },
   { name: 'register-no-dpop', only: ['/oauth2/register'] },
@@ -163,6 +178,10 @@ const EXPECTED_DECLARED_PATHS = [
   '/lti/bind',
   '/lti/continue',
   '/lti/continue-as',
+  '/lti/join',
+  '/lti/link/code/send',
+  '/lti/link/code/verify',
+  '/lti/link/confirm',
   '/lti/staff-landing',
   '/oauth2/authorize',
   '/oauth2/client/rotate-keys',

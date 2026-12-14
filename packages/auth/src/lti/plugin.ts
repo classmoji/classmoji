@@ -32,24 +32,46 @@ import { findClassroomRole } from '../classroomRole.ts';
 import { clientIp } from '../clientIp.ts';
 import { recordMemberOrNonMemberRefusal, type WebRefusalReason } from '../refusalAudit.ts';
 import { isSafeRelativePath } from '../siteReturnToken.ts';
-import { ticketCookieName, readCookie, LTI_BINDING_RE } from './cookies.ts';
+import * as ltiLink from '@classmoji/services/lti-link';
+import {
+  ticketCookieName,
+  readCookie,
+  LTI_BINDING_RE,
+  LTI_LINK_COOKIE_TTL_S,
+  linkCookieAttributes,
+  linkCookieName,
+} from './cookies.ts';
 
 export const LTI_CONTINUE_PATH = '/lti/continue';
 export const LTI_CONTINUE_AS_PATH = '/lti/continue-as';
 export const LTI_BIND_PATH = '/lti/bind';
 /** Where a signed-out staff launch comes back to after sign-in. */
 export const LTI_STAFF_LANDING_PATH = '/lti/staff-landing';
-/** The LTI endpoints: a confined session may reach them (BEFORE_HOOK_RULES). */
+export const LTI_LINK_SEND_PATH = '/lti/link/code/send';
+export const LTI_LINK_VERIFY_PATH = '/lti/link/code/verify';
+export const LTI_LINK_CONFIRM_PATH = '/lti/link/confirm';
+export const LTI_JOIN_PATH = '/lti/join';
+/**
+ * The LTI endpoints: a confined session, and a link session, may reach them
+ * (BEFORE_HOOK_RULES); each checks the session it takes itself.
+ */
 export const LTI_ENDPOINT_PATHS: ReadonlySet<string> = new Set([
   LTI_CONTINUE_PATH,
   LTI_CONTINUE_AS_PATH,
   LTI_BIND_PATH,
+  LTI_STAFF_LANDING_PATH,
+  LTI_LINK_SEND_PATH,
+  LTI_LINK_VERIFY_PATH,
+  LTI_LINK_CONFIRM_PATH,
+  LTI_JOIN_PATH,
 ]);
 
 /** The webapp's screens these endpoints send the browser to. */
 export const LTI_NOTICE_PATH = '/lti/notice';
 export const LTI_BIND_SCREEN_PATH = '/lti/bind';
 export const LTI_CONTINUE_AS_SCREEN_PATH = '/lti/continue-as';
+export const LTI_LINK_SCREEN_PATH = '/lti/link';
+export const LTI_JOIN_SCREEN_PATH = '/lti/join';
 
 type Ctx = GenericEndpointContext;
 
@@ -87,9 +109,15 @@ async function browserSession(ctx: Ctx): Promise<BrowserSession | null> {
       expires_at: true,
       impersonatedBy: true,
       lti_classroom_id: true,
+      lti_link_nonce: true,
     },
   });
   if (!row || row.expires_at <= new Date()) return null;
+  // A link session left from an earlier link screen: a new launch ends it.
+  if (row.lti_link_nonce) {
+    await ltiLaunch.endSessionRow(row.id);
+    return null;
+  }
   return {
     id: row.id,
     token,
@@ -140,6 +168,21 @@ async function endBrowserSession(
     expireCookie(ctx, dontRememberToken);
   }
 }
+
+const noticeOfRefusal = (refused: ltiLaunch.OpenRefusal): ltiLaunch.NoticeReason =>
+  refused === 'expired'
+    ? 'expired'
+    : refused === 'ask_instructor'
+      ? 'ask_instructor'
+      : refused === 'class_not_open'
+        ? 'class_not_open'
+        : refused === 'not_set_up'
+          ? 'not_set_up'
+          : 'refused';
+
+/** A full session the browser holds (not confined, not View as), whose user the launch may keep. */
+const fullSessionUser = (current: BrowserSession | null) =>
+  current && !current.confined && !current.viewingAs ? current.userId : null;
 
 /**
  * The bind refusals that are refusals of a person: not an owner of the
@@ -207,12 +250,15 @@ async function recordViewerRefusal(
 /**
  * Opens a learner launch: enrols them and replaces any session the browser
  * holds with a confined one (`openLaunch`), then sends the browser to the item.
+ * In a Classmoji-accounts classroom a full session the browser already holds
+ * for the same user is kept as it is.
  */
 async function openForBrowser(
   ctx: Ctx,
   claims: LaunchClaims,
-  outcome: Extract<ltiLaunch.LaunchOutcome, { kind: 'open' }>,
-  current: BrowserSession | null
+  outcome: { linkId: string; test: boolean },
+  current: BrowserSession | null,
+  extra: { joined?: boolean } = {}
 ): Promise<string> {
   const token = generateId(32);
   const opened = await ltiLaunch.openLaunch(claims, {
@@ -221,25 +267,19 @@ async function openForBrowser(
     token,
     ip: ctx.headers ? clientIp(ctx.headers) : null,
     userAgent: ctx.headers?.get('user-agent') ?? null,
+    joined: extra.joined,
+    keepSessionOf: fullSessionUser(current),
   });
   if ('refused' in opened) {
-    const reason: ltiLaunch.NoticeReason =
-      opened.refused === 'expired'
-        ? 'expired'
-        : opened.refused === 'ask_instructor'
-          ? 'ask_instructor'
-          : opened.refused === 'class_not_open'
-            ? 'class_not_open'
-            : opened.refused === 'not_set_up'
-              ? 'not_set_up'
-              : 'refused';
     console.info(`[lti] open refused: ${opened.refused}`);
-    return notice(reason);
+    return notice(noticeOfRefusal(opened.refused));
   }
+  const path = isSafeRelativePath(opened.path, 2048) ? opened.path : '/';
+  if (opened.sessionId === null) return path;
   // Replaces the browser's session: its row is deleted, its cookies overwritten.
   if (current) await ctx.context.internalAdapter.deleteSession(current.token).catch(() => {});
   await setConfinedSessionCookies(ctx, token);
-  return isSafeRelativePath(opened.path, 2048) ? opened.path : '/';
+  return path;
 }
 
 /** The staff landing state: what the launch named, read again once the role is known. */
@@ -264,6 +304,49 @@ async function staffLanding(
   const path = await ltiLaunch.staffLaunchPath(link, claims, { role });
   return isSafeRelativePath(path) ? path : `/student/${encodeURIComponent(link.classroomSlug)}`;
 }
+
+/** Sets (or, with null, clears) the link state's cookie. */
+function setLinkCookie(ctx: Ctx, value: string | null) {
+  ctx.setCookie(
+    linkCookieName(),
+    value ?? '',
+    linkCookieAttributes(value ? LTI_LINK_COOKIE_TTL_S : 0)
+  );
+}
+
+/** The session token the browser's cookie names (any session: the link endpoints check it). */
+const browserToken = (ctx: Ctx) =>
+  ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret);
+
+/**
+ * The link state of a link endpoint's request: the cookie must hold the state
+ * the body names, live. Null when it doesn't.
+ */
+async function linkRequest(ctx: Ctx, stateId: string) {
+  const cookie = ltiLink.parseLinkCookie(readCookie(ctx.headers, linkCookieName()));
+  if (!cookie || cookie.stateId !== stateId) return null;
+  const state = await ltiLink.readLink(cookie.stateId, cookie.nonce);
+  if (!state) return null;
+  const token = await browserToken(ctx);
+  const userId = await ltiLink.linkSessionUser(token || null, state, cookie.nonce);
+  return { ...cookie, state, userId, token: token || null };
+}
+
+/** A link endpoint's refusal: its code and message; a final one ends the state and its cookie. */
+async function linkRefused(
+  ctx: Ctx,
+  refused: ltiLink.LinkRefusal,
+  link: { stateId: string; nonce: string } | null
+) {
+  const final = !['send_limit', 'wrong_code', 'too_many_tries', 'not_verified'].includes(refused);
+  if (final && link) {
+    await ltiLink.endLink(link.stateId, link.nonce);
+    setLinkCookie(ctx, null);
+  }
+  return ctx.json({ refused, message: ltiLink.LINK_REFUSAL_MESSAGES[refused], final });
+}
+
+const linkBody = z.object({ state: z.string().max(100) });
 
 export const lti = () =>
   ({
@@ -305,9 +388,11 @@ export const lti = () =>
               }
               throw ctx.redirect(notice(outcome.reason));
             case 'bind': {
-              const modes = await ltiLaunch.bindModes(outcome.classrooms.map(c => c.id));
-              const offered = Object.fromEntries(
-                outcome.classrooms.map(c => [c.id, [modes[c.id] ?? 'lms_only']])
+              const platform = await ltiLaunch.findPlatformById(claims.platformId);
+              if (!platform) throw ctx.redirect(notice('not_set_up'));
+              const offered = await ltiLaunch.bindOffers(
+                outcome.classrooms.map(c => c.id),
+                platform.kind
               );
               const state = await ltiLaunch.storeState(
                 'bind',
@@ -360,6 +445,34 @@ export const lti = () =>
             }
             case 'open':
               throw ctx.redirect(await openForBrowser(ctx, claims, outcome, current));
+            case 'link': {
+              // No account pairs with this LMS user here: the link screen,
+              // with its own state and nonce cookie (30 minutes).
+              const started = await ltiLink.startLink(claims, outcome);
+              setLinkCookie(ctx, ltiLink.linkCookieValue(started.stateId, started.nonce));
+              throw ctx.redirect(
+                `${LTI_LINK_SCREEN_PATH}?state=${encodeURIComponent(started.stateId)}`
+              );
+            }
+            case 'join': {
+              const state = await ltiLaunch.storeState(
+                'join',
+                { claims, linkId: outcome.linkId, userId: outcome.userId },
+                binding,
+                ltiLaunch.STATE_TTL_MS
+              );
+              throw ctx.redirect(`${LTI_JOIN_SCREEN_PATH}?state=${encodeURIComponent(state)}`);
+            }
+            case 'staff_powers': {
+              // Staff never get a launch session: the class opens in a full
+              // session of the linked user, else after a normal sign-in.
+              const home = `/student/${encodeURIComponent(outcome.classroomSlug)}`;
+              const full = fullSessionUser(current);
+              if (full === outcome.userId) throw ctx.redirect(home);
+              if (full) throw ctx.redirect(notice('signed_in_as_other'));
+              if (current?.confined) await endBrowserSession(ctx, current, { clearCookies: true });
+              throw ctx.redirect(`/?redirect=${encodeURIComponent(home)}`);
+            }
           }
         }
       ),
@@ -385,6 +498,148 @@ export const lti = () =>
               userId
             )
           );
+        }
+      ),
+
+      ltiLinkSend: createAuthEndpoint(
+        LTI_LINK_SEND_PATH,
+        { method: 'POST', body: linkBody },
+        async ctx => {
+          ctx.setHeader('cache-control', 'no-store');
+          const link = await linkRequest(ctx, ctx.body.state);
+          if (!link) return linkRefused(ctx, 'expired', null);
+          if (!link.userId) return linkRefused(ctx, 'not_signed_in', null);
+          const result = await ltiLink.sendLinkCode({ ...link, userId: link.userId });
+          if ('refused' in result) return linkRefused(ctx, result.refused, link);
+          return ctx.json({ sent: true as const, maskedAddress: result.maskedAddress });
+        }
+      ),
+
+      ltiLinkVerify: createAuthEndpoint(
+        LTI_LINK_VERIFY_PATH,
+        {
+          method: 'POST',
+          body: z.object({ state: z.string().max(100), code: z.string().max(20) }),
+        },
+        async ctx => {
+          ctx.setHeader('cache-control', 'no-store');
+          const link = await linkRequest(ctx, ctx.body.state);
+          if (!link) return linkRefused(ctx, 'expired', null);
+          if (!link.userId) return linkRefused(ctx, 'not_signed_in', null);
+          const result = await ltiLink.verifyLinkCode({
+            ...link,
+            userId: link.userId,
+            code: ctx.body.code,
+            ip: ctx.headers ? clientIp(ctx.headers) : null,
+          });
+          if ('refused' in result) return linkRefused(ctx, result.refused, link);
+          return ctx.json({ verified: true as const });
+        }
+      ),
+
+      ltiLinkConfirm: createAuthEndpoint(
+        LTI_LINK_CONFIRM_PATH,
+        { method: 'POST', body: linkBody },
+        async ctx => {
+          ctx.setHeader('cache-control', 'no-store');
+          const link = await linkRequest(ctx, ctx.body.state);
+          if (!link) return linkRefused(ctx, 'expired', null);
+          if (!link.userId) return linkRefused(ctx, 'not_signed_in', null);
+          const token = generateId(32);
+          const opened = await ltiLink.confirmLink({
+            ...link,
+            userId: link.userId,
+            token,
+            ip: ctx.headers ? clientIp(ctx.headers) : null,
+            userAgent: ctx.headers?.get('user-agent') ?? null,
+          });
+          if ('refused' in opened) return linkRefused(ctx, opened.refused, link);
+          // The link session ended with the state (confirmLink); its cookies go too.
+          setLinkCookie(ctx, null);
+          const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
+          if (opened.staff) {
+            expireCookie(ctx, sessionToken);
+            expireCookie(ctx, sessionData);
+            expireCookie(ctx, dontRememberToken);
+            const home = `/student/${encodeURIComponent(opened.staff.classroomSlug)}`;
+            return ctx.json({ redirect: `/?redirect=${encodeURIComponent(home)}` });
+          }
+          await setConfinedSessionCookies(ctx, token);
+          return ctx.json({
+            redirect: isSafeRelativePath(opened.path, 2048) ? opened.path : '/',
+          });
+        }
+      ),
+
+      ltiJoin: createAuthEndpoint(
+        LTI_JOIN_PATH,
+        {
+          method: 'POST',
+          body: z.object({
+            state: z.string().max(100),
+            choice: z.enum(['join', 'decline', 'not_mine']),
+          }),
+        },
+        async ctx => {
+          ctx.setHeader('cache-control', 'no-store');
+          const binding = bindingOf(ctx);
+          const data = await ltiLaunch.readState<ltiLink.JoinState>(
+            'join',
+            ctx.body.state,
+            binding,
+            { consume: true }
+          );
+          if (!data || !binding) return ctx.json({ redirect: notice('expired') });
+          const current = await browserSession(ctx);
+          if (current?.viewingAs) return ctx.json({ redirect: notice('viewing_as') });
+          if (ctx.body.choice === 'decline') return ctx.json({ redirect: notice('not_joined') });
+          // The launch's branches run again: it must still lead to this Join screen.
+          const outcome = await ltiLaunch.decideLaunch(data.claims, {
+            userId: null,
+            confined: false,
+            viewingAs: false,
+          });
+          if (
+            outcome.kind !== 'join' ||
+            outcome.linkId !== data.linkId ||
+            outcome.userId !== data.userId
+          ) {
+            return ctx.json({
+              redirect: notice(outcome.kind === 'notice' ? outcome.reason : 'expired'),
+            });
+          }
+          if (ctx.body.choice === 'not_mine') {
+            await ltiLink.disownLinkedAccount({
+              userKey: outcome.userKey,
+              userId: data.userId,
+              classroomId: outcome.classroomId,
+            });
+            // The key now pairs with no one: the link screen.
+            const next = await ltiLaunch.decideLaunch(data.claims, {
+              userId: null,
+              confined: false,
+              viewingAs: false,
+            });
+            if (next.kind !== 'link') {
+              return ctx.json({
+                redirect: notice(next.kind === 'notice' ? next.reason : 'expired'),
+              });
+            }
+            const started = await ltiLink.startLink(data.claims, next);
+            setLinkCookie(ctx, ltiLink.linkCookieValue(started.stateId, started.nonce));
+            return ctx.json({
+              redirect: `${LTI_LINK_SCREEN_PATH}?state=${encodeURIComponent(started.stateId)}`,
+            });
+          }
+          return ctx.json({
+            redirect: await openForBrowser(
+              ctx,
+              data.claims,
+              { linkId: data.linkId, test: false },
+              current,
+              { joined: true }
+            ),
+          });
         }
       ),
 
@@ -463,9 +718,10 @@ export const lti = () =>
             }
             if (result.refused === 'mode_changed') {
               // The screen is shown again with the mode now in force.
-              const modes = await ltiLaunch.bindModes(Object.keys(state.offered));
-              const offered = Object.fromEntries(
-                Object.keys(state.offered).map(id => [id, [modes[id] ?? 'lms_only']])
+              const platform = await ltiLaunch.findPlatformById(state.claims.platformId);
+              const offered = await ltiLaunch.bindOffers(
+                Object.keys(state.offered),
+                platform?.kind ?? 'other'
               );
               await ltiLaunch.dropState('bind', ctx.body.state);
               const next = await ltiLaunch.storeState(

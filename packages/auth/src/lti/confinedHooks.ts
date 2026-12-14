@@ -23,6 +23,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { APIError } from 'better-auth/api';
 import getPrisma from '@classmoji/database';
 import { endSessionByToken } from '@classmoji/services/lti-launch';
+import { isLinkSession } from '@classmoji/services/lti-link';
 import { AUTH_SECRET, COOKIE_PREFIX } from '../secret.ts';
 import { parseCookieHeader } from './cookies.ts';
 import { LTI_ENDPOINT_PATHS } from './plugin.ts';
@@ -164,6 +165,7 @@ interface AfterContext {
     authCookies: {
       sessionToken: { name: string; attributes: Record<string, unknown> };
       sessionData: { name: string; attributes: Record<string, unknown> };
+      dontRememberToken?: { name: string; attributes: Record<string, unknown> };
     };
   };
   setCookie: (name: string, value: string, attributes?: Record<string, unknown>) => unknown;
@@ -224,11 +226,26 @@ export async function fixConfinedCookies(ctx: AfterContext): Promise<void> {
     scrubSetCookie(ctx, sessionToken.name);
     const { maxAge: _maxAge, ...attributes } = sessionToken.attributes;
     await ctx.setSignedCookie(sessionToken.name, token!, ctx.context.secret, attributes);
+    // A sign-in's session stamped as a link session gets `dont_remember`
+    // too, so no read refreshes it (the LTI helper sets it on its own).
+    const { dontRememberToken } = ctx.context.authCookies;
+    if (dontRememberToken) {
+      scrubSetCookie(ctx, dontRememberToken.name);
+      await ctx.setSignedCookie(
+        dontRememberToken.name,
+        'true',
+        ctx.context.secret,
+        dontRememberToken.attributes
+      );
+    }
   }
 }
 
-/** `hooks.after` on /get-session: a confined session's user as id, name and image only. */
-export function redactConfinedGetSession(ctx: AfterContext): unknown {
+/**
+ * `hooks.after` on /get-session: a confined session's user as id, name and
+ * image only; a link session (the LTI link screen's sign-in) as no session.
+ */
+export async function redactConfinedGetSession(ctx: AfterContext): Promise<unknown> {
   if (ctx.path !== '/get-session') return undefined;
   const body = ctx.context.returned as
     | { session?: Record<string, unknown>; user?: Record<string, unknown> }
@@ -236,6 +253,9 @@ export function redactConfinedGetSession(ctx: AfterContext): unknown {
     | undefined;
   const session = body?.session;
   if (!session?.lti_classroom_id || !body?.user) return undefined;
+  if (typeof session.id === 'string' && (await isLinkSession({ id: session.id }))) {
+    return ctx.json(null);
+  }
   return ctx.json({
     session: {
       id: session.id,

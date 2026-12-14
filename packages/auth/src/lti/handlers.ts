@@ -19,9 +19,13 @@
 import * as ltiLaunch from '@classmoji/services/lti-launch';
 import { readLaunchClaims } from '@classmoji/services/lti-claims';
 import { ltiToolUrls, platformStamp } from '@classmoji/services/lti';
+import * as ltiLink from '@classmoji/services/lti-link';
 import { clientIp } from '../clientIp.ts';
+import { AUTH_SECRET } from '../secret.ts';
+import { requestSessionTokens } from './confinedHooks.ts';
 import {
   expiredStateCookie,
+  linkCookieName,
   LTI_BINDING_RE,
   LTI_STATE_TTL_S,
   MAX_LOGIN_STATES,
@@ -112,6 +116,25 @@ const param = (params: URLSearchParams, name: string, max = 2048) => {
 export function ticketBinding(request: Request): string | null {
   const value = readCookie(request.headers, ticketCookieName());
   return value && LTI_BINDING_RE.test(value) ? value : null;
+}
+
+/**
+ * The link screen's state for its loader (Classmoji accounts): the browser's
+ * link cookie must hold `stateId`, live. `userId` is the user of this
+ * state's link session, when the browser holds one (any other session,
+ * full or confined, reads as signed out here). Null when there is no state.
+ */
+export async function linkScreen(request: Request, stateId: string | null) {
+  const cookie = ltiLink.parseLinkCookie(readCookie(request.headers, linkCookieName()));
+  if (!stateId || !cookie || cookie.stateId !== stateId) return null;
+  const state = await ltiLink.readLink(cookie.stateId, cookie.nonce);
+  if (!state) return null;
+  let userId: string | null = null;
+  for (const token of requestSessionTokens(request.headers, AUTH_SECRET)) {
+    userId = await ltiLink.linkSessionUser(token, state, cookie.nonce);
+    if (userId) break;
+  }
+  return { stateId, state, userId };
 }
 
 /** GET|POST /lti/login. */

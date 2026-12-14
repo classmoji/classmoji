@@ -679,7 +679,7 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       async (_label, switchOff, statement) => {
         const { opened } = await race(switchOff, statement);
         if ('refused' in opened) throw new Error(`refused: ${opened.refused}`);
-        expect(await db.session.findUnique({ where: { id: opened.sessionId } })).toBeNull();
+        expect(await db.session.findUnique({ where: { id: opened.sessionId! } })).toBeNull();
         expect(await h.epoch(opened.userId)).toBeGreaterThan(0);
       }
     );
@@ -690,7 +690,7 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
         '%lti_course_links%'
       );
       if ('refused' in opened) throw new Error(`refused: ${opened.refused}`);
-      expect(await db.session.findUnique({ where: { id: opened.sessionId } })).toBeNull();
+      expect(await db.session.findUnique({ where: { id: opened.sessionId! } })).toBeNull();
       expect(await h.epoch(opened.userId)).toBeGreaterThan(0);
       expect((result as { endedSessions: number }).endedSessions).toBe(1);
     });

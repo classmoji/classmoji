@@ -71,6 +71,21 @@ export const expiredStateCookie = (name: string) => serialize(name, '', 0, 'None
 export const ticketCookie = (binding: string) =>
   serialize(ticketCookieName(), binding, LTI_TICKET_COOKIE_TTL_S, 'Lax');
 
+/**
+ * The link state's cookie (Classmoji accounts): `<state id>.<nonce>`, Lax so
+ * it survives the Github or Gitlab round trip; 30 minutes, as the state.
+ */
+export const LTI_LINK_COOKIE_TTL_S = 30 * 60;
+export const linkCookieName = () => `${prefix()}${COOKIE_PREFIX}.lti_link`;
+/** The link cookie's attributes, for better-call's `setCookie` (as `serialize` writes them). */
+export const linkCookieAttributes = (maxAge: number) => ({
+  path: '/',
+  maxAge,
+  httpOnly: true,
+  sameSite: 'lax' as const,
+  secure: secure(),
+});
+
 /** The login state cookies a request carries: name and value. */
 export const stateCookiesOf = (headers: Headers) =>
   parseCookieHeader(headers.get('cookie')).filter(([name]) => name.startsWith(stateCookieStem()));

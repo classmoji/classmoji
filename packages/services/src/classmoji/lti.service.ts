@@ -42,6 +42,24 @@ export const LTI_ADMINS_ONLY = true;
 /** Classmoji-accounts mode can be approved (off until account linking exists). */
 export const LTI_CLASSMOJI_ACCOUNTS_READY = false;
 
+let classmojiAccountsOverride: boolean | null = null;
+
+/**
+ * Whether Classmoji-accounts mode may be chosen and approved: the bind screen
+ * offers it and the approval accepts it only while this is true. Reads the
+ * flag in code; tests may turn it on with `setClassmojiAccountsReadyForTests`.
+ */
+export const classmojiAccountsReady = (): boolean =>
+  classmojiAccountsOverride ?? LTI_CLASSMOJI_ACCOUNTS_READY;
+
+/** Test-only switch for `classmojiAccountsReady` (refused outside tests). */
+export function setClassmojiAccountsReadyForTests(value: boolean | null) {
+  if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+    throw new Error('setClassmojiAccountsReadyForTests is for tests only');
+  }
+  classmojiAccountsOverride = value;
+}
+
 /** Whether `userId` may see and use LTI setup. */
 export const ltiOpenTo = (userId: string): boolean => !LTI_ADMINS_ONLY || isPlatformAdminId(userId);
 
@@ -1009,7 +1027,7 @@ export async function approveCourseLink(
     });
     if (siblings.some(s => !s.approved_at && s.learner_accounts !== mode)) refuse('mode_conflict');
     if (mode === 'classmoji') {
-      if (!LTI_CLASSMOJI_ACCOUNTS_READY) refuse('mode_not_ready');
+      if (!classmojiAccountsReady()) refuse('mode_not_ready');
       if (link.platform.kind !== 'canvas' || siblings.some(s => s.platform.kind !== 'canvas')) {
         refuse('mode_not_canvas');
       }
