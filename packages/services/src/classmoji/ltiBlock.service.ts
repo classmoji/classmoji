@@ -144,6 +144,28 @@ export async function liftBlockInTx(tx: Tx, classroomId: string, userId: string)
   return count;
 }
 
+/**
+ * True when an invite sent at `invitedAt` predates the person's removal from
+ * the classroom (no later than the newest block row written for them). Only
+ * an invite sent after the removal is the staff adding them back; a claim
+ * enrols nobody from a stale one and lifts nothing. Takes the user's lock
+ * before reading, as a launch does, inside the caller's transaction.
+ */
+export async function inviteIsStale(
+  tx: Tx,
+  classroomId: string,
+  userId: string,
+  invitedAt: Date
+): Promise<boolean> {
+  await lockClassroomUser(tx, classroomId, userId);
+  const newest = await tx.ltiLaunchBlock.findFirst({
+    where: { classroom_id: classroomId, written_for: userId },
+    orderBy: { created_at: 'desc' },
+    select: { created_at: true },
+  });
+  return newest !== null && invitedAt.getTime() <= newest.created_at.getTime();
+}
+
 /** Records a lift that deleted `rows` rows, for `actor` (nothing when none was deleted). */
 export function recordLift(
   actor: AuditActor | null,

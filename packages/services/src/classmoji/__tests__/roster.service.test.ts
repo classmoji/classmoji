@@ -26,7 +26,11 @@ const tx = {
   classroomMembership: {
     createManyAndReturn: (...a: unknown[]) => membershipCreateMany(...a),
   },
-  classroomInvite: { createMany: (...a: unknown[]) => inviteCreateMany(...a) },
+  classroomInvite: {
+    createMany: (...a: unknown[]) => inviteCreateMany(...a),
+    // An address invited already is sent again (its time moves to now).
+    updateMany: async () => ({ count: 0 }),
+  },
 };
 vi.mock('@classmoji/database', () => ({
   default: () => ({

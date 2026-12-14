@@ -467,6 +467,65 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
     });
   });
 
+  describe('an invite sent before the removal', () => {
+    const other = `other-s5-${suite}@example.test`;
+    const invitesFor = (address: string) =>
+      db.classroomInvite.findMany({
+        where: { classroom_id: ids.classX, school_email: address },
+        select: { id: true },
+      });
+
+    beforeAll(async () => {
+      await db.classroomInvite.createMany({
+        data: [
+          { classroom_id: ids.classX, school_email: email('s5'), student_name: 's5' },
+          { classroom_id: ids.classX, school_email: other, student_name: 's5' },
+        ],
+      });
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await block.writeBlockForRemoval(db, {
+        classroomId: ids.classX,
+        userId: ids.s5,
+        writtenBy: ids.owner,
+      });
+    });
+
+    it('is not claimed by address: no membership, the block and the invite stay', async () => {
+      const result = await invites.claimPendingInvites(ids.s5, { tool: 'web:roster.invite_email' });
+      expect(result).toMatchObject({ claimed: 0, classroomIds: [] });
+      expect(await block.isBlocked(db, { classroomId: ids.classX, userId: ids.s5 })).toBe(true);
+      expect(await membership(ids.classX, ids.s5)).toBeNull();
+      expect(await invitesFor(email('s5'))).toHaveLength(1);
+      expect(await liftRows(ids.classX, ids.s5)).toEqual([]);
+    });
+
+    it('is not claimed by token, and stays', async () => {
+      await expect(
+        invites.claimInviteByToken(ids.s5, { email: other, classroomId: ids.classX })
+      ).resolves.toEqual({ claimed: false });
+      expect(await block.isBlocked(db, { classroomId: ids.classX, userId: ids.s5 })).toBe(true);
+      expect(await membership(ids.classX, ids.s5)).toBeNull();
+      expect(await invitesFor(other)).toHaveLength(1);
+    });
+
+    it('sent again by a roster add after the removal, is claimed and lifts the block', async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await roster.addStudents({
+        classroomId: ids.classX,
+        // The same address, typed in capitals: the existing row is sent again.
+        students: [{ email: other.toUpperCase() }],
+        signInvite: () => 'token',
+        actor: ownerActor('web:students.add'),
+      });
+      expect(await invitesFor(other)).toHaveLength(1);
+      await expect(
+        invites.claimInviteByToken(ids.s5, { email: other, classroomId: ids.classX })
+      ).resolves.toMatchObject({ claimed: true, blocksLifted: 1 });
+      expect(await block.isBlocked(db, { classroomId: ids.classX, userId: ids.s5 })).toBe(false);
+      expect(await membership(ids.classX, ids.s5)).not.toBeNull();
+    });
+  });
+
   describe('accounts an LTI launch made', () => {
     it('are refused by the roster add, with nothing written', async () => {
       await expect(
