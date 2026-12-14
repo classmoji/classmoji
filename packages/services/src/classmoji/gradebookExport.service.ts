@@ -1,4 +1,8 @@
-import { calculateStudentFinalGrade, finalStudentGrade, gradebookCellValue } from '@classmoji/utils';
+import {
+  calculateStudentFinalGrade,
+  finalStudentGrade,
+  gradebookCellValue,
+} from '@classmoji/utils';
 import type { GitRepo, GitRepoAssignment, OrganizationSettings } from '@classmoji/utils';
 
 import { findRepositoriesPerStudent } from './user.service.ts';
