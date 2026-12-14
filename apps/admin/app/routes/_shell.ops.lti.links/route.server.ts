@@ -1,0 +1,147 @@
+import * as lti from '@classmoji/services/lti';
+import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
+import type { LtiState } from '~/components/lti';
+import { auditListView, platformAuditRow, type PlatformAuditEntry } from '~/utils/audit.server';
+import { prisma, requirePlatformAdmin } from '~/utils/db.server';
+import {
+  launchFields,
+  ltiActionError,
+  notFound,
+  userNames,
+  type LaunchField,
+} from '~/utils/lti.server';
+
+/**
+ * LTI course links: an LMS course bound to a classroom by its owner's bind
+ * launch (PR 1b), stored with what that launch showed (`bind_launch`: an LMS
+ * name and roles). A platform admin approves it (which sets the classroom's
+ * learner-account mode from the link's, once, and removes the course's other
+ * pending links), rejects (deletes) a pending one, or turns one off (its
+ * launches stop and its sessions end) or on. The screen shows the link's
+ * requested mode, the classroom's mode, the bind launch and the install's
+ * proof launch.
+ *
+ * The list names LMS users (the launches) and binders, so each load writes
+ * its platform VIEW row before the data goes out (none for HEAD). Each change
+ * is saved with its platform row in ONE transaction; the row holds ids, the
+ * mode and counts, never a launch or a name.
+ */
+
+export interface CourseLinkRow {
+  id: string;
+  platform: { id: string; name: string; kind: string };
+  install: { id: string; clientId: string; approved: boolean; proof: LaunchField[] | null };
+  classroom: {
+    id: string;
+    slug: string;
+    name: string;
+    status: string;
+    learnerAccounts: 'lms_only' | 'classmoji' | null;
+  };
+  tenant: string;
+  courseKey: string;
+  learnerAccounts: 'lms_only' | 'classmoji';
+  embedded: boolean;
+  boundBy: { id: string; name: string } | null;
+  approvedBy: string | null;
+  bind: LaunchField[] | null;
+  approvedAt: string | null;
+  state: LtiState;
+  createdAt: string;
+}
+
+export async function loadLtiCourseLinks({ request }: LoaderFunctionArgs) {
+  const { user: admin } = await requirePlatformAdmin(request);
+  const [links, installs] = await Promise.all([
+    lti.listCourseLinksForAdmin(),
+    lti.listInstallsForAdmin(),
+  ]);
+  const proofs = new Map(installs.map(i => [i.id, launchFields(i.proof_launch)]));
+  const names = await userNames(links.flatMap(l => [l.bound_by, l.approved_by]));
+  const rows = links.map((l): CourseLinkRow => ({
+    id: l.id,
+    platform: { id: l.platform.id, name: l.platform.name, kind: l.platform.kind },
+    install: {
+      id: l.install.id,
+      clientId: l.install.client_id,
+      approved: Boolean(l.install.approved_at),
+      proof: proofs.get(l.install.id) ?? null,
+    },
+    classroom: {
+      id: l.classroom.id,
+      slug: l.classroom.slug,
+      name: l.classroom.name,
+      status: l.classroom.status,
+      learnerAccounts: l.classroom.lti_learner_accounts,
+    },
+    tenant: l.tenant,
+    courseKey: l.course_key,
+    learnerAccounts: l.learner_accounts,
+    embedded: l.embedded,
+    boundBy: l.bound_by ? { id: l.bound_by, name: names.get(l.bound_by) ?? 'Unknown' } : null,
+    approvedBy: l.approved_by ? (names.get(l.approved_by) ?? null) : null,
+    bind: launchFields(l.bind_launch),
+    approvedAt: l.approved_at?.toISOString() ?? null,
+    state: l.disabled_at ? 'off' : l.approved_at ? 'approved' : 'awaiting_approval',
+    createdAt: l.created_at.toISOString(),
+  }));
+  await auditListView(request, {
+    actorId: admin.id,
+    action: 'lti.course_links.view',
+    targetType: 'lti_course_links',
+    filters: [],
+    results: { rows: rows.length, total: rows.length },
+  });
+  return { rows };
+}
+
+export async function ltiCourseLinksAction({ request }: ActionFunctionArgs) {
+  const { user: admin } = await requirePlatformAdmin(request);
+  const form = await request.formData();
+  const intent = String(form.get('intent') ?? '');
+  const linkId = String(form.get('linkId') ?? '');
+  if (!linkId) return { error: 'No course link named.' };
+
+  try {
+    const link = await prisma.ltiCourseLink.findUnique({
+      where: { id: linkId },
+      select: { classroom_id: true, platform_id: true, install_id: true, disabled_at: true },
+    });
+    if (!link) return notFound();
+    const row = (
+      action: PlatformAuditEntry['action'],
+      data: Record<string, string | number | boolean> = {}
+    ) =>
+      platformAuditRow({
+        actorId: admin.id,
+        action,
+        targetType: 'lti_course_link',
+        targetId: linkId,
+        classroomId: link.classroom_id,
+        data: { platform_id: link.platform_id, install_id: link.install_id, ...data },
+      });
+
+    if (intent === 'approve') {
+      const result = await lti.approveCourseLink(linkId, admin.id, {
+        audit: ({ mode, removedPending }) =>
+          row('lti.course_link.approve', { mode, removed_pending: removedPending }),
+      });
+      return { ok: true, intent, mode: result.mode, removedPending: result.removedPending };
+    }
+    if (intent === 'reject') {
+      await lti.rejectCourseLink(linkId, { audit: row('lti.course_link.reject') });
+      return { ok: true, intent };
+    }
+    if (intent === 'disable') {
+      const disabled = form.get('disabled') === 'true';
+      if (Boolean(link.disabled_at) === disabled) return { ok: true, intent };
+      await lti.setCourseLinkDisabled(linkId, disabled, {
+        audit: row('lti.course_link.disable', { disabled }),
+      });
+      return { ok: true, intent };
+    }
+  } catch (error: unknown) {
+    return ltiActionError(error, 'course link');
+  }
+  return { error: 'Unknown action.' };
+}

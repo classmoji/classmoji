@@ -167,3 +167,55 @@ describe('describeAdminAction: list and search reads', () => {
     );
   });
 });
+
+describe('describeAdminAction: the LTI registry', () => {
+  it('words each change from its ids and codes, naming no one', () => {
+    expect(describeAdminAction('lti.platform.create', { kind: 'coursera' })).toBe(
+      'added a Coursera LTI platform'
+    );
+    expect(
+      describeAdminAction('lti.platform.update', { kind: 'canvas', changed: ['auth_url', 'kind'] })
+    ).toBe('edited a Canvas LTI platform (auth_url, kind)');
+    expect(describeAdminAction('lti.platform.replay_check', { kind: 'other', passed: true })).toBe(
+      'recorded the login-replay check of an LTI platform'
+    );
+    expect(describeAdminAction('lti.platform.replay_check', { passed: false })).toBe(
+      'cleared the login-replay check of an LTI platform'
+    );
+    expect(describeAdminAction('lti.platform.disable', { kind: 'canvas', disabled: true })).toBe(
+      'turned a Canvas LTI platform off'
+    );
+    expect(describeAdminAction('lti.install.approve', { platform_id: 'p' })).toBe(
+      'approved an LTI install'
+    );
+    expect(describeAdminAction('lti.install.disable', { disabled: false })).toBe(
+      'turned an LTI install on'
+    );
+    expect(describeAdminAction('lti.install.delete', {})).toBe('deleted an LTI install');
+    expect(describeAdminAction('lti.install.prerollout_keys', { keys: 1 })).toBe(
+      'set 1 pre-rollout learner on an LTI install'
+    );
+    expect(
+      describeAdminAction('lti.course_link.approve', { mode: 'lms_only', removed_pending: 2 })
+    ).toBe('approved an LTI course link (LMS only; 2 other pending links removed)');
+    expect(
+      describeAdminAction('lti.course_link.approve', { mode: 'classmoji', removed_pending: 0 })
+    ).toBe('approved an LTI course link (Classmoji accounts)');
+    expect(describeAdminAction('lti.course_link.reject', {})).toBe('rejected an LTI course link');
+    expect(describeAdminAction('lti.course_link.disable', { disabled: true })).toBe(
+      'turned an LTI course link off'
+    );
+    expect(describeAdminAction('lti.key.create', { rotation: false })).toBe(
+      'generated the LTI tool key'
+    );
+    expect(describeAdminAction('lti.key.create', { rotation: true })).toBe(
+      'rotated the LTI tool key'
+    );
+    expect(describeAdminAction('lti.installs.view', { rows: 3, total: 3 })).toBe(
+      'opened the LTI installs'
+    );
+    expect(describeAdminAction('lti.course_links.view', { rows: 0, total: 0 })).toBe(
+      'opened the LTI course links'
+    );
+  });
+});
