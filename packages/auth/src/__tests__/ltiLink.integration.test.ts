@@ -322,21 +322,23 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(await db.ltiClassroomIdentity.count({ where: { user_id: taken.id } })).toBe(0);
     });
 
-    it('never sends to or finishes an unverified account it did not make', async () => {
-      // One with a Github sign-in (made elsewhere, by anyone), and one with
-      // only a password set up somewhere else: neither is this sign-up's.
+    it('never sends to or finishes an unverified account someone can still sign in to, or one it did not strip', async () => {
+      // Made elsewhere, by anyone: one with a Github sign-in, one with a
+      // password and a Github sign-in (the sign-up removes only the
+      // password), and one with no sign-in method this sign-up removed.
+      const github = () => ({
+        provider_id: 'github',
+        account_id: `gh-${randomUUID()}`,
+        username: `gh-${randomBytes(3).toString('hex')}`,
+      });
       const withGithub = await h.createUser('Elsewhere');
       await db.user.update({ where: { id: withGithub.id }, data: { emailVerified: false } });
-      await db.account.create({
-        data: {
-          user_id: withGithub.id,
-          provider_id: 'github',
-          account_id: `gh-${randomUUID()}`,
-          username: `gh-${randomBytes(3).toString('hex')}`,
-        },
-      });
-      const withPassword = await account({ verified: false });
-      for (const holder of [withGithub, withPassword]) {
+      await db.account.create({ data: { user_id: withGithub.id, ...github() } });
+      const passwordAndGithub = await account({ verified: false });
+      await db.account.create({ data: { user_id: passwordAndGithub.id, ...github() } });
+      const bare = await h.createUser('No sign-in');
+      await db.user.update({ where: { id: bare.id }, data: { emailVerified: false } });
+      for (const holder of [withGithub, passwordAndGithub, bare]) {
         const row = await db.user.findUniqueOrThrow({ where: { id: holder.id } });
         const sub = await learner();
         const { jar, stateId } = await toLinkScreen(sub);
@@ -354,6 +356,69 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         expect(after.emailVerified).toBe(false);
         expect(await db.ltiClassroomIdentity.count({ where: { user_id: holder.id } })).toBe(0);
       }
+    });
+
+    it('finishes a password-only account found at the address once its password is gone', async () => {
+      // Made elsewhere (an earlier attempt, or by someone who knows the
+      // address): the sign-up removes its password, so no one keeps a way in.
+      const elsewhere = await account({ verified: false });
+      const sub = await learner();
+      const { jar, stateId } = await toLinkScreen(sub);
+      expect((await signUp(jar, stateId, elsewhere.email!)).status).toBe(200);
+      expect(await db.account.count({ where: { user_id: elsewhere.id } })).toBe(0);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const code = await codeSentTo(elsewhere.email!);
+      const opened = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
+      );
+      expect(String(opened.redirect)).toMatch(/^\/student\//);
+      const after = await db.user.findUniqueOrThrow({ where: { id: elsewhere.id } });
+      expect(after.emailVerified).toBe(true);
+      // Its only Account now is the LMS link: no password survived.
+      const accounts = await db.account.findMany({ where: { user_id: elsewhere.id } });
+      expect(accounts.map(a => a.provider_id)).toEqual(['lti-linked']);
+    });
+
+    it('never finishes a stripped account that has a sign-in method again (a reset that failed, or one added since)', async () => {
+      const elsewhere = await account({ verified: false });
+      const sub = await learner();
+      const { jar, stateId } = await toLinkScreen(sub);
+      expect((await signUp(jar, stateId, elsewhere.email!)).status).toBe(200);
+      await db.account.create({
+        data: {
+          user_id: elsewhere.id,
+          provider_id: 'credential',
+          account_id: elsewhere.id,
+          password: passwordHash,
+        },
+      });
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(lastCodeTo(elsewhere.email!)).toBeNull();
+      const after = await db.user.findUniqueOrThrow({ where: { id: elsewhere.id } });
+      expect(after.emailVerified).toBe(false);
+    });
+
+    it('a sign-up begun under one launch finishes under the next', async () => {
+      const sub = await learner();
+      const first = await toLinkScreen(sub);
+      const email = `relaunch-${randomUUID()}@example.test`;
+      expect((await signUp(first.jar, first.stateId, email)).status).toBe(200);
+      const made = await db.user.findFirstOrThrow({ where: { email } });
+      h.track('users', made.id);
+      // The learner opens the class from Canvas again: a new state.
+      const second = await toLinkScreen(sub, first.jar);
+      expect(second.stateId).not.toBe(first.stateId);
+      expect((await signUp(second.jar, second.stateId, email)).status).toBe(200);
+      await h.postJson(second.jar, '/lti/link/code/send', { state: second.stateId });
+      const code = await codeSentTo(email);
+      const opened = await json(
+        await h.postJson(second.jar, '/lti/link/code/verify', { state: second.stateId, code })
+      );
+      expect(String(opened.redirect)).toMatch(/^\/student\//);
+      expect((await db.user.findUniqueOrThrow({ where: { id: made.id } })).emailVerified).toBe(
+        true
+      );
     });
 
     it('a second sign-up for the same address in the same state still finishes that account', async () => {

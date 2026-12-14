@@ -89,6 +89,11 @@ export interface LinkState extends Record<string, unknown> {
   typedAddress?: string;
   /** The account that sign-up made (`user.create.after`), when it made one. */
   createdUserId?: string;
+  /**
+   * The unfinished password account that sign-up found at the address, whose
+   * password it removed (`resetUnverifiedPasswordAccount`), when it found one.
+   */
+  resetUserId?: string;
 }
 
 const STATE_ID_RE = /^[A-Za-z0-9_-]{32}$/;
@@ -619,12 +624,15 @@ export async function noteTypedAddress(
   const state = await readLink(stateId, nonce, db);
   if (!state) return false;
   const typedAddress = normalizeAddress(address);
+  const sameAddress = typedAddress === state.typedAddress;
+  const resetUserId = await passwordOnlyHolder(typedAddress, db);
   const next: LinkState = {
     ...state,
     typedAddress,
     // A second sign-up for the same address makes no account (it resets the
     // first one's password): the account this state made stays its own.
-    createdUserId: typedAddress === state.typedAddress ? state.createdUserId : undefined,
+    createdUserId: sameAddress ? state.createdUserId : undefined,
+    resetUserId: resetUserId ?? (sameAddress ? state.resetUserId : undefined),
     codeUserId: undefined,
     codeAddress: undefined,
     verifiedUserId: undefined,
@@ -649,25 +657,57 @@ export async function noteCreatedUser(
 }
 
 /**
- * Whether the create path may finish this unverified account: only the one
- * this state's sign-up made (`noteCreatedUser`), still with no sign-in method
- * but its password (or none, after a second sign-up reset it), no session and
- * no membership. Any other unverified account holding the address (one made
- * elsewhere, by anyone) is never finished here.
+ * The one account holding `address` that the sign-up about to run will strip
+ * of its password: unverified, not launch-only, its sign-in methods passwords
+ * only. Undefined otherwise.
+ */
+async function passwordOnlyHolder(address: string, db: Db): Promise<string | undefined> {
+  const holders = await db.user.findMany({
+    where: { email: equalsIgnoringCase(address) },
+    select: {
+      id: true,
+      emailVerified: true,
+      lti_created_at: true,
+      accounts: { select: { provider_id: true } },
+    },
+    take: 2,
+  });
+  const [holder] = holders;
+  if (holders.length !== 1 || !holder || holder.emailVerified || holder.lti_created_at) {
+    return undefined;
+  }
+  const { accounts } = holder;
+  if (accounts.length === 0 || accounts.some(a => a.provider_id !== 'credential')) return undefined;
+  return holder.id;
+}
+
+/**
+ * Whether the create path may finish this unverified account, with no session
+ * and no membership:
+ *  - the one this state's sign-up made (`noteCreatedUser`), with no sign-in
+ *    method but its password (or none, once a second sign-up reset it);
+ *  - the password-only one this state's sign-up found at the address
+ *    (`passwordOnlyHolder`), once that sign-up removed its password: no
+ *    sign-in method at all, so whoever set that password has no way in.
+ * Any other unverified account holding the address (one made elsewhere, by
+ * anyone, with any sign-in method) is never finished here.
  */
 async function finishable(
   userId: string,
-  createdUserId: string | undefined,
+  state: Pick<LinkState, 'createdUserId' | 'resetUserId'>,
   db: Db | Tx
 ): Promise<boolean> {
-  if (!createdUserId || createdUserId !== userId) return false;
+  const own = state.createdUserId === userId;
+  const reset = state.resetUserId === userId;
+  if (!own && !reset) return false;
   const [accounts, sessions, memberships] = await Promise.all([
     db.account.findMany({ where: { user_id: userId }, select: { provider_id: true } }),
     db.session.count({ where: { user_id: userId } }),
     db.classroomMembership.count({ where: { user_id: userId } }),
   ]);
   if (sessions > 0 || memberships > 0) return false;
-  return accounts.every(account => account.provider_id === 'credential');
+  if (own) return accounts.every(account => account.provider_id === 'credential');
+  return accounts.length === 0;
 }
 
 /**
@@ -686,7 +726,7 @@ async function createdUser(state: LinkState, db: Db): Promise<Candidate | null> 
   if (holders.length !== 1) return null;
   const [user] = holders;
   if (!user || user.emailVerified || user.lti_created_at || !user.email) return null;
-  if (!(await finishable(user.id, state.createdUserId, db))) return null;
+  if (!(await finishable(user.id, state, db))) return null;
   const [otherKey, block] = await Promise.all([
     db.ltiClassroomIdentity.findFirst({
       where: {
@@ -821,7 +861,7 @@ export async function verifyCreateCode(
       select: { id: true },
     });
     if (other) return false;
-    if (row.emailVerified || !(await finishable(user.id, state.createdUserId, tx))) return false;
+    if (row.emailVerified || !(await finishable(user.id, state, tx))) return false;
     await tx.user.update({ where: { id: user.id }, data: { emailVerified: true } });
     if ((await tx.subscription.count({ where: { user_id: user.id } })) === 0) {
       await tx.subscription.create({ data: { id: randomUUID(), tier: 'FREE', user_id: user.id } });
