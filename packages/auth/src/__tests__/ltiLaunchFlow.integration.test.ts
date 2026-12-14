@@ -345,6 +345,21 @@ describe.skipIf(!RUN)('LTI launch against a fake platform (real database)', asyn
     );
     expect(refused.status).toBe(403);
 
+    // Still refused when another session-token cookie (the other name, a junk
+    // value) comes first in the header: better-auth reads its own name only.
+    const decoyed = await auth.handler(
+      new Request(`${WEBAPP}/api/auth/update-user`, {
+        method: 'POST',
+        headers: {
+          cookie: `__Secure-classmoji.session_token=decoy; ${jar.header()}`,
+          'content-type': 'application/json',
+          origin: WEBAPP,
+        },
+        body: JSON.stringify({ name: 'x' }),
+      })
+    );
+    expect(decoyed.status).toBe(403);
+
     // The classroom gate: its own classroom as STUDENT, never another.
     const { assertClassroomAccess } = await import('../server.ts');
     const own = await assertClassroomAccess({

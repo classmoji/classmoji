@@ -195,6 +195,19 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
     await ended(jar, session.id, userId, before);
   });
 
+  it('stands through a provider callback another site links to, which refuses it', async () => {
+    const { install, key } = await setup();
+    const { jar, session } = await launched(install, key);
+    const res = await server.auth.handler(
+      new Request(`${WEBAPP}/api/auth/callback/github?code=x&state=y`, {
+        headers: { cookie: jar.header() },
+      })
+    );
+    expect(res.status).toBe(403);
+    expect(await db.session.findUnique({ where: { id: session.id } })).not.toBeNull();
+    expect(await confinedRead(jar)).not.toBeNull();
+  });
+
   it('a staff launch after Student View ends the test student’s session', async () => {
     const { install, link } = await setup();
     const jar = new Jar();

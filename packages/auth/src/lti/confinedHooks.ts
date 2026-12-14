@@ -35,15 +35,18 @@ export const CONFINED_ALLOWED_PATHS: ReadonlySet<string> = new Set([
   ...LTI_ENDPOINT_PATHS,
 ]);
 
-/** Paths that sign someone in: a confined session ends there and the request runs signed out. */
+/**
+ * Paths that start a sign-in (each a POST): a confined session ends there and
+ * the request runs signed out. A provider's callback is not one: a sign-in
+ * from this browser already ended the confined session when it started, and a
+ * callback any site can link to must not end it (it is refused like any other
+ * path).
+ */
 export function isSignInPath(path: string | undefined): boolean {
   if (!path) return false;
   return (
     path.startsWith('/sign-in/') ||
     path.startsWith('/sign-up/') ||
-    path === '/callback/:id' ||
-    path === '/oauth2/callback/:providerId' ||
-    path === '/gitlab-instance/callback' ||
     path === '/gitlab-instance/sign-in' ||
     path === '/email-otp/verify-email'
   );
@@ -73,11 +76,19 @@ export function tokenOfSignedValue(raw: string | null | undefined): string | nul
   return /^[A-Za-z0-9_-]{16,128}$/.test(token) ? token : null;
 }
 
-/** The session token a request's cookie header carries, or null. */
-export function requestSessionToken(headers: Headers | undefined): string | null {
+/**
+ * Every session token a request's cookie header carries, under either cookie
+ * name (with and without `__Secure-`), in header order. better-auth reads one
+ * exact name, so the rules below look at all of them: a second cookie sent
+ * first cannot hide the one better-auth will read.
+ */
+export function requestSessionTokens(headers: Headers | undefined): string[] {
   const stem = `${COOKIE_PREFIX}.session_token`;
-  const entry = parseCookieHeader(headers?.get('cookie')).find(([name]) => bareName(name) === stem);
-  return tokenOfSignedValue(entry?.[1]);
+  const tokens = parseCookieHeader(headers?.get('cookie'))
+    .filter(([name]) => bareName(name) === stem)
+    .map(([, value]) => tokenOfSignedValue(value))
+    .filter((token): token is string => token !== null);
+  return [...new Set(tokens)];
 }
 
 /** Whether `token` names a confined session row. */
@@ -90,6 +101,18 @@ export async function isConfinedToken(token: string | null): Promise<boolean> {
   return Boolean(row?.lti_classroom_id);
 }
 
+/** The first of a request's session tokens that names a confined session row, or null. */
+export async function requestConfinedToken(headers: Headers | undefined): Promise<string | null> {
+  const tokens = requestSessionTokens(headers);
+  if (tokens.length === 0) return null;
+  const rows = await getPrisma().session.findMany({
+    where: { token: { in: tokens }, lti_classroom_id: { not: null } },
+    select: { token: true },
+  });
+  const confined = new Set(rows.map(row => row.token));
+  return tokens.find(token => confined.has(token)) ?? null;
+}
+
 interface RuleContext {
   path?: string;
   headers?: Headers;
@@ -97,15 +120,15 @@ interface RuleContext {
 
 /** The `hooks.before` rule (BEFORE_HOOK_RULES `lti-confined`), on every path but CONFINED_ALLOWED_PATHS. */
 export async function confinedPathRule(ctx: RuleContext) {
-  const token = requestSessionToken(ctx.headers);
-  if (!(await isConfinedToken(token))) return undefined;
+  const token = await requestConfinedToken(ctx.headers);
+  if (!token) return undefined;
   if (!isSignInPath(ctx.path)) {
     throw new APIError('FORBIDDEN', { message: CONFINED_REFUSED_MESSAGE });
   }
   // A sign-in from a confined browser: the confined session ends (its row
   // deleted, its user's session epoch bumped), and the sign-in runs as if no
   // session were sent.
-  await endSessionByToken(token!);
+  await endSessionByToken(token);
   const kept = parseCookieHeader(ctx.headers?.get('cookie'))
     .filter(([name]) => !isSessionCookie(name))
     .map(([name, value]) => `${name}=${value}`)
@@ -175,7 +198,7 @@ export async function fixConfinedCookies(ctx: AfterContext): Promise<void> {
   if (lastToken && expires(lastToken)) return;
   const token = lastToken
     ? tokenOfSignedValue(lastToken.slice(sessionToken.name.length + 1).split(';')[0])
-    : requestSessionToken(ctx.headers);
+    : await requestConfinedToken(ctx.headers);
   if (!(await isConfinedToken(token))) return;
 
   scrubSetCookie(ctx, sessionData.name);
