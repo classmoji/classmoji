@@ -90,6 +90,7 @@ The short rules every change must follow live in `AGENTS.md`, "Writing audit row
 - A checkpoint commit no editor with a role made (`content-checkpoint`): an editor's row when one holds a role, else a system row with the editors' ids, never both. A live document's commits are the `content-checkpoint` run's COLLAB_CHECKPOINT rows, never a row per keystroke.
 - A video whose optimising finished.
 - The html-block conversion, and each deck the Cloudinary migration committed (`cloudinary-migrate`: the commit and counts).
+- A score the LMS accepted (`lti-grade-sync`, `ltiPassback.syncGradePair`): LTI_GRADE / UPDATE on the student (`resource_id` their user id) in the course link's classroom, with `target_id`, `course_link_id`, the `assignment_id` or `page_id`, and `score` (or `cleared: true`). Only when its conditional write stored the score: a skipped score (equal to the last one sent, or older than one already sent), a refusal or a failure writes none. The fan-out task (`lti-grade-sync-fanout`) only starts sync runs and writes nothing.
 - Each team row the Github team link script linked (`packages/tasks/src/scripts/linkGithubTeams.ts`, `--apply`; TEAMS / UPDATE, `data.tool` `script:link-github-teams`), after its conditional write stored the id: `team_id`, `provider_id`, `linked`, `provider_set`. Rows of two or more classrooms on one slug (`clash`) are left unlinked and write none, and a dry run writes none. An operator script, so no manifest classifies it.
 
 ### Classification
@@ -242,6 +243,7 @@ Each manifest reads code from disk, comments left out, and fails for an unclassi
 - **MCP reads**, `apps/mcp/src/mcp/__tests__/readAudit.manifest.test.ts`: every read tool and resource is `audited`, `staff`, `handler` or `none`, and its `auditRead` declaration must match.
 - **Tasks and webhook events**, `packages/tasks/src/__tests__/systemAudit.manifest.test.ts` (see System rows).
 - **Settings columns**, `packages/services/src/classmoji/__tests__/settingsAudit.test.ts` (see Settings).
+- **Grade passback queue**, `packages/services/src/classmoji/__tests__/ltiGradeQueue.manifest.test.ts`: not an audit manifest, but read the same way. Every write to a table a gradebook score reads (grades, submissions, quiz attempts and waivers, token hours, the emoji scale, late-penalty settings, team memberships, page section checks; updates to assignments and quizzes; repo deletes) is attributed to its function and classified `queues` (it calls a `queue…` function after its write), `callers` (it writes in its caller's transaction, and each named caller queues) or `exempt` with a reason.
 
 ## apps/admin
 
