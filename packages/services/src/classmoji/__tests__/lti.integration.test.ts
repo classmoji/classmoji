@@ -1027,6 +1027,35 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       await db.ltiCourseLink.delete({ where: { id: l.id } });
     });
 
+    it('approves classmoji mode once it is ready: the classroom takes that mode', async () => {
+      const before = await db.classroom.findUniqueOrThrow({ where: { id: ids.classY } });
+      const platform = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
+      const l = await link(ids.classY, 'course-cm-ready', 'classmoji');
+      lti.setClassmojiAccountsReadyForTests(true);
+      try {
+        if (platform.kind !== 'canvas') {
+          // Canvas platforms only.
+          await expect(lti.approveCourseLink(l.id, ids.admin)).rejects.toMatchObject({
+            code: 'mode_not_canvas',
+          });
+          await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'canvas' } });
+        }
+        const result = await lti.approveCourseLink(l.id, ids.admin);
+        expect(result).toMatchObject({ mode: 'classmoji' });
+        const classroom = await db.classroom.findUniqueOrThrow({ where: { id: ids.classY } });
+        expect(classroom.lti_learner_accounts).toBe('classmoji');
+      } finally {
+        lti.setClassmojiAccountsReadyForTests(null);
+        // Put the platform and classroom back as the later tests expect them.
+        await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: platform.kind } });
+        await db.ltiCourseLink.delete({ where: { id: l.id } });
+        await db.classroom.update({
+          where: { id: ids.classY },
+          data: { lti_learner_accounts: before.lti_learner_accounts },
+        });
+      }
+    });
+
     it('refuses while a pending sibling requests the other mode', async () => {
       const a = await link(ids.classY, 'course-s1', 'lms_only');
       const b = await link(ids.classY, 'course-s2', 'classmoji');
