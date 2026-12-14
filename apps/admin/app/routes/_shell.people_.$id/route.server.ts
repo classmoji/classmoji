@@ -6,6 +6,11 @@ import {
   type SupportChangeRefusal,
 } from '@classmoji/services/address-code';
 import { userHoldsStaffPowers } from '@classmoji/services/staff-powers';
+import {
+  LtiPairingRefusal,
+  pairingsForAdmin,
+  undoPairingEverywhere,
+} from '@classmoji/services/lti-pairing';
 import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { prisma, requirePlatformAdmin } from '~/utils/db.server';
 import { auditView, platformAudit } from '~/utils/audit.server';
@@ -197,6 +202,13 @@ export async function loadPerson({ request, params }: LoaderFunctionArgs) {
       ? 'staff_powers'
       : null;
 
+  // Their Classmoji-accounts LMS links: the classroom and the platform's
+  // name, never the LMS user key or anything the LMS sent. A launch-only
+  // account's are never undone (it has no other way in).
+  const lmsLinks = user.lti_created_at
+    ? { pairings: [], linkedAccounts: 0 }
+    : await pairingsForAdmin(user.id);
+
   const sub = user.subscriptions[0];
   const isPro = sub?.tier === 'PRO' && (!sub.ends_at || sub.ends_at > now);
   const url = new URL(request.url);
@@ -241,7 +253,40 @@ export async function loadPerson({ request, params }: LoaderFunctionArgs) {
     activeDays30: activityDays,
     history,
     changeAddressBlock,
+    lmsLinks: {
+      pairings: lmsLinks.pairings.map(p => ({
+        classroomSlug: p.classroomSlug,
+        classroomName: p.classroomName,
+        platformName: p.platformName,
+        since: p.since.toISOString(),
+      })),
+      linkedAccounts: lmsLinks.linkedAccounts,
+    },
   };
+}
+
+const UNDO_LTI_REFUSALS: Record<string, string> = {
+  launch_only: 'An account an LMS launch made keeps its LMS link: it has no other way in.',
+  not_paired: 'This person has no LMS links to undo.',
+};
+
+/**
+ * "Undo all LMS links": a platform admin ends the person's Classmoji-accounts
+ * pairings in every classroom and deletes their linked LMS identities. The
+ * platform row (`lti.pairing.undo`, ids and counts) is saved in the same
+ * transaction as the change: no row, no undo.
+ */
+async function undoLtiLinks(adminId: string, userId: string) {
+  try {
+    const result = await undoPairingEverywhere({ userId, adminId });
+    return { ok: true as const, undone: result.classrooms };
+  } catch (error) {
+    if (error instanceof LtiPairingRefusal) {
+      return { error: UNDO_LTI_REFUSALS[error.code] ?? error.message };
+    }
+    console.error('[admin] undoing LMS links failed:', error);
+    return { error: 'Could not undo the LMS links. Try again.' };
+  }
 }
 
 /**
@@ -257,7 +302,9 @@ export async function personAction({ request, params }: ActionFunctionArgs) {
   const { user: admin } = await requirePlatformAdmin(request);
   const userId = params.id as string;
   const form = await request.formData();
-  if (String(form.get('intent') ?? '') !== 'change-address') return { error: 'Unknown action.' };
+  const intent = String(form.get('intent') ?? '');
+  if (intent === 'undo-lti-links') return undoLtiLinks(admin.id, userId);
+  if (intent !== 'change-address') return { error: 'Unknown action.' };
   const newAddress = String(form.get('newAddress') ?? '').trim();
 
   const refusal = await supportChangeRefusal({ userId, newAddress });

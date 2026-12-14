@@ -27,6 +27,7 @@ import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { recordView } from '~/utils/viewAudit.server';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
+import { LtiPairingRefusal } from '@classmoji/services/lti-pairing';
 
 /**
  * A roster row as it leaves the loader.
@@ -165,6 +166,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       }))
     : [];
 
+  // Students whose LMS link the OWNER may undo here (a class whose LMS
+  // learners sign in with their Classmoji account): the OWNER's, on /admin.
+  const undoableLinks = canManage
+    ? [...(await ClassmojiService.ltiPairing.undoableUserIds(classroom.id))]
+    : [];
+
   // The roster is other people's data: one VIEW row per load (the MCP's
   // get_roster row, STUDENT_ROSTER).
   await recordView(
@@ -188,12 +195,21 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     canManage,
     joinLink,
     removedStudents,
+    undoableLinks,
   };
 };
 
 const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
-  const { students, classroom, invitations, isOwner, canManage, joinLink, removedStudents } =
-    loaderData;
+  const {
+    students,
+    classroom,
+    invitations,
+    isOwner,
+    canManage,
+    joinLink,
+    removedStudents,
+    undoableLinks,
+  } = loaderData;
   const [inviteLinkOpen, setInviteLinkOpen] = useState(false);
   const isGitLab = classroom.git_organization?.provider === 'GITLAB';
   const { class: classSlug } = useParams();
@@ -291,6 +307,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
         query={query}
         isOwner={isOwner}
         canManage={canManage}
+        undoableLinks={undoableLinks}
       />
 
       {canManage && removedStudents.length > 0 && <RemovedStudents students={removedStudents} />}
@@ -317,6 +334,77 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
   const data = await request.json();
+
+  /**
+   * "Undo LMS link" and "Undo and remove": the OWNER's undo of a student's
+   * pairing in this classroom (the LTI pairing service; MCP
+   * `lti_pairing_undo`). Never under View as. The service records the undo
+   * (and, with remove, the block) for this owner; the removal run records the
+   * removal.
+   */
+  const undoLink = async (remove: boolean) => {
+    const intent = remove ? 'UNDO_LTI_LINK_REMOVE' : 'UNDO_LTI_LINK';
+    if (gate.impersonatedBy) {
+      await recordRefusal(
+        request,
+        { userId, classroom, role: membership?.role, impersonatedBy: gate.impersonatedBy },
+        { tool: 'web:admin.students', reason: 'impersonating' }
+      );
+      return { action: intent, error: "LMS links can't be undone while viewing as another user." };
+    }
+    let result: Awaited<ReturnType<typeof ClassmojiService.ltiPairing.undoPairing>>;
+    try {
+      result = await ClassmojiService.ltiPairing.undoPairing({
+        classroomId: classroom.id,
+        userId: typeof data.userId === 'string' ? data.userId : '',
+        actor: await auditActor(
+          request,
+          gate,
+          remove ? 'web:students.undo_lti_link_remove' : 'web:students.undo_lti_link'
+        ),
+        remove,
+      });
+    } catch (error: unknown) {
+      if (error instanceof LtiPairingRefusal) {
+        if (error.code === 'not_classmoji_mode') {
+          await recordRefusal(
+            request,
+            { userId, classroom, role: membership?.role },
+            { tool: 'web:admin.students', reason: 'feature_off' }
+          );
+        }
+        return { action: intent, error: error.message };
+      }
+      console.error('undoLtiLink failed:', error);
+      return { action: intent, error: 'Could not undo the LMS link. Please try again.' };
+    }
+    if (!result.removal) {
+      return {
+        action: intent,
+        success: 'LMS link undone. Their next launch from the LMS asks them to link an account.',
+      };
+    }
+    if ('error' in result.removal) {
+      return {
+        action: intent,
+        error:
+          'The LMS link was undone, but the removal did not start. Launches from the LMS stay ' +
+          'blocked for this student until you remove them again or let them back in.',
+      };
+    }
+    try {
+      await waitForRunCompletion(result.removal.runId);
+    } catch (error: unknown) {
+      console.error('undoLtiLinkAndRemove: the removal run failed:', error);
+      return {
+        action: intent,
+        error:
+          'The LMS link was undone, but the removal did not finish. Launches from the LMS stay ' +
+          'blocked for this student until you remove them again or let them back in.',
+      };
+    }
+    return { action: intent, success: 'LMS link undone and student removed' };
+  };
 
   return namedAction(request, {
     async removeStudent() {
@@ -475,6 +563,14 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         action: 'LIFT_BLOCK',
         success: 'They can join this class from the LMS course again.',
       };
+    },
+
+    async undoLtiLink() {
+      return undoLink(false);
+    },
+
+    async undoLtiLinkAndRemove() {
+      return undoLink(true);
     },
 
     async revokeInvite() {

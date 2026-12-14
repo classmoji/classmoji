@@ -1,10 +1,12 @@
 import { useLocation, useNavigate } from 'react-router';
-import { Table, Tooltip } from 'antd';
+import { Popconfirm, Table, Tooltip } from 'antd';
+import { IconLinkOff } from '@tabler/icons-react';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher } from '~/hooks';
 import { Panel, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
+import { ROW_ACTION_COLOR_CLASSES } from '~/components/ui/buttons/rowActionColors';
 
 interface Student {
   id: string;
@@ -39,9 +41,66 @@ interface StudentsTableProps {
    * that submits or navigates hangs off this rather than off `isOwner`.
    */
   canManage: boolean;
+  /**
+   * The students whose LMS link the OWNER may undo here (a class whose LMS
+   * learners sign in with their Classmoji account), by user id. Empty for
+   * anyone else and on every other prefix.
+   */
+  undoableLinks?: string[];
 }
 
-const StudentsTable = ({ students, query, classroom, isOwner, canManage }: StudentsTableProps) => {
+/** A row action that asks first, in the app's own confirm (as the Remove action does). */
+const ConfirmedRowAction = ({
+  label,
+  title,
+  description,
+  danger = false,
+  onConfirm,
+}: {
+  label: string;
+  title: string;
+  description: string;
+  danger?: boolean;
+  onConfirm: () => void;
+}) => (
+  <Popconfirm
+    title={title}
+    description={description}
+    onConfirm={e => {
+      e!.stopPropagation();
+      onConfirm();
+    }}
+    styles={{ root: { maxWidth: 320 } }}
+    okButtonProps={{
+      danger,
+      className: danger ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary',
+    }}
+    cancelButtonProps={{ className: 'btn btn-sm' }}
+    okText={label}
+    cancelText="Cancel"
+  >
+    <button
+      type="button"
+      aria-label={label}
+      className={`flex items-center gap-1 cursor-pointer ${
+        danger ? ROW_ACTION_COLOR_CLASSES.danger : ROW_ACTION_COLOR_CLASSES.default
+      }`}
+    >
+      <IconLinkOff size={17} />
+      <span>{label}</span>
+    </button>
+  </Popconfirm>
+);
+
+const StudentsTable = ({
+  students,
+  query,
+  classroom,
+  isOwner,
+  canManage,
+  undoableLinks = [],
+}: StudentsTableProps) => {
+  const undoable = new Set(undoableLinks);
   // Gitlab has no invite to accept, so enrollment status says nothing there.
   const isGitLab =
     (classroom?.git_organization as { provider?: string } | null | undefined)?.provider ===
@@ -84,6 +143,23 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
         }
       );
     }
+  };
+
+  // The OWNER's undo of a student's LMS link: the pairing service decides
+  // and records it; "Undo and remove" also removes the student.
+  const undoLink = (student: Student, remove: boolean) => {
+    notify(
+      remove ? 'UNDO_LTI_LINK_REMOVE' : 'UNDO_LTI_LINK',
+      remove ? 'Undoing the LMS link and removing...' : 'Undoing the LMS link...'
+    );
+    fetcher!.submit(
+      { userId: student.id },
+      {
+        method: 'post',
+        action: remove ? '?/undoLtiLinkAndRemove' : '?/undoLtiLink',
+        encType: 'application/json',
+      }
+    );
   };
 
   // Contact columns are OWNER-only and are simply not built for anyone else —
@@ -171,7 +247,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
     {
       title: 'Actions',
       key: 'actions',
-      width: 180,
+      width: undoable.size > 0 ? 420 : 180,
       render: (_: unknown, student: Student) => {
         // Every action in this column is OWNER-only AND admin-prefix-only:
         // remove/revoke post to the OWNER-gated action with a relative action
@@ -198,7 +274,25 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
             deleteLabel="Remove"
             deleteConfirmTitle="Remove Student"
             deleteConfirmDescription="Are you sure you want to remove this student? This action cannot be undone."
-          />
+          >
+            {undoable.has(student.id) && (
+              <>
+                <ConfirmedRowAction
+                  label="Undo LMS link"
+                  title="Undo LMS link"
+                  description="Their next launch from the LMS asks them to link an account again. Their work, grades and membership stay."
+                  onConfirm={() => undoLink(student, false)}
+                />
+                <ConfirmedRowAction
+                  label="Undo and remove"
+                  title="Undo LMS link and remove"
+                  description="Undoes their LMS link and removes them from this class. This action cannot be undone."
+                  danger
+                  onConfirm={() => undoLink(student, true)}
+                />
+              </>
+            )}
+          </TableActionButtons>
         );
       },
     },

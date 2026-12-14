@@ -63,6 +63,8 @@ enum NotificationType {
   TA_REGRADE_ASSIGNED
   FEEDBACK_STATUS_CHANGED
   FEEDBACK_REPLY
+  // A learner said an LMS launch opened an account that is not theirs (to the classroom's OWNERs).
+  LTI_PAIRING_REPORTED
 }
 
 // How a Repository is provisioned: one git repo per student, or one per team.
@@ -272,16 +274,16 @@ model Session {
   // mode. A GitLab session sees only GitLab classrooms and GitLab identity.
   sign_in_provider   String?
   // A confined launch session (LTI): the classroom and course link it
-  // opened, the launching LMS user key and the test student's act-as field.
-  // Null on every other session. Read by better-auth as additional fields no
-  // request can set: the classroom and course link (the session's marker)
-  // are returned with the session; the key and act-as fields never are, so
+  // opened, the launching LMS user key, the test student's act-as field, and
+  // a link session's nonce mark (the account-link screen's sign-in). Null on
+  // every other session. Read by better-auth as additional fields no request
+  // can set: the classroom and course link (the session's marker) are
+  // returned with the session; the key, act-as and nonce fields never are, so
   // no cookie or /get-session carries them.
   lti_classroom_id   String?
   lti_course_link_id String?
   lti_user_key       String?
   lti_acting_id      String?
-  // The account-link state's nonce; better-auth does not read it.
   lti_link_nonce     String?
   created_at         DateTime @default(now())
   updated_at         DateTime @default(now()) @updatedAt

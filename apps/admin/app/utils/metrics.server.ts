@@ -459,6 +459,14 @@ export const describeAdminAction = (action: string, data: unknown): string => {
         : `cleared the login-replay check of ${ltiKind(d)} LTI platform`;
     case 'lti.platform.disable':
       return `turned ${ltiKind(d)} LTI platform ${d.disabled ? 'off' : 'on'}`;
+    // A person's Classmoji-accounts LMS links (ltiPairing.undoPairingEverywhere,
+    // reportEverywhere): counts only.
+    case 'lti.pairing.undo': {
+      const n = Array.isArray(d.classroom_ids) ? d.classroom_ids.length : 0;
+      return `undid ${n} LMS link${n === 1 ? '' : 's'}`;
+    }
+    case 'lti.linked_account.report':
+      return 'said an LMS identity linked to their account is not theirs';
     case 'address.support_change.issue':
       return 'sent a Change address link';
     case 'address.support_change.confirm':

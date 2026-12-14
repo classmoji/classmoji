@@ -3,10 +3,12 @@
  * `embedded` course link): the page alone, with no Classmoji navigation (no
  * class nav, class picker or account menu, no mobile menu button, no recent
  * viewers or "View as"). Without `embedded` the same tree keeps all of them.
+ * A framed launch gets one line naming the account (masked) and, for a
+ * regular account only, "This isn't my account".
  */
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const MEMBERSHIPS = [
   {
@@ -18,6 +20,12 @@ const MEMBERSHIPS = [
   },
 ];
 
+/** What the root loader adds for a launch session; null for a normal one. */
+let launch: {
+  confined: true;
+  launchAccount: { launchOnly: boolean; masked: string | null };
+} | null = null;
+
 vi.mock('react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('react-router')>()),
   useParams: () => ({ class: 'course-x' }),
@@ -25,6 +33,7 @@ vi.mock('react-router', async importOriginal => ({
     user: { id: 'learner-1', name: 'Ada Lovelace', login: null },
     memberships: MEMBERSHIPS,
     quizzesAvailable: true,
+    ...launch,
   }),
 }));
 vi.mock('~/hooks', () => ({
@@ -114,5 +123,34 @@ describe('CommonLayout embedded in an LMS', () => {
     ]) {
       expect(html).toContain(chrome);
     }
+  });
+
+  describe('the launch account line', () => {
+    afterEach(() => {
+      launch = null;
+    });
+
+    it('names the account, masked, and offers the report for a regular account', () => {
+      launch = { confined: true, launchAccount: { launchOnly: false, masked: 'ad…@example.edu' } };
+      const html = render(true);
+      expect(html).toContain('data-launch-account');
+      expect(html).toContain('Ada Lovelace');
+      expect(html).toContain('ad…@example.edu');
+      expect(html).toContain('data-lti-report');
+      expect(html).toContain('This isn&#x27;t my account');
+    });
+
+    it('offers no report for an account an LMS launch made', () => {
+      launch = { confined: true, launchAccount: { launchOnly: true, masked: null } };
+      const html = render(true);
+      expect(html).toContain('data-launch-account');
+      expect(html).not.toContain('data-lti-report');
+    });
+
+    it('is not shown outside a launch, or when the page is not framed', () => {
+      expect(render(true)).not.toContain('data-launch-account');
+      launch = { confined: true, launchAccount: { launchOnly: false, masked: 'ad…@example.edu' } };
+      expect(render(false)).not.toContain('data-launch-account');
+    });
   });
 });

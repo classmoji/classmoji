@@ -108,6 +108,7 @@ const WRITES: Record<string, Entry> = {
   lti_install_register: { kind: 'service', fn: 'registerInstall', actor: 'serviceActor' },
   lti_install_withdraw: { kind: 'service', fn: 'withdrawInstall', actor: 'serviceActor' },
   lti_course_unbind: { kind: 'service', fn: 'unbindCourseLink', actor: 'serviceActor' },
+  lti_pairing_undo: { kind: 'service', fn: 'undoPairing', actor: 'serviceActor' },
   lti_course_link_update: {
     kind: 'service',
     fn: 'setCourseLinkEmbedded',

@@ -92,6 +92,10 @@ export const notificationLink = (
         : `/${prefix}/${slug}`;
     case 'regrade_request':
       return `/${prefix}/${slug}/regrade-requests`;
+    case 'lti_pairing':
+      // A learner's report of an LMS link: the OWNER's Students page, where
+      // LMS links are undone.
+      return prefix === 'admin' ? `/admin/${slug}/students` : `/${prefix}/${slug}`;
     default:
       return `/${prefix}/${slug}`;
   }

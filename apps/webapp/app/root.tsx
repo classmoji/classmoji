@@ -178,8 +178,9 @@ type ConfinedAuth = AuthRead & { confined: NonNullable<AuthRead['confined']> };
 /**
  * The root loader's answer for a confined launch session: the user as id, name
  * and image only (no email, school id, role, subscription or git identity),
- * its one STUDENT membership in its own classroom and no setup redirects. Ask
- * Moji follows that classroom's switch, as for any student there.
+ * the account masked as the launch chrome shows it (`launchAccount`), its one
+ * STUDENT membership in its own classroom and no setup redirects. Ask Moji
+ * follows that classroom's switch, as for any student there.
  */
 const loadConfinedRoot = async (authData: ConfinedAuth, url: URL) => {
   const { confined } = authData;
@@ -227,9 +228,16 @@ const loadConfinedRoot = async (authData: ConfinedAuth, url: URL) => {
 
   // Ask Moji answers a confined session as STUDENT in its own classroom
   // (`assertAskMojiAccess`), so the panel follows that classroom's switch.
-  const askMoji = await askMojiRootConfig(membership.classroom);
+  const [askMoji, launchAccount] = await Promise.all([
+    askMojiRootConfig(membership.classroom),
+    // Which account this launch opened, masked (never its address), and
+    // whether an LMS launch made it: the launch chrome names the account and,
+    // for a regular one, offers "This isn't my account".
+    ClassmojiService.ltiPairing.launchAccountView(confined.userId),
+  ]);
   return {
     user,
+    launchAccount,
     organizations: memberships.map(({ organization }) => organization),
     memberships,
     gitMode,

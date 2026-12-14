@@ -90,6 +90,8 @@ const ACTIONS: Record<string, Entry> = {
   '_user.settings.general#send-code': OWN_ACCOUNT,
   '_user.settings.general#change-email': 'route:web:settings.address_change',
   '_user.settings.general#*': REFUSES,
+  '_user.settings.connections#report-lti-identity': 'service:ltiPairing.reportEverywhere',
+  '_user.settings.connections#*': REFUSES,
   '_user.settings.notifications#*': 'exempt:own notification preferences',
   'registration#send-code': OWN_ACCOUNT,
   'registration#verify-code': OWN_ACCOUNT,
@@ -279,6 +281,10 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.students#revokeInvite': 'service:classroomInvite.deleteInviteInClassroom',
   // The removal block's lift ("Let back in"): the service records it.
   'admin.$class.students#liftBlock': 'service:ltiBlock.liftBlock',
+  // The OWNER's undo of a student's LMS link: the pairing service records it
+  // (with remove, also the removal block; the run it starts records the removal).
+  'admin.$class.students#undoLtiLink': 'service:ltiPairing.undoPairing',
+  'admin.$class.students#undoLtiLinkAndRemove': 'service:ltiPairing.undoPairing',
   'admin.$class.students.add#*': 'service:roster.addStudents',
   'admin.$class.tokens.new#assignTokens': 'task:assign_tokens_to_student',
   'api.$operation#cancelTokenTransaction': 'service:token.cancelPurchase',
@@ -336,6 +342,9 @@ const ACTIONS: Record<string, Entry> = {
   // ticket. What the launch then decides is recorded where it is decided.
   'lti.login#*': 'exempt:starts an LMS launch, stores nothing',
   'lti.launch#*': 'exempt:verifies an LMS launch and stores a one-time ticket',
+  // The learner's "This isn't my account": the pairing service records it
+  // with the learner as their own actor (STUDENT, `lti:report`).
+  'lti.report#*': 'service:ltiPairing.reportPairing',
 
   // ── Ask Moji: the session service records its conversations and ratings ──
   'api.ask-moji.$class.start#*': 'service:askMojiSession.start',
@@ -355,6 +364,12 @@ const ACTIONS: Record<string, Entry> = {
 const OWN_ACTOR = new Set([
   // Writes the confirming user's own platform row (actor and target: the user).
   'addressCode.confirmSupportChange',
+  // The learner reporting their own LMS link, from their launch session: the
+  // row's actor is the learner (STUDENT, `lti:report`).
+  'ltiPairing.reportPairing',
+  // The user reporting one of their own linked LMS identities, from their
+  // account page: each row's actor is the user.
+  'ltiPairing.reportEverywhere',
   'askMojiSession.start',
   'askMojiSession.newConversation',
   'askMojiSession.end',

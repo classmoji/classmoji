@@ -4,7 +4,9 @@
  * installs and this classroom's course links, `lti_install_register` registers
  * a client ID + deployment ID, `lti_install_withdraw` withdraws one still
  * waiting for its first launch, `lti_course_unbind` unlinks a course and
- * `lti_course_link_update` switches its embedded reader.
+ * `lti_course_link_update` switches its embedded reader. `lti_pairing_undo`
+ * undoes a student's LMS link in a Classmoji-accounts class (the web's
+ * "Undo LMS link" and "Undo and remove" on the Students page).
  *
  * WHO: the OWNER (the registry's role gate), then the one rule the web screen
  * reads too, `ltiSetupRefusal`:
@@ -33,6 +35,8 @@ import {
   unbindCourseLink,
   withdrawInstall,
 } from '@classmoji/services/lti';
+import { LtiPairingRefusal, undoPairing } from '@classmoji/services/lti-pairing';
+import { uuidString } from '@classmoji/utils/zod-formats';
 import { z } from 'zod';
 import type { ClassroomContext } from '../authz/classroomContext.ts';
 import { noteServiceAudit, serviceActor } from '../mcp/audit.ts';
@@ -296,6 +300,83 @@ export const ltiCourseLinkUpdateTool: ToolDefinition<LinkUpdateArgs> = {
       return ok({ course_link_id: args.course_link_id, embedded: args.embedded, changed });
     } catch (error) {
       throw asToolError(error);
+    }
+  },
+};
+
+/**
+ * A refusal of the pairing service as the caller's error. A class that does
+ * not link LMS learners to Classmoji accounts is refused and recorded as
+ * `feature_off`; a user with no LMS link here (another classroom's included)
+ * answers as not found.
+ */
+function asPairingError(error: unknown): unknown {
+  if (!(error instanceof LtiPairingRefusal)) return error;
+  switch (error.code) {
+    case 'not_classmoji_mode':
+      return new ToolError('forbidden', error.message, 'LTI_NOT_CLASSMOJI_ACCOUNTS', undefined, {
+        refusal: 'feature_off',
+      });
+    case 'not_paired':
+    case 'not_a_student':
+      return new ToolError('not_found', error.message, error.code.toUpperCase());
+    default:
+      return new ToolError('invalid_params', error.message, error.code.toUpperCase());
+  }
+}
+
+interface PairingUndoArgs {
+  classroom: string;
+  user_id: string;
+  remove?: boolean;
+}
+
+export const ltiPairingUndoTool: ToolDefinition<PairingUndoArgs> = {
+  name: 'lti_pairing_undo',
+  title: "Undo a student's LMS link",
+  description:
+    "Undoes a student's LMS link in a class you own whose LMS learners sign in with their " +
+    'Classmoji account: their next launch from the LMS asks them to link an account again, ' +
+    'and their LMS sessions here end. Their work, repositories, grades and membership stay; ' +
+    'other classes keep their link. remove: true also removes them from the class, as ' +
+    'roster_remove_student does (it can remove them from the Github organization). Refused ' +
+    'for an account an LMS launch made. Owner only.',
+  scope: 'write',
+  roles: OWNER_ONLY,
+  annotations: { destructive: true, idempotent: false, openWorld: false },
+  rateLimit: { capacity: 10, refillPerSecond: 0.2 },
+  inputSchema: {
+    classroom: classroomArg,
+    user_id: uuidString().describe("The student's user id (get_roster)"),
+    remove: z.boolean().optional().describe('Also remove the student from the class'),
+  },
+  handler: async (args, ctx) => {
+    const classroom = ltiClassroom(ctx);
+    try {
+      const { keys, endedSessions, removal, audit } = await undoPairing({
+        classroomId: classroom.classroomId,
+        userId: args.user_id,
+        actor: serviceActor(ctx, 'lti_pairing_undo'),
+        remove: args.remove === true,
+      });
+      noteServiceAudit(ctx, audit);
+      return ok({
+        undone: true,
+        user_id: args.user_id,
+        keys,
+        ended_sessions: endedSessions,
+        ...(removal
+          ? {
+              removal:
+                'runId' in removal
+                  ? 'started'
+                  : 'not_started: the LMS link was undone and LMS launches are blocked for ' +
+                    'them, but the removal did not start. Call roster_remove_student.',
+            }
+          : {}),
+      });
+    } catch (error) {
+      throw asPairingError(error);
     }
   },
 };

@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { GITLAB_ANTD_BUTTON } from '~/components/ui/gitlabButton';
-import { useSearchParams } from 'react-router';
-import { Alert, Button, Input } from 'antd';
+import { data, useFetcher, useSearchParams } from 'react-router';
+import { Alert, App, Button, Input } from 'antd';
 import { Button as AppButton } from '@classmoji/ui-components';
 import { GithubOutlined } from '@ant-design/icons';
+import { IconSchool } from '@tabler/icons-react';
 
 import { requireAccountSession } from '~/utils/confinedSession.server';
 import { authClient } from '@classmoji/auth/client';
+import { isViewingAsAnotherUser } from '@classmoji/auth/server';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
 import { parseGitlabId } from '@classmoji/utils';
@@ -47,7 +49,50 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       : null,
     gitlabAvailable: Boolean(gitlabDefaultHost) || hasInstances,
     gitlabDefaultHost,
+    // The LMS accounts linked to this account (a Classmoji-accounts class's
+    // link screen): platform and classrooms only, never the LMS user key.
+    lmsIdentities: await ClassmojiService.ltiPairing.linkedIdentitiesForUser(userId),
+    viewingAs: await isViewingAsAnotherUser(request.headers),
   };
+};
+
+const VIEW_AS_MESSAGE = "Unlinking an LMS account isn't available while viewing as another user.";
+
+/**
+ * "This isn't me" on one of the user's own linked LMS accounts: the
+ * account's row id is looked up among the user's own (never taken as a key),
+ * then `reportEverywhere` unlinks it in every class it opens, tells those
+ * classes' owners and records each. Refused while viewing as someone.
+ */
+export const action = async ({ request }: Route.ActionArgs) => {
+  const { userId } = await requireAccountSession(request);
+  if (await isViewingAsAnotherUser(request.headers)) {
+    return data({ error: VIEW_AS_MESSAGE }, { status: 403 });
+  }
+  const form = await request.formData();
+  const intent = form.get('intent');
+  if (intent === 'report-lti-identity') {
+    const accountId = form.get('account_id');
+    const userKey =
+      typeof accountId === 'string' && accountId
+        ? await ClassmojiService.ltiPairing.linkedKeyOf(userId, accountId)
+        : null;
+    if (!userKey) return data({ error: 'That LMS account is not linked to you.' }, { status: 404 });
+    try {
+      await ClassmojiService.ltiPairing.reportEverywhere({
+        userId,
+        userKey,
+        tool: 'web:settings.lti_report',
+      });
+    } catch (error) {
+      if (error instanceof ClassmojiService.ltiPairing.LtiPairingRefusal) {
+        return data({ error: error.message }, { status: 409 });
+      }
+      throw error;
+    }
+    return { reported: true };
+  }
+  return data({ error: 'Unknown action.' }, { status: 400 });
 };
 
 /** better-auth's link errors (its callback appends `?error=`), in plain words. */
@@ -184,8 +229,87 @@ const GitLabConnectChooser = ({
   );
 };
 
+type LmsIdentity = Route.ComponentProps['loaderData']['lmsIdentities'][number];
+
+/**
+ * The LMS accounts linked to this account, each with "This isn't me": for an
+ * LMS account that is not the user's, which a class's link screen tied to
+ * them. Asks first in the app's own dialog.
+ */
+const LmsIdentities = ({
+  identities,
+  viewingAs,
+}: {
+  identities: LmsIdentity[];
+  viewingAs: boolean;
+}) => {
+  const { modal } = App.useApp();
+  const fetcher = useFetcher<typeof action>();
+  const result = fetcher.data as { error?: string; reported?: boolean } | undefined;
+  if (identities.length === 0 && !result?.reported) return null;
+
+  const confirm = (identity: LmsIdentity) =>
+    modal.confirm({
+      title: "This LMS account isn't yours?",
+      content: `Classmoji unlinks the ${identity.platformName ?? 'LMS'} account from yours${
+        identity.classrooms.length > 0 ? ` in ${identity.classrooms.join(', ')}` : ''
+      }, and tells those classes' owners. Your work and grades stay with your account.`,
+      okText: 'Unlink',
+      okButtonProps: { danger: true },
+      onOk: () =>
+        fetcher.submit(
+          { intent: 'report-lti-identity', account_id: identity.id },
+          { method: 'post' }
+        ),
+    });
+
+  return (
+    <div className="mt-8">
+      <h2 className="text-base font-semibold text-ink-0 mb-1">LMS accounts</h2>
+      <p className="text-sm text-ink-3 mb-4">
+        Accounts in a learning management system (such as Canvas or Coursera) that open your classes
+        as you.
+      </p>
+      {viewingAs && <p className="text-sm text-ink-3 mb-2">{VIEW_AS_MESSAGE}</p>}
+      {result?.error && (
+        <Alert type="error" showIcon style={{ marginBottom: 8 }} title={result.error} />
+      )}
+      {result?.reported && (
+        <Alert
+          type="success"
+          showIcon
+          style={{ marginBottom: 8 }}
+          title="Unlinked. The class's owners have been told."
+        />
+      )}
+      <div className="divide-y divide-line">
+        {identities.map(identity => (
+          <ConnectionRow
+            key={identity.id}
+            icon={<IconSchool size={18} strokeWidth={1.75} />}
+            name={identity.platformName ?? 'LMS'}
+            status={
+              identity.classrooms.length > 0
+                ? `Opens ${identity.classrooms.join(', ')}`
+                : `Linked ${new Date(identity.since).toLocaleDateString()}`
+            }
+          >
+            <AppButton
+              onClick={() => confirm(identity)}
+              disabled={viewingAs || fetcher.state !== 'idle'}
+            >
+              This isn&apos;t me
+            </AppButton>
+          </ConnectionRow>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 const SettingsConnections = ({ loaderData }: Route.ComponentProps) => {
-  const { github, gitlab, gitlabAvailable, gitlabDefaultHost } = loaderData;
+  const { github, gitlab, gitlabAvailable, gitlabDefaultHost, lmsIdentities, viewingAs } =
+    loaderData;
   const [searchParams] = useSearchParams();
   const linkError = searchParams.get('error');
   const [error, setError] = useState<string | null>(
@@ -258,6 +382,8 @@ const SettingsConnections = ({ loaderData }: Route.ComponentProps) => {
           )}
         </div>
       </div>
+
+      <LmsIdentities identities={lmsIdentities} viewingAs={viewingAs} />
     </div>
   );
 };

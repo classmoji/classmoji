@@ -413,6 +413,7 @@ export const ASK_MOJI_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'lti_install_withdraw',
   'lti_course_unbind',
   'lti_course_link_update',
+  'lti_pairing_undo',
   'roster_block_lift',
 ]);
 

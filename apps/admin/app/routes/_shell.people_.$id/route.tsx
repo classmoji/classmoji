@@ -147,6 +147,90 @@ const ChangeAddress = ({ block }: { block: keyof typeof CHANGE_ADDRESS_REFUSALS 
   );
 };
 
+type UndoLinksAnswer = { error?: string; ok?: true; undone?: number };
+
+/**
+ * The person's Classmoji-accounts LMS links (classroom and LMS platform; never
+ * the LMS user key), and "Undo all LMS links": each classroom's next launch
+ * from that LMS identity asks to link an account again. Their work, grades
+ * and memberships stay.
+ */
+const LmsLinks = ({
+  links,
+}: {
+  links: {
+    pairings: { classroomSlug: string; classroomName: string; platformName: string | null }[];
+    linkedAccounts: number;
+  };
+}) => {
+  const fetcher = useFetcher<UndoLinksAnswer>();
+  const [asking, setAsking] = useState(false);
+  const busy = fetcher.state !== 'idle';
+  const answer = fetcher.data;
+  const nothing = links.pairings.length === 0 && links.linkedAccounts === 0;
+  return (
+    <div className="px-4 pb-3 space-y-2">
+      {links.pairings.length === 0 ? (
+        <p className="text-xs text-ink-3">
+          {links.linkedAccounts > 0
+            ? 'Linked to an LMS identity, in no class right now.'
+            : 'No LMS links.'}
+        </p>
+      ) : (
+        <ul className="text-sm divide-y divide-line">
+          {links.pairings.map(p => (
+            <li key={p.classroomSlug} className="py-1.5 flex justify-between gap-3">
+              <Link to={`/classrooms/${p.classroomSlug}`} className="text-ink-1 hover:underline">
+                {p.classroomName}
+              </Link>
+              <span className="text-ink-3 text-xs">{p.platformName ?? 'An LMS'}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!nothing && (
+        <fetcher.Form method="post" onSubmit={() => setAsking(false)}>
+          <input type="hidden" name="intent" value="undo-lti-links" />
+          {asking ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] text-ink-2">
+                Undo every LMS link of this person? Their next launch asks them to link an account
+                again.
+              </span>
+              <button type="submit" className={BTN_PRIMARY_XS} disabled={busy}>
+                Undo all LMS links
+              </button>
+              <button
+                type="button"
+                className={BTN_XS}
+                disabled={busy}
+                onClick={() => setAsking(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className={BTN_XS}
+              disabled={busy}
+              onClick={() => setAsking(true)}
+            >
+              Undo all LMS links
+            </button>
+          )}
+        </fetcher.Form>
+      )}
+      <ActionError error={answer?.error} />
+      {answer?.ok ? (
+        <p role="status" className="text-[11px] text-mint-ink">
+          Undone in {answer.undone} class{answer.undone === 1 ? '' : 'es'}.
+        </p>
+      ) : null}
+    </div>
+  );
+};
+
 const Person = () => {
   const now = useNow();
   const {
@@ -161,6 +245,7 @@ const Person = () => {
     activeDays30,
     history,
     changeAddressBlock,
+    lmsLinks,
   } = useLoaderData<typeof loader>();
   const [historyFilter, setHistoryFilter] = useState<'all' | 'admin' | 'classroom'>('all');
   const shownHistory =
@@ -392,6 +477,9 @@ const Person = () => {
           </Panel>
           <Panel title="Change address">
             <ChangeAddress block={changeAddressBlock} />
+          </Panel>
+          <Panel title="LMS links">
+            <LmsLinks links={lmsLinks} />
           </Panel>
         </div>
       </div>

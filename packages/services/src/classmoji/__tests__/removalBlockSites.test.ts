@@ -24,6 +24,9 @@ type Site = { kind: 'student' } | { kind: 'exempt'; reason: string };
 const SITES: Record<string, Site> = {
   'apps/webapp/app/routes/admin.$class.students/route.tsx': { kind: 'student' },
   'apps/mcp/src/tools/roster.ts': { kind: 'student' },
+  // "Undo and remove" (the OWNER's LMS-link undo): the block in the undo's
+  // transaction, then the run.
+  'packages/services/src/classmoji/ltiPairing.service.ts': { kind: 'student' },
   'packages/services/src/classmoji/staff.service.ts': {
     kind: 'exempt',
     reason: 'staff removals only: `assertStaffRole` refuses STUDENT',

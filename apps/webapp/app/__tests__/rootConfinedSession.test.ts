@@ -7,7 +7,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  *   - it reads the session with `allowConfined` and never calls better-auth's
  *     own read for it;
  *   - the user is id, name and image (no email, school id, role,
- *     subscription or git identity), and no user row is loaded;
+ *     subscription or git identity), and no user row is loaded; the account
+ *     comes only masked, from `launchAccountView` for the session's own user;
  *   - only that classroom is listed, from its STUDENT membership: a membership
  *     in another classroom (staff there included) is never listed;
  *   - no setup redirect: no email and no git account still reach the page;
@@ -104,6 +105,7 @@ const userFindUnique = vi.fn();
 const getAuthSessionMock = vi.fn();
 const getSessionMock = vi.fn();
 const askMojiAvailableMock = vi.fn();
+const launchAccountViewMock = vi.fn();
 
 vi.mock('@classmoji/database', async () => ({
   ...(await vi.importActual<typeof import('@classmoji/database/gitIdentity')>(
@@ -132,6 +134,7 @@ vi.mock('@classmoji/services', async () => ({
     },
     subscription: { getCurrent: vi.fn(async () => ({ tier: 'PRO' })) },
     askMojiSession: { askMojiAvailable: (...a: unknown[]) => askMojiAvailableMock(...a) },
+    ltiPairing: { launchAccountView: (...a: unknown[]) => launchAccountViewMock(...a) },
   },
 }));
 
@@ -194,6 +197,7 @@ beforeEach(() => {
   vi.stubEnv('SENTRY_DSN', '');
   getAuthSessionMock.mockResolvedValue(confinedRead());
   askMojiAvailableMock.mockResolvedValue({ available: true });
+  launchAccountViewMock.mockResolvedValue({ launchOnly: false, masked: 'ad…@example.edu' });
 });
 
 describe('root loader, confined launch session', () => {
@@ -240,6 +244,12 @@ describe('root loader, confined launch session', () => {
       session: { id: 'sess-lti', impersonatedBy: undefined },
       user: { name: 'Ada Lovelace', email: undefined },
     });
+  });
+
+  it("names the session's own account, masked, for the launch chrome", async () => {
+    const data = (await load('/student/course-x/dashboard')) as Row;
+    expect(launchAccountViewMock).toHaveBeenCalledWith('learner-1');
+    expect(data.launchAccount).toEqual({ launchOnly: false, masked: 'ad…@example.edu' });
   });
 
   it("lists only its own classroom's STUDENT membership, never classroom Y's", async () => {

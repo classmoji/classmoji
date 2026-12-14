@@ -47,6 +47,8 @@ const CONFINED: Record<string, string> = {
   'routes/_index/route.tsx': 'sends it to its own classroom',
   'routes/oauth.consent/route.tsx': 'refuses it with "Open this class from your LMS, or sign in."',
   'routes/lti.continue-as/route.tsx': 'an LTI screen: the launch session it continues',
+  'routes/lti.report/route.ts':
+    'the learner’s "This isn’t my account": its own launch session’s pairing only, then signed out',
   'utils/betterAuthSession.server.ts':
     'better-auth’s read; each caller checks `confinedMarkerOf` itself',
   'utils/confinedSession.server.ts': 'the account-feature refusal itself',

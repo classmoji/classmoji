@@ -20,6 +20,7 @@ import tokenImage from '~/assets/images/token.png';
 import githubLogo from '~/assets/images/github_logo.svg';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import ProfileDropdown from '../../features/profile/ProfileDropdown';
+import { LaunchAccountBar } from '../../features/profile/LaunchAccount';
 import SupportModal from '../../features/support/SupportModal';
 import { FeedbackLaunchBanner } from '../../features/feedback/FeedbackLaunchBanner';
 import { LockedBanner } from '~/components/features/classroom/LockedBanner';
@@ -101,7 +102,8 @@ interface CommonLayoutProps {
   /**
    * The page is framed by an LMS (a confined launch session's `embedded`
    * course link): no Classmoji navigation around it, so no class nav, class
-   * picker, account menu, recent viewers or "View as".
+   * picker, account menu, recent viewers or "View as"; only a line naming the
+   * account, with "This isn't my account" for a regular one.
    */
   embedded?: boolean;
 }
@@ -628,6 +630,10 @@ const CommonLayout = ({
             <IconMenu2 size={24} className="text-ink-1" strokeWidth={1.75} />
           </button>
         )}
+
+        {/* A framed launch has no account menu: this names who is signed in
+            and offers "This isn't my account". */}
+        {embedded && <LaunchAccountBar name={user?.name} />}
 
         {/* Content area — bare canvas on dashboard, floating white card elsewhere */}
         <div

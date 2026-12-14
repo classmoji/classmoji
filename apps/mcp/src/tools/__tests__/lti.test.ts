@@ -1,7 +1,7 @@
 /**
  * The LTI setup tools (`lti_connections_list`, `lti_install_register`,
- * `lti_install_withdraw`, `lti_course_unbind`, `lti_course_link_update`),
- * through the real registry:
+ * `lti_install_withdraw`, `lti_course_unbind`, `lti_course_link_update`) and
+ * `lti_pairing_undo`, through the real registry:
  *   - OWNER only: a TEACHER is refused by the role gate, recorded; the gate
  *     is the shared OWNER gate, applied as every OWNER tool applies it;
  *   - LTI not open to the caller (not a platform admin while `LTI_ADMINS_ONLY`):
@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   withdrawInstall: vi.fn(),
   unbindCourseLink: vi.fn(),
   setCourseLinkEmbedded: vi.fn(),
+  undoPairing: vi.fn(),
 }));
 
 vi.mock('@classmoji/database', async () =>
@@ -49,6 +50,13 @@ vi.mock('@classmoji/services/lti', async () => {
     unbindCourseLink: (...a: unknown[]) => mocks.unbindCourseLink(...a),
     setCourseLinkEmbedded: (...a: unknown[]) => mocks.setCourseLinkEmbedded(...a),
   };
+});
+
+vi.mock('@classmoji/services/lti-pairing', async () => {
+  const real = await vi.importActual<typeof import('@classmoji/services/lti-pairing')>(
+    '@classmoji/services/lti-pairing'
+  );
+  return { ...real, undoPairing: (...a: unknown[]) => mocks.undoPairing(...a) };
 });
 
 vi.mock('@classmoji/services', () => ({
@@ -76,12 +84,14 @@ vi.mock('@classmoji/services', () => ({
 }));
 
 const { LtiRefusal } = await import('@classmoji/services/lti');
+const { LtiPairingRefusal } = await import('@classmoji/services/lti-pairing');
 const {
   ltiConnectionsListTool,
   ltiInstallRegisterTool,
   ltiInstallWithdrawTool,
   ltiCourseUnbindTool,
   ltiCourseLinkUpdateTool,
+  ltiPairingUndoTool,
 } = await import('../lti.ts');
 const { buildMcpServer, registerToolDefinition, toolAnnotations, hiddenFromClient } =
   await import('../../mcp/registry.ts');
@@ -94,6 +104,7 @@ const TOOLS = [
   ltiInstallWithdrawTool,
   ltiCourseUnbindTool,
   ltiCourseLinkUpdateTool,
+  ltiPairingUndoTool,
 ];
 const NAMES = TOOLS.map(t => t.name);
 
@@ -120,6 +131,7 @@ const MEMBERSHIPS: Array<{
   { classroom_id: 'class-x', user_id: 'plain-owner', role: 'OWNER' },
   { classroom_id: 'class-y', user_id: ADMIN_OWNER, role: 'OWNER' },
 ];
+const STUDENT_ID = '11111111-1111-4111-8111-111111111111';
 const links: Record<string, { classroom_id: string }> = { 'link-x': { classroom_id: 'class-x' } };
 
 /** One valid call of each tool in classroom `slug`. */
@@ -135,6 +147,7 @@ const CALLS = (slug = 'x'): Array<[string, Record<string, unknown>]> => [
     'lti_course_link_update',
     { classroom: `org/${slug}`, course_link_id: 'link-x', embedded: false },
   ],
+  ['lti_pairing_undo', { classroom: `org/${slug}`, user_id: STUDENT_ID }],
 ];
 
 beforeAll(() => {
@@ -200,6 +213,12 @@ beforeEach(() => {
     changed: true,
     audit: { written: 1, missed: 0 },
   });
+  mocks.undoPairing.mockResolvedValue({
+    keys: 1,
+    endedSessions: 1,
+    removal: null,
+    audit: { written: 1, missed: 0 },
+  });
   setPrismaRows({
     ltiCourseLink: {
       findUnique: (args: { where: { id: string } }) => links[args.where.id] ?? null,
@@ -252,7 +271,8 @@ const serviceCalls = () =>
   mocks.registerInstall.mock.calls.length +
   mocks.withdrawInstall.mock.calls.length +
   mocks.unbindCourseLink.mock.calls.length +
-  mocks.setCourseLinkEmbedded.mock.calls.length;
+  mocks.setCourseLinkEmbedded.mock.calls.length +
+  mocks.undoPairing.mock.calls.length;
 
 const actor = (tool: string) => ({
   userId: ADMIN_OWNER,
@@ -362,6 +382,10 @@ describe('the gate', () => {
       readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
+    });
+    expect(toolAnnotations(ltiPairingUndoTool as never)).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
     });
     for (const tool of TOOLS) {
       expect(Buffer.byteLength(tool.description, 'utf8'), tool.name).toBeLessThan(1500);
@@ -561,5 +585,82 @@ describe('the tools', () => {
         data: expect.objectContaining({ tool: 'lti_course_unbind', reason: 'other_classroom' }),
       }),
     ]);
+  });
+});
+
+describe('lti_pairing_undo', () => {
+  it("undoes the student's link in the resolved classroom, for the caller", async () => {
+    const { isError, json } = await call(viewer(ADMIN_OWNER), 'lti_pairing_undo', {
+      classroom: 'org/x',
+      user_id: STUDENT_ID,
+    });
+    expect(isError).toBeFalsy();
+    expect(mocks.undoPairing).toHaveBeenCalledWith({
+      classroomId: 'class-x',
+      userId: STUDENT_ID,
+      actor: actor('lti_pairing_undo'),
+      remove: false,
+    });
+    expect(json).toEqual({ undone: true, user_id: STUDENT_ID, keys: 1, ended_sessions: 1 });
+  });
+
+  it('undo and remove says whether the removal started', async () => {
+    mocks.undoPairing.mockResolvedValueOnce({
+      keys: 1,
+      endedSessions: 0,
+      removal: { runId: 'run-1' },
+      audit: { written: 2, missed: 0 },
+    });
+    const started = await call(viewer(ADMIN_OWNER), 'lti_pairing_undo', {
+      classroom: 'org/x',
+      user_id: STUDENT_ID,
+      remove: true,
+    });
+    expect(mocks.undoPairing.mock.calls[0][0]).toMatchObject({ remove: true });
+    expect(started.json).toMatchObject({ removal: 'started' });
+    mocks.undoPairing.mockResolvedValueOnce({
+      keys: 1,
+      endedSessions: 0,
+      removal: { error: 'not_started' },
+      audit: { written: 2, missed: 0 },
+    });
+    const notStarted = await call(viewer(ADMIN_OWNER), 'lti_pairing_undo', {
+      classroom: 'org/x',
+      user_id: STUDENT_ID,
+      remove: true,
+    });
+    expect(notStarted.json.removal).toMatch(/^not_started/);
+  });
+
+  it('refuses a classroom whose LMS learners do not sign in with Classmoji, recorded', async () => {
+    mocks.undoPairing.mockRejectedValueOnce(new LtiPairingRefusal('not_classmoji_mode'));
+    const { isError, json } = await call(viewer(ADMIN_OWNER), 'lti_pairing_undo', {
+      classroom: 'org/x',
+      user_id: STUDENT_ID,
+    });
+    expect(isError).toBe(true);
+    expect(json).toMatchObject({ error: 'forbidden', code: 'LTI_NOT_CLASSMOJI_ACCOUNTS' });
+    expect(refusals()).toEqual([
+      expect.objectContaining({
+        role: 'OWNER',
+        data: expect.objectContaining({ tool: 'lti_pairing_undo', reason: 'feature_off' }),
+      }),
+    ]);
+  });
+
+  it('answers a user with no link here as not found, and a launch-only account as invalid', async () => {
+    mocks.undoPairing.mockRejectedValueOnce(new LtiPairingRefusal('not_paired'));
+    const missing = await call(viewer(ADMIN_OWNER), 'lti_pairing_undo', {
+      classroom: 'org/x',
+      user_id: STUDENT_ID,
+    });
+    expect(missing.json).toMatchObject({ error: 'not_found', code: 'NOT_PAIRED' });
+    mocks.undoPairing.mockRejectedValueOnce(new LtiPairingRefusal('launch_only'));
+    const launchOnly = await call(viewer(ADMIN_OWNER), 'lti_pairing_undo', {
+      classroom: 'org/x',
+      user_id: STUDENT_ID,
+    });
+    expect(launchOnly.json).toMatchObject({ error: 'invalid_params', code: 'LAUNCH_ONLY' });
+    expect(refusals()).toEqual([]);
   });
 });

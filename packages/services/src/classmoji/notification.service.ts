@@ -26,7 +26,8 @@ type EmailPrefKey =
   | 'email_feedback_status_changed'
   | 'email_feedback_reply';
 
-const PREF_FIELD_BY_TYPE: Record<NotificationType, EmailPrefKey> = {
+/** The email preference of each type that can send an email (a bell-only type has none). */
+const PREF_FIELD_BY_TYPE: Record<Exclude<NotificationType, BellOnlyType>, EmailPrefKey> = {
   QUIZ_PUBLISHED: 'email_quiz_published',
   PAGE_PUBLISHED: 'email_page_published',
   PAGE_UNPUBLISHED: 'email_page_unpublished',
@@ -39,6 +40,11 @@ const PREF_FIELD_BY_TYPE: Record<NotificationType, EmailPrefKey> = {
   FEEDBACK_STATUS_CHANGED: 'email_feedback_status_changed',
   FEEDBACK_REPLY: 'email_feedback_reply',
 };
+
+/** Types that only ever reach the bell: their senders pass `email: false`. */
+type BellOnlyType = 'LTI_PAIRING_REPORTED';
+const isBellOnly = (type: NotificationType): type is BellOnlyType =>
+  type === 'LTI_PAIRING_REPORTED';
 
 const DEFAULT_PREFS: Record<EmailPrefKey, boolean> = {
   email_quiz_published: true,
@@ -115,7 +121,7 @@ export const createNotifications = async (input: CreateNotificationsInput) => {
     return { count: 0 };
   }
 
-  if (!email) return { count: uniqueRecipientUserIds.length };
+  if (!email || isBellOnly(type)) return { count: uniqueRecipientUserIds.length };
 
   void enqueueEmails({
     type,
@@ -164,6 +170,7 @@ const enqueueEmails = async ({
   resourceId: string;
   metadata?: Prisma.InputJsonValue;
 }) => {
+  if (isBellOnly(type)) return;
   const prefField = PREF_FIELD_BY_TYPE[type];
 
   try {
