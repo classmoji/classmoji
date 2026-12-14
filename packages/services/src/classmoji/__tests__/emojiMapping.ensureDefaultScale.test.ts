@@ -24,6 +24,11 @@ vi.mock('@classmoji/database', () => {
         return count(...a);
       },
       createMany: (...a: unknown[]) => createMany(...a),
+      // The row before the save: whether the grade changed decides the LMS passback.
+      findUnique: async () => {
+        calls.push('read');
+        return null;
+      },
       upsert: (...a: unknown[]) => {
         calls.push('upsert');
         return upsert(...a);
@@ -87,7 +92,7 @@ describe('saveEmojiMapping', () => {
       mapping: values,
     });
 
-    expect(calls).toEqual(['lock', 'upsert']);
+    expect(calls).toEqual(['lock', 'read', 'upsert']);
     expect(queryRaw.mock.calls[0].slice(1)).toEqual(['emoji-scale:class-1']);
     // The update writes the row's fields; the create also names the emoji and
     // the caller's classroom.

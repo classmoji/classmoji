@@ -143,6 +143,26 @@ describe('readLaunchClaims: each check failing on its own', () => {
   });
 });
 
+describe('the grade service line item', () => {
+  const AGS = 'https://purl.imsglobal.org/spec/lti-ags/claim/endpoint';
+  const SCORE = 'https://purl.imsglobal.org/spec/lti-ags/scope/score';
+  const lineitem = (url: string, scope = [SCORE]) => {
+    const claims = read('other', { [AGS]: { scope, lineitem: url } });
+    if ('refused' in claims) throw new Error('refused');
+    return claims.agsLineitem;
+  };
+
+  it('is read with the score scope only', () => {
+    expect(lineitem('https://lms.example/li/1')).toBe('https://lms.example/li/1');
+    expect(lineitem('https://lms.example/li/1', ['other'])).toBeNull();
+  });
+
+  it('is refused, never cut, when longer than 2048 characters', () => {
+    const url = `https://lms.example/li/${'x'.repeat(2048)}`;
+    expect(lineitem(url)).toBeNull();
+  });
+});
+
 describe('product_family_code', () => {
   const family = (code: unknown) =>
     code === undefined ? {} : { [CLAIM.toolPlatform]: { product_family_code: code } };

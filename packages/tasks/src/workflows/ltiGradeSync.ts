@@ -21,6 +21,7 @@
 import { AbortTaskRunError, logger, task, tasks } from '@trigger.dev/sdk';
 import { AgsError } from '@classmoji/services/lti-ags';
 import {
+  isGradeSyncScope,
   LTI_GRADE_FANOUT_TASK_ID,
   LTI_GRADE_SYNC_TASK_ID,
   type GradePair,
@@ -68,8 +69,10 @@ export const ltiGradeSync = task({
 export const ltiGradeSyncFanout = task({
   id: LTI_GRADE_FANOUT_TASK_ID,
   retry: { maxAttempts: 3 },
-  run: async (scope: GradeSyncScope) =>
-    fanOutGradeSync(scope, {
+  run: async (scope: GradeSyncScope) => {
+    if (!isGradeSyncScope(scope)) throw new AbortTaskRunError('Not a grade sync scope');
+    return fanOutGradeSync(scope, {
       batchTrigger: (id, items) => tasks.batchTrigger(id, items as never),
-    }),
+    });
+  },
 });

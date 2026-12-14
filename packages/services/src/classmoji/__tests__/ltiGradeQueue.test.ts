@@ -15,6 +15,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   DIRECT_PAIR_LIMIT,
+  isGradeSyncScope,
   LTI_GRADE_FANOUT_TASK_ID,
   LTI_GRADE_SYNC_TASK_ID,
   pairsFor,
@@ -23,6 +24,7 @@ import {
   scopeWhere,
   submissionScopes,
   syncTriggerOptions,
+  withTimeLimit,
   type GradePair,
 } from '../ltiGradeQueue.ts';
 
@@ -116,7 +118,47 @@ describe('pairsFor', () => {
   });
 });
 
+describe('isGradeSyncScope', () => {
+  it('takes exactly one id, a non-empty string, with an optional list of users (required for a page)', () => {
+    expect(isGradeSyncScope({ assignmentId: 'a1' })).toBe(true);
+    expect(isGradeSyncScope({ classroomId: 'c1', userIds: ['u1'] })).toBe(true);
+    expect(isGradeSyncScope({ pageId: 'p1', userIds: ['u1'] })).toBe(true);
+    for (const bad of [
+      null,
+      {},
+      { classroomId: undefined },
+      { assignmentId: '' },
+      { assignmentId: 'a1', quizId: 'q1' },
+      { pageId: 'p1' },
+      { assignmentId: 'a1', userIds: 'u1' },
+      { assignmentId: 'a1', userIds: [''] },
+      { assignmentId: 42 },
+    ]) {
+      expect(isGradeSyncScope(bad), JSON.stringify(bad)).toBe(false);
+    }
+  });
+});
+
+describe('withTimeLimit', () => {
+  it('passes a prompt answer through, and gives up on a slow one', async () => {
+    await expect(withTimeLimit(Promise.resolve('ok'), 50)).resolves.toBe('ok');
+    await expect(withTimeLimit(new Promise(() => {}), 20)).rejects.toThrow(/took over 20 ms/);
+  });
+});
+
 describe('queueGradeSync', () => {
+  it('refuses a scope missing its id (it would name every target): no read, no trigger', async () => {
+    const { db, calls } = fakeTargets(assignmentRows(2));
+    const trigger = vi.fn(async () => undefined);
+    await queueGradeSync({ classroomId: undefined } as never, {
+      configured: () => true,
+      trigger,
+      db,
+    });
+    expect(calls).toHaveLength(0);
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
   it('does nothing when Trigger is not configured (not even a read)', async () => {
     const { db, calls } = fakeTargets(assignmentRows(2));
     const trigger = vi.fn(async () => undefined);

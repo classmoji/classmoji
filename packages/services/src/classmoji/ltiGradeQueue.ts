@@ -68,6 +68,23 @@ export const syncTriggerOptions = (pair: GradePair) => ({
   },
 });
 
+const isId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 200;
+
+/**
+ * Whether `value` is a scope: exactly one of the ids, a non-empty string, and
+ * `userIds` (required for a page) a list of them. A scope whose id is missing
+ * would name every target, so the queue and the fan-out task check it first.
+ */
+export function isGradeSyncScope(value: unknown): value is GradeSyncScope {
+  if (!value || typeof value !== 'object') return false;
+  const scope = value as Record<string, unknown>;
+  const keys = ['assignmentId', 'quizId', 'classroomId', 'pageId'].filter(key => key in scope);
+  if (keys.length !== 1 || !isId(scope[keys[0]!])) return false;
+  if (scope.userIds === undefined) return keys[0] !== 'pageId';
+  return Array.isArray(scope.userIds) && scope.userIds.every(isId);
+}
+
 /** The grade targets a scope names. */
 export function scopeWhere(scope: GradeSyncScope): Prisma.LtiGradeTargetWhereInput {
   const users = scope.userIds ? { user_id: { in: [...new Set(scope.userIds)] } } : {};
@@ -132,8 +149,29 @@ export interface QueueDeps {
   db?: Pick<ReturnType<typeof getPrisma>, 'ltiGradeTarget'>;
 }
 
+/**
+ * How long a grade write waits on Trigger.dev before it goes on without the
+ * sync (reported). Its client retries for many seconds by default; a grade
+ * write, a page check or a launch should not wait that long for an LMS score.
+ */
+export const TRIGGER_CALL_LIMIT_MS = 4000;
+
+/** Settles with `promise`, or rejects once `ms` have passed. */
+export function withTimeLimit<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Trigger.dev call took over ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
 const defaultTrigger: NonNullable<QueueDeps['trigger']> = (id, payload, options) =>
-  tasks.trigger(id, payload as never, options as never);
+  withTimeLimit(
+    tasks.trigger(id, payload as never, options as never, {
+      retry: { maxAttempts: 2, minTimeoutInMs: 250, maxTimeoutInMs: 500 },
+    }),
+    TRIGGER_CALL_LIMIT_MS
+  );
 
 /**
  * Queue a sync of every pair `scope` names that has a grade target: each pair
@@ -145,6 +183,7 @@ export async function queueGradeSync(scope: GradeSyncScope, deps: QueueDeps = {}
   const trigger = deps.trigger ?? defaultTrigger;
   try {
     if (!configured()) return;
+    if (!isGradeSyncScope(scope)) throw new Error('Not a grade sync scope');
     const pairs = await pairsFor(scope, { take: DIRECT_PAIR_LIMIT + 1, db: deps.db });
     if (pairs.length === 0) return;
     if (pairs.length <= DIRECT_PAIR_LIMIT) {

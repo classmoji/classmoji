@@ -189,6 +189,7 @@ const SITES: Record<string, Entry> = {
   },
 
   // ── Teams and pages ──
+  [`${S}/team.service.ts#deleteBySlug`]: 'queues',
   [`${S}/teamMembership.service.ts#addMemberToTeam`]: 'queues',
   [`${S}/teamMembership.service.ts#removeMemberFromTeam`]: 'queues',
   [`${S}/pageSections.service.ts#setChecked`]: 'queues',
@@ -217,7 +218,7 @@ const SKIP = /(__tests__|\.test\.|\.spec\.|\/tests?\/|node_modules|\/build\/|\/d
 const RECEIVER = String.raw`(?:\btx|\bprisma|\bdb|\bclient|getPrisma\(\)|\((?:tx|db) \?\? getPrisma\(\)\))`;
 const WRITE = new RegExp(
   RECEIVER +
-    String.raw`\s*\.\s*(assignmentGrade|quizLateWaiver|quizAttempt|gitRepoAssignment|tokenTransaction|emojiMapping|pageSectionCheck|classroomSettings|teamMembership|assignment|quiz|gitRepo)\s*\.\s*(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)\s*\(`,
+    String.raw`\s*\.\s*(assignmentGrade|quizLateWaiver|quizAttempt|gitRepoAssignment|tokenTransaction|emojiMapping|pageSectionCheck|classroomSettings|teamMembership|assignment|quiz|gitRepo|team)\s*\.\s*(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)\s*\(`,
   'g'
 );
 /** A top-level declaration (`const x =`, `function x`) or a class method (`static async x(`). */
@@ -225,11 +226,14 @@ const DECLARATION =
   /^(?:export\s+)?(?:const|let)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:async\b|\(|<|function\b|\w+\s*=>)|^(?:export\s+)?(?:async\s+)?function\s+(\w+)|^\s+(?:(?:static|private|public)\s+)*async\s+(\w+)\s*\(/gm;
 const QUEUE_CALL = /\bqueue[A-Z]\w*\s*\(/;
 
-/** Which writes count: an assignment or quiz only when updated, a git repo only when deleted. */
+/**
+ * Which writes count: an assignment or quiz only when updated; a git repo or
+ * a team only when deleted (their submissions and grades go with them).
+ */
 const counts = (model: string, op: string) =>
   model === 'assignment' || model === 'quiz'
     ? op.startsWith('update')
-    : model === 'gitRepo'
+    : model === 'gitRepo' || model === 'team'
       ? op.startsWith('delete')
       : true;
 

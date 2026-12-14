@@ -37,6 +37,7 @@ import { findByClassroomId as findEmojiMappingsByClassroomId } from './emojiMapp
 import { quizzesVisible } from './entitlement.service.ts';
 import { AgsError, postScore, type AgsFetchSeams } from './ltiAgs.ts';
 import {
+  isGradeSyncScope,
   LTI_GRADE_SYNC_TASK_ID,
   pairsFor,
   scopeWhere,
@@ -327,6 +328,13 @@ export async function syncGradePair(
     const { count } = await db.ltiGradeTarget.updateMany({
       where: {
         id: target.id,
+        // Still the line item, LMS user and item this run posted to: a
+        // relaunch that moved the target meanwhile keeps its reset.
+        lineitem_url: target.lineitem_url,
+        lms_user_id: target.lms_user_id,
+        course_link_id: target.course_link_id,
+        assignment_id: target.assignment_id,
+        page_id: target.page_id,
         OR: [{ last_sent_at: null }, { last_sent_at: { lt: computed.at } }],
       },
       data: { last_score_sent: score, last_sent_at: computed.at },
@@ -375,6 +383,8 @@ export async function fanOutGradeSync(
     db?: Db;
   }
 ): Promise<{ pairs: number }> {
+  // A payload, so checked: a scope missing its id would name every target.
+  if (!isGradeSyncScope(scope)) throw new Error('Not a grade sync scope');
   const pairs = await pairsFor(scope, { db });
   for (let i = 0; i < pairs.length; i += FANOUT_BATCH) {
     await batchTrigger(

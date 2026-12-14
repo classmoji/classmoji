@@ -3,6 +3,7 @@ import { sortNaturallyBy, withLogins } from '@classmoji/utils';
 import type { GitProvider, Prisma } from '@classmoji/database/client';
 import { recordForActor, type AuditActor } from './audit.service.ts';
 import { SET_UP_REPO_WHERE } from './gitRepo.service.ts';
+import { queueScopes, repoScopes } from './ltiGradeQueue.ts';
 
 interface TeamCreatePayload {
   providerId?: string | number | null;
@@ -57,14 +58,17 @@ export const create = async (payload: TeamCreatePayload) => {
 };
 
 export const deleteBySlug = async (classroomId: string, slug: string) => {
-  return getPrisma().team.delete({
-    where: {
-      classroom_id_slug: {
-        slug: slug,
-        classroom_id: classroomId,
-      },
-    },
+  const where = { classroom_id_slug: { slug, classroom_id: classroomId } };
+  // The team's repos, submissions and grades go with it (cascades): read the
+  // members' scores before, so the LMS gets the cleared value after.
+  const repos = await getPrisma().gitRepo.findMany({
+    where: { team: where.classroom_id_slug },
+    select: { id: true },
   });
+  const scopes = await repoScopes(repos.map(repo => repo.id));
+  const deleted = await getPrisma().team.delete({ where });
+  await queueScopes(scopes);
+  return deleted;
 };
 
 export const findByClassroomId = async (classroomId: string) => {

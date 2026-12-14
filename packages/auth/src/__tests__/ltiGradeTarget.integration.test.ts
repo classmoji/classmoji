@@ -190,7 +190,9 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
     expect(trigger).toHaveBeenCalledWith(
       'lti-grade-sync',
       { pageId, userId: opened.userId },
-      expect.objectContaining({ concurrencyKey: `p:${pageId}:${opened.userId}` })
+      expect.objectContaining({ concurrencyKey: `p:${pageId}:${opened.userId}` }),
+      // Few retries: a launch does not wait long on Trigger.
+      expect.objectContaining({ retry: expect.objectContaining({ maxAttempts: 2 }) })
     );
   });
 
@@ -211,6 +213,7 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
     expect(trigger).toHaveBeenCalledWith(
       'lti-grade-sync',
       { assignmentId, userId: opened.userId },
+      expect.anything(),
       expect.anything()
     );
   });

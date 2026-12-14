@@ -1350,7 +1350,6 @@ class HelperService {
     if (!change.created && change.removed.length === 0) {
       return { ...change, audit: NO_SERVICE_AUDIT };
     }
-    await queueSubmissionSync(gitRepoAssignment.id);
     // The grader's own grades this call removed (their previous score on the
     // numeric scale, their pre-regrade grades), so the change reads back.
     const replaced = change.removed.filter(g => g.grader_id === graderId).map(g => g.emoji);
@@ -1366,6 +1365,7 @@ class HelperService {
         ...(change.removed.length > 0 ? { removed_grade_ids: change.removed.map(g => g.id) } : {}),
       },
     });
+    await queueSubmissionSync(gitRepoAssignment.id);
     return { ...change, audit };
   }
 
@@ -1478,7 +1478,6 @@ class HelperService {
       return removeGradeRowInScope(tx, scope, grade.id);
     }, GRADE_TX);
     if (!row) return { removed: false, audit: NO_SERVICE_AUDIT };
-    await queueSubmissionSync(gitRepoAssignment.id);
 
     const audit = await recordForActor(actor, {
       classroomId: classroom.id,
@@ -1487,6 +1486,7 @@ class HelperService {
       action: 'DELETE',
       data: { emoji: row.emoji, grade_id: row.id },
     });
+    await queueSubmissionSync(gitRepoAssignment.id);
     return { removed: true, audit };
   }
 }

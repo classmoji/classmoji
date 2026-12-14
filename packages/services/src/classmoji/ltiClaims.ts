@@ -287,7 +287,11 @@ export function readLaunchClaims(
     actingId,
     agsLineitems: text(ags.lineitems, 2048),
     agsLineitem:
-      Array.isArray(ags.scope) && ags.scope.slice(0, 20).includes(AGS_SCORE_SCOPE)
+      // A URL scores are posted to: one too long is refused, never cut.
+      Array.isArray(ags.scope) &&
+      ags.scope.slice(0, 20).includes(AGS_SCORE_SCOPE) &&
+      typeof ags.lineitem === 'string' &&
+      ags.lineitem.length <= 2048
         ? text(ags.lineitem, 2048)
         : null,
     nrpsMemberships: text(nrps.context_memberships_url, 2048),

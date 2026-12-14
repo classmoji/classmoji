@@ -645,7 +645,6 @@ export const recordPush = async (
     const changed = await write(tx);
     return { held: new Set(before.filter(row => row.closed_at).map(row => row.id)), changed };
   }, SUBMISSION_WEBHOOK_TX);
-  await queueSubmissionSync(changed.map(row => row.id));
   const classroomId = candidates[0]?.git_repo?.classroom_id;
   if (classroomId) {
     const sender = auditSender(system.sender);
@@ -671,6 +670,8 @@ export const recordPush = async (
       });
     }
   }
+  // After the audit rows, which a retry could not write again.
+  await queueSubmissionSync(changed.map(row => row.id));
   return changed.map(row => ({ id: row.id }));
 };
 
@@ -743,7 +744,6 @@ export const recordExistingPush = async (
     data: { status: 'CLOSED', closed_at: pushedAt },
   });
   if (result.count === 0) return null;
-  await queueSubmissionSync(row.id);
   // This write set the submission's first time (it held none): one row.
   if (audit) {
     const cutoff = extendedDeadlineMs(row.assignment.student_deadline, row.token_transactions);
@@ -763,6 +763,7 @@ export const recordExistingPush = async (
     if (audit.actor) await recordForActor(audit.actor, auditRow);
     else await recordSystem({ ...auditRow, source: audit.source });
   }
+  await queueSubmissionSync(row.id);
   return pushedAt;
 };
 
@@ -866,7 +867,6 @@ export const recordIssueSubmissionState = async (
     before &&
     (before.status !== updated.status || time(before.closed_at) !== time(updated.closed_at))
   ) {
-    await queueSubmissionSync(updated.id);
     const sender = auditSender(system.sender);
     await recordSystem({
       classroomId: updated.git_repo.classroom_id,
@@ -885,6 +885,7 @@ export const recordIssueSubmissionState = async (
         ...(sender ? { sender } : {}),
       },
     });
+    await queueSubmissionSync(updated.id);
   }
   return updated;
 };
@@ -1322,7 +1323,6 @@ export const deleteForDeletedIssue = async (id: string, system: SubmissionSystem
     const deleted = await deleteById(id, tx);
     return { deleted, snapshot };
   }, SUBMISSION_WEBHOOK_TX);
-  await queueScopes(scopes);
   if (snapshot) {
     await recordSystem({
       classroomId: snapshot.git_repo.classroom_id,
@@ -1333,6 +1333,7 @@ export const deleteForDeletedIssue = async (id: string, system: SubmissionSystem
       data: submissionDeletedAuditData(snapshot, system.sender),
     });
   }
+  await queueScopes(scopes);
   return deleted;
 };
 
