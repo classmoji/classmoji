@@ -108,6 +108,61 @@ describe('generateWeekSummary — today-in-class', () => {
     expect(result.clauses).toHaveLength(0);
   });
 
+  it('drops the "we\'re covering X" framing when the title names no topic at all', () => {
+    const lecture = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Lecture', event_type: 'LECTURE', start_time: '2026-12-01T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(lecture.clauses[0])).toBe("There's class today.");
+
+    const weekLecture = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Week 1 Lecture', event_type: 'LECTURE', start_time: '2026-12-02T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(weekLecture.clauses[0])).toBe("There's class tomorrow.");
+
+    const classNumber = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Class 1', event_type: 'LAB', start_time: '2026-12-04T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(classNumber.clauses[0])).toBe("There's class Friday.");
+
+    const weekOnly = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Week 1', event_type: 'LECTURE', start_time: '2026-12-01T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(weekOnly.clauses[0])).toBe("There's class today.");
+  });
+
+  it('still bolds a real topic even alongside a meeting number ("Lecture 3: Recursion")', () => {
+    const result = generateWeekSummary(
+      [],
+      [],
+      [
+        event({
+          title: 'Lecture 3: Recursion',
+          event_type: 'LECTURE',
+          start_time: '2026-12-01T18:00:00',
+        }),
+      ],
+      [],
+      NOW
+    );
+    expect(text(result.clauses[0])).toBe('We\'re covering Lecture 3: Recursion today in class.');
+  });
+
   it('ignores OFFICE_HOURS and ASSESSMENT events for this clause', () => {
     const result = generateWeekSummary(
       [],
@@ -235,7 +290,16 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(midterm.clauses[0])).toBe("There's a midterm today in class.");
+    expect(text(midterm.clauses[0])).toBe("There's a midterm today.");
+
+    const tomorrow = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Quiz', event_type: 'ASSESSMENT', start_time: '2026-12-02T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(tomorrow.clauses[0])).toBe("There's a quiz tomorrow.");
 
     const finalExam = generateWeekSummary(
       [],
@@ -244,7 +308,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(finalExam.clauses[0])).toBe('Later this week, there’s a final exam.');
+    expect(text(finalExam.clauses[0])).toBe("There's a final exam Friday.");
   });
 
   it('has no chip — no study-guide link field exists on an assessment event today', () => {

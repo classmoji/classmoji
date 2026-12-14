@@ -199,7 +199,7 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
   if (card.kind === 'out') {
     return (
       <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
-        <span className={cardLabelClass('indigo')}>
+        <span className={cardLabelClass('mint')}>
           <IconLockOpen size={14} strokeWidth={2.5} />
           Out
         </span>
@@ -335,40 +335,63 @@ const DaybookRowView = ({
       </div>
 
       <div className="min-w-0">
-        <div className="grid grid-cols-2 gap-[0.9rem]">
-          <div className="flex flex-col min-w-0">
-            {/* Always top-aligned — never centered against a taller sibling
-                — so the Content and Assignments columns' own cards start at
-                the same y every day, whichever side (or neither) is empty. */}
-            <div className="flex flex-col gap-[0.6rem]">
-              {row.content.length === 0 ? (
-                <QuietCard />
-              ) : (
-                row.content.map(card => (
-                  <ContentCardView
-                    key={card.kind === 'drafts' ? 'drafts' : `${card.kind}-${card.id}`}
-                    card={card}
-                    resourceContext={resourceContext}
-                  />
-                ))
-              )}
+        {isMinimal ? (
+          // Both columns are empty: one combined placeholder in the narrow,
+          // single-column layout rather than the same "Nothing new." twice
+          // in a row; the desktop pair below is unchanged.
+          <>
+            <div className="sm:hidden">
+              <QuietCard />
+            </div>
+            <div className="hidden sm:grid grid-cols-2 gap-[0.9rem]">
+              <QuietCard />
+              <QuietCard />
+            </div>
+          </>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-[0.9rem]">
+            <div className="flex flex-col min-w-0">
+              {/* Always top-aligned — never centered against a taller sibling
+                  — so the Content and Assignments columns' own cards start at
+                  the same y every day, whichever side is empty. Below `sm`
+                  the two columns stack into one instead (content first, per
+                  this div's own order), and an empty side's "Nothing new." is
+                  dropped rather than shown with nothing beside it to contrast
+                  against — the other side already says something happened. */}
+              <div className="flex flex-col gap-[0.6rem]">
+                {row.content.length === 0 ? (
+                  <div className="hidden sm:block">
+                    <QuietCard />
+                  </div>
+                ) : (
+                  row.content.map(card => (
+                    <ContentCardView
+                      key={card.kind === 'drafts' ? 'drafts' : `${card.kind}-${card.id}`}
+                      card={card}
+                      resourceContext={resourceContext}
+                    />
+                  ))
+                )}
+              </div>
+            </div>
+            <div className="flex flex-col min-w-0">
+              <div className="flex flex-col gap-[0.6rem]">
+                {row.assignments.length === 0 ? (
+                  <div className="hidden sm:block">
+                    <QuietCard />
+                  </div>
+                ) : (
+                  row.assignments.map(card => (
+                    <AssignmentCardView
+                      key={`${card.kind}-${card.kind === 'repository' ? card.id : card.assignmentId}`}
+                      card={card}
+                    />
+                  ))
+                )}
+              </div>
             </div>
           </div>
-          <div className="flex flex-col min-w-0">
-            <div className="flex flex-col gap-[0.6rem]">
-              {row.assignments.length === 0 ? (
-                <QuietCard />
-              ) : (
-                row.assignments.map(card => (
-                  <AssignmentCardView
-                    key={`${card.kind}-${card.kind === 'repository' ? card.id : card.assignmentId}`}
-                    card={card}
-                  />
-                ))
-              )}
-            </div>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );
@@ -419,7 +442,10 @@ const DaybookSpine = ({
           account for a label only the first row would otherwise carry. A
           smaller margin than the row-to-row gap below: this label sits much
           closer to the first row than rows sit to each other. */}
-      <div className="grid grid-cols-[3.5rem_minmax(0,1fr)] gap-9 mb-3">
+      {/* Narrow viewports drop to one column per day (content cards then
+          assignment cards, see DaybookRowView) with no column of its own to
+          label, so this heading row goes with it. */}
+      <div className="hidden sm:grid grid-cols-[3.5rem_minmax(0,1fr)] gap-9 mb-3">
         <div />
         <div className="grid grid-cols-2 gap-[0.9rem] min-w-0">
           <p className="text-xs font-bold uppercase tracking-[0.05em] text-ink-3">Content</p>

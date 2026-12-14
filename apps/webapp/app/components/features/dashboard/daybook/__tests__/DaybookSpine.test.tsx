@@ -138,6 +138,24 @@ describe('DaybookSpine — rendering', () => {
     expect(html).toContain('Due');
   });
 
+  it('renders a single "Nothing new." for a day with neither column (the narrow-layout placeholder), plus the desktop pair', () => {
+    const html = render({ serverToday: '2026-07-04' });
+    // Both columns empty: one narrow-only placeholder (`sm:hidden`) and the
+    // original desktop pair (`hidden sm:grid`), side by side in markup — CSS,
+    // not conditional rendering, decides which copy actually shows.
+    expect((html.match(/Nothing new\./g) ?? []).length).toBe(3);
+  });
+
+  it('drops the empty side\'s "Nothing new." placeholder entirely when the other side has real content, rather than toggling it with CSS', () => {
+    const html = render({
+      coursework: [row({ title: 'Lab 6', deadline: '2026-12-01T23:59:00' })],
+    });
+    // Only content is empty here — its desktop-only placeholder is the
+    // single copy in markup; there's no narrow-layout copy to hide via CSS,
+    // since the narrow column just shows the due card with nothing beside it.
+    expect((html.match(/Nothing new\./g) ?? []).length).toBe(1);
+  });
+
   it('phrases an unpublished item scheduled to open this week as "Opens", not "Due"', () => {
     const html = render({
       unpublishedSoon: [

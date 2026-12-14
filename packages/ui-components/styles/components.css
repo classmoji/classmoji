@@ -115,6 +115,9 @@ html.dark .pill-button:hover {
 .event-ink-orchid {
   color: var(--orchid-ink);
 }
+.event-ink-mint {
+  color: var(--mint-ink);
+}
 .event-border-neutral {
   border-left-color: var(--chip-neutral-ink);
 }

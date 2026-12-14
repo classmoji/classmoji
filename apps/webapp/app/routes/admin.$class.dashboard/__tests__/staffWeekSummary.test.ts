@@ -99,15 +99,15 @@ describe('generateStaffWeekSummary', () => {
       event({ title: 'Midterm 1', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' }),
     ]);
     const clause = clauses.find(c => text(c).includes('midterm'))!;
-    expect(text(clause)).toBe("There's a midterm today in class.");
+    expect(text(clause)).toBe("There's a midterm today.");
   });
 
   it('puts the assessment callout right after the lead sentence, before needs-attention', () => {
     const { clauses } = generate(5, 0, null, [
-      event({ title: 'Week 1 Lecture', start_time: '2026-12-01T10:00:00' }),
+      event({ title: 'Recursion basics', start_time: '2026-12-01T10:00:00' }),
       event({ title: 'Midterm: Recursion', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' }),
     ]);
-    expect(text(clauses[0])).toContain('Week 1 Lecture');
+    expect(text(clauses[0])).toContain('Recursion basics');
     expect(text(clauses[1])).toContain('Recursion');
     expect(text(clauses[2])).toContain('submissions');
   });
@@ -182,14 +182,14 @@ describe('generateStaffWeekSummary', () => {
   });
 
   it('flags a draft linked to today\'s class, ranked right after the lead sentence', () => {
-    const { clauses } = generate(0, 0, null, [event({ title: 'Week 1 Lecture' })], false, [
+    const { clauses } = generate(0, 0, null, [event({ title: 'Recursion basics' })], false, [
       daybookEvent({
-        title: 'Week 1 Lecture',
+        title: 'Recursion basics',
         start_time: '2026-12-01T18:00:00',
         resources: [{ kind: 'page', id: 'p1', title: 'Lecture Slides', is_draft: true }],
       }),
     ]);
-    expect(text(clauses[0])).toContain('Week 1 Lecture');
+    expect(text(clauses[0])).toContain('Recursion basics');
     expect(text(clauses[1])).toBe("Lecture Slides is linked to today's class but is still a draft.");
     expect(clauses[1].chip).toBeNull();
   });

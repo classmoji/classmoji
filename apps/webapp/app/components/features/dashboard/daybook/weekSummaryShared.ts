@@ -47,12 +47,37 @@ export const chooseClauses = (candidates: WeekSummaryClause[]): WeekSummaryClaus
 };
 
 /**
+ * Generic meeting words with no topic of their own — "Lecture", "Lab",
+ * "Class", "Week 1", "Week 1 Lecture", a trailing number ("Lecture 3") —
+ * any combination of these and nothing else. A title built entirely from
+ * these tokens (punctuation ignored) names no actual subject, so the lead
+ * sentence can't bold anything meaningful out of it.
+ */
+const MEETING_GENERIC_WORDS = new Set(['week', 'lecture', 'lab', 'class']);
+const isBareMeetingTitle = (title: string): boolean => {
+  const tokens = title.toLowerCase().match(/[a-z]+|\d+/g) ?? [];
+  if (tokens.length === 0) return false;
+  let hasWord = false;
+  for (const token of tokens) {
+    if (/^\d+$/.test(token)) continue;
+    if (!MEETING_GENERIC_WORDS.has(token)) return false;
+    hasWord = true;
+  }
+  return hasWord;
+};
+
+/**
  * The lead sentence every role's summary uses: the nearest upcoming
  * lecture/lab anywhere in the rest of this week, not just today or
  * tomorrow — a person planning their week wants to know what's covered even
  * on a day with no class of its own. `endOfWeek` is the week's own Saturday
  * end-of-day (`startOfWeek(now).add(6, 'day').endOf('day')`, same boundary
  * every other "due this week" check in these generators uses).
+ *
+ * A title that's nothing but a generic meeting word (`isBareMeetingTitle`)
+ * has no topic to bold, so the sentence drops the "we're covering X"
+ * framing entirely and just says a class meets, same day-phrase wording
+ * (today/tomorrow/a weekday) every other clause here uses.
  */
 export const weekMeetingClause = (
   calendarEvents: WeekEvent[],
@@ -68,6 +93,9 @@ export const weekMeetingClause = (
     .sort((a, b) => dayjs(a.start_time).valueOf() - dayjs(b.start_time).valueOf())[0];
   if (!meeting) return null;
   const when = relativeDayPhrase(dayOf(meeting.start_time), today);
+  if (isBareMeetingTitle(meeting.title)) {
+    return { segments: [plain(`There's class ${when}.`)], chip: null };
+  }
   return {
     segments: [plain("We're covering "), strong(meeting.title), plain(` ${when} in class.`)],
     chip: null,
@@ -137,12 +165,8 @@ export const assessmentClause = (
   const { article, topic } = parseAssessmentTitle(assessment.title);
   const isToday = dayOf(assessment.start_time).isSame(today, 'day');
   if (topic === null) {
-    return {
-      segments: isToday
-        ? [plain(`There's ${article} today in class.`)]
-        : [plain(`Later this week, there’s ${article}.`)],
-      chip: null,
-    };
+    const when = relativeDayPhrase(dayOf(assessment.start_time), today);
+    return { segments: [plain(`There's ${article} ${when}.`)], chip: null };
   }
   return {
     segments: isToday

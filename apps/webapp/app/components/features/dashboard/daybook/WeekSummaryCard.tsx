@@ -45,10 +45,19 @@ const WeekSummaryCard = ({
   const { clauses } = generateSummary(now);
 
   return (
-    <Panel elevated padding="0.75rem 2.25rem 1.25rem" className="w-full">
-      <WeeklyCalendarCard events={calendarEvents} openings={weekOpenings} weekStart={weekStart} />
-      <div className="border-t border-line mt-3 mb-5" />
-      <p className="max-w-[90%] text-[1.0625rem] leading-[1.65] text-ink-1">
+    <Panel elevated className="w-full px-4 sm:px-9 pt-5 sm:pt-3 pb-5">
+      {/* Narrow viewports skip the day strip (and its divider) entirely and
+          open directly with the generated paragraph below — there's no room
+          to lay out seven day columns, and the paragraph alone already says
+          what's coming up this week. */}
+      <div className="hidden sm:block">
+        <WeeklyCalendarCard events={calendarEvents} openings={weekOpenings} weekStart={weekStart} />
+        <div className="border-t border-line mt-3 mb-5" />
+      </div>
+      {/* Full width below `sm` — there's no week strip to measure against and
+          the panel's own narrower side padding already keeps it readable;
+          the 90% cap comes back once the strip does. */}
+      <p className="sm:max-w-[90%] text-[1.0625rem] leading-[1.65] text-ink-1">
         {clauses.length === 0
           ? 'Nothing new happening this week.'
           : clauses.map((clause, idx) => (
