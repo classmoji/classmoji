@@ -150,23 +150,28 @@ export const ltiRowState = (row: {
         : ('awaiting_approval' as const);
 
 /**
+ * A key part with `%`, `|` and whitespace percent-encoded (UTF-8, as
+ * `encodeURIComponent` writes them): every `%` left starts an escape, so two
+ * different parts never encode alike, and no part holds the separator.
+ */
+const keyPart = (part: string): string => part.replace(/[%|\s]/gu, c => encodeURIComponent(c));
+
+/**
  * `<platform id>|<sub>`, or `<platform id>|<tenant>|<sub>` on a multi-tenant
- * platform. A tenant or sub holding `|` is refused, so no two LMS users share
- * a key.
+ * platform, each part encoded (`keyPart`), so no two LMS users share a key
+ * (a sub such as `auth0|123` is kept, as `auth0%7C123`).
  */
 export function ltiUserKey(
   platform: { id: string; multi_tenant: boolean },
   sub: string,
   tenant?: string | null
 ): string {
-  if (!sub || sub.includes('|') || tenant?.includes('|')) {
-    throw new Error('An LMS user key part is empty or holds "|"');
-  }
+  if (!sub) throw new Error('An LMS user key names its sub');
   if (platform.multi_tenant) {
     if (!tenant) throw new Error('A multi-tenant platform names its tenant');
-    return `${platform.id}|${tenant}|${sub}`;
+    return `${platform.id}|${keyPart(tenant)}|${keyPart(sub)}`;
   }
-  return `${platform.id}|${sub}`;
+  return `${platform.id}|${keyPart(sub)}`;
 }
 
 const hostOf = (value: string | undefined): string | null => {
