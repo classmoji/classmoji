@@ -117,7 +117,8 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
     const { sessionCacheVersion } = await import('../server.ts');
     const cookie = await signIn();
     const session = await sessionFor(cookie);
-    const token = (session?.session as { token: string }).token;
+    if (!session) throw new Error('signed-in session not found');
+    const token = (session.session as { token: string }).token;
     expect(await sessionCacheVersion({ token }, { id: userId })).toMatch(/^e\d+$/);
     await db.session.deleteMany({ where: { token } });
     const written = await sessionCacheVersion({ token }, { id: userId });

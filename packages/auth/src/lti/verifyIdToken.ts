@@ -38,8 +38,10 @@ export type IdTokenRefusal =
   | 'bad_nonce';
 
 export class IdTokenError extends Error {
-  constructor(readonly code: IdTokenRefusal) {
+  readonly code: IdTokenRefusal;
+  constructor(code: IdTokenRefusal) {
     super(code);
+    this.code = code;
     this.name = 'IdTokenError';
   }
 }
