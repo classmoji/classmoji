@@ -1,13 +1,17 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { IconChecklist } from '@tabler/icons-react';
-import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
+import type { FolderTabDef } from '~/components/ui/FolderTabs';
 import ListRow from '~/components/ui/lists/ListRow';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import StaffRegradeRequestsPanel, {
   type StaffRegradeRequestItem,
 } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
-import { PanelShell, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
+import {
+  PanelShell,
+  TabbedCardShell,
+  rowActionLinkClass,
+} from '~/components/features/dashboard/daybook/dashboardPanels';
 
 /** One assignment's grading progress, classroom-wide. */
 export interface GradingProgressItem {
@@ -80,22 +84,14 @@ const GradingOverviewCard = ({
   const [active, setActive] = useState<TabKey>('grading');
 
   return (
-    <div className="h-full flex flex-col">
-      <FolderTabBar tabs={TAB_ORDER} activeKey={active} onChange={setActive} />
-      <section className="flex-1 rounded-2xl rounded-tl-none bg-panel border border-line min-h-[400px] flex flex-col">
-        <div className="flex-1 p-5 sm:p-6">
-          {active === 'grading' && (
-            <NeedsGradingPanel items={gradingProgress} gradingHref={gradingHref} />
-          )}
-          {active === 'regrade' && (
-            <StaffRegradeRequestsPanel
-              items={regradeRequests}
-              emptyMessage="No open regrade requests"
-            />
-          )}
-        </div>
-      </section>
-    </div>
+    <TabbedCardShell tabs={TAB_ORDER} activeKey={active} onChange={setActive}>
+      {active === 'grading' && (
+        <NeedsGradingPanel items={gradingProgress} gradingHref={gradingHref} />
+      )}
+      {active === 'regrade' && (
+        <StaffRegradeRequestsPanel items={regradeRequests} emptyMessage="No open regrade requests" />
+      )}
+    </TabbedCardShell>
   );
 };
 

@@ -2,13 +2,17 @@ import { useState } from 'react';
 import dayjs from 'dayjs';
 import { Link } from 'react-router';
 import { IconChecklist } from '@tabler/icons-react';
-import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
+import type { FolderTabDef } from '~/components/ui/FolderTabs';
 import ListRow from '~/components/ui/lists/ListRow';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import StaffRegradeRequestsPanel, {
   type StaffRegradeRequestItem,
 } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
-import { PanelShell, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
+import {
+  PanelShell,
+  TabbedCardShell,
+  rowActionLinkClass,
+} from '~/components/features/dashboard/daybook/dashboardPanels';
 
 /** One of this grader's own assigned submissions that needs attention (see `~/utils/gradingNeedsAttention`). */
 export interface GradingQueueItem {
@@ -72,20 +76,15 @@ const GradingQueueCard = ({ queue, regradeRequests, gradingHref }: GradingQueueC
   const [active, setActive] = useState<TabKey>('queue');
 
   return (
-    <div className="h-full flex flex-col">
-      <FolderTabBar tabs={TAB_ORDER} activeKey={active} onChange={setActive} />
-      <section className="flex-1 rounded-2xl rounded-tl-none bg-panel border border-line min-h-[400px] flex flex-col">
-        <div className="flex-1 p-5 sm:p-6">
-          {active === 'queue' && <QueuePanel items={queue} gradingHref={gradingHref} />}
-          {active === 'regrade' && (
-            <StaffRegradeRequestsPanel
-              items={regradeRequests}
-              emptyMessage="No open regrade requests on your assignments"
-            />
-          )}
-        </div>
-      </section>
-    </div>
+    <TabbedCardShell tabs={TAB_ORDER} activeKey={active} onChange={setActive}>
+      {active === 'queue' && <QueuePanel items={queue} gradingHref={gradingHref} />}
+      {active === 'regrade' && (
+        <StaffRegradeRequestsPanel
+          items={regradeRequests}
+          emptyMessage="No open regrade requests on your assignments"
+        />
+      )}
+    </TabbedCardShell>
   );
 };
 

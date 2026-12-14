@@ -3,11 +3,15 @@ import dayjs from 'dayjs';
 import { Link } from 'react-router';
 import { IconEye } from '@tabler/icons-react';
 import { Pill, type PillHue } from '@classmoji/ui-components';
-import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
+import type { FolderTabDef } from '~/components/ui/FolderTabs';
 import RowActionAnchor from '~/components/ui/buttons/RowActionAnchor';
 import ListRow from '~/components/ui/lists/ListRow';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
-import { PanelShell, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
+import {
+  PanelShell,
+  TabbedCardShell,
+  rowActionLinkClass,
+} from '~/components/features/dashboard/daybook/dashboardPanels';
 
 /**
  * A recent grade: a repo assignment's released emoji grades (as on the
@@ -193,20 +197,15 @@ const FeedbackResubmitCard = ({ feedback, resubmits }: FeedbackResubmitCardProps
   const [active, setActive] = useState<TabKey>('feedback');
 
   return (
-    <div className="h-full flex flex-col">
-      <FolderTabBar
-        tabs={TAB_ORDER}
-        activeKey={active}
-        onChange={setActive}
-        dataTour="dashboard-feedback-tabs"
-      />
-      <section className="flex-1 rounded-2xl rounded-tl-none bg-panel border border-line min-h-[400px] flex flex-col">
-        <div className="flex-1 p-5 sm:p-6">
-          {active === 'feedback' && <FeedbackPanel items={feedback} />}
-          {active === 'resubmits' && <ResubmitsPanel items={resubmits} />}
-        </div>
-      </section>
-    </div>
+    <TabbedCardShell
+      tabs={TAB_ORDER}
+      activeKey={active}
+      onChange={setActive}
+      dataTour="dashboard-feedback-tabs"
+    >
+      {active === 'feedback' && <FeedbackPanel items={feedback} />}
+      {active === 'resubmits' && <ResubmitsPanel items={resubmits} />}
+    </TabbedCardShell>
   );
 };
 
