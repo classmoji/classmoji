@@ -87,6 +87,8 @@ export const LTI_LIMITS = {
   link_send_key: { windowSeconds: 3600, max: 10 },
   /** `link` code sends per install: past it the admins are alerted; nothing is refused. */
   link_send_install: { windowSeconds: 3600, max: 2000 },
+  /** Create-path code tries per LMS user key, counted whether or not an account holds the address. */
+  link_create_verify: { windowSeconds: 3600, max: 20 },
   /** Link notices per LMS user key and per address (an HMAC of it). */
   link_notice_key: { windowSeconds: 24 * 3600, max: 5 },
   link_notice_address: { windowSeconds: 24 * 3600, max: 5 },

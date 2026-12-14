@@ -128,7 +128,7 @@ export const linkNoticeEmail = ({
   subject: `A Classmoji account was linked for ${classroomName}`,
   html: messageHtml({
     heading: `A Classmoji account was linked for ${classroomName}`,
-    lead: `${maskedAccount} was linked to an LMS account for ${classroomName}. If this wasn't you, open the class from Canvas and choose "This isn't my account" in the account menu.`,
+    lead: `${maskedAccount} was linked to an LMS account for ${classroomName}. If this is your Classmoji account and you didn't link it, sign in to Classmoji and choose "This isn't me" on that LMS account under Settings → Connected accounts. If you opened the class from Canvas and that isn't your account, choose "This isn't my account" there.`,
   }),
 });
 

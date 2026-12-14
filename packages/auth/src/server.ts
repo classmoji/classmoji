@@ -105,9 +105,11 @@ import {
   LINK_SIGN_IN_PATHS,
   linkSignInRule,
   linkStampFor,
+  noteLinkSignUp,
   refusesNewLinkUser,
 } from "./lti/linkHooks.ts";
 import * as ltiLinkService from "@classmoji/services/lti-link";
+import { reportError } from "@classmoji/utils/error-report";
 
 export { AUTH_SECRET, COOKIE_PREFIX };
 export { CONNECT_APP_VIEWING_AS_MESSAGE } from "./appConnectionGuard.ts";
@@ -1235,8 +1237,8 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
   {
     // A sign-in naming the LTI link screen names the link state the browser's
     // cookie holds; a provider sign-in carries it to the callback in the
-    // OAuth state's server context; a sign-up there is refused
-    // (./lti/linkHooks.ts).
+    // OAuth state's server context; an email sign-up there records the
+    // address it typed on the state (./lti/linkHooks.ts).
     name: "lti-link-sign-in",
     paths: { only: LINK_SIGN_IN_PATHS },
     run: async (ctx) => linkSignInRule(ctx),
@@ -2200,6 +2202,18 @@ export const auth = betterAuth({
           if (await refusesNewLinkUser(ctx as Parameters<typeof refusesNewLinkUser>[0])) {
             throw new APIError("FORBIDDEN", { message: LINK_NO_SIGN_UP_MESSAGE });
           }
+        },
+        // An email sign-up on the link screen records the account it made,
+        // the only one that screen may finish. Runs after the commit; a
+        // failure leaves nothing recorded (that account is then never
+        // finished there) and the sign-up answers as usual.
+        after: async (user, ctx) => {
+          await noteLinkSignUp(
+            user,
+            ctx as Parameters<typeof noteLinkSignUp>[1],
+          ).catch((error) =>
+            reportError(error, { surface: "lti.link_sign_up" }),
+          );
         },
       },
       update: {

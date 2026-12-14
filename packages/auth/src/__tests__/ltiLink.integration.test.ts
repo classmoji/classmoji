@@ -130,6 +130,15 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     return /letter-spacing:6px;">(\d{8})</.exec(html)?.[1] ?? null;
   }
 
+  /** The create path's code to `to`, once its send (not awaited) has gone out. */
+  function codeSentTo(to: string) {
+    return vi.waitFor(() => {
+      const code = lastCodeTo(to);
+      if (!code) throw new Error(`no code to ${to} yet`);
+      return code;
+    });
+  }
+
   async function json(response: Response) {
     return (await response.json()) as Record<string, unknown>;
   }
@@ -263,7 +272,8 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
       const sent = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
       expect(sent).toEqual({ sent: true, maskedAddress: `ne…@example.test` });
-      const code = lastCodeTo(email)!;
+      // The create path's send is not awaited (its timing tells nothing).
+      const code = await codeSentTo(email);
       expect(code).toMatch(/^\d{8}$/);
       const opened = await json(
         await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
@@ -310,6 +320,86 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(lastCodeTo(taken.email!)).toBeNull();
       // And it is never linked.
       expect(await db.ltiClassroomIdentity.count({ where: { user_id: taken.id } })).toBe(0);
+    });
+
+    it('never sends to or finishes an unverified account it did not make', async () => {
+      // One with a Github sign-in (made elsewhere, by anyone), and one with
+      // only a password set up somewhere else: neither is this sign-up's.
+      const withGithub = await h.createUser('Elsewhere');
+      await db.user.update({ where: { id: withGithub.id }, data: { emailVerified: false } });
+      await db.account.create({
+        data: {
+          user_id: withGithub.id,
+          provider_id: 'github',
+          account_id: `gh-${randomUUID()}`,
+          username: `gh-${randomBytes(3).toString('hex')}`,
+        },
+      });
+      const withPassword = await account({ verified: false });
+      for (const holder of [withGithub, withPassword]) {
+        const row = await db.user.findUniqueOrThrow({ where: { id: holder.id } });
+        const sub = await learner();
+        const { jar, stateId } = await toLinkScreen(sub);
+        expect((await signUp(jar, stateId, row.email!)).status).toBe(200);
+        const sent = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
+        expect(sent.sent).toBe(true);
+        // The send is not awaited: give one the time it would take.
+        await new Promise(resolve => setTimeout(resolve, 300));
+        expect(lastCodeTo(row.email!)).toBeNull();
+        const wrong = await json(
+          await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: '00000000' })
+        );
+        expect(wrong.redirect).toBeUndefined();
+        const after = await db.user.findUniqueOrThrow({ where: { id: holder.id } });
+        expect(after.emailVerified).toBe(false);
+        expect(await db.ltiClassroomIdentity.count({ where: { user_id: holder.id } })).toBe(0);
+      }
+    });
+
+    it('a second sign-up for the same address in the same state still finishes that account', async () => {
+      const sub = await learner();
+      const { jar, stateId } = await toLinkScreen(sub);
+      const email = `again-${randomUUID()}@example.test`;
+      expect((await signUp(jar, stateId, email)).status).toBe(200);
+      const made = await db.user.findFirstOrThrow({ where: { email } });
+      h.track('users', made.id);
+      // The second one makes no account: it resets the first one's password.
+      expect((await signUp(jar, stateId, email)).status).toBe(200);
+      expect(await db.user.count({ where: { email } })).toBe(1);
+      expect(await db.account.count({ where: { user_id: made.id } })).toBe(0);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const code = await codeSentTo(email);
+      const opened = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
+      );
+      expect(String(opened.redirect)).toMatch(/^\/student\//);
+      expect((await db.user.findUniqueOrThrow({ where: { id: made.id } })).emailVerified).toBe(
+        true
+      );
+    });
+
+    it('answers wrong codes the same, past every limit, whether or not an account holds the address', async () => {
+      const taken = await account();
+      const answers: string[][] = [];
+      for (const email of [taken.email!, `tries-${randomUUID()}@example.test`]) {
+        const sub = await learner();
+        const { jar, stateId } = await toLinkScreen(sub);
+        await signUp(jar, stateId, email);
+        const made = await db.user.findFirst({ where: { email, NOT: { id: taken.id } } });
+        if (made) h.track('users', made.id);
+        await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+        const seen: string[] = [];
+        for (let i = 0; i < 22; i += 1) {
+          const wrong = await h.postJson(jar, '/lti/link/code/verify', {
+            state: stateId,
+            code: '00000000',
+          });
+          seen.push(`${wrong.status} ${await wrong.text()}`);
+        }
+        answers.push(seen);
+      }
+      expect(answers[0]).toEqual(answers[1]);
+      expect(answers[0]!.at(-1)).toMatch(/too many tries/i);
     });
 
     it('a wrong password answers the same bytes for an existing and a missing address', async () => {

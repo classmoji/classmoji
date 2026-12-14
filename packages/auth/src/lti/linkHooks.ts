@@ -14,6 +14,9 @@
  *    with is refused, so it never becomes a full session.
  *  - `refusesNewLinkUser` (`user.create.before`): a provider sign-in on the
  *    link screen makes no new account (only the email sign-up does).
+ *  - `noteLinkSignUp` (`user.create.after`): the account that email sign-up
+ *    made is recorded on the state; it is the only one the create path
+ *    finishes.
  *
  * Never for View as, and never for the LTI helper's own sessions (written
  * through Prisma, so no hook sees them).
@@ -126,6 +129,23 @@ export async function linkStampFor(
     cookie && cookie.stateId === stateId ? await ltiLink.linkStamp(stateId, cookie.nonce) : null;
   if (!stamp) throw new APIError('FORBIDDEN', { message: LINK_EXPIRED_MESSAGE });
   return stamp;
+}
+
+/**
+ * `user.create.after`: an email sign-up on the link screen (the create path)
+ * records the account it made on the state. Nothing for any other new account.
+ */
+export async function noteLinkSignUp(
+  user: { id?: unknown; email?: unknown },
+  ctx: HookContext | null | undefined
+): Promise<void> {
+  if (!ctx || ctx.path !== '/sign-up/email') return;
+  const stateId = linkStateOfCallback(callbackOf(ctx.body));
+  if (stateId === null) return;
+  const cookie = linkCookieOf(ctx.headers);
+  if (!cookie || cookie.stateId !== stateId) return;
+  if (typeof user.id !== 'string' || typeof user.email !== 'string') return;
+  await ltiLink.noteCreatedUser(stateId, cookie.nonce, { id: user.id, email: user.email });
 }
 
 /**

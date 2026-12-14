@@ -41,6 +41,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { tasks } from '@trigger.dev/sdk';
 import getPrisma from '@classmoji/database';
+import type { Prisma } from '@classmoji/database/client';
 import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { reportError } from '@classmoji/utils/error-report';
 import {
@@ -66,6 +67,7 @@ import {
 import { maskAccount, maskAddress, maskLogin, MASK_LOGIN_PROVIDERS } from './ltiMask.ts';
 
 type Db = ReturnType<typeof getPrisma>;
+type Tx = Prisma.TransactionClient;
 
 /** The link state's lifetime (and its cookie's, and a link session's at most). */
 export const LINK_STATE_TTL_MS = 30 * 60 * 1000;
@@ -85,6 +87,8 @@ export interface LinkState extends Record<string, unknown> {
   verifiedUserId?: string;
   /** The address a sign-up on this link screen typed (lower case): the create path. */
   typedAddress?: string;
+  /** The account that sign-up made (`user.create.after`), when it made one. */
+  createdUserId?: string;
 }
 
 const STATE_ID_RE = /^[A-Za-z0-9_-]{32}$/;
@@ -275,6 +279,8 @@ interface Candidate {
   email: string;
   masked: string;
   maskedAddress: string;
+  /** What the class's staff will see of this account. */
+  staffSee: string;
 }
 
 /** The account a link would name, or why it can't be linked in this classroom. */
@@ -612,9 +618,13 @@ export async function noteTypedAddress(
   if (typeof address !== 'string' || address.length > 320 || !address.includes('@')) return false;
   const state = await readLink(stateId, nonce, db);
   if (!state) return false;
+  const typedAddress = normalizeAddress(address);
   const next: LinkState = {
     ...state,
-    typedAddress: normalizeAddress(address),
+    typedAddress,
+    // A second sign-up for the same address makes no account (it resets the
+    // first one's password): the account this state made stays its own.
+    createdUserId: typedAddress === state.typedAddress ? state.createdUserId : undefined,
     codeUserId: undefined,
     codeAddress: undefined,
     verifiedUserId: undefined,
@@ -623,9 +633,48 @@ export async function noteTypedAddress(
 }
 
 /**
+ * Records the account a sign-up on this link screen made (`user.create.after`),
+ * only when it holds the address the sign-up typed. False otherwise.
+ */
+export async function noteCreatedUser(
+  stateId: string,
+  nonce: string,
+  user: { id: string; email: string | null | undefined },
+  db: Db = getPrisma()
+): Promise<boolean> {
+  const state = await readLink(stateId, nonce, db);
+  if (!state?.typedAddress || !user.email) return false;
+  if (normalizeAddress(user.email) !== state.typedAddress) return false;
+  return rewriteState('link', stateId, nonce, { ...state, createdUserId: user.id }, db);
+}
+
+/**
+ * Whether the create path may finish this unverified account: only the one
+ * this state's sign-up made (`noteCreatedUser`), still with no sign-in method
+ * but its password (or none, after a second sign-up reset it), no session and
+ * no membership. Any other unverified account holding the address (one made
+ * elsewhere, by anyone) is never finished here.
+ */
+async function finishable(
+  userId: string,
+  createdUserId: string | undefined,
+  db: Db | Tx
+): Promise<boolean> {
+  if (!createdUserId || createdUserId !== userId) return false;
+  const [accounts, sessions, memberships] = await Promise.all([
+    db.account.findMany({ where: { user_id: userId }, select: { provider_id: true } }),
+    db.session.count({ where: { user_id: userId } }),
+    db.classroomMembership.count({ where: { user_id: userId } }),
+  ]);
+  if (sessions > 0 || memberships > 0) return false;
+  return accounts.every(account => account.provider_id === 'credential');
+}
+
+/**
  * The create path's user: the unverified regular account holding the typed
- * address, when no verified account holds it. Null otherwise (nothing is
- * sent or verified then, and the answers are the same).
+ * address that the create path may finish (`finishable`), when no verified
+ * account holds it. Null otherwise (nothing is sent or verified then, and the
+ * answers are the same).
  */
 async function createdUser(state: LinkState, db: Db): Promise<Candidate | null> {
   if (!state.typedAddress) return null;
@@ -637,6 +686,7 @@ async function createdUser(state: LinkState, db: Db): Promise<Candidate | null> 
   if (holders.length !== 1) return null;
   const [user] = holders;
   if (!user || user.emailVerified || user.lti_created_at || !user.email) return null;
+  if (!(await finishable(user.id, state.createdUserId, db))) return null;
   const [otherKey, block] = await Promise.all([
     db.ltiClassroomIdentity.findFirst({
       where: {
@@ -653,7 +703,13 @@ async function createdUser(state: LinkState, db: Db): Promise<Candidate | null> 
   ]);
   if (otherKey || block) return null;
   const masked = maskAddress(state.typedAddress) ?? 'your address';
-  return { id: user.id, email: state.typedAddress, masked, maskedAddress: masked };
+  return {
+    id: user.id,
+    email: state.typedAddress,
+    masked,
+    maskedAddress: masked,
+    staffSee: staffSeeFor(false),
+  };
 }
 
 /**
@@ -671,21 +727,28 @@ export async function sendCreateCode(
     return { refused: 'send_limit' };
   }
   const maskedAddress = maskAddress(state.typedAddress) ?? 'your address';
+  const link = await db.ltiCourseLink.findUnique({
+    where: { id: state.linkId },
+    select: { install_id: true, classroom: { select: { name: true } } },
+  });
+  if (!link) return { refused: 'not_set_up' };
+  if (!(await hitLimit('link_send_install', link.install_id, db))) {
+    reportError(new Error('LTI link codes over the per-install ceiling'), {
+      surface: 'lti.link_send_install',
+      tags: { install_id: link.install_id },
+    });
+  }
   const user = await createdUser(state, db);
   if (user) {
-    const link = await db.ltiCourseLink.findUnique({
-      where: { id: state.linkId },
-      select: { classroom: { select: { name: true } } },
-    });
-    // The address's own send limit is not answered: the answer must not
-    // depend on whether an account holds the address.
-    await sendAddressCode({
+    // Not awaited, and the address's own send limit is not answered: neither
+    // the answer nor its timing may depend on whether the code goes out.
+    void sendAddressCode({
       purpose: 'link',
       userId: user.id,
       address: state.typedAddress,
       binding: codeBinding(stateId, nonce),
-      classroomName: link?.classroom.name ?? 'your class',
-    });
+      classroomName: link.classroom.name,
+    }).catch(error => reportError(error, { surface: 'lti.link_create_send' }));
   }
   const next: LinkState = {
     ...state,
@@ -727,6 +790,12 @@ export async function verifyCreateCode(
     return { refused: 'wrong_code' };
   }
   if (!(await linkStillLeads(state, db))) return { refused: 'not_set_up' };
+  // Counted before anything depends on the address, and the code check's own
+  // refusals answer as a wrong code: the answers never tell whether an
+  // account holds it.
+  if (!(await hitLimit('link_create_verify', ltiHmac('link-create-verify', state.userKey), db))) {
+    return { refused: 'too_many_tries' };
+  }
   const user = await createdUser(state, db);
   if (!user || state.codeUserId !== user.id) return { refused: 'wrong_code' };
   const check = await checkAddressCode({
@@ -738,9 +807,7 @@ export async function verifyCreateCode(
     ip,
     mode: 'consume',
   });
-  if (!check.ok) {
-    return { refused: check.reason === 'too_many_tries' ? 'too_many_tries' : 'wrong_code' };
-  }
+  if (!check.ok) return { refused: 'wrong_code' };
   const finished = await db.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
     const row = await tx.user.findUnique({
@@ -754,6 +821,7 @@ export async function verifyCreateCode(
       select: { id: true },
     });
     if (other) return false;
+    if (row.emailVerified || !(await finishable(user.id, state.createdUserId, tx))) return false;
     await tx.user.update({ where: { id: user.id }, data: { emailVerified: true } });
     if ((await tx.subscription.count({ where: { user_id: user.id } })) === 0) {
       await tx.subscription.create({ data: { id: randomUUID(), tier: 'FREE', user_id: user.id } });
