@@ -4,6 +4,15 @@
 -- cookie cache version); verifications.attempts for address codes; the
 -- classroom's learner-account mode and learner name display. Additive only.
 BEGIN;
+
+-- First, so no lock this file takes waits unbounded on the previous build,
+-- which keeps serving while this runs: the columns added to "users",
+-- "sessions", "classrooms", "classroom_settings" and "verifications" each
+-- take an ACCESS EXCLUSIVE lock. A lock that cannot be had within it fails
+-- the file, and the deploy, with nothing written (the failed migration is
+-- then marked rolled back before the next deploy: packages/database/README.md).
+SET LOCAL lock_timeout = '5s';
+
 -- CreateEnum
 CREATE TYPE "LtiPlatformKind" AS ENUM ('canvas', 'coursera', 'other');
 
@@ -90,7 +99,6 @@ CREATE TABLE "lti_course_links" (
     "approved_by" TEXT,
     "learner_accounts" "LtiLearnerAccounts" NOT NULL,
     "embedded" BOOLEAN NOT NULL DEFAULT true,
-    "gradebook_sync" BOOLEAN NOT NULL DEFAULT false,
     "test_student_id" TEXT,
     "ags_lineitems_url" TEXT,
     "nrps_memberships_url" TEXT,

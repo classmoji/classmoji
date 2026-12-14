@@ -3757,8 +3757,6 @@ model LtiCourseLink {
   learner_accounts     LtiLearnerAccounts
   /// Items open in the reader with no Classmoji navigation.
   embedded             Boolean            @default(true)
-  /// Classmoji makes LMS gradebook columns (unused until gradebook sync exists).
-  gradebook_sync       Boolean            @default(false)
   test_student_id      String?
   /// The course's grade and roster endpoints, from its latest staff launch (on
   /// the install's API origin only).
