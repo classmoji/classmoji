@@ -6,7 +6,7 @@ import TextLink from '~/components/ui/links/TextLink';
 import AvatarStack from '~/components/ui/display/AvatarStack';
 import ListRow from '~/components/ui/lists/ListRow';
 import { useGitWeb } from '~/hooks/useGitWeb';
-import { PanelShell, fromNow, rowActionLinkClass } from './dashboardPanels';
+import { PanelShell, fromNow, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
 
 export interface TeamMemberLite {
   id: string;

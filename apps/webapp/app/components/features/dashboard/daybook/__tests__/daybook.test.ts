@@ -1,7 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import dayjs from 'dayjs';
 import type { StudentCourseworkRow } from '@classmoji/services';
-import { buildDaybook, type DaybookEvent, type DaybookRepository } from '../daybook';
+import type { CalendarResource } from '~/components/features/calendar/ResourceLink';
+import {
+  buildDaybook,
+  type DaybookEvent,
+  type DaybookRepository,
+  type DaybookUnpublishedItem,
+} from '../daybook';
 
 // Tuesday, so "today"/"tomorrow"/"this week" land predictably.
 const NOW = dayjs('2026-12-01T12:00:00');
@@ -295,6 +301,82 @@ describe('buildDaybook — repo-only classes', () => {
   it('never adds repository cards for a class that is not repo-only', () => {
     const result = buildDaybook([], [], repos, false, NOW);
     expect(result.rows[0].assignments).toEqual([]);
+  });
+});
+
+describe('buildDaybook — drafts card', () => {
+  const draftPage: CalendarResource = {
+    kind: 'page',
+    id: 'p1',
+    title: 'Week 3 notes',
+    is_draft: true,
+  };
+
+  it("puts a single drafts card on today's content column when draftResources is non-empty", () => {
+    const result = buildDaybook([], [], [], false, NOW, [draftPage]);
+    expect(findRow(result.rows, '2026-12-01').content).toEqual([
+      { kind: 'drafts', items: [draftPage] },
+    ]);
+  });
+
+  it('adds no drafts card when draftResources is empty (the default)', () => {
+    const result = buildDaybook([], [], [], false, NOW);
+    expect(result.rows[0].content).toEqual([]);
+  });
+
+  it("gives the drafts card's row a real row even with nothing else, since today always has one", () => {
+    const result = buildDaybook([], [], [], false, NOW, [draftPage]);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].isToday).toBe(true);
+  });
+});
+
+describe('buildDaybook — unpublished card', () => {
+  const item = (overrides: Partial<DaybookUnpublishedItem> = {}): DaybookUnpublishedItem => ({
+    assignmentId: 'a1',
+    title: 'Quiz 3',
+    href: '/admin/cs31/assignments/a1',
+    deadline: '2026-12-03T23:59:00',
+    ...overrides,
+  });
+
+  it('places an unpublished item on its own deadline row in the assignments column', () => {
+    const result = buildDaybook([], [], [], false, NOW, [], [item()]);
+    expect(findRow(result.rows, '2026-12-03').assignments).toEqual([
+      {
+        kind: 'unpublished',
+        assignmentId: 'a1',
+        title: 'Quiz 3',
+        href: '/admin/cs31/assignments/a1',
+        relativeDay: 'Thursday',
+        deadline: '2026-12-03T23:59:00',
+      },
+    ]);
+  });
+
+  it('drops an unpublished item whose deadline has already passed', () => {
+    const result = buildDaybook([], [], [], false, NOW, [], [item({ deadline: '2026-11-30T23:59:00' })]);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].assignments).toEqual([]);
+  });
+
+  it('adds no unpublished cards when the list is empty (the default)', () => {
+    const result = buildDaybook([], [], [], false, NOW);
+    expect(result.rows[0].assignments).toEqual([]);
+  });
+
+  it('can share a row with a due card for a different assignment', () => {
+    const result = buildDaybook(
+      [row({ title: 'Problem Set 4', deadline: '2026-12-03T23:59:00' })],
+      [],
+      [],
+      false,
+      NOW,
+      [],
+      [item()]
+    );
+    const kinds = findRow(result.rows, '2026-12-03').assignments.map(a => a.kind);
+    expect(kinds.sort()).toEqual(['due', 'unpublished']);
   });
 });
 

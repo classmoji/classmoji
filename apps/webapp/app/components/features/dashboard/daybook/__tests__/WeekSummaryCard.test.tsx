@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import type { WeekEvent } from '../WeeklyCalendarCard';
+import { generateWeekSummary, type RecentlyGradedItem } from '../weekSummary';
 import WeekSummaryCard from '../WeekSummaryCard';
 
 const row = (overrides: Partial<StudentCourseworkRow> = {}): StudentCourseworkRow => ({
@@ -48,16 +49,23 @@ const event = (overrides: Partial<WeekEvent> = {}): WeekEvent => ({
   ...overrides,
 });
 
-const render = (props: Partial<React.ComponentProps<typeof WeekSummaryCard>> = {}) =>
+const render = ({
+  coursework = [],
+  recentlyGraded = [],
+  calendarEvents = [],
+  ...props
+}: Partial<React.ComponentProps<typeof WeekSummaryCard>> & {
+  coursework?: StudentCourseworkRow[];
+  recentlyGraded?: RecentlyGradedItem[];
+} = {}) =>
   renderToStaticMarkup(
     <MemoryRouter>
       <WeekSummaryCard
-        coursework={[]}
-        recentlyGraded={[]}
-        calendarEvents={[]}
+        calendarEvents={calendarEvents}
         weekOpenings={[]}
         weekStart="2026-11-29"
         serverToday="2026-12-01"
+        generateSummary={now => generateWeekSummary(coursework, recentlyGraded, calendarEvents, now)}
         {...props}
       />
     </MemoryRouter>

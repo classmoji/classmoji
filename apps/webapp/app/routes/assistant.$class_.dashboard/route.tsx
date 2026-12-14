@@ -1,215 +1,278 @@
 import { Suspense } from 'react';
-import { Await, useParams } from 'react-router';
+import { Await } from 'react-router';
 import { Skeleton } from 'antd';
+import dayjs from 'dayjs';
 
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
 import PageTitle from '~/components/ui/display/PageTitle';
-import { useGitWeb } from '~/hooks/useGitWeb';
-import InstallAppBanner from '~/components/features/InstallAppBanner';
-import { Panel } from '@classmoji/ui-components';
-import GradingTabsCard from '../admin.$class.dashboard/GradingTabsCard';
+import { needsAttention } from '~/utils/gradingNeedsAttention';
+import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
 import {
-  MyDayQueue,
-  ThroughputSparkline,
-  StreakBadge,
-  OwnVsClassHistogram,
-} from '~/components/features/dashboard';
+  resourcesForEvent,
+  type CalendarResource,
+} from '~/components/features/calendar/ResourceLink';
+import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
+import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
+import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
+import type { DaybookCourseworkRow, DaybookEvent } from '~/components/features/dashboard/daybook/daybook';
+import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
+import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
+import { generateAssistantWeekSummary } from './assistantWeekSummary';
+import GradingQueueCard, { type GradingQueueItem } from './GradingQueueCard';
+import MyGradingActivityCard, { type GradedItem } from './MyGradingActivityCard';
+
+interface DashboardData {
+  serverToday: string;
+  weekStart: string;
+  weekEvents: WeekEvent[];
+  weekOpenings: WeekOpening[];
+  daybookEvents: DaybookEvent[];
+  draftResources: CalendarResource[];
+  /** Every published assignment's due/opens dates, classroom-wide — the daybook's regular 'due'/'out' cards. */
+  coursework: DaybookCourseworkRow[];
+  queue: GradingQueueItem[];
+  graded: GradedItem[];
+  regradeRequests: StaffRegradeRequestItem[];
+}
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
   // Named so a denial is identifiable. Without options this gate logs the
   // default 'TEACHING_RESOURCE'/'access', which every teaching-team route in
   // the app shares — so the row says someone was refused something, somewhere.
-  // This loader is served under both /assistant and /teacher (which re-exports
-  // it), and the name describes the resource, not the prefix, so it is right
-  // for both consumers.
+  // Served under /assistant and /teacher alike (the owner/teacher dashboard is
+  // its own route, admin.$class.dashboard — a teacher's own landing page
+  // stays here only when they browse /assistant directly, which is rare).
   const gate = await requireClassroomTeachingTeam(request, classSlug!, {
     resourceType: 'STAFF_DASHBOARD',
     action: 'view_dashboard',
   });
-  const { userId, classroom, membership } = gate;
+  const { userId, classroom } = gate;
 
-  const cockpitPromise = Promise.all([
-    ClassmojiService.taDashboard.overdueQueue(userId, classroom.id),
-    ClassmojiService.taDashboard.personalThroughput(userId, classroom.id),
-    ClassmojiService.taDashboard.gradingStreak(userId, classroom.id),
-    ClassmojiService.taDashboard.personalGradeDistribution(userId, classroom.id),
-  ]).catch(() => null);
+  const serverNow = dayjs();
+  const weekStart = startOfWeek(serverNow);
+  const fetchWindow = eventFetchWindow(serverNow);
+  // Served under /assistant and /teacher alike — the real prefix the request
+  // came in on, never hardcoded, so a teacher's links stay under /teacher.
+  const rolePrefix = new URL(request.url).pathname.split('/')[1] || 'assistant';
+  const gradingHref = `/${rolePrefix}/${classSlug}/grading`;
+  const regradeRequestsHref = `/${rolePrefix}/${classSlug}/regrade-requests`;
+
+  const dataPromise = (async (): Promise<DashboardData> => {
+    const [weekEventsRaw, assignedGraderItems, allAssignments] = await Promise.all([
+      ClassmojiService.calendar
+        .getClassroomCalendar(
+          classroom.id,
+          fetchWindow.from.toDate(),
+          fetchWindow.to.toDate(),
+          userId,
+          false,
+          false,
+          // Matches assistant.$class_.calendar's own convention: assistants
+          // see draft page/slide links (view-only), never forms management.
+          { canSeeDrafts: true }
+        )
+        .catch((): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []),
+      ClassmojiService.gitRepoAssignmentGrader.findAssignedByGrader(userId, classroom.id),
+      ClassmojiService.assignment.listForClassroom(classroom.id),
+    ]);
+
+    // Every submission assigned to this grader (student data): recorded once
+    // read, before it is streamed.
+    await recordView(request, gate, {
+      resourceType: 'GIT_REPO_ASSIGNMENT',
+      tool: 'web:dashboard.grading',
+      data: { count: assignedGraderItems.length },
+    });
+
+    const weekEvents: WeekEvent[] = weekEventsRaw.map(e => ({
+      id: String(e.id),
+      title: String(e.title),
+      start_time: e.start_time,
+      event_type: e.event_type ?? null,
+      is_deadline: 'is_deadline' in e ? Boolean(e.is_deadline) : false,
+    }));
+    const daybookEvents: DaybookEvent[] = weekEventsRaw.map(e => ({
+      id: String(e.id),
+      title: String(e.title),
+      start_time: e.start_time,
+      end_time: e.end_time ?? null,
+      event_type: e.event_type ?? '',
+      location: 'location' in e ? (e.location ?? null) : null,
+      resources: resourcesForEvent(e as CalendarEventWithLinks),
+    }));
+
+    // Draft pages/slides not tied to any calendar event — every
+    // teaching-team role gets this (view-only here; editable for OWNER/
+    // TEACHER), since it's pure discovery, not a new capability.
+    const modules = await ClassmojiService.module.listModuleContentsForClassroom(classroom.id);
+    const draftResources: CalendarResource[] = modules
+      .flatMap(m => m.items)
+      .flatMap((item): CalendarResource[] => {
+        if (item.item_type === 'PAGE' && item.page?.is_draft) {
+          return [{ kind: 'page', id: item.page.id, title: item.page.title, is_draft: true }];
+        }
+        if (item.item_type === 'SLIDE' && item.slide?.is_draft) {
+          return [{ kind: 'slide', id: item.slide.id, title: item.slide.title, is_draft: true }];
+        }
+        return [];
+      })
+      .slice(0, 8);
+
+    // Every published assignment's due/opens dates, classroom-wide —
+    // forward-looking only (buildDaybook drops anything before today and
+    // caps the row count), same unbounded shape the student dashboard's own
+    // coursework list uses. No single student's completion to report here,
+    // so `done` is left out (DaybookSpine then renders the card with no
+    // completion pill).
+    const coursework: DaybookCourseworkRow[] = allAssignments
+      .filter(a => a.is_published)
+      .map(a => ({
+        assignmentId: a.id,
+        title: a.title,
+        href: `/${rolePrefix}/${classSlug}/assignments/${a.id}`,
+        deadline: a.student_deadline,
+        status: a.release_at && dayjs(a.release_at).isAfter(serverNow) ? 'SCHEDULED' : null,
+        opensAt: a.release_at,
+      }));
+
+    // This grader's own queue: needs-attention submissions assigned to them.
+    const queue: GradingQueueItem[] = assignedGraderItems
+      .filter(item =>
+        needsAttention({
+          status: item.git_repo_assignment.status,
+          grades: item.git_repo_assignment.grades,
+          assignment: { grader_deadline: item.git_repo_assignment.assignment.grader_deadline },
+        })
+      )
+      .map(item => {
+        const ra = item.git_repo_assignment;
+        return {
+          repositoryAssignmentId: ra.id,
+          title: ra.assignment.title,
+          studentName: ra.git_repo.student?.name ?? ra.git_repo.team?.name ?? null,
+          lastTouchedAt: ra.created_at,
+        };
+      });
+
+    // This grader's own recently-graded activity: their own grades, newest first.
+    const graded: GradedItem[] = assignedGraderItems
+      .flatMap(item => {
+        const ra = item.git_repo_assignment;
+        const own = [...ra.grades]
+          .filter(g => g.grader?.id === userId)
+          .sort((a, b) => dayjs(b.created_at).valueOf() - dayjs(a.created_at).valueOf())[0];
+        return own
+          ? [
+              {
+                repositoryAssignmentId: ra.id,
+                title: ra.assignment.title,
+                studentName: ra.git_repo.student?.name ?? ra.git_repo.team?.name ?? null,
+                gradedAt: own.created_at,
+                emoji: own.emoji,
+              },
+            ]
+          : [];
+      })
+      .sort((a, b) => dayjs(b.gradedAt).valueOf() - dayjs(a.gradedAt).valueOf())
+      .slice(0, 8);
+
+    // Classroom-wide open regrade requests — the same scope every teaching-
+    // team role already sees on the dedicated regrade-requests page.
+    const allRequests = await ClassmojiService.regradeRequest.findManyForDisplay(classroom.id, {
+      status: 'IN_REVIEW',
+    });
+    await recordView(request, gate, {
+      resourceType: 'REGRADE_REQUEST',
+      tool: 'web:dashboard.regrade_requests',
+      data: { count: allRequests.length },
+    });
+    const regradeRequests: StaffRegradeRequestItem[] = allRequests.map(r => ({
+      id: r.id,
+      kind: r.quiz_attempt ? 'QUIZ' : 'REPO',
+      assignmentTitle: r.quiz_attempt
+        ? (r.quiz_attempt.quiz.name ?? 'Quiz')
+        : (r.git_repo_assignment?.assignment?.title ?? 'Assignment'),
+      attemptNumber: r.quiz_attempt?.attempt_number ?? null,
+      status: r.status,
+      createdAt: r.created_at,
+      studentName: r.student?.name ?? null,
+    }));
+
+    return {
+      serverToday: serverNow.format('YYYY-MM-DD'),
+      weekStart: weekStart.format('YYYY-MM-DD'),
+      weekEvents,
+      weekOpenings: [],
+      daybookEvents,
+      draftResources,
+      coursework,
+      queue,
+      graded,
+      regradeRequests,
+    };
+  })();
 
   return {
-    data: Promise.all([
-      ClassmojiService.gitRepoAssignmentGrader.findAssignedByGrader(userId, classroom.id),
-      ClassmojiService.gitRepoAssignment.findByClassroomId(classroom.id),
-      ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
-      ClassmojiService.gitRepoAssignmentGrader.findGradersProgress(classroom.id),
-    ]).then(async data => {
-      // Every submission in the classroom (the grading queue's row, as the
-      // grading page and the MCP's grading-queue write it): recorded once the
-      // data is read, before it is streamed.
-      await recordView(request, gate, {
-        resourceType: 'GIT_REPO_ASSIGNMENT',
-        tool: 'web:dashboard.grading',
-        data: { count: data[1].length },
-      });
-      return data;
-    }),
-    cockpit: cockpitPromise,
-    // Teachers cannot browse /admin (that namespace is owner-only), so this is
-    // the only dashboard where a teacher can be shown that their classroom's
-    // GitHub App is missing. Assistants get the same loader and must NOT see it:
-    // they can neither install the app on the org nor pass the repair gate.
-    role: membership?.role ?? null,
-    appInstalled: Boolean(classroom.git_organization?.github_installation_id),
-    isExample: classroom.is_example,
-    gitOrgLogin: classroom.git_organization?.login ?? null,
-    gitProvider: classroom.git_organization?.provider ?? null,
-    githubAppName: process.env.GITHUB_APP_NAME,
+    classroomName: classroom.name,
+    data: dataPromise,
+    gradingHref,
+    regradeRequestsHref,
   };
 };
 
-interface StatItemProps {
-  label: string;
-  value: string | number;
-  subtitle?: string;
-  valueColor?: string;
-}
-
-const StatItem = ({ label, value, subtitle, valueColor }: StatItemProps) => (
-  <Panel className="min-w-0 flex items-start justify-between gap-3 px-4 sm:px-5 py-4">
-    <div className="min-w-0">
-      <div className="text-xs font-medium text-ink-3">{label}</div>
-      <div
-        className="mt-1 text-2xl sm:text-3xl font-semibold tracking-tight leading-tight"
-        style={valueColor ? { color: valueColor } : undefined}
-      >
-        {value}
-      </div>
-      {subtitle && <div className="mt-0.5 text-xs text-ink-3 truncate">{subtitle}</div>}
-    </div>
-  </Panel>
-);
-
 const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {
-  const { data, cockpit, role, appInstalled, isExample, gitOrgLogin, gitProvider, githubAppName } =
-    loaderData;
-  const { class: classSlug } = useParams();
-  const { terms } = useGitWeb();
-
-  // Owners land here too when they browse under /teacher; assistants never
-  // see it (they can't pass the repair gate).
-  const showInstallBanner =
-    (role === 'TEACHER' || role === 'OWNER') &&
-    !appInstalled &&
-    !isExample &&
-    Boolean(gitOrgLogin) &&
-    gitProvider === 'GITHUB';
+  const { classroomName, data, gradingHref, regradeRequestsHref } = loaderData;
 
   return (
-    <div className="min-h-full flex flex-col gap-4">
-      <PageTitle className="mt-2 mb-1">Dashboard</PageTitle>
+    <div className="min-h-full">
+      <PageTitle className="mt-2 mb-4">This Week in {classroomName}</PageTitle>
 
-      {showInstallBanner && (
-        <InstallAppBanner
-          orgLogin={gitOrgLogin!}
-          githubAppName={githubAppName}
-          classSlug={classSlug!}
-        />
-      )}
-
-      {/* One boundary for both, so the dashboard appears in its final layout:
-          the cockpit queries usually finish first, and in a boundary of their
-          own they rendered under the short stats skeleton, then got shoved down
-          when the taller stats section arrived. */}
-      <Suspense
-        fallback={
-          <>
-            <Skeleton active />
-            <Skeleton active paragraph={{ rows: 4 }} />
-          </>
-        }
-      >
+      <Suspense fallback={<Skeleton active paragraph={{ rows: 8 }} />}>
         <Await resolve={data} errorElement={null}>
-          {(resolved: unknown) => {
-            const [assignments, repoAssignments, gradingProgress, assistantsProgress] =
-              resolved as [
-                Array<{ git_repo_assignment?: { grades?: unknown[] }; [key: string]: unknown }>,
-                unknown[],
-                Array<{
-                  id?: string;
-                  title: string;
-                  progress: number;
-                  student_deadline: string;
-                  [key: string]: unknown;
-                }>,
-                Array<{ id: string; login: string; name: string | null; progress: number }>,
-              ];
-            const numUngradedAssignments = assignments.filter(
-              a => a.git_repo_assignment?.grades?.length === 0
-            ).length;
-            const totalClass = repoAssignments?.length ?? 0;
-            const myAssigned = assignments?.length ?? 0;
-            const myGraded = myAssigned - numUngradedAssignments;
-
-            const ungradedSubtitle =
-              myAssigned > 0 ? `${myGraded} of ${myAssigned} graded` : 'nothing assigned yet';
-
-            return (
-              <>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <StatItem
-                    label="Class assignments"
-                    value={totalClass}
-                    subtitle={totalClass === 1 ? terms.repo : terms.repos}
-                  />
-                  <StatItem
-                    label="My assigned"
-                    value={myAssigned}
-                    valueColor="#619462"
-                    subtitle={myAssigned === 1 ? terms.repo : terms.repos}
-                  />
-                  <StatItem
-                    label="My ungraded"
-                    value={numUngradedAssignments}
-                    valueColor={numUngradedAssignments > 0 ? '#D4A289' : undefined}
-                    subtitle={ungradedSubtitle}
-                  />
-                </div>
-
-                <GradingTabsCard
-                  gradingProgress={gradingProgress}
-                  assistantsProgress={assistantsProgress}
+          {(d: DashboardData) => (
+            <div className="flex flex-col gap-6 lg:gap-7">
+              <WeekSummaryCard
+                calendarEvents={d.weekEvents}
+                weekOpenings={d.weekOpenings}
+                weekStart={d.weekStart}
+                serverToday={d.serverToday}
+                generateSummary={now =>
+                  generateAssistantWeekSummary(
+                    d.queue.map(q => ({
+                      repositoryAssignmentId: q.repositoryAssignmentId,
+                      title: q.title,
+                      lastTouchedAt: q.lastTouchedAt,
+                    })),
+                    d.regradeRequests.map(r => ({ id: r.id, createdAt: r.createdAt })),
+                    d.weekEvents,
+                    gradingHref,
+                    regradeRequestsHref,
+                    now
+                  )
+                }
+              />
+              <DaybookSpine
+                coursework={d.coursework}
+                events={d.daybookEvents}
+                repositories={[]}
+                isRepoOnly={false}
+                serverToday={d.serverToday}
+                draftResources={d.draftResources}
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
+                <GradingQueueCard
+                  queue={d.queue}
+                  regradeRequests={d.regradeRequests}
+                  gradingHref={gradingHref}
                 />
-              </>
-            );
-          }}
-        </Await>
-
-        <Await resolve={cockpit} errorElement={null}>
-          {result => {
-            if (!result) return null;
-            const [queue, throughput, streak, distribution] = result;
-            return (
-              <>
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                  <div className="lg:col-span-2">
-                    <MyDayQueue queue={queue} />
-                  </div>
-                  <StreakBadge days={streak.days} lastGradedAt={streak.lastGradedAt} />
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <ThroughputSparkline data={throughput} />
-                  <OwnVsClassHistogram
-                    yours={distribution.yours}
-                    classroom={distribution.classroom}
-                  />
-                </div>
-              </>
-            );
-          }}
+                <MyGradingActivityCard items={d.graded} />
+              </div>
+            </div>
+          )}
         </Await>
       </Suspense>
     </div>

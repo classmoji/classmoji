@@ -2,6 +2,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import { dayOf, relativeDayPhrase, startOfWeek } from './week';
 import type { WeekEvent } from './WeeklyCalendarCard';
+import { chooseClauses, meetingClause, plain, strong } from './weekSummaryShared';
 
 /**
  * The "This week in {class}" generated paragraph above the daybook spine.
@@ -50,23 +51,6 @@ export interface WeekSummaryResult {
   clauses: WeekSummaryClause[];
 }
 
-const MAX_CLAUSES = 4;
-/**
- * Approximate budget for "2–3 lines, never more than 4" at the summary
- * block's normal width — there's no layout information in a pure function, so
- * this is a tuned proxy on clause-text length (chip labels excluded; they're
- * short and don't move the line count much). Adjust here if real rendering
- * routinely over- or under-shoots.
- */
-const CHAR_BUDGET = 300;
-
-const MEETING_TYPES = new Set(['LECTURE', 'LAB']);
-
-const plain = (text: string): WeekSummarySegment => ({ text });
-const strong = (text: string): WeekSummarySegment => ({ text, emphasis: true });
-const clauseLength = (segments: WeekSummarySegment[]) =>
-  segments.reduce((sum, s) => sum + s.text.length, 0);
-
 export const generateWeekSummary = (
   coursework: StudentCourseworkRow[],
   recentlyGraded: RecentlyGradedItem[],
@@ -74,26 +58,13 @@ export const generateWeekSummary = (
   now: Dayjs = dayjs()
 ): WeekSummaryResult => {
   const today = now.startOf('day');
-  const tomorrow = today.add(1, 'day');
   const endOfWeek = startOfWeek(now).add(6, 'day').endOf('day');
 
   const candidates: WeekSummaryClause[] = [];
 
-  // 1. Today-in-class (lead sentence, no button): today's lecture/lab, else
-  // tomorrow's — never further out, and never attached to an assessment.
-  const meetingEvents = calendarEvents
-    .filter(e => e.event_type && MEETING_TYPES.has(e.event_type))
-    .sort((a, b) => dayjs(a.start_time).valueOf() - dayjs(b.start_time).valueOf());
-  const meetingToday = meetingEvents.find(e => dayOf(e.start_time).isSame(today, 'day'));
-  const meetingTomorrow = meetingEvents.find(e => dayOf(e.start_time).isSame(tomorrow, 'day'));
-  const meeting = meetingToday ?? meetingTomorrow;
-  if (meeting) {
-    const when = meeting === meetingToday ? 'today' : 'tomorrow';
-    candidates.push({
-      segments: [plain("We're covering "), strong(meeting.title), plain(` ${when} in class.`)],
-      chip: null,
-    });
-  }
+  // 1. Today-in-class (lead sentence, no button).
+  const meeting = meetingClause(calendarEvents, today);
+  if (meeting) candidates.push(meeting);
 
   // 2. Assessment callout: nearest ASSESSMENT from today through Saturday,
   // always with the "Are you ready?" framing, never folded into clause 1.
@@ -186,18 +157,5 @@ export const generateWeekSummary = (
     .sort((a, b) => a.date.valueOf() - b.date.valueOf())
     .forEach(({ segments, chip }) => candidates.push({ segments, chip }));
 
-  // Cap at MAX_CLAUSES, then trim further against the character budget —
-  // always keep at least the single highest-priority clause even if it alone
-  // is over budget (a short sentence never realistically is).
-  const chosen: WeekSummaryClause[] = [];
-  let chars = 0;
-  for (const clause of candidates) {
-    if (chosen.length >= MAX_CLAUSES) break;
-    const nextChars = chars + clauseLength(clause.segments);
-    if (chosen.length > 0 && nextChars > CHAR_BUDGET) break;
-    chosen.push(clause);
-    chars = nextChars;
-  }
-
-  return { clauses: chosen };
+  return { clauses: chooseClauses(candidates) };
 };

@@ -1,7 +1,25 @@
 import dayjs, { type Dayjs } from 'dayjs';
-import type { StudentCourseworkRow } from '@classmoji/services';
 import type { CalendarResource } from '~/components/features/calendar/ResourceLink';
 import { dayOf, relativeDayPhrase } from './week';
+
+/**
+ * What `buildDaybook` reads off a coursework row — the fields of the
+ * student's own `StudentCourseworkRow` (which satisfies this structurally,
+ * `done` included) that a 'due'/'out' card actually needs. A classroom-wide
+ * staff view has no single student's completion to report, so `done` is
+ * optional here: omitted, the 'due' card renders with no completion pill at
+ * all (see `AssignmentCardView`).
+ */
+export interface DaybookCourseworkRow {
+  assignmentId: string;
+  title: string;
+  href: string | null;
+  /** ISO or null. */
+  deadline: string | Date | null;
+  status?: string | null;
+  opensAt?: string | Date | null;
+  done?: boolean;
+}
 
 /**
  * The daybook spine: a continuous dated agenda replacing UpNextCard's flat
@@ -47,6 +65,18 @@ export type DaybookContentCard =
       startTime: string | Date;
       endTime: string | Date | null;
       location: string | null;
+    }
+  | {
+      /**
+       * Draft pages/slides not tied to any calendar event — a staff-only
+       * persistent card on today's row, so every teaching-team member has one
+       * place to find a draft worth finishing. `items` reuses
+       * `CalendarResource` (`is_draft: true`) so `ResourceLink` can render each
+       * one exactly as it already does for an event's linked drafts — editable
+       * for OWNER/TEACHER, view-only for ASSISTANT, with no change to either.
+       */
+      kind: 'drafts';
+      items: CalendarResource[];
     };
 
 export type DaybookAssignmentCard =
@@ -57,7 +87,8 @@ export type DaybookAssignmentCard =
       href: string | null;
       relativeDay: string;
       deadline: string | Date;
-      done: boolean;
+      /** Omitted for a classroom-wide staff view, which has no single student's completion to report — the card then renders with no completion pill. */
+      done?: boolean;
     }
   | {
       kind: 'out';
@@ -69,7 +100,21 @@ export type DaybookAssignmentCard =
       dueRelativeDay: string | null;
       deadline: string | Date | null;
     }
-  | { kind: 'repository'; id: string; title: string; href: string | null };
+  | { kind: 'repository'; id: string; title: string; href: string | null }
+  | {
+      /**
+       * OWNER only: a quiz/form/repo assignment due this week that is still
+       * unpublished. Only an OWNER can publish it (confirmed in
+       * teacher.$class_.modules/route.tsx: the admin action is never
+       * re-exported), so neither the card nor its summary clause reach TEACHER.
+       */
+      kind: 'unpublished';
+      assignmentId: string;
+      title: string;
+      href: string | null;
+      relativeDay: string;
+      deadline: string | Date;
+    };
 
 export interface DaybookRow {
   /** YYYY-MM-DD, local. */
@@ -100,13 +145,25 @@ const emptyRow = (date: Dayjs, isToday: boolean): DaybookRow => ({
   assignments: [],
 });
 
+/** An unpublished assignment due this week, as `buildDaybook`'s caller found it. */
+export interface DaybookUnpublishedItem {
+  assignmentId: string;
+  title: string;
+  href: string | null;
+  deadline: string | Date;
+}
+
 export const buildDaybook = (
-  coursework: StudentCourseworkRow[],
+  coursework: DaybookCourseworkRow[],
   events: DaybookEvent[],
   repositories: DaybookRepository[],
   /** No published assignment exists at all — the class runs on repositories alone. */
   isRepoOnly: boolean,
-  now: Dayjs = dayjs()
+  now: Dayjs = dayjs(),
+  /** Draft pages/slides not tied to any calendar event — see `DaybookContentCard`'s `drafts` kind. Empty for a viewer with no draft-content card (a student, or a staff viewer with none to show). */
+  draftResources: CalendarResource[] = [],
+  /** OWNER only — see `DaybookAssignmentCard`'s `unpublished` kind. */
+  unpublishedSoon: DaybookUnpublishedItem[] = []
 ): DaybookResult => {
   const today = now.startOf('day');
   const byDate = new Map<string, DaybookRow>();
@@ -192,6 +249,25 @@ export const buildDaybook = (
       }))
     );
   }
+
+  // Not tied to any date of their own — always on today's row, for whichever
+  // teaching-team roles get a non-empty list (see each field's own doc above).
+  if (draftResources.length > 0) {
+    rowFor(today).content.push({ kind: 'drafts', items: draftResources });
+  }
+
+  unpublishedSoon.forEach(item => {
+    if (!dayOf(item.deadline).isBefore(today, 'day')) {
+      rowFor(dayOf(item.deadline)).assignments.push({
+        kind: 'unpublished',
+        assignmentId: item.assignmentId,
+        title: item.title,
+        href: item.href,
+        relativeDay: relativeDayPhrase(dayOf(item.deadline), today),
+        deadline: item.deadline,
+      });
+    }
+  });
 
   const rows = [...byDate.values()]
     .sort((a, b) => a.date.localeCompare(b.date))

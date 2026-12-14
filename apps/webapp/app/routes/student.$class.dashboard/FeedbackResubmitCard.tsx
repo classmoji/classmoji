@@ -6,7 +6,7 @@ import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import RowActionAnchor from '~/components/ui/buttons/RowActionAnchor';
 import ListRow from '~/components/ui/lists/ListRow';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
-import { PanelShell, fromNow, rowActionLinkClass } from './dashboardPanels';
+import { PanelShell, fromNow, rowActionLinkClass } from '~/components/features/dashboard/daybook/dashboardPanels';
 
 /**
  * A recent grade: a repo assignment's released emoji grades (as on the

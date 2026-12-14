@@ -1,12 +1,14 @@
 /**
- * The staff dashboards show other people's data, so each load writes one
- * VIEW row once its data is read: the owner's dashboard (every student's grade
- * on the leaderboard, the students, recent submissions, the graders'
- * progress) as GRADES, the MCP leaderboard row's type, under
- * `web:dashboard.view`; the teaching team's (every submission) as
- * GIT_REPO_ASSIGNMENT, the grading queue's type, under
- * `web:dashboard.grading`. Counts only, in the gate's classroom, with
- * `impersonated_by` under View as; nothing for HEAD.
+ * The staff dashboards show other people's data, so each load writes a VIEW
+ * row once its data is read: the owner/teacher dashboard (`admin.$class
+ * .dashboard`, re-exported by `teacher.$class_.dashboard`) writes a GRADES
+ * row (every submission and assistant's progress read) under
+ * `web:dashboard.view`, then a REGRADE_REQUEST row under
+ * `web:dashboard.regrade_requests`; the assistant dashboard writes a
+ * GIT_REPO_ASSIGNMENT row (this grader's own queue) under
+ * `web:dashboard.grading`, then the same REGRADE_REQUEST row. Counts only, in
+ * the gate's classroom, with `impersonated_by` under View as; nothing for
+ * HEAD.
  *
  * The loaders run for real; their gates and services are fakes, and the row
  * goes through the real funnel (`addClassroomAuditLog`) and the real `record`
@@ -30,43 +32,76 @@ vi.mock('@classmoji/database', () => ({
   GIT_IDENTITY: {},
 }));
 
-const STUDENTS = [{ id: 'stu-1' }, { id: 'stu-2' }, { id: 'stu-3' }];
-
 vi.mock('@classmoji/services', () => ({
   getGitProvider: vi.fn(),
   ClassmojiService: {
     planOwner: { effectivePlanOwnerId: vi.fn(async () => 'someone-else') },
     classroomLifecycle: { allowanceFor: vi.fn() },
-    classroomMembership: { findUsersByRole: vi.fn(async () => STUDENTS) },
     helper: {
-      calculateClassLeaderboard: vi.fn(async () => [
-        { id: 'stu-1', grade: 80 },
-        { id: 'stu-2', grade: 90 },
-      ]),
       findClassroomGradingProgressPerAssignment: vi.fn(async () => []),
     },
+    // Two submissions: one CLOSED and ungraded (needs attention), one OPEN
+    // and already graded (doesn't) — so the loader's own `needsAttention`
+    // filtering is exercised while the audit row's count (every submission
+    // READ, not the filtered subset) stays 2.
     gitRepoAssignment: {
-      getLateCount: vi.fn(async () => ({ total: 4, late: 1 })),
-      latePercentage: () => 25,
-      getGradingProgress: vi.fn(async () => 50),
-      getCompletionProgress: vi.fn(async () => 75),
-      findRecentlyClosed: vi.fn(async () => [{ id: 'sub-1' }]),
-      findByClassroomId: vi.fn(async () => [{ id: 'sub-1' }, { id: 'sub-2' }]),
+      findByClassroomId: vi.fn(async () => [
+        {
+          id: 'sub-1',
+          status: 'CLOSED',
+          grades: [],
+          assignment: { grader_deadline: null },
+        },
+        {
+          id: 'sub-2',
+          status: 'OPEN',
+          grades: [{ id: 'g-1' }],
+          assignment: { grader_deadline: null },
+        },
+      ]),
     },
     gitRepoAssignmentGrader: {
       findGradersProgress: vi.fn(async () => [{ id: 'ta-1' }]),
-      findAssignedByGrader: vi.fn(async () => []),
+      // Two items: a read-but-not-needing-attention one and a needs-attention
+      // one, so the queue's own filtering is exercised while the audit
+      // row's count (every item READ, not the filtered queue) stays 2.
+      findAssignedByGrader: vi.fn(async () => [
+        {
+          git_repo_assignment: {
+            id: 'ra-1',
+            status: 'OPEN',
+            created_at: new Date('2026-01-01'),
+            assignment: { title: 'PS1', grader_deadline: null },
+            grades: [],
+            git_repo: { student: { name: 'Stu One' }, team: null },
+          },
+        },
+        {
+          git_repo_assignment: {
+            id: 'ra-2',
+            status: 'CLOSED',
+            created_at: new Date('2026-01-02'),
+            assignment: { title: 'PS2', grader_deadline: null },
+            grades: [],
+            git_repo: { student: { name: 'Stu Two' }, team: null },
+          },
+        },
+      ]),
     },
     dashboard: {
-      assignmentHealth: vi.fn(async () => []),
-      taOps: vi.fn(async () => []),
       cohortOverview: vi.fn(async () => null),
     },
-    taDashboard: {
-      overdueQueue: vi.fn(async () => []),
-      personalThroughput: vi.fn(async () => []),
-      gradingStreak: vi.fn(async () => 0),
-      personalGradeDistribution: vi.fn(async () => []),
+    calendar: {
+      getClassroomCalendar: vi.fn(async () => []),
+    },
+    module: {
+      listModuleContentsForClassroom: vi.fn(async () => []),
+    },
+    assignment: {
+      listForClassroom: vi.fn(async () => []),
+    },
+    regradeRequest: {
+      findManyForDisplay: vi.fn(async () => []),
     },
     audit: {
       create: (...a: unknown[]) => mocks.auditCreate(...a),
@@ -121,31 +156,38 @@ beforeEach(() => {
   mocks.auditCreate.mockResolvedValue({ id: 'audit-1' });
 });
 
-const OWNER_ROW = {
-  user_id: 'owner-1',
-  classroom_id: 'class-x',
-  role: 'OWNER',
+const gradesRow = (userId: string, role: string, classroomId = 'class-x') => ({
+  user_id: userId,
+  classroom_id: classroomId,
+  role,
   action: 'VIEW',
   resource_type: 'GRADES',
   resource_id: null,
-  data: {
-    tool: 'web:dashboard.view',
-    students: 3,
-    leaderboard: 2,
-    recent_submissions: 1,
-    graders: 1,
-  },
-};
+  data: { tool: 'web:dashboard.view', submissions: 2, graders: 1, at_risk: 0 },
+});
+
+const regradeRow = (userId: string, role: string, classroomId = 'class-x') => ({
+  user_id: userId,
+  classroom_id: classroomId,
+  role,
+  action: 'VIEW',
+  resource_type: 'REGRADE_REQUEST',
+  resource_id: null,
+  data: { tool: 'web:dashboard.regrade_requests', count: 0 },
+});
 
 describe("the owner's dashboard", () => {
-  it('writes one GRADES row with counts, once its data is read', async () => {
+  it('writes a GRADES row with counts, then a REGRADE_REQUEST row, once its data is read', async () => {
     signedInAs('owner-1', 'OWNER');
     const data = (await load(
       ownerDashboard.loader as AnyLoader,
       '/admin/x/dashboard'
-    )) as unknown[];
-    expect(data).toHaveLength(11);
-    expect(rows()).toEqual([OWNER_ROW]);
+    )) as { needsAttentionCount: number; regradeRequests: unknown[] };
+    // Of the two submissions read, only the CLOSED/ungraded one needs
+    // attention — the shared `needsAttention` rule, not raw ungraded.
+    expect(data.needsAttentionCount).toBe(1);
+    expect(data.regradeRequests).toEqual([]);
+    expect(rows()).toEqual([gradesRow('owner-1', 'OWNER'), regradeRow('owner-1', 'OWNER')]);
   });
 
   it('under View as, carries the admin; in classroom Y, is written in Y', async () => {
@@ -154,8 +196,10 @@ describe("the owner's dashboard", () => {
     signedInAs('owner-1', 'OWNER', CLASS_Y);
     await load(ownerDashboard.loader as AnyLoader, '/admin/y/dashboard');
     expect(rows()).toEqual([
-      { ...OWNER_ROW, data: { ...OWNER_ROW.data, impersonated_by: 'admin-1' } },
-      { ...OWNER_ROW, classroom_id: 'class-y' },
+      { ...gradesRow('owner-1', 'OWNER'), data: { ...gradesRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' } },
+      { ...regradeRow('owner-1', 'OWNER'), data: { ...regradeRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' } },
+      gradesRow('owner-1', 'OWNER', 'class-y'),
+      regradeRow('owner-1', 'OWNER', 'class-y'),
     ]);
   });
 
@@ -175,22 +219,22 @@ describe("the owner's dashboard", () => {
   });
 });
 
-describe("the teaching team's dashboard (assistant and teacher)", () => {
-  it('writes one GIT_REPO_ASSIGNMENT row with the count of submissions', async () => {
+describe('the assistant dashboard', () => {
+  it('writes a GIT_REPO_ASSIGNMENT row with the count of submissions, then a REGRADE_REQUEST row', async () => {
     signedInAs('ta-1', 'ASSISTANT');
     await load(staffDashboard.loader as AnyLoader, '/assistant/x/dashboard');
-    signedInAs('teacher-1', 'TEACHER');
-    await load(teacherDashboard.loader as AnyLoader, '/teacher/x/dashboard');
-    const row = (userId: string, role: string) => ({
-      user_id: userId,
-      classroom_id: 'class-x',
-      role,
-      action: 'VIEW',
-      resource_type: 'GIT_REPO_ASSIGNMENT',
-      resource_id: null,
-      data: { tool: 'web:dashboard.grading', count: 2 },
-    });
-    expect(rows()).toEqual([row('ta-1', 'ASSISTANT'), row('teacher-1', 'TEACHER')]);
+    expect(rows()).toEqual([
+      {
+        user_id: 'ta-1',
+        classroom_id: 'class-x',
+        role: 'ASSISTANT',
+        action: 'VIEW',
+        resource_type: 'GIT_REPO_ASSIGNMENT',
+        resource_id: null,
+        data: { tool: 'web:dashboard.grading', count: 2 },
+      },
+      regradeRow('ta-1', 'ASSISTANT'),
+    ]);
   });
 
   it('a refused gate writes no VIEW row (the gate records the refusal itself)', async () => {
@@ -199,5 +243,13 @@ describe("the teaching team's dashboard (assistant and teacher)", () => {
       load(staffDashboard.loader as AnyLoader, '/assistant/x/dashboard')
     ).rejects.toBeInstanceOf(Response);
     expect(rows()).toEqual([]);
+  });
+});
+
+describe("the teacher's dashboard (re-exports the owner's loader)", () => {
+  it('writes the same GRADES + REGRADE_REQUEST rows the owner gets, not the assistant shape', async () => {
+    signedInAs('teacher-1', 'TEACHER');
+    await load(teacherDashboard.loader as AnyLoader, '/teacher/x/dashboard');
+    expect(rows()).toEqual([gradesRow('teacher-1', 'TEACHER'), regradeRow('teacher-1', 'TEACHER')]);
   });
 });

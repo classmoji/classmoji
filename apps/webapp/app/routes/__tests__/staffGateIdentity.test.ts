@@ -53,10 +53,16 @@ vi.mock('@classmoji/services/gitlab-instance', () => fromServicesFake('gitlabIns
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     gitRepoAssignmentGrader: { findAssignedByGrader: vi.fn(async () => []) },
-    regradeRequest: { findMany: vi.fn(async () => []) },
+    assignment: { listForClassroom: vi.fn(async () => []) },
+    regradeRequest: {
+      findMany: vi.fn(async () => []),
+      findManyForDisplay: vi.fn(async () => []),
+    },
+    calendar: { getClassroomCalendar: vi.fn(async () => []) },
     module: {
       findByClassroomSlug: vi.fn(async () => []),
       hasModulesForClassroom: vi.fn(async () => false),
+      listModuleContentsForClassroom: vi.fn(async () => []),
     },
     resourceView: {
       getRecentViewersForPaths: vi.fn(async () => new Map()),

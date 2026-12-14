@@ -1,9 +1,8 @@
-import dayjs from 'dayjs';
+import dayjs, { type Dayjs } from 'dayjs';
 import { Link } from 'react-router';
 import { Panel } from '@classmoji/ui-components';
-import type { StudentCourseworkRow } from '@classmoji/services';
 import { useHydrated } from '~/hooks/useHydrated';
-import { generateWeekSummary, type RecentlyGradedItem } from './weekSummary';
+import type { WeekSummaryResult } from './weekSummary';
 import WeeklyCalendarCard, { type WeekEvent, type WeekOpening } from './WeeklyCalendarCard';
 
 /**
@@ -12,25 +11,29 @@ import WeeklyCalendarCard, { type WeekEvent, type WeekOpening } from './WeeklyCa
  * with the horizontal week strip folded back in underneath — one elevated
  * Panel, full width, a horizontal divider between the two instead of two
  * separate cards.
+ *
+ * Shared across every role's dashboard: this component owns only the
+ * calendar strip and the hydration-safe "now" the narrative is anchored to.
+ * *Which* sentences appear is entirely up to `generateSummary`, each role's
+ * own clause generator (`weekSummary.ts` for students, `assistantWeekSummary.ts`,
+ * `staffWeekSummary.ts`) closing over its own already-fetched data.
  */
 interface WeekSummaryCardProps {
-  coursework: StudentCourseworkRow[];
-  recentlyGraded: RecentlyGradedItem[];
   calendarEvents: WeekEvent[];
   weekOpenings: WeekOpening[];
   /** The server's week start as `YYYY-MM-DD`; only the first-render frame. */
   weekStart: string;
   /** The server's "today", `YYYY-MM-DD`; only the first-render frame. */
   serverToday: string;
+  generateSummary: (now: Dayjs) => WeekSummaryResult;
 }
 
 const WeekSummaryCard = ({
-  coursework,
-  recentlyGraded,
   calendarEvents,
   weekOpenings,
   weekStart,
   serverToday,
+  generateSummary,
 }: WeekSummaryCardProps) => {
   // Same hydration-safety reasoning as DaybookSpine: which clause wins (today
   // vs. tomorrow's lecture, say) depends on the time zone, and the server
@@ -39,7 +42,7 @@ const WeekSummaryCard = ({
   // browser's real "now".
   const hydrated = useHydrated();
   const now = hydrated ? dayjs() : dayjs(serverToday);
-  const { clauses } = generateWeekSummary(coursework, recentlyGraded, calendarEvents, now);
+  const { clauses } = generateSummary(now);
 
   return (
     <Panel elevated padding="0.75rem 2.25rem 1.25rem" className="w-[90%]">
@@ -66,7 +69,10 @@ const WeekSummaryCard = ({
                     RowActionButton/TableActionButtons use for a Popconfirm's
                     own buttons (`className: 'btn btn-sm ...'`). */}
                 {clause.chip && (
-                  <Link to={clause.chip.href} className="btn btn-sm align-middle mx-1">
+                  <Link
+                    to={clause.chip.href}
+                    className="btn btn-sm align-middle mx-1 -translate-y-[2px]"
+                  >
                     {clause.chip.label}
                   </Link>
                 )}{' '}

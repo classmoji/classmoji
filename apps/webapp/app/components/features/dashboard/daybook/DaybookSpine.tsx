@@ -4,6 +4,8 @@ import {
   IconAlarm,
   IconCircleCheck,
   IconClipboardCheck,
+  IconEyeOff,
+  IconFileText,
   IconFolder,
   IconListCheck,
 } from '@tabler/icons-react';
@@ -18,21 +20,26 @@ import {
   buildDaybook,
   type DaybookAssignmentCard,
   type DaybookContentCard,
+  type DaybookCourseworkRow,
   type DaybookEvent,
   type DaybookRepository,
   type DaybookRow,
+  type DaybookUnpublishedItem,
 } from './daybook';
-import type { StudentCourseworkRow } from '@classmoji/services';
 import { MEETING_META } from './meetingMeta';
 
 interface DaybookSpineProps {
-  coursework: StudentCourseworkRow[];
+  coursework: DaybookCourseworkRow[];
   events: DaybookEvent[];
   repositories: DaybookRepository[];
   isRepoOnly: boolean;
   /** The server's "today" as `YYYY-MM-DD`; only the first-render frame. */
   serverToday: string;
   resourceContext?: ResourceLinkContext;
+  /** Draft pages/slides not tied to any calendar event — see `DaybookContentCard`'s `drafts` kind. */
+  draftResources?: CalendarResource[];
+  /** OWNER only — see `DaybookAssignmentCard`'s `unpublished` kind. */
+  unpublishedSoon?: DaybookUnpublishedItem[];
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -100,18 +107,45 @@ const ContentCardView = ({
     );
   }
 
+  if (card.kind === 'assessment') {
+    return (
+      <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
+        <Pill hue="honey" className="self-start">
+          <IconClipboardCheck size={12} strokeWidth={2.5} />
+          Assessment
+        </Pill>
+        <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
+        <p className="text-xs text-ink-3">
+          {compactTime(card.startTime)}
+          {card.endTime ? `–${compactTime(card.endTime)}` : ''}
+          {card.location ? `, ${card.location}` : ''}
+        </p>
+      </Panel>
+    );
+  }
+
+  // 'drafts' — a persistent, un-dated card on today's row for every
+  // teaching-team member (view-only for ASSISTANT, editable for OWNER/TEACHER
+  // — ResourceLink itself already draws that line, same as for an event's
+  // own linked drafts).
   return (
     <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
-      <Pill hue="honey" className="self-start">
-        <IconClipboardCheck size={12} strokeWidth={2.5} />
-        Assessment
-      </Pill>
-      <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
-      <p className="text-xs text-ink-3">
-        {compactTime(card.startTime)}
-        {card.endTime ? `–${compactTime(card.endTime)}` : ''}
-        {card.location ? `, ${card.location}` : ''}
-      </p>
+      <div className="flex items-center gap-1.5">
+        <IconFileText size={14} className="text-ink-3" strokeWidth={2} />
+        <h3 className="text-[0.8125rem] font-semibold text-ink-2">Drafts</h3>
+      </div>
+      <ul className="flex flex-col gap-[0.35rem]">
+        {card.items.map(resource => (
+          <li key={`${resource.kind}-${resource.id}`}>
+            <ResourceLink
+              resource={resource}
+              context={resourceContext}
+              variant="row"
+              textClassName="text-[0.76rem]"
+            />
+          </li>
+        ))}
+      </ul>
     </Panel>
   );
 };
@@ -141,7 +175,11 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
         )}
         <p className="flex items-center gap-1.5 text-xs text-ink-3">
           {cap(card.relativeDay)} at {compactTime(card.deadline)}
-          <CourseworkStatusPill status={card.done ? 'SUBMITTED' : 'NOT_SUBMITTED'} />
+          {/* Omitted for a classroom-wide staff view: no single student's
+              completion to report, so no pill rather than a misleading one. */}
+          {card.done !== undefined && (
+            <CourseworkStatusPill status={card.done ? 'SUBMITTED' : 'NOT_SUBMITTED'} />
+          )}
         </p>
       </Panel>
     );
@@ -174,17 +212,44 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
     );
   }
 
-  // 'repository' — a repo-only class's today row, in place of due/out cards.
+  if (card.kind === 'repository') {
+    return (
+      <Panel elevated padding="0.75rem 0.9rem" className="flex items-center gap-2 min-w-0">
+        <IconFolder className="size-4 shrink-0 text-ink-3" strokeWidth={2} />
+        {card.href ? (
+          <Link
+            to={card.href}
+            className="text-sm font-medium !text-ink-0 hover:underline truncate"
+          >
+            {card.title}
+          </Link>
+        ) : (
+          <span className="text-sm font-medium text-ink-0 truncate">{card.title}</span>
+        )}
+      </Panel>
+    );
+  }
+
+  // 'unpublished' — OWNER only: a quiz/form/repo assignment due this week
+  // that no student can see yet. The title links to the owner's assignment
+  // editor, the one place that can fix it.
   return (
-    <Panel elevated padding="0.75rem 0.9rem" className="flex items-center gap-2 min-w-0">
-      <IconFolder className="size-4 shrink-0 text-ink-3" strokeWidth={2} />
+    <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
+      <Pill hue="amber" className="self-start">
+        <IconEyeOff size={12} strokeWidth={2.5} />
+        Not published
+      </Pill>
       {card.href ? (
-        <Link to={card.href} className="text-sm font-medium !text-ink-0 hover:underline truncate">
+        <Link
+          to={card.href}
+          className="text-[0.8125rem] font-semibold !text-ink-2 hover:underline truncate"
+        >
           {card.title}
         </Link>
       ) : (
-        <span className="text-sm font-medium text-ink-0 truncate">{card.title}</span>
+        <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
       )}
+      <p className="text-xs text-ink-3">Due {card.relativeDay}</p>
     </Panel>
   );
 };
@@ -268,7 +333,7 @@ const DaybookRowView = ({
               ) : (
                 row.content.map(card => (
                   <ContentCardView
-                    key={`${card.kind}-${card.id}`}
+                    key={card.kind === 'drafts' ? 'drafts' : `${card.kind}-${card.id}`}
                     card={card}
                     resourceContext={resourceContext}
                   />
@@ -303,6 +368,8 @@ const DaybookSpine = ({
   isRepoOnly,
   serverToday,
   resourceContext = {},
+  draftResources = [],
+  unpublishedSoon = [],
 }: DaybookSpineProps) => {
   // Same hydration-safety reasoning as WeeklyCalendarCard: "today" and every
   // event/deadline's local day depend on the time zone, and the server
@@ -313,7 +380,15 @@ const DaybookSpine = ({
   // real "now".
   const hydrated = useHydrated();
   const now = hydrated ? dayjs() : dayjs(serverToday);
-  const { rows } = buildDaybook(coursework, events, repositories, isRepoOnly, now);
+  const { rows } = buildDaybook(
+    coursework,
+    events,
+    repositories,
+    isRepoOnly,
+    now,
+    draftResources,
+    unpublishedSoon
+  );
 
   // No outer Panel here, on purpose: the mockup's `.spine` has no card
   // background of its own — every row's meeting/assign/assess cards float

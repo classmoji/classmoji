@@ -19,12 +19,13 @@ import {
   resourcesForEvent,
   type ResourceLinkContext,
 } from '~/components/features/calendar/ResourceLink';
-import type { WeekEvent, WeekOpening } from './WeeklyCalendarCard';
-import WeekSummaryCard from './WeekSummaryCard';
-import type { RecentlyGradedItem } from './weekSummary';
-import DaybookSpine from './DaybookSpine';
-import type { DaybookEvent } from './daybook';
-import { eventFetchWindow, startOfWeek } from './week';
+import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
+import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
+import { generateWeekSummary } from '~/components/features/dashboard/daybook/weekSummary';
+import type { RecentlyGradedItem } from '~/components/features/dashboard/daybook/weekSummary';
+import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
+import type { DaybookEvent } from '~/components/features/dashboard/daybook/daybook';
+import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import FeedbackResubmitCard, { type FeedbackItem, type ResubmitItem } from './FeedbackResubmitCard';
 import ReposTeamCard, {
   type DashboardRepoRow,
@@ -446,12 +447,13 @@ const StudentDashboard = ({ loaderData, params }: Route.ComponentProps) => {
           {(d: DashboardData) => (
             <div className="flex flex-col gap-6 lg:gap-7">
               <WeekSummaryCard
-                coursework={d.coursework}
-                recentlyGraded={d.recentlyGraded}
                 calendarEvents={d.weekEvents}
                 weekOpenings={d.weekOpenings}
                 weekStart={d.weekStart}
                 serverToday={d.serverToday}
+                generateSummary={now =>
+                  generateWeekSummary(d.coursework, d.recentlyGraded, d.weekEvents, now)
+                }
               />
               <DaybookSpine
                 coursework={d.coursework}
