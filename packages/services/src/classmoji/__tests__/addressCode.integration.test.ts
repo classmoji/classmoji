@@ -692,6 +692,23 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
       expect(await rowsOf(u)).toHaveLength(0);
     });
 
+    it('refuses a link whose user id holds a prefix wildcard, counting no try on anyone', async () => {
+      const u = await makeUser('sc-wild');
+      const link = await issue(u, addr('sc-wild-new'));
+      for (const wild of ['%', '_', u.slice(0, -1) + '_', '\\']) {
+        for (let i = 0; i < svc.ADDRESS_CODE_MAX_TRIES; i++) {
+          expect(await svc.describeSupportChange({ userId: wild, token: link.token })).toEqual({
+            ok: false,
+            reason: 'invalid',
+          });
+        }
+      }
+      expect(await svc.describeSupportChange({ userId: u, token: link.token })).toEqual({
+        ok: true,
+        newAddress: addr('sc-wild-new'),
+      });
+    });
+
     it('is sent only to the new address, with its wording, the token stored only as the HMAC', async () => {
       const u = await makeUser('sc-send');
       const link = await issue(u, addr('sc-send-new'));

@@ -566,11 +566,13 @@ async function findSupportRow(
   return { id: row.id, newAddress: row.value.slice(HEX_LENGTH + 1) };
 }
 
+// A link's user id is matched as a prefix (a LIKE), so `%`, `_` and `\` are
+// refused with `:`: an id never holds them.
 const wellFormedLink = (userId: unknown, token: unknown): userId is string =>
   typeof userId === 'string' &&
   userId.length > 0 &&
   userId.length <= 128 &&
-  !userId.includes(':') &&
+  !/[:%_\\]/.test(userId) &&
   typeof token === 'string' &&
   SUPPORT_TOKEN_RE.test(token);
 
