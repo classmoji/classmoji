@@ -1,0 +1,390 @@
+/**
+ * The LTI registry's rules on a real database (lti.service.ts):
+ *   - platform URLs: https on a public host that is not Classmoji's; an edit
+ *     clears its installs' approval, and the replay check only for the issuer
+ *     or auth URL; the kind is frozen once an install is proven;
+ *   - installs: several owners may register one; one owner's repeat is the
+ *     same row; refused once proven; the pending caps per owner and per
+ *     address; the address stored only as a keyed hash; approval needs the
+ *     proof launch and the replay check;
+ *   - course links: approval under the mode rules (classroom mode set once,
+ *     a pending sibling with the other mode refuses, `classmoji` refused
+ *     before PR 1d), the course's other pending links deleted, the platform
+ *     row in the same transaction; an owner sees and changes only their own
+ *     classroom's links (X vs Y) and only their own installs (A vs B);
+ *     unbinding ends the link's confined sessions;
+ *   - the owner's gate: the admins-only flag and the classroom's state.
+ *
+ * Runs only against a local database that is not the shared dev one.
+ */
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+const DATABASE_URL = process.env.DATABASE_URL ?? '';
+const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
+const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
+const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+
+describe.skipIf(!RUN)('LTI registry (real database)', async () => {
+  const { default: getPrisma } = await import('@classmoji/database');
+  const lti = await import('../lti.service.ts');
+  const db = getPrisma();
+  const suite = `lti${Date.now().toString(36)}`;
+  const ids = {
+    admin: '',
+    ownerA: '',
+    ownerB: '',
+    org: '',
+    classX: '',
+    classY: '',
+    platform: '',
+    canvas: '',
+  };
+  const platformInput = (over: Partial<Parameters<typeof lti.createPlatform>[0]> = {}) => ({
+    name: `Test LMS ${suite}`,
+    issuer: `https://${suite}.lms.example.com`,
+    auth_url: `https://${suite}.lms.example.com/auth`,
+    keys_url: `https://${suite}.lms.example.com/jwks`,
+    token_url: `https://${suite}.lms.example.com/token`,
+    api_origin: `https://${suite}.lms.example.com`,
+    multi_tenant: false,
+    kind: 'coursera' as const,
+    ...over,
+  });
+  const audit = (action: string) => ({
+    actor_id: ids.admin,
+    action,
+    target_type: 'lti',
+    target_id: null,
+    classroom_id: null,
+    data: {},
+  });
+
+  beforeAll(async () => {
+    const user = (tag: string) =>
+      db.user.create({ data: { name: tag, email: `${tag}-${suite}@example.test` } });
+    ids.admin = (await user('admin')).id;
+    ids.ownerA = (await user('owner-a')).id;
+    ids.ownerB = (await user('owner-b')).id;
+    process.env.PLATFORM_ADMIN_USER_IDS = ids.admin;
+    ids.org = (
+      await db.gitOrganization.create({
+        data: { provider: 'GITHUB', provider_id: suite, login: `org-${suite}` },
+      })
+    ).id;
+    const classroom = async (tag: string) =>
+      (
+        await db.classroom.create({
+          data: {
+            slug: `${tag}-${suite}`,
+            git_org_id: ids.org,
+            name: tag,
+            content_namespace: `${tag}-${suite}`,
+            content_repo: `content-${tag}-${suite}`,
+          },
+        })
+      ).id;
+    ids.classX = await classroom('x');
+    ids.classY = await classroom('y');
+  });
+
+  afterAll(async () => {
+    await db.ltiCourseLink.deleteMany({ where: { classroom_id: { in: [ids.classX, ids.classY] } } });
+    await db.ltiInstall.deleteMany({ where: { platform_id: { in: [ids.platform, ids.canvas] } } });
+    await db.ltiPlatform.deleteMany({ where: { id: { in: [ids.platform, ids.canvas] } } });
+    await db.classroom.deleteMany({ where: { id: { in: [ids.classX, ids.classY] } } });
+    await db.gitOrganization.delete({ where: { id: ids.org } });
+    await db.platformAuditLog.deleteMany({ where: { actor_id: ids.admin } });
+    await db.user.deleteMany({ where: { id: { in: [ids.admin, ids.ownerA, ids.ownerB] } } });
+  });
+
+  describe('platform URLs', () => {
+    it.each([
+      ['http://lms.example.com/x'],
+      ['https://lms.example.com:8443/x'],
+      ['https://user:pw@lms.example.com/x'],
+      ['https://localhost/x'],
+      ['https://10.0.0.1/x'],
+      ['https://[::1]/x'],
+      ['https://metadata.internal/x'],
+      ['https://classmoji.io/x'],
+      ['https://app.classmoji.io/x'],
+    ])('refuses %s', raw => {
+      expect(lti.normalizeLtiUrl(raw)).toBeNull();
+    });
+
+    it('refuses the webapp host', () => {
+      const saved = process.env.WEBAPP_URL;
+      process.env.WEBAPP_URL = 'https://webapp.example.org';
+      try {
+        expect(lti.normalizeLtiUrl('https://webapp.example.org/lti')).toBeNull();
+      } finally {
+        process.env.WEBAPP_URL = saved;
+      }
+    });
+
+    it('takes a host pattern as an API origin only on a multi-tenant platform', () => {
+      expect(
+        lti.normalizeLtiUrl('https://*.instructure.com', { origin: true, pattern: true })
+      ).toBe('https://*.instructure.com');
+      expect(lti.normalizeLtiUrl('https://*.instructure.com', { origin: true })).toBeNull();
+      expect(lti.normalizeLtiUrl('https://*.com', { origin: true, pattern: true })).toBeNull();
+    });
+  });
+
+  it('creates a platform with its platform row, refusing a second one with its issuer', async () => {
+    const created = await lti.createPlatform(platformInput(), {
+      audit: id => ({ ...audit('lti.platform.create'), target_id: id }),
+    });
+    ids.platform = created.id;
+    const rows = await db.platformAuditLog.findMany({
+      where: { actor_id: ids.admin, action: 'lti.platform.create' },
+    });
+    expect(rows.map(r => r.target_id)).toEqual([created.id]);
+    await expect(lti.createPlatform(platformInput({ name: 'again' }))).rejects.toMatchObject({
+      code: 'issuer_taken',
+    });
+    await expect(
+      lti.createPlatform(platformInput({ issuer: 'https://other.example.com', keys_url: 'http://x.example.com' }))
+    ).rejects.toMatchObject({ code: 'invalid_url' });
+  });
+
+  describe('installs', () => {
+    const register = (userId: string, clientId: string, ip: string | null = '203.0.113.9') =>
+      lti.registerInstall(
+        { platformId: ids.platform, clientId, deploymentId: 'dep-1', userId, ip },
+        { actor: null, classroomId: ids.classX }
+      );
+
+    it('lets several owners register one, and an owner repeat returns the same row', async () => {
+      const a = await register(ids.ownerA, 'client-1');
+      const again = await register(ids.ownerA, 'client-1');
+      const b = await register(ids.ownerB, 'client-1');
+      expect(a.created).toBe(true);
+      expect(again).toMatchObject({ created: false, install: { id: a.install.id } });
+      expect(b.install.id).not.toBe(a.install.id);
+    });
+
+    it('stores the client address only as a keyed hash', async () => {
+      const row = await db.ltiInstall.findFirstOrThrow({
+        where: { platform_id: ids.platform, registered_by: ids.ownerA, client_id: 'client-1' },
+      });
+      expect(row.request_ip).toMatch(/^[0-9a-f]{64}$/);
+      expect(row.request_ip).not.toContain('203.0.113.9');
+    });
+
+    it('caps pending installs per owner', async () => {
+      for (let i = 2; i <= lti.MAX_PENDING_INSTALLS_PER_OWNER; i++) {
+        await register(ids.ownerA, `client-${i}`, null);
+      }
+      await expect(register(ids.ownerA, 'client-over', null)).rejects.toMatchObject({
+        code: 'pending_cap_owner',
+      });
+    });
+
+    it('caps pending installs per client address', async () => {
+      const users = [];
+      for (let i = 0; i < lti.MAX_PENDING_INSTALLS_PER_IP; i++) {
+        users.push(
+          (await db.user.create({ data: { name: `ip-${i}`, email: `ip-${i}-${suite}@example.test` } }))
+            .id
+        );
+      }
+      try {
+        // Two already pending from this address (owner A's and B's client-1).
+        for (const [i, userId] of users.slice(0, lti.MAX_PENDING_INSTALLS_PER_IP - 2).entries()) {
+          await register(userId, `ipc-${i}`, '198.51.100.7');
+        }
+        await register(ids.ownerB, 'ip-b-1', '198.51.100.7');
+        await register(ids.ownerB, 'ip-b-2', '198.51.100.7');
+        await expect(register(users.at(-1)!, 'ip-over', '198.51.100.7')).rejects.toMatchObject({
+          code: 'pending_cap_ip',
+        });
+      } finally {
+        await db.ltiInstall.deleteMany({ where: { registered_by: { in: users } } });
+        await db.user.deleteMany({ where: { id: { in: users } } });
+      }
+    });
+
+    it('refuses once proven, and approval needs the proof and the replay check', async () => {
+      const a = await db.ltiInstall.findFirstOrThrow({
+        where: { platform_id: ids.platform, registered_by: ids.ownerA, client_id: 'client-1' },
+      });
+      await expect(lti.approveInstall(a.id, ids.admin)).rejects.toMatchObject({
+        code: 'install_not_proven',
+      });
+      await db.ltiInstall.update({ where: { id: a.id }, data: { proven_at: new Date() } });
+      await expect(register(ids.ownerB, 'client-1')).rejects.toMatchObject({
+        code: 'already_registered',
+      });
+      await expect(lti.approveInstall(a.id, ids.admin)).rejects.toMatchObject({
+        code: 'replay_not_checked',
+      });
+      await lti.setPlatformReplayCheck(ids.platform, ids.admin, true);
+      await lti.approveInstall(a.id, ids.admin, { audit: audit('lti.install.approve') });
+      expect((await db.ltiInstall.findUniqueOrThrow({ where: { id: a.id } })).approved_at).not.toBeNull();
+    });
+
+    it('an edit clears install approval; the replay check only for issuer or auth URL', async () => {
+      await lti.updatePlatform(ids.platform, platformInput({ name: 'Renamed' }));
+      let platform = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
+      expect(platform.replay_checked_at).not.toBeNull();
+      expect(
+        await db.ltiInstall.count({ where: { platform_id: ids.platform, approved_at: { not: null } } })
+      ).toBe(0);
+      await lti.updatePlatform(
+        ids.platform,
+        platformInput({ auth_url: `https://${suite}.lms.example.com/auth2` })
+      );
+      platform = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
+      expect(platform.replay_checked_at).toBeNull();
+    });
+
+    it('freezes the kind once an install is proven', async () => {
+      await expect(
+        lti.updatePlatform(ids.platform, platformInput({ kind: 'other' }))
+      ).rejects.toMatchObject({ code: 'kind_frozen' });
+    });
+
+    it('an owner sees only their own installs (A vs B)', async () => {
+      const seenByB = await lti.connectionsForOwner({ userId: ids.ownerB, classroomId: ids.classY });
+      expect(seenByB.installs.length).toBeGreaterThan(0);
+      const bRows = await db.ltiInstall.findMany({ where: { registered_by: ids.ownerB } });
+      expect(seenByB.installs.map(i => i.id).sort()).toEqual(bRows.map(r => r.id).sort());
+      expect(JSON.stringify(seenByB)).not.toMatch(/request_ip|proof_launch|prerollout/);
+    });
+  });
+
+  describe('course links', () => {
+    let install: string;
+    const link = (classroom_id: string, course_key: string, mode: 'lms_only' | 'classmoji' = 'lms_only') =>
+      db.ltiCourseLink.create({
+        data: {
+          install_id: install,
+          platform_id: ids.platform,
+          course_key,
+          classroom_id,
+          bound_by: ids.ownerA,
+          learner_accounts: mode,
+        },
+      });
+
+    beforeAll(async () => {
+      await lti.setPlatformReplayCheck(ids.platform, ids.admin, true);
+      const row = await db.ltiInstall.findFirstOrThrow({
+        where: { platform_id: ids.platform, proven_at: { not: null } },
+      });
+      await db.ltiInstall.update({ where: { id: row.id }, data: { approved_at: null } });
+      install = row.id;
+    });
+
+    it('refuses approval while the install is not approved', async () => {
+      const l = await link(ids.classX, 'course-0');
+      await expect(lti.approveCourseLink(l.id, ids.admin)).rejects.toMatchObject({
+        code: 'install_not_approved',
+      });
+      await db.ltiCourseLink.delete({ where: { id: l.id } });
+      await lti.approveInstall(install, ids.admin);
+    });
+
+    it('refuses classmoji mode before PR 1d', async () => {
+      const l = await link(ids.classY, 'course-cm', 'classmoji');
+      await expect(lti.approveCourseLink(l.id, ids.admin)).rejects.toMatchObject({
+        code: 'mode_not_ready',
+      });
+      await db.ltiCourseLink.delete({ where: { id: l.id } });
+    });
+
+    it('refuses while a pending sibling requests the other mode', async () => {
+      const a = await link(ids.classY, 'course-s1', 'lms_only');
+      const b = await link(ids.classY, 'course-s2', 'classmoji');
+      await expect(lti.approveCourseLink(a.id, ids.admin)).rejects.toMatchObject({
+        code: 'mode_conflict',
+      });
+      await db.ltiCourseLink.deleteMany({ where: { id: { in: [a.id, b.id] } } });
+    });
+
+    it('approves: sets the mode once, deletes the course’s other pending links, writes its row', async () => {
+      const winner = await link(ids.classX, 'course-1');
+      const other = await link(ids.classY, 'course-1');
+      const result = await lti.approveCourseLink(winner.id, ids.admin, {
+        audit: r => ({ ...audit('lti.course_link.approve'), data: { mode: r.mode, removed: r.removedPending } }),
+      });
+      expect(result).toMatchObject({ mode: 'lms_only', removedPending: 1 });
+      expect(await db.ltiCourseLink.findUnique({ where: { id: other.id } })).toBeNull();
+      const classroom = await db.classroom.findUniqueOrThrow({ where: { id: ids.classX } });
+      expect(classroom.lti_learner_accounts).toBe('lms_only');
+      const rows = await db.platformAuditLog.findMany({
+        where: { actor_id: ids.admin, action: 'lti.course_link.approve' },
+      });
+      expect(rows).toHaveLength(1);
+      // The approved course takes no second approved link.
+      const late = await link(ids.classY, 'course-1');
+      await expect(lti.approveCourseLink(late.id, ids.admin)).rejects.toMatchObject({
+        code: 'course_bound',
+      });
+      await db.ltiCourseLink.delete({ where: { id: late.id } });
+    });
+
+    it('an owner of Y neither sees nor changes X’s links (X vs Y)', async () => {
+      const x = await db.ltiCourseLink.findFirstOrThrow({ where: { classroom_id: ids.classX } });
+      const seen = await lti.connectionsForOwner({ userId: ids.ownerB, classroomId: ids.classY });
+      expect(seen.courseLinks.map(l => l.id)).not.toContain(x.id);
+      await expect(
+        lti.setCourseLinkEmbedded({ linkId: x.id, classroomId: ids.classY, embedded: false, actor: null })
+      ).rejects.toMatchObject({ code: 'not_found' });
+      await expect(
+        lti.unbindCourseLink({ linkId: x.id, classroomId: ids.classY, actor: null })
+      ).rejects.toMatchObject({ code: 'not_found' });
+      expect(await db.ltiCourseLink.findUnique({ where: { id: x.id } })).not.toBeNull();
+    });
+
+    it('embedded changes only when it differs; unbind deletes the link and ends its sessions', async () => {
+      const x = await db.ltiCourseLink.findFirstOrThrow({ where: { classroom_id: ids.classX } });
+      expect(
+        await lti.setCourseLinkEmbedded({ linkId: x.id, classroomId: ids.classX, embedded: true, actor: null })
+      ).toEqual({ changed: false });
+      expect(
+        await lti.setCourseLinkEmbedded({ linkId: x.id, classroomId: ids.classX, embedded: false, actor: null })
+      ).toEqual({ changed: true });
+
+      const learner = await db.user.create({
+        data: { name: 'learner', email: `learner-${suite}@example.test` },
+      });
+      try {
+        await db.session.create({
+          data: {
+            id: `s-${suite}`,
+            token: `t-${suite}`,
+            user_id: learner.id,
+            expires_at: new Date(Date.now() + 3600_000),
+            lti_course_link_id: x.id,
+            lti_classroom_id: ids.classX,
+          },
+        });
+        const result = await lti.unbindCourseLink({ linkId: x.id, classroomId: ids.classX, actor: null });
+        expect(result).toEqual({ endedSessions: 1 });
+        expect(await db.session.count({ where: { user_id: learner.id } })).toBe(0);
+        expect((await db.user.findUniqueOrThrow({ where: { id: learner.id } })).session_epoch).toBe(1);
+        expect(await db.ltiCourseLink.findUnique({ where: { id: x.id } })).toBeNull();
+      } finally {
+        await db.user.delete({ where: { id: learner.id } });
+      }
+    });
+  });
+
+  describe('the owner’s gate', () => {
+    const open = { status: 'ACTIVE', is_archived: false, is_example: false };
+    it('is for platform admins only while the flag is on', () => {
+      expect(lti.ltiSetupRefusal(ids.admin, open)).toBeNull();
+      expect(lti.ltiSetupRefusal(ids.ownerA, open)).toBe('not_available');
+    });
+    it.each([
+      [{ ...open, status: 'LOCKED' }],
+      [{ ...open, is_archived: true }],
+      [{ ...open, is_example: true }],
+    ])('refuses a classroom that is not open: %o', classroom => {
+      expect(lti.ltiSetupRefusal(ids.admin, classroom)).toBe('classroom_not_open');
+    });
+  });
+});

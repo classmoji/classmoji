@@ -1,0 +1,793 @@
+/**
+ * The LTI registry: platforms (LMSs Classmoji accepts launches from), installs
+ * (one client ID + deployment ID registered on a platform) and course links
+ * (one LMS course bound to one classroom). The launch itself (PR 1b) reads
+ * these; this module holds the rules for writing them.
+ *
+ * WHO
+ *   - Platforms, install approval and course-link approval: platform admins,
+ *     in apps/admin, each change with its `platform_audit_logs` row in the same
+ *     transaction (the `audit` option; both or neither).
+ *   - Registering an install, unbinding a course and its `embedded` switch: the
+ *     OWNER of an active, non-archived, non-example classroom
+ *     (`ltiSetupRefusal`, read by the webapp's `admin.$class.settings.lti` and
+ *     the MCP's `lti_*` tools), each change with its `audit_logs` row for the
+ *     caller's actor (`LTI_CONNECTION`). Binding a course is launch-only (PR 1b).
+ *   - Until Rollout, LTI is for platform admins only (`LTI_ADMINS_ONLY`).
+ *
+ * The LMS user key (`ltiUserKey`) names one LMS user everywhere.
+ */
+
+import { createHmac, randomUUID } from 'node:crypto';
+import getPrisma from '@classmoji/database';
+import type { LtiLearnerAccounts, LtiPlatformKind, Prisma } from '@classmoji/database/client';
+import { recordForActor, type AuditActor, type PlatformAuditRow } from './audit.service.ts';
+import { bumpSessionEpoch } from './sessionEpoch.ts';
+import { isPlatformAdminId } from './staffPowers.ts';
+
+// ─── Flags (in code until Rollout) ────────────────────────────────────────────
+
+/** LTI setup is open to platform admins only. */
+export const LTI_ADMINS_ONLY = true;
+
+/** Classmoji-accounts mode (PR 1d) can be approved. */
+export const LTI_CLASSMOJI_ACCOUNTS_READY = false;
+
+/** Whether `userId` may see and use LTI setup. */
+export const ltiOpenTo = (userId: string): boolean => !LTI_ADMINS_ONLY || isPlatformAdminId(userId);
+
+/** Pending (unproven) installs one owner may hold, and one client address may have made. */
+export const MAX_PENDING_INSTALLS_PER_OWNER = 5;
+export const MAX_PENDING_INSTALLS_PER_IP = 10;
+
+// ─── Errors ───────────────────────────────────────────────────────────────────
+
+export type LtiRefusalCode =
+  | 'not_found'
+  | 'invalid_url'
+  | 'invalid_id'
+  | 'invalid_name'
+  | 'platform_disabled'
+  | 'issuer_taken'
+  | 'kind_frozen'
+  | 'already_registered'
+  | 'pending_cap_owner'
+  | 'pending_cap_ip'
+  | 'install_not_proven'
+  | 'replay_not_checked'
+  | 'install_not_approved'
+  | 'already_approved'
+  | 'mode_conflict'
+  | 'mode_not_canvas'
+  | 'mode_not_ready'
+  | 'course_bound';
+
+const MESSAGES: Record<LtiRefusalCode, string> = {
+  not_found: 'Not found.',
+  invalid_url: 'Each URL must be https on a public host that is not Classmoji’s.',
+  invalid_name: 'Give the platform a name.',
+  invalid_id: 'Client ID and deployment ID are each up to 255 visible characters, no spaces.',
+  platform_disabled: 'That platform is turned off.',
+  issuer_taken: 'Another platform has that issuer.',
+  kind_frozen: 'The kind cannot change once an install of the platform is proven.',
+  already_registered: 'That client ID and deployment ID are already registered.',
+  pending_cap_owner: 'You have too many installs waiting for their first launch.',
+  pending_cap_ip: 'Too many installs are waiting for their first launch from this network.',
+  install_not_proven: 'The install has not had its first launch yet.',
+  replay_not_checked: 'The platform has no login-replay check recorded.',
+  install_not_approved: 'The install is not approved.',
+  already_approved: 'Already approved.',
+  mode_conflict: 'Another link of this class requests the other learner-account mode.',
+  mode_not_canvas: 'Classmoji-accounts mode needs every link of the class on a Canvas platform.',
+  mode_not_ready: 'Classmoji-accounts mode is not available yet.',
+  course_bound: 'That course is already linked to a class.',
+};
+
+export class LtiRefusal extends Error {
+  readonly code: LtiRefusalCode;
+  constructor(code: LtiRefusalCode) {
+    super(MESSAGES[code]);
+    this.name = 'LtiRefusal';
+    this.code = code;
+  }
+}
+
+const refuse = (code: LtiRefusalCode): never => {
+  throw new LtiRefusal(code);
+};
+
+// ─── The owner's gate ─────────────────────────────────────────────────────────
+
+/** Why an OWNER may not set up LTI in this classroom, or null. */
+export type LtiSetupRefusal = 'not_available' | 'classroom_not_open';
+
+/**
+ * The one rule every surface reads for the owner's LTI setup, after its own
+ * OWNER gate: LTI open to the caller (`not_available`: answered as missing),
+ * and the classroom active, not archived and not an example
+ * (`classroom_not_open`).
+ */
+export function ltiSetupRefusal(
+  userId: string,
+  classroom: { status: string; is_archived: boolean; is_example: boolean }
+): LtiSetupRefusal | null {
+  if (!ltiOpenTo(userId)) return 'not_available';
+  if (classroom.status !== 'ACTIVE' || classroom.is_archived || classroom.is_example) {
+    return 'classroom_not_open';
+  }
+  return null;
+}
+
+// ─── Keys and URLs ────────────────────────────────────────────────────────────
+
+/** `<platform id>|<sub>`, or `<platform id>|<tenant>|<sub>` on a multi-tenant platform. */
+export function ltiUserKey(
+  platform: { id: string; multi_tenant: boolean },
+  sub: string,
+  tenant?: string | null
+): string {
+  if (platform.multi_tenant) {
+    if (!tenant) throw new Error('A multi-tenant platform names its tenant');
+    return `${platform.id}|${tenant}|${sub}`;
+  }
+  return `${platform.id}|${sub}`;
+}
+
+const hostOf = (value: string | undefined): string | null => {
+  if (!value) return null;
+  try {
+    return new URL(value).hostname.toLowerCase().replace(/\.$/, '') || null;
+  } catch {
+    return null;
+  }
+};
+
+/** Classmoji's own hosts and domains (a platform URL never names one). */
+function classmojiHosts(env: NodeJS.ProcessEnv = process.env) {
+  const hosts = new Set<string>();
+  for (const value of [
+    env.WEBAPP_URL,
+    env.PAGES_URL,
+    env.SLIDES_URL,
+    env.MCP_PUBLIC_URL,
+    env.CONTENT_DELIVERY_ORIGIN,
+    env.COLLAB_URL,
+  ]) {
+    const host = hostOf(value);
+    if (host) hosts.add(host);
+  }
+  const domains = new Set(['classmoji.io']);
+  const base = (env.SITE_BASE_DOMAIN || '').trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+  if (base) domains.add(base);
+  return { hosts, domains: [...domains] };
+}
+
+const IP_LITERAL = /^(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:.]+\])$/i;
+const PRIVATE_SUFFIXES = ['localhost', 'local', 'internal', 'localdomain', 'home.arpa'];
+
+function hostRefused(host: string): boolean {
+  if (!host.includes('.') || IP_LITERAL.test(host)) return true;
+  if (PRIVATE_SUFFIXES.some(suffix => host === suffix || host.endsWith(`.${suffix}`))) return true;
+  const { hosts, domains } = classmojiHosts();
+  return hosts.has(host) || domains.some(domain => host === domain || host.endsWith(`.${domain}`));
+}
+
+/**
+ * A platform URL as stored: https, the default port, no credentials, a public
+ * name that is not Classmoji's. Null when refused. With `pattern`, the host may
+ * begin with one `*.` label (an API origin completed by each install's host).
+ */
+export function normalizeLtiUrl(raw: string, { origin = false, pattern = false } = {}): string | null {
+  const text = raw.trim();
+  const wildcard = pattern && /^https:\/\/\*\./i.test(text);
+  let url: URL;
+  try {
+    url = new URL(wildcard ? text.replace('*.', 'wildcard-label.') : text);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.port !== '' || url.username || url.password) return null;
+  if (url.hash) return null;
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  const realHost = wildcard ? host.replace(/^wildcard-label\./, '') : host;
+  if (wildcard && realHost.split('.').length < 2) return null;
+  if (!/^[a-z0-9.-]+$/.test(realHost)) return null;
+  if (hostRefused(realHost)) return null;
+  if (origin) {
+    if ((url.pathname !== '/' && url.pathname !== '') || url.search) return null;
+    return `https://${wildcard ? `*.${realHost}` : realHost}`;
+  }
+  return `https://${host}${url.pathname}${url.search}`;
+}
+
+const DEFAULT_ROUTES = {
+  login: '/lti/login',
+  launch: '/lti/launch',
+  jwks: '/lti/jwks.json',
+};
+
+/** The Canvas custom field the act-as check reads (Canvas variable substitution). */
+export const CANVAS_MASQUERADING_FIELD = 'masquerading_user=$Canvas.masqueradingUser.id';
+
+/** The URLs an LMS is given for Classmoji, from the webapp's origin. */
+export function ltiToolUrls(webappUrl: string | undefined = process.env.WEBAPP_URL) {
+  let origin: string;
+  try {
+    origin = new URL(webappUrl ?? '').origin;
+  } catch {
+    return null;
+  }
+  return {
+    loginUrl: `${origin}${DEFAULT_ROUTES.login}`,
+    redirectUrl: `${origin}${DEFAULT_ROUTES.launch}`,
+    targetLinkUrl: `${origin}${DEFAULT_ROUTES.launch}`,
+    jwksUrl: `${origin}${DEFAULT_ROUTES.jwks}`,
+    canvasCustomFields: CANVAS_MASQUERADING_FIELD,
+  };
+}
+
+/** The client address as stored on a pending install: a keyed hash, never the address. */
+export function requestIpKey(ip: string | null | undefined): string | null {
+  if (!ip) return null;
+  const secret = process.env.BETTER_AUTH_SECRET || 'dev-secret-change-in-production-32chars!';
+  return createHmac('sha256', `classmoji:lti-request-ip:${secret}`).update(ip).digest('hex');
+}
+
+// ─── Platforms (platform admins) ──────────────────────────────────────────────
+
+export interface PlatformInput {
+  name: string;
+  issuer: string;
+  auth_url: string;
+  keys_url: string;
+  multi_tenant: boolean;
+  api_origin: string;
+  token_url: string;
+  kind: LtiPlatformKind;
+}
+
+type Db = ReturnType<typeof getPrisma>;
+
+/** Writes `change` and the platform row in one transaction (both or neither). */
+async function withPlatformAudit<T>(
+  change: Prisma.PrismaPromise<T>,
+  audit: PlatformAuditRow | undefined,
+  db: Db = getPrisma()
+): Promise<T> {
+  if (!audit) return change;
+  const [result] = await db.$transaction([change, db.platformAuditLog.create({ data: audit })]);
+  return result;
+}
+
+/** A platform as typed, checked and normalized (refused when a URL is not acceptable). */
+export function checkPlatformInput(input: PlatformInput): PlatformInput {
+  const issuer = input.issuer.trim();
+  const auth_url = normalizeLtiUrl(input.auth_url);
+  const keys_url = normalizeLtiUrl(input.keys_url);
+  const token_url = normalizeLtiUrl(input.token_url);
+  const api_origin = normalizeLtiUrl(input.api_origin, { origin: true, pattern: input.multi_tenant });
+  // The issuer is matched against `iss` as written; it is an https URL of the LMS.
+  const issuerOk = normalizeLtiUrl(issuer) !== null;
+  if (!auth_url || !keys_url || !token_url || !api_origin || !issuerOk) refuse('invalid_url');
+  const name = input.name.trim().slice(0, 120);
+  if (!name) refuse('invalid_name');
+  return {
+    name,
+    issuer,
+    auth_url: auth_url!,
+    keys_url: keys_url!,
+    token_url: token_url!,
+    api_origin: api_origin!,
+    multi_tenant: input.multi_tenant,
+    kind: input.kind,
+  };
+}
+
+export const listPlatforms = (db: Db = getPrisma()) =>
+  db.ltiPlatform.findMany({
+    orderBy: { name: 'asc' },
+    include: { _count: { select: { installs: true, course_links: true } } },
+  });
+
+export async function createPlatform(
+  input: PlatformInput,
+  { audit }: { audit?: (platformId: string) => PlatformAuditRow } = {},
+  db: Db = getPrisma()
+) {
+  const data = checkPlatformInput(input);
+  if (await db.ltiPlatform.findUnique({ where: { issuer: data.issuer }, select: { id: true } })) {
+    refuse('issuer_taken');
+  }
+  const id = randomUUID();
+  return withPlatformAudit(db.ltiPlatform.create({ data: { id, ...data } }), audit?.(id), db);
+}
+
+/**
+ * Edits a platform. Clears its installs' approval (an admin approves them
+ * again), and the replay check when the issuer or auth URL changes. The kind
+ * is frozen once an install of the platform is proven.
+ */
+export async function updatePlatform(
+  id: string,
+  input: PlatformInput,
+  { audit }: { audit?: PlatformAuditRow } = {},
+  db: Db = getPrisma()
+) {
+  const data = checkPlatformInput(input);
+  const current = await db.ltiPlatform.findUnique({ where: { id } });
+  if (!current) return refuse('not_found');
+  if (data.kind !== current.kind) {
+    const proven = await db.ltiInstall.count({ where: { platform_id: id, proven_at: { not: null } } });
+    if (proven > 0) refuse('kind_frozen');
+  }
+  if (data.issuer !== current.issuer) {
+    const taken = await db.ltiPlatform.findUnique({ where: { issuer: data.issuer }, select: { id: true } });
+    if (taken) refuse('issuer_taken');
+  }
+  const replayReset = data.issuer !== current.issuer || data.auth_url !== current.auth_url;
+  const writes: Prisma.PrismaPromise<unknown>[] = [
+    db.ltiPlatform.update({
+      where: { id },
+      data: { ...data, ...(replayReset ? { replay_checked_at: null, replay_checked_by: null } : {}) },
+    }),
+    db.ltiInstall.updateMany({
+      where: { platform_id: id, approved_at: { not: null } },
+      data: { approved_at: null, approved_by: null },
+    }),
+  ];
+  if (audit) writes.push(db.platformAuditLog.create({ data: audit }));
+  await db.$transaction(writes);
+  return { replayReset };
+}
+
+/** Records (or clears) the login-replay check. */
+export function setPlatformReplayCheck(
+  id: string,
+  adminId: string,
+  passed: boolean,
+  { audit }: { audit?: PlatformAuditRow } = {},
+  db: Db = getPrisma()
+) {
+  return withPlatformAudit(
+    db.ltiPlatform.update({
+      where: { id },
+      data: passed
+        ? { replay_checked_at: new Date(), replay_checked_by: adminId }
+        : { replay_checked_at: null, replay_checked_by: null },
+    }),
+    audit,
+    db
+  );
+}
+
+export function setPlatformDisabled(
+  id: string,
+  disabled: boolean,
+  { audit }: { audit?: PlatformAuditRow } = {},
+  db: Db = getPrisma()
+) {
+  return withPlatformAudit(
+    db.ltiPlatform.update({ where: { id }, data: { disabled_at: disabled ? new Date() : null } }),
+    audit,
+    db
+  );
+}
+
+// ─── Installs ─────────────────────────────────────────────────────────────────
+
+/** The registry as apps/admin lists it (approval data included: admin screens only). */
+export const listInstallsForAdmin = (db: Db = getPrisma()) =>
+  db.ltiInstall.findMany({
+    orderBy: { created_at: 'desc' },
+    include: {
+      platform: { select: { id: true, name: true, kind: true, replay_checked_at: true } },
+      _count: { select: { course_links: true } },
+    },
+  });
+
+export interface RegisterInstallInput {
+  platformId: string;
+  clientId: string;
+  deploymentId: string;
+  userId: string;
+  ip: string | null;
+}
+
+const ID_TEXT = /^[\x21-\x7e]{1,255}$/;
+
+/**
+ * An OWNER registers a client ID + deployment ID on a platform, awaiting its
+ * proof launch (PR 1b). Several owners may register the same one; the first
+ * proof launch wins. Refused when a proven install already holds it, and past
+ * the pending caps per owner and per client address. Writes the audit row for
+ * `actor` in `classroomId` (the classroom whose settings it was made from).
+ */
+export async function registerInstall(
+  input: RegisterInstallInput,
+  { actor, classroomId }: { actor: AuditActor | null; classroomId: string },
+  db: Db = getPrisma()
+) {
+  const clientId = input.clientId.trim();
+  const deploymentId = input.deploymentId.trim();
+  if (!ID_TEXT.test(clientId) || !ID_TEXT.test(deploymentId)) refuse('invalid_id');
+  const platform = await db.ltiPlatform.findUnique({ where: { id: input.platformId } });
+  if (!platform) return refuse('not_found');
+  if (platform.disabled_at) refuse('platform_disabled');
+
+  const triple = { platform_id: platform.id, client_id: clientId, deployment_id: deploymentId };
+  const proven = await db.ltiInstall.findFirst({
+    where: { ...triple, proven_at: { not: null } },
+    select: { id: true },
+  });
+  if (proven) refuse('already_registered');
+  const mine = await db.ltiInstall.findFirst({
+    where: { ...triple, proven_at: null, registered_by: input.userId },
+  });
+  if (mine) return { install: mine, created: false };
+
+  const ipKey = requestIpKey(input.ip);
+  const [ownerPending, ipPending] = await Promise.all([
+    db.ltiInstall.count({ where: { registered_by: input.userId, proven_at: null } }),
+    ipKey ? db.ltiInstall.count({ where: { request_ip: ipKey, proven_at: null } }) : 0,
+  ]);
+  if (ownerPending >= MAX_PENDING_INSTALLS_PER_OWNER) refuse('pending_cap_owner');
+  if (ipPending >= MAX_PENDING_INSTALLS_PER_IP) refuse('pending_cap_ip');
+
+  let install;
+  try {
+    install = await db.ltiInstall.create({
+      data: { ...triple, registered_by: input.userId, request_ip: ipKey },
+    });
+  } catch (error) {
+    // The same owner's racing registration (lti_installs_pending_registrant_key).
+    if ((error as { code?: string }).code === 'P2002') {
+      const existing = await db.ltiInstall.findFirst({
+        where: { ...triple, proven_at: null, registered_by: input.userId },
+      });
+      if (existing) return { install: existing, created: false };
+    }
+    throw error;
+  }
+  await recordForActor(actor, {
+    classroomId,
+    resourceType: 'LTI_CONNECTION',
+    resourceId: install.id,
+    action: 'CREATE',
+    data: { kind: 'install', platform_id: platform.id },
+  });
+  return { install, created: true };
+}
+
+/**
+ * Approves a proven install. Refused before its proof launch and while its
+ * platform has no login-replay check.
+ */
+export async function approveInstall(
+  id: string,
+  adminId: string,
+  { audit }: { audit?: PlatformAuditRow } = {},
+  db: Db = getPrisma()
+) {
+  const install = await db.ltiInstall.findUnique({ where: { id }, include: { platform: true } });
+  if (!install) return refuse('not_found');
+  if (!install.proven_at) refuse('install_not_proven');
+  if (!install.platform.replay_checked_at) refuse('replay_not_checked');
+  if (install.approved_at) refuse('already_approved');
+  return withPlatformAudit(
+    db.ltiInstall.update({
+      where: { id },
+      data: { approved_at: new Date(), approved_by: adminId },
+    }),
+    audit,
+    db
+  );
+}
+
+export function setInstallDisabled(
+  id: string,
+  disabled: boolean,
+  { audit }: { audit?: PlatformAuditRow } = {},
+  db: Db = getPrisma()
+) {
+  return withPlatformAudit(
+    db.ltiInstall.update({ where: { id }, data: { disabled_at: disabled ? new Date() : null } }),
+    audit,
+    db
+  );
+}
+
+/** Rejects (deletes) an install that has no course links. */
+export async function deleteInstall(
+  id: string,
+  { audit }: { audit?: PlatformAuditRow } = {},
+  db: Db = getPrisma()
+) {
+  const install = await db.ltiInstall.findUnique({
+    where: { id },
+    include: { _count: { select: { course_links: true } } },
+  });
+  if (!install) return refuse('not_found');
+  if (install._count.course_links > 0) refuse('course_bound');
+  return withPlatformAudit(db.ltiInstall.delete({ where: { id } }), audit, db);
+}
+
+const USER_KEY_TEXT = /^[^\s|]{1,255}(?:\|[^\s|]{1,255}){1,2}$/;
+
+/** Before Rollout, the only LMS user keys a Learner launch may provision. One per line. */
+export function parsePrerolloutKeys(text: string): string[] | null {
+  const keys = [...new Set(text.split(/[\s,]+/).map(k => k.trim()).filter(Boolean))];
+  if (keys.length > 200 || keys.some(key => !USER_KEY_TEXT.test(key))) return null;
+  return keys;
+}
+
+export function setPrerolloutUserKeys(
+  id: string,
+  keys: string[],
+  { audit }: { audit?: PlatformAuditRow } = {},
+  db: Db = getPrisma()
+) {
+  return withPlatformAudit(
+    db.ltiInstall.update({ where: { id }, data: { prerollout_user_keys: keys } }),
+    audit,
+    db
+  );
+}
+
+// ─── Course links ─────────────────────────────────────────────────────────────
+
+/** Course links as apps/admin lists them (bind data included: admin screens only). */
+export const listCourseLinksForAdmin = (db: Db = getPrisma()) =>
+  db.ltiCourseLink.findMany({
+    orderBy: { created_at: 'desc' },
+    include: {
+      platform: { select: { id: true, name: true, kind: true } },
+      install: { select: { id: true, client_id: true, approved_at: true } },
+      classroom: {
+        select: { id: true, slug: true, name: true, lti_learner_accounts: true, status: true },
+      },
+    },
+  });
+
+/**
+ * Approves a pending course link, under the classroom's row lock: sets the
+ * classroom's learner-account mode from the link's (it never changes after
+ * that), and deletes the course's other pending links. Refused while its
+ * install is not approved, while another pending link of the classroom
+ * requests a different mode, for `classmoji` while any link of the classroom
+ * is not on a `canvas` platform, and for `classmoji` until PR 1d.
+ */
+export async function approveCourseLink(
+  id: string,
+  adminId: string,
+  { audit }: { audit?: (result: { mode: LtiLearnerAccounts; removedPending: number }) => PlatformAuditRow } = {},
+  db: Db = getPrisma()
+) {
+  return db.$transaction(async tx => {
+    const head = await tx.ltiCourseLink.findUnique({ where: { id }, select: { classroom_id: true } });
+    if (!head) return refuse('not_found');
+    await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${head.classroom_id} FOR UPDATE`;
+    const link = await tx.ltiCourseLink.findUnique({
+      where: { id },
+      include: { install: true, platform: true, classroom: true },
+    });
+    if (!link) return refuse('not_found');
+    if (link.approved_at) refuse('already_approved');
+    if (!link.install.approved_at) refuse('install_not_approved');
+
+    const mode = link.learner_accounts;
+    const classroomMode = link.classroom.lti_learner_accounts;
+    if (classroomMode && classroomMode !== mode) refuse('mode_conflict');
+    const siblings = await tx.ltiCourseLink.findMany({
+      where: { classroom_id: link.classroom_id, id: { not: id } },
+      select: { approved_at: true, learner_accounts: true, platform: { select: { kind: true } } },
+    });
+    if (siblings.some(s => !s.approved_at && s.learner_accounts !== mode)) refuse('mode_conflict');
+    if (mode === 'classmoji') {
+      if (!LTI_CLASSMOJI_ACCOUNTS_READY) refuse('mode_not_ready');
+      if (link.platform.kind !== 'canvas' || siblings.some(s => s.platform.kind !== 'canvas')) {
+        refuse('mode_not_canvas');
+      }
+    }
+    const bound = await tx.ltiCourseLink.findFirst({
+      where: {
+        platform_id: link.platform_id,
+        tenant: link.tenant,
+        course_key: link.course_key,
+        approved_at: { not: null },
+      },
+      select: { id: true },
+    });
+    if (bound) refuse('course_bound');
+
+    const removed = await tx.ltiCourseLink.deleteMany({
+      where: {
+        platform_id: link.platform_id,
+        tenant: link.tenant,
+        course_key: link.course_key,
+        approved_at: null,
+        id: { not: id },
+      },
+    });
+    if (!classroomMode) {
+      await tx.classroom.update({
+        where: { id: link.classroom_id },
+        data: { lti_learner_accounts: mode },
+      });
+    }
+    const approved = await tx.ltiCourseLink.update({
+      where: { id },
+      data: { approved_at: new Date(), approved_by: adminId },
+    });
+    if (audit) {
+      await tx.platformAuditLog.create({ data: audit({ mode, removedPending: removed.count }) });
+    }
+    return { link: approved, mode, removedPending: removed.count };
+  });
+}
+
+/** Ends the confined sessions of a course link (their rows go, and their cached copies). */
+async function endLinkSessions(linkId: string, db: Db) {
+  const sessions = await db.session.findMany({
+    where: { lti_course_link_id: linkId },
+    select: { user_id: true },
+  });
+  return [...new Set(sessions.map(s => s.user_id))];
+}
+
+/** Rejects (deletes) a pending course link. */
+export async function rejectCourseLink(
+  id: string,
+  { audit }: { audit?: PlatformAuditRow } = {},
+  db: Db = getPrisma()
+) {
+  const link = await db.ltiCourseLink.findUnique({ where: { id }, select: { approved_at: true } });
+  if (!link) return refuse('not_found');
+  if (link.approved_at) refuse('already_approved');
+  return withPlatformAudit(db.ltiCourseLink.delete({ where: { id } }), audit, db);
+}
+
+/** Turns a course link off (launches answer "Not set up yet") or on; off ends its sessions. */
+export async function setCourseLinkDisabled(
+  id: string,
+  disabled: boolean,
+  { audit }: { audit?: PlatformAuditRow } = {},
+  db: Db = getPrisma()
+) {
+  const users = disabled ? await endLinkSessions(id, db) : [];
+  const writes: Prisma.PrismaPromise<unknown>[] = [
+    db.ltiCourseLink.update({ where: { id }, data: { disabled_at: disabled ? new Date() : null } }),
+  ];
+  if (disabled) writes.push(db.session.deleteMany({ where: { lti_course_link_id: id } }));
+  if (audit) writes.push(db.platformAuditLog.create({ data: audit }));
+  await db.$transaction(writes);
+  if (users.length) await bumpSessionEpoch(users, db);
+}
+
+// ─── The owner's view and actions ─────────────────────────────────────────────
+
+/**
+ * What the owner's settings screen and `lti_connections_list` show: the
+ * caller's own installs (any classroom) and this classroom's course links,
+ * with their state. Never another owner's install, a proof or bind launch,
+ * a request address or pre-rollout keys.
+ */
+export async function connectionsForOwner(
+  { userId, classroomId }: { userId: string; classroomId: string },
+  db: Db = getPrisma()
+) {
+  const [platforms, installs, links, classroom] = await Promise.all([
+    db.ltiPlatform.findMany({
+      where: { disabled_at: null },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, kind: true },
+    }),
+    db.ltiInstall.findMany({
+      where: { registered_by: userId },
+      orderBy: { created_at: 'desc' },
+      select: {
+        id: true,
+        client_id: true,
+        deployment_id: true,
+        proven_at: true,
+        approved_at: true,
+        disabled_at: true,
+        created_at: true,
+        platform: { select: { id: true, name: true, kind: true } },
+      },
+    }),
+    db.ltiCourseLink.findMany({
+      where: { classroom_id: classroomId },
+      orderBy: { created_at: 'desc' },
+      select: {
+        id: true,
+        course_key: true,
+        learner_accounts: true,
+        embedded: true,
+        approved_at: true,
+        disabled_at: true,
+        created_at: true,
+        platform: { select: { id: true, name: true, kind: true } },
+      },
+    }),
+    db.classroom.findUnique({
+      where: { id: classroomId },
+      select: { git_org_id: true, lti_learner_accounts: true },
+    }),
+  ]);
+  // Another classroom in the same Github organization (or Gitlab group): a
+  // Coursera course lives in its own one.
+  const sharedOrganization = classroom
+    ? await db.classroom.count({ where: { git_org_id: classroom.git_org_id, id: { not: classroomId } } })
+    : 0;
+  const state = (row: { approved_at: Date | null; disabled_at: Date | null; proven_at?: Date | null }) =>
+    row.disabled_at
+      ? 'disabled'
+      : row.approved_at
+        ? 'approved'
+        : row.proven_at === null
+          ? 'awaiting_first_launch'
+          : 'awaiting_approval';
+  return {
+    platforms,
+    installs: installs.map(i => ({ ...i, state: state(i) })),
+    courseLinks: links.map(l => ({ ...l, state: state(l) })),
+    learnerAccounts: classroom?.lti_learner_accounts ?? null,
+    otherClassroomsInOrganization: sharedOrganization,
+    toolUrls: ltiToolUrls(),
+  };
+}
+
+/** One course link of this classroom, or a refusal answered as missing. */
+async function linkInClassroom(linkId: string, classroomId: string, db: Db) {
+  const link = await db.ltiCourseLink.findUnique({ where: { id: linkId } });
+  if (!link || link.classroom_id !== classroomId) return refuse('not_found');
+  return link;
+}
+
+/**
+ * Unbinds a course: deletes its link (its course identities with it; memberships
+ * and work stay) and ends its confined sessions. Audited for `actor`.
+ */
+export async function unbindCourseLink(
+  { linkId, classroomId, actor }: { linkId: string; classroomId: string; actor: AuditActor | null },
+  db: Db = getPrisma()
+) {
+  const link = await linkInClassroom(linkId, classroomId, db);
+  const users = await endLinkSessions(link.id, db);
+  await db.$transaction([
+    db.session.deleteMany({ where: { lti_course_link_id: link.id } }),
+    db.ltiCourseLink.delete({ where: { id: link.id } }),
+  ]);
+  if (users.length) await bumpSessionEpoch(users, db);
+  await recordForActor(actor, {
+    classroomId,
+    resourceType: 'LTI_CONNECTION',
+    resourceId: link.id,
+    action: 'DELETE',
+    data: { kind: 'course_link', platform_id: link.platform_id, ended_sessions: users.length },
+  });
+  return { endedSessions: users.length };
+}
+
+/** Sets a course link's `embedded` switch. Audited for `actor` when it changed. */
+export async function setCourseLinkEmbedded(
+  {
+    linkId,
+    classroomId,
+    embedded,
+    actor,
+  }: { linkId: string; classroomId: string; embedded: boolean; actor: AuditActor | null },
+  db: Db = getPrisma()
+) {
+  const link = await linkInClassroom(linkId, classroomId, db);
+  if (link.embedded === embedded) return { changed: false };
+  await db.ltiCourseLink.update({ where: { id: link.id }, data: { embedded } });
+  await recordForActor(actor, {
+    classroomId,
+    resourceType: 'LTI_CONNECTION',
+    resourceId: link.id,
+    action: 'UPDATE',
+    data: { kind: 'course_link', field: 'embedded', value: embedded },
+  });
+  return { changed: true };
+}

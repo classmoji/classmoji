@@ -3710,7 +3710,8 @@ model LtiInstall {
   api_origin           String?
   token_url            String?
   registered_by        String?
-  /// The client IP the registration came from (caps pending ones per IP).
+  /// A keyed hash of the client address the registration came from (caps
+  /// pending ones per address); never the address itself.
   request_ip           String?
   /// What the proof launch showed (LMS name, roles, tenant and host, time; no
   /// email): apps/admin's approval screen only, never an audit row.
