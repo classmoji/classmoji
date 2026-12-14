@@ -609,7 +609,30 @@ describe('connecting an app while viewing as another user', () => {
     const res = await authorize({}, `${viewing}; ${cache}`);
 
     expect(res.status).toBe(302);
-    expect(res.headers.get('location') ?? '').not.toMatch(/[?&]code=/);
+    const location = new URL(res.headers.get('location') ?? '', BASE);
+    expect(location.pathname).toBe('/');
+    expect(location.searchParams.has('code')).toBe(false);
+    expect(mocks.state.verifications).toHaveLength(0);
+  });
+
+  it('refuses when only a trusted cookie cache says "viewing as" (its row still there)', async () => {
+    const viewing = await signIn('owner-1', 'admin-1');
+    const read = await auth.handler(
+      new Request(`${BASE}/get-session`, { headers: { cookie: viewing } })
+    );
+    const cache = read.headers
+      .getSetCookie()
+      .map(c => c.split(';')[0]!)
+      .find(c => c.startsWith(`${COOKIE_PREFIX}.session_data=`));
+    expect(cache).toBeTruthy();
+    // The row stays (so the cache is trusted) but no longer names a viewer:
+    // only the cache source says "viewing as", and that alone refuses.
+    for (const row of mocks.state.sessions)
+      delete (row as { impersonatedBy?: unknown }).impersonatedBy;
+
+    const res = await authorize({}, `${viewing}; ${cache}`);
+
+    expect(res.status).toBe(403);
     expect(mocks.state.verifications).toHaveLength(0);
   });
 });
