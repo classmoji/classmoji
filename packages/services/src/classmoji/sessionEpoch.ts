@@ -10,7 +10,7 @@
  * The events: a password reset, a password change that signs out the other
  * sessions, a ban, an unconfirmed sign-up's reset of an unverified account,
  * and each LTI change that ends launch sessions (a course link unbound or
- * switched off).
+ * switched off, an install or platform switched off).
  */
 
 import getPrisma from '@classmoji/database';

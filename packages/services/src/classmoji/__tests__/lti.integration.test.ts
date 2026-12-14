@@ -414,6 +414,70 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       }
     });
 
+    it('switching a link, its install or its platform off ends their confined sessions only', async () => {
+      const l = await link(ids.classX, 'course-off');
+      const [learner, bystander] = await Promise.all(
+        ['off-learner', 'off-bystander'].map(name =>
+          db.user.create({ data: { name, email: `${name}-${suite}@example.test` } })
+        )
+      );
+      let n = 0;
+      const confined = () =>
+        db.session.create({
+          data: {
+            id: `s-off-${suite}-${++n}`,
+            token: `t-off-${suite}-${n}`,
+            user_id: learner.id,
+            expires_at: new Date(Date.now() + 3600_000),
+            lti_course_link_id: l.id,
+            lti_classroom_id: ids.classX,
+          },
+        });
+      const epoch = async (id: string) =>
+        (await db.user.findUniqueOrThrow({ where: { id } })).session_epoch;
+      const live = (id: string) => db.session.count({ where: { user_id: id } });
+      try {
+        await db.session.create({
+          data: {
+            id: `s-off-${suite}-plain`,
+            token: `t-off-${suite}-plain`,
+            user_id: bystander.id,
+            expires_at: new Date(Date.now() + 3600_000),
+          },
+        });
+
+        await confined();
+        await lti.setCourseLinkDisabled(l.id, true, { audit: audit('lti.course_link.disable') });
+        expect([await live(learner.id), await epoch(learner.id)]).toEqual([0, 1]);
+        await lti.setCourseLinkDisabled(l.id, false);
+
+        await confined();
+        await lti.setInstallDisabled(install, true, { audit: audit('lti.install.disable') });
+        expect([await live(learner.id), await epoch(learner.id)]).toEqual([0, 2]);
+        await confined();
+        await lti.setInstallDisabled(install, false);
+        expect([await live(learner.id), await epoch(learner.id)]).toEqual([1, 2]);
+
+        await lti.setPlatformDisabled(ids.platform, true, { audit: audit('lti.platform.disable') });
+        expect([await live(learner.id), await epoch(learner.id)]).toEqual([0, 3]);
+        await lti.setPlatformDisabled(ids.platform, false);
+
+        expect([await live(bystander.id), await epoch(bystander.id)]).toEqual([1, 0]);
+        for (const action of [
+          'lti.course_link.disable',
+          'lti.install.disable',
+          'lti.platform.disable',
+        ]) {
+          expect(await db.platformAuditLog.count({ where: { action, actor_id: ids.admin } })).toBe(
+            1
+          );
+        }
+      } finally {
+        await db.user.deleteMany({ where: { id: { in: [learner.id, bystander.id] } } });
+        await db.ltiCourseLink.delete({ where: { id: l.id } });
+      }
+    });
+
     it('deletes an install only without course links, with its row; never cascades', async () => {
       const l = await link(ids.classX, 'course-del');
       await expect(

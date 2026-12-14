@@ -388,17 +388,22 @@ export function setPlatformReplayCheck(
   );
 }
 
+/** Turns a platform off or on; off ends the confined sessions of its course links. */
 export function setPlatformDisabled(
   id: string,
   disabled: boolean,
   { audit }: { audit?: PlatformAuditRow } = {},
   db: Db = getPrisma()
 ) {
-  return withPlatformAudit(
-    db.ltiPlatform.update({ where: { id }, data: { disabled_at: disabled ? new Date() : null } }),
-    audit,
-    db
-  );
+  return db.$transaction(async tx => {
+    const platform = await tx.ltiPlatform.update({
+      where: { id },
+      data: { disabled_at: disabled ? new Date() : null },
+    });
+    if (disabled) await endConfinedSessions(tx, { platformId: id });
+    if (audit) await tx.platformAuditLog.create({ data: audit });
+    return platform;
+  });
 }
 
 // ─── Installs ─────────────────────────────────────────────────────────────────
@@ -511,17 +516,22 @@ export async function approveInstall(
   );
 }
 
+/** Turns an install off or on; off ends the confined sessions of its course links. */
 export function setInstallDisabled(
   id: string,
   disabled: boolean,
   { audit }: { audit?: PlatformAuditRow } = {},
   db: Db = getPrisma()
 ) {
-  return withPlatformAudit(
-    db.ltiInstall.update({ where: { id }, data: { disabled_at: disabled ? new Date() : null } }),
-    audit,
-    db
-  );
+  return db.$transaction(async tx => {
+    const install = await tx.ltiInstall.update({
+      where: { id },
+      data: { disabled_at: disabled ? new Date() : null },
+    });
+    if (disabled) await endConfinedSessions(tx, { installId: id });
+    if (audit) await tx.platformAuditLog.create({ data: audit });
+    return install;
+  });
 }
 
 /**
@@ -680,13 +690,36 @@ export async function approveCourseLink(
   });
 }
 
-/** Ends the confined sessions of a course link (their rows go, and their cached copies). */
-async function endLinkSessions(linkId: string, db: Db) {
-  const sessions = await db.session.findMany({
-    where: { lti_course_link_id: linkId },
-    select: { user_id: true },
-  });
-  return [...new Set(sessions.map(s => s.user_id))];
+type SessionScope = { linkId: string } | { installId: string } | { platformId: string };
+
+/**
+ * Ends the confined sessions of a course link, or of every course link of an
+ * install or platform: deletes their rows and bumps each of their users'
+ * session epoch (so no cached copy is trusted again), inside the caller's
+ * transaction. One DELETE … RETURNING, so a session made meanwhile is either
+ * deleted with its user bumped or left alone. Returns how many users.
+ */
+async function endConfinedSessions(
+  tx: Prisma.TransactionClient,
+  scope: SessionScope
+): Promise<number> {
+  type Ended = { user_id: string }[];
+  const ended =
+    'linkId' in scope
+      ? await tx.$queryRaw<Ended>`
+          DELETE FROM sessions WHERE lti_course_link_id = ${scope.linkId} RETURNING user_id`
+      : 'installId' in scope
+        ? await tx.$queryRaw<Ended>`
+            DELETE FROM sessions WHERE lti_course_link_id IN
+              (SELECT id FROM lti_course_links WHERE install_id = ${scope.installId})
+            RETURNING user_id`
+        : await tx.$queryRaw<Ended>`
+            DELETE FROM sessions WHERE lti_course_link_id IN
+              (SELECT id FROM lti_course_links WHERE platform_id = ${scope.platformId})
+            RETURNING user_id`;
+  const users = [...new Set(ended.map(row => row.user_id))];
+  await bumpSessionEpoch(users, tx);
+  return users.length;
 }
 
 /** Rejects (deletes) a pending course link. */
@@ -708,14 +741,14 @@ export async function setCourseLinkDisabled(
   { audit }: { audit?: PlatformAuditRow } = {},
   db: Db = getPrisma()
 ) {
-  const users = disabled ? await endLinkSessions(id, db) : [];
-  const writes: Prisma.PrismaPromise<unknown>[] = [
-    db.ltiCourseLink.update({ where: { id }, data: { disabled_at: disabled ? new Date() : null } }),
-  ];
-  if (disabled) writes.push(db.session.deleteMany({ where: { lti_course_link_id: id } }));
-  if (audit) writes.push(db.platformAuditLog.create({ data: audit }));
-  await db.$transaction(writes);
-  if (users.length) await bumpSessionEpoch(users, db);
+  await db.$transaction(async tx => {
+    await tx.ltiCourseLink.update({
+      where: { id },
+      data: { disabled_at: disabled ? new Date() : null },
+    });
+    if (disabled) await endConfinedSessions(tx, { linkId: id });
+    if (audit) await tx.platformAuditLog.create({ data: audit });
+  });
 }
 
 // ─── The owner's view and actions ─────────────────────────────────────────────
@@ -815,20 +848,19 @@ export async function unbindCourseLink(
   db: Db = getPrisma()
 ) {
   const link = await linkInClassroom(linkId, classroomId, db);
-  const users = await endLinkSessions(link.id, db);
-  await db.$transaction([
-    db.session.deleteMany({ where: { lti_course_link_id: link.id } }),
-    db.ltiCourseLink.delete({ where: { id: link.id } }),
-  ]);
-  if (users.length) await bumpSessionEpoch(users, db);
+  const endedSessions = await db.$transaction(async tx => {
+    const ended = await endConfinedSessions(tx, { linkId: link.id });
+    await tx.ltiCourseLink.delete({ where: { id: link.id } });
+    return ended;
+  });
   const audit = await recordForActor(actor, {
     classroomId,
     resourceType: 'LTI_CONNECTION',
     resourceId: link.id,
     action: 'DELETE',
-    data: { kind: 'course_link', platform_id: link.platform_id, ended_sessions: users.length },
+    data: { kind: 'course_link', platform_id: link.platform_id, ended_sessions: endedSessions },
   });
-  return { endedSessions: users.length, audit };
+  return { endedSessions, audit };
 }
 
 /** Sets a course link's `embedded` switch. Audited for `actor` when it changed. */
