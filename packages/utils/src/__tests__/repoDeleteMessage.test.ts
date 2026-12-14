@@ -167,12 +167,12 @@ describe('teamMembersSkippedNote', () => {
     const note = teamMembersSkippedNote('gone', ['grace', 'lin'], 1);
     expect(note).toBe(
       "This team's Github team was deleted or can't be reached partway through, so grace, lin " +
-        'were added in Classmoji only; the 1 added before that was added on Github.'
+        'were added in Classmoji only; 1 login reached Github before that.'
     );
     expect(note).not.toContain('nothing was changed');
     expect(teamMembersSkippedNote('gone', [], 2)).toBe(
-      "This team's Github team was deleted or can't be reached partway through; the 2 added " +
-        'before that were added on Github.'
+      "This team's Github team was deleted or can't be reached partway through; 2 logins " +
+        'reached Github before that.'
     );
   });
 });

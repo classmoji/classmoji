@@ -809,8 +809,11 @@ export const addCollaboratorsToRepo = async (payload: AddCollaboratorsToRepoTask
       const team = await ensureClassroomTeam(gitProvider, gitOrgLogin, classroom, 'ASSISTANT');
       await gitProvider.addTeamToRepo(gitOrgLogin, repoName, team.slug, TEAM_REPO_PERMISSION);
     } catch (error: unknown) {
-      // The run already stops for the student or team: that stays its reason.
-      if (!stop) throw error;
+      // The run already stops for the student or team, and that stays its
+      // reason, unless a retry or an org owner can still fix this step: a
+      // Github blip goes to the retry policy, a missing app permission to the
+      // permission message below.
+      if (!stop || isTransientGitError(error) || isAppPermissionDenied(error)) throw error;
       logger.error('Could not give the assistants team the repo', {
         repoName,
         error: error instanceof Error ? error.message : String(error),

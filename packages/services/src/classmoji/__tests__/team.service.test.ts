@@ -2602,12 +2602,34 @@ describe('teamAdmin.addTeamMembers when an add answers 404', () => {
       providerAdded: ['ada'],
       providerSkippedLogins: ['grace'],
     });
+    // The row names people by user id, never by Github login.
     expect(recordForActor.mock.calls[0][1]).toMatchObject({
-      data: { provider_skipped: 'gone', provider_skipped_logins: ['grace'] },
+      data: { provider_skipped: 'gone', provider_skipped_user_ids: ['u-3'] },
     });
+    expect(recordForActor.mock.calls[0][1].data).not.toHaveProperty('provider_skipped_logins');
   });
 
-  it('names no logins on the row when none reached Github', async () => {
+  it('lists as added in Classmoji only just the members this call put on the team', async () => {
+    twoMembers();
+    getTeamById
+      .mockResolvedValueOnce({ id: 7, slug: 'blue-team', name: 'Blue Team' })
+      .mockResolvedValueOnce(null);
+    addTeamMember.mockResolvedValueOnce(undefined).mockRejectedValueOnce(notFound());
+    // grace was already on the team: nothing was added for her.
+    addMemberToTeam.mockResolvedValueOnce({ added: true }).mockResolvedValueOnce({ added: false });
+
+    const result = await teamAdmin.addTeamMembers({
+      actor: { userId: 'u-9', role: 'OWNER', via: 'web', tool: 'web:teams.add_members' } as never,
+      classroomId: 'class-1',
+      slugOrId: 'blue-team',
+      logins: ['ada', 'grace'],
+    });
+
+    expect(result).toMatchObject({ providerAdded: ['ada'], providerSkippedLogins: [] });
+    expect(recordForActor.mock.calls[0][1].data).toMatchObject({ provider_skipped_user_ids: [] });
+  });
+
+  it('names no one on the row when no login reached Github', async () => {
     twoMembers();
     getTeamById.mockResolvedValueOnce(null);
 
@@ -2620,7 +2642,7 @@ describe('teamAdmin.addTeamMembers when an add answers 404', () => {
 
     expect(addTeamMember).not.toHaveBeenCalled();
     expect(recordForActor.mock.calls[0][1].data).toMatchObject({ provider_skipped: 'gone' });
-    expect(recordForActor.mock.calls[0][1].data).not.toHaveProperty('provider_skipped_logins');
+    expect(recordForActor.mock.calls[0][1].data).not.toHaveProperty('provider_skipped_user_ids');
   });
 
   it("fails only that login when the team is still on its slug (the 404 was the login's)", async () => {

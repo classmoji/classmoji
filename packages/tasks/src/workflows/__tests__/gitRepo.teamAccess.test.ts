@@ -126,9 +126,13 @@ describe("sharing a team repo with the team's Github team", () => {
     }
   );
 
-  it('keeps the team reason when giving the assistants the repo then fails too', async () => {
+  const githubError = (status: number, message: string) =>
+    Object.assign(new Error(message), { status });
+
+  it('keeps the team reason when the assistants step then fails for good', async () => {
     mocks.checkProviderTeam.mockResolvedValue({ state: 'gone' });
-    mocks.addTeamToRepo.mockRejectedValue(new Error('Github 502'));
+    // A 422 no retry changes.
+    mocks.addTeamToRepo.mockRejectedValue(githubError(422, 'Validation Failed'));
 
     const error = await add().then(
       () => null,
@@ -141,11 +145,32 @@ describe("sharing a team repo with the team's Github team", () => {
     expect(mocks.metadataSet).toHaveBeenCalledWith('reason', 'team_not_own');
   });
 
+  it('rethrows a Github blip in the assistants step, so the run is retried', async () => {
+    mocks.checkProviderTeam.mockResolvedValue({ state: 'gone' });
+    mocks.addTeamToRepo.mockRejectedValue(githubError(502, 'Bad Gateway'));
+
+    await expect(add()).rejects.toThrow('Bad Gateway');
+    expect(mocks.metadataSet).not.toHaveBeenCalledWith('reason', 'team_not_own');
+  });
+
+  it('answers a missing app permission in the assistants step with the permission message', async () => {
+    mocks.checkProviderTeam.mockResolvedValue({ state: 'gone' });
+    mocks.addTeamToRepo.mockRejectedValue(
+      githubError(403, 'Resource not accessible by integration')
+    );
+
+    await expect(add()).rejects.toMatchObject({ name: 'AbortTaskRunError' });
+    expect(mocks.metadataSet).toHaveBeenCalledWith('reason', 'permission_denied');
+    expect(mocks.metadataSet).not.toHaveBeenCalledWith('reason', 'team_not_own');
+  });
+
   it('fails as Github answered when only the assistants step fails', async () => {
     mocks.checkProviderTeam.mockResolvedValue({ state: 'own', slug: 'team-a', name: 'team-a' });
-    mocks.addTeamToRepo.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('Github 502'));
+    mocks.addTeamToRepo
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(githubError(502, 'Bad Gateway'));
 
-    await expect(add()).rejects.toThrow('Github 502');
+    await expect(add()).rejects.toThrow('Bad Gateway');
     expect(mocks.metadataSet).not.toHaveBeenCalled();
   });
 

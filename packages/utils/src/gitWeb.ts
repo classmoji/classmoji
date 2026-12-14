@@ -228,6 +228,9 @@ export function teamProviderSkippedNote(skipped: 'not_own' | 'gone'): string {
  * Why members were added in Classmoji only, for an add of several logins: the
  * whole call when none reached Github (`teamProviderSkippedNote`), else the
  * logins added after the team's Github team was found gone partway through.
+ * `reachedGithub` counts the logins that reached Github, a login whose
+ * Classmoji write then failed included, so the note says "reached Github",
+ * never "added".
  */
 export function teamMembersSkippedNote(
   skipped: 'not_own' | 'gone',
@@ -236,7 +239,7 @@ export function teamMembersSkippedNote(
 ): string {
   if (reachedGithub === 0) return teamProviderSkippedNote(skipped);
   const reason = `${teamProviderSkipReason(skipped)} partway through`;
-  const before = `the ${reachedGithub} added before that ${reachedGithub === 1 ? 'was' : 'were'} added on Github`;
+  const before = `${reachedGithub} ${reachedGithub === 1 ? 'login' : 'logins'} reached Github before that`;
   if (skippedLogins.length === 0) return `${reason}; ${before}.`;
   const verb = skippedLogins.length === 1 ? 'was' : 'were';
   return `${reason}, so ${skippedLogins.join(', ')} ${verb} added in Classmoji only; ${before}.`;

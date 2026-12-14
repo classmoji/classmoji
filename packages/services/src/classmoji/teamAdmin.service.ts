@@ -179,9 +179,10 @@ export interface AddTeamMembersResult {
   /** The logins added on Github (a login whose Classmoji write then failed included). */
   providerAdded: string[];
   /**
-   * The succeeded logins added in Classmoji only. All of them when the team
-   * had no Github team from the start; the ones after the 404 when its Github
-   * team went partway through (`providerAdded` then names those before it).
+   * The logins this call put on the team in Classmoji only (not those already
+   * on it). All of them when the team had no Github team from the start; the
+   * ones after the 404 when its Github team went partway through
+   * (`providerAdded` then names those that reached Github before it).
    */
   providerSkippedLogins: string[];
   audit: ServiceAudit;
@@ -1574,8 +1575,8 @@ const assertSlugFree = async ({
  * `failed` logins (as team_members_add recorded them), the `user_ids` of
  * the members this call added and, when Github was left alone,
  * `provider_skipped`; when its Github team went partway through, after some
- * logins reached it, also the `provider_skipped_logins` added in Classmoji
- * only. Nobody added (every login failed, or each was already on the team):
+ * logins reached it, also the `provider_skipped_user_ids` of the members it
+ * added in Classmoji only. Nobody added (every login failed, or each was already on the team):
  * no row.
  */
 export const addTeamMembers = async ({
@@ -1643,6 +1644,7 @@ export const addTeamMembers = async ({
   const addedUserIds: string[] = [];
   const providerAdded: string[] = [];
   const providerSkippedLogins: string[] = [];
+  const providerSkippedUserIds: string[] = [];
 
   const membersQueue = queue<string>(async login => {
     try {
@@ -1666,7 +1668,11 @@ export const addTeamMembers = async ({
       const { added } = await teamMembershipService.addMemberToTeam(team, user.id, null);
       if (added) addedUserIds.push(user.id);
       succeeded.push({ login: canonicalLogin });
-      if (!reached) providerSkippedLogins.push(canonicalLogin);
+      // Only a member this call put on the team was "added in Classmoji only".
+      if (added && !reached) {
+        providerSkippedLogins.push(canonicalLogin);
+        providerSkippedUserIds.push(user.id);
+      }
     } catch (error: unknown) {
       failed.push({
         login,
@@ -1697,7 +1703,7 @@ export const addTeamMembers = async ({
             user_ids: addedUserIds,
             ...(providerSkipped ? { provider_skipped: providerSkipped } : {}),
             ...(providerSkipped && providerAdded.length > 0
-              ? { provider_skipped_logins: providerSkippedLogins }
+              ? { provider_skipped_user_ids: providerSkippedUserIds }
               : {}),
           },
         })
