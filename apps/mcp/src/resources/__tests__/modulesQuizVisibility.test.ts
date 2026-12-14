@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@classmoji/auth/server', () => ({ assertProTier: vi.fn() }));
+// A full account: its released repository work is never NEEDS_GIT_ACCOUNT.
+vi.mock('@classmoji/services/launch-only', () => ({ isLaunchOnlyUser: async () => false }));
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {

@@ -1,8 +1,9 @@
 BEGIN;
 
--- Every MCP request reads this table and every chat turn writes it, and the
--- previous build keeps serving while this runs: the ACCESS EXCLUSIVE lock the
--- columns take must not queue unbounded behind an open transaction. A lock
+-- Every Ask Moji and quiz agent MCP request reads this table and every chat
+-- turn writes it, and the previous build keeps serving while this runs: the
+-- ACCESS EXCLUSIVE lock the columns take must not queue unbounded behind an
+-- open transaction. A lock
 -- that cannot be had within it fails the file, and the deploy, with nothing
 -- written (packages/database/README.md says how to mark it rolled back).
 SET LOCAL lock_timeout = '5s';

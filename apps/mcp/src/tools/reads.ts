@@ -168,8 +168,8 @@ export const getClassroomInfoTool = mirrorResourceTool({
   title: 'Get classroom info',
   description:
     'Classroom name, status, archive flag, sanitized settings (feature flags, model choices, ' +
-    'has_anthropic_key/has_openai_key booleans — never raw keys), your role in it, and its time ' +
-    'zone (UTC when unset). Any member.',
+    'has_anthropic_key/has_openai_key booleans — never raw keys), your role in it, its time ' +
+    "zone (UTC when unset) and learner_names (how learners see each other's names). Any member.",
 });
 
 export const getRosterTool = mirrorResourceTool({
