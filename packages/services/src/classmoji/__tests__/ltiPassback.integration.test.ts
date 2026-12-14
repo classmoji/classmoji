@@ -1126,6 +1126,81 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(await auditRows(t.id)).toHaveLength(1);
     });
 
+    // The fake platform script (scripts/lti-fake-platform.mjs) over real http
+    // on localhost: it checks the client assertion against the published tool
+    // keys and lists the score it received.
+    it('posts through the fake platform script: a verified token, the score received', async () => {
+      const { request } = await import('node:http');
+      const script = new URL('../../../../../scripts/lti-fake-platform.mjs', import.meta.url);
+      const { serve } = await import(script.href);
+      const keys = await db.ltiToolKey.findMany({ select: { kid: true, public_jwk: true } });
+      const install = await db.ltiInstall.findUniqueOrThrow({ where: { id: base.installId } });
+      const received: Record<string, unknown>[] = [];
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const server = await serve(
+        {
+          tool: 'https://tool.example.test',
+          public: base.issuer,
+          port: 0,
+          client: install.client_id,
+        },
+        {
+          toolJwks: {
+            keys: keys.map(k => ({ ...(k.public_jwk as object), kid: k.kid, alg: 'RS256' })),
+          },
+          scores: received,
+        }
+      );
+      try {
+        const port = (server.address() as { port: number }).port;
+        const agsSeams = {
+          resolveAll: async () => [{ address: '93.184.216.34', family: 4 as const }],
+          send: (
+            url: URL,
+            _pinned: unknown,
+            init: { method: string; headers: Record<string, string>; body?: string }
+          ) =>
+            new Promise((resolve, reject) => {
+              const req = request(
+                {
+                  host: '127.0.0.1',
+                  port,
+                  method: init.method,
+                  path: url.pathname + url.search,
+                  headers: init.headers,
+                },
+                res =>
+                  resolve({
+                    status: res.statusCode ?? 0,
+                    headers: res.headers,
+                    chunks: res,
+                    destroy: () => res.destroy(),
+                  })
+              );
+              req.on('error', reject);
+              if (init.body) req.write(init.body);
+              req.end();
+            }),
+        };
+        const lab = await repoAssignment();
+        const a = await student('fake-platform');
+        await submission(lab, { studentId: a }, ['🔥', '👍', '👍']);
+        const t = await target(a, lab);
+        const outcomes = await passback.syncGradePair(
+          { assignmentId: lab.assignmentId, userId: a },
+          { agsSeams: agsSeams as never, loadBlocks: loadBlocks as never }
+        );
+        expect(outcomes).toEqual([{ targetId: t.id, result: 'posted' }]);
+        expect(received).toMatchObject([
+          { lineitem: t.lineitem_url, userId: t.lms_user_id, scoreGiven: 86.7, status: 200 },
+        ]);
+        expect((await stored(t.id)).last_score_sent).toBe(86.7);
+      } finally {
+        log.mockRestore();
+        await new Promise(resolve => server.close(resolve));
+      }
+    });
+
     // One LMS refusing Classmoji's token request is that LMS's refusal: the
     // pair's targets on other LMSs are still posted.
     it('a token refusal from one LMS does not stop the targets on another', async () => {
