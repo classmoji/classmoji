@@ -1,6 +1,7 @@
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { displayUsername } from '@classmoji/utils';
+import { displayUsername, isReleased, openToStudents } from '@classmoji/utils';
 import type { Prisma, Role } from '@classmoji/database/client';
+import * as entitlementService from './entitlement.service.ts';
 
 /**
  * Resource View Service
@@ -521,7 +522,15 @@ export async function getRecentlyViewedByUser({
             module: { classroom_id: classroomId },
             is_published: includeDrafts ? undefined : true,
           },
-          select: { id: true, title: true, type: true },
+          select: {
+            id: true,
+            title: true,
+            type: true,
+            is_published: true,
+            release_at: true,
+            repository: { select: { is_published: true } },
+            form: { select: { status: true } },
+          },
         })
       : [],
     idsByKind.quiz.length
@@ -531,7 +540,11 @@ export async function getRecentlyViewedByUser({
             classroom_id: classroomId,
             status: includeDrafts ? undefined : { not: 'DRAFT' },
           },
-          select: { id: true, name: true },
+          select: {
+            id: true,
+            name: true,
+            assignment: { select: { is_published: true, release_at: true } },
+          },
         })
       : [],
     idsByKind.form.length
@@ -546,15 +559,34 @@ export async function getRecentlyViewedByUser({
       : [],
   ]);
 
+  // A student never sees a SCHEDULED assignment or quiz as a live, clickable
+  // card — the draft check above (is_published) is not the whole rule: an
+  // assignment released later than now, or a quiz whose owning assignment
+  // is, stays hidden here the same way openToStudents hides it everywhere
+  // else (Assignments page, Modules page, calendar).
+  const quizzesVisibleAnswer =
+    !includeDrafts && (assignments.length > 0 || quizzes.length > 0)
+      ? await entitlementService.quizzesVisible(classroomId)
+      : true;
+  const now = new Date();
+  const visibleAssignments = includeDrafts
+    ? assignments
+    : assignments.filter(a => openToStudents(a, now, { quizzesVisible: quizzesVisibleAnswer }));
+  const visibleQuizzes = includeDrafts
+    ? quizzes
+    : quizzes.filter(
+        q => quizzesVisibleAnswer && !!q.assignment?.is_published && isReleased(q.assignment.release_at, now)
+      );
+
   const titleByKey = new Map<string, string>();
   const assignmentTypeById = new Map<string, string>();
   for (const p of pages) titleByKey.set(`page:${p.id}`, p.title);
   for (const s of slides) titleByKey.set(`slide:${s.id}`, s.title);
-  for (const a of assignments) {
+  for (const a of visibleAssignments) {
     titleByKey.set(`assignment:${a.id}`, a.title);
     assignmentTypeById.set(a.id, a.type);
   }
-  for (const q of quizzes) titleByKey.set(`quiz:${q.id}`, q.name);
+  for (const q of visibleQuizzes) titleByKey.set(`quiz:${q.id}`, q.name);
   for (const f of forms) titleByKey.set(`form:${f.slug}`, f.title);
 
   const ctx = { rolePrefix, classSlug, pagesUrl, slidesUrl };
