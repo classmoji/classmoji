@@ -1,9 +1,7 @@
 /**
  * Sealing LTI tool keys: the private JWK opens only under the secret it was
- * sealed with, opens after BETTER_AUTH_SECRET is rotated while
- * BETTER_AUTH_SECRET_PREVIOUS holds the old value (and comes back resealed
- * under the new one), and the public development secret is never used
- * outside development and tests. The key lifecycle on a real database is in
+ * sealed with, and the public development secret is never used outside
+ * development and tests. The key lifecycle on a real database is in
  * ./ltiToolKey.integration.test.ts.
  */
 
@@ -23,27 +21,14 @@ describe('sealPrivateJwk / openPrivateJwk', () => {
     const sealed = sealPrivateJwk(JWK);
     expect(sealed).toMatch(/^v1\./);
     expect(sealed).not.toContain('private-exponent');
-    expect(openPrivateJwk(sealed)).toEqual({ jwk: JWK, resealed: null });
+    expect(openPrivateJwk(sealed)).toEqual(JWK);
   });
 
   it('refuses to open under another secret', () => {
     process.env.BETTER_AUTH_SECRET = 'secret-one-that-is-at-least-32-chars!!';
     const sealed = sealPrivateJwk(JWK);
     process.env.BETTER_AUTH_SECRET = 'secret-two-that-is-at-least-32-chars!!';
-    delete process.env.BETTER_AUTH_SECRET_PREVIOUS;
     expect(() => openPrivateJwk(sealed)).toThrow();
-  });
-
-  it('opens after a rotation through the previous secret, and reseals under the current one', () => {
-    process.env.BETTER_AUTH_SECRET = 'secret-one-that-is-at-least-32-chars!!';
-    const sealed = sealPrivateJwk(JWK);
-    process.env.BETTER_AUTH_SECRET = 'secret-two-that-is-at-least-32-chars!!';
-    process.env.BETTER_AUTH_SECRET_PREVIOUS = 'secret-one-that-is-at-least-32-chars!!';
-    const { jwk, resealed } = openPrivateJwk(sealed);
-    expect(jwk).toEqual(JWK);
-    expect(resealed).not.toBeNull();
-    delete process.env.BETTER_AUTH_SECRET_PREVIOUS;
-    expect(openPrivateJwk(resealed!)).toEqual({ jwk: JWK, resealed: null });
   });
 
   it('refuses a sealed key whose ciphertext was changed', () => {

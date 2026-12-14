@@ -9,22 +9,18 @@
  * Cloudflare Worker) can generate them. The private JWK is stored encrypted
  * (AES-256-GCM) under a key derived from BETTER_AUTH_SECRET with a label of its
  * own (`classmoji:lti-tool-key`); the public development secret is used only
- * when NODE_ENV is development or test. When BETTER_AUTH_SECRET is rotated,
- * set BETTER_AUTH_SECRET_PREVIOUS to the old value until each key has been
- * read once: a key the current secret cannot open is opened with the previous
- * one and stored again under the current one.
+ * when NODE_ENV is development or test.
  *
  * Rotation publishes the new key at once and lets it sign only after
- * TOOL_KEY_CACHE_WAIT_MS, so every LMS's cached copy of the key set has it by
- * then. The first signing read after that retires the older keys: their private
- * halves are deleted, and their public halves stay published for
- * TOOL_KEY_CACHE_WAIT_MS more.
+ * TOOL_KEY_CACHE_WAIT_MS (`signs_from`), so every LMS's cached copy of the key
+ * set has it by then. A retired key's public half stays published for
+ * TOOL_KEY_CACHE_WAIT_MS after `retired_at`.
  */
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import type { PlatformAuditRow } from '@classmoji/services/audit';
-import { exportJWK, generateKeyPair, importJWK, type JWK, type KeyLike } from 'jose';
+import { exportJWK, generateKeyPair, type JWK } from 'jose';
 
 /** How long LMS key caches get to fetch a new key before it signs. */
 export const TOOL_KEY_CACHE_WAIT_MS = 24 * 60 * 60 * 1000;
@@ -53,31 +49,20 @@ export function sealPrivateJwk(jwk: JWK, secret = currentSecret()): string {
     .join('.');
 }
 
-function openWith(sealed: string, secret: string): JWK {
+/** Opens a private JWK sealed under the current secret. */
+export function openPrivateJwk(sealed: string): JWK {
   const [version, iv, tag, data] = sealed.split('.');
   if (version !== CIPHER_VERSION || !iv || !tag || data === undefined) {
     throw new Error('Unrecognized sealed tool key');
   }
-  const decipher = createDecipheriv('aes-256-gcm', cipherKey(secret), Buffer.from(iv, 'base64url'));
+  const decipher = createDecipheriv(
+    'aes-256-gcm',
+    cipherKey(currentSecret()),
+    Buffer.from(iv, 'base64url')
+  );
   decipher.setAuthTag(Buffer.from(tag, 'base64url'));
   const plain = Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]);
   return JSON.parse(plain.toString('utf8')) as JWK;
-}
-
-/**
- * Opens a sealed private JWK: with the current secret, else with
- * BETTER_AUTH_SECRET_PREVIOUS (`resealed` then holds it sealed under the
- * current secret, for the caller to store).
- */
-export function openPrivateJwk(sealed: string): { jwk: JWK; resealed: string | null } {
-  try {
-    return { jwk: openWith(sealed, currentSecret()), resealed: null };
-  } catch (error) {
-    const previous = process.env.BETTER_AUTH_SECRET_PREVIOUS;
-    if (!previous) throw error;
-    const jwk = openWith(sealed, previous);
-    return { jwk, resealed: sealPrivateJwk(jwk) };
-  }
 }
 
 /** The public members of an RSA JWK, as published. */
@@ -178,32 +163,4 @@ export async function publishedJwks(
     select: { kid: true, public_jwk: true },
   });
   return { keys: rows.map(row => publicMembers(row.public_jwk as unknown as JWK, row.kid)) };
-}
-
-/**
- * The key Classmoji signs with now: the newest one whose `signs_from` has
- * passed. Retires every older key (deletes its private half) once a newer one
- * signs. Null when no key can sign.
- */
-export async function signingToolKey(
-  now = new Date(),
-  db: ToolKeyDb = getPrisma()
-): Promise<{ kid: string; key: KeyLike | Uint8Array } | null> {
-  const row = await db.ltiToolKey.findFirst({
-    where: { private_key: { not: null }, retired_at: null, signs_from: { lte: now } },
-    orderBy: { signs_from: 'desc' },
-  });
-  if (!row?.private_key) return null;
-  await db.ltiToolKey.updateMany({
-    where: { id: { not: row.id }, retired_at: null, signs_from: { lt: row.signs_from } },
-    data: { private_key: null, retired_at: now },
-  });
-  const { jwk, resealed } = openPrivateJwk(row.private_key);
-  if (resealed) {
-    await db.ltiToolKey.updateMany({
-      where: { id: row.id, private_key: row.private_key },
-      data: { private_key: resealed },
-    });
-  }
-  return { kid: row.kid, key: await importJWK(jwk, 'RS256') };
 }
