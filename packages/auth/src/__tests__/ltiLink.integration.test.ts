@@ -251,15 +251,16 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
   });
 
-  describe('the create path', () => {
-    const signUp = (jar: Jar, stateId: string, email: string) =>
-      h.postJson(jar, '/sign-up/email', {
-        email,
-        password: PASSWORD,
-        name: 'New Learner',
-        callbackURL: `/lti/link?state=${stateId}`,
-      });
+  /** better-auth's email sign-up from the link screen (the create path). */
+  const signUp = (jar: Jar, stateId: string, email: string) =>
+    h.postJson(jar, '/sign-up/email', {
+      email,
+      password: PASSWORD,
+      name: 'New Learner',
+      callbackURL: `/lti/link?state=${stateId}`,
+    });
 
+  describe('the create path', () => {
     it('an email sign-up, then one code: verifies, finishes the account and links it', async () => {
       const sub = await learner();
       const { jar, stateId, nonce } = await toLinkScreen(sub);
@@ -480,6 +481,199 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       );
       expect(existing.status).toBe(missing.status);
       expect(await existing.text()).toBe(await missing.text());
+    });
+  });
+
+  describe('the create path never finishes an account someone has used', () => {
+    let clientId = '';
+
+    beforeAll(async () => {
+      clientId = `lti-link-test-${randomBytes(4).toString('hex')}`;
+      await db.oauthClient.create({ data: { clientId, name: 'An MCP client', scopes: [] } });
+    });
+
+    afterAll(async () => {
+      if (clientId) await db.oauthClient.deleteMany({ where: { clientId } });
+    });
+
+    // What an MCP client connected through the authorization server leaves.
+    const appConnection = {
+      consent: (userId: string) =>
+        db.oauthConsent.create({ data: { clientId, userId, scopes: ['openid'] } }),
+      refreshToken: (userId: string) =>
+        db.oauthRefreshToken.create({
+          data: {
+            clientId,
+            userId,
+            token: `rt-${randomUUID()}`,
+            expiresAt: new Date(Date.now() + 86_400_000),
+          },
+        }),
+      accessToken: (userId: string) =>
+        db.oauthAccessToken.create({
+          data: {
+            clientId,
+            userId,
+            token: `at-${randomUUID()}`,
+            expiresAt: new Date(Date.now() + 3_600_000),
+          },
+        }),
+    };
+
+    /** A real sign-in's session (better-auth's own create, so its hooks run), then signed out. */
+    async function signedInOnce(userId: string) {
+      const ctx = await server.auth.$context;
+      const session = await ctx.internalAdapter.createSession(userId);
+      await vi.waitFor(async () => {
+        const row = await db.user.findUniqueOrThrow({ where: { id: userId } });
+        if (!row.first_sign_in_at) throw new Error('first sign-in not recorded yet');
+      });
+      await ctx.internalAdapter.deleteSession(session.token);
+    }
+
+    /** The learner's create path for the account's address: whether a code went out and it finished. */
+    async function learnerSignsUp(email: string) {
+      const sub = await learner();
+      const { jar, stateId } = await toLinkScreen(sub);
+      expect((await signUp(jar, stateId, email)).status).toBe(200);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      await new Promise(resolve => setTimeout(resolve, 300));
+      const code = lastCodeTo(email);
+      const verify = await h.postJson(jar, '/lti/link/code/verify', {
+        state: stateId,
+        code: code ?? '00000000',
+      });
+      return { code, verify: await json(verify), sub };
+    }
+
+    it('the takeover: an unverified account its maker used, then stripped by the learner’s sign-up, is never finished', async () => {
+      // The attacker: an unverified password account at the learner's address,
+      // a sign-in (a Github identity reporting that address, since unlinked),
+      // an MCP client connected, a Gitlab connection, a subscription, a
+      // Stripe customer; then signed out. Only the password is left as a
+      // sign-in method, so the learner's sign-up strips it.
+      const attacker = await account({ verified: false });
+      await db.user.update({ where: { id: attacker.id }, data: { name: 'Attacker' } });
+      await signedInOnce(attacker.id);
+      await appConnection.consent(attacker.id);
+      await appConnection.refreshToken(attacker.id);
+      await appConnection.accessToken(attacker.id);
+      await db.gitLabConnection.create({
+        data: {
+          user_id: attacker.id,
+          gitlab_user_id: `gl-${randomUUID()}`,
+          gitlab_username: 'attacker',
+          access_token: 'sealed',
+        },
+      });
+      await db.subscription.create({ data: { user_id: attacker.id, tier: 'FREE' } });
+      await db.user.update({
+        where: { id: attacker.id },
+        data: { stripe_customer_id: `cus_${randomBytes(6).toString('hex')}` },
+      });
+
+      const { code, verify, sub } = await learnerSignsUp(attacker.email!);
+      // The sign-up stripped the password; nothing was sent or finished.
+      expect(await db.account.count({ where: { user_id: attacker.id } })).toBe(0);
+      expect(code).toBeNull();
+      expect(verify.redirect).toBeUndefined();
+      const after = await db.user.findUniqueOrThrow({ where: { id: attacker.id } });
+      expect(after.emailVerified).toBe(false);
+      const key = await h.userKey(install.platform, sub);
+      expect(
+        await db.ltiClassroomIdentity.count({ where: { user_key: key, user_id: attacker.id } })
+      ).toBe(0);
+      expect(
+        await db.account.count({ where: { user_id: attacker.id, provider_id: 'lti-linked' } })
+      ).toBe(0);
+    });
+
+    // Each trace alone keeps a stripped account from being finished.
+    const traces: [string, (userId: string) => Promise<unknown>][] = [
+      ['a past sign-in', signedInOnce],
+      ['an OAuth consent', id => appConnection.consent(id)],
+      ['an OAuth refresh token', id => appConnection.refreshToken(id)],
+      ['an OAuth access token', id => appConnection.accessToken(id)],
+      [
+        'an internal agent token',
+        id =>
+          db.mcpInternalToken.create({
+            data: {
+              user_id: id,
+              token_hash: `h-${randomUUID()}`,
+              client_id: 'classmoji-ask-moji',
+              scopes: [],
+              expires_at: new Date(Date.now() + 60_000),
+            },
+          }),
+      ],
+      [
+        'a Gitlab connection',
+        id =>
+          db.gitLabConnection.create({
+            data: {
+              user_id: id,
+              gitlab_user_id: `gl-${randomUUID()}`,
+              gitlab_username: 'someone',
+              access_token: 'sealed',
+            },
+          }),
+      ],
+      ['a subscription', id => db.subscription.create({ data: { user_id: id, tier: 'FREE' } })],
+      [
+        'a Stripe customer',
+        id =>
+          db.user.update({
+            where: { id },
+            data: { stripe_customer_id: `cus_${randomBytes(6).toString('hex')}` },
+          }),
+      ],
+    ];
+    for (const [label, leave] of traces) {
+      it(`a stripped account with ${label} gets no code and is never finished`, async () => {
+        const holder = await account({ verified: false });
+        await leave(holder.id);
+        const { code, verify } = await learnerSignsUp(holder.email!);
+        expect(code).toBeNull();
+        expect(verify.redirect).toBeUndefined();
+        expect((await db.user.findUniqueOrThrow({ where: { id: holder.id } })).emailVerified).toBe(
+          false
+        );
+      });
+    }
+
+    it('a trace left after the code went out refuses the finish (checked again when verifying)', async () => {
+      const holder = await account({ verified: false });
+      const sub = await learner();
+      const { jar, stateId } = await toLinkScreen(sub);
+      expect((await signUp(jar, stateId, holder.email!)).status).toBe(200);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const code = await codeSentTo(holder.email!);
+      await appConnection.consent(holder.id);
+      const verify = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
+      );
+      expect(verify.redirect).toBeUndefined();
+      expect((await db.user.findUniqueOrThrow({ where: { id: holder.id } })).emailVerified).toBe(
+        false
+      );
+    });
+
+    it('a stripped account the learner finishes takes the name the learner typed, not its maker’s', async () => {
+      const holder = await account({ verified: false });
+      await db.user.update({ where: { id: holder.id }, data: { name: 'Someone Else' } });
+      const sub = await learner();
+      const { jar, stateId } = await toLinkScreen(sub);
+      expect((await signUp(jar, stateId, holder.email!)).status).toBe(200);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const code = await codeSentTo(holder.email!);
+      const opened = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
+      );
+      expect(String(opened.redirect)).toMatch(/^\/student\//);
+      const after = await db.user.findUniqueOrThrow({ where: { id: holder.id } });
+      expect(after.emailVerified).toBe(true);
+      expect(after.name).toBe('New Learner');
     });
   });
 

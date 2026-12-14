@@ -49,7 +49,7 @@ import {
   checkAddressCode,
   sendAddressCode,
 } from './addressCode.service.ts';
-import { recordForActor } from './audit.service.ts';
+import { recordForActor, recordPlatformAudit } from './audit.service.ts';
 import { linkNoticeEmail } from './authEmail.service.ts';
 import type { LaunchClaims } from './ltiClaims.ts';
 import {
@@ -87,6 +87,8 @@ export interface LinkState extends Record<string, unknown> {
   verifiedUserId?: string;
   /** The address a sign-up on this link screen typed (lower case): the create path. */
   typedAddress?: string;
+  /** The name that sign-up typed: the finished account's name. */
+  typedName?: string;
   /** The account that sign-up made (`user.create.after`), when it made one. */
   createdUserId?: string;
   /**
@@ -609,16 +611,21 @@ async function sendLinkNotices(state: LinkState, account: Candidate, db: Db) {
 
 const normalizeAddress = (address: string) => address.trim().toLowerCase();
 
+/** The longest name the create path keeps from a sign-up. */
+const TYPED_NAME_MAX = 200;
+
 /**
- * Records the address an email sign-up on this link screen typed (before the
- * sign-up runs; better-auth answers it the same whether or not an account
- * holds it). False when the state is gone or the address is not one.
+ * Records the address (and the name) an email sign-up on this link screen
+ * typed, before the sign-up runs; better-auth answers it the same whether or
+ * not an account holds the address. False when the state is gone or the
+ * address is not one.
  */
 export async function noteTypedAddress(
   stateId: string,
   nonce: string,
   address: unknown,
-  db: Db = getPrisma()
+  db: Db = getPrisma(),
+  name?: unknown
 ): Promise<boolean> {
   if (typeof address !== 'string' || address.length > 320 || !address.includes('@')) return false;
   const state = await readLink(stateId, nonce, db);
@@ -626,9 +633,14 @@ export async function noteTypedAddress(
   const typedAddress = normalizeAddress(address);
   const sameAddress = typedAddress === state.typedAddress;
   const resetUserId = await passwordOnlyHolder(typedAddress, db);
+  const typedName =
+    typeof name === 'string' && name.trim() && name.trim().length <= TYPED_NAME_MAX
+      ? name.trim()
+      : undefined;
   const next: LinkState = {
     ...state,
     typedAddress,
+    typedName,
     // A second sign-up for the same address makes no account (it resets the
     // first one's password): the account this state made stays its own.
     createdUserId: sameAddress ? state.createdUserId : undefined,
@@ -682,15 +694,20 @@ async function passwordOnlyHolder(address: string, db: Db): Promise<string | und
 }
 
 /**
- * Whether the create path may finish this unverified account, with no session
- * and no membership:
+ * Whether the create path may finish this unverified account:
  *  - the one this state's sign-up made (`noteCreatedUser`), with no sign-in
  *    method but its password (or none, once a second sign-up reset it);
  *  - the password-only one this state's sign-up found at the address
  *    (`passwordOnlyHolder`), once that sign-up removed its password: no
  *    sign-in method at all, so whoever set that password has no way in.
- * Any other unverified account holding the address (one made elsewhere, by
- * anyone, with any sign-in method) is never finished here.
+ * Either way, only an account nobody has used: never signed in
+ * (`first_sign_in_at`, set by every real sign-in), no session, no
+ * membership, no app connection (an OAuth consent, refresh or access token,
+ * or an internal agent token), no Gitlab connection, no subscription and no
+ * Stripe customer. Whoever made an account that has any of these could keep
+ * acting as it once it is finished. Any other unverified account holding the
+ * address (one made elsewhere, by anyone, with any sign-in method) is never
+ * finished here.
  */
 async function finishable(
   userId: string,
@@ -700,12 +717,39 @@ async function finishable(
   const own = state.createdUserId === userId;
   const reset = state.resetUserId === userId;
   if (!own && !reset) return false;
-  const [accounts, sessions, memberships] = await Promise.all([
+  const [
+    user,
+    accounts,
+    sessions,
+    memberships,
+    consents,
+    refreshTokens,
+    accessTokens,
+    agentTokens,
+    gitlab,
+    subscriptions,
+  ] = await Promise.all([
+    db.user.findUnique({
+      where: { id: userId },
+      select: { first_sign_in_at: true, stripe_customer_id: true },
+    }),
     db.account.findMany({ where: { user_id: userId }, select: { provider_id: true } }),
     db.session.count({ where: { user_id: userId } }),
     db.classroomMembership.count({ where: { user_id: userId } }),
+    db.oauthConsent.count({ where: { userId } }),
+    db.oauthRefreshToken.count({ where: { userId } }),
+    db.oauthAccessToken.count({ where: { userId } }),
+    db.mcpInternalToken.count({ where: { user_id: userId } }),
+    db.gitLabConnection.count({ where: { user_id: userId } }),
+    db.subscription.count({ where: { user_id: userId } }),
   ]);
-  if (sessions > 0 || memberships > 0) return false;
+  if (!user || user.first_sign_in_at || user.stripe_customer_id) return false;
+  if (
+    sessions + memberships + consents + refreshTokens + accessTokens + agentTokens + gitlab > 0 ||
+    subscriptions > 0
+  ) {
+    return false;
+  }
   if (own) return accounts.every(account => account.provider_id === 'credential');
   return accounts.length === 0;
 }
@@ -848,28 +892,61 @@ export async function verifyCreateCode(
     mode: 'consume',
   });
   if (!check.ok) return { refused: 'wrong_code' };
-  const finished = await db.$transaction(async tx => {
+  type Finish = { done: false } | { done: true; ended: Record<string, number> };
+  const finished = await db.$transaction(async (tx): Promise<Finish> => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
     const row = await tx.user.findUnique({
       where: { id: user.id },
       select: { email: true, emailVerified: true, lti_created_at: true },
     });
-    if (!row || row.lti_created_at || !row.email) return false;
-    if (normalizeAddress(row.email) !== state.typedAddress) return false;
+    if (!row || row.lti_created_at || !row.email) return { done: false };
+    if (normalizeAddress(row.email) !== state.typedAddress) return { done: false };
     const other = await tx.user.findFirst({
       where: { email: equalsIgnoringCase(state.typedAddress!), NOT: { id: user.id } },
       select: { id: true },
     });
-    if (other) return false;
-    if (row.emailVerified || !(await finishable(user.id, state, tx))) return false;
-    await tx.user.update({ where: { id: user.id }, data: { emailVerified: true } });
-    if ((await tx.subscription.count({ where: { user_id: user.id } })) === 0) {
-      await tx.subscription.create({ data: { id: randomUUID(), tier: 'FREE', user_id: user.id } });
-    }
+    if (other) return { done: false };
+    if (row.emailVerified || !(await finishable(user.id, state, tx))) return { done: false };
+    // Checked above under the row lock; ended here too, in the same
+    // transaction, as `revokeOAuthGrants` ends them: no app or Gitlab
+    // connection made before the finish outlives it.
+    const [refreshTokens, accessTokens, consents, agentTokens, gitlabConnections] =
+      await Promise.all([
+        tx.oauthRefreshToken.deleteMany({ where: { userId: user.id } }),
+        tx.oauthAccessToken.deleteMany({ where: { userId: user.id } }),
+        tx.oauthConsent.deleteMany({ where: { userId: user.id } }),
+        tx.mcpInternalToken.deleteMany({ where: { user_id: user.id } }),
+        tx.gitLabConnection.deleteMany({ where: { user_id: user.id } }),
+      ]);
+    // The name this sign-up typed: a stripped account's name, set by whoever
+    // made it, does not carry over (registration, which asks for a name,
+    // is skipped once the address is verified).
+    const name = state.typedName ?? (state.resetUserId === user.id ? null : undefined);
+    await tx.user.update({ where: { id: user.id }, data: { emailVerified: true, name } });
+    await tx.subscription.create({ data: { id: randomUUID(), tier: 'FREE', user_id: user.id } });
     await burnPendingAddressCodes(user.id, tx);
-    return true;
+    return {
+      done: true,
+      ended: {
+        refreshTokens: refreshTokens.count,
+        accessTokens: accessTokens.count,
+        consents: consents.count,
+        agentTokens: agentTokens.count,
+        gitlabConnections: gitlabConnections.count,
+      },
+    };
   });
-  if (!finished) return { refused: 'address_taken' };
+  if (!finished.done) return { refused: 'address_taken' };
+  if (Object.values(finished.ended).some(count => count > 0)) {
+    await recordPlatformAudit({
+      actor_id: null,
+      action: 'oauth_grants.revoke',
+      target_type: 'user',
+      target_id: user.id,
+      classroom_id: null,
+      data: { tool: 'lti:link.finish', reason: 'lti_link_finish', ...finished.ended },
+    });
+  }
   const next: LinkState = { ...state, verifiedUserId: user.id };
   if (!(await rewriteState('link', stateId, nonce, next, db))) return { refused: 'expired' };
   return pairAndOpen({ stateId, nonce, state: next, candidate: user, token, ip, userAgent }, db);

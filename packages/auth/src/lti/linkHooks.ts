@@ -85,11 +85,13 @@ export async function linkSignInRule(ctx: RuleContext) {
   if (ctx.path && OAUTH_SIGN_IN_PATHS.has(ctx.path)) {
     await addOAuthServerContext({ ltiLink: stateId });
   }
-  // The create path: the state keeps the address the sign-up typed (the
-  // sign-up itself answers as it always does).
+  // The create path: the state keeps the address and name the sign-up typed
+  // (the sign-up itself answers as it always does).
   if (ctx.path === '/sign-up/email') {
-    const email = (ctx.body as { email?: unknown } | undefined)?.email;
-    if (!(await ltiLink.noteTypedAddress(stateId, cookie.nonce, email))) {
+    const body = ctx.body as { email?: unknown; name?: unknown } | undefined;
+    if (
+      !(await ltiLink.noteTypedAddress(stateId, cookie.nonce, body?.email, undefined, body?.name))
+    ) {
       throw new APIError('FORBIDDEN', { message: LINK_EXPIRED_MESSAGE });
     }
   }
