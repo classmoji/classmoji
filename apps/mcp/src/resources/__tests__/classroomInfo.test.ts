@@ -34,10 +34,11 @@ const ctx = {
 
 describe('classroom-info', () => {
   it('names the learner-name mode in force beside the stored setting', async () => {
-    const out = (await classroomInfoResource.handler({ org: 'org', slug: 'w26' }, ctx)) as Record<
-      string,
-      unknown
-    >;
+    const out = (await classroomInfoResource.handler(
+      { org: 'org', slug: 'w26' },
+      ctx,
+      new URL('classmoji://classroom/org/w26/info')
+    )) as Record<string, unknown>;
     expect(learnerNameMode).toHaveBeenCalledWith('class-1');
     expect(out.learner_names).toBe('first_initial');
     expect((out.settings as Record<string, unknown>).learner_name_display).toBeNull();

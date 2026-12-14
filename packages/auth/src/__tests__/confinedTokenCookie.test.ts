@@ -4,9 +4,21 @@
  * signature of this deployment's secret.
  */
 import { createHmac } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
-import { requestSessionTokens, tokenOfSignedValue } from '../lti/confinedHooks.ts';
-import { AUTH_SECRET, COOKIE_PREFIX } from '../secret.ts';
+import { describe, expect, it, vi } from 'vitest';
+
+// Every token the rule asks about names a confined session row.
+vi.mock('@classmoji/database', () => ({
+  default: () => ({
+    session: {
+      findMany: async ({ where }: { where: { token: { in: string[] } } }) =>
+        where.token.in.map(token => ({ token })),
+    },
+  }),
+}));
+
+const { confinedPathRule, requestSessionTokens, tokenOfSignedValue } =
+  await import('../lti/confinedHooks.ts');
+const { AUTH_SECRET, COOKIE_PREFIX } = await import('../secret.ts');
 
 const TOKEN = 'AbCdEfGhIjKlMnOpQrStUvWx';
 const sign = (token: string, secret = AUTH_SECRET) =>
@@ -42,5 +54,21 @@ describe('requestSessionTokens', () => {
     expect(requestSessionTokens(headers, AUTH_SECRET)).toEqual([other, TOKEN]);
     // Under another secret (the one better-auth signs with, if rotated) none count.
     expect(requestSessionTokens(headers, 'rotated-secret')).toEqual([]);
+  });
+});
+
+describe('confinedPathRule', () => {
+  const request = (secret: string) => ({
+    path: '/update-user',
+    headers: new Headers({ cookie: `${COOKIE_PREFIX}.session_token=${sign(TOKEN, secret)}` }),
+  });
+
+  it("checks signatures with better-auth's own secret (ctx.context.secret)", async () => {
+    await expect(
+      confinedPathRule({ ...request('rotated-secret'), context: { secret: 'rotated-secret' } })
+    ).rejects.toThrow();
+    await expect(
+      confinedPathRule({ ...request(AUTH_SECRET), context: { secret: 'rotated-secret' } })
+    ).resolves.toBeUndefined();
   });
 });
