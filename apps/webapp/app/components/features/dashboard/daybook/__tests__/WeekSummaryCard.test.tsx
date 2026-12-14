@@ -65,7 +65,9 @@ const render = ({
         weekOpenings={[]}
         weekStart="2026-11-29"
         serverToday="2026-12-01"
-        generateSummary={now => generateWeekSummary(coursework, recentlyGraded, calendarEvents, now)}
+        generateSummary={now =>
+          generateWeekSummary(coursework, recentlyGraded, calendarEvents, [], now)
+        }
         {...props}
       />
     </MemoryRouter>
@@ -73,7 +75,7 @@ const render = ({
 
 describe('WeekSummaryCard', () => {
   it('falls back to a quiet-state sentence when nothing qualifies', () => {
-    expect(render()).toContain('Nothing new to flag this week.');
+    expect(render()).toContain('Nothing new happening this week.');
   });
 
   it('uses serverToday as the clause anchor, regardless of the real current date', () => {

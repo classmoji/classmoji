@@ -42,7 +42,8 @@ const text = (clause: WeekSummaryClause) => clause.segments.map(s => s.text).joi
 const generate = (
   queue: AssistantQueueItem[] = [],
   openRegradeRequests: AssistantRegradeRequestItem[] = [],
-  calendarEvents: WeekEvent[] = []
+  calendarEvents: WeekEvent[] = [],
+  hasPastDueAssignment = false
 ) =>
   generateAssistantWeekSummary(
     queue,
@@ -50,6 +51,7 @@ const generate = (
     calendarEvents,
     GRADING_HREF,
     REGRADE_HREF,
+    hasPastDueAssignment,
     NOW
   );
 
@@ -126,5 +128,20 @@ describe('generateAssistantWeekSummary', () => {
     const { clauses } = generate([], [regradeItem()]);
     const clause = clauses.find(c => text(c).includes('regrade request'))!;
     expect(text(clause)).toBe('There is 1 open regrade request on your assignments.');
+  });
+
+  it('says "all caught up" when the queue is empty but something has been due', () => {
+    const { clauses } = generate([], [], [], true);
+    expect(clauses.some(c => text(c) === "You're all caught up on grading—nice job! ✨")).toBe(true);
+  });
+
+  it('says nothing about grading when the queue is empty and nothing has been due yet', () => {
+    const { clauses } = generate([], [], [], false);
+    expect(clauses.some(c => text(c).toLowerCase().includes('caught up'))).toBe(false);
+  });
+
+  it('omits "all caught up" when the queue itself has work', () => {
+    const { clauses } = generate([queueItem()], [], [], true);
+    expect(clauses.some(c => text(c).includes('caught up'))).toBe(false);
   });
 });

@@ -47,38 +47,12 @@ export const chooseClauses = (candidates: WeekSummaryClause[]): WeekSummaryClaus
 };
 
 /**
- * Today-in-class (lead sentence, no button): today's lecture/lab, else
- * tomorrow's — never further out, and never attached to an assessment. Every
- * role's summary leads with this, since it's the one fact true of the
- * classroom itself, not of the viewer's role.
- */
-export const meetingClause = (
-  calendarEvents: WeekEvent[],
-  today: Dayjs
-): WeekSummaryClause | null => {
-  const tomorrow = today.add(1, 'day');
-  const meetingEvents = calendarEvents
-    .filter(e => e.event_type && MEETING_TYPES.has(e.event_type))
-    .sort((a, b) => dayjs(a.start_time).valueOf() - dayjs(b.start_time).valueOf());
-  const meetingToday = meetingEvents.find(e => dayOf(e.start_time).isSame(today, 'day'));
-  const meetingTomorrow = meetingEvents.find(e => dayOf(e.start_time).isSame(tomorrow, 'day'));
-  const meeting = meetingToday ?? meetingTomorrow;
-  if (!meeting) return null;
-  const when = meeting === meetingToday ? 'today' : 'tomorrow';
-  return {
-    segments: [plain("We're covering "), strong(meeting.title), plain(` ${when} in class.`)],
-    chip: null,
-  };
-};
-
-/**
- * The staff lead sentence (assistants, teachers and owners): the nearest
- * upcoming lecture/lab anywhere in the rest of this week, not just today or
- * tomorrow — a teaching-team member plans further ahead than a student does,
- * so the summary should still name what's being covered even on a day with
- * no class of its own. `endOfWeek` is the week's own Saturday end-of-day
- * (`startOfWeek(now).add(6, 'day').endOf('day')`, same boundary every other
- * "due this week" check in these generators uses).
+ * The lead sentence every role's summary uses: the nearest upcoming
+ * lecture/lab anywhere in the rest of this week, not just today or
+ * tomorrow — a person planning their week wants to know what's covered even
+ * on a day with no class of its own. `endOfWeek` is the week's own Saturday
+ * end-of-day (`startOfWeek(now).add(6, 'day').endOf('day')`, same boundary
+ * every other "due this week" check in these generators uses).
  */
 export const weekMeetingClause = (
   calendarEvents: WeekEvent[],

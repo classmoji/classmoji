@@ -337,6 +337,7 @@ describe('buildDaybook — unpublished card', () => {
     title: 'Quiz 3',
     href: '/admin/cs31/assignments/a1',
     deadline: '2026-12-03T23:59:00',
+    reason: 'due',
     ...overrides,
   });
 
@@ -350,6 +351,30 @@ describe('buildDaybook — unpublished card', () => {
         href: '/admin/cs31/assignments/a1',
         relativeDay: 'Thursday',
         deadline: '2026-12-03T23:59:00',
+        reason: 'due',
+      },
+    ]);
+  });
+
+  it('places an unpublished item scheduled to open this week, phrased as "opening" not "due"', () => {
+    const result = buildDaybook(
+      [],
+      [],
+      [],
+      false,
+      NOW,
+      [],
+      [item({ deadline: '2026-12-04T09:00:00', reason: 'opening' })]
+    );
+    expect(findRow(result.rows, '2026-12-04').assignments).toEqual([
+      {
+        kind: 'unpublished',
+        assignmentId: 'a1',
+        title: 'Quiz 3',
+        href: '/admin/cs31/assignments/a1',
+        relativeDay: 'Friday',
+        deadline: '2026-12-04T09:00:00',
+        reason: 'opening',
       },
     ]);
   });

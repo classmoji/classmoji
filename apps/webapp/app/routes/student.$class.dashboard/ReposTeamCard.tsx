@@ -108,7 +108,7 @@ type TeamRow =
   | { kind: 'needs'; needsTeam: SelfFormedNeedsTeam }
   | { kind: 'team'; team: TeamSummary };
 
-const teamHref = (classSlug: string, moduleSlug: string | null) =>
+export const teamHref = (classSlug: string, moduleSlug: string | null) =>
   moduleSlug ? `/student/${classSlug}/repos/${moduleSlug}/team` : `/student/${classSlug}/modules`;
 
 /**

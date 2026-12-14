@@ -9,7 +9,8 @@ import {
   IconFolder,
   IconListCheck,
 } from '@tabler/icons-react';
-import { Panel, Pill } from '@classmoji/ui-components';
+import { Panel } from '@classmoji/ui-components';
+import type { PillHue } from '@classmoji/ui-components';
 import { useHydrated } from '~/hooks/useHydrated';
 import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import ResourceLink, {
@@ -43,6 +44,15 @@ interface DaybookSpineProps {
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * A card header's label — `Pill`'s own text size/weight and hue color, with
+ * no fill. A filled pill here read as a status (confusable with the
+ * Submitted/Not submitted pill a `due` card shows right below it), so the
+ * header is plain colored text instead.
+ */
+const cardLabelClass = (hue: PillHue) =>
+  `inline-flex items-center gap-1 self-start text-xs font-normal event-ink-${hue}`;
 
 const RESOURCE_KIND_ORDER: Record<CalendarResource['kind'], number> = {
   slide: 0,
@@ -82,10 +92,11 @@ const ContentCardView = ({
     return (
       <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
         <div className="flex items-center gap-1.5">
-          <Pill hue={meta.hue}>
+          <span className={cardLabelClass(meta.hue)}>
             <MeetingIcon size={12} strokeWidth={2.5} />
             {cap(card.meetingType.toLowerCase())}
-          </Pill>
+          </span>
+          <span className="text-xs text-ink-3">•</span>
           <span className="text-xs text-ink-3">{compactTime(card.startTime)}</span>
         </div>
         <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
@@ -110,10 +121,10 @@ const ContentCardView = ({
   if (card.kind === 'assessment') {
     return (
       <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
-        <Pill hue="honey" className="self-start">
+        <span className={cardLabelClass('honey')}>
           <IconClipboardCheck size={12} strokeWidth={2.5} />
           Assessment
-        </Pill>
+        </span>
         <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
         <p className="text-xs text-ink-3">
           {compactTime(card.startTime)}
@@ -154,10 +165,10 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
   if (card.kind === 'due') {
     return (
       <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
-        <Pill hue="rose" className="self-start">
+        <span className={cardLabelClass('rose')}>
           <IconAlarm size={12} strokeWidth={2.5} />
           Due
-        </Pill>
+        </span>
         {card.href ? (
           // `!text-ink-2`: a real Link renders an <a>, and antd's own
           // unlayered `a { color }` beats a plain Tailwind utility
@@ -188,10 +199,10 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
   if (card.kind === 'out') {
     return (
       <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
-        <Pill hue="indigo" className="self-start">
+        <span className={cardLabelClass('indigo')}>
           <IconListCheck size={12} strokeWidth={2.5} />
           Out
-        </Pill>
+        </span>
         {card.href ? (
           <Link
             to={card.href}
@@ -230,15 +241,15 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
     );
   }
 
-  // 'unpublished' — OWNER only: a quiz/form/repo assignment due this week
-  // that no student can see yet. The title links to the owner's assignment
-  // editor, the one place that can fix it.
+  // 'unpublished' — OWNER only: a quiz/form/repo assignment due, or
+  // scheduled to open, this week that no student can see yet. The title
+  // links to the owner's assignment editor, the one place that can fix it.
   return (
     <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
-      <Pill hue="amber" className="self-start">
+      <span className={cardLabelClass('amber')}>
         <IconEyeOff size={12} strokeWidth={2.5} />
         Not published
-      </Pill>
+      </span>
       {card.href ? (
         <Link
           to={card.href}
@@ -249,7 +260,9 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
       ) : (
         <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
       )}
-      <p className="text-xs text-ink-3">Due {card.relativeDay}</p>
+      <p className="text-xs text-ink-3">
+        {card.reason === 'opening' ? 'Opens' : 'Due'} {card.relativeDay}
+      </p>
     </Panel>
   );
 };

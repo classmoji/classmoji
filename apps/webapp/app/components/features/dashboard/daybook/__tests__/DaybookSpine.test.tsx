@@ -128,11 +128,29 @@ describe('DaybookSpine — rendering', () => {
           title: 'Quiz 3',
           href: '/admin/cs31/assignments/a2',
           deadline: '2026-12-01T23:59:00',
+          reason: 'due',
         },
       ],
     });
     expect(html).toContain('Not published');
     expect(html).toContain('Quiz 3');
     expect(html).toContain('href="/admin/cs31/assignments/a2"');
+    expect(html).toContain('Due');
+  });
+
+  it('phrases an unpublished item scheduled to open this week as "Opens", not "Due"', () => {
+    const html = render({
+      unpublishedSoon: [
+        {
+          assignmentId: 'a3',
+          title: 'Lab 7',
+          href: '/admin/cs31/assignments/a3',
+          deadline: '2026-12-01T09:00:00',
+          reason: 'opening',
+        },
+      ],
+    });
+    expect(html).toContain('Opens');
+    expect(html).not.toContain('>Due');
   });
 });

@@ -2,7 +2,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import { dayOf, relativeDayPhrase, startOfWeek } from './week';
 import type { WeekEvent } from './WeeklyCalendarCard';
-import { assessmentClause, chooseClauses, meetingClause, plain, strong } from './weekSummaryShared';
+import { assessmentClause, chooseClauses, plain, strong, weekMeetingClause } from './weekSummaryShared';
 
 /**
  * The "This week in {class}" generated paragraph above the daybook spine.
@@ -26,6 +26,12 @@ export interface RecentlyGradedItem {
   title: string;
   gradedAt: string | Date | null;
   href: string | null;
+}
+
+/** A self-formed module the student hasn't joined or started a team for yet — see `ReposTeamCard.tsx`'s `SelfFormedNeedsTeam`. */
+export interface NeedsTeamItem {
+  moduleTitle: string;
+  href: string;
 }
 
 /**
@@ -55,6 +61,7 @@ export const generateWeekSummary = (
   coursework: StudentCourseworkRow[],
   recentlyGraded: RecentlyGradedItem[],
   calendarEvents: WeekEvent[],
+  needsTeam: NeedsTeamItem[] = [],
   now: Dayjs = dayjs()
 ): WeekSummaryResult => {
   const today = now.startOf('day');
@@ -62,8 +69,11 @@ export const generateWeekSummary = (
 
   const candidates: WeekSummaryClause[] = [];
 
-  // 1. Today-in-class (lead sentence, no button).
-  const meeting = meetingClause(calendarEvents, today);
+  // 1. This week's nearest lecture/lab (lead sentence, no button) — not just
+  // today/tomorrow: a student planning their week wants to know what's
+  // covered even on a day with no class of its own, same as every staff
+  // role's lead sentence.
+  const meeting = weekMeetingClause(calendarEvents, today, endOfWeek);
   if (meeting) candidates.push(meeting);
 
   // 2. Assessment callout: nearest ASSESSMENT from today through Saturday —
@@ -84,15 +94,28 @@ export const generateWeekSummary = (
         !dayOf(row.deadline).isAfter(endOfWeek, 'day')
     )
     .sort((a, b) => dayjs(a.deadline!).valueOf() - dayjs(b.deadline!).valueOf());
+  // The first gets the full "remember to submit" framing; a second due-soon
+  // item varies the wording so two adjacent clauses don't read as a copy of
+  // each other (the dense-week case: several items due the same week).
   const dueSoonChosen = dueSoon.slice(0, 2);
-  dueSoonChosen.forEach(row => {
+  dueSoonChosen.forEach((row, index) => {
+    const when = relativeDayPhrase(dayOf(row.deadline!), today);
     candidates.push({
-      segments: [
-        plain('Remember to submit '),
-        strong(row.title),
-        plain(` — it's due ${relativeDayPhrase(dayOf(row.deadline!), today)}.`),
-      ],
+      segments:
+        index === 0
+          ? [plain('Remember to submit '), strong(row.title), plain(` — it's due ${when}.`)]
+          : [strong(row.title), plain(` is due ${when} too.`)],
       chip: row.href ? { label: `Submit ${row.title}`, href: row.href } : null,
+    });
+  });
+
+  // 3.5. Needs a team: a self-formed module the student hasn't joined or
+  // started a team for yet — a blocking action, so it ranks ahead of the
+  // purely informational clauses below.
+  needsTeam.forEach(item => {
+    candidates.push({
+      segments: [plain('Choose a team for '), strong(item.moduleTitle), plain('.')],
+      chip: { label: 'Choose a team', href: item.href },
     });
   });
 

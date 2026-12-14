@@ -30,6 +30,8 @@ export const generateAssistantWeekSummary = (
   calendarEvents: WeekEvent[],
   gradingHref: string,
   regradeRequestsHref: string,
+  /** The class has had at least one assignment due already — without this, an empty queue says nothing new rather than claiming credit for grading that was never due. */
+  hasPastDueAssignment: boolean,
   now: Dayjs = dayjs()
 ): WeekSummaryResult => {
   const today = now.startOf('day');
@@ -50,7 +52,10 @@ export const generateAssistantWeekSummary = (
 
   // 3. Needs attention: the TA's own queue, not raw "ungraded" (the user's
   // own correction — this is the grading queue's "Needs attention" rule,
-  // `~/utils/gradingNeedsAttention`).
+  // `~/utils/gradingNeedsAttention`). An empty queue is itself worth a
+  // clause, but only once the class has had something due to grade — a
+  // brand-new class with no past deadline hasn't earned "all caught up", it
+  // simply has nothing yet.
   if (queue.length > 0) {
     candidates.push({
       segments: [
@@ -59,6 +64,11 @@ export const generateAssistantWeekSummary = (
         plain(` that ${queue.length === 1 ? 'needs' : 'need'} attention.`),
       ],
       chip: { label: 'Open grading queue', href: gradingHref },
+    });
+  } else if (hasPastDueAssignment) {
+    candidates.push({
+      segments: [plain("You're all caught up on grading—nice job! ✨")],
+      chip: null,
     });
   }
 

@@ -62,12 +62,25 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     const { userId, classroom } = await requireClassroomAdmin(request, classSlug);
 
     const importBanner = await loadImportBanner(classroom.id);
+    // Moved here from admin.$class.dashboard's own render (see CommonLayout's
+    // `installBanner` prop doc) so it shows above the avatar row on every
+    // /admin page, not just the dashboard.
+    const installBanner =
+      !classroom.git_organization?.github_installation_id &&
+      !classroom.is_example &&
+      classroom.git_organization?.login &&
+      classroom.git_organization?.provider === 'GITHUB'
+        ? {
+            orgLogin: classroom.git_organization.login,
+            githubAppName: process.env.GITHUB_APP_NAME,
+          }
+        : null;
 
     // Check if recent viewers feature is enabled (settings included from findBySlug)
     const recentViewersEnabled = classroom.settings?.recent_viewers_enabled ?? true;
 
     if (!recentViewersEnabled) {
-      return { recentViewers: [], importBanner };
+      return { recentViewers: [], importBanner, installBanner };
     }
 
     // Normalize the current path
@@ -95,6 +108,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       recentViewers,
       isAdmin: true,
       importBanner,
+      installBanner,
       pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
       navVisibility: navVisibilityFromSettings(classroom.settings),
     };
@@ -111,6 +125,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
 const Admin = ({ loaderData }: Route.ComponentProps) => {
   const { recentViewers, isAdmin, pagesUrl, navVisibility } = loaderData;
   const importBanner = 'importBanner' in loaderData ? loaderData.importBanner : null;
+  const installBanner = 'installBanner' in loaderData ? loaderData.installBanner : null;
 
   return (
     <CommonLayout
@@ -119,6 +134,7 @@ const Admin = ({ loaderData }: Route.ComponentProps) => {
       pagesUrl={pagesUrl}
       navVisibility={navVisibility}
       importBanner={importBanner}
+      installBanner={installBanner}
     >
       <RequireRole roles={['OWNER']}>
         <Outlet />

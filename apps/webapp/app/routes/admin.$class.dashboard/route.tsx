@@ -9,7 +9,6 @@ import { requireClassroomStaff } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
 import { needsAttention } from '~/utils/gradingNeedsAttention';
 import { BannerDismissButton, PageTitle } from '~/components';
-import InstallAppBanner from '~/components/features/InstallAppBanner';
 import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
 } from '~/components/features/plan/ActiveClassLimitNotice';
@@ -54,6 +53,7 @@ interface DashboardData {
   assistants: AssistantProgressItem[];
   atRiskStudents: AtRiskStudentItem[];
   needsAttentionCount: number;
+  hasPastDueAssignment: boolean;
   regradeRequestsHref: string;
 }
 
@@ -184,23 +184,38 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       serverNow,
     });
 
-    // OWNER only: assignments due this week that are still unpublished.
+    // OWNER only: assignments still unpublished that are either due this
+    // week, or (with no due date due this week) scheduled to open this week
+    // — a class that's supposed to be live for students by a day that's
+    // already arrived, in either sense, but isn't published yet.
     let unpublishedSoon: DaybookUnpublishedItem[] = [];
     if (isOwner) {
+      const inWeek = (d: Date) =>
+        !dayOf(d).isBefore(serverNow.startOf('day'), 'day') && !dayOf(d).isAfter(endOfWeek, 'day');
       unpublishedSoon = allAssignments
-        .filter(
-          a =>
-            !a.is_published &&
-            a.student_deadline &&
-            !dayOf(a.student_deadline).isBefore(serverNow.startOf('day'), 'day') &&
-            !dayOf(a.student_deadline).isAfter(endOfWeek, 'day')
-        )
-        .map(a => ({
-          assignmentId: a.id,
-          title: a.title,
-          href: assignmentsHref,
-          deadline: a.student_deadline!,
-        }));
+        .filter(a => !a.is_published)
+        .map((a): DaybookUnpublishedItem | null => {
+          if (a.student_deadline && inWeek(a.student_deadline)) {
+            return {
+              assignmentId: a.id,
+              title: a.title,
+              href: assignmentsHref,
+              deadline: a.student_deadline,
+              reason: 'due',
+            };
+          }
+          if (a.release_at && inWeek(a.release_at)) {
+            return {
+              assignmentId: a.id,
+              title: a.title,
+              href: assignmentsHref,
+              deadline: a.release_at,
+              reason: 'opening',
+            };
+          }
+          return null;
+        })
+        .filter((item): item is DaybookUnpublishedItem => item !== null);
     }
 
     const needsAttentionCount = submissions.filter(s =>
@@ -210,6 +225,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         assignment: { grader_deadline: s.assignment.grader_deadline },
       })
     ).length;
+
+    // Whether the "all caught up" clause can claim anything — a published
+    // assignment's deadline has already passed, so there was something to
+    // grade at all (an empty queue before any deadline has nothing to be
+    // "caught up" on).
+    const hasPastDueAssignment = allAssignments.some(
+      a => a.is_published && a.student_deadline && dayjs(a.student_deadline).isBefore(serverNow)
+    );
 
     const gradingProgress: GradingProgressItem[] = gradingProgressRaw.map(a => ({
       assignmentId: a.id,
@@ -269,6 +292,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       assistants,
       atRiskStudents,
       needsAttentionCount,
+      hasPastDueAssignment,
       regradeRequestsHref,
     };
   })();
@@ -278,13 +302,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     data: dataPromise,
     activeClassAllowance,
     githubOrganization,
-    // Just-in-time install prompt: imported classrooms have no app
-    // installation (github_installation_id is null) and aren't the example sandbox.
-    appInstalled: Boolean(classroom.git_organization?.github_installation_id),
-    isExample: classroom.is_example,
-    gitOrgLogin: classroom.git_organization?.login ?? null,
-    gitProvider: classroom.git_organization?.provider ?? null,
-    githubAppName: process.env.GITHUB_APP_NAME,
     isOwner,
     gradingHref,
     regradeRequestsHref,
@@ -298,11 +315,6 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
     data,
     activeClassAllowance,
     githubOrganization,
-    appInstalled,
-    isExample,
-    gitOrgLogin,
-    gitProvider,
-    githubAppName,
     isOwner,
     gradingHref,
     regradeRequestsHref,
@@ -325,10 +337,6 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
       <PageTitle className="mt-2 mb-4">This Week in {classroomName}</PageTitle>
 
       {activeClassAllowance && <ActiveClassLimitNotice allowance={activeClassAllowance} />}
-
-      {isOwner && !appInstalled && !isExample && gitOrgLogin && gitProvider === 'GITHUB' && (
-        <InstallAppBanner orgLogin={gitOrgLogin} githubAppName={githubAppName} classSlug={classSlug} />
-      )}
 
       {showReposBanner && (
         <div className="flex items-start gap-3 rounded-xl bg-[#FEF3EC] dark:bg-amber-900/20 border border-[#F4D8C5] dark:border-amber-800/40 px-4 py-3 text-sm text-[#8a5b3a] dark:text-amber-200">
@@ -366,9 +374,11 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                         )
                       : null,
                     d.weekEvents,
+                    d.daybookEvents,
                     gradingHref,
                     regradeRequestsHref,
                     assignmentsHref,
+                    d.hasPastDueAssignment,
                     now
                   )
                 }

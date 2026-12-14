@@ -22,12 +22,16 @@ import {
 import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
 import { generateWeekSummary } from '~/components/features/dashboard/daybook/weekSummary';
-import type { RecentlyGradedItem } from '~/components/features/dashboard/daybook/weekSummary';
+import type {
+  NeedsTeamItem,
+  RecentlyGradedItem,
+} from '~/components/features/dashboard/daybook/weekSummary';
 import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
 import type { DaybookEvent } from '~/components/features/dashboard/daybook/daybook';
 import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import FeedbackResubmitCard, { type FeedbackItem, type ResubmitItem } from './FeedbackResubmitCard';
 import ReposTeamCard, {
+  teamHref,
   type DashboardRepoRow,
   type TeamSummary,
   type SelfFormedNeedsTeam,
@@ -54,6 +58,7 @@ interface DashboardData {
   teams: TeamSummary[];
   /** Every self-formed module the student still has to form a team for, newest first. */
   needsTeamRows: SelfFormedNeedsTeam[];
+  needsTeam: NeedsTeamItem[];
   resubmits: ResubmitItem[];
   resourceContext: ResourceLinkContext;
 }
@@ -378,6 +383,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     const needsTeamRows: SelfFormedNeedsTeam[] = selfFormedNeedingTeam
       .map(s => ({ moduleTitle: s.repository.title, moduleSlug: s.repository.slug }))
       .reverse();
+    // Same rows, for the weekly summary's "Choose a team" clause — pre-built
+    // with the card's own href logic, since the summary is a pure function
+    // with no `classSlug` of its own.
+    const needsTeam: NeedsTeamItem[] = needsTeamRows.map(s => ({
+      moduleTitle: s.moduleTitle,
+      href: teamHref(classSlug, s.moduleSlug),
+    }));
 
     // A request is on a repo submission or on a quiz attempt; a quiz one is
     // labelled as a quiz with its attempt number. Where the classroom does
@@ -422,6 +434,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       recentlyGraded,
       teams,
       needsTeamRows,
+      needsTeam,
       resubmits,
       resourceContext,
     };
@@ -452,7 +465,7 @@ const StudentDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                 weekStart={d.weekStart}
                 serverToday={d.serverToday}
                 generateSummary={now =>
-                  generateWeekSummary(d.coursework, d.recentlyGraded, d.weekEvents, now)
+                  generateWeekSummary(d.coursework, d.recentlyGraded, d.weekEvents, d.needsTeam, now)
                 }
               />
               <DaybookSpine

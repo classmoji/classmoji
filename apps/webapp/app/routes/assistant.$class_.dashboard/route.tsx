@@ -41,6 +41,7 @@ interface DashboardData {
   queue: GradingQueueItem[];
   graded: GradedItem[];
   regradeRequests: StaffRegradeRequestItem[];
+  hasPastDueAssignment: boolean;
 }
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
@@ -185,6 +186,14 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       studentName: r.student?.name ?? null,
     }));
 
+    // Whether the "all caught up" clause can claim anything — a published
+    // assignment's deadline has already passed, so there was something to
+    // grade at all (an empty queue before any deadline has nothing to be
+    // "caught up" on).
+    const hasPastDueAssignment = allAssignments.some(
+      a => a.is_published && a.student_deadline && dayjs(a.student_deadline).isBefore(serverNow)
+    );
+
     return {
       serverToday: serverNow.format('YYYY-MM-DD'),
       weekStart: weekStart.format('YYYY-MM-DD'),
@@ -196,6 +205,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       queue,
       graded,
       regradeRequests,
+      hasPastDueAssignment,
     };
   })();
 
@@ -234,6 +244,7 @@ const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {
                     d.weekEvents,
                     gradingHref,
                     regradeRequestsHref,
+                    d.hasPastDueAssignment,
                     now
                   )
                 }

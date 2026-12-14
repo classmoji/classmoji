@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import dayjs from 'dayjs';
 import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
+import type { DaybookEvent } from '~/components/features/dashboard/daybook/daybook';
 import type { WeekSummaryClause } from '~/components/features/dashboard/daybook/weekSummary';
 import { generateStaffWeekSummary, type UnpublishedSoonItem } from '../staffWeekSummary';
 
@@ -18,22 +19,35 @@ const event = (overrides: Partial<WeekEvent> = {}): WeekEvent => ({
   ...overrides,
 });
 
+const daybookEvent = (overrides: Partial<DaybookEvent> = {}): DaybookEvent => ({
+  id: 'e1',
+  title: 'Event',
+  start_time: '2026-12-01T18:00:00',
+  event_type: 'LECTURE',
+  resources: [],
+  ...overrides,
+});
+
 const text = (clause: WeekSummaryClause) => clause.segments.map(s => s.text).join('');
 
 const generate = (
   needsAttentionCount = 0,
   openRegradeRequests = 0,
   unpublishedSoon: UnpublishedSoonItem[] | null = null,
-  calendarEvents: WeekEvent[] = []
+  calendarEvents: WeekEvent[] = [],
+  hasPastDueAssignment = false,
+  daybookEvents: DaybookEvent[] = []
 ) =>
   generateStaffWeekSummary(
     needsAttentionCount,
     openRegradeRequests,
     unpublishedSoon,
     calendarEvents,
+    daybookEvents,
     GRADING_HREF,
     REGRADE_HREF,
     UNPUBLISHED_HREF,
+    hasPastDueAssignment,
     NOW
   );
 
@@ -107,7 +121,7 @@ describe('generateStaffWeekSummary', () => {
     expect(generate(0, 0, []).clauses).toHaveLength(0);
     const { clauses } = generate(0, 0, [{ assignmentId: 'a1', title: 'Quiz 3' }]);
     const clause = clauses.find(c => text(c).includes('published'))!;
-    expect(text(clause)).toContain("1 assignment is due this week but isn't published yet.");
+    expect(text(clause)).toContain("1 assignment is due or set to open this week but isn't published yet.");
     expect(clause.chip).toEqual({ label: 'Review assignments', href: UNPUBLISHED_HREF });
   });
 
@@ -117,7 +131,7 @@ describe('generateStaffWeekSummary', () => {
       { assignmentId: 'a2', title: 'Form 1' },
     ]);
     const clause = clauses.find(c => text(c).includes('published'))!;
-    expect(text(clause)).toContain("2 assignments are due this week but aren't published yet.");
+    expect(text(clause)).toContain("2 assignments are due or set to open this week but aren't published yet.");
   });
 
   it('reports open regrade requests with a chip to the regrade-requests page', () => {
@@ -136,5 +150,63 @@ describe('generateStaffWeekSummary', () => {
   it('never mentions at-risk students (dropped per the user correction)', () => {
     const { clauses } = generate(3, 2, [{ assignmentId: 'a1', title: 'Quiz 3' }]);
     expect(clauses.some(c => text(c).toLowerCase().includes('risk'))).toBe(false);
+  });
+
+  it('says "all caught up" when the queue is empty but something has been due', () => {
+    const { clauses } = generate(0, 0, null, [], true);
+    expect(clauses.some(c => text(c) === "You're all caught up on grading—nice job! ✨")).toBe(true);
+  });
+
+  it('says nothing about grading when the queue is empty and nothing has been due yet', () => {
+    const { clauses } = generate(0, 0, null, [], false);
+    expect(clauses.some(c => text(c).toLowerCase().includes('caught up'))).toBe(false);
+  });
+
+  it('omits "all caught up" when the queue itself has work', () => {
+    const { clauses } = generate(2, 0, null, [], true);
+    expect(clauses.some(c => text(c).includes('caught up'))).toBe(false);
+  });
+
+  it('flags a draft linked to today\'s class, ranked right after the lead sentence', () => {
+    const { clauses } = generate(0, 0, null, [event({ title: 'Week 1 Lecture' })], false, [
+      daybookEvent({
+        title: 'Week 1 Lecture',
+        start_time: '2026-12-01T18:00:00',
+        resources: [{ kind: 'page', id: 'p1', title: 'Lecture Slides', is_draft: true }],
+      }),
+    ]);
+    expect(text(clauses[0])).toContain('Week 1 Lecture');
+    expect(text(clauses[1])).toBe("Lecture Slides is linked to today's class but is still a draft.");
+    expect(clauses[1].chip).toBeNull();
+  });
+
+  it('flags a draft linked to tomorrow\'s class when nothing meets today', () => {
+    const { clauses } = generate(0, 0, null, [], false, [
+      daybookEvent({
+        start_time: '2026-12-02T18:00:00',
+        resources: [{ kind: 'slide', id: 's1', title: 'Deck 2', is_draft: true }],
+      }),
+    ]);
+    expect(text(clauses[0])).toBe("Deck 2 is linked to tomorrow's class but is still a draft.");
+  });
+
+  it('says nothing when the nearest class has no draft linked', () => {
+    const { clauses } = generate(0, 0, null, [], false, [
+      daybookEvent({
+        start_time: '2026-12-01T18:00:00',
+        resources: [{ kind: 'page', id: 'p1', title: 'Published Notes', is_draft: false }],
+      }),
+    ]);
+    expect(clauses.some(c => text(c).includes('still a draft'))).toBe(false);
+  });
+
+  it('ignores a draft linked to a class beyond today or tomorrow', () => {
+    const { clauses } = generate(0, 0, null, [], false, [
+      daybookEvent({
+        start_time: '2026-12-04T18:00:00',
+        resources: [{ kind: 'page', id: 'p1', title: 'Later Notes', is_draft: true }],
+      }),
+    ]);
+    expect(clauses.some(c => text(c).includes('still a draft'))).toBe(false);
   });
 });

@@ -45,12 +45,12 @@ const WeekSummaryCard = ({
   const { clauses } = generateSummary(now);
 
   return (
-    <Panel elevated padding="0.75rem 2.25rem 1.25rem" className="w-[90%]">
+    <Panel elevated padding="0.75rem 2.25rem 1.25rem" className="w-full">
       <WeeklyCalendarCard events={calendarEvents} openings={weekOpenings} weekStart={weekStart} />
       <div className="border-t border-line mt-3 mb-5" />
-      <p className="text-[1.0625rem] leading-[1.65] text-ink-1">
+      <p className="max-w-[90%] text-[1.0625rem] leading-[1.65] text-ink-1">
         {clauses.length === 0
-          ? 'Nothing new to flag this week.'
+          ? 'Nothing new happening this week.'
           : clauses.map((clause, idx) => (
               <span key={idx}>
                 {clause.segments.map((segment, segIdx) =>

@@ -53,7 +53,11 @@ vi.mock('../WeeklyCalendarCard', () => ({ default: () => null }));
 vi.mock('../WeekSummaryCard', () => ({ default: () => null }));
 vi.mock('../DaybookSpine', () => ({ default: () => null }));
 vi.mock('../FeedbackResubmitCard', () => ({ default: () => null }));
-vi.mock('../ReposTeamCard', () => ({ default: () => null }));
+vi.mock('../ReposTeamCard', () => ({
+  default: () => null,
+  teamHref: (classSlug: string, moduleSlug: string | null) =>
+    moduleSlug ? `/student/${classSlug}/repos/${moduleSlug}/team` : `/student/${classSlug}/modules`,
+}));
 
 const { loader } = await import('../route.tsx');
 

@@ -67,6 +67,7 @@ describe('generateWeekSummary — today-in-class', () => {
       [],
       [],
       [event({ title: 'Hash maps', event_type: 'LECTURE', start_time: '2026-12-01T18:00:00' })],
+      [],
       NOW
     );
     expect(text(result.clauses[0])).toBe("We're covering Hash maps today in class.");
@@ -79,16 +80,29 @@ describe('generateWeekSummary — today-in-class', () => {
       [],
       [],
       [event({ title: 'Trees', event_type: 'LAB', start_time: '2026-12-02T18:00:00' })],
+      [],
       NOW
     );
     expect(text(result.clauses[0])).toBe("We're covering Trees tomorrow in class.");
   });
 
-  it('omits the clause when nothing meets today or tomorrow', () => {
+  it('names a meeting later this week, not just today or tomorrow', () => {
     const result = generateWeekSummary(
       [],
       [],
       [event({ title: 'Later', event_type: 'LECTURE', start_time: '2026-12-04T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(result.clauses[0])).toBe("We're covering Later Friday in class.");
+  });
+
+  it('omits the clause when nothing meets this week', () => {
+    const result = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Next week', event_type: 'LECTURE', start_time: '2026-12-08T18:00:00' })],
+      [],
       NOW
     );
     expect(result.clauses).toHaveLength(0);
@@ -106,6 +120,7 @@ describe('generateWeekSummary — today-in-class', () => {
         }),
         event({ title: 'Quiz', event_type: 'ASSESSMENT', start_time: '2026-12-01T19:00:00' }),
       ],
+      [],
       NOW
     );
     expect(result.clauses.some(c => text(c).startsWith("We're covering"))).toBe(false);
@@ -131,6 +146,7 @@ describe('generateWeekSummary — assessment callout', () => {
           start_time: '2026-12-01T18:00:00',
         }),
       ],
+      [],
       NOW
     );
     expect(result.clauses).toHaveLength(2);
@@ -148,6 +164,7 @@ describe('generateWeekSummary — assessment callout', () => {
           start_time: '2026-12-04T18:00:00',
         }),
       ],
+      [],
       NOW
     );
     expect(text(result.clauses[0])).toBe('Later this week, there’s a quiz on Trees & Traversal.');
@@ -158,6 +175,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       [],
       [event({ title: 'Trees', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' })],
+      [],
       NOW
     );
     expect(result.clauses[0].chip).toBeNull();
@@ -168,6 +186,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       [],
       [event({ title: 'Next week', event_type: 'ASSESSMENT', start_time: '2026-12-08T18:00:00' })],
+      [],
       NOW
     );
     expect(result.clauses).toHaveLength(0);
@@ -186,6 +205,7 @@ describe('generateWeekSummary — due soon', () => {
           href: '/student/cs31/assignments?assignment=ps4',
         }),
       ],
+      [],
       [],
       [],
       NOW
@@ -221,12 +241,12 @@ describe('generateWeekSummary — due soon', () => {
       ],
       [],
       [],
+      [],
       NOW
     );
-    const dueSoonTexts = result.clauses.filter(c => text(c).startsWith('Remember')).map(text);
-    expect(dueSoonTexts).toHaveLength(2);
-    expect(dueSoonTexts[0]).toContain('Soonest');
-    expect(dueSoonTexts[1]).toContain('Middle');
+    expect(text(result.clauses[0])).toContain('Remember to submit Soonest');
+    expect(text(result.clauses[1])).toBe('Middle is due tomorrow too.');
+    expect(text(result.clauses[2])).toContain('Later');
   });
 
   it('excludes anything not NOT_SUBMITTED, and anything already past due', () => {
@@ -235,6 +255,7 @@ describe('generateWeekSummary — due soon', () => {
         row({ title: 'Submitted already', status: 'SUBMITTED', deadline: '2026-12-02T12:00:00' }),
         row({ title: 'Overdue', status: 'NOT_SUBMITTED', deadline: '2026-11-30T12:00:00' }),
       ],
+      [],
       [],
       [],
       NOW
@@ -254,6 +275,7 @@ describe('generateWeekSummary — due soon', () => {
       ],
       [],
       [],
+      [],
       NOW
     );
     expect(result.clauses[0].chip).toBeNull();
@@ -266,6 +288,7 @@ describe('generateWeekSummary — grades just released', () => {
       [],
       [graded({ title: 'Lab 5', gradedAt: NOW.subtract(2, 'day').toISOString() })],
       [],
+      [],
       NOW
     );
     expect(text(result.clauses[0])).toBe('Grades for Lab 5 were just released.');
@@ -277,14 +300,37 @@ describe('generateWeekSummary — grades just released', () => {
       [],
       [graded({ gradedAt: NOW.subtract(10, 'day').toISOString() })],
       [],
+      [],
       NOW
     );
     expect(result.clauses).toHaveLength(0);
   });
 
   it('omits the chip when there is no href', () => {
-    const result = generateWeekSummary([], [graded({ href: null })], [], NOW);
+    const result = generateWeekSummary([], [graded({ href: null })], [], [], NOW);
     expect(result.clauses[0].chip).toBeNull();
+  });
+});
+
+describe('generateWeekSummary — needs a team', () => {
+  it('names the self-formed module and links to the team page', () => {
+    const result = generateWeekSummary(
+      [],
+      [],
+      [],
+      [{ moduleTitle: 'Final Project', href: '/student/cs31/repos/final-project/team' }],
+      NOW
+    );
+    expect(text(result.clauses[0])).toBe('Choose a team for Final Project.');
+    expect(result.clauses[0].chip).toEqual({
+      label: 'Choose a team',
+      href: '/student/cs31/repos/final-project/team',
+    });
+  });
+
+  it('is empty when nothing needs a team', () => {
+    const result = generateWeekSummary([], [], [], [], NOW);
+    expect(result.clauses).toHaveLength(0);
   });
 });
 
@@ -314,6 +360,7 @@ describe('generateWeekSummary — opens/due later', () => {
       ],
       [],
       [],
+      [],
       NOW
     );
     const fillerClause = result.clauses.find(c => text(c).includes('Problem Set 5'))!;
@@ -333,6 +380,7 @@ describe('generateWeekSummary — opens/due later', () => {
           opensAt: '2026-12-03T12:00:00',
         }),
       ],
+      [],
       [],
       [],
       NOW
@@ -381,6 +429,7 @@ describe('generateWeekSummary — composition', () => {
           start_time: '2026-12-01T18:00:00',
         }),
       ],
+      [],
       NOW
     );
     expect(result.clauses.length).toBeLessThanOrEqual(4);
@@ -404,6 +453,7 @@ describe('generateWeekSummary — composition', () => {
           start_time: '2026-12-01T18:00:00',
         }),
       ],
+      [],
       NOW
     );
     expect(text(result.clauses[0])).toContain('Meeting');
@@ -431,6 +481,7 @@ describe('generateWeekSummary — composition', () => {
           start_time: '2026-12-01T18:00:00',
         }),
       ],
+      [],
       NOW
     );
     // Both clauses individually are long; the budget keeps the paragraph from
@@ -440,7 +491,7 @@ describe('generateWeekSummary — composition', () => {
   });
 
   it('returns no clauses when nothing qualifies, for the caller to render its own quiet state', () => {
-    const result = generateWeekSummary([], [], [], NOW);
+    const result = generateWeekSummary([], [], [], [], NOW);
     expect(result.clauses).toEqual([]);
   });
 });

@@ -155,10 +155,11 @@ export type DaybookAssignmentCard =
   | { kind: 'repository'; id: string; title: string; href: string | null }
   | {
       /**
-       * OWNER only: a quiz/form/repo assignment due this week that is still
-       * unpublished. Only an OWNER can publish it (confirmed in
-       * teacher.$class_.modules/route.tsx: the admin action is never
-       * re-exported), so neither the card nor its summary clause reach TEACHER.
+       * OWNER only: a quiz/form/repo assignment due, or scheduled to open,
+       * this week that is still unpublished. Only an OWNER can publish it
+       * (confirmed in teacher.$class_.modules/route.tsx: the admin action is
+       * never re-exported), so neither the card nor its summary clause reach
+       * TEACHER.
        */
       kind: 'unpublished';
       assignmentId: string;
@@ -166,6 +167,8 @@ export type DaybookAssignmentCard =
       href: string | null;
       relativeDay: string;
       deadline: string | Date;
+      /** Which date `deadline` is — the card phrases "Due"/"Opens" accordingly. */
+      reason: 'due' | 'opening';
     };
 
 export interface DaybookRow {
@@ -195,12 +198,14 @@ const emptyRow = (date: Dayjs, isToday: boolean): DaybookRow => ({
   assignments: [],
 });
 
-/** An unpublished assignment due this week, as `buildDaybook`'s caller found it. */
+/** An unpublished assignment due, or scheduled to open, this week, as `buildDaybook`'s caller found it. */
 export interface DaybookUnpublishedItem {
   assignmentId: string;
   title: string;
   href: string | null;
   deadline: string | Date;
+  /** Which date `deadline` is — the card phrases "Due"/"Opens" accordingly. */
+  reason: 'due' | 'opening';
 }
 
 export const buildDaybook = (
@@ -315,6 +320,7 @@ export const buildDaybook = (
         href: item.href,
         relativeDay: relativeDayPhrase(dayOf(item.deadline), today),
         deadline: item.deadline,
+        reason: item.reason,
       });
     }
   });

@@ -26,6 +26,7 @@ import { LockedBanner } from '~/components/features/classroom/LockedBanner';
 import ImportProgressBanner, {
   type ImportProgressBannerProps,
 } from '../../features/import/ImportProgressBanner';
+import InstallAppBanner from '../../features/InstallAppBanner';
 import type { loader as rootLoader } from '~/root';
 import { usePagesFromParam } from '~/components/features/pages/usePagesFromParam';
 import { navFromItem } from '~/utils/navFrom';
@@ -90,6 +91,15 @@ interface CommonLayoutProps {
    */
   importBanner?: ImportProgressBannerProps | null;
   /**
+   * A classroom with no Github App installation, from the admin layout
+   * loader — OWNER only (the only role that can install it), never shown
+   * under /teacher or /assistant since only the admin layout passes it.
+   * Moved here from admin.$class.dashboard's own render so it shows above
+   * the avatar row, matching where `LockedBanner`/`ImportProgressBanner`
+   * already sit, and on every /admin page, not just the dashboard.
+   */
+  installBanner?: { orgLogin: string; githubAppName?: string } | null;
+  /**
    * Whether the classroom is on Pro, from the layout loader — the /teacher and
    * /assistant layouts pass it. When given it decides the Pro-only nav entries
    * outright; the store's subscription is only the fallback for layouts that
@@ -107,6 +117,7 @@ const CommonLayout = ({
   pagesUrl = 'http://localhost:7100',
   navVisibility,
   importBanner = null,
+  installBanner = null,
   isPro,
 }: CommonLayoutProps) => {
   const [collapsed, setCollapsed] = useLocalStorageState('classmoji-collapsed', {
@@ -676,6 +687,13 @@ const CommonLayout = ({
           >
             {classroom?.status === 'LOCKED' && role !== 'OWNER' && <LockedBanner />}
             <FeedbackLaunchBanner />
+            {installBanner && params.class && (
+              <InstallAppBanner
+                orgLogin={installBanner.orgLogin}
+                githubAppName={installBanner.githubAppName}
+                classSlug={params.class}
+              />
+            )}
             {/* Pinned above the page content on every teaching route, because
                 the import outlives the page the user started it from. */}
             {importBanner && (
