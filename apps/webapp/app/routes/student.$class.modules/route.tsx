@@ -9,6 +9,8 @@ import { withNavFrom } from '~/utils/navFrom';
 import PageTitle from '~/components/ui/display/PageTitle';
 import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
 import { assertClassroomAccess } from '~/utils/helpers';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import type { ModuleTreeNode } from '~/components/features/modules/ReadOnlyModulesTree';
 import StudentModuleCard from '~/components/features/modules/StudentModuleCard';
@@ -50,7 +52,9 @@ const moduleView = (
   isStaff: boolean,
   /** The assignments already in the viewer's own (or their team's) repo. */
   inViewersRepo: ReadonlySet<string>,
-  now: Date
+  now: Date,
+  /** The viewer has no git account (an LMS launch made it): a REPO row says only that. */
+  needsGitAccount = false
 ) => ({
   id: m.id,
   title: m.title,
@@ -74,6 +78,9 @@ const moduleView = (
     // Until it opens a scheduled assignment is its title and dates, no more:
     // no quiz or form to open, no attached page or deck.
     const scheduled = opensAt !== null;
+    // A REPO row for a viewer with no git account: its title and dates, and
+    // that it needs one. No setup state, no attached page or deck.
+    const needsGit = needsGitAccount && a.type === 'REPO';
     return {
       id: a.id,
       type: a.type,
@@ -82,7 +89,8 @@ const moduleView = (
       grades_released: a.grades_released,
       student_deadline: a.student_deadline,
       opens_at: opensAt,
-      preparing,
+      preparing: preparing && !needsGit,
+      needs_git_account: needsGit,
       // A quiz takes no new attempt from its assignment's close date on.
       closes_at: a.closes_at,
       repository_id: a.repository_id,
@@ -90,16 +98,20 @@ const moduleView = (
       quiz: a.quiz && !scheduled ? { id: a.quiz.id } : null,
       form:
         a.form && !scheduled ? { id: a.form.id, slug: a.form.slug, status: a.form.status } : null,
-      pages: scheduled
-        ? []
-        : (a.pages ?? []).flatMap(link =>
-            link.page && (isStaff || !link.page.is_draft) ? [{ page: docView(link.page) }] : []
-          ),
-      slides: scheduled
-        ? []
-        : (a.slides ?? []).flatMap(link =>
-            link.slide && (isStaff || !link.slide.is_draft) ? [{ slide: docView(link.slide) }] : []
-          ),
+      pages:
+        scheduled || needsGit
+          ? []
+          : (a.pages ?? []).flatMap(link =>
+              link.page && (isStaff || !link.page.is_draft) ? [{ page: docView(link.page) }] : []
+            ),
+      slides:
+        scheduled || needsGit
+          ? []
+          : (a.slides ?? []).flatMap(link =>
+              link.slide && (isStaff || !link.slide.is_draft)
+                ? [{ slide: docView(link.slide) }]
+                : []
+            ),
     };
   }),
   items: m.items.map(item => ({
@@ -170,7 +182,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // independent — fetch them in parallel. The list applies the student-
   // visibility rule to the student view's assignments with quizzes counted as
   // visible; the strip below removes every quiz where they are not.
-  const [listedModules, repoAssignments, quizzesVisible] = await Promise.all([
+  const [listedModules, repoAssignments, quizzesVisible, needsGitAccount] = await Promise.all([
     ClassmojiService.module.listForClassroom(classSlug, {
       includeUnpublished: isStaff,
       quizzesVisible: true,
@@ -180,6 +192,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     }),
     ClassmojiService.helper.findAllAssignmentsForStudent(userId, classSlug),
     loadQuizzesVisible(classroom.id),
+    // Staff are never asked: their view is unchanged.
+    isStaff ? false : isLaunchOnlyUser(userId).catch(() => false),
   ]);
 
   const now = new Date();
@@ -197,7 +211,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
           assignments: m.assignments.filter(a => a.type !== 'QUIZ'),
           items: m.items.filter(item => item.item_type !== 'QUIZ'),
         }))
-  ).map(m => moduleView(m, isStaff, inViewersRepo, now));
+  ).map(m => moduleView(m, isStaff, inViewersRepo, now, needsGitAccount));
 
   // Self-formed group repos: the viewer's team state per repository, so the
   // assignment row can send them to the team page. Students have no
@@ -210,7 +224,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       if (a.type === 'REPO' && a.repository?.type === 'GROUP') groupRepoIds.add(a.repository.id);
     }
   }
-  if (groupRepoIds.size > 0) {
+  // None for a viewer with no git account: their team page says only that.
+  if (groupRepoIds.size > 0 && !needsGitAccount) {
     const selfFormedRepos = (
       await ClassmojiService.repository.findByClassroomId(classroom.id)
     ).filter(r => groupRepoIds.has(r.id) && r.team_formation_mode === 'SELF_FORMED' && r.slug);
@@ -276,6 +291,23 @@ export const buildModuleLeaves = (
         level: 0,
         name: a.title,
         submissionNode: <CourseworkStatusPill status="SCHEDULED" label={opensLabel(a.opens_at)} />,
+        dueText: a.student_deadline ? new Date(a.student_deadline).toLocaleDateString() : undefined,
+      });
+      continue;
+    }
+    // A viewer with no git account: its title, its due date and that it needs
+    // one. No link.
+    if (a.type === 'REPO' && a.needs_git_account) {
+      leaves.push({
+        key: `assignment-${a.id}`,
+        kind: 'assignment',
+        level: 0,
+        name: a.title,
+        submissionNode: (
+          <span className="text-xs text-ink-2" data-testid="assignment-needs-git-account">
+            {NEEDS_GIT_ACCOUNT_MESSAGE}
+          </span>
+        ),
         dueText: a.student_deadline ? new Date(a.student_deadline).toLocaleDateString() : undefined,
       });
       continue;

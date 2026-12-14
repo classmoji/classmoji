@@ -324,6 +324,57 @@ describe('registration action: session', () => {
       expect(mocks.checkCode).not.toHaveBeenCalled();
     }
   );
+
+  it('reads the session as signed out for a confined launch session (no allowConfined)', async () => {
+    await post({ intent: 'send-code', email: 'student@school.edu' });
+    // Only a whole session reaches the intents: a confined one reads as none.
+    expect(mocks.getAuthSession.mock.calls[0]).toHaveLength(1);
+  });
+});
+
+describe('registration action: an account an LMS launch made', () => {
+  beforeEach(() => {
+    mocks.userFindUnique.mockResolvedValue({
+      email: null,
+      emailVerified: false,
+      lti_created_at: new Date('2026-12-01T00:00:00Z'),
+    });
+    mocks.verifyInviteToken.mockReturnValue({ email: 'new@school.edu' });
+    mocks.inviteTokenMatchesEmail.mockReturnValue(true);
+  });
+
+  it.each([
+    { intent: 'send-code', email: 'new@school.edu' },
+    { intent: 'verify-code', email: 'new@school.edu', code: '12345678' },
+    { intent: 'register', email: 'new@school.edu', code: '12345678', name: 'Someone' },
+    { intent: 'register', email: 'new@school.edu', invite_token: 'signed', name: 'Someone' },
+  ])('refuses $intent before any code, write or invite claim', async body => {
+    expect(await post(body)).toEqual({
+      error:
+        'This account opens only from an LMS course. It cannot be invited, made staff or given an address.',
+    });
+    expect(mocks.sendCode).not.toHaveBeenCalled();
+    expect(mocks.checkCode).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+    expect(mocks.claimPendingInvites).not.toHaveBeenCalled();
+  });
+
+  it('lets an account with no launch mark register as before', async () => {
+    mocks.userFindUnique.mockResolvedValue({
+      email: null,
+      emailVerified: false,
+      lti_created_at: null,
+    });
+    const res = await post({
+      intent: 'register',
+      email: 'new@school.edu',
+      invite_token: 'signed',
+      name: 'Someone',
+    });
+    expect(res).toBeInstanceOf(Response);
+    expect(mocks.userUpdate).toHaveBeenCalled();
+    expect(mocks.claimPendingInvites).toHaveBeenCalledWith('me', expect.anything());
+  });
 });
 
 describe('registration action: while viewing as another user', () => {

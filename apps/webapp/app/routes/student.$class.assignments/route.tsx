@@ -19,6 +19,8 @@ import AssignmentsTabsCard, {
   type AssignmentRow,
 } from '~/components/features/assignments/AssignmentsTabsCard';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
+import { withRepoAccess } from '~/utils/repoAccess';
 
 interface AssignmentsData {
   counts: BucketCounts;
@@ -44,7 +46,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
   const dataPromise = (async (): Promise<AssignmentsData> => {
     const context = { classroomId: classroom.id, userId };
-    const [coursework, balance] = await Promise.all([
+    const [courseworkRead, balance, launchOnly] = await Promise.all([
       // Every assignment the student can see, every type. Where quizzes are
       // hidden (not Pro, or switched off) no quiz row is built. The quiz answer
       // and the assignment listing are read together. A failed read is logged
@@ -74,7 +76,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
           return [];
         }),
       ClassmojiService.token.getBalance(classroom.id, userId).catch(() => 0),
+      // An account an LMS launch made has no Github or Gitlab login yet.
+      isLaunchOnlyUser(userId).catch(() => false),
     ]);
+    // Its repository assignments say only that they need one.
+    const coursework = withRepoAccess(courseworkRead, launchOnly);
 
     // The pages and decks linked to each row's assignment, read for the rows
     // just built here and nothing else. Published ones only, whoever is
@@ -82,8 +88,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // left out (the Modules page is where staff see those). A failed read is
     // logged and leaves the rows without them.
     // None for a scheduled row: until it opens it shows its title and dates
-    // only.
-    const opened = coursework.filter(row => row.status !== 'SCHEDULED');
+    // only. None for a row that needs a git account: it says only that.
+    const opened = coursework.filter(row => row.status !== 'SCHEDULED' && !row.needsGitAccount);
     const materials = opened.length
       ? await ClassmojiService.studentCoursework
           .linkedMaterials(
@@ -97,8 +103,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       : new Map<string, LinkedMaterial[]>();
     // The soonest-due, not-yet-done assignment, same pick and order as the
     // dashboard's "Up next" card — before `score` is stripped below, since
-    // upNext only reads `tracked`/`done`/`action`/`deadline`/`title`.
-    const [nextDueRow] = ClassmojiService.studentCoursework.upNext(coursework, 1);
+    // upNext only reads `tracked`/`done`/`action`/`deadline`/`title`. Picked
+    // from the rows as read, so a repository assignment still owed by a
+    // learner with no git account counts, as it does in Up next.
+    const [nextDueRow] = ClassmojiService.studentCoursework.upNext(courseworkRead, 1);
     const nextDue: NextDue | null = nextDueRow
       ? { title: nextDueRow.title, deadline: nextDueRow.deadline }
       : null;
@@ -107,7 +115,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // shows its emoji (`scoreEmoji`), never a number (E1).
     const rows: AssignmentRow[] = coursework.map(({ score: _score, ...row }) => ({
       ...row,
-      materials: courseworkMaterials(materials.get(row.assignmentId), classSlug),
+      materials: row.needsGitAccount
+        ? []
+        : courseworkMaterials(materials.get(row.assignmentId), classSlug),
     }));
 
     // An untracked row (a PUBLIC form, open or closed) is neither owed nor

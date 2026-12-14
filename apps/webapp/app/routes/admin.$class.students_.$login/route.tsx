@@ -38,6 +38,7 @@ import { addAuditLog, addClassroomAuditLog, type AuditMetadata } from '~/utils/h
 import { requireClassroomStaff, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { canMutate } from '~/utils/mutationRefusal.server';
 import { normalizeSchoolId } from '~/utils/schoolId';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { lateTileSummary, latePillText, quizScoreNote, repoPointsLost } from './reportLateness';
 import type { Route } from './+types/route';
@@ -407,6 +408,15 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       }
       const schoolId = normalizeSchoolId(body.school_id);
       if (schoolId === undefined) return { error: 'School ID must be 64 characters or fewer.' };
+      // A school id belongs to the account, not to this classroom, and an
+      // account an LMS launch made is shared by every course that launches
+      // it: no one classroom's owner sets it.
+      if (await isLaunchOnlyUser(enrollment.user.id)) {
+        return {
+          error:
+            'This student opens the class from an LMS course, so their school ID can’t be set here.',
+        };
+      }
       await ClassmojiService.user.update(enrollment.user.id, { school_id: schoolId });
       await addAuditLog({
         request,

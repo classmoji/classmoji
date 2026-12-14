@@ -13,7 +13,7 @@
  * not tied to a role.
  */
 
-import { requireAuth } from '@classmoji/auth/server';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import getPrisma from '@classmoji/database';
 import type { Role } from '@classmoji/database/client';
 import type { Route } from './+types/route';
@@ -23,7 +23,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     return new Response('Method Not Allowed', { status: 405 });
   }
 
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   const classroomId = params.id;
   if (!classroomId) {
     return new Response('Missing classroom id', { status: 400 });

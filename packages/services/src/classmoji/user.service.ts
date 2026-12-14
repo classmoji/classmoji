@@ -8,6 +8,7 @@ import getPrisma, {
 } from '@classmoji/database';
 import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { claimPendingInvites, type InviteClaimAudit } from './classroomInvite.service.ts';
+import { refuseLaunchOnly } from './launchOnly.ts';
 import { findClassroomGitProvider } from './classroomGitProvider.ts';
 import type { GitProvider, Prisma, GitRepo } from '@classmoji/database/client';
 import {
@@ -154,6 +155,12 @@ export const update = async (
    */
   { inviteClaim = null }: { inviteClaim?: InviteClaimAudit | null } = {}
 ) => {
+  // An account an LMS launch made is never given an address
+  // (`LaunchOnlyRefusal`), so it never claims an invite either. Refused
+  // before anything is written.
+  if (updates.email !== undefined && updates.email !== null) {
+    await refuseLaunchOnly(userId);
+  }
   const user = await getPrisma().user.update({
     where: { id: userId },
     data: updates,

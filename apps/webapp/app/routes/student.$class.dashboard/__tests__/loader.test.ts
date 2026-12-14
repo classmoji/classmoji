@@ -14,6 +14,11 @@ const linkedMaterialsMock = vi.fn();
 const summaryMock = vi.fn();
 const emojiMappingFindManyMock = vi.fn();
 const letterGradeMappingFindManyMock = vi.fn();
+const isLaunchOnlyMock = vi.fn();
+
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => isLaunchOnlyMock(...a),
+}));
 
 vi.mock('@classmoji/database', () => ({
   default: () => ({
@@ -156,6 +161,7 @@ beforeEach(() => {
   upNextMock.mockImplementation((rows: Array<{ done: boolean }>) => rows.filter(r => !r.done));
   summaryMock.mockResolvedValue({ kind: 'letter', letter: 'B', count: 3 });
   linkedMaterialsMock.mockResolvedValue(new Map());
+  isLaunchOnlyMock.mockResolvedValue(false);
   // The pages and slides apps' addresses, pinned: the test script loads .env.
   vi.stubEnv('PAGES_URL', 'https://pages.test');
   vi.stubEnv('SLIDES_URL', 'https://slides.test');
@@ -606,6 +612,37 @@ describe('student dashboard loader — team card', () => {
     names.mode = 'full';
 
     expect(data.team?.members.map(m => m.name)).toEqual(['Ada Lovelace', 'Grace H.']);
+    // The viewer's own team: teammates see each other's logins even where
+    // the classroom shortens names.
+    expect(data.team?.members.map(m => m.login)).toEqual(['ada', 'grace']);
+  });
+
+  it('sends a member’s login only from the namer, never an account row', async () => {
+    selfFormedMock.mockResolvedValue([
+      {
+        ...selfFormed('hw3', 'pair'),
+        team: {
+          name: 'pair',
+          memberships: [
+            {
+              user: {
+                id: 'student-2',
+                name: 'Grace Hopper',
+                login: 'grace',
+                image: null,
+                email: 'grace@example.edu',
+                accounts: [{ provider_id: 'github', account_id: '42' }],
+              },
+            },
+          ],
+        },
+      },
+    ]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(Object.keys(data.team!.members[0]).sort()).toEqual(['id', 'image', 'login', 'name']);
+    expect(JSON.stringify(data.team)).not.toContain('grace@example.edu');
   });
 
   it('does not prompt once team formation has closed', async () => {
@@ -797,5 +834,128 @@ describe('student dashboard loader — repositories in place of Up next', () => 
 
     expect(data.repositories).toBeNull();
     expect(findForStudentMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('student dashboard loader — a learner with no git account', () => {
+  const repoRow = (over: Record<string, unknown> = {}) =>
+    courseworkRow({
+      assignmentId: 'repo-open',
+      status: 'NOT_SUBMITTED',
+      tracked: true,
+      href: '/student/test-class/assignments/repo-open',
+      external: false,
+      action: { kind: 'OPEN', href: '/student/test-class/assignments/repo-open' },
+      extend: { kind: 'REPO', gitRepoAssignmentId: 'gra-1' },
+      module: { id: 'm-1', title: 'Week 1' },
+      repo: {
+        gitRepoAssignmentId: 'gra-1',
+        repoUrl: 'https://github.com/test-org/lab-ada',
+        issueUrl: 'https://github.com/test-org/lab-ada/issues/1',
+        gradesReleased: true,
+        grades: [{ id: 'g-1', emoji: 'tada' }],
+        graders: [],
+        closedAt: null,
+      },
+      ...over,
+    });
+  const selfFormedOpen = {
+    repository: { id: 'r-hw3', slug: 'hw3', title: 'hw3', created_at: new Date('2026-10-07') },
+    team: null,
+    gitRepoName: null,
+    formationOpen: true,
+  };
+
+  it('asks about the gate’s user', async () => {
+    await (
+      await loader(loaderArgs())
+    ).data;
+    expect(isLaunchOnlyMock).toHaveBeenCalledWith('student-1');
+  });
+
+  it('marks REPO rows in Up next and Coming up, with no link or team step', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    // upNext's own rule: a row with no action is never up next. The row is
+    // picked before its links come off, so it stays.
+    upNextMock.mockImplementation(
+      (rows: Array<{ tracked: boolean; done: boolean; action: unknown }>) =>
+        rows.filter(r => r.tracked && !r.done && r.action !== null)
+    );
+    linkedMaterialsMock.mockResolvedValue(
+      new Map([['repo-open', [{ kind: 'PAGE', id: 'p-1', title: 'Lab spec' }]]])
+    );
+    listForStudentMock.mockResolvedValue([
+      repoRow(),
+      repoRow({
+        assignmentId: 'repo-prep',
+        status: 'PREPARING',
+        // As listForStudent builds a PREPARING row: no action, no extension.
+        action: null,
+        extend: null,
+        repo: undefined,
+        teamHref: '/student/test-class/repos/hw3/team',
+      }),
+    ]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    const up = data.upNext.find(r => r.assignmentId === 'repo-open')!;
+    expect(up).toMatchObject({ needsGitAccount: true, href: null, action: null, extend: null });
+    // It says only that it needs a git account: no linked pages either.
+    expect(up.materials).toEqual([]);
+    expect(linkedMaterialsMock).not.toHaveBeenCalled();
+    expect(data.comingUp).toEqual([
+      expect.objectContaining({ assignmentId: 'repo-prep', teamHref: null, needsGitAccount: true }),
+    ]);
+    // No repository grade or link reaches Recent grades either.
+    expect(data.feedback).toEqual([]);
+    const sent = JSON.stringify(data);
+    expect(sent).not.toContain('github.com');
+    expect(sent).not.toContain('/team');
+  });
+
+  it('offers no team to join and no team repository link', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    selfFormedMock.mockResolvedValue([
+      {
+        repository: { id: 'r-hw1', slug: 'hw1', title: 'hw1', team_formation_deadline: null },
+        team: {
+          name: 'pair',
+          memberships: [{ user: { id: 'student-1', name: 'Ada', login: null, image: null } }],
+        },
+        gitRepoName: 'hw1-pair',
+        formationOpen: true,
+      },
+      selfFormedOpen,
+    ]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.needsTeam).toBeNull();
+    expect(data.team?.teamName).toBe('pair');
+    expect(data.team?.repoUrl).toBeNull();
+  });
+
+  it('lists no team to join in place of Up next', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    listPublishedAssignmentsMock.mockResolvedValue([]);
+    selfFormedMock.mockResolvedValue([selfFormedOpen]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.repositories).toEqual([]);
+  });
+
+  it('leaves a learner with a git account their links', async () => {
+    listForStudentMock.mockResolvedValue([repoRow()]);
+    selfFormedMock.mockResolvedValue([selfFormedOpen]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.upNext[0]).toMatchObject({
+      href: '/student/test-class/assignments/repo-open?from=dashboard',
+    });
+    expect(data.upNext[0].needsGitAccount).toBeUndefined();
+    expect(data.needsTeam).toEqual({ moduleTitle: 'hw3', moduleSlug: 'hw3' });
   });
 });

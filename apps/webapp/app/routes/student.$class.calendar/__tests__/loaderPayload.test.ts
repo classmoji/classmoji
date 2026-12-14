@@ -162,3 +162,20 @@ describe('the student calendar loader’s repo-assignment map', () => {
     expect(data.repoAssignmentsByAssignmentId).toEqual({});
   });
 });
+
+describe('the calendar feed URL', () => {
+  it('is given to a whole session', async () => {
+    const { data } = (await load()) as unknown as { data: { subscriptionUrl: string | null } };
+    expect(data.subscriptionUrl).toBe('webcal://example.test/cal.ics');
+  });
+
+  it('is never given to a confined launch session (an LMS learner)', async () => {
+    mocks.assertClassroomAccess.mockResolvedValue({
+      userId: 'student-1',
+      confined: { classroomId: 'class-1', classroomSlug: CLASS_SLUG, embedded: false },
+    });
+    const { data } = (await load()) as unknown as { data: { subscriptionUrl: string | null } };
+    expect(data.subscriptionUrl).toBeNull();
+    expect(JSON.stringify(data)).not.toContain('.ics');
+  });
+});

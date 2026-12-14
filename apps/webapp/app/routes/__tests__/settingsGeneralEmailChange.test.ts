@@ -36,6 +36,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@classmoji/auth/server', () => ({
   requireAuth: (...a: unknown[]) => mocks.requireAuth(...a),
+  // Signed out: no confined launch session either.
+  getAuthSession: async () => null,
   isViewingAsAnotherUser: (...a: unknown[]) => mocks.isViewingAs(...a),
   auth: { api: { setPassword: (...a: unknown[]) => mocks.setPassword(...a) } },
 }));

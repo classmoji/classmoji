@@ -4,7 +4,7 @@ import { Card, Steps, Button, Alert } from 'antd';
 import { Button as AppButton } from '@classmoji/ui-components';
 import TextLink from '~/components/ui/links/TextLink';
 
-import { getAuthSession } from '@classmoji/auth/server';
+import { accountSession } from '~/utils/confinedSession.server';
 import { useGlobalFetcher } from '~/hooks';
 import { ActionTypes } from '~/constants';
 
@@ -24,7 +24,7 @@ import { browserTimeZone } from '~/utils/browserTimeZone';
 const STEPS = [{ title: 'Upload' }, { title: 'Select' }, { title: 'Review' }];
 
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  const authData = await getAuthSession(request);
+  const authData = await accountSession(request);
   if (!authData) return redirect('/');
   return null;
 };

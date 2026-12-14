@@ -1,9 +1,9 @@
-import { requireAuth } from '@classmoji/auth/server';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import TweaksSection from '~/components/features/tweaks/TweaksSection';
 import type { Route } from './+types/route';
 
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  await requireAuth(request);
+  await requireAccountSession(request);
   return null;
 };
 

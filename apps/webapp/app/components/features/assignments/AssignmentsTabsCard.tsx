@@ -20,6 +20,7 @@ import { POP_SPRING } from '~/utils/motion';
 import { formatDeadline } from './formatDeadline';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { extensionNote } from './extensionNote';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 
 const NOTE_HUE = { info: 'indigo', good: 'mint' } as const;
 
@@ -46,6 +47,11 @@ export type AssignmentRow = CourseworkRow & {
    * student page, and for non-REPO rows.
    */
   repositoryId?: string | null;
+  /**
+   * A REPO row for a learner with no Github or Gitlab account: no link, no
+   * repository step, only `NEEDS_GIT_ACCOUNT_MESSAGE` (`withRepoAccess`).
+   */
+  needsGitAccount?: boolean;
 };
 
 interface AssignmentsTabsCardProps {
@@ -396,7 +402,14 @@ const AssignmentsTabsCard = ({
                         />
                       </td>
                       <td className="px-4 py-3">
-                        {row.status === null ? (
+                        {row.needsGitAccount ? (
+                          <span
+                            className="text-xs text-ink-2"
+                            data-testid="assignment-needs-git-account"
+                          >
+                            {NEEDS_GIT_ACCOUNT_MESSAGE}
+                          </span>
+                        ) : row.status === null ? (
                           <Dash />
                         ) : (
                           <div className="flex flex-wrap items-center gap-1.5">

@@ -185,6 +185,44 @@ describe('UpNextCard', () => {
     expect(html).toContain('Nothing due');
     expect(html).toContain('href="/student/intro-101/assignments"');
   });
+
+  it('shows a learner with no git account the notice in place of a repository row’s step', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <UpNextCard
+          rows={[
+            row({
+              assignmentId: 'repo',
+              type: 'REPO',
+              title: 'Lab 2',
+              href: null,
+              action: null,
+              needsGitAccount: true,
+            }),
+          ]}
+          comingUp={[
+            {
+              assignmentId: 'prep',
+              type: 'REPO',
+              title: 'Lab 3',
+              moduleTitle: 'Week 2',
+              opensAt: null,
+              teamHref: null,
+              needsGitAccount: true,
+            },
+          ]}
+          classSlug="intro-101"
+          viewerIsStudent
+        />
+      </MemoryRouter>
+    );
+
+    expect(html.match(/data-testid="assignment-needs-git-account"/g)).toHaveLength(2);
+    expect(html).toContain('This assignment needs a Github or Gitlab account');
+    expect(html).not.toContain('Being set up');
+    expect(html).not.toContain('Join a team');
+    expect(html).not.toContain('/student/intro-101/assignments/repo');
+  });
 });
 
 describe('formatDue', () => {

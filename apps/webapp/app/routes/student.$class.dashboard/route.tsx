@@ -21,6 +21,8 @@ import WeeklyCalendarCard, { type WeekEvent } from './WeeklyCalendarCard';
 import UpNextCard, { type ComingUpRow, type DashboardRepoRow, type UpNextRow } from './UpNextCard';
 import { eventFetchWindow, startOfWeek } from './week';
 import { learnerNamerFor } from '@classmoji/services/learner-name';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
+import { withRepoAccess } from '~/utils/repoAccess';
 import RetroTabsCard, {
   type FeedbackItem,
   type ResubmitItem,
@@ -87,6 +89,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // Started alongside the reads below. It never rejects: a failed lookup
     // answers false.
     const quizzesVisiblePromise = loadQuizzesVisible(classroom.id);
+    // An account an LMS launch made has no Github or Gitlab login: its
+    // repository assignments say only that they need one, and it gets no
+    // repository, issue or team link. A failed lookup answers false.
+    const launchOnlyPromise = isLaunchOnlyUser(userId).catch(() => false);
     const courseworkContext = { classroomId: classroom.id, userId };
     const [weekEventsRaw, selfFormed, regradeRequests, repoAssignmentsRead, assignmentListing] =
       await Promise.all([
@@ -122,6 +128,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       ]);
     const allRepoAssignments = repoAssignmentsRead ?? [];
     const quizzesVisible = await quizzesVisiblePromise;
+    const launchOnly = await launchOnlyPromise;
 
     // The grade line: the released final grade, else the estimate over
     // released work (the shared entry point MCP my_grades calls too). Only the
@@ -146,7 +153,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // Every assignment the student can see, every type, the same rows the
     // Assignments page lists (the submission rows and the listing read above
     // are reused). A failed read is logged and leaves Up next empty.
-    const coursework: StudentCourseworkRow[] = assignmentListing
+    const courseworkRead: StudentCourseworkRow[] = assignmentListing
       ? await ClassmojiService.studentCoursework
           .listForStudent({
             classroomId: classroom.id,
@@ -166,6 +173,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
             return [];
           })
       : [];
+    const coursework = withRepoAccess(courseworkRead, launchOnly);
 
     // A class run on repositories alone has nothing for Up next: list the
     // student's repositories there, newest first, with the self-formed ones
@@ -188,8 +196,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
           joinHref: null,
           createdAt: repo.repository.created_at.toISOString(),
         })),
+        // A learner with no git account has no team to join for a repository.
         ...selfFormed
-          .filter(s => !s.team && s.formationOpen)
+          .filter(s => !launchOnly && !s.team && s.formationOpen)
           .map(s => ({
             id: s.repository.id,
             title: s.repository.title,
@@ -209,7 +218,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // by the shared service. Shown on the dashboard instead, that tag is
     // wrong — retargeted here so each leads back to the dashboard.
     const dashboardUrl = `${process.env.WEBAPP_URL ?? new URL(request.url).origin}/student/${classSlug}/dashboard`;
-    const retagForDashboard = (row: StudentCourseworkRow): StudentCourseworkRow => {
+    const retagForDashboard = <T extends StudentCourseworkRow>(row: T): T => {
       if (row.type === 'FORM') {
         return {
           ...row,
@@ -233,16 +242,23 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       };
     };
 
-    const upNextRows = ClassmojiService.studentCoursework.upNext(coursework).map(retagForDashboard);
+    // Picked before the repository links come off, so a repository assignment
+    // still owed by a learner with no git account stays in Up next, saying
+    // only that it needs one.
+    const upNextRows = withRepoAccess(
+      ClassmojiService.studentCoursework.upNext(courseworkRead),
+      launchOnly
+    ).map(retagForDashboard);
     // The pages and decks linked to each Up next assignment, so a row leads to
     // what the work is about as well as to where it is done. Published ones
     // only, whoever is looking. A failed read is logged and leaves the rows
-    // without them.
-    const materials = upNextRows.length
+    // without them. None for a row that needs a git account: it says only that.
+    const materialRows = upNextRows.filter(row => !row.needsGitAccount);
+    const materials = materialRows.length
       ? await ClassmojiService.studentCoursework
           .linkedMaterials(
             classroom.id,
-            upNextRows.map(row => row.assignmentId)
+            materialRows.map(row => row.assignmentId)
           )
           .catch((error): Map<string, LinkedMaterial[]> => {
             console.error('[student dashboard] linked materials failed', courseworkContext, error);
@@ -255,7 +271,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // Nor a quiz row's raw percentage (`score`): grades reach the page as emoji (E1).
     const upNext: UpNextRow[] = upNextRows.map(({ repo: _repo, score: _score, ...row }) => ({
       ...row,
-      materials: courseworkMaterials(materials.get(row.assignmentId), classSlug),
+      materials: row.needsGitAccount
+        ? []
+        : courseworkMaterials(materials.get(row.assignmentId), classSlug),
     }));
 
     // What the student cannot open yet, as the Assignments page lists it:
@@ -274,6 +292,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         moduleTitle: row.module.title,
         opensAt: row.opensAt ?? null,
         teamHref: row.teamHref ?? null,
+        needsGitAccount: row.needsGitAccount === true,
       }));
 
     const weekEvents: WeekEvent[] = (weekEventsRaw as Array<Record<string, unknown>>).map(e => ({
@@ -348,14 +367,17 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
             members: latestTeam.team.memberships.map(mb => ({
               id: mb.user.id,
               name: namer.name(mb.user),
-              login: mb.user.login,
+              // The viewer's own team: teammates see each other's logins.
+              login: namer.login(mb.user.id, mb.user.login, { teammate: true }),
               image: mb.user.image ?? null,
             })),
             repoUrl:
-              gitOrgLogin && latestTeam.gitRepoName ? web.repo(latestTeam.gitRepoName) : null,
+              !launchOnly && gitOrgLogin && latestTeam.gitRepoName
+                ? web.repo(latestTeam.gitRepoName)
+                : null,
           }
         : null;
-    const missing = selfFormed.filter(s => !s.team && s.formationOpen);
+    const missing = launchOnly ? [] : selfFormed.filter(s => !s.team && s.formationOpen);
     const latestMissing = missing[missing.length - 1];
     const needsTeam: SelfFormedNeedsTeam | null = latestMissing
       ? { moduleTitle: latestMissing.repository.title, moduleSlug: latestMissing.repository.slug }

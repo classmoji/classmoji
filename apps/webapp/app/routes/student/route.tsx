@@ -19,12 +19,16 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       pagesUrl,
       pagesNav: EMPTY_PAGES_NAV,
       navVisibility: DEFAULT_NAV_VISIBILITY,
+      embedded: false,
     };
   }
 
   try {
     // SECURITY: Verify user is a member of this classroom before recording/fetching views
-    const { userId, classroom } = await requireClassroomMember(request, classSlug);
+    const { userId, classroom, confined } = await requireClassroomMember(request, classSlug);
+    // A confined launch session from an LMS course link that frames Classmoji:
+    // the page shows without Classmoji's navigation.
+    const embedded = confined?.embedded === true;
 
     // Site row + published pages, for the single Pages nav entry and for the
     // peek drawer's ↗ target. Replaces the old per-page sidebar query.
@@ -92,6 +96,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
         hasAssignments,
         hasStandaloneRepos,
       },
+      embedded,
     };
   } catch {
     // If classroom access fails, return empty data
@@ -100,15 +105,21 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       pagesUrl,
       pagesNav: EMPTY_PAGES_NAV,
       navVisibility: DEFAULT_NAV_VISIBILITY,
+      embedded: false,
     };
   }
 };
 
 const Student = ({ loaderData, params }: Route.ComponentProps) => {
-  const { recentViewers, pagesUrl, pagesNav, navVisibility } = loaderData;
+  const { recentViewers, pagesUrl, pagesNav, navVisibility, embedded } = loaderData;
 
   return (
-    <CommonLayout recentViewers={recentViewers} pagesUrl={pagesUrl} navVisibility={navVisibility}>
+    <CommonLayout
+      recentViewers={recentViewers}
+      pagesUrl={pagesUrl}
+      navVisibility={navVisibility}
+      embedded={embedded}
+    >
       {/* Mounted here, inside the shell, so a page peeked from a module tree or
           a calendar event opens over the current view without a navigation. */}
       <PagePeekProvider

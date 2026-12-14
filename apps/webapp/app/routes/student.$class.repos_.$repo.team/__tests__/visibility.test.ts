@@ -12,7 +12,15 @@ const mocks = vi.hoisted(() => ({
   findTag: vi.fn(),
   tagUpsert: vi.fn(),
   findByTagId: vi.fn(),
+  isLaunchOnly: vi.fn(),
+  findOrCreateTag: vi.fn(),
 }));
+
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => mocks.isLaunchOnly(...a),
+}));
+vi.mock('@classmoji/auth/refusal-audit', () => ({ recordMutationRefusal: vi.fn() }));
+vi.mock('~/utils/auditActor.server', () => ({ auditActor: vi.fn(async () => null) }));
 
 vi.mock('~/utils/helpers', () => ({
   assertClassroomAccess: (...a: unknown[]) => mocks.assertClassroomAccess(...a),
@@ -27,6 +35,7 @@ vi.mock('@classmoji/services', () => ({
     organizationTag: {
       findByClassroomIdAndName: (...a: unknown[]) => mocks.findTag(...a),
       upsert: (...a: unknown[]) => mocks.tagUpsert(...a),
+      findOrCreate: (...a: unknown[]) => mocks.findOrCreateTag(...a),
     },
     team: { findByTagId: (...a: unknown[]) => mocks.findByTagId(...a) },
   },
@@ -101,6 +110,44 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.findTag.mockResolvedValue(null);
   mocks.findByTagId.mockResolvedValue([]);
+  mocks.isLaunchOnly.mockResolvedValue(false);
+});
+
+describe('student team page, a learner with no git account', () => {
+  it('says only that the repository needs a git account, and lists no teams', async () => {
+    as('STUDENT');
+    mocks.isLaunchOnly.mockResolvedValue(true);
+    mocks.findRepository.mockResolvedValue({ ...REPO, is_published: true });
+    mocks.findTag.mockResolvedValue({ id: 'tag-1' });
+    mocks.findByTagId.mockResolvedValue([
+      { id: 'team-1', name: 'Blue', memberships: [{ user_id: 'u-2', user: { id: 'u-2' } }] },
+    ]);
+
+    const result = (await loader(args())) as Record<string, unknown>;
+    expect(result).toMatchObject({ needsGitAccount: true, teams: [] });
+    expect(result.userTeam).toBeUndefined();
+    expect(mocks.findTag).not.toHaveBeenCalled();
+    expect(mocks.isLaunchOnly).toHaveBeenCalledWith('user-1');
+  });
+
+  it('refuses every team action with that message before writing anything', async () => {
+    as('STUDENT');
+    mocks.isLaunchOnly.mockResolvedValue(true);
+    mocks.findRepository.mockResolvedValue({ ...REPO, is_published: true });
+
+    const result = await action(args('POST'));
+    expect(result).toEqual({ error: 'This assignment needs a Github or Gitlab account' });
+    expect(mocks.findOrCreateTag).not.toHaveBeenCalled();
+  });
+
+  it('is not asked about staff, who keep the team page', async () => {
+    as('TEACHER');
+    mocks.findRepository.mockResolvedValue({ ...REPO, is_published: true });
+
+    const result = (await loader(args())) as Record<string, unknown>;
+    expect(result.needsGitAccount).toBe(false);
+    expect(mocks.isLaunchOnly).not.toHaveBeenCalled();
+  });
 });
 
 describe('student team page', () => {
@@ -183,6 +230,50 @@ describe('student team page', () => {
         ['Alan Turing'],
       ]);
       names.mode = 'full';
+    });
+
+    const memberLogins = async (userId: string, role: string) => {
+      mocks.assertClassroomAccess.mockResolvedValue({
+        userId,
+        classroom: { id: 'class-1', status: 'ACTIVE', git_organization: { provider: 'GITHUB' } },
+        membership: { role },
+      });
+      mocks.findRepository.mockResolvedValue({ ...REPO, is_published: true });
+      mocks.findTag.mockResolvedValue({ id: 'tag-1' });
+      mocks.findByTagId.mockResolvedValue(TEAMS);
+      const result = (await loader(args())) as {
+        teams: typeof TEAMS;
+        userTeam: (typeof TEAMS)[number] | undefined;
+      };
+      return {
+        teams: result.teams.map(t => t.memberships.map(m => m.user.login)),
+        userTeam: result.userTeam?.memberships.map(m => m.user.login) ?? null,
+        sent: JSON.stringify(result),
+      };
+    };
+
+    it('a student sees their teammates’ logins, and no other team’s where names shorten', async () => {
+      names.mode = 'first_initial';
+      const { teams, userTeam, sent } = await memberLogins('user-1', 'STUDENT');
+      names.mode = 'full';
+      expect(teams).toEqual([['ada', 'grace'], [null]]);
+      expect(userTeam).toEqual(['ada', 'grace']);
+      expect(sent).not.toContain('alan');
+    });
+
+    it('a student of another team gets that team’s logins, not this one’s', async () => {
+      names.mode = 'first_initial';
+      const { teams } = await memberLogins('user-3', 'STUDENT');
+      names.mode = 'full';
+      expect(teams).toEqual([[null, null], ['alan']]);
+    });
+
+    it('every login stays where names are shown in full, and for staff', async () => {
+      expect((await memberLogins('user-1', 'STUDENT')).teams).toEqual([['ada', 'grace'], ['alan']]);
+      names.mode = 'first_initial';
+      const staff = await memberLogins('staff-1', 'TEACHER');
+      names.mode = 'full';
+      expect(staff.teams).toEqual([['ada', 'grace'], ['alan']]);
     });
   });
 

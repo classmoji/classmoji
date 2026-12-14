@@ -12,6 +12,8 @@ import {
 import { ClassmojiService } from '@classmoji/services';
 import { Pill } from '@classmoji/ui-components';
 import { openToStudents } from '@classmoji/utils';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 import type { Route } from './+types/route';
 import { BreadcrumbTrail } from '~/components';
 import { assertClassroomAccess } from '~/utils/helpers';
@@ -113,6 +115,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   });
   if (!row) throw new Response('Assignment not found', { status: 404 });
 
+  // An account an LMS launch made has no Github or Gitlab login: the screen
+  // says only that the assignment needs one. No repository, issue or team
+  // link, and no instructions, pages or decks to work from.
+  const needsGitAccount = await isLaunchOnlyUser(userId).catch(() => false);
+
   // The one page this assignment resolves to: the pinned instructions page,
   // else the first linked page by the same (order, created_at) heuristic the
   // staff grading view has used since #484 — draft-inclusive, same query as
@@ -126,7 +133,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // repo, or while one is still being made for them (PREPARING with no team
   // to join). Skipped for SCHEDULED and for a PREPARING row still waiting on
   // a team: both show the notice below instead, with nothing to look up.
-  const wantsPage = Boolean(row.repo) || (row.status === 'PREPARING' && !row.teamHref);
+  const wantsPage =
+    !needsGitAccount && (Boolean(row.repo) || (row.status === 'PREPARING' && !row.teamHref));
   const primaryPages = wantsPage
     ? await ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], {
         classroomId: classroom.id,
@@ -162,7 +170,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     },
     status: row.status,
     opensAt: row.opensAt ?? null,
-    teamHref: row.teamHref ?? null,
+    teamHref: needsGitAccount ? null : (row.teamHref ?? null),
+    needsGitAccount,
     deadline: row.deadline,
     // The Grade line's Pending/— split, same rule as the Assignments table's
     // Grade column: submitted (or closed) with nothing released yet is
@@ -170,17 +179,18 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     done: row.done,
     numLateHours: row.numLateHours,
     isLateOverride: row.isLateOverride,
-    repo: row.repo
-      ? {
-          repositoryTitle: row.repo.repositoryTitle,
-          repoUrl: row.repo.repoUrl,
-          issueUrl: row.repo.issueUrl,
-          commitCount: row.repo.commitCount,
-          gradesReleased: row.repo.gradesReleased,
-          grades: row.repo.grades,
-          feedback: row.repo.feedback,
-        }
-      : null,
+    repo:
+      !needsGitAccount && row.repo
+        ? {
+            repositoryTitle: row.repo.repositoryTitle,
+            repoUrl: row.repo.repoUrl,
+            issueUrl: row.repo.issueUrl,
+            commitCount: row.repo.commitCount,
+            gradesReleased: row.repo.gradesReleased,
+            grades: row.repo.grades,
+            feedback: row.repo.feedback,
+          }
+        : null,
     primaryPage,
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
     siteOrigin: pagesNav?.siteOrigin ?? null,
@@ -218,6 +228,15 @@ const NotReadyNotice = ({
         Join a team
       </Link>
     )}
+  </div>
+);
+
+const NeedsGitAccountNotice = () => (
+  <div
+    className="rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800 p-8 text-center"
+    data-testid="assignment-needs-git-account"
+  >
+    <div className="font-medium text-ink-1">{NEEDS_GIT_ACCOUNT_MESSAGE}</div>
   </div>
 );
 
@@ -259,6 +278,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
     status,
     opensAt,
     teamHref,
+    needsGitAccount,
     deadline,
     done,
     numLateHours,
@@ -316,8 +336,10 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
   // properties row below swaps in "Being set up" for the Repo/Issue links,
   // and the content area reads the same linked page or fallback card any
   // other row would.
-  const blocked = status === 'SCHEDULED' || (status === 'PREPARING' && !!teamHref);
-  const preparing = status === 'PREPARING' && !teamHref;
+  // A learner with no git account sees the due date and the notice only.
+  const blocked =
+    needsGitAccount || status === 'SCHEDULED' || (status === 'PREPARING' && !!teamHref);
+  const preparing = !needsGitAccount && status === 'PREPARING' && !teamHref;
 
   return (
     <div className="min-h-full relative">
@@ -459,7 +481,9 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
         )}
       </div>
 
-      {blocked ? (
+      {needsGitAccount ? (
+        <NeedsGitAccountNotice />
+      ) : blocked ? (
         <NotReadyNotice
           status={status as 'SCHEDULED' | 'PREPARING'}
           opensAt={opensAt}

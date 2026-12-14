@@ -30,10 +30,11 @@ import {
 import { Button, CalloutProvider, CalloutSlot } from '@classmoji/ui-components';
 import OperationProgress from '~/components/features/operations/OperationProgress';
 import { auth, getAuthSession } from '@classmoji/auth/server';
+import { confinedRefusal } from '~/utils/confinedSession.server';
 import { COOKIE_DOMAIN } from '@classmoji/auth/secret';
 import type { Route } from './+types/root';
 import type { MembershipWithOrganization, AppUser, Role } from '~/types';
-import { ROOT_USER_INCLUDE } from '~/types';
+import { ROOT_MEMBERSHIP_SELECT, ROOT_USER_INCLUDE } from '~/types';
 import type { ThemeConfig } from 'antd';
 import { useNotifiedFetcher, useDarkMode } from './hooks';
 import antdTheme, { MESSAGE_CONFIG, TAG_CONFIG } from './config/antd';
@@ -156,6 +157,94 @@ const accountSetupRedirect = (user: AppUser, url: URL): string | null => {
   return null;
 };
 
+/**
+ * Where a confined launch session (an LMS learner's, held to one classroom as
+ * STUDENT) is served pages: its classroom's student side, the LTI screens and
+ * sign-out. `/` and the class picker send it to its classroom; every other
+ * page answers that it opens from the LMS.
+ */
+export const confinedPathRule = (
+  pathname: string,
+  classroomSlug: string
+): 'allowed' | 'home' | 'refused' => {
+  if (pathname === '/' || isUnder(pathname, ['/select-organization'])) return 'home';
+  if (isUnder(pathname, [`/student/${classroomSlug}`, '/lti', '/logout'])) return 'allowed';
+  return 'refused';
+};
+
+type AuthRead = NonNullable<Awaited<ReturnType<typeof getAuthSession>>>;
+type ConfinedAuth = AuthRead & { confined: NonNullable<AuthRead['confined']> };
+
+/**
+ * The root loader's answer for a confined launch session: the user as id, name
+ * and image only (no email, school id, role, subscription or git identity),
+ * its one STUDENT membership in its own classroom and no setup redirects. Ask
+ * Moji follows that classroom's switch, as for any student there.
+ */
+const loadConfinedRoot = async (authData: ConfinedAuth, url: URL) => {
+  const { confined } = authData;
+  const rule = confinedPathRule(url.pathname, confined.classroomSlug);
+  if (rule === 'home') throw redirect(`/student/${confined.classroomSlug}`);
+  if (rule === 'refused') throw confinedRefusal();
+
+  const membership = await getPrisma().classroomMembership.findFirst({
+    where: { classroom_id: confined.classroomId, user_id: confined.userId, role: 'STUDENT' },
+    select: ROOT_MEMBERSHIP_SELECT,
+  });
+  if (!membership) throw confinedRefusal();
+
+  const sessionUser = (authData.session as { user?: { name?: unknown; image?: unknown } }).user;
+  const name = typeof sessionUser?.name === 'string' ? sessionUser.name : null;
+  const image = typeof sessionUser?.image === 'string' ? sessionUser.image : null;
+  const gitMode: 'GITHUB' | 'GITLAB' =
+    membership.classroom.git_organization?.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB';
+  const memberships = [
+    {
+      ...membership,
+      organization: {
+        ...membership.classroom,
+        login: membership.classroom.slug,
+        avatar_url: null,
+      },
+    },
+  ];
+  // Typed as the app's user so every reader of the store keeps compiling; it
+  // carries only the fields named here.
+  const user = {
+    id: confined.userId,
+    name,
+    image,
+    avatar_url: image,
+    login: null,
+    logins: { GITHUB: null, GITLAB: null },
+    has_github: false,
+    has_gitlab: false,
+    has_password: false,
+    provider: gitMode,
+    classroom_memberships: [membership],
+    memberships,
+  } as unknown as AppUser;
+
+  // Ask Moji answers a confined session as STUDENT in its own classroom
+  // (`assertAskMojiAccess`), so the panel follows that classroom's switch.
+  const askMoji = await askMojiRootConfig(membership.classroom);
+  return {
+    user,
+    organizations: memberships.map(({ organization }) => organization),
+    memberships,
+    gitMode,
+    session: toClientSession({ session: { id: confined.sessionId }, user: { name } }),
+    quizzesAvailable: ClassmojiService.entitlement.isQuizRuntimeConfigured(),
+    askMoji,
+    impersonationReturnUrl: null,
+    impersonationCookieDomain: COOKIE_DOMAIN,
+    // An LMS course link that frames Classmoji: no Classmoji chrome around it.
+    embedded: confined.embedded,
+    // A launch session: no account tours (their endpoints refuse it).
+    confined: true as const,
+  };
+};
+
 /** The classroom a path is in (`/admin/<slug>/...`), mirroring classroomSlugFromPath. */
 const classroomSlugOf = (pathname: string): string | null => {
   const [, prefix, slug] = pathname.split('/');
@@ -247,9 +336,13 @@ const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
   // The class invite link shows the class to anyone holding it; joining
   // needs a session, which its action checks itself.
   const isJoinLink = isUnder(url.pathname, ['/join']);
+  // The LTI screens (an LMS launch's notices, "Continue as", binding a
+  // course) each read the session themselves, signed out included.
+  const isLti = isUnder(url.pathname, ['/lti']);
   const isPublicRoute =
     isFeedback ||
     isJoinLink ||
+    isLti ||
     publicRoutes.some(
       route =>
         url.pathname === route ||
@@ -257,11 +350,16 @@ const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
         url.pathname.startsWith('/test-login')
     );
 
-  // Get auth session (works for both OAuth and test-login sessions)
-  const authData = await getAuthSession(request);
+  // Get auth session (works for both OAuth and test-login sessions). A
+  // confined launch session is read too, and answered on its own terms.
+  const authData = await getAuthSession(request, { allowConfined: true });
   // Server errors in this request name the user, by internal id only; under
   // View as nobody (the viewed person is not the one acting).
   setRequestUser(authData);
+
+  if (authData?.confined) {
+    return loadConfinedRoot(authData as ConfinedAuth, url);
+  }
 
   // Also try Better Auth's session for impersonation detection
   const betterAuthSession = await auth.api.getSession({ headers: request.headers });
@@ -399,6 +497,8 @@ const App = ({ loaderData }: Route.ComponentProps) => {
   const { user, session, impersonationReturnUrl, impersonationCookieDomain, sentry } = loaderData;
   const askMoji = 'askMoji' in loaderData ? loaderData.askMoji : undefined;
   const embed = 'askMojiEmbed' in loaderData && loaderData.askMojiEmbed === true;
+  // A confined launch session (an LMS learner's): no tours, framed or not.
+  const launchSession = 'confined' in loaderData && loaderData.confined === true;
   const { isDarkMode, accent } = useDarkMode();
   const { pathname } = useLocation();
   const {
@@ -626,8 +726,8 @@ const App = ({ loaderData }: Route.ComponentProps) => {
                         <AskMojiRoot config={askMoji} />
                       </Suspense>
                     )}
-                    {!embed && <OnboardingTour />}
-                    {!embed && <InClassroomTour />}
+                    {!embed && !launchSession && <OnboardingTour />}
+                    {!embed && !launchSession && <InClassroomTour />}
                     <ScrollRestoration />
                     <Scripts />
                   </FetcherProvider>

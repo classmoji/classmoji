@@ -12,7 +12,7 @@
  * Auth: any signed-in user — only ever their own sandbox.
  */
 
-import { requireAuth } from '@classmoji/auth/server';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { displayUsername } from '@classmoji/utils';
 import { provisionExampleClassroom } from '@classmoji/services';
@@ -24,7 +24,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
     return new Response('Method Not Allowed', { status: 405 });
   }
 
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   const user = await getPrisma().user.findUnique({
     where: { id: userId },
     select: GIT_IDENTITY,

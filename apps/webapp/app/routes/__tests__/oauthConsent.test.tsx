@@ -43,6 +43,11 @@ vi.mock('@classmoji/auth/server', () => ({
   },
   verifiedAuthorizationQuery: (search: string) => mocks.verified(search),
   isViewingAsAnotherUser: (headers: Headers) => mocks.viewingAs(headers),
+  // The marker rule as packages/auth reads it: a session row's `lti_classroom_id`.
+  confinedMarkerOf: (session: { session?: { id?: unknown; lti_classroom_id?: unknown } } | null) =>
+    typeof session?.session?.lti_classroom_id === 'string' && typeof session.session.id === 'string'
+      ? { sessionId: session.session.id, classroomId: session.session.lti_classroom_id }
+      : null,
 }));
 
 vi.mock('@classmoji/database', () => ({
@@ -131,6 +136,31 @@ describe('consent loader', () => {
 
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe(`/?${SIGNED}`);
+  });
+
+  it('refuses a confined launch session (an LMS learner) the consent screen', async () => {
+    mocks.getSession.mockResolvedValue({
+      user: { id: 'learner-1', name: 'Ada L.' },
+      session: { id: 'sess-lti', lti_classroom_id: 'class-x' },
+    });
+
+    expect(await load()).toEqual({ state: 'confined' });
+    expect(mocks.viewingAs).not.toHaveBeenCalled();
+  });
+
+  it('treats a refused session read (better-auth APIError) as signed out, not a 500', async () => {
+    mocks.getSession.mockRejectedValue(
+      Object.assign(new Error('Unauthorized'), { name: 'APIError', status: 'UNAUTHORIZED' })
+    );
+
+    const res = (await load()) as Response;
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe(`/?${SIGNED}`);
+  });
+
+  it('still throws any other failure of the session read', async () => {
+    mocks.getSession.mockRejectedValue(new Error('database down'));
+    await expect(load()).rejects.toThrow('database down');
   });
 
   it('shows the request: the signed query to post, the scopes, the client and its host', async () => {

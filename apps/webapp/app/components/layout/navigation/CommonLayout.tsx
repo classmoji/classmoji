@@ -98,6 +98,12 @@ interface CommonLayoutProps {
    * teacher or assistant it holds no tier.
    */
   isPro?: boolean;
+  /**
+   * The page is framed by an LMS (a confined launch session's `embedded`
+   * course link): no Classmoji navigation around it, so no class nav, class
+   * picker, account menu, recent viewers or "View as".
+   */
+  embedded?: boolean;
 }
 
 const CommonLayout = ({
@@ -108,6 +114,7 @@ const CommonLayout = ({
   navVisibility,
   importBanner = null,
   isPro,
+  embedded = false,
 }: CommonLayoutProps) => {
   const [collapsed, setCollapsed] = useLocalStorageState('classmoji-collapsed', {
     defaultValue: false,
@@ -453,11 +460,12 @@ const CommonLayout = ({
   ];
 
   const showViewers =
+    !embedded &&
     recentViewers?.length >= 2 &&
     !pathname.endsWith('/assignments') &&
     !isPageEditorPath(pathname) &&
     !pathname.includes('/grading');
-  const showViewAs = viewAsRows.length >= 2 && !isPageEditorPath(pathname);
+  const showViewAs = !embedded && viewAsRows.length >= 2 && !isPageEditorPath(pathname);
 
   return (
     <div
@@ -466,145 +474,151 @@ const CommonLayout = ({
         backgroundColor: tweaksBgActive ? 'var(--paper)' : themeBackground,
       }}
     >
-      {/* Floating Sidebar */}
-      <div
-        data-cm-sidebar
-        className={`fixed top-0 left-0 bottom-0 lg:top-7 lg:left-5 lg:bottom-7 ${
-          tweaksBgActive ? '' : 'bg-sidebar'
-        } rounded-none lg:rounded-2xl ring-1 ring-line z-30 transition-transform duration-300 ease-in-out flex flex-col overflow-hidden lg:translate-x-0 ${
-          mobileOpen ? 'translate-x-0' : '-translate-x-[110%]'
-        }`}
-        style={{
-          width: siderWidth,
-          ...(tweaksBgActive ? { backgroundColor: 'var(--sidebar)' } : {}),
-        }}
-      >
-        {/* Sidebar Header — Logo + collapse toggle */}
+      {/* Floating Sidebar (none when an LMS frames the page) */}
+      {!embedded && (
         <div
-          className={`flex items-center px-4 py-3 shrink-0 ${
-            collapsed ? 'flex-col gap-2' : 'justify-between gap-2 h-[53px]'
+          data-cm-sidebar
+          className={`fixed top-0 left-0 bottom-0 lg:top-7 lg:left-5 lg:bottom-7 ${
+            tweaksBgActive ? '' : 'bg-sidebar'
+          } rounded-none lg:rounded-2xl ring-1 ring-line z-30 transition-transform duration-300 ease-in-out flex flex-col overflow-hidden lg:translate-x-0 ${
+            mobileOpen ? 'translate-x-0' : '-translate-x-[110%]'
           }`}
+          style={{
+            width: siderWidth,
+            ...(tweaksBgActive ? { backgroundColor: 'var(--sidebar)' } : {}),
+          }}
         >
-          <Link
-            to="/select-organization"
-            className="flex items-center text-[#0d0d10] dark:text-white"
+          {/* Sidebar Header — Logo + collapse toggle */}
+          <div
+            className={`flex items-center px-4 py-3 shrink-0 ${
+              collapsed ? 'flex-col gap-2' : 'justify-between gap-2 h-[53px]'
+            }`}
           >
-            {collapsed ? (
-              <Logo size={28} variant="icon" theme="current" />
-            ) : (
-              <Logo size={28} variant="full" theme="current" />
-            )}
-          </Link>
-          <Tooltip
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            placement={collapsed ? 'right' : 'bottom'}
-          >
-            <button
-              type="button"
-              onClick={() => setCollapsed(!collapsed)}
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="hidden lg:inline-flex p-1.5 rounded-md text-ink-3 hover:text-ink-0 hover:bg-sidebar-hover transition-colors"
+            <Link
+              to="/select-organization"
+              className="flex items-center text-[#0d0d10] dark:text-white"
             >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <rect x="3" y="3" width="18" height="18" rx="3" />
-                <path d="M9 3L9 21" />
-                {collapsed ? <path d="M15 9L18 12L15 15" /> : <path d="M16 9L13 12L16 15" />}
-              </svg>
-            </button>
-          </Tooltip>
-        </div>
-
-        {/* Class selector */}
-        {!collapsed && memberships.length > 0 && (
-          <div className="px-3 pb-3 shrink-0">
-            <div className="cm-org-trigger rounded-md border border-line hover:border-line-2 transition-colors">
-              <OrgSelect memberships={memberships} />
-            </div>
-          </div>
-        )}
-
-        {/* Token chip (student + pro tier) */}
-        {!collapsed && (
-          <RequireRole roles={['STUDENT']}>
-            <div className="px-3 pb-3 shrink-0">
-              <TokenSection />
-            </div>
-          </RequireRole>
-        )}
-
-        {/* Navigation — the bordered class selector above already separates this
-            zone, so no top divider here (the footer keeps its divider). */}
-        <nav className="flex-1 overflow-y-auto overflow-x-hidden py-0.5 no-scrollbar">
-          <div className="space-y-0.5">{tabs}</div>
-        </nav>
-
-        {/* Bottom row: profile + GitHub + collapse */}
-        <div className="mx-4 h-px bg-line shrink-0" />
-        <div
-          className={`px-2 py-2 shrink-0 flex items-center gap-1 ${collapsed ? 'flex-col' : ''}`}
-        >
-          <ProfileDropdown placement="topLeft">
-            <button
-              type="button"
-              className={`flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors text-left min-w-0 ${collapsed ? 'justify-center' : 'flex-1'}`}
-            >
-              <Avatar
-                src={user?.avatar_url}
-                size={32}
-                className="bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-300 shrink-0 font-semibold"
-              >
-                {user?.name?.[0]?.toUpperCase() ?? '?'}
-              </Avatar>
-              {!collapsed && (
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-sm text-ink-0 truncate leading-tight">
-                    {user?.name}
-                  </div>
-                  {/* Their username on this class's platform (Github or Gitlab). */}
-                  {user?.login && (
-                    <div className="text-xs text-ink-3 truncate leading-tight">@{user.login}</div>
-                  )}
-                </div>
+              {collapsed ? (
+                <Logo size={28} variant="icon" theme="current" />
+              ) : (
+                <Logo size={28} variant="full" theme="current" />
               )}
-            </button>
-          </ProfileDropdown>
-          {classroom?.git_organization?.login && (
-            <Tooltip title={`View on ${gitWeb(gitContextFor(classroom)).label}`}>
+            </Link>
+            <Tooltip
+              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              placement={collapsed ? 'right' : 'bottom'}
+            >
               <button
                 type="button"
-                className="p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors shrink-0"
-                onClick={() => window.open(gitWeb(gitContextFor(classroom)).reposIndex(), '_blank')}
+                onClick={() => setCollapsed(!collapsed)}
+                aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                className="hidden lg:inline-flex p-1.5 rounded-md text-ink-3 hover:text-ink-0 hover:bg-sidebar-hover transition-colors"
               >
-                {gitWeb(gitContextFor(classroom)).isGitLab ? (
-                  <span role="img" aria-label="Gitlab" className="inline-flex">
-                    <GitlabLogo size={18} />
-                  </span>
-                ) : (
-                  <img src={githubLogo} alt="GitHub" className="w-[18px] h-[18px] dark:invert" />
-                )}
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <rect x="3" y="3" width="18" height="18" rx="3" />
+                  <path d="M9 3L9 21" />
+                  {collapsed ? <path d="M15 9L18 12L15 15" /> : <path d="M16 9L13 12L16 15" />}
+                </svg>
               </button>
             </Tooltip>
+          </div>
+
+          {/* Class selector */}
+          {!collapsed && memberships.length > 0 && (
+            <div className="px-3 pb-3 shrink-0">
+              <div className="cm-org-trigger rounded-md border border-line hover:border-line-2 transition-colors">
+                <OrgSelect memberships={memberships} />
+              </div>
+            </div>
           )}
+
+          {/* Token chip (student + pro tier) */}
+          {!collapsed && (
+            <RequireRole roles={['STUDENT']}>
+              <div className="px-3 pb-3 shrink-0">
+                <TokenSection />
+              </div>
+            </RequireRole>
+          )}
+
+          {/* Navigation — the bordered class selector above already separates this
+            zone, so no top divider here (the footer keeps its divider). */}
+          <nav className="flex-1 overflow-y-auto overflow-x-hidden py-0.5 no-scrollbar">
+            <div className="space-y-0.5">{tabs}</div>
+          </nav>
+
+          {/* Bottom row: profile + GitHub + collapse */}
+          <div className="mx-4 h-px bg-line shrink-0" />
+          <div
+            className={`px-2 py-2 shrink-0 flex items-center gap-1 ${collapsed ? 'flex-col' : ''}`}
+          >
+            <ProfileDropdown placement="topLeft">
+              <button
+                type="button"
+                className={`flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors text-left min-w-0 ${collapsed ? 'justify-center' : 'flex-1'}`}
+              >
+                <Avatar
+                  src={user?.avatar_url}
+                  size={32}
+                  className="bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-300 shrink-0 font-semibold"
+                >
+                  {user?.name?.[0]?.toUpperCase() ?? '?'}
+                </Avatar>
+                {!collapsed && (
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-sm text-ink-0 truncate leading-tight">
+                      {user?.name}
+                    </div>
+                    {/* Their username on this class's platform (Github or Gitlab). */}
+                    {user?.login && (
+                      <div className="text-xs text-ink-3 truncate leading-tight">@{user.login}</div>
+                    )}
+                  </div>
+                )}
+              </button>
+            </ProfileDropdown>
+            {classroom?.git_organization?.login && (
+              <Tooltip title={`View on ${gitWeb(gitContextFor(classroom)).label}`}>
+                <button
+                  type="button"
+                  className="p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors shrink-0"
+                  onClick={() =>
+                    window.open(gitWeb(gitContextFor(classroom)).reposIndex(), '_blank')
+                  }
+                >
+                  {gitWeb(gitContextFor(classroom)).isGitLab ? (
+                    <span role="img" aria-label="Gitlab" className="inline-flex">
+                      <GitlabLogo size={18} />
+                    </span>
+                  ) : (
+                    <img src={githubLogo} alt="GitHub" className="w-[18px] h-[18px] dark:invert" />
+                  )}
+                </button>
+              </Tooltip>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main Content Area */}
       <div
         data-cm-main
-        className="flex-1 flex flex-col transition-all duration-300 ease-in-out min-w-0 lg:ml-[calc(var(--sider-width)+1.5rem)]"
+        className={`flex-1 flex flex-col transition-all duration-300 ease-in-out min-w-0 ${
+          embedded ? '' : 'lg:ml-[calc(var(--sider-width)+1.5rem)]'
+        }`}
         style={{ '--sider-width': `${siderWidth}px` } as React.CSSProperties}
       >
         {/* Mobile-only hamburger (when sidebar is closed) */}
-        {!mobileOpen && (
+        {!embedded && !mobileOpen && (
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -653,7 +667,7 @@ const CommonLayout = ({
           }`}
         >
           <div
-            className={`px-4 pt-14 pb-4 sm:px-6 lg:px-8 lg:pb-6 min-h-full ${
+            className={`px-4 ${embedded ? 'pt-4' : 'pt-14'} pb-4 sm:px-6 lg:px-8 lg:pb-6 min-h-full ${
               // The editor window's header lines up with the top of the left menu.
               isPageEditorPath(pathname) ? 'lg:pt-5' : 'lg:pt-6'
             } ${
@@ -668,7 +682,7 @@ const CommonLayout = ({
             }`}
           >
             {classroom?.status === 'LOCKED' && role !== 'OWNER' && <LockedBanner />}
-            <FeedbackLaunchBanner />
+            {!embedded && <FeedbackLaunchBanner />}
             {/* Pinned above the page content on every teaching route, because
                 the import outlives the page the user started it from. */}
             {importBanner && (
@@ -709,7 +723,7 @@ const CommonLayout = ({
       <SupportModal open={supportOpen} onClose={() => setSupportOpen(false)} />
 
       {/* Mobile Overlay */}
-      {mobileOpen && (
+      {!embedded && mobileOpen && (
         <button
           className="fixed inset-0 bg-black/50 z-20 lg:hidden"
           onClick={() => setMobileOpen(false)}

@@ -1,0 +1,343 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+/**
+ * The root loader for a confined launch session (an LMS learner's session,
+ * held to one classroom as STUDENT):
+ *
+ *   - it reads the session with `allowConfined` and never calls better-auth's
+ *     own read for it;
+ *   - the user is id, name and image (no email, school id, role,
+ *     subscription or git identity), and no user row is loaded;
+ *   - only that classroom is listed, from its STUDENT membership: a membership
+ *     in another classroom (staff there included) is never listed;
+ *   - no setup redirect: no email and no git account still reach the page;
+ *   - `/` and the class picker send it to its classroom; every page outside
+ *     its classroom's student side and the LTI screens answers "Open this
+ *     class from your LMS, or sign in.";
+ *   - Ask Moji follows its own classroom's switch, never another's;
+ *     `embedded` follows the link, and `confined` turns the account tours off.
+ *
+ * The membership query is answered from rows filtered by the query's own
+ * `where`, so the assertions hold for what the query would return.
+ */
+
+type Row = Record<string, unknown>;
+
+const CONFINED_MESSAGE = 'Open this class from your LMS, or sign in.';
+
+const classroomRow = (id: string, slug: string, provider: 'GITHUB' | 'GITLAB' = 'GITHUB') => ({
+  id,
+  slug,
+  name: `Class ${slug}`,
+  status: 'ACTIVE',
+  join_code: 'SECRET-JOIN',
+  plan_owner_id: 'owner-1',
+  created_by: 'owner-1',
+  git_organization: {
+    id: `org-${id}`,
+    provider,
+    provider_id: '77',
+    login: `org-${slug}`,
+    base_url: null,
+  },
+  settings: { quizzes_enabled: true, theme: null },
+});
+
+// The learner's memberships: STUDENT in X, and (to prove nothing leaks) rows in Y.
+const MEMBERSHIPS = [
+  {
+    id: 'mem-x',
+    classroom_id: 'class-x',
+    user_id: 'learner-1',
+    role: 'STUDENT',
+    has_accepted_invite: true,
+    is_test_student: false,
+    classroom: classroomRow('class-x', 'course-x'),
+  },
+  {
+    id: 'mem-y-student',
+    classroom_id: 'class-y',
+    user_id: 'learner-1',
+    role: 'STUDENT',
+    has_accepted_invite: true,
+    is_test_student: false,
+    classroom: classroomRow('class-y', 'course-y'),
+  },
+  {
+    id: 'mem-y-owner',
+    classroom_id: 'class-y',
+    user_id: 'learner-1',
+    role: 'OWNER',
+    has_accepted_invite: true,
+    is_test_student: false,
+    classroom: classroomRow('class-y', 'course-y'),
+  },
+];
+
+const applySelect = (row: Row, select: Row): Row => {
+  const out: Row = {};
+  for (const [key, spec] of Object.entries(select)) {
+    if (!spec) continue;
+    if (spec === true) out[key] = row[key];
+    else if (typeof spec === 'object' && 'omit' in (spec as Row)) {
+      const { omit, include } = spec as { omit: Row; include: Row };
+      const value = { ...(row[key] as Row) };
+      for (const k of Object.keys(omit)) delete value[k];
+      for (const [k, inc] of Object.entries(include)) {
+        value[k] = (inc as { select?: Row }).select
+          ? applySelect((row[key] as Row)[k] as Row, (inc as { select: Row }).select)
+          : (row[key] as Row)[k];
+      }
+      out[key] = value;
+    } else out[key] = applySelect(row[key] as Row, (spec as { select: Row }).select);
+  }
+  return out;
+};
+
+const membershipFindFirst = vi.fn(async ({ where, select }: { where: Row; select: Row }) => {
+  const row = MEMBERSHIPS.find(m =>
+    Object.entries(where).every(([key, value]) => (m as Row)[key] === value)
+  );
+  return row ? applySelect(row as Row, select) : null;
+});
+const userFindUnique = vi.fn();
+const getAuthSessionMock = vi.fn();
+const getSessionMock = vi.fn();
+const askMojiAvailableMock = vi.fn();
+
+vi.mock('@classmoji/database', async () => ({
+  ...(await vi.importActual<typeof import('@classmoji/database/gitIdentity')>(
+    '@classmoji/database/gitIdentity'
+  )),
+  default: () => ({
+    user: { findUnique: (...a: unknown[]) => userFindUnique(...a) },
+    account: { count: async () => 0 },
+    classroomMembership: { findFirst: (q: never) => membershipFindFirst(q) },
+  }),
+}));
+
+vi.mock('@classmoji/auth/server', () => ({
+  auth: { api: { getSession: (...a: unknown[]) => getSessionMock(...a) } },
+  getAuthSession: (...a: unknown[]) => getAuthSessionMock(...a),
+}));
+
+vi.mock('@classmoji/auth/secret', () => ({ COOKIE_DOMAIN: null }));
+
+vi.mock('@classmoji/services', async () => ({
+  GitHubProvider: { getUserOctokit: vi.fn() },
+  ClassmojiService: {
+    entitlement: {
+      isQuizRuntimeConfigured: (await import('@classmoji/services/trigger-config'))
+        .isTriggerConfigured,
+    },
+    subscription: { getCurrent: vi.fn(async () => ({ tier: 'PRO' })) },
+    askMojiSession: { askMojiAvailable: (...a: unknown[]) => askMojiAvailableMock(...a) },
+  },
+}));
+
+vi.mock('@classmoji/ui-components', () => ({
+  CalloutProvider: () => null,
+  CalloutSlot: () => null,
+}));
+vi.mock('~/components/features/operations/OperationProgress', () => ({ default: () => null }));
+vi.mock('~/components/ErrorBoundary', () => ({ default: () => null }));
+vi.mock('~/components/features/onboarding', () => ({
+  OnboardingTour: () => null,
+  InClassroomTour: () => null,
+}));
+vi.mock('~/components/features/admin/ImpersonationBanner', () => ({ default: () => null }));
+vi.mock('~/components/layout/NavigationProgress', () => ({ default: () => null }));
+vi.mock('~/hooks', () => ({ useNotifiedFetcher: vi.fn(), useDarkMode: vi.fn() }));
+vi.mock('~/store', () => ({ default: vi.fn() }));
+vi.mock('~/utils/sentry.client', () => ({ captureRouteError: vi.fn(), setSentryUser: vi.fn() }));
+
+const { loader, confinedPathRule } = await import('../root.tsx');
+const { routerArgs } = await import('./support/routerUrl.ts');
+
+const confinedRead = ({ embedded = false }: { embedded?: boolean } = {}) => ({
+  userId: 'learner-1',
+  token: null,
+  userLogin: '',
+  session: {
+    session: { id: 'sess-lti', userId: 'learner-1', lti_classroom_id: 'class-x' },
+    // getAuthSession hands a confined session's user out redacted already.
+    user: { id: 'learner-1', name: 'Ada Lovelace', image: 'https://img.example/ada.png' },
+  },
+  confined: {
+    sessionId: 'sess-lti',
+    userId: 'learner-1',
+    classroomId: 'class-x',
+    classroomSlug: 'course-x',
+    courseLinkId: 'link-1',
+    userKey: 'lms-user-1',
+    embedded,
+  },
+});
+
+const load = (path: string) =>
+  loader(routerArgs(`http://localhost${path}`) as unknown as Parameters<typeof loader>[0]);
+
+/** What a thrown Response (redirect or refusal) carries. */
+const thrown = async (path: string) => {
+  try {
+    await load(path);
+  } catch (error) {
+    if (error instanceof Response) return error;
+    throw error;
+  }
+  throw new Error(`expected ${path} to throw a Response`);
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllEnvs();
+  vi.stubEnv('SENTRY_DSN', '');
+  getAuthSessionMock.mockResolvedValue(confinedRead());
+  askMojiAvailableMock.mockResolvedValue({ available: true });
+});
+
+describe('root loader, confined launch session', () => {
+  it('reads the session with allowConfined, and not through better-auth again', async () => {
+    await load('/student/course-x/dashboard');
+    expect(getAuthSessionMock).toHaveBeenCalledWith(expect.any(Request), { allowConfined: true });
+    expect(getSessionMock).not.toHaveBeenCalled();
+  });
+
+  it('hands out the user as id, name and image only, with no user row read', async () => {
+    const data = (await load('/student/course-x/dashboard')) as Row;
+    const user = data.user as Row;
+
+    expect(Object.keys(user).sort()).toEqual(
+      [
+        'avatar_url',
+        'classroom_memberships',
+        'has_github',
+        'has_gitlab',
+        'has_password',
+        'id',
+        'image',
+        'login',
+        'logins',
+        'memberships',
+        'name',
+        'provider',
+      ].sort()
+    );
+    expect(user).toMatchObject({
+      id: 'learner-1',
+      name: 'Ada Lovelace',
+      login: null,
+      has_github: false,
+      has_gitlab: false,
+    });
+    expect(userFindUnique).not.toHaveBeenCalled();
+    const json = JSON.stringify(data);
+    for (const field of ['email', 'school_id', 'subscription', 'accounts', 'emailVerified']) {
+      expect(json).not.toContain(`"${field}"`);
+    }
+    expect(json).not.toContain('SECRET-JOIN');
+    expect(data.session).toEqual({
+      session: { id: 'sess-lti', impersonatedBy: undefined },
+      user: { name: 'Ada Lovelace', email: undefined },
+    });
+  });
+
+  it("lists only its own classroom's STUDENT membership, never classroom Y's", async () => {
+    const data = (await load('/student/course-x/dashboard')) as Row;
+
+    expect(membershipFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { classroom_id: 'class-x', user_id: 'learner-1', role: 'STUDENT' },
+      })
+    );
+    const memberships = data.memberships as Array<Row & { organization: Row }>;
+    expect(memberships.map(m => m.id)).toEqual(['mem-x']);
+    expect(memberships[0].organization).toMatchObject({ slug: 'course-x', login: 'course-x' });
+    expect((data.organizations as Row[]).map(o => o.slug)).toEqual(['course-x']);
+    expect(JSON.stringify(data)).not.toContain('course-y');
+  });
+
+  it('sends no setup redirect for an account with no email and no git account', async () => {
+    const data = await load('/student/course-x/quizzes/q-1');
+    expect(data).not.toBeInstanceOf(Response);
+  });
+
+  it('asks about Ask Moji for its own classroom only', async () => {
+    const data = (await load('/student/course-x/dashboard')) as Row;
+    expect(askMojiAvailableMock).toHaveBeenCalledTimes(1);
+    expect(askMojiAvailableMock).toHaveBeenCalledWith({ classroomId: 'class-x' });
+    expect(data.askMoji).toMatchObject({ available: true, courseName: 'Class course-x' });
+  });
+
+  it('shows no Ask Moji where its classroom has none', async () => {
+    askMojiAvailableMock.mockResolvedValue({ available: false });
+    const data = (await load('/student/course-x/dashboard')) as Row;
+    expect(data.askMoji).toMatchObject({ available: false });
+  });
+
+  it('says whether the course link frames Classmoji, and that the session is confined', async () => {
+    const plain = (await load('/student/course-x/dashboard')) as Row;
+    expect(plain.embedded).toBe(false);
+    expect(plain.confined).toBe(true);
+    getAuthSessionMock.mockResolvedValue(confinedRead({ embedded: true }));
+    expect(((await load('/student/course-x/dashboard')) as Row).embedded).toBe(true);
+  });
+
+  it.each(['/', '/select-organization', '/select-organization?invite=tok'])(
+    'sends %s to its own classroom',
+    async path => {
+      const response = await thrown(path);
+      expect(response.status).toBe(302);
+      expect(response.headers.get('Location')).toBe('/student/course-x');
+    }
+  );
+
+  it.each([
+    '/settings',
+    '/settings/notifications',
+    '/registration',
+    '/create-classroom',
+    '/import-classroom',
+    '/feedback',
+    '/join/abc123',
+    '/oauth/consent',
+    '/admin/course-x/dashboard',
+    '/teacher/course-x/dashboard',
+    '/student/course-y/dashboard',
+    '/student/course-x-other/dashboard',
+  ])('refuses %s with the LMS message', async path => {
+    const response = await thrown(path);
+    expect(response.status).toBe(403);
+    expect(await response.text()).toBe(CONFINED_MESSAGE);
+  });
+
+  it('refuses a session whose STUDENT membership is gone', async () => {
+    getAuthSessionMock.mockResolvedValue({
+      ...confinedRead(),
+      confined: { ...confinedRead().confined, classroomId: 'class-gone' },
+    });
+    const response = await thrown('/student/course-x/dashboard');
+    expect(response.status).toBe(403);
+  });
+
+  it('serves the LTI screens and sign-out', async () => {
+    expect(await load('/lti/notice?reason=expired')).not.toBeInstanceOf(Response);
+    expect(await load('/logout')).not.toBeInstanceOf(Response);
+  });
+});
+
+describe('confinedPathRule', () => {
+  it('anchors the classroom on a whole path segment', () => {
+    expect(confinedPathRule('/student/course-x', 'course-x')).toBe('allowed');
+    expect(confinedPathRule('/student/course-x/assignments', 'course-x')).toBe('allowed');
+    expect(confinedPathRule('/student/course-xy', 'course-x')).toBe('refused');
+    expect(confinedPathRule('/ltix', 'course-x')).toBe('refused');
+  });
+});
+
+describe('root loader, LTI screens without a session', () => {
+  it('leaves /lti pages to their own session reads', async () => {
+    getAuthSessionMock.mockResolvedValue(null);
+    expect(await load('/lti/notice?reason=expired')).toMatchObject({ user: null });
+  });
+});

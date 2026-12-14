@@ -5,7 +5,7 @@ import { Alert, Button, Input } from 'antd';
 import { Button as AppButton } from '@classmoji/ui-components';
 import { GithubOutlined } from '@ant-design/icons';
 
-import { requireAuth } from '@classmoji/auth/server';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import { authClient } from '@classmoji/auth/client';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
@@ -18,7 +18,7 @@ const CALLBACK_URL = '/settings/connections';
 
 /** The signed-in user's git accounts, and whether Gitlab can be connected here. */
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   const accounts = await getPrisma().account.findMany({
     where: { user_id: userId, provider_id: { in: ['github', 'gitlab'] } },
     select: { provider_id: true, username: true, account_id: true },

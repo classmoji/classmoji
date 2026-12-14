@@ -46,6 +46,7 @@ vi.mock('~/utils/helpers', () => ({
 }));
 vi.mock('@classmoji/auth/refusal-audit', () => ({ recordMutationRefusal: vi.fn() }));
 vi.mock('~/utils/auditActor.server', () => ({ auditActor: vi.fn(async () => null) }));
+vi.mock('@classmoji/services/launch-only', () => ({ isLaunchOnlyUser: async () => false }));
 
 const ORG = { provider: 'GITHUB', login: 'cs1-org', github_installation_id: '1' };
 vi.mock('@classmoji/services', () => ({

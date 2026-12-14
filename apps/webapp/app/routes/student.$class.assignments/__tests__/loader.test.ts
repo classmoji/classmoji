@@ -15,6 +15,11 @@ const assertAccessMock = vi.fn();
 const loadQuizzesVisibleMock = vi.fn();
 const linkedMaterialsMock = vi.fn();
 const upNextMock = vi.fn();
+const isLaunchOnlyMock = vi.fn();
+
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => isLaunchOnlyMock(...a),
+}));
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
@@ -82,6 +87,7 @@ beforeEach(() => {
   });
   linkedMaterialsMock.mockReset().mockResolvedValue(new Map());
   upNextMock.mockReset().mockReturnValue([]);
+  isLaunchOnlyMock.mockReset().mockResolvedValue(false);
   // The pages and slides apps' addresses, pinned: the test script loads .env.
   vi.stubEnv('PAGES_URL', 'https://pages.test');
   vi.stubEnv('SLIDES_URL', 'https://slides.test');
@@ -331,5 +337,99 @@ describe('student assignments loader — linked pages and decks', () => {
       expect.any(Error)
     );
     logged.mockRestore();
+  });
+});
+
+describe('student assignments loader — a learner with no git account', () => {
+  // A REPO row as the service builds it for a student whose repo exists.
+  const repoRow = () => ({
+    ...row('repo-open', 'REPO', false, 'NOT_SUBMITTED'),
+    href: '/student/test-class/assignments/repo-open',
+    external: false,
+    action: { kind: 'OPEN', href: '/student/test-class/assignments/repo-open' },
+    extend: { kind: 'REPO', gitRepoAssignmentId: 'gra-1' },
+    teamHref: '/student/test-class/repos/lab/team',
+    repo: {
+      repoUrl: 'https://github.com/test-org/lab-ada',
+      issueUrl: 'https://github.com/test-org/lab-ada/issues/1',
+    },
+  });
+  const quizRow = () => ({
+    ...row('quiz-open', 'QUIZ', false, 'NOT_STARTED'),
+    href: '/student/test-class/quizzes/q-1',
+    external: false,
+    action: { kind: 'START_QUIZ', quizId: 'q-1' },
+    extend: null,
+  });
+
+  it('asks about the gate’s user', async () => {
+    listForStudentMock.mockResolvedValue([]);
+    await (
+      await loader(loaderArgs())
+    ).data;
+    expect(isLaunchOnlyMock).toHaveBeenCalledWith('student-1');
+  });
+
+  it('marks each REPO row and strips its repository, issue, team and extension links', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    listForStudentMock.mockResolvedValue([repoRow(), quizRow()]);
+    // upNext's own rule: a row with no action is never next.
+    upNextMock.mockImplementation((rows: Array<{ done: boolean; action: unknown }>) =>
+      rows.filter(r => !r.done && r.action !== null)
+    );
+    linkedMaterialsMock.mockResolvedValue(
+      new Map([
+        ['repo-open', [{ kind: 'PAGE', id: 'p-1', title: 'Lab spec' }]],
+        ['quiz-open', [{ kind: 'PAGE', id: 'p-2', title: 'Quiz notes' }]],
+      ])
+    );
+
+    const data = await (await loader(loaderArgs())).data;
+
+    const [repo, quiz] = data.rows;
+    // It says only that it needs a git account: no linked pages, which are
+    // not even read for it. The quiz keeps its own.
+    expect(repo.materials).toEqual([]);
+    expect(quiz.materials).toHaveLength(1);
+    expect(linkedMaterialsMock).toHaveBeenCalledWith('class-1', ['quiz-open']);
+    // Still owed, so it is still what is due next.
+    expect(data.nextDue?.title).toBe(repoRow().title);
+    expect(repo).toMatchObject({
+      assignmentId: 'repo-open',
+      needsGitAccount: true,
+      href: null,
+      action: null,
+      extend: null,
+      teamHref: null,
+    });
+    expect(repo.repo).toBeUndefined();
+    const sent = JSON.stringify(data);
+    expect(sent).not.toContain('github.com');
+    expect(sent).not.toContain('/team');
+    // A quiz row is the learner's to take as usual.
+    expect(quiz).toMatchObject({ href: '/student/test-class/quizzes/q-1' });
+    expect(quiz.needsGitAccount).toBeUndefined();
+  });
+
+  it('leaves every row untouched for a learner with a git account', async () => {
+    listForStudentMock.mockResolvedValue([repoRow()]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.rows[0]).toMatchObject({
+      href: '/student/test-class/assignments/repo-open',
+      teamHref: '/student/test-class/repos/lab/team',
+      repo: { repoUrl: 'https://github.com/test-org/lab-ada' },
+    });
+    expect(data.rows[0].needsGitAccount).toBeUndefined();
+  });
+
+  it('reads a failed lookup as a learner with a git account', async () => {
+    isLaunchOnlyMock.mockRejectedValue(new Error('down'));
+    listForStudentMock.mockResolvedValue([repoRow()]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.rows[0].needsGitAccount).toBeUndefined();
   });
 });

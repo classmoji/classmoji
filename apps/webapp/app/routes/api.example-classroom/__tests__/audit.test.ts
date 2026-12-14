@@ -10,12 +10,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAuth: vi.fn(),
+  getAuthSession: vi.fn(),
   requestImpersonator: vi.fn(),
   provision: vi.fn(),
 }));
 
 vi.mock('@classmoji/auth/server', () => ({
   requireAuth: (...a: unknown[]) => mocks.requireAuth(...a),
+  getAuthSession: (...a: unknown[]) => mocks.getAuthSession(...a),
 }));
 vi.mock('@classmoji/auth/request-impersonator', () => ({
   requestImpersonator: (...a: unknown[]) => mocks.requestImpersonator(...a),
@@ -82,7 +84,25 @@ describe('POST /api/example-classroom audit', () => {
 
   it('an anonymous call provisions nothing', async () => {
     mocks.requireAuth.mockRejectedValue(new Response('Unauthorized', { status: 401 }));
-    await expect(post()).rejects.toBeInstanceOf(Response);
+    mocks.getAuthSession.mockResolvedValue(null);
+    const error = await post().catch((e: unknown) => e);
+    expect((error as Response).status).toBe(401);
+    expect(mocks.provision).not.toHaveBeenCalled();
+  });
+
+  it('refuses an LMS launch session with the message, and provisions nothing', async () => {
+    mocks.requireAuth.mockRejectedValue(new Response('Unauthorized', { status: 401 }));
+    mocks.getAuthSession.mockImplementation(
+      async (_r: Request, opts?: { allowConfined?: boolean }) =>
+        opts?.allowConfined
+          ? { userId: 'learner', confined: { classroomId: 'c-x', classroomSlug: 'x' } }
+          : null
+    );
+    const error = await post().catch((e: unknown) => e);
+    expect((error as Response).status).toBe(403);
+    await expect((error as Response).text()).resolves.toBe(
+      'Open this class from your LMS, or sign in.'
+    );
     expect(mocks.provision).not.toHaveBeenCalled();
   });
 });

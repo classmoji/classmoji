@@ -14,6 +14,7 @@ import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { generateId, gitUsername } from '@classmoji/utils';
 import { safeReturnPath } from '@classmoji/utils/return-path';
 import { ClassmojiService } from '@classmoji/services';
+import { LAUNCH_ONLY_REFUSED_MESSAGE } from '@classmoji/services/launch-only';
 import {
   addressCodeCheckMessage,
   bindingForSend,
@@ -566,8 +567,11 @@ export const action = async ({ request }: Route.ActionArgs) => {
   // every intent refuses it, with a code or an invite token for a new one.
   const account = await getPrisma().user.findUnique({
     where: { id: authData.userId },
-    select: { email: true, emailVerified: true },
+    select: { email: true, emailVerified: true, lti_created_at: true },
   });
+  // An account an LMS launch made is never given an address (and so never
+  // claims an invite): refused before any code is sent or anything written.
+  if (account?.lti_created_at != null) return { error: LAUNCH_ONLY_REFUSED_MESSAGE };
   if (account?.emailVerified && account.email) return { error: ALREADY_VERIFIED_MESSAGE };
 
   const formData = await request.json();

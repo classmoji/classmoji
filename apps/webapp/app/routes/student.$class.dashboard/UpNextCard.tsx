@@ -11,6 +11,7 @@ import CourseworkMaterials, {
   type CourseworkMaterial,
 } from '~/components/features/assignments/CourseworkMaterials';
 import { useStartQuiz } from '~/components/features/quiz/useStartQuiz';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 
 /**
  * An Up next row: a coursework row without the repo details the card never
@@ -20,6 +21,8 @@ import { useStartQuiz } from '~/components/features/quiz/useStartQuiz';
 /** A coursework row as the card receives it: no repo details and no quiz percentage (`score`). */
 export type UpNextRow = Omit<StudentCourseworkRow, 'repo' | 'score'> & {
   materials: CourseworkMaterial[];
+  /** A REPO row for a learner with no Github or Gitlab account (`withRepoAccess`). */
+  needsGitAccount?: boolean;
 };
 
 /**
@@ -34,6 +37,8 @@ export interface ComingUpRow {
   moduleTitle: string;
   opensAt: string | null;
   teamHref: string | null;
+  /** A REPO row for a learner with no Github or Gitlab account: the notice, no link. */
+  needsGitAccount?: boolean;
 }
 
 /**
@@ -119,6 +124,7 @@ const UpNextCard = ({
   }
 
   const actionFor = (row: UpNextRow) => {
+    if (row.needsGitAccount) return <NeedsGitAccount />;
     const action = row.action;
     if (!action) return null;
     const label = ACTION_LABEL[action.kind];
@@ -233,7 +239,9 @@ const UpNextCard = ({
                   <div className="text-sm font-medium text-ink-1 truncate">{row.title}</div>
                   <div className="text-xs text-ink-3 truncate">{row.moduleTitle}</div>
                 </div>
-                {row.teamHref ? (
+                {row.needsGitAccount ? (
+                  <NeedsGitAccount />
+                ) : row.teamHref ? (
                   <Link
                     to={row.teamHref}
                     className="btn btn-sm btn-primary text-white! hover:text-white!"
@@ -259,6 +267,12 @@ const UpNextCard = ({
     </Panel>
   );
 };
+
+const NeedsGitAccount = () => (
+  <span className="text-xs text-ink-2" data-testid="assignment-needs-git-account">
+    {NEEDS_GIT_ACCOUNT_MESSAGE}
+  </span>
+);
 
 const RepositoriesCard = ({
   rows,

@@ -140,6 +140,34 @@ const render = (
     </MemoryRouter>
   );
 
+describe('AssignmentsTabsCard — a learner with no git account', () => {
+  it('shows the notice in a REPO row’s status, with no link, team or extension step', () => {
+    const html = render([
+      {
+        ...base,
+        assignmentId: 'a-repo',
+        type: 'REPO',
+        title: 'Lab 1',
+        status: 'PREPARING',
+        done: false,
+        href: null,
+        external: false,
+        action: null,
+        extend: null,
+        teamHref: null,
+        needsGitAccount: true,
+      },
+    ]);
+
+    expect(html).toContain('data-testid="assignment-needs-git-account"');
+    expect(html).toContain('This assignment needs a Github or Gitlab account');
+    expect(html).not.toContain('Being set up');
+    expect(html).not.toContain('Join a team');
+    expect(html).not.toContain('href="/student/intro-101/assignments/a-repo"');
+    expect(html).not.toContain('data-extend-for');
+  });
+});
+
 describe('AssignmentsTabsCard', () => {
   it('keeps a repo row’s own fields, keyed on the submission id', () => {
     const html = render([REPO_LATE]);

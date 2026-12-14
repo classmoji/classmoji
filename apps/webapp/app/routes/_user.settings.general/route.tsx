@@ -7,7 +7,8 @@ import { IconId } from '@tabler/icons-react';
 import useStore from '~/store';
 import { TextLink } from '~/components';
 import { useCallout, Button as AppButton } from '@classmoji/ui-components';
-import { auth, isViewingAsAnotherUser, requireAuth } from '@classmoji/auth/server';
+import { auth, isViewingAsAnotherUser } from '@classmoji/auth/server';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import { authClient } from '@classmoji/auth/client';
 import getPrisma from '@classmoji/database';
 import { equalsIgnoringCase } from '@classmoji/database/text-match';
@@ -82,7 +83,7 @@ const heldByAnotherAccount = async (email: string, userId: string): Promise<bool
  * cached session's user.
  */
 export const action = async ({ request }: Route.ActionArgs) => {
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   if (await isViewingAsAnotherUser(request.headers)) {
     return { error: ACCOUNT_DETAILS_IMPERSONATION_MESSAGE };
   }

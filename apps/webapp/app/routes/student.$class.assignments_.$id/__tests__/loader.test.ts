@@ -32,8 +32,12 @@ const mocks = vi.hoisted(() => ({
   listForStudent: vi.fn(),
   findFirstLinkedByAssignmentIds: vi.fn(),
   linkedMaterials: vi.fn(),
+  isLaunchOnlyUser: vi.fn(),
 }));
 
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => mocks.isLaunchOnlyUser(...a),
+}));
 vi.mock('~/utils/helpers', () => ({
   assertClassroomAccess: (...a: unknown[]) => mocks.assertClassroomAccess(...a),
 }));
@@ -152,6 +156,58 @@ beforeEach(() => {
   mocks.findFirstLinkedByAssignmentIds.mockResolvedValue({});
   mocks.linkedMaterials.mockResolvedValue(new Map());
   mocks.loadPagesNav.mockResolvedValue({ siteOrigin: null, siteSlugByPageId: {} });
+  mocks.isLaunchOnlyUser.mockResolvedValue(false);
+});
+
+describe('assignment instructions loader — a learner with no git account', () => {
+  it('sends the notice flag and no repository, issue, team, page or deck', async () => {
+    mocks.isLaunchOnlyUser.mockResolvedValue(true);
+    mocks.findFirstLinkedByAssignmentIds.mockResolvedValue({
+      'a-1': { id: 'p-spec', title: 'Lab 1 spec' },
+    });
+    mocks.linkedMaterials.mockResolvedValue(
+      new Map([['a-1', [{ kind: 'SLIDE', id: 's-1', title: 'Lecture' }]]])
+    );
+
+    const payload = await loadOk();
+
+    expect(mocks.isLaunchOnlyUser).toHaveBeenCalledWith('student-1');
+    expect(payload).toMatchObject({
+      needsGitAccount: true,
+      repo: null,
+      teamHref: null,
+      primaryPage: null,
+      otherPages: [],
+      slideDecks: [],
+    });
+    expect(mocks.findFirstLinkedByAssignmentIds).not.toHaveBeenCalled();
+    expect(mocks.linkedMaterials).not.toHaveBeenCalled();
+    expect(JSON.stringify(payload)).not.toContain('github.com');
+  });
+
+  it('withholds the team link from a PREPARING row too', async () => {
+    mocks.isLaunchOnlyUser.mockResolvedValue(true);
+    mocks.listForStudent.mockResolvedValue([
+      {
+        ...SUBMITTED_ROW,
+        status: 'PREPARING',
+        repo: undefined,
+        teamHref: '/student/cs52-26f/repos/lab-1/team',
+      },
+    ]);
+
+    const payload = await loadOk();
+
+    expect(payload.teamHref).toBeNull();
+    expect(payload.needsGitAccount).toBe(true);
+  });
+
+  it('gives a learner with a git account the repository as before', async () => {
+    const payload = await loadOk();
+
+    expect(payload.needsGitAccount).toBe(false);
+    expect(payload.repo?.repoUrl).toBe('https://github.com/org/lab-1-ada');
+  });
 });
 
 describe('assignment instructions loader — resolving the page', () => {

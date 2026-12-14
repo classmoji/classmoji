@@ -1,7 +1,6 @@
 import { data, Form, redirect, useNavigation } from 'react-router';
 import { useState } from 'react';
 
-import { getAuthSession } from '@classmoji/auth/server';
 import { ClassmojiService } from '@classmoji/services';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { gitUsername } from '@classmoji/utils';
@@ -11,6 +10,7 @@ import InlineNotice from '~/components/ui/feedback/InlineNotice';
 import { connectGithub, connectGitlabAt } from '~/utils/connectGitAccount';
 import { joinGitOrganization } from '~/utils/joinGitOrganization.server';
 import { allowJoinLinkAttempt } from '~/utils/joinLinkRate.server';
+import { accountSession } from '~/utils/confinedSession.server';
 import type { Route } from './+types/route';
 
 /**
@@ -30,7 +30,7 @@ const NO_STORE = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } as c
 
 export const headers = () => NO_STORE;
 
-const isImpersonating = (authData: Awaited<ReturnType<typeof getAuthSession>>) =>
+const isImpersonating = (authData: Awaited<ReturnType<typeof accountSession>>) =>
   !!(authData?.session as { session?: { impersonatedBy?: string | null } } | undefined)?.session
     ?.impersonatedBy;
 
@@ -49,7 +49,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     gitlabHost: provider === 'GITLAB' ? (classroom.git_organization.base_url ?? null) : null,
   };
 
-  const authData = await getAuthSession(request);
+  const authData = await accountSession(request);
   if (!authData?.userId) {
     return data(
       {
@@ -87,7 +87,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const code = params.code ?? '';
-  const authData = await getAuthSession(request);
+  const authData = await accountSession(request);
   if (!authData?.userId) {
     return redirect(`/?redirect=${encodeURIComponent(`/join/${code}`)}`);
   }
