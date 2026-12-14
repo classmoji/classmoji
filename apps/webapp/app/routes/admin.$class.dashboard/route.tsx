@@ -22,10 +22,12 @@ import {
 import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
 import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
-import type {
-  DaybookCourseworkRow,
-  DaybookEvent,
-  DaybookUnpublishedItem,
+import {
+  buildCourseworkRows,
+  buildDraftResources,
+  type DaybookCourseworkRow,
+  type DaybookEvent,
+  type DaybookUnpublishedItem,
 } from '~/components/features/dashboard/daybook/daybook';
 import { dayOf, eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
@@ -167,18 +169,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // teaching-team role gets this (editable for OWNER/TEACHER here, but the
     // same read regardless of role; ResourceLink itself draws the view/edit
     // line).
-    const draftResources: CalendarResource[] = modules
-      .flatMap(m => m.items)
-      .flatMap((item): CalendarResource[] => {
-        if (item.item_type === 'PAGE' && item.page?.is_draft) {
-          return [{ kind: 'page', id: item.page.id, title: item.page.title, is_draft: true }];
-        }
-        if (item.item_type === 'SLIDE' && item.slide?.is_draft) {
-          return [{ kind: 'slide', id: item.slide.id, title: item.slide.title, is_draft: true }];
-        }
-        return [];
-      })
-      .slice(0, 8);
+    const draftResources: CalendarResource[] = buildDraftResources(modules);
 
     // Every assignment, published or not — every teaching-team role needs
     // the published ones for the daybook's regular 'due'/'out' cards; only
@@ -187,21 +178,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // one).
     const allAssignments = await ClassmojiService.assignment.listForClassroom(classroom.id);
 
-    // Classroom-wide, forward-looking only (buildDaybook drops anything
-    // before today and caps the row count) — same unbounded shape the
-    // student dashboard's own coursework list uses. No single student's
-    // completion to report here, so `done` is left out (DaybookSpine then
-    // renders the card with no completion pill).
-    const coursework: DaybookCourseworkRow[] = allAssignments
-      .filter(a => a.is_published)
-      .map(a => ({
-        assignmentId: a.id,
-        title: a.title,
-        href: `/${rolePrefix}/${classSlug}/assignments/${a.id}`,
-        deadline: a.student_deadline,
-        status: a.release_at && dayjs(a.release_at).isAfter(serverNow) ? 'SCHEDULED' : null,
-        opensAt: a.release_at,
-      }));
+    const coursework: DaybookCourseworkRow[] = buildCourseworkRows(allAssignments, {
+      rolePrefix,
+      classSlug: classSlug!,
+      serverNow,
+    });
 
     // OWNER only: assignments due this week that are still unpublished.
     let unpublishedSoon: DaybookUnpublishedItem[] = [];

@@ -1,4 +1,5 @@
 import dayjs, { type Dayjs } from 'dayjs';
+import type { ClassmojiService } from '@classmoji/services';
 import type { CalendarResource } from '~/components/features/calendar/ResourceLink';
 import { dayOf, relativeDayPhrase } from './week';
 
@@ -20,6 +21,57 @@ export interface DaybookCourseworkRow {
   opensAt?: string | Date | null;
   done?: boolean;
 }
+
+type ModuleContents = Awaited<
+  ReturnType<typeof ClassmojiService.module.listModuleContentsForClassroom>
+>;
+
+/**
+ * Draft pages/slides not tied to any calendar event — every teaching-team
+ * role gets the same read (editable for OWNER/TEACHER, view-only for
+ * ASSISTANT; ResourceLink itself draws the view/edit line), capped at 8.
+ * Shared by admin.$class.dashboard and assistant.$class_.dashboard, which
+ * otherwise built this identically from their own loaders.
+ */
+export const buildDraftResources = (modules: ModuleContents): CalendarResource[] =>
+  modules
+    .flatMap(m => m.items)
+    .flatMap((item): CalendarResource[] => {
+      if (item.item_type === 'PAGE' && item.page?.is_draft) {
+        return [{ kind: 'page', id: item.page.id, title: item.page.title, is_draft: true }];
+      }
+      if (item.item_type === 'SLIDE' && item.slide?.is_draft) {
+        return [{ kind: 'slide', id: item.slide.id, title: item.slide.title, is_draft: true }];
+      }
+      return [];
+    })
+    .slice(0, 8);
+
+type ClassroomAssignments = Awaited<ReturnType<typeof ClassmojiService.assignment.listForClassroom>>;
+
+/**
+ * Every published assignment's due/opens dates, classroom-wide — forward-
+ * looking only (`buildDaybook` drops anything before today and caps the row
+ * count), same unbounded shape the student dashboard's own coursework list
+ * uses. No single student's completion to report here, so `done` is left out
+ * (DaybookSpine then renders the card with no completion pill). Shared by
+ * admin.$class.dashboard and assistant.$class_.dashboard, which otherwise
+ * built this identically from their own loaders.
+ */
+export const buildCourseworkRows = (
+  allAssignments: ClassroomAssignments,
+  { rolePrefix, classSlug, serverNow }: { rolePrefix: string; classSlug: string; serverNow: Dayjs }
+): DaybookCourseworkRow[] =>
+  allAssignments
+    .filter(a => a.is_published)
+    .map(a => ({
+      assignmentId: a.id,
+      title: a.title,
+      href: `/${rolePrefix}/${classSlug}/assignments/${a.id}`,
+      deadline: a.student_deadline,
+      status: a.release_at && dayjs(a.release_at).isAfter(serverNow) ? 'SCHEDULED' : null,
+      opensAt: a.release_at,
+    }));
 
 /**
  * The daybook spine: a continuous dated agenda replacing UpNextCard's flat

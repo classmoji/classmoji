@@ -17,7 +17,12 @@ import {
 import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
 import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
-import type { DaybookCourseworkRow, DaybookEvent } from '~/components/features/dashboard/daybook/daybook';
+import {
+  buildCourseworkRows,
+  buildDraftResources,
+  type DaybookCourseworkRow,
+  type DaybookEvent,
+} from '~/components/features/dashboard/daybook/daybook';
 import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
 import { generateAssistantWeekSummary } from './assistantWeekSummary';
@@ -109,35 +114,13 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     // teaching-team role gets this (view-only here; editable for OWNER/
     // TEACHER), since it's pure discovery, not a new capability.
     const modules = await ClassmojiService.module.listModuleContentsForClassroom(classroom.id);
-    const draftResources: CalendarResource[] = modules
-      .flatMap(m => m.items)
-      .flatMap((item): CalendarResource[] => {
-        if (item.item_type === 'PAGE' && item.page?.is_draft) {
-          return [{ kind: 'page', id: item.page.id, title: item.page.title, is_draft: true }];
-        }
-        if (item.item_type === 'SLIDE' && item.slide?.is_draft) {
-          return [{ kind: 'slide', id: item.slide.id, title: item.slide.title, is_draft: true }];
-        }
-        return [];
-      })
-      .slice(0, 8);
+    const draftResources: CalendarResource[] = buildDraftResources(modules);
 
-    // Every published assignment's due/opens dates, classroom-wide —
-    // forward-looking only (buildDaybook drops anything before today and
-    // caps the row count), same unbounded shape the student dashboard's own
-    // coursework list uses. No single student's completion to report here,
-    // so `done` is left out (DaybookSpine then renders the card with no
-    // completion pill).
-    const coursework: DaybookCourseworkRow[] = allAssignments
-      .filter(a => a.is_published)
-      .map(a => ({
-        assignmentId: a.id,
-        title: a.title,
-        href: `/${rolePrefix}/${classSlug}/assignments/${a.id}`,
-        deadline: a.student_deadline,
-        status: a.release_at && dayjs(a.release_at).isAfter(serverNow) ? 'SCHEDULED' : null,
-        opensAt: a.release_at,
-      }));
+    const coursework: DaybookCourseworkRow[] = buildCourseworkRows(allAssignments, {
+      rolePrefix,
+      classSlug: classSlug!,
+      serverNow,
+    });
 
     // This grader's own queue: needs-attention submissions assigned to them.
     const queue: GradingQueueItem[] = assignedGraderItems
