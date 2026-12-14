@@ -25,6 +25,10 @@ import * as classroomService from "@classmoji/services/classroom";
 import * as classroomMembershipService from "@classmoji/services/classroom-membership";
 import * as githubUserTokenService from "@classmoji/services/github-user-token";
 import * as subscriptionService from "@classmoji/services/subscription";
+import {
+  bumpSessionEpoch,
+  readSessionEpoch,
+} from "@classmoji/services/session-epoch";
 import { clientIpHeader } from "@classmoji/utils";
 import { noteSeen } from "./lastSeen.ts";
 import { onAuthApiError } from "./apiErrorHook.ts";
@@ -1043,6 +1047,7 @@ async function resetUnverifiedPasswordAccount(user: {
   if (passwordsRemoved === 0) return;
   if (sessionTokens.length > 0) {
     await (await auth.$context).internalAdapter.deleteSessions(sessionTokens);
+    await bumpSessionEpoch(user.id);
   }
   await auditService.recordPlatformAudit({
     actor_id: null,
@@ -1348,6 +1353,9 @@ async function endGrantsAfterPasswordChange(
     ctx.context.session as { user?: { id?: unknown } } | null | undefined
   )?.user?.id;
   if (!userId) return;
+  // The other sessions are gone: their cookie caches are read again. The
+  // session this change made reads its row once and is cached again.
+  await bumpSessionEpoch(String(userId));
   await revokeOAuthGrants(String(userId), "password_change", {
     actorId: String(userId),
     path: ctx.path ?? null,
@@ -1545,6 +1553,25 @@ const CIMD_PLUGIN_OPTIONS: Parameters<typeof cimd>[0] = {
   metadataProfile: "mcp-2026-07-28",
 };
 
+/**
+ * better-auth's cookie cache version for a session: its user's session epoch
+ * (users.session_epoch), read from the database, never from the cookie. When
+ * the read fails the answer matches no cookie, so the session is read from
+ * its row instead.
+ */
+export async function sessionCacheVersion(
+  _session: unknown,
+  user: { id?: unknown } | null | undefined,
+): Promise<string> {
+  if (!user?.id) return "none";
+  try {
+    return await readSessionEpoch(String(user.id));
+  } catch (error) {
+    console.error("[auth] session epoch not read", error);
+    return "unavailable";
+  }
+}
+
 export const auth = betterAuth({
   basePath: AUTH_BASE_PATH,
   baseURL: process.env.WEBAPP_URL,
@@ -1607,7 +1634,10 @@ export const auth = betterAuth({
     // A reset (by link or by code) also ends the user's app connections.
     // Called once the new password is in place (better-auth 1.7.18
     // api/routes/password.mjs:164, plugins/email-otp/routes.mjs:583).
+    // It also bumps the user's session epoch, so a browser holding a
+    // signed-out session's cookie cache reads the (deleted) row again.
     onPasswordReset: async ({ user }) => {
+      await bumpSessionEpoch(String(user.id));
       await revokeOAuthGrants(String(user.id), "password_reset", {
         actorId: String(user.id),
       });
@@ -1674,6 +1704,14 @@ export const auth = betterAuth({
     cookieCache: {
       enabled: true,
       maxAge: 60 * 60 * 24, // 24 hours
+      // The user's session epoch (users.session_epoch), read from the
+      // database on every cached read: better-auth writes it into each
+      // `session_data` cookie and reads the session row again when the
+      // cookie's differs (better-auth 1.7.18 cookies/index.mjs:80-88,
+      // api/routes/session.mjs:59-68). Every event that ends a user's
+      // sessions bumps it (bumpSessionEpoch), so an ended session's cookie
+      // cache is never trusted again. One indexed read per cached request.
+      version: sessionCacheVersion,
     },
     modelName: "Session",
     fields: {
@@ -1895,6 +1933,7 @@ export const auth = betterAuth({
         after: async (user, ctx) => {
           const row = user as { id?: unknown; banned?: unknown };
           if (row.banned !== true || !row.id) return;
+          await bumpSessionEpoch(String(row.id));
           const actor = (
             ctx?.context as
               | { session?: { user?: { id?: unknown } } | null }
