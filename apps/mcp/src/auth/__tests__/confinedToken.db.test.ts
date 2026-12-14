@@ -119,6 +119,7 @@ describe.skipIf(!RUN)('a confined launch session’s token (database)', () => {
         api_origin: `https://lti-${suite}.example.test`,
         token_url: `https://lti-${suite}.example.test/token`,
         kind: 'other',
+        replay_checked_at: new Date(),
       },
     });
     platformId = platform.id;
