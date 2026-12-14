@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('~/utils/routeAuth.server', () => ({
   requireClassroomTeachingTeam: (...a: unknown[]) => mocks.gate(...a),
+  requireClassroomStaff: (...a: unknown[]) => mocks.gate(...a),
   requireClassroomAdmin: (...a: unknown[]) => mocks.gate(...a),
 }));
 

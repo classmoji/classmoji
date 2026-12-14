@@ -5,7 +5,7 @@ import dayjs from 'dayjs';
 
 import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider } from '@classmoji/services';
-import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
+import { requireClassroomStaff } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
 import { needsAttention } from '~/utils/gradingNeedsAttention';
 import { BannerDismissButton, PageTitle } from '~/components';
@@ -58,11 +58,18 @@ interface DashboardData {
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
 
-  // Teaching-team (not admin-only): matches admin.$class.assignments_.$id's
-  // own pattern, so teacher.$class_.dashboard can re-export this loader. The
-  // /admin namespace layout loader still restricts BROWSING to OWNER — an
-  // ASSISTANT can never actually reach this route.
-  const gate = await requireClassroomTeachingTeam(request, classSlug!, {
+  // Staff-only (OWNER or TEACHER), not the wider teaching team: this loader's
+  // data (classroom-wide at-risk students, every assistant's grading
+  // progress) is exactly what the assistant's own dedicated
+  // assistant.$class_.dashboard loader deliberately withholds from them, so
+  // ASSISTANT must not reach it through either prefix. requireClassroomStaff
+  // is the same gate teacher.$class_.staff, teacher.$class_.students_.$login
+  // and teacher.$class_.grades already use for re-exporting similarly
+  // sensitive admin data under /teacher — matched here for the same reason,
+  // not requireClassroomTeachingTeam (which admits ASSISTANT and would let
+  // them reach this data via /teacher/:class/dashboard; the /admin namespace
+  // layout's OWNER-only browsing gate has no bearing on that URL).
+  const gate = await requireClassroomStaff(request, classSlug!, {
     resourceType: 'DASHBOARD',
     action: 'view_dashboard',
   });
