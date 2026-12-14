@@ -1,0 +1,625 @@
+// @vitest-environment jsdom
+/**
+ * The LTI "Classmoji accounts" screens: the link screen (routes/lti.link),
+ * the Join screen (routes/lti.join), the bind screen's mode choice
+ * (routes/lti.bind) and the new notices (routes/lti.notice).
+ *
+ * Link screen:
+ *   - the step it shows, from the loader's view and what the page did since;
+ *   - the loader: no live state for this browser → the expired notice; it
+ *     returns what the screen shows (never the state, claims or user id), the
+ *     refusal as its message, and a failed provider sign-in without its code;
+ *   - send → code → verify → confirm, following only a path on this site;
+ *   - a final refusal ends the screen with its message and no controls; a
+ *     confirm answered `not_verified` asks for a new code;
+ *   - sign-in and sign-up name this screen as `callbackURL`;
+ *   - the create path: sign-up → send → one verify that answers where to go;
+ *     "Use a different address" shows the sign-up form again.
+ * Join screen: each choice posts once and follows the answer's path.
+ * Bind screen: a class offering both modes asks, and posts the one picked.
+ * The endpoints' own checks are tested in packages/auth.
+ */
+
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  linkScreen: vi.fn(),
+  linkView: vi.fn(),
+  readState: vi.fn(),
+  joinView: vi.fn(),
+  revalidate: vi.fn(),
+  navigate: vi.fn(),
+  loaderData: {} as Record<string, unknown>,
+  search: new URLSearchParams(),
+}));
+
+vi.mock('@classmoji/auth/lti', () => ({
+  linkScreen: (...a: unknown[]) => mocks.linkScreen(...a),
+  ticketBinding: () => 'binding',
+}));
+vi.mock('@classmoji/auth/server', () => ({ getAuthSession: vi.fn() }));
+vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
+vi.mock('@classmoji/services/lti-launch', () => ({
+  readState: (...a: unknown[]) => mocks.readState(...a),
+  bindableClassrooms: vi.fn(),
+}));
+vi.mock('@classmoji/services/gitlab-instance', () => ({ defaultConfigured: () => true }));
+vi.mock('@classmoji/services/lti-link', () => ({
+  linkView: (...a: unknown[]) => mocks.linkView(...a),
+  joinView: (...a: unknown[]) => mocks.joinView(...a),
+  LINK_REFUSAL_MESSAGES: {
+    launch_only: "This account can't be linked. Sign in to your own Classmoji account.",
+  },
+}));
+vi.mock('~/components/ui/display/gitlab.svg', () => ({ default: '/gitlab.svg' }));
+vi.mock('react-router', async importOriginal => ({
+  ...(await importOriginal<typeof import('react-router')>()),
+  useLoaderData: () => mocks.loaderData,
+  useRevalidator: () => ({ revalidate: mocks.revalidate, state: 'idle' }),
+  useNavigate: () => mocks.navigate,
+  useSearchParams: () => [mocks.search],
+}));
+
+import LinkScreen, {
+  chooseLinkStep,
+  isSitePath,
+  loader as linkLoader,
+  NO_PROGRESS,
+} from '../lti.link/route';
+import JoinScreen, { loader as joinLoader } from '../lti.join/route';
+import BindScreen, { offeredModes } from '../lti.bind/route';
+import Notice from '../lti.notice/route';
+
+const STATE = 'S'.repeat(32);
+
+const linkData = (over: Record<string, unknown> = {}) => ({
+  stateId: STATE,
+  classroomName: 'Web Dev',
+  lmsName: 'Ada Lovelace',
+  lmsEmail: 'ada@school.edu',
+  signedIn: true,
+  account: { masked: 'ada-gh', maskedAddress: 'a***@example.com' },
+  refusalMessage: null,
+  member: false,
+  codeSent: false,
+  verified: false,
+  create: null,
+  gitlab: true,
+  signInFailed: false,
+  ...over,
+});
+
+let container: HTMLDivElement;
+let root: Root;
+let assign: ReturnType<typeof vi.fn>;
+let fetchMock: ReturnType<typeof vi.fn>;
+
+const answer = (body: unknown, status = 200) =>
+  Promise.resolve(new Response(JSON.stringify(body), { status }));
+
+const render = async (Component: () => React.ReactNode) => {
+  await act(async () => {
+    root.render(<Component />);
+  });
+};
+
+const button = (name: string | RegExp) => {
+  const found = [...container.querySelectorAll('button')].find(b =>
+    typeof name === 'string' ? b.textContent?.trim() === name : name.test(b.textContent ?? '')
+  );
+  if (!found) throw new Error(`no button ${name}`);
+  return found;
+};
+
+const click = async (el: HTMLElement) => {
+  await act(async () => {
+    el.click();
+  });
+};
+
+const type = async (input: HTMLInputElement, value: string) => {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setter.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+
+const posted = (call: number) => {
+  const [path, init] = fetchMock.mock.calls[call] as [string, RequestInit];
+  return { path, body: JSON.parse(String(init.body)) as Record<string, unknown> };
+};
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  assign = vi.fn();
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: { ...window.location, assign },
+  });
+  mocks.search = new URLSearchParams();
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe('chooseLinkStep', () => {
+  const view = {
+    signedIn: true,
+    refused: false,
+    codeSent: false,
+    verified: false,
+    create: null as { codeSent: boolean } | null,
+  };
+
+  it('signed out, or "use another account": sign in', () => {
+    expect(chooseLinkStep({ ...view, signedIn: false }, NO_PROGRESS)).toBe('sign_in');
+    expect(chooseLinkStep(view, { ...NO_PROGRESS, otherAccount: true })).toBe('sign_in');
+  });
+
+  it('signed out after a sign-up: the create path, until "use a different address"', () => {
+    const out = { ...view, signedIn: false };
+    expect(chooseLinkStep({ ...out, create: { codeSent: false } }, NO_PROGRESS)).toBe(
+      'create_send'
+    );
+    expect(chooseLinkStep({ ...out, create: { codeSent: true } }, NO_PROGRESS)).toBe('create_code');
+    expect(
+      chooseLinkStep({ ...out, create: { codeSent: false } }, { ...NO_PROGRESS, codeSent: true })
+    ).toBe('create_code');
+    expect(
+      chooseLinkStep({ ...out, create: { codeSent: true } }, { ...NO_PROGRESS, newAddress: true })
+    ).toBe('sign_in');
+  });
+
+  it('a refused account shows the refusal before anything else', () => {
+    expect(chooseLinkStep({ ...view, refused: true, verified: true }, NO_PROGRESS)).toBe('refused');
+  });
+
+  it('send, then code, then confirm, from the loader or from this page', () => {
+    expect(chooseLinkStep(view, NO_PROGRESS)).toBe('send');
+    expect(chooseLinkStep({ ...view, codeSent: true }, NO_PROGRESS)).toBe('code');
+    expect(chooseLinkStep(view, { ...NO_PROGRESS, codeSent: true })).toBe('code');
+    expect(chooseLinkStep({ ...view, codeSent: true, verified: true }, NO_PROGRESS)).toBe(
+      'confirm'
+    );
+    expect(chooseLinkStep(view, { ...NO_PROGRESS, verified: true })).toBe('confirm');
+  });
+
+  it('a restart sets aside what the loader saw', () => {
+    const restart = { ...NO_PROGRESS, restart: true };
+    expect(chooseLinkStep({ ...view, codeSent: true, verified: true }, restart)).toBe('send');
+    expect(chooseLinkStep({ ...view, verified: true }, { ...restart, codeSent: true })).toBe(
+      'code'
+    );
+  });
+});
+
+describe('isSitePath', () => {
+  it('takes a path on this site only', () => {
+    expect(isSitePath('/student/web-dev')).toBe(true);
+    for (const bad of ['//evil.test', '/\\evil.test', 'https://evil.test', 'javascript:x', 7]) {
+      expect(isSitePath(bad)).toBe(false);
+    }
+  });
+});
+
+describe('link loader', () => {
+  const args = (search: string) => {
+    const url = new URL(`https://app.test/lti/link${search}`);
+    return { request: new Request(url), url } as unknown as Parameters<typeof linkLoader>[0];
+  };
+
+  it('no live state for this browser: the expired notice', async () => {
+    mocks.linkScreen.mockResolvedValue(null);
+    const thrown = await linkLoader(args(`?state=${STATE}`)).catch(e => e);
+    expect(thrown).toBeInstanceOf(Response);
+    expect((thrown as Response).headers.get('Location')).toBe('/lti/notice?reason=expired');
+    expect(mocks.linkScreen.mock.calls[0]![1]).toBe(STATE);
+    expect(mocks.linkView).not.toHaveBeenCalled();
+  });
+
+  it('returns what the screen shows, never the state or user id', async () => {
+    const state = { claims: { sub: 'lms-sub', email: 'ada@school.edu' }, userKey: 'k' };
+    mocks.linkScreen.mockResolvedValue({ stateId: STATE, state, userId: 'user-1' });
+    mocks.linkView.mockResolvedValue({
+      classroomName: 'Web Dev',
+      lmsName: 'Ada',
+      lmsEmail: 'ada@school.edu',
+      account: null,
+      refusal: 'launch_only',
+      member: false,
+      codeSent: false,
+      verified: false,
+    });
+    const data = await linkLoader(args(`?state=${STATE}&error=whatever`));
+    expect(mocks.linkView).toHaveBeenCalledWith(state, 'user-1');
+    expect(data).toMatchObject({
+      stateId: STATE,
+      signedIn: true,
+      refusalMessage: "This account can't be linked. Sign in to your own Classmoji account.",
+      // Signed in: a provider error left in the address no longer counts.
+      signInFailed: false,
+      gitlab: true,
+    });
+    const text = JSON.stringify(data);
+    expect(text).not.toContain('user-1');
+    expect(text).not.toContain('lms-sub');
+    expect(text).not.toContain('whatever');
+  });
+
+  it('a failed provider sign-in is flagged, its code not passed on', async () => {
+    mocks.linkScreen.mockResolvedValue({ stateId: STATE, state: {}, userId: null });
+    mocks.linkView.mockResolvedValue({ account: null, refusal: null });
+    const data = await linkLoader(args(`?state=${STATE}&error=<b>x</b>`));
+    expect(data.signInFailed).toBe(true);
+    expect(JSON.stringify(data)).not.toContain('<b>');
+  });
+});
+
+describe('link screen', () => {
+  it('signed out: sign-in options naming this screen, and a create option', async () => {
+    mocks.loaderData = linkData({ signedIn: false, account: null });
+    await render(LinkScreen);
+    expect(container.textContent).toContain(
+      'Sign in to your Classmoji account to link it to Ada Lovelace (ada@school.edu) for Web Dev.'
+    );
+    expect(container.textContent).not.toContain('No Classmoji account yet?');
+    expect(button('Create a Classmoji account')).toBeTruthy();
+
+    fetchMock.mockReturnValueOnce(
+      answer({ url: 'https://github.com/login/oauth', redirect: true })
+    );
+    await click(button('Continue with Github'));
+    expect(posted(0)).toEqual({
+      path: '/api/auth/sign-in/social',
+      body: {
+        provider: 'github',
+        callbackURL: `/lti/link?state=${STATE}`,
+        errorCallbackURL: `/lti/link?state=${STATE}`,
+      },
+    });
+    expect(assign).toHaveBeenCalledWith('https://github.com/login/oauth');
+  });
+
+  it('email sign-in: shows the server message on failure, reloads this screen on success', async () => {
+    mocks.loaderData = linkData({ signedIn: false, account: null });
+    await render(LinkScreen);
+    await type(container.querySelector<HTMLInputElement>('#link-email')!, 'ada@example.com');
+    await type(container.querySelector<HTMLInputElement>('#link-password')!, 'pw');
+
+    fetchMock.mockReturnValueOnce(answer({ message: 'Invalid email or password' }, 401));
+    await click(button('Sign in'));
+    expect(posted(0).body).toEqual({
+      email: 'ada@example.com',
+      password: 'pw',
+      callbackURL: `/lti/link?state=${STATE}`,
+    });
+    expect(container.querySelector('[role=alert]')?.textContent).toBe('Invalid email or password');
+    expect(assign).not.toHaveBeenCalled();
+
+    fetchMock.mockReturnValueOnce(answer({ redirect: true, url: `/lti/link?state=${STATE}` }));
+    await click(button('Sign in'));
+    expect(assign).toHaveBeenCalledWith(`/lti/link?state=${STATE}`);
+  });
+
+  it('a refused account: its message, and the sign-in options again', async () => {
+    mocks.loaderData = linkData({
+      account: null,
+      refusalMessage: "This account can't be linked. Sign in to your own Classmoji account.",
+    });
+    await render(LinkScreen);
+    expect(container.querySelector('[role=alert]')?.textContent).toContain(
+      "This account can't be linked."
+    );
+    expect(button('Continue with Github')).toBeTruthy();
+    // Signed in (a link session): no create option.
+    expect(() => button('Create a Classmoji account')).toThrow();
+  });
+
+  it('create: the sign-up names this screen; its message on error; a reload on success', async () => {
+    mocks.loaderData = linkData({ signedIn: false, account: null });
+    await render(LinkScreen);
+    await click(button('Create a Classmoji account'));
+    expect(container.querySelector('h1')?.textContent).toBe('Create a Classmoji account');
+    await type(container.querySelector<HTMLInputElement>('#link-name')!, 'Ada');
+    await type(container.querySelector<HTMLInputElement>('#link-new-email')!, 'ada@example.com');
+    await type(container.querySelector<HTMLInputElement>('#link-new-password')!, 'pw-12345678');
+
+    fetchMock.mockReturnValueOnce(answer({ message: 'Password too short' }, 400));
+    await click(button('Create account'));
+    expect(posted(0)).toEqual({
+      path: '/api/auth/sign-up/email',
+      body: {
+        name: 'Ada',
+        email: 'ada@example.com',
+        password: 'pw-12345678',
+        callbackURL: `/lti/link?state=${STATE}`,
+      },
+    });
+    expect(container.querySelector('[role=alert]')?.textContent).toBe('Password too short');
+    expect(mocks.revalidate).not.toHaveBeenCalled();
+
+    fetchMock.mockReturnValueOnce(answer({ token: null }));
+    await click(button('Create account'));
+    expect(mocks.revalidate).toHaveBeenCalledTimes(1);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('create: send, then one verify that follows the answer', async () => {
+    mocks.loaderData = linkData({
+      signedIn: false,
+      account: null,
+      create: { maskedAddress: 'a***@example.com', codeSent: false },
+    });
+    await render(LinkScreen);
+    expect(container.textContent).toContain('We’ll send a code to a***@example.com.');
+
+    fetchMock.mockReturnValueOnce(answer({ sent: true, maskedAddress: 'a***@example.com' }));
+    await click(button('Send the code'));
+    expect(posted(0)).toEqual({ path: '/api/auth/lti/link/code/send', body: { state: STATE } });
+    expect(container.textContent).toContain('We sent a code to a***@example.com.');
+    expect(container.textContent).toContain(
+      'Linking a***@example.com to Ada Lovelace (ada@school.edu) for Web Dev. Its staff will see your name, your Classmoji address and your git username.'
+    );
+
+    await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
+    fetchMock.mockReturnValueOnce(answer({ redirect: '/student/web-dev' }));
+    await click(button('Link and open the class'));
+    expect(posted(1)).toEqual({
+      path: '/api/auth/lti/link/code/verify',
+      body: { state: STATE, code: '12345678' },
+    });
+    expect(assign).toHaveBeenCalledWith('/student/web-dev');
+  });
+
+  it('create: a refusal shows its message; only a final one hides the controls', async () => {
+    mocks.loaderData = linkData({
+      signedIn: false,
+      account: null,
+      create: { maskedAddress: 'a***@example.com', codeSent: true },
+    });
+    await render(LinkScreen);
+    await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
+    fetchMock.mockReturnValueOnce(
+      answer({ refused: 'wrong_code', message: 'Invalid or expired code.', final: false })
+    );
+    await click(button('Link and open the class'));
+    expect(container.querySelector('[role=alert]')?.textContent).toBe('Invalid or expired code.');
+    expect(container.querySelector('#link-code')).not.toBeNull();
+
+    fetchMock.mockReturnValueOnce(
+      answer({ refused: 'address_taken', message: 'That address is taken.', final: true })
+    );
+    await click(button('Link and open the class'));
+    expect(container.textContent).toContain('That address is taken.');
+    expect(container.querySelectorAll('button, input')).toHaveLength(0);
+  });
+
+  it('create: "Use a different address" shows the sign-up form again', async () => {
+    mocks.loaderData = linkData({
+      signedIn: false,
+      account: null,
+      create: { maskedAddress: 'a***@example.com', codeSent: true },
+    });
+    await render(LinkScreen);
+    await click(button('Use a different address'));
+    expect(container.querySelector('h1')?.textContent).toBe('Create a Classmoji account');
+    expect(container.querySelector('#link-new-email')).not.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('send, verify and confirm, following the answer', async () => {
+    mocks.loaderData = linkData();
+    await render(LinkScreen);
+    expect(container.textContent).toContain('Signed in as ada-gh.');
+
+    fetchMock.mockReturnValueOnce(answer({ sent: true, maskedAddress: 'a***@example.com' }));
+    await click(button('Send a code to a***@example.com'));
+    expect(posted(0)).toEqual({ path: '/api/auth/lti/link/code/send', body: { state: STATE } });
+    expect(container.textContent).toContain('We sent a code to a***@example.com.');
+
+    const input = container.querySelector<HTMLInputElement>('#link-code')!;
+    expect(input.getAttribute('inputmode')).toBe('numeric');
+    expect(input.getAttribute('autocomplete')).toBe('one-time-code');
+    await type(input, '1234-5678');
+    expect(input.value).toBe('12345678');
+
+    fetchMock.mockReturnValueOnce(answer({ verified: true }));
+    await click(button('Continue'));
+    expect(posted(1)).toEqual({
+      path: '/api/auth/lti/link/code/verify',
+      body: { state: STATE, code: '12345678' },
+    });
+    expect(container.textContent).toContain('Ada Lovelace (ada@school.edu)');
+    expect(container.textContent).toContain('ada-gh');
+    expect(container.textContent).toContain(
+      'Its staff will see your name, your Classmoji address and your git username.'
+    );
+
+    fetchMock.mockReturnValueOnce(answer({ redirect: '/student/web-dev' }));
+    await click(button('Link and open the class'));
+    expect(posted(2)).toEqual({ path: '/api/auth/lti/link/confirm', body: { state: STATE } });
+    expect(assign).toHaveBeenCalledWith('/student/web-dev');
+  });
+
+  it('a member is not told what staff will see', async () => {
+    mocks.loaderData = linkData({ codeSent: true, verified: true, member: true });
+    await render(LinkScreen);
+    expect(container.textContent).not.toContain('Its staff will see');
+  });
+
+  it('never follows a redirect off this site', async () => {
+    mocks.loaderData = linkData({ codeSent: true, verified: true });
+    await render(LinkScreen);
+    fetchMock.mockReturnValueOnce(answer({ redirect: '//evil.test/x' }));
+    await click(button('Link and open the class'));
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('a final refusal ends the screen with its message and no controls', async () => {
+    mocks.loaderData = linkData({ codeSent: true });
+    await render(LinkScreen);
+    await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
+    fetchMock.mockReturnValueOnce(
+      answer({ refused: 'expired', message: 'This link has expired.', final: true })
+    );
+    await click(button('Continue'));
+    expect(container.textContent).toContain('This link has expired.');
+    expect(container.querySelectorAll('button, input')).toHaveLength(0);
+  });
+
+  it('a wrong code keeps the code step', async () => {
+    mocks.loaderData = linkData({ codeSent: true });
+    await render(LinkScreen);
+    await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
+    fetchMock.mockReturnValueOnce(
+      answer({ refused: 'wrong_code', message: 'Invalid or expired code.', final: false })
+    );
+    await click(button('Continue'));
+    expect(container.querySelector('[role=alert]')?.textContent).toBe('Invalid or expired code.');
+    expect(container.querySelector('#link-code')).not.toBeNull();
+    expect(button('Send a new code')).toBeTruthy();
+  });
+
+  it('a confirm answered not_verified asks for a new code', async () => {
+    mocks.loaderData = linkData({ codeSent: true, verified: true });
+    await render(LinkScreen);
+    fetchMock.mockReturnValueOnce(
+      answer({ refused: 'not_verified', message: 'Enter the code we sent first.', final: false })
+    );
+    await click(button('Link and open the class'));
+    expect(container.querySelector('[role=alert]')?.textContent).toBe(
+      'Enter the code we sent first.'
+    );
+    expect(button(/^Send a code to/)).toBeTruthy();
+  });
+
+  it('a lost link session shows the sign-in again', async () => {
+    mocks.loaderData = linkData();
+    await render(LinkScreen);
+    fetchMock.mockReturnValueOnce(
+      answer({ refused: 'not_signed_in', message: 'Sign in to link it.', final: true })
+    );
+    await click(button(/^Send a code to/));
+    expect(mocks.revalidate).toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Not linked');
+  });
+
+  it('Cancel posts nothing', async () => {
+    mocks.loaderData = linkData({ codeSent: true, verified: true });
+    await render(LinkScreen);
+    await click(button('Cancel'));
+    expect(container.textContent).toContain('You can close this tab.');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('join screen', () => {
+  it('no state for this browser: the expired notice', async () => {
+    mocks.readState.mockResolvedValue(null);
+    const url = new URL(`https://app.test/lti/join?state=${STATE}`);
+    const thrown = await joinLoader({ request: new Request(url), url } as never).catch(e => e);
+    expect((thrown as Response).headers.get('Location')).toBe('/lti/notice?reason=expired');
+    expect(mocks.readState).toHaveBeenCalledWith('join', STATE, 'binding', { consume: false });
+  });
+
+  it.each([
+    ['Join', 'join'],
+    ['Don’t join', 'decline'],
+    ['This isn’t my account', 'not_mine'],
+  ])('%s posts %s and follows the answer', async (label, choice) => {
+    mocks.loaderData = {
+      stateId: STATE,
+      classroomName: 'Web Dev',
+      account: 'ada-gh',
+      staffSee: 'your name and your Classmoji address',
+    };
+    await render(JoinScreen);
+    expect(container.textContent).toContain('Join Web Dev as ada-gh?');
+    expect(container.textContent).toContain(
+      'Its staff will see your name and your Classmoji address.'
+    );
+    fetchMock.mockReturnValueOnce(answer({ redirect: '/lti/notice?reason=not_joined' }));
+    await click(button(label));
+    expect(posted(0)).toEqual({ path: '/api/auth/lti/join', body: { state: STATE, choice } });
+    expect(assign).toHaveBeenCalledWith('/lti/notice?reason=not_joined');
+  });
+});
+
+describe('bind screen modes', () => {
+  const bindData = (modes: string[]) => ({
+    signedIn: true,
+    stateId: STATE,
+    lms: { name: 'Prof', email: null, course: 'CS 1' },
+    classrooms: [{ id: 'c1', name: 'Web Dev', modes, modeSet: false }],
+  });
+
+  it('offeredModes: LMS only first, and LMS only when none is named', () => {
+    expect(offeredModes(['classmoji', 'lms_only'])).toEqual(['lms_only', 'classmoji']);
+    expect(offeredModes(['classmoji'])).toEqual(['classmoji']);
+    expect(offeredModes(undefined)).toEqual(['lms_only']);
+    expect(offeredModes(['other'])).toEqual(['lms_only']);
+  });
+
+  it('both offered: asks, and posts the mode picked', async () => {
+    mocks.loaderData = bindData(['lms_only', 'classmoji']);
+    await render(BindScreen);
+    expect(container.textContent).toContain('This can’t be changed later.');
+    expect(button('Link course').disabled).toBe(true);
+    await click(container.querySelector<HTMLInputElement>('input[value=classmoji]')!);
+    fetchMock.mockReturnValueOnce(answer({ ok: true }));
+    await click(button('Link course'));
+    expect(posted(0)).toEqual({
+      path: '/api/auth/lti/bind',
+      body: { state: STATE, classroomId: 'c1', mode: 'classmoji' },
+    });
+    expect(container.textContent).toContain('Waiting for approval');
+  });
+
+  it('one offered: shown fixed, and posted', async () => {
+    mocks.loaderData = bindData(['classmoji']);
+    await render(BindScreen);
+    expect(container.querySelector('input[name=mode]')).toBeNull();
+    expect(container.textContent).toContain('Classmoji accounts:');
+    fetchMock.mockReturnValueOnce(answer({ ok: true }));
+    await click(button('Link course'));
+    expect(posted(0).body.mode).toBe('classmoji');
+  });
+
+  it('mode_changed: the screen loads again from the new state', async () => {
+    mocks.loaderData = bindData(['lms_only']);
+    await render(BindScreen);
+    fetchMock.mockReturnValueOnce(answer({ refused: 'mode_changed', state: 'N'.repeat(32) }));
+    await click(button('Link course'));
+    expect(mocks.navigate).toHaveBeenCalledWith(`/lti/bind?state=${'N'.repeat(32)}`, {
+      replace: true,
+    });
+    expect(container.querySelector('[role=alert]')?.textContent).toContain(
+      'different learner-account mode'
+    );
+  });
+});
+
+describe('notices', () => {
+  it.each([
+    ['not_joined', "You didn't join"],
+    ['signed_in_as_other', 'You signed in as someone else'],
+    ['reported', 'Account unlinked'],
+    ['staff_account', "This account can't open the class here"],
+  ])('%s', async (reason, title) => {
+    mocks.search = new URLSearchParams({ reason });
+    await render(Notice);
+    expect(container.querySelector('h1')?.textContent).toBe(title);
+  });
+});

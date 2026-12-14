@@ -1,0 +1,717 @@
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { redirect, useLoaderData, useRevalidator } from 'react-router';
+
+import { Button, Logo, Panel } from '@classmoji/ui-components';
+import { linkScreen } from '@classmoji/auth/lti';
+import * as ltiLink from '@classmoji/services/lti-link';
+import * as gitlabInstance from '@classmoji/services/gitlab-instance';
+import GitLabIcon from '~/components/ui/display/gitlab.svg';
+import { fieldClass, labelClass, optionButton, quietLink } from '~/routes/_index/signInStyles';
+import type { Route } from './+types/route';
+
+/**
+ * GET /lti/link?state= — a learner's launch into a "Classmoji accounts" class
+ * whose LMS account is linked to no Classmoji account yet. Two ways through:
+ *
+ *  - sign in to your own Classmoji account (email and password, Github or
+ *    Gitlab), prove you hold its address with a code, then link it and open
+ *    the class;
+ *  - create a Classmoji account (name, email, password): a code to the typed
+ *    address verifies it, finishes the account and links it in one step.
+ *
+ * INTENTIONALLY NOT GATED BY A CLASSROOM ROLE: the gate is the link state
+ * itself. `linkScreen` answers only when the browser's link cookie holds this
+ * live state; otherwise the visitor gets the expired notice. The signed-in
+ * user it reads is the state's own link session, never any other session.
+ * Every step posts to /api/auth/lti/link/*, which checks the state, the
+ * link session and the launch again.
+ *
+ * Sign-in and sign-up go through better-auth with `callbackURL` set to this
+ * screen: a sign-in's session is stamped as this state's link session; a
+ * sign-up makes no session and records the typed address on the state.
+ *
+ * The loader returns only what the screen shows: the class, the LMS side
+ * (name and email from the launch) and the Classmoji side masked.
+ */
+
+export const headers = () => ({
+  'Cache-Control': 'no-store',
+  'X-Robots-Tag': 'noindex',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "frame-ancestors 'none'",
+});
+
+export const meta = () => [{ title: 'Link your Classmoji account | Classmoji' }];
+
+export const loader = async ({ request, url }: Route.LoaderArgs) => {
+  const link = await linkScreen(request, url.searchParams.get('state'));
+  if (!link) throw redirect('/lti/notice?reason=expired');
+  const view = await ltiLink.linkView(link.state, link.userId);
+  return {
+    stateId: link.stateId,
+    classroomName: view.classroomName,
+    lmsName: view.lmsName,
+    lmsEmail: view.lmsEmail,
+    signedIn: link.userId !== null,
+    account: view.account,
+    refusalMessage: view.refusal ? ltiLink.LINK_REFUSAL_MESSAGES[view.refusal] : null,
+    member: view.member,
+    codeSent: view.codeSent,
+    verified: view.verified,
+    create: view.create,
+    gitlab: gitlabInstance.defaultConfigured(),
+    // A provider sign-in that failed comes back with `?error=`; its value is never shown.
+    signInFailed: link.userId === null && url.searchParams.has('error'),
+  };
+};
+
+export type LinkStep =
+  | 'sign_in'
+  | 'refused'
+  | 'send'
+  | 'code'
+  | 'confirm'
+  | 'create_send'
+  | 'create_code';
+
+export interface LinkProgress {
+  /** A code was sent, or checked, on this page since it loaded. */
+  codeSent: boolean;
+  verified: boolean;
+  /** "Use another account": the sign-in options again. */
+  otherAccount: boolean;
+  /** "Use a different address": the sign-up form again. */
+  newAddress: boolean;
+  /** The server asked for a new code: the loader's code and check no longer count. */
+  restart: boolean;
+}
+
+export const NO_PROGRESS: LinkProgress = {
+  codeSent: false,
+  verified: false,
+  otherAccount: false,
+  newAddress: false,
+  restart: false,
+};
+
+/** Which step the link screen shows, from the loader's view and what this page has done since. */
+export function chooseLinkStep(
+  view: {
+    signedIn: boolean;
+    refused: boolean;
+    codeSent: boolean;
+    verified: boolean;
+    create: { codeSent: boolean } | null;
+  },
+  local: LinkProgress
+): LinkStep {
+  if (!view.signedIn) {
+    if (!view.create || local.newAddress) return 'sign_in';
+    return local.codeSent || view.create.codeSent ? 'create_code' : 'create_send';
+  }
+  if (local.otherAccount) return 'sign_in';
+  if (view.refused) return 'refused';
+  if (local.verified || (!local.restart && view.verified)) return 'confirm';
+  if (local.codeSent || (!local.restart && view.codeSent)) return 'code';
+  return 'send';
+}
+
+/** Only a path on this site. */
+export const isSitePath = (value: unknown): value is string =>
+  typeof value === 'string' && /^\/(?![/\\])/.test(value);
+
+interface Refusal {
+  refused?: string;
+  message?: string;
+  final?: boolean;
+}
+
+const FAILED = "That didn't work. Try again.";
+const SIGN_IN_FAILED = "That sign-in didn't work. Try again.";
+
+const post = async (path: string, body: Record<string, unknown>) => {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  return { ok: response.ok, body: json };
+};
+
+const messageOf = (body: Record<string, unknown>, fallback: string) =>
+  typeof body.message === 'string' ? body.message : fallback;
+
+const GithubIcon = () => (
+  <svg viewBox="0 0 16 16" aria-hidden className="h-4 w-4 fill-current">
+    <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+  </svg>
+);
+
+const STAFF_SEE = 'Its staff will see your name, your Classmoji address and your git username.';
+
+const LtiLink = () => {
+  const data = useLoaderData<typeof loader>();
+  const revalidator = useRevalidator();
+  const callbackURL = `/lti/link?state=${encodeURIComponent(data.stateId)}`;
+
+  const [local, setLocal] = useState<LinkProgress>(NO_PROGRESS);
+  // The address the last code went to, as the send answered it.
+  const [sentAddress, setSentAddress] = useState<string | null>(null);
+  // Signed out: the sign-in options, or the sign-up form.
+  const [form, setForm] = useState<'sign_in' | 'create'>('sign_in');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(data.signInFailed ? SIGN_IN_FAILED : null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // A refusal that ended the link state: its message, and no more controls.
+  const [ended, setEnded] = useState<string | null>(null);
+  const [cancelled, setCancelled] = useState(false);
+  // Set once the browser is sent elsewhere, so nothing posts again meanwhile.
+  const [leaving, setLeaving] = useState(false);
+  const locked = busy || leaving;
+  const leave = (to: string) => {
+    setLeaving(true);
+    window.location.assign(to);
+  };
+
+  const step = chooseLinkStep({ ...data, refused: data.refusalMessage !== null }, local);
+  const address =
+    sentAddress ??
+    (data.signedIn ? data.account?.maskedAddress : data.create?.maskedAddress) ??
+    'your address';
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await action();
+    } catch {
+      setError(FAILED);
+    }
+    setBusy(false);
+  };
+
+  /**
+   * A link endpoint's refusal: a final one ends the screen; a lost sign-in
+   * shows the sign-in again; a confirm without a valid check asks for a new
+   * code; any other shows its message beside the controls.
+   */
+  const refused = async (body: Refusal) => {
+    const message = typeof body.message === 'string' ? body.message : FAILED;
+    if (body.refused === 'not_signed_in') {
+      setLocal(NO_PROGRESS);
+      setError(message);
+      await revalidator.revalidate();
+      return;
+    }
+    if (body.refused === 'not_verified') {
+      setLocal({ ...NO_PROGRESS, restart: true });
+      setError(message);
+      return;
+    }
+    if (body.final) setEnded(message);
+    else setError(message);
+  };
+
+  const signInEmail = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      const { ok, body } = await post('/api/auth/sign-in/email', { email, password, callbackURL });
+      if (ok) {
+        leave(callbackURL);
+        return;
+      }
+      setError(messageOf(body, SIGN_IN_FAILED));
+    });
+  };
+
+  const signInProvider = (provider: 'github' | 'gitlab') =>
+    run(async () => {
+      const { ok, body } = await post('/api/auth/sign-in/social', {
+        provider,
+        callbackURL,
+        errorCallbackURL: callbackURL,
+      });
+      if (ok && typeof body.url === 'string' && /^https?:\/\//.test(body.url)) {
+        leave(body.url);
+        return;
+      }
+      setError(messageOf(body, SIGN_IN_FAILED));
+    });
+
+  const signUp = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      const { ok, body } = await post('/api/auth/sign-up/email', {
+        name,
+        email,
+        password,
+        callbackURL,
+      });
+      if (!ok) {
+        setError(messageOf(body, FAILED));
+        return;
+      }
+      // No session is made: the state now holds the typed address.
+      setPassword('');
+      setCode('');
+      setSentAddress(null);
+      setLocal(NO_PROGRESS);
+      await revalidator.revalidate();
+    });
+  };
+
+  const sendCode = () =>
+    run(async () => {
+      const { ok, body } = await post('/api/auth/lti/link/code/send', { state: data.stateId });
+      if (ok && body.sent === true) {
+        if (typeof body.maskedAddress === 'string') setSentAddress(body.maskedAddress);
+        setCode('');
+        setLocal(l => ({ ...l, codeSent: true, verified: false }));
+        if (step === 'code' || step === 'create_code') setNotice('We sent a new code.');
+        return;
+      }
+      await refused(body as Refusal);
+    });
+
+  const verifyCode = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      const { ok, body } = await post('/api/auth/lti/link/code/verify', {
+        state: data.stateId,
+        code,
+      });
+      // The create path's verify finishes and links the account: it answers where to go.
+      if (ok && isSitePath(body.redirect)) {
+        leave(body.redirect);
+        return;
+      }
+      if (ok && body.verified === true) {
+        setLocal(l => ({ ...l, verified: true }));
+        return;
+      }
+      await refused(body as Refusal);
+    });
+  };
+
+  const confirm = () =>
+    run(async () => {
+      const { ok, body } = await post('/api/auth/lti/link/confirm', { state: data.stateId });
+      if (ok && isSitePath(body.redirect)) {
+        leave(body.redirect);
+        return;
+      }
+      await refused(body as Refusal);
+    });
+
+  const chooseDifferentAddress = () => {
+    setError(null);
+    setNotice(null);
+    setCode('');
+    setSentAddress(null);
+    setForm('create');
+    setLocal({ ...NO_PROGRESS, newAddress: true });
+  };
+
+  const lmsSide = data.lmsName
+    ? `${data.lmsName}${data.lmsEmail ? ` (${data.lmsEmail})` : ''}`
+    : (data.lmsEmail ?? 'your LMS account');
+
+  const heading = (text: string) => (
+    <h1 className="text-center text-lg font-semibold text-ink-0">{text}</h1>
+  );
+  const lead = (content: ReactNode) => (
+    <p className="mt-2 text-center text-sm text-ink-2">{content}</p>
+  );
+  const classroom = <span className="font-medium text-ink-1">{data.classroomName}</span>;
+
+  const messages = (
+    <>
+      {error && (
+        <div
+          role="alert"
+          className="mt-4 rounded-lg border border-rose-bord bg-rose-bg px-3.5 py-2.5 text-sm text-rose-ink"
+        >
+          {error}
+        </div>
+      )}
+      {notice && !error && (
+        <div
+          role="status"
+          className="mt-4 rounded-lg border border-mint-bord bg-mint-bg px-3.5 py-2.5 text-sm text-mint-ink"
+        >
+          {notice}
+        </div>
+      )}
+    </>
+  );
+
+  const field = (
+    id: string,
+    label: string,
+    props: {
+      type: string;
+      autoComplete: string;
+      value: string;
+      onChange: (value: string) => void;
+    }
+  ) => (
+    <div>
+      <label htmlFor={id} className={labelClass}>
+        {label}
+      </label>
+      <input
+        id={id}
+        type={props.type}
+        autoComplete={props.autoComplete}
+        className={`mt-1.5 ${fieldClass}`}
+        value={props.value}
+        onChange={e => props.onChange(e.target.value)}
+        required
+      />
+    </div>
+  );
+
+  const signInOptions = (
+    <div className="mt-6">
+      <form onSubmit={signInEmail} className="flex flex-col gap-3">
+        {field('link-email', 'Email', {
+          type: 'email',
+          autoComplete: 'email',
+          value: email,
+          onChange: setEmail,
+        })}
+        {field('link-password', 'Password', {
+          type: 'password',
+          autoComplete: 'current-password',
+          value: password,
+          onChange: setPassword,
+        })}
+        <Button type="submit" variant="primary" className="w-full justify-center" disabled={locked}>
+          Sign in
+        </Button>
+      </form>
+      <div className="my-4 flex items-center gap-4 text-sm text-ink-3" role="separator">
+        <span className="h-px flex-1 bg-line" />
+        or
+        <span className="h-px flex-1 bg-line" />
+      </div>
+      <div className="flex flex-col gap-3">
+        <button
+          type="button"
+          className={optionButton}
+          onClick={() => signInProvider('github')}
+          disabled={locked}
+        >
+          <GithubIcon />
+          Continue with Github
+        </button>
+        {data.gitlab && (
+          <button
+            type="button"
+            className={optionButton}
+            onClick={() => signInProvider('gitlab')}
+            disabled={locked}
+          >
+            <img src={GitLabIcon} alt="" className="h-4 w-4 shrink-0" />
+            Continue with Gitlab
+          </button>
+        )}
+        {/* Creating an account needs no session: offered only while signed out. */}
+        {!data.signedIn && (
+          <button
+            type="button"
+            className={optionButton}
+            onClick={() => {
+              setError(null);
+              setForm('create');
+            }}
+            disabled={locked}
+          >
+            Create a Classmoji account
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  const createForm = (
+    <div className="mt-6">
+      <form onSubmit={signUp} className="flex flex-col gap-3">
+        {field('link-name', 'Name', {
+          type: 'text',
+          autoComplete: 'name',
+          value: name,
+          onChange: setName,
+        })}
+        {field('link-new-email', 'Email', {
+          type: 'email',
+          autoComplete: 'email',
+          value: email,
+          onChange: setEmail,
+        })}
+        {field('link-new-password', 'Password', {
+          type: 'password',
+          autoComplete: 'new-password',
+          value: password,
+          onChange: setPassword,
+        })}
+        <Button type="submit" variant="primary" className="w-full justify-center" disabled={locked}>
+          {busy ? 'Creating…' : 'Create account'}
+        </Button>
+      </form>
+      <div className="mt-4 text-center">
+        <button
+          type="button"
+          className={quietLink}
+          onClick={() => {
+            setError(null);
+            setForm('sign_in');
+          }}
+          disabled={locked}
+        >
+          I already have an account
+        </button>
+      </div>
+    </div>
+  );
+
+  const codeForm = (submitLabel: string) => (
+    <form onSubmit={verifyCode} className="mt-6 flex flex-col gap-3">
+      <div>
+        <label htmlFor="link-code" className={labelClass}>
+          8-digit code
+        </label>
+        <input
+          id="link-code"
+          className={`mt-1.5 ${fieldClass} text-center font-mono text-base tracking-[0.4em]`}
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          autoFocus
+          maxLength={8}
+          value={code}
+          onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
+          required
+        />
+      </div>
+      <Button
+        type="submit"
+        variant="primary"
+        className="w-full justify-center"
+        disabled={locked || code.length !== 8}
+      >
+        {busy ? 'Checking…' : submitLabel}
+      </Button>
+    </form>
+  );
+
+  const differentAddress = (
+    <button type="button" className={quietLink} onClick={chooseDifferentAddress} disabled={locked}>
+      Use a different address
+    </button>
+  );
+
+  let body: ReactNode;
+  if (cancelled) {
+    body = (
+      <div className="text-center">
+        {heading('Not linked')}
+        <p className="mt-2 text-sm text-ink-2" role="status">
+          You can close this tab.
+        </p>
+      </div>
+    );
+  } else if (ended) {
+    body = (
+      <div className="text-center">
+        {heading('Not linked')}
+        <p className="mt-2 text-sm text-ink-2" role="alert">
+          {ended}
+        </p>
+      </div>
+    );
+  } else if (step === 'sign_in' && !data.signedIn && form === 'create') {
+    body = (
+      <>
+        {heading('Create a Classmoji account')}
+        {lead(
+          <>
+            Then link it to {lmsSide} for {classroom}.
+          </>
+        )}
+        {messages}
+        {createForm}
+      </>
+    );
+  } else if (step === 'sign_in' || step === 'refused') {
+    body = (
+      <>
+        {heading('Link your Classmoji account')}
+        {lead(
+          <>
+            Sign in to your Classmoji account to link it to {lmsSide} for {classroom}.
+          </>
+        )}
+        {step === 'refused' && (
+          <div
+            role="alert"
+            className="mt-4 rounded-lg border border-amber-bord bg-amber-bg px-3.5 py-2.5 text-sm text-amber-ink"
+          >
+            {data.refusalMessage}
+          </div>
+        )}
+        {messages}
+        {signInOptions}
+      </>
+    );
+  } else if (step === 'create_send') {
+    body = (
+      <>
+        {heading('Confirm your address')}
+        {lead(
+          <>
+            We&rsquo;ll send a code to <span className="font-medium text-ink-0">{address}</span>.
+          </>
+        )}
+        {messages}
+        <div className="mt-6 flex flex-col items-center gap-3">
+          <Button
+            variant="primary"
+            className="w-full justify-center"
+            onClick={sendCode}
+            disabled={locked}
+          >
+            {busy ? 'Sending…' : 'Send the code'}
+          </Button>
+          {differentAddress}
+        </div>
+      </>
+    );
+  } else if (step === 'create_code') {
+    body = (
+      <>
+        {heading('Check your email')}
+        {lead(
+          <>
+            We sent a code to <span className="font-medium text-ink-0">{address}</span>.
+          </>
+        )}
+        <p className="mt-4 text-sm text-ink-2">
+          Linking <span className="font-medium text-ink-0">{data.create?.maskedAddress}</span> to{' '}
+          {lmsSide} for {classroom}. {STAFF_SEE}
+        </p>
+        {messages}
+        {codeForm('Link and open the class')}
+        <div className="mt-4 flex flex-col items-center gap-2">
+          <button type="button" className={quietLink} onClick={sendCode} disabled={locked}>
+            Send a new code
+          </button>
+          {differentAddress}
+        </div>
+      </>
+    );
+  } else if (step === 'send') {
+    body = (
+      <>
+        {heading('Link your Classmoji account')}
+        {lead(
+          <>
+            Signed in as <span className="font-medium text-ink-0">{data.account?.masked}</span>.
+            We&rsquo;ll send a code to prove the account is yours.
+          </>
+        )}
+        {messages}
+        <div className="mt-6 flex flex-col items-center gap-3">
+          <Button
+            variant="primary"
+            className="w-full justify-center"
+            onClick={sendCode}
+            disabled={locked}
+          >
+            {busy ? 'Sending…' : `Send a code to ${address}`}
+          </Button>
+          <button
+            type="button"
+            className={quietLink}
+            onClick={() => setLocal(l => ({ ...l, otherAccount: true }))}
+          >
+            Use another account
+          </button>
+        </div>
+      </>
+    );
+  } else if (step === 'code') {
+    body = (
+      <>
+        {heading('Check your email')}
+        {lead(
+          <>
+            We sent a code to <span className="font-medium text-ink-0">{address}</span>.
+          </>
+        )}
+        {messages}
+        {codeForm('Continue')}
+        <div className="mt-4 text-center">
+          <button type="button" className={quietLink} onClick={sendCode} disabled={locked}>
+            Send a new code
+          </button>
+        </div>
+      </>
+    );
+  } else {
+    body = (
+      <>
+        {heading('Link these accounts?')}
+        {lead(<>For {classroom}.</>)}
+        <dl className="mt-5 space-y-2 rounded-lg px-4 py-3 text-sm ring-1 ring-line">
+          <div className="flex gap-2">
+            <dt className="w-20 shrink-0 text-ink-3">LMS</dt>
+            <dd className="min-w-0 break-words text-ink-0">{lmsSide}</dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="w-20 shrink-0 text-ink-3">Classmoji</dt>
+            <dd className="min-w-0 break-words text-ink-0">{data.account?.masked}</dd>
+          </div>
+        </dl>
+        {!data.member && <p className="mt-4 text-sm text-ink-2">{STAFF_SEE}</p>}
+        {messages}
+        <div className="mt-6 flex flex-col gap-2">
+          <Button
+            variant="primary"
+            className="w-full justify-center"
+            onClick={confirm}
+            disabled={locked}
+          >
+            {locked ? 'Linking…' : 'Link and open the class'}
+          </Button>
+          <Button
+            className="w-full justify-center"
+            onClick={() => setCancelled(true)}
+            disabled={locked}
+          >
+            Cancel
+          </Button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-paper p-4">
+      <Panel elevated className="w-full max-w-sm p-8">
+        <div className="mb-5 flex justify-center">
+          <Logo size={40} />
+        </div>
+        {body}
+      </Panel>
+    </main>
+  );
+};
+
+export default LtiLink;

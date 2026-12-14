@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { redirect, useLoaderData } from 'react-router';
+import { redirect, useLoaderData, useNavigate } from 'react-router';
 
 import { Button, Logo, Panel } from '@classmoji/ui-components';
 import { getAuthSession } from '@classmoji/auth/server';
@@ -17,8 +17,16 @@ import type { Route } from './+types/route';
  *
  * The state is the launch's (bound to this browser's ticket cookie) and lists
  * the classes its screen offers; a signed-out visitor is asked to sign in and
- * comes back here. Every link is "LMS only": each learner gets an account for
- * this class, opened from the LMS.
+ * comes back here.
+ *
+ * Each class comes with the learner-account modes the screen offered for it
+ * (`state.offered`): "LMS only" (each learner gets an account for this class,
+ * opened from the LMS) and, where available, "Classmoji accounts" (learners
+ * link their own Classmoji account). A class offering one mode (its mode is
+ * already in force, or it is the only one available) shows it fixed; a class
+ * offering both asks which. The mode can't be changed later. When the mode in
+ * force changed since the screen was made, the endpoint answers
+ * `mode_changed` with a new state, and the screen loads again from it.
  */
 
 export const headers = () => ({
@@ -30,6 +38,14 @@ export const headers = () => ({
 });
 
 export const meta = () => [{ title: 'Link your LMS course | Classmoji' }];
+
+type Mode = 'lms_only' | 'classmoji';
+
+/** The modes offered for a class, LMS only first; LMS only when the state names none. */
+export function offeredModes(offered: readonly string[] | undefined): Mode[] {
+  const modes = (['lms_only', 'classmoji'] as const).filter(m => offered?.includes(m));
+  return modes.length > 0 ? modes : ['lms_only'];
+}
 
 export const loader = async ({ request, url }: Route.LoaderArgs) => {
   const stateId = url.searchParams.get('state');
@@ -66,10 +82,21 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     classrooms: classrooms.map(c => ({
       id: c.id,
       name: c.name,
-      mode: state.offered[c.id]?.[0] ?? 'lms_only',
+      modes: offeredModes(state.offered[c.id]),
       modeSet: modeSet.get(c.id) != null,
     })),
   };
+};
+
+const MODE_COPY: Record<Mode, { label: string; body: string }> = {
+  lms_only: {
+    label: 'LMS only',
+    body: 'each learner gets an account for this class, opened from the LMS',
+  },
+  classmoji: {
+    label: 'Classmoji accounts',
+    body: 'learners link their own Classmoji account (Github or email)',
+  },
 };
 
 const REFUSALS: Record<string, string> = {
@@ -84,22 +111,29 @@ const REFUSALS: Record<string, string> = {
 
 const Bind = () => {
   const data = useLoaderData<typeof loader>();
-  const [stateId, setStateId] = useState(data.stateId);
+  const navigate = useNavigate();
   const [chosen, setChosen] = useState<string | null>(data.classrooms[0]?.id ?? null);
+  // The mode picked for each class that offers more than one.
+  const [picked, setPicked] = useState<Record<string, Mode>>({});
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const selected = data.classrooms.find(c => c.id === chosen);
+  const selectedMode: Mode | null = !selected
+    ? null
+    : selected.modes.length === 1
+      ? (selected.modes[0] ?? null)
+      : (picked[selected.id] ?? null);
 
   const bind = async () => {
-    if (!selected) return;
+    if (!selected || !selectedMode) return;
     setBusy(true);
     setRefusal(null);
     try {
       const response = await fetch('/api/auth/lti/bind', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ state: stateId, classroomId: selected.id, mode: selected.mode }),
+        body: JSON.stringify({ state: data.stateId, classroomId: selected.id, mode: selectedMode }),
       });
       const body = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -108,8 +142,12 @@ const Bind = () => {
       };
       if (response.ok && body.ok) setDone(true);
       else {
-        if (body.state) setStateId(body.state);
         setRefusal(REFUSALS[body.refused ?? ''] ?? REFUSALS.expired!);
+        if (body.state) {
+          // The screen again, from the new state with the modes in force now.
+          setPicked({});
+          await navigate(`/lti/bind?state=${encodeURIComponent(body.state)}`, { replace: true });
+        }
       }
     } catch {
       setRefusal(REFUSALS.expired!);
@@ -147,7 +185,7 @@ const Bind = () => {
             {!data.signedIn ? (
               <div className="mt-6">
                 <a
-                  href={`/?redirect=${encodeURIComponent(`/lti/bind?state=${stateId}`)}`}
+                  href={`/?redirect=${encodeURIComponent(`/lti/bind?state=${data.stateId}`)}`}
                   className="btn btn-primary w-full justify-center"
                 >
                   Sign in to Classmoji
@@ -177,10 +215,37 @@ const Bind = () => {
                     </label>
                   ))}
                 </fieldset>
-                {selected && (
+                {selected && selected.modes.length > 1 && (
+                  <fieldset className="mt-5 space-y-2">
+                    <legend className="mb-2 text-sm font-medium text-ink-1">
+                      Learner accounts
+                    </legend>
+                    {selected.modes.map(mode => (
+                      <label
+                        key={mode}
+                        className="flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2 ring-1 ring-line hover:bg-panel"
+                      >
+                        <input
+                          type="radio"
+                          name="mode"
+                          value={mode}
+                          className="mt-1"
+                          checked={picked[selected.id] === mode}
+                          onChange={() => setPicked(p => ({ ...p, [selected.id]: mode }))}
+                        />
+                        <span className="text-sm text-ink-2">
+                          <span className="font-medium text-ink-0">{MODE_COPY[mode].label}</span>{' '}
+                          &mdash; {MODE_COPY[mode].body}
+                        </span>
+                      </label>
+                    ))}
+                    <p className="pt-1 text-sm text-ink-2">This can&rsquo;t be changed later.</p>
+                  </fieldset>
+                )}
+                {selected && selected.modes.length === 1 && selectedMode && (
                   <p className="mt-4 text-sm text-ink-2">
-                    <span className="font-medium text-ink-1">LMS only:</span> each learner gets an
-                    account for this class, opened from the LMS.
+                    <span className="font-medium text-ink-1">{MODE_COPY[selectedMode].label}:</span>{' '}
+                    {MODE_COPY[selectedMode].body}.
                     {selected.modeSet
                       ? ' This class already uses it.'
                       : " This can't be changed later; a course that wants another mode needs a new Classmoji class."}
@@ -196,7 +261,7 @@ const Bind = () => {
                     variant="primary"
                     className="w-full justify-center"
                     onClick={bind}
-                    disabled={busy || !selected}
+                    disabled={busy || !selected || !selectedMode}
                   >
                     {busy ? 'Linking…' : 'Link course'}
                   </Button>
