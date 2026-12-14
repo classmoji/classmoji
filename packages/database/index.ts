@@ -44,6 +44,7 @@ export {
   GIT_IDENTITY_PUBLIC,
   USER_PUBLIC_SELECT,
   USER_STAFF_VIEW_SELECT,
+  gitAccountFilter,
   gitScopeProvider,
   whereGitUsername,
   whereGitUsernameIn,

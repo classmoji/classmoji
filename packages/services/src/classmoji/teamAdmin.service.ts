@@ -33,6 +33,7 @@ import { queue } from 'async';
 
 import getPrisma, {
   GIT_IDENTITY,
+  gitAccountFilter,
   gitScopeProvider,
   whereGitUsername,
   type GitUsernameScope,
@@ -669,8 +670,13 @@ const providerUsername = async (
       user.login ?? fallback
     );
   }
-  const usernames = await userService.findProviderUsernames([user.id], 'GITLAB');
-  const username = usernames.get(user.id);
+  // The username on the classroom's own Gitlab server: one on another server
+  // may belong to someone else here.
+  const account = await getPrisma().account.findFirst({
+    where: { user_id: user.id, ...gitAccountFilter(gitOrganization), username: { not: null } },
+    select: { username: true },
+  });
+  const username = account?.username;
   if (!username) {
     throw new TeamServiceError(
       'user_not_found',
@@ -2002,19 +2008,33 @@ export const removeTeamTag = async ({
 };
 
 /**
+ * A user by id, with their username on the classroom's git server (null: no
+ * account there). On a self-managed Gitlab that is the account on that server
+ * only: a username from another server may belong to someone else here.
+ */
+const findUserById = async (
+  userId: string,
+  scope: GitUsernameScope
+): Promise<{ id: string; login: string | null } | null> => {
+  const user = await getPrisma().user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      accounts: {
+        where: { ...gitAccountFilter(scope), username: { not: null } },
+        select: { username: true },
+        take: 1,
+      },
+    },
+  });
+  return user ? { id: user.id, login: user.accounts[0]?.username ?? null } : null;
+};
+
+/**
  * Git usernames are case-insensitive while Postgres is not, so match the stored
  * username insensitively — 'Ada' and 'ada' are the same person. Only id/login
  * are needed here, unlike user.service.findByGitUsername which pulls the whole graph.
  */
-/** A user by id, with their login on the classroom's provider (null: none). */
-const findUserById = async (userId: string, scope: GitUsernameScope) => {
-  const user = await getPrisma().user.findUnique({
-    where: { id: userId },
-    select: { id: true, ...GIT_IDENTITY },
-  });
-  return user ? withLogin(user, gitScopeProvider(scope)) : null;
-};
-
 const findUserByLogin = async (login: string, scope: GitUsernameScope) => {
   const user = await getPrisma().user.findFirst({
     where: whereGitUsername(login.replace('@', '').trim(), scope),

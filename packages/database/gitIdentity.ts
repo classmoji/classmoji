@@ -94,8 +94,11 @@ export type GitUsernameScope =
 export const gitScopeProvider = (scope: GitUsernameScope = 'GITHUB'): string =>
   (typeof scope === 'object' && scope ? scope.provider : scope) || 'GITHUB';
 
-/** The account filter for `scope`: provider, plus the GitLab server when known. */
-const scopeFilter = (scope: GitUsernameScope = 'GITHUB') => {
+/**
+ * The account filter for `scope`: provider, plus the GitLab server when known.
+ * Put it in an `accounts` filter to read a user's username in a classroom.
+ */
+export const gitAccountFilter = (scope: GitUsernameScope = 'GITHUB') => {
   const provider_id = gitScopeProvider(scope).toLowerCase();
   if (provider_id !== 'gitlab' || !scope || typeof scope !== 'object') return { provider_id };
   return { provider_id, gitlab_instance_id: scope.gitlab_instance_id ?? '' };
@@ -108,7 +111,7 @@ export const whereGitUsername = (
 ): Prisma.UserWhereInput => ({
   accounts: {
     some: {
-      ...scopeFilter(scope),
+      ...gitAccountFilter(scope),
       username: equalsIgnoringCase(username),
     },
   },
@@ -120,6 +123,6 @@ export const whereGitUsernameIn = (
   scope: GitUsernameScope = 'GITHUB'
 ): Prisma.UserWhereInput => ({
   accounts: {
-    some: { ...scopeFilter(scope), username: { in: usernames } },
+    some: { ...gitAccountFilter(scope), username: { in: usernames } },
   },
 });

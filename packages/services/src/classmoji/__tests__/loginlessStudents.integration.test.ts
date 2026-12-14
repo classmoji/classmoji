@@ -167,4 +167,130 @@ describe.skipIf(!RUN_DB_SUITES)('students with no git login (integration)', () =
       })
     ).rejects.toMatchObject({ code: 'user_not_found' });
   });
+
+  describe('a classroom on a self-managed Gitlab server', () => {
+    const prisma = () => getPrisma();
+    let instanceId = '';
+    let orgId = '';
+    let classroomId = '';
+    let teamId = '';
+    let elsewhereId = '';
+    let hereId = '';
+
+    beforeAll(async () => {
+      const instance = await prisma().gitLabInstance.create({
+        data: { host: `${fx.suite}.gitlab.test`, client_id: 'c', client_secret: 's' },
+      });
+      instanceId = instance.id;
+      const org = await prisma().gitOrganization.create({
+        data: {
+          provider: 'GITLAB',
+          provider_id: `${instance.id}:${fx.suite}`,
+          login: `group-${fx.suite}`,
+          gitlab_instance_id: instance.id,
+        },
+      });
+      orgId = org.id;
+      const slug = `${fx.suite}-gl`;
+      const room = await prisma().classroom.create({
+        data: {
+          slug,
+          git_org_id: org.id,
+          git_namespace: `group-${fx.suite}/${slug}`,
+          name: `Class GL ${fx.suite}`,
+          content_namespace: slug,
+          content_repo: `content-${slug}`,
+          join_code: `join-${slug}`,
+          plan_owner_id: fx.X.ownerId,
+          created_by: fx.X.ownerId,
+        },
+      });
+      classroomId = room.id;
+      teamId = (
+        await prisma().team.create({
+          data: { classroom_id: room.id, name: 'GL team', slug: `team-${slug}` },
+        })
+      ).id;
+      // A student whose only Gitlab account is on gitlab.com, and one with an
+      // account on the classroom's own server.
+      const elsewhere = await prisma().user.create({
+        data: {
+          name: 'Elsewhere',
+          accounts: {
+            create: {
+              provider_id: 'gitlab',
+              account_id: `${fx.suite}-glcom`,
+              username: `${fx.suite}-shared-name`,
+            },
+          },
+        },
+      });
+      elsewhereId = elsewhere.id;
+      const here = await prisma().user.create({
+        data: {
+          name: 'Here',
+          accounts: {
+            create: {
+              provider_id: 'gitlab',
+              account_id: `${instance.id}:${fx.suite}-here`,
+              gitlab_instance_id: instance.id,
+              username: `${fx.suite}-here`,
+            },
+          },
+        },
+      });
+      hereId = here.id;
+      await prisma().classroomMembership.createMany({
+        data: [elsewhereId, hereId].map(user_id => ({
+          classroom_id: room.id,
+          user_id,
+          role: 'STUDENT' as const,
+          has_accepted_invite: true,
+        })),
+      });
+    });
+
+    afterAll(async () => {
+      await prisma()
+        .classroom.deleteMany({ where: { id: classroomId } })
+        .catch(() => {});
+      await prisma()
+        .gitOrganization.deleteMany({ where: { id: orgId } })
+        .catch(() => {});
+      await prisma()
+        .gitLabInstance.deleteMany({ where: { id: instanceId } })
+        .catch(() => {});
+      await prisma()
+        .user.deleteMany({ where: { id: { in: [elsewhereId, hereId] } } })
+        .catch(() => {});
+    });
+
+    it("reads only the classroom server's usernames", async () => {
+      const students = await classroomMembership.findStudentsWithGitLogin(classroomId);
+      expect(students).toEqual([
+        { id: hereId, login: `${fx.suite}-here`, has_accepted_invite: true },
+      ]);
+    });
+
+    it('never sends a username from another server to the team (by id)', async () => {
+      const added = await teamAdmin.addTeamMembers({
+        classroomId,
+        slugOrId: teamId,
+        userIds: [elsewhereId],
+        actor: null,
+      });
+      // Not on this server: put on the team in Classmoji only.
+      expect(added.succeeded).toEqual([{ login: null, user_id: elsewhereId }]);
+      expect(added.noGitAccountUserIds).toEqual([elsewhereId]);
+      expect(added.failed).toEqual([]);
+
+      const removed = await teamAdmin.removeTeamMember({
+        classroomId,
+        slugOrId: teamId,
+        userId: elsewhereId,
+        actor: null,
+      });
+      expect(removed).toMatchObject({ login: null, userId: elsewhereId, removed: true });
+    });
+  });
 });

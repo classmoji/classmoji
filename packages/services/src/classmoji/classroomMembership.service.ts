@@ -1,6 +1,7 @@
 import getPrisma, {
   GIT_IDENTITY,
   USER_STAFF_VIEW_SELECT,
+  gitAccountFilter,
   gitScopeProvider,
   whereGitUsername,
 } from '@classmoji/database';
@@ -248,18 +249,13 @@ export const findStudentsWithGitLogin = async (
   { acceptedOnly = false }: { acceptedOnly?: boolean } = {}
 ): Promise<Array<{ id: string; login: string; has_accepted_invite: boolean }>> => {
   const scope = await findClassroomGitScope(classroomId);
-  const provider = gitScopeProvider(scope);
-  const providerId = provider.toLowerCase();
-  const account =
-    providerId === 'gitlab' && scope && typeof scope === 'object'
-      ? { provider_id: providerId, gitlab_instance_id: scope.gitlab_instance_id ?? '' }
-      : { provider_id: providerId };
+  const account = { ...gitAccountFilter(scope), username: { not: null } };
   const memberships = await getPrisma().classroomMembership.findMany({
     where: {
       classroom_id: classroomId,
       role: 'STUDENT',
       ...(acceptedOnly ? { has_accepted_invite: true } : {}),
-      user: { accounts: { some: { ...account, username: { not: null } } } },
+      user: { accounts: { some: account } },
     },
     select: {
       has_accepted_invite: true,
