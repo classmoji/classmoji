@@ -30,12 +30,10 @@ import {
 } from '~/components/features/dashboard/daybook/daybook';
 import { dayOf, eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
+import type { RecentlyViewedItem } from '@classmoji/services';
+import RecentlyViewedCard from '~/components/features/dashboard/RecentlyViewedCard';
 import { generateStaffWeekSummary, type UnpublishedSoonItem } from './staffWeekSummary';
 import GradingOverviewCard, { type GradingProgressItem } from './GradingOverviewCard';
-import StaffAndStudentsCard, {
-  type AssistantProgressItem,
-  type AtRiskStudentItem,
-} from './StaffAndStudentsCard';
 
 interface DashboardData {
   serverToday: string;
@@ -50,8 +48,7 @@ interface DashboardData {
   unpublishedSoon: DaybookUnpublishedItem[];
   gradingProgress: GradingProgressItem[];
   regradeRequests: StaffRegradeRequestItem[];
-  assistants: AssistantProgressItem[];
-  atRiskStudents: AtRiskStudentItem[];
+  recentlyViewed: RecentlyViewedItem[];
   needsAttentionCount: number;
   hasPastDueAssignment: boolean;
   regradeRequestsHref: string;
@@ -111,9 +108,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const gradingHref = `/${rolePrefix}/${classSlug}/grading`;
   const regradeRequestsHref = `/${rolePrefix}/${classSlug}/regrade-requests`;
   const assignmentsHref = `/${rolePrefix}/${classSlug}/assignments`;
+  const pagesUrl = process.env.PAGES_URL || 'http://localhost:7100';
+  const slidesUrl = process.env.SLIDES_URL || 'http://localhost:6500';
 
   const dataPromise = (async (): Promise<DashboardData> => {
-    const [weekEventsRaw, submissions, gradingProgressRaw, assistantsProgress, cohort, modules] =
+    const [weekEventsRaw, submissions, gradingProgressRaw, modules, recentlyViewed] =
       await Promise.all([
         ClassmojiService.calendar
           .getClassroomCalendar(
@@ -131,21 +130,26 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
           ),
         ClassmojiService.gitRepoAssignment.findByClassroomId(classroom.id),
         ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
-        ClassmojiService.gitRepoAssignmentGrader.findGradersProgress(classroom.id),
-        ClassmojiService.dashboard.cohortOverview(classroom.id).catch(() => null),
         ClassmojiService.module.listModuleContentsForClassroom(classroom.id),
+        // This viewer's own browsing history — not other people's data, so
+        // no audit row (Ship Runbook: "A user reading their own state on a
+        // normal page load is not logged").
+        ClassmojiService.resourceView.getRecentlyViewedByUser({
+          userId,
+          classroomId: classroom.id,
+          rolePrefix,
+          classSlug: classSlug!,
+          pagesUrl,
+          slidesUrl,
+        }),
       ]);
 
-    // Every submission and assistant's progress (other people's data):
-    // recorded once read, before it is streamed.
+    // Every submission (other people's data): recorded once read, before it
+    // is streamed.
     await recordView(request, gate, {
       resourceType: 'GRADES',
       tool: 'web:dashboard.view',
-      data: {
-        submissions: submissions.length,
-        graders: assistantsProgress.length,
-        at_risk: cohort?.atRiskCount ?? 0,
-      },
+      data: { submissions: submissions.length },
     });
 
     const weekEvents: WeekEvent[] = weekEventsRaw.map(e => ({
@@ -240,23 +244,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       progress: a.progress,
     }));
 
-    const assistants: AssistantProgressItem[] = assistantsProgress.map(a => ({
-      id: a.id,
-      name: a.name,
-      login: a.login,
-      image: a.image,
-      progress: a.progress,
-    }));
-
-    const atRiskStudents: AtRiskStudentItem[] = (cohort?.atRiskStudents ?? []).map(s => ({
-      userId: s.userId,
-      name: s.name,
-      login: s.login,
-      image: s.image,
-      missedDeadlines: s.missedDeadlines,
-      href: `/${rolePrefix}/${classSlug}/students/${encodeURIComponent(s.login)}`,
-    }));
-
     // Classroom-wide open regrade requests.
     const allRequests = await ClassmojiService.regradeRequest.findManyForDisplay(classroom.id, {
       status: 'IN_REVIEW',
@@ -289,8 +276,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       unpublishedSoon,
       gradingProgress,
       regradeRequests,
-      assistants,
-      atRiskStudents,
+      recentlyViewed,
       needsAttentionCount,
       hasPastDueAssignment,
       regradeRequestsHref,
@@ -398,7 +384,7 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                   regradeRequests={d.regradeRequests}
                   gradingHref={gradingHref}
                 />
-                <StaffAndStudentsCard assistants={d.assistants} atRiskStudents={d.atRiskStudents} />
+                <RecentlyViewedCard items={d.recentlyViewed} />
               </div>
             </div>
           )}

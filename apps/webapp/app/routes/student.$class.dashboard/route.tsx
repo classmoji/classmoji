@@ -6,8 +6,10 @@ import dayjs from 'dayjs';
 import {
   ClassmojiService,
   type CourseworkAssignment,
+  type RecentlyViewedItem,
   type StudentCourseworkRow,
 } from '@classmoji/services';
+import RecentlyViewedCard from '~/components/features/dashboard/RecentlyViewedCard';
 import type { Route } from './+types/route';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
@@ -30,12 +32,7 @@ import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
 import type { DaybookEvent } from '~/components/features/dashboard/daybook/daybook';
 import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import FeedbackResubmitCard, { type FeedbackItem, type ResubmitItem } from './FeedbackResubmitCard';
-import ReposTeamCard, {
-  teamHref,
-  type DashboardRepoRow,
-  type TeamSummary,
-  type SelfFormedNeedsTeam,
-} from './ReposTeamCard';
+import { teamHref, type DashboardRepoRow, type SelfFormedNeedsTeam } from './ReposTeamCard';
 
 interface DashboardData {
   /** The server's "today", `YYYY-MM-DD`; only the first-render frame (see DaybookSpine/WeekSummaryCard). */
@@ -54,8 +51,7 @@ interface DashboardData {
   repositories: DashboardRepoRow[];
   feedback: FeedbackItem[];
   recentlyGraded: RecentlyGradedItem[];
-  /** Every self-formed module the student has a team for, newest first. */
-  teams: TeamSummary[];
+  recentlyViewed: RecentlyViewedItem[];
   /** Every self-formed module the student still has to form a team for, newest first. */
   needsTeamRows: SelfFormedNeedsTeam[];
   needsTeam: NeedsTeamItem[];
@@ -363,23 +359,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         return bt - at;
       });
 
-    // Team tab: every published self-formed repository the student has a
-    // team for, newest first (findSelfFormedForStudent reads oldest first),
-    // with or without a module or assignment.
-    const withTeam = selfFormed.filter(s => s.team);
-    const teams: TeamSummary[] = withTeam
-      .map(s => ({
-        moduleTitle: s.repository.title,
-        moduleSlug: s.repository.slug,
-        teamName: s.team!.name,
-        members: s.team!.memberships.map(mb => ({
-          id: mb.user.id,
-          name: mb.user.name,
-          login: mb.user.login,
-          image: mb.user.image ?? null,
-        })),
-      }))
-      .reverse();
     const needsTeamRows: SelfFormedNeedsTeam[] = selfFormedNeedingTeam
       .map(s => ({ moduleTitle: s.repository.title, moduleSlug: s.repository.slug }))
       .reverse();
@@ -421,6 +400,18 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         };
       });
 
+    // This viewer's own browsing history — not other people's data, so no
+    // audit row (Ship Runbook: "A user reading their own state on a normal
+    // page load is not logged").
+    const recentlyViewed = await ClassmojiService.resourceView.getRecentlyViewedByUser({
+      userId,
+      classroomId: classroom.id,
+      rolePrefix: 'student',
+      classSlug,
+      pagesUrl: resourceContext.pagesUrl!,
+      slidesUrl: resourceContext.slidesUrl!,
+    });
+
     return {
       serverToday: serverNow.format('YYYY-MM-DD'),
       weekStart: weekStart.format('YYYY-MM-DD'),
@@ -432,7 +423,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       repositories,
       feedback,
       recentlyGraded,
-      teams,
+      recentlyViewed,
       needsTeamRows,
       needsTeam,
       resubmits,
@@ -447,8 +438,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   return { classroomName: classroom.name, data: dataPromise };
 };
 
-const StudentDashboard = ({ loaderData, params }: Route.ComponentProps) => {
-  const slug = params.class ?? '';
+const StudentDashboard = ({ loaderData }: Route.ComponentProps) => {
   const { classroomName, data } = loaderData;
 
   return (
@@ -478,12 +468,7 @@ const StudentDashboard = ({ loaderData, params }: Route.ComponentProps) => {
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
                 <FeedbackResubmitCard feedback={d.feedback} resubmits={d.resubmits} />
-                <ReposTeamCard
-                  repositories={d.repositories}
-                  teams={d.teams}
-                  needsTeamRows={d.needsTeamRows}
-                  classSlug={slug}
-                />
+                <RecentlyViewedCard items={d.recentlyViewed} />
               </div>
             </div>
           )}

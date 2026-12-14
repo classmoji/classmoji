@@ -25,9 +25,10 @@ import {
 } from '~/components/features/dashboard/daybook/daybook';
 import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
+import type { RecentlyViewedItem } from '@classmoji/services';
+import RecentlyViewedCard from '~/components/features/dashboard/RecentlyViewedCard';
 import { generateAssistantWeekSummary, type AssistantRegradeRequestItem } from './assistantWeekSummary';
 import GradingQueueCard, { type GradingQueueItem } from './GradingQueueCard';
-import MyGradingActivityCard, { type GradedItem } from './MyGradingActivityCard';
 
 interface DashboardData {
   serverToday: string;
@@ -39,7 +40,7 @@ interface DashboardData {
   /** Every published assignment's due/opens dates, classroom-wide — the daybook's regular 'due'/'out' cards. */
   coursework: DaybookCourseworkRow[];
   queue: GradingQueueItem[];
-  graded: GradedItem[];
+  recentlyViewed: RecentlyViewedItem[];
   regradeRequests: StaffRegradeRequestItem[];
   /** Open regrade requests on this grader's own assigned repo assignments only — a quiz request has no assigned grader, so none ever land here (see `ownOpenRegradeRequests`'s own comment). */
   ownOpenRegradeRequests: AssistantRegradeRequestItem[];
@@ -144,27 +145,17 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
         };
       });
 
-    // This grader's own recently-graded activity: their own grades, newest first.
-    const graded: GradedItem[] = assignedGraderItems
-      .flatMap(item => {
-        const ra = item.git_repo_assignment;
-        const own = [...ra.grades]
-          .filter(g => g.grader?.id === userId)
-          .sort((a, b) => dayjs(b.created_at).valueOf() - dayjs(a.created_at).valueOf())[0];
-        return own
-          ? [
-              {
-                repositoryAssignmentId: ra.id,
-                title: ra.assignment.title,
-                studentName: ra.git_repo.student?.name ?? ra.git_repo.team?.name ?? null,
-                gradedAt: own.created_at,
-                emoji: own.emoji,
-              },
-            ]
-          : [];
-      })
-      .sort((a, b) => dayjs(b.gradedAt).valueOf() - dayjs(a.gradedAt).valueOf())
-      .slice(0, 8);
+    // This viewer's own browsing history — not other people's data, so no
+    // audit row (Ship Runbook: "A user reading their own state on a normal
+    // page load is not logged").
+    const recentlyViewed = await ClassmojiService.resourceView.getRecentlyViewedByUser({
+      userId,
+      classroomId: classroom.id,
+      rolePrefix,
+      classSlug: classSlug!,
+      pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
+      slidesUrl: process.env.SLIDES_URL || 'http://localhost:6500',
+    });
 
     // Classroom-wide open regrade requests — the same scope every teaching-
     // team role already sees on the dedicated regrade-requests page.
@@ -220,7 +211,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       draftResources,
       coursework,
       queue,
-      graded,
+      recentlyViewed,
       regradeRequests,
       ownOpenRegradeRequests,
       hasPastDueAssignment,
@@ -281,7 +272,7 @@ const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {
                   regradeRequests={d.regradeRequests}
                   gradingHref={gradingHref}
                 />
-                <MyGradingActivityCard items={d.graded} />
+                <RecentlyViewedCard items={d.recentlyViewed} />
               </div>
             </div>
           )}

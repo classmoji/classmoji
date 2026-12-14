@@ -349,6 +349,179 @@ export async function getRecentViewersForPaths({
   }
 }
 
+export type RecentlyViewedKind = 'page' | 'slide' | 'assignment' | 'quiz' | 'form';
+
+export interface RecentlyViewedItem {
+  kind: RecentlyViewedKind;
+  id: string;
+  title: string;
+  href: string;
+  /** Another app's own origin (slides, the pages app's form fill page) — open in a new tab. */
+  external: boolean;
+  viewedAt: Date;
+  /** `kind: 'assignment'` only — REPO/QUIZ/FORM, so the card can draw the same per-type icon `ASSIGNMENT_TYPE_META` does elsewhere. */
+  assignmentType?: string;
+}
+
+/** `resource_path`'s own first segment (see `normalizePath`) for each kind this card shows. */
+const PATH_PREFIX_TO_KIND: Record<string, RecentlyViewedKind> = {
+  pages: 'page',
+  slides: 'slide',
+  assignments: 'assignment',
+  quizzes: 'quiz',
+  forms: 'form',
+};
+
+const hrefFor = (
+  kind: RecentlyViewedKind,
+  id: string,
+  ctx: { rolePrefix: string; classSlug: string; pagesUrl: string; slidesUrl: string }
+): { href: string; external: boolean } => {
+  switch (kind) {
+    case 'page':
+      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/pages/${id}`, external: false };
+    case 'slide':
+      // Slides is a separate app/origin; it records its own views directly
+      // as `slides/<id>` (see apps/slides/app/routes/$slideId/route.tsx).
+      return { href: `${ctx.slidesUrl}/${id}`, external: true };
+    case 'assignment':
+      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/assignments/${id}`, external: false };
+    case 'quiz':
+      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/quizzes/${id}`, external: false };
+    case 'form':
+      // Forms live entirely on the pages app's own origin, keyed by slug, not
+      // id (see apps/pages/app/forms/fill/fill.tsx's own recordView call).
+      return { href: `${ctx.pagesUrl}/${ctx.classSlug}/forms/${id}`, external: true };
+  }
+};
+
+/**
+ * This user's own recently-viewed content in this classroom — individual
+ * pages, slide decks, assignment pages, quizzes and forms, newest first.
+ * Never a "high-level" list/tab page (the bare Pages/Modules/Assignments/
+ * Quizzes/Slides lists, Grading, Calendar, the dashboard itself, …): those
+ * normalize to a `resource_path` with no second segment (`dashboard`,
+ * `pages`, `modules`, …), which the `kind && id` check below excludes.
+ *
+ * Oversamples the raw rows (there is no row-level way to express "has a
+ * second path segment" in a `where`) and stops once `limit` distinct
+ * (kind, id) pairs are found — rows arrive newest first, so a (kind, id)
+ * pair's FIRST row is its most recent view; a duplicate (a quiz's own
+ * `quizzes/<id>/attempt/<attemptId>` sub-path, visited after the quiz's own
+ * page) is simply skipped, not counted again.
+ *
+ * A row whose content no longer resolves (deleted since the view) is
+ * dropped rather than shown with no title.
+ */
+export async function getRecentlyViewedByUser({
+  userId,
+  classroomId,
+  rolePrefix,
+  classSlug,
+  pagesUrl,
+  slidesUrl,
+  limit = 6,
+}: {
+  userId: string;
+  classroomId: string;
+  rolePrefix: string;
+  classSlug: string;
+  pagesUrl: string;
+  slidesUrl: string;
+  limit?: number;
+}): Promise<RecentlyViewedItem[]> {
+  const rows = await getPrisma().resourceView.findMany({
+    where: { user_id: userId, classroom_id: classroomId },
+    orderBy: { last_viewed_at: 'desc' },
+    select: { resource_path: true, last_viewed_at: true },
+    // Oversample: most of a person's page views are the high-level lists
+    // this filters out, and a duplicate (kind, id) sub-path costs a row too.
+    take: limit * 8,
+  });
+
+  const seen = new Map<string, { kind: RecentlyViewedKind; id: string; viewedAt: Date }>();
+  for (const row of rows) {
+    if (seen.size >= limit) break;
+    const [prefix, id] = row.resource_path.split('/');
+    const kind = PATH_PREFIX_TO_KIND[prefix];
+    if (!kind || !id) continue;
+    const key = `${kind}:${id}`;
+    if (!seen.has(key)) seen.set(key, { kind, id, viewedAt: row.last_viewed_at });
+  }
+  if (seen.size === 0) return [];
+
+  const idsByKind: Record<RecentlyViewedKind, string[]> = {
+    page: [],
+    slide: [],
+    assignment: [],
+    quiz: [],
+    form: [],
+  };
+  for (const { kind, id } of seen.values()) idsByKind[kind].push(id);
+
+  const [pages, slides, assignments, quizzes, forms] = await Promise.all([
+    idsByKind.page.length
+      ? getPrisma().page.findMany({
+          where: { id: { in: idsByKind.page }, classroom_id: classroomId },
+          select: { id: true, title: true },
+        })
+      : [],
+    idsByKind.slide.length
+      ? getPrisma().slide.findMany({
+          where: { id: { in: idsByKind.slide }, classroom_id: classroomId },
+          select: { id: true, title: true },
+        })
+      : [],
+    idsByKind.assignment.length
+      ? getPrisma().assignment.findMany({
+          where: { id: { in: idsByKind.assignment }, module: { classroom_id: classroomId } },
+          select: { id: true, title: true, type: true },
+        })
+      : [],
+    idsByKind.quiz.length
+      ? getPrisma().quiz.findMany({
+          where: { id: { in: idsByKind.quiz }, classroom_id: classroomId },
+          select: { id: true, name: true },
+        })
+      : [],
+    idsByKind.form.length
+      ? getPrisma().form.findMany({
+          where: { slug: { in: idsByKind.form }, classroom_id: classroomId },
+          select: { slug: true, title: true },
+        })
+      : [],
+  ]);
+
+  const titleByKey = new Map<string, string>();
+  const assignmentTypeById = new Map<string, string>();
+  for (const p of pages) titleByKey.set(`page:${p.id}`, p.title);
+  for (const s of slides) titleByKey.set(`slide:${s.id}`, s.title);
+  for (const a of assignments) {
+    titleByKey.set(`assignment:${a.id}`, a.title);
+    assignmentTypeById.set(a.id, a.type);
+  }
+  for (const q of quizzes) titleByKey.set(`quiz:${q.id}`, q.name);
+  for (const f of forms) titleByKey.set(`form:${f.slug}`, f.title);
+
+  const ctx = { rolePrefix, classSlug, pagesUrl, slidesUrl };
+  const items: RecentlyViewedItem[] = [];
+  for (const { kind, id, viewedAt } of seen.values()) {
+    const title = titleByKey.get(`${kind}:${id}`);
+    if (!title) continue;
+    const { href, external } = hrefFor(kind, id, ctx);
+    items.push({
+      kind,
+      id,
+      title,
+      href,
+      external,
+      viewedAt,
+      assignmentType: kind === 'assignment' ? assignmentTypeById.get(id) : undefined,
+    });
+  }
+  return items;
+}
+
 /**
  * Clean up old views beyond the history window.
  * Can be run periodically via cron/scheduled task.

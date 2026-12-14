@@ -9,9 +9,13 @@ const assertAccessMock = vi.fn();
 const loadQuizzesVisibleMock = vi.fn();
 const listForStudentMock = vi.fn();
 const listPublishedAssignmentsMock = vi.fn();
+const recentlyViewedMock = vi.fn().mockResolvedValue([]);
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
+    resourceView: {
+      getRecentlyViewedByUser: (...a: unknown[]) => recentlyViewedMock(...a),
+    },
     calendar: {
       getClassroomCalendar: (...a: unknown[]) => calendarMock(...a),
     },
@@ -121,7 +125,6 @@ describe('student dashboard loader — assignment lookup guard', () => {
     const data = await result.data;
 
     expect(data.feedback).toEqual([]);
-    expect(data.teams).toEqual([]);
     expect(data.needsTeamRows).toEqual([]);
     expect(data.resubmits).toEqual([]);
     expect(data.coursework).toEqual([]);
@@ -450,19 +453,14 @@ describe('student dashboard loader — team card', () => {
     const data = await (await loader(loaderArgs())).data;
 
     expect(data.needsTeamRows).toEqual([{ moduleTitle: 'hw3', moduleSlug: 'hw3' }]);
-    expect(data.teams.map(t => t.teamName)).toEqual(['pair']);
   });
 
-  it('lists every formed team, newest first, with no assignment needed to link it', async () => {
+  it('does not prompt for a repository that already has a team', async () => {
     selfFormedMock.mockResolvedValue([selfFormed('hw1', 'solo'), selfFormed('hw3', 'pair')]);
 
     const data = await (await loader(loaderArgs())).data;
 
     expect(data.needsTeamRows).toEqual([]);
-    expect(data.teams).toEqual([
-      { moduleTitle: 'hw3', moduleSlug: 'hw3', teamName: 'pair', members: expect.any(Array) },
-      { moduleTitle: 'hw1', moduleSlug: 'hw1', teamName: 'solo', members: expect.any(Array) },
-    ]);
   });
 
   it('does not prompt once team formation has closed', async () => {
