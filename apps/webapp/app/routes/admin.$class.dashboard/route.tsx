@@ -55,7 +55,7 @@ interface DashboardData {
   regradeRequestsHref: string;
 }
 
-export const loader = async ({ params, request }: Route.LoaderArgs) => {
+export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
 
   // Staff-only (OWNER or TEACHER), not the wider teaching team: this loader's
@@ -105,7 +105,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const weekStart = startOfWeek(serverNow);
   const endOfWeek = weekStart.add(6, 'day').endOf('day');
   const fetchWindow = eventFetchWindow(serverNow);
-  const rolePrefix = new URL(request.url).pathname.split('/')[1] || 'admin';
+  const rolePrefix = url.pathname.split('/')[1] || 'admin';
   const gradingHref = `/${rolePrefix}/${classSlug}/grading`;
   const regradeRequestsHref = `/${rolePrefix}/${classSlug}/regrade-requests`;
   const assignmentsHref = `/${rolePrefix}/${classSlug}/assignments`;

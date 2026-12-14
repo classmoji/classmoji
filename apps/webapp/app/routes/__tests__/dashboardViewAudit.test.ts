@@ -16,6 +16,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { routerUrl } from '../../__tests__/support/routerUrl';
 
 const mocks = vi.hoisted(() => ({
   gate: vi.fn(),
@@ -150,6 +151,7 @@ async function load(loader: AnyLoader, path: string, opts = {}) {
   const page = (await loader({
     request: request(path, opts),
     params: { class: path.split('/')[2] },
+    url: routerUrl(`http://localhost${path}`),
   } as never)) as Loaded;
   return page.data;
 }

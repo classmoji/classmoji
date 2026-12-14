@@ -48,7 +48,7 @@ interface DashboardData {
   hasPastDueAssignment: boolean;
 }
 
-export const loader = async ({ request, params }: Route.LoaderArgs) => {
+export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
   // Named so a denial is identifiable. Without options this gate logs the
   // default 'TEACHING_RESOURCE'/'access', which every teaching-team route in
@@ -67,7 +67,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const fetchWindow = eventFetchWindow(serverNow);
   // Served under /assistant and /teacher alike — the real prefix the request
   // came in on, never hardcoded, so a teacher's links stay under /teacher.
-  const rolePrefix = new URL(request.url).pathname.split('/')[1] || 'assistant';
+  const rolePrefix = url.pathname.split('/')[1] || 'assistant';
   const gradingHref = `/${rolePrefix}/${classSlug}/grading`;
   const regradeRequestsHref = `/${rolePrefix}/${classSlug}/regrade-requests`;
 
