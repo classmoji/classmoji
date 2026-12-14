@@ -23,12 +23,17 @@ vi.mock('better-auth/api', async importOriginal => ({
 const STATE = 'S'.repeat(32);
 const NONCE = 'N'.repeat(43);
 const live = vi.hoisted(() => ({ ok: true }));
+const typed = vi.hoisted(() => [] as unknown[]);
 vi.mock('@classmoji/services/lti-link', () => ({
   parseLinkCookie: (value: string | null) => {
     const [stateId, nonce] = (value ?? '').split('.');
     return stateId && nonce ? { stateId, nonce } : null;
   },
   readLink: vi.fn(async () => (live.ok ? { classroomId: 'c' } : null)),
+  noteTypedAddress: vi.fn(async (_s: string, _n: string, address: unknown) => {
+    typed.push(address);
+    return live.ok;
+  }),
   linkStamp: vi.fn(async () =>
     live.ok
       ? {
@@ -72,6 +77,17 @@ describe('link screen rules', () => {
     expect(oauth.added).toEqual([{ ltiLink: STATE }]);
   });
 
+  it('an email sign-up naming the cookie’s state records the address it typed', async () => {
+    typed.length = 0;
+    await linkSignInRule({
+      path: '/sign-up/email',
+      headers: withCookie(`${STATE}.${NONCE}`),
+      body: { email: 'New@School.example', callbackURL },
+    });
+    expect(typed).toEqual(['New@School.example']);
+    expect(oauth.added).toEqual([]);
+  });
+
   it('refuses a sign-in naming another state, no cookie, a gone state, and any sign-up', async () => {
     const other = 'T'.repeat(32);
     await expect(
@@ -100,9 +116,9 @@ describe('link screen rules', () => {
       linkSignInRule({
         path: '/sign-up/email',
         headers: withCookie(`${STATE}.${NONCE}`),
-        body: { callbackURL },
+        body: { email: 'a@b.example', callbackURL },
       })
-    ).rejects.toThrow(/already have/);
+    ).rejects.toThrow(/expired/);
     expect(oauth.added).toEqual([]);
   });
 
@@ -149,7 +165,8 @@ describe('link screen rules', () => {
     expect(await refusesNewLinkUser({ path: '/gitlab-instance/callback' })).toBe(true);
     oauth.state = { serverContext: {} };
     expect(await refusesNewLinkUser({ path: '/callback/:id' })).toBe(false);
-    expect(await refusesNewLinkUser({ path: '/sign-up/email', body: { callbackURL } })).toBe(true);
-    expect(await refusesNewLinkUser({ path: '/sign-up/email', body: {} })).toBe(false);
+    // The email sign-up is the create path: it makes one.
+    expect(await refusesNewLinkUser({ path: '/sign-up/email', body: { callbackURL } })).toBe(false);
+    expect(await refusesNewLinkUser({ path: '/sign-in/email', body: { callbackURL } })).toBe(true);
   });
 });

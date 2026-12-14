@@ -23,17 +23,31 @@
  * screen of the same course link), and the confirm's enrolment checks them
  * once more under the launch's locks (`openLaunch` with `pairWith`).
  *
- * This flow links accounts that are already set up (an address, verified).
- * An account with unfinished registration is told to finish it first; none is
- * made here (better-auth's `user.create.before` refuses a new user on a link
- * sign-in).
+ * Two paths:
+ *  - sign in: an account that is set up (an address, verified) signs in on
+ *    the link screen (password, Github or Gitlab) and gets a `link` code at
+ *    its verified address; the confirm takes only its link session. A Github
+ *    or Gitlab account with unfinished registration is told to finish it
+ *    first, and a provider sign-in there makes no new account.
+ *  - create: an email and password sign-up on the link screen (no session:
+ *    `autoSignIn` is off) records the address it typed on the state. The
+ *    state's user is then the unverified account holding that address (the
+ *    one the sign-up made, or one it reset). A `link` code goes to that
+ *    address; it verifies it (refused if another account holds it), finishes
+ *    the account and confirms the link in one step. The code step answers
+ *    the same whether or not an account holds the address.
  */
 
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { tasks } from '@trigger.dev/sdk';
 import getPrisma from '@classmoji/database';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { reportError } from '@classmoji/utils/error-report';
-import { checkAddressCode, sendAddressCode } from './addressCode.service.ts';
+import {
+  burnPendingAddressCodes,
+  checkAddressCode,
+  sendAddressCode,
+} from './addressCode.service.ts';
 import { recordForActor } from './audit.service.ts';
 import { linkNoticeEmail } from './authEmail.service.ts';
 import type { LaunchClaims } from './ltiClaims.ts';
@@ -69,6 +83,8 @@ export interface LinkState extends Record<string, unknown> {
   codeAddress?: string;
   /** The user whose `link` code was verified: only they may confirm. */
   verifiedUserId?: string;
+  /** The address a sign-up on this link screen typed (lower case): the create path. */
+  typedAddress?: string;
 }
 
 const STATE_ID_RE = /^[A-Za-z0-9_-]{32}$/;
@@ -229,6 +245,7 @@ export type LinkRefusal =
   | 'send_limit'
   | 'wrong_code'
   | 'too_many_tries'
+  | 'address_taken'
   | OpenRefusal;
 
 export const LINK_REFUSAL_MESSAGES: Record<LinkRefusal, string> = {
@@ -243,6 +260,8 @@ export const LINK_REFUSAL_MESSAGES: Record<LinkRefusal, string> = {
   send_limit: 'Too many codes requested. Try again later.',
   wrong_code: 'Invalid or expired code. Try resending.',
   too_many_tries: 'Too many tries. Try again later.',
+  address_taken:
+    'This address belongs to another Classmoji account. Sign in to that account to link it.',
   not_set_up: 'This class is not set up for this link. Open it from Canvas again.',
   class_not_open: 'This class is not open.',
   ask_instructor: 'Ask your instructor to add you back to this class.',
@@ -318,6 +337,8 @@ export async function linkView(
   member: boolean;
   codeSent: boolean;
   verified: boolean;
+  /** The create path (no session): the typed address, masked, and whether its code went out. */
+  create: { maskedAddress: string; codeSent: boolean } | null;
 }> {
   const classroom = await db.classroom.findUnique({
     where: { id: state.classroomId },
@@ -327,10 +348,18 @@ export async function linkView(
     classroomName: classroom?.name ?? 'this class',
     lmsName: state.claims.name,
     lmsEmail: state.claims.email,
+    create: null,
   };
   if (!userId) {
     return {
       ...base,
+      // Built from the typed address alone, whether or not an account holds it.
+      create: state.typedAddress
+        ? {
+            maskedAddress: maskAddress(state.typedAddress) ?? 'your address',
+            codeSent: state.codeAddress === state.typedAddress,
+          }
+        : null,
       account: null,
       refusal: null,
       member: false,
@@ -359,7 +388,7 @@ export async function linkView(
     refusal: null,
     member: Boolean(member),
     codeSent: state.codeUserId === userId && state.codeAddress === candidate.email,
-    verified: state.verifiedUserId === userId,
+    verified: state.verifiedUserId === userId && state.codeAddress === candidate.email,
   };
 }
 
@@ -490,6 +519,31 @@ export async function confirmLink(
   const candidate = await linkCandidate(userId, state, db);
   if ('refused' in candidate) return candidate;
   if (candidate.email !== state.codeAddress) return { refused: 'not_verified' };
+  return pairAndOpen({ stateId, nonce, state, candidate, token, ip, userAgent }, db);
+}
+
+/** The confirm's write: pair and enrol (under the launch's locks), end the flow, send the notices. */
+async function pairAndOpen(
+  {
+    stateId,
+    nonce,
+    state,
+    candidate,
+    token,
+    ip,
+    userAgent,
+  }: {
+    stateId: string;
+    nonce: string;
+    state: LinkState;
+    candidate: Candidate;
+    token: string;
+    ip: string | null;
+    userAgent: string | null;
+  },
+  db: Db
+): Promise<OpenedSession | { refused: LinkRefusal }> {
+  const userId = candidate.id;
   const opened = await openLaunch(
     state.claims,
     { linkId: state.linkId, test: false, token, ip, userAgent, pairWith: userId, joined: true },
@@ -526,6 +580,179 @@ async function sendLinkNotices(state: LinkState, account: Candidate, db: Db) {
     if (!(await hitLimit('link_notice_address', addressKey, db))) continue;
     await tasks.trigger('send_email', { to, subject: email.subject, html: email.html });
   }
+}
+
+// ─── The create path ──────────────────────────────────────────────────────────
+
+const normalizeAddress = (address: string) => address.trim().toLowerCase();
+
+/**
+ * Records the address an email sign-up on this link screen typed (before the
+ * sign-up runs; better-auth answers it the same whether or not an account
+ * holds it). False when the state is gone or the address is not one.
+ */
+export async function noteTypedAddress(
+  stateId: string,
+  nonce: string,
+  address: unknown,
+  db: Db = getPrisma()
+): Promise<boolean> {
+  if (typeof address !== 'string' || address.length > 320 || !address.includes('@')) return false;
+  const state = await readLink(stateId, nonce, db);
+  if (!state) return false;
+  const next: LinkState = {
+    ...state,
+    typedAddress: normalizeAddress(address),
+    codeUserId: undefined,
+    codeAddress: undefined,
+    verifiedUserId: undefined,
+  };
+  return rewriteState('link', stateId, nonce, next, db);
+}
+
+/**
+ * The create path's user: the unverified regular account holding the typed
+ * address, when no verified account holds it. Null otherwise (nothing is
+ * sent or verified then, and the answers are the same).
+ */
+async function createdUser(state: LinkState, db: Db): Promise<Candidate | null> {
+  if (!state.typedAddress) return null;
+  const holders = await db.user.findMany({
+    where: { email: equalsIgnoringCase(state.typedAddress) },
+    select: { id: true, email: true, emailVerified: true, lti_created_at: true },
+    take: 3,
+  });
+  if (holders.length !== 1) return null;
+  const [user] = holders;
+  if (!user || user.emailVerified || user.lti_created_at || !user.email) return null;
+  const [otherKey, block] = await Promise.all([
+    db.ltiClassroomIdentity.findFirst({
+      where: {
+        classroom_id: state.classroomId,
+        user_id: user.id,
+        user_key: { not: state.userKey },
+      },
+      select: { id: true },
+    }),
+    db.ltiLaunchBlock.findFirst({
+      where: { classroom_id: state.classroomId, user_id: user.id },
+      select: { id: true },
+    }),
+  ]);
+  if (otherKey || block) return null;
+  const masked = maskAddress(state.typedAddress) ?? 'your address';
+  return { id: user.id, email: state.typedAddress, masked, maskedAddress: masked };
+}
+
+/**
+ * The create path's code: to the typed address when the state's user holds
+ * it; the same answer when no account (or a verified one) does. Capped per
+ * LMS user key before anything depends on the address.
+ */
+export async function sendCreateCode(
+  { stateId, nonce, state }: { stateId: string; nonce: string; state: LinkState },
+  db: Db = getPrisma()
+): Promise<{ sent: true; maskedAddress: string } | { refused: LinkRefusal }> {
+  if (!state.typedAddress) return { refused: 'not_signed_in' };
+  if (!(await linkStillLeads(state, db))) return { refused: 'not_set_up' };
+  if (!(await hitLimit('link_send_key', ltiHmac('link-send', state.userKey), db))) {
+    return { refused: 'send_limit' };
+  }
+  const maskedAddress = maskAddress(state.typedAddress) ?? 'your address';
+  const user = await createdUser(state, db);
+  if (user) {
+    const link = await db.ltiCourseLink.findUnique({
+      where: { id: state.linkId },
+      select: { classroom: { select: { name: true } } },
+    });
+    // The address's own send limit is not answered: the answer must not
+    // depend on whether an account holds the address.
+    await sendAddressCode({
+      purpose: 'link',
+      userId: user.id,
+      address: state.typedAddress,
+      binding: codeBinding(stateId, nonce),
+      classroomName: link?.classroom.name ?? 'your class',
+    });
+  }
+  const next: LinkState = {
+    ...state,
+    codeUserId: user?.id,
+    codeAddress: state.typedAddress,
+    verifiedUserId: undefined,
+  };
+  if (!(await rewriteState('link', stateId, nonce, next, db))) return { refused: 'expired' };
+  return { sent: true, maskedAddress };
+}
+
+/**
+ * The create path's one step: the `link` code to the typed address verifies
+ * it (refused if another account holds it by then), finishes the account
+ * (its address verified; a FREE subscription when it has none) and confirms
+ * the link. A code for no account answers as a wrong code.
+ */
+export async function verifyCreateCode(
+  {
+    stateId,
+    nonce,
+    state,
+    code,
+    ip,
+    token,
+    userAgent,
+  }: {
+    stateId: string;
+    nonce: string;
+    state: LinkState;
+    code: unknown;
+    ip: string | null;
+    token: string;
+    userAgent: string | null;
+  },
+  db: Db = getPrisma()
+): Promise<OpenedSession | { refused: LinkRefusal }> {
+  if (!state.typedAddress || state.codeAddress !== state.typedAddress) {
+    return { refused: 'wrong_code' };
+  }
+  if (!(await linkStillLeads(state, db))) return { refused: 'not_set_up' };
+  const user = await createdUser(state, db);
+  if (!user || state.codeUserId !== user.id) return { refused: 'wrong_code' };
+  const check = await checkAddressCode({
+    purpose: 'link',
+    userId: user.id,
+    address: state.typedAddress,
+    binding: codeBinding(stateId, nonce),
+    code,
+    ip,
+    mode: 'consume',
+  });
+  if (!check.ok) {
+    return { refused: check.reason === 'too_many_tries' ? 'too_many_tries' : 'wrong_code' };
+  }
+  const finished = await db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
+    const row = await tx.user.findUnique({
+      where: { id: user.id },
+      select: { email: true, emailVerified: true, lti_created_at: true },
+    });
+    if (!row || row.lti_created_at || !row.email) return false;
+    if (normalizeAddress(row.email) !== state.typedAddress) return false;
+    const other = await tx.user.findFirst({
+      where: { email: equalsIgnoringCase(state.typedAddress!), NOT: { id: user.id } },
+      select: { id: true },
+    });
+    if (other) return false;
+    await tx.user.update({ where: { id: user.id }, data: { emailVerified: true } });
+    if ((await tx.subscription.count({ where: { user_id: user.id } })) === 0) {
+      await tx.subscription.create({ data: { id: randomUUID(), tier: 'FREE', user_id: user.id } });
+    }
+    await burnPendingAddressCodes(user.id, tx);
+    return true;
+  });
+  if (!finished) return { refused: 'address_taken' };
+  const next: LinkState = { ...state, verifiedUserId: user.id };
+  if (!(await rewriteState('link', stateId, nonce, next, db))) return { refused: 'expired' };
+  return pairAndOpen({ stateId, nonce, state: next, candidate: user, token, ip, userAgent }, db);
 }
 
 // ─── The Join screen ──────────────────────────────────────────────────────────

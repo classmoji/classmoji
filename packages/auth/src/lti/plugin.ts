@@ -338,12 +338,41 @@ async function linkRefused(
   refused: ltiLink.LinkRefusal,
   link: { stateId: string; nonce: string } | null
 ) {
-  const final = !['send_limit', 'wrong_code', 'too_many_tries', 'not_verified'].includes(refused);
+  // Final: the launch no longer leads here. Otherwise the screen stays (another
+  // try, another code, another account).
+  const final = [
+    'expired',
+    'not_set_up',
+    'class_not_open',
+    'ask_instructor',
+    'refused',
+    'staff_account',
+    'needs_join',
+  ].includes(refused);
   if (final && link) {
     await ltiLink.endLink(link.stateId, link.nonce);
     setLinkCookie(ctx, null);
   }
   return ctx.json({ refused, message: ltiLink.LINK_REFUSAL_MESSAGES[refused], final });
+}
+
+/**
+ * A link's confirm went through: the link session ended with the state; its
+ * cookies and the link cookie go too. A staff user signs in as usual; anyone
+ * else gets the confined session and the item.
+ */
+async function linkOpened(ctx: Ctx, opened: ltiLaunch.OpenedSession, token: string) {
+  setLinkCookie(ctx, null);
+  const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
+  if (opened.staff) {
+    expireCookie(ctx, sessionToken);
+    expireCookie(ctx, sessionData);
+    expireCookie(ctx, dontRememberToken);
+    const home = `/student/${encodeURIComponent(opened.staff.classroomSlug)}`;
+    return ctx.json({ redirect: `/?redirect=${encodeURIComponent(home)}` });
+  }
+  await setConfinedSessionCookies(ctx, token);
+  return ctx.json({ redirect: isSafeRelativePath(opened.path, 2048) ? opened.path : '/' });
 }
 
 const linkBody = z.object({ state: z.string().max(100) });
@@ -508,8 +537,13 @@ export const lti = () =>
           ctx.setHeader('cache-control', 'no-store');
           const link = await linkRequest(ctx, ctx.body.state);
           if (!link) return linkRefused(ctx, 'expired', null);
-          if (!link.userId) return linkRefused(ctx, 'not_signed_in', null);
-          const result = await ltiLink.sendLinkCode({ ...link, userId: link.userId });
+          // The sign-in path takes its link session; with none, the create
+          // path takes the address the link screen's sign-up typed.
+          const result = link.userId
+            ? await ltiLink.sendLinkCode({ ...link, userId: link.userId })
+            : link.state.typedAddress
+              ? await ltiLink.sendCreateCode(link)
+              : ({ refused: 'not_signed_in' } as const);
           if ('refused' in result) return linkRefused(ctx, result.refused, link);
           return ctx.json({ sent: true as const, maskedAddress: result.maskedAddress });
         }
@@ -525,12 +559,26 @@ export const lti = () =>
           ctx.setHeader('cache-control', 'no-store');
           const link = await linkRequest(ctx, ctx.body.state);
           if (!link) return linkRefused(ctx, 'expired', null);
-          if (!link.userId) return linkRefused(ctx, 'not_signed_in', null);
+          const ip = ctx.headers ? clientIp(ctx.headers) : null;
+          if (!link.userId) {
+            if (!link.state.typedAddress) return linkRefused(ctx, 'not_signed_in', link);
+            // The create path: the code verifies, finishes and confirms in one step.
+            const token = generateId(32);
+            const opened = await ltiLink.verifyCreateCode({
+              ...link,
+              code: ctx.body.code,
+              ip,
+              token,
+              userAgent: ctx.headers?.get('user-agent') ?? null,
+            });
+            if ('refused' in opened) return linkRefused(ctx, opened.refused, link);
+            return linkOpened(ctx, opened, token);
+          }
           const result = await ltiLink.verifyLinkCode({
             ...link,
             userId: link.userId,
             code: ctx.body.code,
-            ip: ctx.headers ? clientIp(ctx.headers) : null,
+            ip,
           });
           if ('refused' in result) return linkRefused(ctx, result.refused, link);
           return ctx.json({ verified: true as const });
@@ -554,20 +602,7 @@ export const lti = () =>
             userAgent: ctx.headers?.get('user-agent') ?? null,
           });
           if ('refused' in opened) return linkRefused(ctx, opened.refused, link);
-          // The link session ended with the state (confirmLink); its cookies go too.
-          setLinkCookie(ctx, null);
-          const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
-          if (opened.staff) {
-            expireCookie(ctx, sessionToken);
-            expireCookie(ctx, sessionData);
-            expireCookie(ctx, dontRememberToken);
-            const home = `/student/${encodeURIComponent(opened.staff.classroomSlug)}`;
-            return ctx.json({ redirect: `/?redirect=${encodeURIComponent(home)}` });
-          }
-          await setConfinedSessionCookies(ctx, token);
-          return ctx.json({
-            redirect: isSafeRelativePath(opened.path, 2048) ? opened.path : '/',
-          });
+          return linkOpened(ctx, opened, token);
         }
       ),
 

@@ -104,7 +104,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
   /** A launch to the link screen: the jar, its state id and nonce. */
   async function toLinkScreen(sub: string, jar = new Jar()) {
-    const response = await h.launch(jar, install, { sub, email: 'claim@lms.example' });
+    const response = await h.launch(jar, install, { sub, email: `${sub}@lms.example` });
     expect(where(response)).toMatch(/^\/lti\/link\?state=/);
     const stateId = stateOf(where(response));
     const cookie = ltiLink.parseLinkCookie(linkCookie(jar));
@@ -227,11 +227,11 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(await db.session.count({ where: { user_id: user.id } })).toBe(0);
     });
 
-    it('a sign-up from the link screen is refused', async () => {
+    it('a sign-up naming a state the cookie does not hold is refused', async () => {
       const sub = await learner();
-      const { jar, stateId } = await toLinkScreen(sub);
+      const { stateId } = await toLinkScreen(sub);
       const email = `new-${randomUUID()}@example.test`;
-      const response = await h.postJson(jar, '/sign-up/email', {
+      const response = await h.postJson(new Jar(), '/sign-up/email', {
         email,
         password: PASSWORD,
         name: 'New',
@@ -239,6 +239,77 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       });
       expect(response.status).toBe(403);
       expect(await db.user.count({ where: { email } })).toBe(0);
+    });
+  });
+
+  describe('the create path', () => {
+    const signUp = (jar: Jar, stateId: string, email: string) =>
+      h.postJson(jar, '/sign-up/email', {
+        email,
+        password: PASSWORD,
+        name: 'New Learner',
+        callbackURL: `/lti/link?state=${stateId}`,
+      });
+
+    it('an email sign-up, then one code: verifies, finishes the account and links it', async () => {
+      const sub = await learner();
+      const { jar, stateId, nonce } = await toLinkScreen(sub);
+      const email = `new-${randomUUID()}@example.test`;
+      expect((await signUp(jar, stateId, email)).status).toBe(200);
+      const made = await db.user.findFirstOrThrow({ where: { email } });
+      h.track('users', made.id);
+      expect(made.emailVerified).toBe(false);
+      expect(jar.sessionToken()).toBeNull();
+
+      const sent = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
+      expect(sent).toEqual({ sent: true, maskedAddress: `ne…@example.test` });
+      const code = lastCodeTo(email)!;
+      expect(code).toMatch(/^\d{8}$/);
+      const opened = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
+      );
+      expect(String(opened.redirect)).toMatch(/^\/student\//);
+      const finished = await db.user.findUniqueOrThrow({ where: { id: made.id } });
+      expect(finished.emailVerified).toBe(true);
+      expect(await db.subscription.count({ where: { user_id: made.id, tier: 'FREE' } })).toBe(1);
+      const key = await h.userKey(install.platform, sub);
+      expect(
+        await db.ltiClassroomIdentity.findFirst({
+          where: { classroom_id: classroom.id, user_key: key, user_id: made.id },
+        })
+      ).not.toBeNull();
+      const confined = await db.session.findUniqueOrThrow({
+        where: { token: jar.sessionToken()! },
+      });
+      expect(confined.lti_classroom_id).toBe(classroom.id);
+      expect(await ltiLink.readLink(stateId, nonce)).toBeNull();
+    });
+
+    it('answers the code step byte for byte the same whether or not an account holds the address', async () => {
+      const taken = await account();
+      const answers: string[][] = [];
+      for (const email of [taken.email!, `free-${randomUUID()}@example.test`]) {
+        const sub = await learner();
+        const { jar, stateId } = await toLinkScreen(sub);
+        await signUp(jar, stateId, email);
+        const sent = await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+        const wrong = await h.postJson(jar, '/lti/link/code/verify', {
+          state: stateId,
+          code: '00000000',
+        });
+        // Same masked shape for both addresses: compare with the address part replaced.
+        answers.push([
+          String(sent.status),
+          (await sent.text()).replace(/"maskedAddress":"[^"]*"/, '"maskedAddress":"X"'),
+          String(wrong.status),
+          await wrong.text(),
+        ]);
+      }
+      expect(answers[0]).toEqual(answers[1]);
+      // Nothing went to the address of the account that holds it.
+      expect(lastCodeTo(taken.email!)).toBeNull();
+      // And it is never linked.
+      expect(await db.ltiClassroomIdentity.count({ where: { user_id: taken.id } })).toBe(0);
     });
 
     it('a wrong password answers the same bytes for an existing and a missing address', async () => {
@@ -363,7 +434,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
           String((c[1] as { subject: string }).subject).startsWith('A Classmoji account was linked')
       );
       expect(notices.map(c => (c[1] as { to: string }).to).sort()).toEqual(
-        ['claim@lms.example', user.email!].sort()
+        [`${sub}@lms.example`, user.email!].sort()
       );
       // Its next launch opens straight away.
       const again = await h.launch(new Jar(), install, { sub });

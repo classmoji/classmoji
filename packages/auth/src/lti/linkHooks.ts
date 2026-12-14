@@ -5,15 +5,15 @@
  *    paths): a sign-in whose `callbackURL` is a link screen must name the
  *    state the browser's link cookie holds, live; a Github or Gitlab sign-in
  *    then carries that state across the provider round trip in the OAuth
- *    state's server context (which no client can set). A sign-up there is
- *    refused: the link screen links accounts that already exist.
+ *    state's server context (which no client can set); an email sign-up
+ *    there (the create path) records the address it typed on the state.
  *  - `linkStampFor` (`session.create.before`): the stamp of a session made by
  *    such a sign-in (`/sign-in/email` naming the link screen, or a provider
  *    callback whose server context names the state), checked against the
  *    cookie again; a sign-in that names a link state it can't be stamped
  *    with is refused, so it never becomes a full session.
  *  - `refusesNewLinkUser` (`user.create.before`): a provider sign-in on the
- *    link screen makes no new account.
+ *    link screen makes no new account (only the email sign-up does).
  *
  * Never for View as, and never for the LTI helper's own sessions (written
  * through Prisma, so no hook sees them).
@@ -29,7 +29,7 @@ export const LINK_SCREEN_PATH = '/lti/link';
 
 export const LINK_EXPIRED_MESSAGE = 'This link has expired. Open the class from Canvas again.';
 export const LINK_NO_SIGN_UP_MESSAGE =
-  'Sign in to a Classmoji account you already have. To make one, sign up at Classmoji first, then open the class from Canvas again.';
+  'No Classmoji account uses this sign-in. Sign in with the account you use, or create one with your email and a password.';
 
 /** The provider sign-ins a link screen offers, and the email sign-in and sign-up. */
 export const LINK_SIGN_IN_PATHS: ReadonlySet<string> = new Set([
@@ -75,15 +75,20 @@ const callbackOf = (body: unknown) =>
 export async function linkSignInRule(ctx: RuleContext) {
   const stateId = linkStateOfCallback(callbackOf(ctx.body));
   if (stateId === null) return undefined;
-  if (ctx.path === '/sign-up/email') {
-    throw new APIError('FORBIDDEN', { message: LINK_NO_SIGN_UP_MESSAGE });
-  }
   const cookie = linkCookieOf(ctx.headers);
   if (!cookie || cookie.stateId !== stateId || !(await ltiLink.readLink(stateId, cookie.nonce))) {
     throw new APIError('FORBIDDEN', { message: LINK_EXPIRED_MESSAGE });
   }
   if (ctx.path && OAUTH_SIGN_IN_PATHS.has(ctx.path)) {
     await addOAuthServerContext({ ltiLink: stateId });
+  }
+  // The create path: the state keeps the address the sign-up typed (the
+  // sign-up itself answers as it always does).
+  if (ctx.path === '/sign-up/email') {
+    const email = (ctx.body as { email?: unknown } | undefined)?.email;
+    if (!(await ltiLink.noteTypedAddress(stateId, cookie.nonce, email))) {
+      throw new APIError('FORBIDDEN', { message: LINK_EXPIRED_MESSAGE });
+    }
   }
   return undefined;
 }
@@ -123,11 +128,12 @@ export async function linkStampFor(
   return stamp;
 }
 
-/** `user.create.before`: true when a link-screen provider sign-in would make a new account. */
+/**
+ * `user.create.before`: true when a link-screen sign-in would make a new
+ * account. Only the email sign-up (the create path) makes one there.
+ */
 export async function refusesNewLinkUser(ctx: HookContext | undefined): Promise<boolean> {
-  if (!ctx) return false;
-  if (ctx.path === '/sign-up/email' || ctx.path === '/sign-in/email') {
-    return linkStateOfCallback(callbackOf(ctx.body)) !== null;
-  }
+  if (!ctx || ctx.path === '/sign-up/email') return false;
+  if (ctx.path === '/sign-in/email') return linkStateOfCallback(callbackOf(ctx.body)) !== null;
   return (await callbackLinkState(ctx.path)) !== null;
 }
