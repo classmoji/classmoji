@@ -1998,11 +1998,12 @@ describe('teamAdmin.addTeamMembers', () => {
       null
     );
     expect(result).toEqual({
-      succeeded: [{ login: 'ada' }],
+      succeeded: [{ login: 'ada', user_id: 'u-1' }],
       failed: [],
       providerSkipped: null,
       providerAdded: ['ada'],
       providerSkippedLogins: [],
+      noGitAccountUserIds: [],
       audit: NO_AUDIT,
     });
   });
@@ -2021,7 +2022,7 @@ describe('teamAdmin.addTeamMembers', () => {
       logins: ['ada', 'ghost', 'grace'],
     });
 
-    expect(result.succeeded).toEqual([{ login: 'ada' }]);
+    expect(result.succeeded).toEqual([{ login: 'ada', user_id: 'u-1' }]);
     expect(result.failed).toEqual([
       { login: 'ghost', error: 'not_found' },
       { login: 'grace', error: 'provider_error' },
@@ -2048,11 +2049,12 @@ describe('teamAdmin.addTeamMembers', () => {
       select: { user_id: true },
     });
     expect(result).toEqual({
-      succeeded: [{ login: 'ada' }],
+      succeeded: [{ login: 'ada', user_id: 'u-1' }],
       failed: [{ login: 'lin', error: 'invalid' }],
       providerSkipped: null,
       providerAdded: ['ada'],
       providerSkippedLogins: [],
+      noGitAccountUserIds: [],
       audit: NO_AUDIT,
     });
     expect(addTeamMember).toHaveBeenCalledTimes(1);
@@ -2143,6 +2145,7 @@ describe('teamAdmin.removeTeamMember', () => {
     expect(result).toEqual({
       teamId: 'team-1',
       login: 'ada',
+      userId: 'u-1',
       removed: false,
       providerSkipped: null,
       audit: NO_AUDIT,
@@ -2344,7 +2347,7 @@ describe('teamAdmin — a stale Github login', () => {
 
     expect(getLoginById).toHaveBeenCalledWith('42');
     expect(addTeamMember).toHaveBeenCalledWith('cs1-org', 'blue-team', 'ada-renamed');
-    expect(result.succeeded).toEqual([{ login: 'ada-renamed' }]);
+    expect(result.succeeded).toEqual([{ login: 'ada-renamed', user_id: 'u-1' }]);
   });
 
   it('adds nobody when Github no longer has the account', async () => {
@@ -2382,6 +2385,7 @@ describe('teamAdmin — a stale Github login', () => {
     expect(result).toEqual({
       teamId: 'team-1',
       login: 'ada',
+      userId: 'u-1',
       removed: true,
       providerSkipped: null,
       audit: NO_AUDIT,

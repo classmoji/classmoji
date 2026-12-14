@@ -58,6 +58,7 @@ describe('addMembersToTeam', () => {
     mocks.addTeamMembers.mockResolvedValue({
       succeeded: [],
       failed: [{ login: 'student-of-class-y', error: 'invalid' }],
+      noGitAccountUserIds: [],
     });
 
     const result = await post({ members: ['student-of-class-y'], classroomId: 'class-y' });
@@ -66,6 +67,7 @@ describe('addMembersToTeam', () => {
       classroomId: 'class-x',
       slugOrId: 'team-x',
       logins: ['student-of-class-y'],
+      userIds: [],
       actor: {
         userId: 'owner-x',
         role: 'OWNER',
@@ -82,8 +84,9 @@ describe('addMembersToTeam', () => {
 
   it('adds a member and lists a refused login beside it', async () => {
     mocks.addTeamMembers.mockResolvedValue({
-      succeeded: [{ login: 'student-x' }],
+      succeeded: [{ login: 'student-x', user_id: 'u-x' }],
       failed: [{ login: 'outsider', error: 'invalid' }],
+      noGitAccountUserIds: [],
     });
 
     const result = await post({ members: ['student-x', 'outsider'] });
@@ -96,8 +99,12 @@ describe('addMembersToTeam', () => {
 
   it('says which logins reached Github when its Github team went partway through', async () => {
     mocks.addTeamMembers.mockResolvedValue({
-      succeeded: [{ login: 'ada' }, { login: 'grace' }],
+      succeeded: [
+        { login: 'ada', user_id: 'u-a' },
+        { login: 'grace', user_id: 'u-g' },
+      ],
       failed: [],
+      noGitAccountUserIds: [],
       providerSkipped: 'gone',
       providerAdded: ['ada'],
       providerSkippedLogins: ['grace'],
@@ -111,8 +118,9 @@ describe('addMembersToTeam', () => {
 
   it('says nothing changed on Github when no login reached it', async () => {
     mocks.addTeamMembers.mockResolvedValue({
-      succeeded: [{ login: 'ada' }],
+      succeeded: [{ login: 'ada', user_id: 'u-a' }],
       failed: [],
+      noGitAccountUserIds: [],
       providerSkipped: 'not_own',
       providerAdded: [],
       providerSkippedLogins: ['ada'],
@@ -121,5 +129,26 @@ describe('addMembersToTeam', () => {
     const result = await post({ members: ['ada'] });
 
     expect(result.success).toContain("isn't linked to a Github team, so nothing was changed");
+  });
+
+  it('passes the picker’s user ids, and says who joined in Classmoji only', async () => {
+    mocks.addTeamMembers.mockResolvedValue({
+      succeeded: [
+        { login: 'ada', user_id: 'u-a' },
+        { login: null, user_id: 'u-learner' },
+      ],
+      failed: [],
+      noGitAccountUserIds: ['u-learner'],
+    });
+
+    // Anything but strings in the list is dropped before the service sees it.
+    const result = await post({ userIds: ['u-a', 'u-learner', 7, { id: 'x' }] });
+
+    expect(mocks.addTeamMembers).toHaveBeenCalledWith(
+      expect.objectContaining({ classroomId: 'class-x', logins: [], userIds: ['u-a', 'u-learner'] })
+    );
+    expect(result.success).toContain(
+      '1 with no Github or Gitlab account joined the team in Classmoji only'
+    );
   });
 });

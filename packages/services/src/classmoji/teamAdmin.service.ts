@@ -112,7 +112,10 @@ export interface TagFailure {
 }
 
 export interface MemberFailure {
-  login: string;
+  /** The login asked for, or the member's login when asked by id (null: none). */
+  login: string | null;
+  /** Set when the member was asked for by user id. */
+  user_id?: string;
   error: TeamFailureReason;
 }
 
@@ -172,7 +175,8 @@ export interface RenameTeamResult {
 }
 
 export interface AddTeamMembersResult {
-  succeeded: { login: string }[];
+  /** Each member on the team after this call; `login` is null for one with no git account. */
+  succeeded: { login: string | null; user_id: string }[];
   failed: MemberFailure[];
   /** Github was left alone (no Github team to add to): added in Classmoji only. */
   providerSkipped: ProviderSkip | null;
@@ -185,12 +189,19 @@ export interface AddTeamMembersResult {
    * (`providerAdded` then names those that reached Github before it).
    */
   providerSkippedLogins: string[];
+  /**
+   * The user ids put on the team in Classmoji only because they have no git
+   * account on the classroom's provider (a learner an LMS launch enrolled).
+   */
+  noGitAccountUserIds: string[];
   audit: ServiceAudit;
 }
 
 export interface RemoveTeamMemberResult {
   teamId: string;
-  login: string;
+  /** The member's login, or null for one with no git account. */
+  login: string | null;
+  userId: string;
   /** false when no membership row existed (the removal is idempotent). */
   removed: boolean;
   /** Github was left alone (no Github team to remove from): removed in Classmoji only. */
@@ -1552,7 +1563,12 @@ const assertSlugFree = async ({
 };
 
 /**
- * Add members to a team by login, sequentially and throttled.
+ * Add members to a team by login or by user id, sequentially and throttled.
+ *
+ * A member named by id (`userIds`) must be a member of this classroom; one
+ * with a git account on the classroom's provider is added on the provider as
+ * a login is, and one without (a learner an LMS launch enrolled) is put on
+ * the team in Classmoji only, with no provider call (`noGitAccountUserIds`).
  *
  * Every login is reported: an unknown user (`not_found`), a user who is not a
  * member of this classroom (`invalid`, no provider call), a provider rejection
@@ -1582,12 +1598,14 @@ const assertSlugFree = async ({
 export const addTeamMembers = async ({
   classroomId,
   slugOrId,
-  logins,
+  logins = [],
+  userIds = [],
   actor,
 }: {
   classroomId: string;
   slugOrId: string;
-  logins: string[];
+  logins?: string[];
+  userIds?: string[];
   actor: AuditActor | null;
 }): Promise<AddTeamMembersResult> => {
   const { gitOrganization, orgLogin } = await loadClassroomOrg(classroomId);
@@ -1639,27 +1657,52 @@ export const addTeamMembers = async ({
     ).map(m => m.user_id)
   );
 
-  const succeeded: { login: string }[] = [];
+  const succeeded: { login: string | null; user_id: string }[] = [];
   const failed: MemberFailure[] = [];
   const addedUserIds: string[] = [];
   const providerAdded: string[] = [];
   const providerSkippedLogins: string[] = [];
   const providerSkippedUserIds: string[] = [];
+  const noGitAccountUserIds: string[] = [];
 
-  const membersQueue = queue<string>(async login => {
+  type Requested = { login: string } | { userId: string };
+  const membersQueue = queue<Requested>(async requested => {
+    const byId = 'userId' in requested;
+    let login: string | null = byId ? null : requested.login;
+    let touchedProvider = false;
     try {
-      const user = await findUserByLogin(login, gitOrganization);
+      // A member named by id is checked against the classroom before any read
+      // of the user, so an id from elsewhere costs no query and no provider call.
+      if (byId && !memberIds.has(requested.userId)) {
+        failed.push({ login: null, user_id: requested.userId, error: 'invalid' });
+        return;
+      }
+      const user = byId
+        ? await findUserById(requested.userId, gitOrganization)
+        : await findUserByLogin(requested.login, gitOrganization);
       if (!user) {
-        failed.push({ login, error: 'not_found' });
+        failed.push({ login, ...(byId ? { user_id: requested.userId } : {}), error: 'not_found' });
         return;
       }
       if (!memberIds.has(user.id)) {
         failed.push({ login, error: 'invalid' });
         return;
       }
-      const canonicalLogin = await providerUsername(gitOrganization, user, login);
+      if (byId) login = user.login;
+      if (byId && !user.login) {
+        // No git account on the classroom's provider: Classmoji only, no provider call.
+        const { added } = await teamMembershipService.addMemberToTeam(team, user.id, null);
+        if (added) {
+          addedUserIds.push(user.id);
+          noGitAccountUserIds.push(user.id);
+        }
+        succeeded.push({ login: null, user_id: user.id });
+        return;
+      }
+      touchedProvider = true;
+      const canonicalLogin = await providerUsername(gitOrganization, user, login ?? '');
       if (!canonicalLogin) {
-        failed.push({ login, error: 'not_found' });
+        failed.push({ login, ...(byId ? { user_id: user.id } : {}), error: 'not_found' });
         return;
       }
       const reached = await addOnProvider(canonicalLogin);
@@ -1667,23 +1710,36 @@ export const addTeamMembers = async ({
       // This call's own row below records the added members.
       const { added } = await teamMembershipService.addMemberToTeam(team, user.id, null);
       if (added) addedUserIds.push(user.id);
-      succeeded.push({ login: canonicalLogin });
+      succeeded.push({ login: canonicalLogin, user_id: user.id });
       // Only a member this call put on the team was "added in Classmoji only".
       if (added && !reached) {
         providerSkippedLogins.push(canonicalLogin);
         providerSkippedUserIds.push(user.id);
       }
     } catch (error: unknown) {
+      touchedProvider = true;
       failed.push({
         login,
-        error: failureReason(`add ${login} to team ${team.slug}`, error, 'provider_error'),
+        ...(byId ? { user_id: requested.userId } : {}),
+        error: failureReason(
+          `add ${login ?? 'a member'} to team ${team.slug}`,
+          error,
+          'provider_error'
+        ),
       });
+    } finally {
+      // The throttle spaces provider calls: a member named by id who needed
+      // none (no git account, or not in this classroom) waits for nothing.
+      if (!byId || touchedProvider) await sleep(PROVIDER_THROTTLE_MS);
     }
-    await sleep(PROVIDER_THROTTLE_MS);
   }, 1);
 
-  if (logins.length > 0) {
-    membersQueue.push(logins);
+  const requested: Requested[] = [
+    ...logins.map(login => ({ login })),
+    ...[...new Set(userIds)].map(userId => ({ userId })),
+  ];
+  if (requested.length > 0) {
+    membersQueue.push(requested);
     await membersQueue.drain();
   }
   const providerSkipped = github.check && github.check.state !== 'own' ? github.check.state : null;
@@ -1698,9 +1754,15 @@ export const addTeamMembers = async ({
           data: {
             team_id: team.id,
             slug: team.slug,
-            succeeded: succeeded.map(s => s.login),
-            failed: failed.map(f => f.login),
+            succeeded: succeeded.flatMap(s => (s.login ? [s.login] : [])),
+            failed: failed.flatMap(f => (f.login ? [f.login] : [])),
+            ...(failed.some(f => f.user_id)
+              ? { failed_user_ids: failed.flatMap(f => (f.user_id ? [f.user_id] : [])) }
+              : {}),
             user_ids: addedUserIds,
+            ...(noGitAccountUserIds.length > 0
+              ? { no_git_account_user_ids: noGitAccountUserIds }
+              : {}),
             ...(providerSkipped ? { provider_skipped: providerSkipped } : {}),
             ...(providerSkipped && providerAdded.length > 0
               ? { provider_skipped_user_ids: providerSkippedUserIds }
@@ -1709,11 +1771,21 @@ export const addTeamMembers = async ({
         })
       : NO_SERVICE_AUDIT;
 
-  return { succeeded, failed, providerSkipped, providerAdded, providerSkippedLogins, audit };
+  return {
+    succeeded,
+    failed,
+    providerSkipped,
+    providerAdded,
+    providerSkippedLogins,
+    noGitAccountUserIds,
+    audit,
+  };
 };
 
 /**
- * Remove one member from a team.
+ * Remove one member from a team, named by login or by user id. A member named
+ * by id must be in this classroom or on this team; one with no git account on
+ * the classroom's provider leaves in Classmoji only, with no provider call.
  *
  * Both the team AND the user are resolved before the provider call — the route
  * used to fire the provider removal and only then blow up on a login that named
@@ -1734,21 +1806,48 @@ export const removeTeamMember = async ({
   classroomId,
   slugOrId,
   login,
+  userId,
   actor,
 }: {
   classroomId: string;
   slugOrId: string;
-  login: string;
+  /** The member, by login or (`userId`) by user id: exactly one. */
+  login?: string;
+  userId?: string;
   actor: AuditActor | null;
 }): Promise<RemoveTeamMemberResult> => {
   const { gitOrganization, orgLogin } = await loadClassroomOrg(classroomId);
   const team = await resolveTeam(classroomId, slugOrId);
 
-  const user = await findUserByLogin(login, gitOrganization);
+  // By id: only someone in this classroom (any role) or on this team, so an
+  // id from elsewhere reaches neither the provider nor a write.
+  const reachable =
+    userId === undefined ||
+    (await getPrisma().classroomMembership.findFirst({
+      where: { classroom_id: classroomId, user_id: userId },
+      select: { id: true },
+    })) !== null ||
+    (await getPrisma().teamMembership.findFirst({
+      where: { team_id: team.id, user_id: userId },
+      select: { id: true },
+    })) !== null;
+  const user = !reachable
+    ? null
+    : userId !== undefined
+      ? await findUserById(userId, gitOrganization)
+      : await findUserByLogin(login ?? '', gitOrganization);
   if (!user) {
-    throw new TeamServiceError('user_not_found', `[team] no user with login ${login}`);
+    throw new TeamServiceError(
+      'user_not_found',
+      userId !== undefined ? '[team] no such member' : `[team] no user with login ${login}`
+    );
   }
-  const canonicalLogin = await providerUsername(gitOrganization, user, login);
+  // A member with no git account on the classroom's provider (named by id)
+  // was never on the provider team: removed in Classmoji only.
+  const canonicalLogin =
+    userId !== undefined && !user.login
+      ? null
+      : await providerUsername(gitOrganization, user, login ?? user.login ?? '');
 
   // Github no longer has the account: nothing to remove there, only here.
   let providerRemoved = false;
@@ -1766,7 +1865,7 @@ export const removeTeamMember = async ({
 
   // This call's own row below records the removal.
   const { count } = await teamMembershipService.removeMemberFromTeam(team, user.id, null);
-  const recordedLogin = canonicalLogin ?? login;
+  const recordedLogin = canonicalLogin ?? login ?? user.login ?? null;
 
   // The provider removal is a change of its own, whether or not a local row went.
   const audit =
@@ -1789,6 +1888,7 @@ export const removeTeamMember = async ({
   return {
     teamId: team.id,
     login: recordedLogin,
+    userId: user.id,
     removed: count > 0,
     providerSkipped,
     audit,
@@ -1906,6 +2006,15 @@ export const removeTeamTag = async ({
  * username insensitively — 'Ada' and 'ada' are the same person. Only id/login
  * are needed here, unlike user.service.findByGitUsername which pulls the whole graph.
  */
+/** A user by id, with their login on the classroom's provider (null: none). */
+const findUserById = async (userId: string, scope: GitUsernameScope) => {
+  const user = await getPrisma().user.findUnique({
+    where: { id: userId },
+    select: { id: true, ...GIT_IDENTITY },
+  });
+  return user ? withLogin(user, gitScopeProvider(scope)) : null;
+};
+
 const findUserByLogin = async (login: string, scope: GitUsernameScope) => {
   const user = await getPrisma().user.findFirst({
     where: whereGitUsername(login.replace('@', '').trim(), scope),

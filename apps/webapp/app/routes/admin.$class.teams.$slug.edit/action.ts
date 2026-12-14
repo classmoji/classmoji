@@ -40,7 +40,7 @@ const errorMessage = (error: TeamServiceError, slug: string) => {
     case 'name_refused':
       return teamServiceErrorText(error);
     case 'user_not_found':
-      return 'No user with that login.';
+      return 'That person is not a member of this classroom.';
     case 'tag_not_found':
       return 'That tag is not on this team.';
     // Only removeTeamTag raises this here: a team keeps at least one tag.
@@ -59,6 +59,10 @@ const errorMessage = (error: TeamServiceError, slug: string) => {
  */
 const toDisplayFailures = <T extends { error: TeamFailureReason }>(failed: T[]) =>
   failed.map(f => ({ ...f, error: describeTeamFailureReason(f.error) }));
+
+/** A JSON list of strings, or none: anything else in the body is dropped. */
+const stringList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 
 /** A success message, with the note when Github was left alone. */
 const withSkipNote = (message: string, skipped: 'not_own' | 'gone' | null) =>
@@ -102,21 +106,30 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
   return namedAction(request, {
     async addMembersToTeam() {
-      const { members } = data as { members?: string[] };
+      // The picker sends user ids (a learner an LMS launch enrolled has no
+      // login); `members` (logins) is what older pages sent.
+      const { members, userIds } = data as { members?: unknown; userIds?: unknown };
 
       const actor = await auditActor(request, gate, 'web:teams.add_members');
       const result = await run(ActionTypes.ADD_TEAM_MEMBER, () =>
         ClassmojiService.teamAdmin.addTeamMembers({
           classroomId: classroom.id,
           slugOrId: slug,
-          logins: members ?? [],
+          logins: stringList(members),
+          userIds: stringList(userIds),
           actor,
         })
       );
       if (!result.ok) return result.payload;
 
-      const { succeeded, failed, providerSkipped, providerAdded, providerSkippedLogins } =
-        result.value;
+      const {
+        succeeded,
+        failed,
+        providerSkipped,
+        providerAdded,
+        providerSkippedLogins,
+        noGitAccountUserIds,
+      } = result.value;
       const displayFailed = toDisplayFailures(failed);
       if (succeeded.length === 0 && failed.length > 0) {
         return {
@@ -127,9 +140,12 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       }
 
       const added =
-        failed.length === 0
+        (failed.length === 0
           ? `Added student(s) to @${slug}.`
-          : `Added ${succeeded.length} student(s) to @${slug}. ${failed.length} failed.`;
+          : `Added ${succeeded.length} student(s) to @${slug}. ${failed.length} failed.`) +
+        (noGitAccountUserIds.length > 0
+          ? ` ${noGitAccountUserIds.length} with no Github or Gitlab account joined the team in Classmoji only.`
+          : '');
       return {
         // Says which logins reached Github when its Github team went partway through.
         success: providerSkipped
@@ -141,21 +157,25 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     },
 
     async removeMemberFromTeam() {
-      const { login } = data as { login: string };
+      const { login, userId } = data as { login?: unknown; userId?: unknown };
+      if (typeof userId !== 'string' && typeof login !== 'string') {
+        return { error: 'Invalid request.', action: ActionTypes.REMOVE_TEAM_MEMBER };
+      }
 
       const actor = await auditActor(request, gate, 'web:teams.remove_member');
       const result = await run(ActionTypes.REMOVE_TEAM_MEMBER, () =>
         ClassmojiService.teamAdmin.removeTeamMember({
           classroomId: classroom.id,
           slugOrId: slug,
-          login,
+          ...(typeof userId === 'string' ? { userId } : { login: login as string }),
           actor,
         })
       );
       if (!result.ok) return result.payload;
 
+      const who = result.value.login ?? 'the student';
       return {
-        success: withSkipNote(`Removed ${login} from @${slug}.`, result.value.providerSkipped),
+        success: withSkipNote(`Removed ${who} from @${slug}.`, result.value.providerSkipped),
         action: ActionTypes.REMOVE_TEAM_MEMBER,
       };
     },

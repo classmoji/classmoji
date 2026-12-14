@@ -5918,7 +5918,8 @@ export async function applyCreate({
           });
           membersAdded += result.succeeded.length;
           added = result.succeeded.length;
-          failures = result.failed;
+          // Every member here was named by login, so each failure carries one.
+          failures = result.failed.map(f => ({ login: f.login ?? '', error: f.error }));
         } catch (error) {
           console.error(
             `[teamSet] could not add members to team ${team.n} of set ${set.id}`,
