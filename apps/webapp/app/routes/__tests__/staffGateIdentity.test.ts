@@ -78,6 +78,10 @@ vi.mock('@classmoji/services', () => ({
       getRecentlyViewedByUser: vi.fn(async () => []),
       normalizePath: vi.fn(() => '/x'),
       recordView: vi.fn(),
+      resourceViewFlags: (settings: { recent_viewers_enabled?: boolean | null; recently_viewed_enabled?: boolean | null } | null | undefined) => ({
+        recentViewers: settings?.recent_viewers_enabled ?? true,
+        recentlyViewed: settings?.recently_viewed_enabled ?? true,
+      }),
     },
   },
 }));

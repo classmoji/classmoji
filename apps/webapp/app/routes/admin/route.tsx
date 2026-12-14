@@ -76,12 +76,12 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
           }
         : null;
 
-    // Two independent reads of the same resource_views table: recent_viewers_enabled
-    // gates the "who else is viewing this" presence read below; recently_viewed_enabled
-    // gates only the dashboard's own "what did I open recently" read elsewhere. The
-    // write fires whenever either is on, so turning one off never starves the other.
-    const recentViewersEnabled = classroom.settings?.recent_viewers_enabled ?? true;
-    const recentlyViewedEnabled = classroom.settings?.recently_viewed_enabled ?? true;
+    // recentViewers gates the "who else is viewing this" presence read below;
+    // recentlyViewed gates only the dashboard's own "what did I open
+    // recently" read elsewhere. The write fires whenever either is on, so
+    // turning one off never starves the other.
+    const { recentViewers: recentViewersEnabled, recentlyViewed: recentlyViewedEnabled } =
+      ClassmojiService.resourceView.resourceViewFlags(classroom.settings);
 
     if (!recentViewersEnabled && !recentlyViewedEnabled) {
       return { recentViewers: [], importBanner, installBanner };

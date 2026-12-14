@@ -107,6 +107,10 @@ vi.mock('@classmoji/services', () => ({
     },
     resourceView: {
       getRecentlyViewedByUser: vi.fn(async () => []),
+      resourceViewFlags: (settings: { recent_viewers_enabled?: boolean | null; recently_viewed_enabled?: boolean | null } | null | undefined) => ({
+        recentViewers: settings?.recent_viewers_enabled ?? true,
+        recentlyViewed: settings?.recently_viewed_enabled ?? true,
+      }),
     },
     audit: {
       create: (...a: unknown[]) => mocks.auditCreate(...a),

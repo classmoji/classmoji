@@ -9,6 +9,24 @@ import type { Prisma, Role } from '@classmoji/database/client';
 
 const HISTORY_WINDOW_DAYS = 7;
 
+/** The settings columns {@link resourceViewFlags} reads. */
+export interface ResourceViewSettings {
+  recent_viewers_enabled?: boolean | null;
+  recently_viewed_enabled?: boolean | null;
+}
+
+/**
+ * Two independent gates over the same `resource_views` table: `recentViewers`
+ * for the "who else is viewing this page" presence read, `recentlyViewed` for
+ * the dashboard's own "what did I open recently" read. The single place every
+ * caller reads both from, so the `?? true` default can't drift between call
+ * sites.
+ */
+export const resourceViewFlags = (settings: ResourceViewSettings | null | undefined) => ({
+  recentViewers: settings?.recent_viewers_enabled ?? true,
+  recentlyViewed: settings?.recently_viewed_enabled ?? true,
+});
+
 /**
  * Normalize a URL pathname by stripping the role prefix and classroom slug.
  * Examples:

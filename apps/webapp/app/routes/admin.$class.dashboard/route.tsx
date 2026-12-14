@@ -114,7 +114,9 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   // Independent of recent_viewers_enabled (the "who else is viewing this"
   // presence feature, read by the /admin layout loader): this dashboard card
   // has its own flag, so turning one off never silences the other.
-  const recentlyViewedEnabled = classroom.settings?.recently_viewed_enabled ?? true;
+  const { recentlyViewed: recentlyViewedEnabled } = ClassmojiService.resourceView.resourceViewFlags(
+    classroom.settings
+  );
 
   const dataPromise = (async (): Promise<DashboardData> => {
     const [weekEventsRaw, submissions, gradingProgressRaw, modules, recentlyViewed] =

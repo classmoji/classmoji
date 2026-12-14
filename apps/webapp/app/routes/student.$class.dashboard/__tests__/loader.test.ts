@@ -15,6 +15,10 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     resourceView: {
       getRecentlyViewedByUser: (...a: unknown[]) => recentlyViewedMock(...a),
+      resourceViewFlags: (settings: { recent_viewers_enabled?: boolean | null; recently_viewed_enabled?: boolean | null } | null | undefined) => ({
+        recentViewers: settings?.recent_viewers_enabled ?? true,
+        recentlyViewed: settings?.recently_viewed_enabled ?? true,
+      }),
     },
     calendar: {
       getClassroomCalendar: (...a: unknown[]) => calendarMock(...a),

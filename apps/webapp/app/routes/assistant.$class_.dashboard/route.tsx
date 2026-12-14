@@ -156,7 +156,9 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
     // presence feature, read by the /assistant layout loader): this
     // dashboard card has its own flag, so turning one off never silences
     // the other.
-    const recentlyViewedEnabled = classroom.settings?.recently_viewed_enabled ?? true;
+    const { recentlyViewed: recentlyViewedEnabled } = ClassmojiService.resourceView.resourceViewFlags(
+      classroom.settings
+    );
     const recentlyViewed = recentlyViewedEnabled
       ? await ClassmojiService.resourceView.getRecentlyViewedByUser({
           userId,
