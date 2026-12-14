@@ -106,6 +106,16 @@ export interface LearnerNamer {
   name(person: NamedPerson): string | null;
   /** True when this viewer gets the person's name shortened. */
   shortens(id: string | null | undefined): boolean;
+  /**
+   * The person's git login for this viewer: withheld (null) wherever their
+   * name is shortened, since a login usually spells the name out, except to a
+   * teammate (`teammate: true`), who sees it on the shared repository anyway.
+   */
+  login(
+    id: string | null | undefined,
+    login: string | null | undefined,
+    options?: { teammate?: boolean }
+  ): string | null;
 }
 
 /**
@@ -169,6 +179,10 @@ export function namerFrom({
   return {
     mode,
     shortens,
+    login(id, login, options) {
+      if (!login) return null;
+      return shortens(id) && !options?.teammate ? null : login;
+    },
     name(person) {
       const isTestStudent = Boolean(person.id && testStudents.has(person.id));
       return displayLearnerName(

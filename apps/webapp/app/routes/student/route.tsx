@@ -60,14 +60,13 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
         }),
         learnerNamerFor({ classroomId: classroom.id, viewerId: userId }),
       ]);
-      // Other learners' names in the classroom's learner-name mode; a
-      // shortened name ships without the login, which would spell it out.
+      // Other learners' names and logins in the classroom's learner-name mode.
       recentViewers = viewers.map(viewer => ({
         ...viewer,
         user: {
           ...viewer.user,
           name: namer.name(viewer.user),
-          login: namer.shortens(viewer.user.id) ? null : viewer.user.login,
+          login: namer.login(viewer.user.id, viewer.user.login),
         },
       }));
     }

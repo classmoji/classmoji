@@ -128,6 +128,15 @@ describe('namerFrom: who gets which name', () => {
     const full = namerFrom({ mode: 'full', viewerId: 'me', staff, testStudents });
     expect(full.name({ id: 'other', name: 'Grace Hopper' })).toBe('Grace Hopper');
     expect(full.shortens('other')).toBe(false);
+    expect(full.login('other', 'ghopper')).toBe('ghopper');
+  });
+
+  it("withholds a shortened learner's login, except from a teammate", () => {
+    expect(learner.login('other', 'ghopper')).toBeNull();
+    expect(learner.login('other', 'ghopper', { teammate: true })).toBe('ghopper');
+    expect(learner.login('me', 'ada')).toBe('ada');
+    expect(learner.login('teacher', 'aturing')).toBe('aturing');
+    expect(learner.login('other', null)).toBeNull();
   });
 });
 
