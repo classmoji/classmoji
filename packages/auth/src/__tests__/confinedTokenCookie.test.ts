@@ -39,6 +39,8 @@ describe('requestSessionTokens', () => {
         `${COOKIE_PREFIX}.session_token=${sign(TOKEN)}`,
       ].join('; '),
     });
-    expect(requestSessionTokens(headers)).toEqual([other, TOKEN]);
+    expect(requestSessionTokens(headers, AUTH_SECRET)).toEqual([other, TOKEN]);
+    // Under another secret (the one better-auth signs with, if rotated) none count.
+    expect(requestSessionTokens(headers, 'rotated-secret')).toEqual([]);
   });
 });

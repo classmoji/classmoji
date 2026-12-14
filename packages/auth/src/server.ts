@@ -1155,6 +1155,8 @@ async function resetUnverifiedPasswordAccount(user: {
 
 /** The parts of the `hooks.before` context the rules in BEFORE_HOOK_RULES read. */
 export interface BeforeHookContext extends OAuthRuleContext {
+  /** better-auth's context; `secret` is the one it signs cookies with. */
+  context: OAuthRuleContext["context"] & { secret?: string };
   path?: string;
   method?: string;
   headers?: Headers;

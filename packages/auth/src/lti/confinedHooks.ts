@@ -92,12 +92,13 @@ export function tokenOfSignedValue(raw: string | null | undefined, secret?: stri
  * either cookie name (with and without `__Secure-`), in header order.
  * better-auth reads one exact name, so the rules below look at all of them: a
  * second cookie sent first cannot hide the one better-auth will read.
+ * `secret` is the one better-auth signs with (`ctx.context.secret`).
  */
-export function requestSessionTokens(headers: Headers | undefined): string[] {
+export function requestSessionTokens(headers: Headers | undefined, secret: string): string[] {
   const stem = `${COOKIE_PREFIX}.session_token`;
   const tokens = parseCookieHeader(headers?.get('cookie'))
     .filter(([name]) => bareName(name) === stem)
-    .map(([, value]) => tokenOfSignedValue(value, AUTH_SECRET))
+    .map(([, value]) => tokenOfSignedValue(value, secret))
     .filter((token): token is string => token !== null);
   return [...new Set(tokens)];
 }
@@ -113,8 +114,11 @@ export async function isConfinedToken(token: string | null): Promise<boolean> {
 }
 
 /** Those of a request's session tokens that name a confined session row, in header order. */
-export async function requestConfinedTokens(headers: Headers | undefined): Promise<string[]> {
-  const tokens = requestSessionTokens(headers);
+export async function requestConfinedTokens(
+  headers: Headers | undefined,
+  secret: string
+): Promise<string[]> {
+  const tokens = requestSessionTokens(headers, secret);
   if (tokens.length === 0) return [];
   const rows = await getPrisma().session.findMany({
     where: { token: { in: tokens }, lti_classroom_id: { not: null } },
@@ -127,11 +131,13 @@ export async function requestConfinedTokens(headers: Headers | undefined): Promi
 interface RuleContext {
   path?: string;
   headers?: Headers;
+  /** better-auth's context; its `secret` signs the session cookies. */
+  context?: { secret?: string };
 }
 
 /** The `hooks.before` rule (BEFORE_HOOK_RULES `lti-confined`), on every path but CONFINED_ALLOWED_PATHS. */
 export async function confinedPathRule(ctx: RuleContext) {
-  const tokens = await requestConfinedTokens(ctx.headers);
+  const tokens = await requestConfinedTokens(ctx.headers, ctx.context?.secret ?? AUTH_SECRET);
   if (tokens.length === 0) return undefined;
   if (!isSignInPath(ctx.path)) {
     throw new APIError('FORBIDDEN', { message: CONFINED_REFUSED_MESSAGE });
@@ -209,7 +215,7 @@ export async function fixConfinedCookies(ctx: AfterContext): Promise<void> {
   if (lastToken && expires(lastToken)) return;
   const token = lastToken
     ? tokenOfSignedValue(lastToken.slice(sessionToken.name.length + 1).split(';')[0])
-    : ((await requestConfinedTokens(ctx.headers))[0] ?? null);
+    : ((await requestConfinedTokens(ctx.headers, ctx.context.secret))[0] ?? null);
   if (!(await isConfinedToken(token))) return;
 
   scrubSetCookie(ctx, sessionData.name);
