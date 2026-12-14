@@ -671,7 +671,12 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
     if (a.type === 'REPO') {
       const ra = byAssignment[a.id];
       if (!ra) {
-        status = <Pill hue="neutral">No {web.terms.repo} yet</Pill>;
+        // A student with no git login on this classroom's provider can't get one.
+        status = student.login ? (
+          <Pill hue="neutral">No {web.terms.repo} yet</Pill>
+        ) : (
+          <Pill hue="neutral">Needs a Github or Gitlab account</Pill>
+        );
       } else {
         const submitted = ra.status === 'CLOSED';
         const graded = (ra.grades?.length ?? 0) > 0;
