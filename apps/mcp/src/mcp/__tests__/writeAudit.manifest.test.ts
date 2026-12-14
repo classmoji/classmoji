@@ -103,6 +103,15 @@ const WRITES: Record<string, Entry> = {
   // The import service writes the retry's row (phases reset), or how the
   // attempt ended when its run could not start; the run itself records its end.
   import_job_retry: { kind: 'service', fn: 'classroomImport.retry', actor: 'serviceActor' },
+  // ── LTI setup: the LTI service writes the LTI_CONNECTION row for the actor
+  // (a created install only; an unbind; an embedded switch that changed) ──
+  lti_install_register: { kind: 'service', fn: 'registerInstall', actor: 'serviceActor' },
+  lti_course_unbind: { kind: 'service', fn: 'unbindCourseLink', actor: 'serviceActor' },
+  lti_course_link_update: {
+    kind: 'service',
+    fn: 'setCourseLinkEmbedded',
+    actor: 'serviceActor',
+  },
   // A submission: token.purchaseExtensionHours; a quiz: the same row from
   // token.purchaseQuizExtensionHours (pinned by extensions.test.ts).
   extension_purchase: {

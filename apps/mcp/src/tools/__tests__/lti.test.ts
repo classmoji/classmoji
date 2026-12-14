@@ -1,0 +1,459 @@
+/**
+ * The LTI setup tools (`lti_connections_list`, `lti_install_register`,
+ * `lti_course_unbind`, `lti_course_link_update`), through the real registry:
+ *   - OWNER only: a TEACHER is refused by the role gate, recorded;
+ *   - LTI not open to the caller (not a platform admin before Rollout):
+ *     answered as not found, recording nothing;
+ *   - a classroom that is not open (locked, archived, example): refused and
+ *     recorded as `feature_off`;
+ *   - refused under View as (`impersonating`) and for Ask Moji, which is
+ *     never offered them;
+ *   - each change goes through the LTI service with the resolved classroom
+ *     and the caller's actor (`serviceActor`); a course link of another
+ *     classroom answers like a missing one, recorded as `other_classroom`.
+ */
+
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { ASK_MOJI_CLIENT_ID } from '@classmoji/auth/mcp-token';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Role } from '@classmoji/database/client';
+import type { Viewer } from '../../auth/resolveViewer.ts';
+
+const mocks = vi.hoisted(() => ({
+  findAll: vi.fn(),
+  findByClassroomAndUser: vi.fn(),
+  rolesInClassroom: vi.fn(),
+  auditCreate: vi.fn(),
+  nonMember: vi.fn(),
+  connectionsForOwner: vi.fn(),
+  registerInstall: vi.fn(),
+  unbindCourseLink: vi.fn(),
+  setCourseLinkEmbedded: vi.fn(),
+}));
+
+vi.mock('@classmoji/database', async () =>
+  (await import('../../__tests__/prismaSchemaStub.ts')).databaseModuleMock()
+);
+
+vi.mock('@classmoji/services/lti', async () => {
+  const real =
+    await vi.importActual<typeof import('@classmoji/services/lti')>('@classmoji/services/lti');
+  return {
+    ...real,
+    connectionsForOwner: (...a: unknown[]) => mocks.connectionsForOwner(...a),
+    registerInstall: (...a: unknown[]) => mocks.registerInstall(...a),
+    unbindCourseLink: (...a: unknown[]) => mocks.unbindCourseLink(...a),
+    setCourseLinkEmbedded: (...a: unknown[]) => mocks.setCourseLinkEmbedded(...a),
+  };
+});
+
+vi.mock('@classmoji/services', () => ({
+  GitHubProvider: {},
+  ClassmojiService: {
+    classroom: {
+      findAll: (...a: unknown[]) => mocks.findAll(...a),
+      getClassroomForUI: (c: unknown) => c,
+      getTimeZone: async () => null,
+      findByUserId: async () => [],
+    },
+    classroomMembership: {
+      findByClassroomAndUser: (...a: unknown[]) => mocks.findByClassroomAndUser(...a),
+      rolesInClassroom: (...a: unknown[]) => mocks.rolesInClassroom(...a),
+    },
+    audit: {
+      create: (...a: unknown[]) => mocks.auditCreate(...a),
+      recordNonMemberRefusal: (...a: unknown[]) => mocks.nonMember(...a),
+      record: (row: unknown) =>
+        import('../../__tests__/support/auditRecord.ts').then(m =>
+          m.recordThrough(r => mocks.auditCreate(r))(row)
+        ),
+    },
+  },
+}));
+
+const { LtiRefusal } = await import('@classmoji/services/lti');
+const {
+  ltiConnectionsListTool,
+  ltiInstallRegisterTool,
+  ltiCourseUnbindTool,
+  ltiCourseLinkUpdateTool,
+} = await import('../lti.ts');
+const { buildMcpServer, registerToolDefinition, toolAnnotations, hiddenFromClient } =
+  await import('../../mcp/registry.ts');
+const { resetRateLimits } = await import('../../mcp/rateLimit.ts');
+const { resetPrismaStub, setPrismaRows } = await import('../../__tests__/prismaSchemaStub.ts');
+
+const TOOLS = [
+  ltiConnectionsListTool,
+  ltiInstallRegisterTool,
+  ltiCourseUnbindTool,
+  ltiCourseLinkUpdateTool,
+];
+const NAMES = TOOLS.map(t => t.name);
+
+const ADMIN_OWNER = 'owner-x';
+const classroomRow = (id: string, slug: string, over: Record<string, unknown> = {}) => ({
+  id,
+  slug,
+  status: 'ACTIVE',
+  is_archived: false,
+  is_example: false,
+  ...over,
+});
+let classrooms = [classroomRow('class-x', 'x'), classroomRow('class-y', 'y')];
+const MEMBERSHIPS: Array<{ classroom_id: string; user_id: string; role: Role }> = [
+  { classroom_id: 'class-x', user_id: ADMIN_OWNER, role: 'OWNER' },
+  { classroom_id: 'class-x', user_id: 'teacher-x', role: 'TEACHER' },
+  { classroom_id: 'class-x', user_id: 'plain-owner', role: 'OWNER' },
+  { classroom_id: 'class-y', user_id: ADMIN_OWNER, role: 'OWNER' },
+];
+const links: Record<string, { classroom_id: string }> = { 'link-x': { classroom_id: 'class-x' } };
+
+/** One valid call of each tool in classroom `slug`. */
+const CALLS = (slug = 'x'): Array<[string, Record<string, unknown>]> => [
+  ['lti_connections_list', { classroom: `org/${slug}` }],
+  [
+    'lti_install_register',
+    { classroom: `org/${slug}`, platform_id: 'p1', client_id: 'c1', deployment_id: 'd1' },
+  ],
+  ['lti_course_unbind', { classroom: `org/${slug}`, course_link_id: 'link-x' }],
+  [
+    'lti_course_link_update',
+    { classroom: `org/${slug}`, course_link_id: 'link-x', embedded: false },
+  ],
+];
+
+beforeAll(() => {
+  for (const tool of TOOLS) registerToolDefinition(tool as never);
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubEnv('PLATFORM_ADMIN_USER_IDS', ADMIN_OWNER);
+  resetRateLimits();
+  resetPrismaStub();
+  classrooms = [classroomRow('class-x', 'x'), classroomRow('class-y', 'y')];
+  mocks.findAll.mockImplementation(async (where: { slug: string }) =>
+    classrooms.filter(c => c.slug === where.slug)
+  );
+  mocks.findByClassroomAndUser.mockImplementation(
+    async (classroomId: string, userId: string, roles: Role[]) => {
+      const m = MEMBERSHIPS.find(
+        r => r.classroom_id === classroomId && r.user_id === userId && roles.includes(r.role)
+      );
+      return m ? { id: `m-${classroomId}-${userId}`, ...m } : null;
+    }
+  );
+  mocks.rolesInClassroom.mockImplementation(async (classroomId: string, userId: string) =>
+    MEMBERSHIPS.filter(m => m.classroom_id === classroomId && m.user_id === userId).map(m => m.role)
+  );
+  mocks.auditCreate.mockResolvedValue({ id: 'row' });
+  mocks.nonMember.mockResolvedValue({ written: true });
+  mocks.connectionsForOwner.mockResolvedValue({
+    platforms: [{ id: 'p1', name: 'Coursera', kind: 'coursera' }],
+    installs: [],
+    courseLinks: [],
+    learnerAccounts: null,
+    otherClassroomsInOrganization: 2,
+    toolUrls: {
+      loginUrl: 'https://app.example/lti/login',
+      redirectUrl: 'https://app.example/lti/launch',
+      targetLinkUrl: 'https://app.example/lti/launch',
+      jwksUrl: 'https://app.example/lti/jwks.json',
+      canvasCustomFields: 'masquerading_user=$Canvas.masqueradingUser.userId',
+    },
+  });
+  mocks.registerInstall.mockResolvedValue({
+    created: true,
+    audit: { written: 1, missed: 0 },
+    install: {
+      id: 'i1',
+      platform_id: 'p1',
+      client_id: 'c1',
+      deployment_id: 'd1',
+      created_at: new Date('2026-12-01T00:00:00Z'),
+      request_ip: 'hashed-address',
+      prerollout_user_keys: ['p1|learner'],
+      proof_launch: { roles: ['x'] },
+    },
+  });
+  mocks.unbindCourseLink.mockResolvedValue({ endedSessions: 3, audit: { written: 1, missed: 0 } });
+  mocks.setCourseLinkEmbedded.mockResolvedValue({
+    changed: true,
+    audit: { written: 1, missed: 0 },
+  });
+  setPrismaRows({
+    ltiCourseLink: {
+      findUnique: (args: { where: { id: string } }) => links[args.where.id] ?? null,
+    },
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+const viewer = (userId: string, overrides: Partial<Viewer> = {}): Viewer => ({
+  userId,
+  clientId: 'personal-client',
+  scopes: new Set(['read', 'write']),
+  ...overrides,
+});
+
+async function call(v: Viewer, name: string, args: Record<string, unknown>) {
+  const server = buildMcpServer(v);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'lti-test', version: '0.0.0' });
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  try {
+    const result = (await client.callTool({ name, arguments: args })) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
+    return { isError: result.isError, json: JSON.parse(result.content[0].text) };
+  } finally {
+    await client.close();
+  }
+}
+
+const refusals = () =>
+  mocks.auditCreate.mock.calls
+    .map(
+      ([r]) =>
+        r as {
+          action?: string;
+          role?: string;
+          classroom_id?: string;
+          data?: { reason?: string; tool?: string };
+        }
+    )
+    .filter(r => r.action === 'ACCESS_DENIED');
+
+const serviceCalls = () =>
+  mocks.connectionsForOwner.mock.calls.length +
+  mocks.registerInstall.mock.calls.length +
+  mocks.unbindCourseLink.mock.calls.length +
+  mocks.setCourseLinkEmbedded.mock.calls.length;
+
+const actor = (tool: string) => ({
+  userId: ADMIN_OWNER,
+  role: 'OWNER',
+  tool,
+  impersonatedBy: null,
+  clientId: 'personal-client',
+  via: 'mcp',
+});
+
+describe('the gate', () => {
+  it.each(CALLS())('refuses a TEACHER (%s), recorded', async (name, args) => {
+    const { isError, json } = await call(viewer('teacher-x'), name, args);
+    expect(isError).toBe(true);
+    expect(json.error).toBe('forbidden');
+    expect(serviceCalls()).toBe(0);
+    expect(refusals()).toEqual([
+      expect.objectContaining({ role: 'TEACHER', data: expect.objectContaining({ tool: name }) }),
+    ]);
+  });
+
+  it.each(CALLS())(
+    'answers an owner LTI is not open to (%s) as not found, recording nothing',
+    async (name, args) => {
+      const { isError, json } = await call(viewer('plain-owner'), name, args);
+      expect(isError).toBe(true);
+      expect(json).toMatchObject({ error: 'not_found', code: 'LTI_NOT_AVAILABLE' });
+      expect(serviceCalls()).toBe(0);
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+      expect(mocks.nonMember).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['locked', { status: 'LOCKED' }],
+    ['unpublished', { status: 'UNPUBLISHED' }],
+    ['archived', { is_archived: true }],
+    ['an example', { is_example: true }],
+  ])('refuses every tool in a classroom that is %s, recorded', async (_label, over) => {
+    classrooms = [classroomRow('class-x', 'x', over)];
+    for (const [name, args] of CALLS()) {
+      const { isError, json } = await call(viewer(ADMIN_OWNER), name, args);
+      expect(isError).toBe(true);
+      expect(json).toMatchObject({ error: 'forbidden', code: 'LTI_CLASSROOM_NOT_OPEN' });
+    }
+    expect(serviceCalls()).toBe(0);
+    expect(refusals().map(r => [r.data?.tool, r.data?.reason, r.role])).toEqual(
+      NAMES.map(name => [name, 'feature_off', 'OWNER'])
+    );
+  });
+
+  it.each(CALLS())('refuses %s under View as, recorded', async (name, args) => {
+    const { isError, json } = await call(
+      viewer(ADMIN_OWNER, { impersonatedBy: 'admin-1' }),
+      name,
+      args
+    );
+    expect(isError).toBe(true);
+    expect(json.code).toBe('IMPERSONATED');
+    expect(serviceCalls()).toBe(0);
+    expect(refusals()).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ reason: 'impersonating' }) }),
+    ]);
+  });
+
+  it.each(CALLS())('never offers or runs %s for Ask Moji', async (name, args) => {
+    expect(hiddenFromClient(name, { clientId: ASK_MOJI_CLIENT_ID })).toBe(true);
+    // Not registered for the Ask Moji client at all.
+    await expect(
+      call(viewer(ADMIN_OWNER, { clientId: ASK_MOJI_CLIENT_ID }), name, args)
+    ).rejects.toThrow();
+    // And refused by the handler itself, should it ever be reached.
+    const tool = TOOLS.find(t => t.name === name)!;
+    const ctx = {
+      viewer: viewer(ADMIN_OWNER, { clientId: ASK_MOJI_CLIENT_ID }),
+      classroom: {
+        classroomId: 'class-x',
+        classroom: classroomRow('class-x', 'x'),
+        status: 'ACTIVE',
+        role: 'OWNER',
+      },
+    };
+    await expect(tool.handler(args as never, ctx as never)).rejects.toMatchObject({
+      kind: 'forbidden',
+      code: 'NOT_ALLOWED',
+    });
+    expect(serviceCalls()).toBe(0);
+  });
+
+  it('annotates each tool', () => {
+    expect(toolAnnotations(ltiConnectionsListTool as never)).toMatchObject({ readOnlyHint: true });
+    expect(toolAnnotations(ltiInstallRegisterTool as never)).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+    });
+    expect(toolAnnotations(ltiCourseUnbindTool as never)).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+    });
+    expect(toolAnnotations(ltiCourseLinkUpdateTool as never)).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+    });
+    for (const tool of TOOLS) {
+      expect(Buffer.byteLength(tool.description, 'utf8'), tool.name).toBeLessThan(1500);
+    }
+  });
+});
+
+describe('the tools', () => {
+  it('lists the owner’s connections in the resolved classroom, writing no row', async () => {
+    const { isError, json } = await call(viewer(ADMIN_OWNER), 'lti_connections_list', {
+      classroom: 'org/x',
+    });
+    expect(isError).toBeFalsy();
+    expect(mocks.connectionsForOwner).toHaveBeenCalledWith({
+      userId: ADMIN_OWNER,
+      classroomId: 'class-x',
+    });
+    expect(json).toMatchObject({
+      platforms: [{ id: 'p1', name: 'Coursera', kind: 'coursera' }],
+      other_classrooms_in_organization: 2,
+      tool_urls: {
+        login_url: 'https://app.example/lti/login',
+        jwks_url: 'https://app.example/lti/jwks.json',
+        canvas_custom_fields: 'masquerading_user=$Canvas.masqueradingUser.userId',
+      },
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('registers an install for the caller, showing none of its stored launch data', async () => {
+    const { isError, json } = await call(viewer(ADMIN_OWNER), 'lti_install_register', {
+      classroom: 'org/x',
+      platform_id: 'p1',
+      client_id: 'c1',
+      deployment_id: 'd1',
+    });
+    expect(isError).toBeFalsy();
+    expect(mocks.registerInstall).toHaveBeenCalledWith(
+      { platformId: 'p1', clientId: 'c1', deploymentId: 'd1', userId: ADMIN_OWNER, ip: null },
+      { actor: actor('lti_install_register'), classroomId: 'class-x' }
+    );
+    expect(json).toMatchObject({
+      created: true,
+      install: { id: 'i1', state: 'awaiting_first_launch' },
+    });
+    const text = JSON.stringify(json);
+    for (const hidden of ['request_ip', 'hashed-address', 'prerollout', 'proof_launch']) {
+      expect(text).not.toContain(hidden);
+    }
+  });
+
+  it('answers a service refusal as invalid_params, recording nothing', async () => {
+    mocks.registerInstall.mockRejectedValue(new LtiRefusal('pending_cap_owner'));
+    const { isError, json } = await call(viewer(ADMIN_OWNER), 'lti_install_register', {
+      classroom: 'org/x',
+      platform_id: 'p1',
+      client_id: 'c1',
+      deployment_id: 'd1',
+    });
+    expect(isError).toBe(true);
+    expect(json).toMatchObject({ error: 'invalid_params', code: 'PENDING_CAP_OWNER' });
+    expect(refusals()).toEqual([]);
+  });
+
+  it('unbinds a link of the resolved classroom, for the caller', async () => {
+    const { isError, json } = await call(viewer(ADMIN_OWNER), 'lti_course_unbind', {
+      classroom: 'org/x',
+      course_link_id: 'link-x',
+    });
+    expect(isError).toBeFalsy();
+    expect(mocks.unbindCourseLink).toHaveBeenCalledWith({
+      linkId: 'link-x',
+      classroomId: 'class-x',
+      actor: actor('lti_course_unbind'),
+    });
+    expect(json).toMatchObject({ unbound: true, ended_sessions: 3 });
+  });
+
+  it('switches the embedded reader, for the caller', async () => {
+    const { isError, json } = await call(viewer(ADMIN_OWNER), 'lti_course_link_update', {
+      classroom: 'org/x',
+      course_link_id: 'link-x',
+      embedded: false,
+    });
+    expect(isError).toBeFalsy();
+    expect(mocks.setCourseLinkEmbedded).toHaveBeenCalledWith({
+      linkId: 'link-x',
+      classroomId: 'class-x',
+      embedded: false,
+      actor: actor('lti_course_link_update'),
+    });
+    expect(json).toEqual({ course_link_id: 'link-x', embedded: false, changed: true });
+  });
+
+  it('answers the owner of Y about X’s link like a missing one, recorded as other_classroom', async () => {
+    mocks.unbindCourseLink.mockRejectedValueOnce(new LtiRefusal('not_found', { foreign: true }));
+    const foreign = await call(viewer(ADMIN_OWNER), 'lti_course_unbind', {
+      classroom: 'org/y',
+      course_link_id: 'link-x',
+    });
+    mocks.unbindCourseLink.mockRejectedValueOnce(new LtiRefusal('not_found'));
+    const missing = await call(viewer(ADMIN_OWNER), 'lti_course_unbind', {
+      classroom: 'org/y',
+      course_link_id: 'no-such-link',
+    });
+    expect(foreign).toEqual(missing);
+    expect(foreign.json).toMatchObject({ error: 'not_found' });
+    expect(mocks.unbindCourseLink.mock.calls[0][0]).toMatchObject({
+      linkId: 'link-x',
+      classroomId: 'class-y',
+    });
+    expect(refusals()).toEqual([
+      expect.objectContaining({
+        classroom_id: 'class-y',
+        data: expect.objectContaining({ tool: 'lti_course_unbind', reason: 'other_classroom' }),
+      }),
+    ]);
+  });
+});

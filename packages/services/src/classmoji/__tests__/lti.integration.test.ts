@@ -89,7 +89,9 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
   });
 
   afterAll(async () => {
-    await db.ltiCourseLink.deleteMany({ where: { classroom_id: { in: [ids.classX, ids.classY] } } });
+    await db.ltiCourseLink.deleteMany({
+      where: { classroom_id: { in: [ids.classX, ids.classY] } },
+    });
     await db.ltiInstall.deleteMany({ where: { platform_id: { in: [ids.platform, ids.canvas] } } });
     await db.ltiPlatform.deleteMany({ where: { id: { in: [ids.platform, ids.canvas] } } });
     await db.classroom.deleteMany({ where: { id: { in: [ids.classX, ids.classY] } } });
@@ -145,7 +147,9 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       code: 'issuer_taken',
     });
     await expect(
-      lti.createPlatform(platformInput({ issuer: 'https://other.example.com', keys_url: 'http://x.example.com' }))
+      lti.createPlatform(
+        platformInput({ issuer: 'https://other.example.com', keys_url: 'http://x.example.com' })
+      )
     ).rejects.toMatchObject({ code: 'invalid_url' });
   });
 
@@ -186,8 +190,11 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       const users = [];
       for (let i = 0; i < lti.MAX_PENDING_INSTALLS_PER_IP; i++) {
         users.push(
-          (await db.user.create({ data: { name: `ip-${i}`, email: `ip-${i}-${suite}@example.test` } }))
-            .id
+          (
+            await db.user.create({
+              data: { name: `ip-${i}`, email: `ip-${i}-${suite}@example.test` },
+            })
+          ).id
         );
       }
       try {
@@ -222,7 +229,9 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       });
       await lti.setPlatformReplayCheck(ids.platform, ids.admin, true);
       await lti.approveInstall(a.id, ids.admin, { audit: audit('lti.install.approve') });
-      expect((await db.ltiInstall.findUniqueOrThrow({ where: { id: a.id } })).approved_at).not.toBeNull();
+      expect(
+        (await db.ltiInstall.findUniqueOrThrow({ where: { id: a.id } })).approved_at
+      ).not.toBeNull();
     });
 
     it('an edit clears install approval; the replay check only for issuer or auth URL', async () => {
@@ -230,7 +239,9 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       let platform = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
       expect(platform.replay_checked_at).not.toBeNull();
       expect(
-        await db.ltiInstall.count({ where: { platform_id: ids.platform, approved_at: { not: null } } })
+        await db.ltiInstall.count({
+          where: { platform_id: ids.platform, approved_at: { not: null } },
+        })
       ).toBe(0);
       await lti.updatePlatform(
         ids.platform,
@@ -247,7 +258,10 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
     });
 
     it('an owner sees only their own installs (A vs B)', async () => {
-      const seenByB = await lti.connectionsForOwner({ userId: ids.ownerB, classroomId: ids.classY });
+      const seenByB = await lti.connectionsForOwner({
+        userId: ids.ownerB,
+        classroomId: ids.classY,
+      });
       expect(seenByB.installs.length).toBeGreaterThan(0);
       const bRows = await db.ltiInstall.findMany({ where: { registered_by: ids.ownerB } });
       expect(seenByB.installs.map(i => i.id).sort()).toEqual(bRows.map(r => r.id).sort());
@@ -257,7 +271,11 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
 
   describe('course links', () => {
     let install: string;
-    const link = (classroom_id: string, course_key: string, mode: 'lms_only' | 'classmoji' = 'lms_only') =>
+    const link = (
+      classroom_id: string,
+      course_key: string,
+      mode: 'lms_only' | 'classmoji' = 'lms_only'
+    ) =>
       db.ltiCourseLink.create({
         data: {
           install_id: install,
@@ -308,7 +326,10 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       const winner = await link(ids.classX, 'course-1');
       const other = await link(ids.classY, 'course-1');
       const result = await lti.approveCourseLink(winner.id, ids.admin, {
-        audit: r => ({ ...audit('lti.course_link.approve'), data: { mode: r.mode, removed: r.removedPending } }),
+        audit: r => ({
+          ...audit('lti.course_link.approve'),
+          data: { mode: r.mode, removed: r.removedPending },
+        }),
       });
       expect(result).toMatchObject({ mode: 'lms_only', removedPending: 1 });
       expect(await db.ltiCourseLink.findUnique({ where: { id: other.id } })).toBeNull();
@@ -331,8 +352,13 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       const seen = await lti.connectionsForOwner({ userId: ids.ownerB, classroomId: ids.classY });
       expect(seen.courseLinks.map(l => l.id)).not.toContain(x.id);
       await expect(
-        lti.setCourseLinkEmbedded({ linkId: x.id, classroomId: ids.classY, embedded: false, actor: null })
-      ).rejects.toMatchObject({ code: 'not_found' });
+        lti.setCourseLinkEmbedded({
+          linkId: x.id,
+          classroomId: ids.classY,
+          embedded: false,
+          actor: null,
+        })
+      ).rejects.toMatchObject({ code: 'not_found', foreign: true });
       await expect(
         lti.unbindCourseLink({ linkId: x.id, classroomId: ids.classY, actor: null })
       ).rejects.toMatchObject({ code: 'not_found' });
@@ -342,11 +368,21 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
     it('embedded changes only when it differs; unbind deletes the link and ends its sessions', async () => {
       const x = await db.ltiCourseLink.findFirstOrThrow({ where: { classroom_id: ids.classX } });
       expect(
-        await lti.setCourseLinkEmbedded({ linkId: x.id, classroomId: ids.classX, embedded: true, actor: null })
-      ).toEqual({ changed: false });
+        await lti.setCourseLinkEmbedded({
+          linkId: x.id,
+          classroomId: ids.classX,
+          embedded: true,
+          actor: null,
+        })
+      ).toMatchObject({ changed: false });
       expect(
-        await lti.setCourseLinkEmbedded({ linkId: x.id, classroomId: ids.classX, embedded: false, actor: null })
-      ).toEqual({ changed: true });
+        await lti.setCourseLinkEmbedded({
+          linkId: x.id,
+          classroomId: ids.classX,
+          embedded: false,
+          actor: null,
+        })
+      ).toMatchObject({ changed: true });
 
       const learner = await db.user.create({
         data: { name: 'learner', email: `learner-${suite}@example.test` },
@@ -362,10 +398,16 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
             lti_classroom_id: ids.classX,
           },
         });
-        const result = await lti.unbindCourseLink({ linkId: x.id, classroomId: ids.classX, actor: null });
-        expect(result).toEqual({ endedSessions: 1 });
+        const result = await lti.unbindCourseLink({
+          linkId: x.id,
+          classroomId: ids.classX,
+          actor: null,
+        });
+        expect(result).toMatchObject({ endedSessions: 1 });
         expect(await db.session.count({ where: { user_id: learner.id } })).toBe(0);
-        expect((await db.user.findUniqueOrThrow({ where: { id: learner.id } })).session_epoch).toBe(1);
+        expect((await db.user.findUniqueOrThrow({ where: { id: learner.id } })).session_epoch).toBe(
+          1
+        );
         expect(await db.ltiCourseLink.findUnique({ where: { id: x.id } })).toBeNull();
       } finally {
         await db.user.delete({ where: { id: learner.id } });

@@ -10,6 +10,9 @@ export const ActionTypes = {
   SAVE_CONTENT_SETTINGS: 'save-content-settings',
   RESET_CONTENT_CACHE: 'reset-content-cache',
   SAVE_LIVE_EDITING: 'save-live-editing',
+  REGISTER_LTI_INSTALL: 'register-lti-install',
+  UNBIND_LTI_COURSE: 'unbind-lti-course',
+  SAVE_LTI_EMBEDDED: 'save-lti-embedded',
 
   SAVE_ASSIGNMENT: 'save-assignment',
   DELETE_ASSIGNMENT: 'delete-assignment',

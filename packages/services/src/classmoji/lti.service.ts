@@ -21,7 +21,13 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import type { LtiLearnerAccounts, LtiPlatformKind, Prisma } from '@classmoji/database/client';
-import { recordForActor, type AuditActor, type PlatformAuditRow } from './audit.service.ts';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  type AuditActor,
+  type PlatformAuditRow,
+  type ServiceAudit,
+} from './audit.service.ts';
 import { bumpSessionEpoch } from './sessionEpoch.ts';
 import { isPlatformAdminId } from './staffPowers.ts';
 
@@ -85,10 +91,13 @@ const MESSAGES: Record<LtiRefusalCode, string> = {
 
 export class LtiRefusal extends Error {
   readonly code: LtiRefusalCode;
-  constructor(code: LtiRefusalCode) {
+  /** A `not_found` for a row of another classroom (answered like a missing one, recorded apart). */
+  readonly foreign: boolean;
+  constructor(code: LtiRefusalCode, { foreign = false }: { foreign?: boolean } = {}) {
     super(MESSAGES[code]);
     this.name = 'LtiRefusal';
     this.code = code;
+    this.foreign = foreign;
   }
 }
 
@@ -157,7 +166,10 @@ function classmojiHosts(env: NodeJS.ProcessEnv = process.env) {
     if (host) hosts.add(host);
   }
   const domains = new Set(['classmoji.io']);
-  const base = (env.SITE_BASE_DOMAIN || '').trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+  const base = (env.SITE_BASE_DOMAIN || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\.+|\.+$/g, '');
   if (base) domains.add(base);
   return { hosts, domains: [...domains] };
 }
@@ -177,7 +189,10 @@ function hostRefused(host: string): boolean {
  * name that is not Classmoji's. Null when refused. With `pattern`, the host may
  * begin with one `*.` label (an API origin completed by each install's host).
  */
-export function normalizeLtiUrl(raw: string, { origin = false, pattern = false } = {}): string | null {
+export function normalizeLtiUrl(
+  raw: string,
+  { origin = false, pattern = false } = {}
+): string | null {
   const text = raw.trim();
   const wildcard = pattern && /^https:\/\/\*\./i.test(text);
   let url: URL;
@@ -207,7 +222,7 @@ const DEFAULT_ROUTES = {
 };
 
 /** The Canvas custom field the act-as check reads (Canvas variable substitution). */
-export const CANVAS_MASQUERADING_FIELD = 'masquerading_user=$Canvas.masqueradingUser.id';
+export const CANVAS_MASQUERADING_FIELD = 'masquerading_user=$Canvas.masqueradingUser.userId';
 
 /** The URLs an LMS is given for Classmoji, from the webapp's origin. */
 export function ltiToolUrls(webappUrl: string | undefined = process.env.WEBAPP_URL) {
@@ -265,7 +280,10 @@ export function checkPlatformInput(input: PlatformInput): PlatformInput {
   const auth_url = normalizeLtiUrl(input.auth_url);
   const keys_url = normalizeLtiUrl(input.keys_url);
   const token_url = normalizeLtiUrl(input.token_url);
-  const api_origin = normalizeLtiUrl(input.api_origin, { origin: true, pattern: input.multi_tenant });
+  const api_origin = normalizeLtiUrl(input.api_origin, {
+    origin: true,
+    pattern: input.multi_tenant,
+  });
   // The issuer is matched against `iss` as written; it is an https URL of the LMS.
   const issuerOk = normalizeLtiUrl(issuer) !== null;
   if (!auth_url || !keys_url || !token_url || !api_origin || !issuerOk) refuse('invalid_url');
@@ -317,18 +335,26 @@ export async function updatePlatform(
   const current = await db.ltiPlatform.findUnique({ where: { id } });
   if (!current) return refuse('not_found');
   if (data.kind !== current.kind) {
-    const proven = await db.ltiInstall.count({ where: { platform_id: id, proven_at: { not: null } } });
+    const proven = await db.ltiInstall.count({
+      where: { platform_id: id, proven_at: { not: null } },
+    });
     if (proven > 0) refuse('kind_frozen');
   }
   if (data.issuer !== current.issuer) {
-    const taken = await db.ltiPlatform.findUnique({ where: { issuer: data.issuer }, select: { id: true } });
+    const taken = await db.ltiPlatform.findUnique({
+      where: { issuer: data.issuer },
+      select: { id: true },
+    });
     if (taken) refuse('issuer_taken');
   }
   const replayReset = data.issuer !== current.issuer || data.auth_url !== current.auth_url;
   const writes: Prisma.PrismaPromise<unknown>[] = [
     db.ltiPlatform.update({
       where: { id },
-      data: { ...data, ...(replayReset ? { replay_checked_at: null, replay_checked_by: null } : {}) },
+      data: {
+        ...data,
+        ...(replayReset ? { replay_checked_at: null, replay_checked_by: null } : {}),
+      },
     }),
     db.ltiInstall.updateMany({
       where: { platform_id: id, approved_at: { not: null } },
@@ -423,7 +449,7 @@ export async function registerInstall(
   const mine = await db.ltiInstall.findFirst({
     where: { ...triple, proven_at: null, registered_by: input.userId },
   });
-  if (mine) return { install: mine, created: false };
+  if (mine) return { install: mine, created: false, audit: NO_SERVICE_AUDIT };
 
   const ipKey = requestIpKey(input.ip);
   const [ownerPending, ipPending] = await Promise.all([
@@ -444,18 +470,18 @@ export async function registerInstall(
       const existing = await db.ltiInstall.findFirst({
         where: { ...triple, proven_at: null, registered_by: input.userId },
       });
-      if (existing) return { install: existing, created: false };
+      if (existing) return { install: existing, created: false, audit: NO_SERVICE_AUDIT };
     }
     throw error;
   }
-  await recordForActor(actor, {
+  const audit: ServiceAudit = await recordForActor(actor, {
     classroomId,
     resourceType: 'LTI_CONNECTION',
     resourceId: install.id,
     action: 'CREATE',
     data: { kind: 'install', platform_id: platform.id },
   });
-  return { install, created: true };
+  return { install, created: true, audit };
 }
 
 /**
@@ -515,7 +541,14 @@ const USER_KEY_TEXT = /^[^\s|]{1,255}(?:\|[^\s|]{1,255}){1,2}$/;
 
 /** Before Rollout, the only LMS user keys a Learner launch may provision. One per line. */
 export function parsePrerolloutKeys(text: string): string[] | null {
-  const keys = [...new Set(text.split(/[\s,]+/).map(k => k.trim()).filter(Boolean))];
+  const keys = [
+    ...new Set(
+      text
+        .split(/[\s,]+/)
+        .map(k => k.trim())
+        .filter(Boolean)
+    ),
+  ];
   if (keys.length > 200 || keys.some(key => !USER_KEY_TEXT.test(key))) return null;
   return keys;
 }
@@ -559,11 +592,18 @@ export const listCourseLinksForAdmin = (db: Db = getPrisma()) =>
 export async function approveCourseLink(
   id: string,
   adminId: string,
-  { audit }: { audit?: (result: { mode: LtiLearnerAccounts; removedPending: number }) => PlatformAuditRow } = {},
+  {
+    audit,
+  }: {
+    audit?: (result: { mode: LtiLearnerAccounts; removedPending: number }) => PlatformAuditRow;
+  } = {},
   db: Db = getPrisma()
 ) {
   return db.$transaction(async tx => {
-    const head = await tx.ltiCourseLink.findUnique({ where: { id }, select: { classroom_id: true } });
+    const head = await tx.ltiCourseLink.findUnique({
+      where: { id },
+      select: { classroom_id: true },
+    });
     if (!head) return refuse('not_found');
     await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${head.classroom_id} FOR UPDATE`;
     const link = await tx.ltiCourseLink.findUnique({
@@ -717,9 +757,15 @@ export async function connectionsForOwner(
   // Another classroom in the same Github organization (or Gitlab group): a
   // Coursera course lives in its own one.
   const sharedOrganization = classroom
-    ? await db.classroom.count({ where: { git_org_id: classroom.git_org_id, id: { not: classroomId } } })
+    ? await db.classroom.count({
+        where: { git_org_id: classroom.git_org_id, id: { not: classroomId } },
+      })
     : 0;
-  const state = (row: { approved_at: Date | null; disabled_at: Date | null; proven_at?: Date | null }) =>
+  const state = (row: {
+    approved_at: Date | null;
+    disabled_at: Date | null;
+    proven_at?: Date | null;
+  }) =>
     row.disabled_at
       ? 'disabled'
       : row.approved_at
@@ -740,7 +786,8 @@ export async function connectionsForOwner(
 /** One course link of this classroom, or a refusal answered as missing. */
 async function linkInClassroom(linkId: string, classroomId: string, db: Db) {
   const link = await db.ltiCourseLink.findUnique({ where: { id: linkId } });
-  if (!link || link.classroom_id !== classroomId) return refuse('not_found');
+  if (!link) return refuse('not_found');
+  if (link.classroom_id !== classroomId) throw new LtiRefusal('not_found', { foreign: true });
   return link;
 }
 
@@ -759,14 +806,14 @@ export async function unbindCourseLink(
     db.ltiCourseLink.delete({ where: { id: link.id } }),
   ]);
   if (users.length) await bumpSessionEpoch(users, db);
-  await recordForActor(actor, {
+  const audit = await recordForActor(actor, {
     classroomId,
     resourceType: 'LTI_CONNECTION',
     resourceId: link.id,
     action: 'DELETE',
     data: { kind: 'course_link', platform_id: link.platform_id, ended_sessions: users.length },
   });
-  return { endedSessions: users.length };
+  return { endedSessions: users.length, audit };
 }
 
 /** Sets a course link's `embedded` switch. Audited for `actor` when it changed. */
@@ -780,14 +827,14 @@ export async function setCourseLinkEmbedded(
   db: Db = getPrisma()
 ) {
   const link = await linkInClassroom(linkId, classroomId, db);
-  if (link.embedded === embedded) return { changed: false };
+  if (link.embedded === embedded) return { changed: false, audit: NO_SERVICE_AUDIT };
   await db.ltiCourseLink.update({ where: { id: link.id }, data: { embedded } });
-  await recordForActor(actor, {
+  const audit = await recordForActor(actor, {
     classroomId,
     resourceType: 'LTI_CONNECTION',
     resourceId: link.id,
     action: 'UPDATE',
     data: { kind: 'course_link', field: 'embedded', value: embedded },
   });
-  return { changed: true };
+  return { changed: true, audit };
 }

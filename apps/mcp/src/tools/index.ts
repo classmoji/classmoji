@@ -16,6 +16,12 @@ import { whoamiTool } from './whoami.ts';
 import { billingStatusTool } from './billing.ts';
 import { classroomCreateOptionsTool, classroomCreateTool } from './classroomCreate.ts';
 import { importJobGetTool, importJobRetryTool } from './importJobs.ts';
+import {
+  ltiConnectionsListTool,
+  ltiCourseLinkUpdateTool,
+  ltiCourseUnbindTool,
+  ltiInstallRegisterTool,
+} from './lti.ts';
 import { feedbackReadTool, feedbackWriteTool, feedbackDeleteTool } from './feedback.ts';
 import { readTools } from './reads.ts';
 import { gradeAddTool, gradeRemoveTool, gradeRemoveAllTool } from './grades.ts';
@@ -166,6 +172,13 @@ export function registerAllTools(): void {
   // retry of a failed one (rows written by the import service).
   registerToolDefinition(importJobGetTool);
   registerToolDefinition(importJobRetryTool);
+  // LTI setup (OWNER; platform admins only until Rollout), as Settings → LTI:
+  // hidden from Ask Moji and refused under View as; the LTI service writes
+  // the rows for the caller (serviceActor).
+  registerToolDefinition(ltiConnectionsListTool);
+  registerToolDefinition(ltiInstallRegisterTool);
+  registerToolDefinition(ltiCourseUnbindTool);
+  registerToolDefinition(ltiCourseLinkUpdateTool);
 
   // The platform-wide feedback board (/feedback): any signed-in user, no
   // classroom (roles: null). No audit rows, by decision: the webapp writes

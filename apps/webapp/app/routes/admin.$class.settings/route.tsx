@@ -1,7 +1,10 @@
 import { Outlet, useNavigate, useParams, useLocation } from 'react-router';
+import { ltiOpenTo } from '@classmoji/services/lti';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import PageTitle from '~/components/ui/display/PageTitle';
+import { requireClassroomAdmin } from '~/utils/routeAuth.server';
+import type { Route } from './+types/route';
 
 const ALL_TABS: FolderTabDef[] = [
   { key: 'general', label: 'General', dataTour: 'settings-tab-general' },
@@ -15,16 +18,30 @@ const ALL_TABS: FolderTabDef[] = [
   { key: 'website', label: 'Website' },
   { key: 'team', label: 'Team', dataTour: 'settings-tab-team' },
   { key: 'extension', label: 'Extension', dataTour: 'settings-tab-extension' },
+  // Shown only to those LTI setup is open to (the loader's `lti`).
+  { key: 'lti', label: 'LTI' },
   { key: 'danger-zone', label: 'Danger Zone', danger: true, dataTour: 'settings-tab-danger-zone' },
 ];
 
-const OrgSettings = () => {
+/**
+ * The settings tabs: whether the LTI tab shows. LTI setup is open to platform
+ * admins only until Rollout (`ltiOpenTo`); the LTI route gates itself.
+ */
+export const loader = async ({ request, params }: Route.LoaderArgs) => {
+  const { userId } = await requireClassroomAdmin(request, params.class!, {
+    resourceType: 'SETTINGS',
+    action: 'view_settings',
+  });
+  return { lti: ltiOpenTo(userId) };
+};
+
+const OrgSettings = ({ loaderData }: Route.ComponentProps) => {
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
   const location = useLocation();
   const { isGitLab, terms } = useGitWeb();
   // Gitlab classrooms keep the tab for webhook upkeep, under Gitlab's word.
-  const tabs = ALL_TABS.map(tab =>
+  const tabs = ALL_TABS.filter(tab => tab.key !== 'lti' || loaderData.lti).map(tab =>
     tab.key === 'repos' && isGitLab ? { ...tab, label: terms.Repos } : tab
   );
 

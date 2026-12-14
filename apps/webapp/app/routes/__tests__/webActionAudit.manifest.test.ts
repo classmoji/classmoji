@@ -321,6 +321,11 @@ const ACTIONS: Record<string, Entry> = {
     'exempt:checks the certificate at the host and may request it there again; writes nothing to the database',
   'admin.$class.settings.website#removeCustomDomain': 'service:site.clearCustomDomain',
   'admin.$class.settings.danger-zone#removeClassroom': 'service:classroom.deleteById',
+  // The LTI service writes the LTI_CONNECTION row for the actor: a created
+  // install, an unbind, an embedded switch that changed.
+  'admin.$class.settings.lti#register': 'service:lti.registerInstall',
+  'admin.$class.settings.lti#unbind': 'service:lti.unbindCourseLink',
+  'admin.$class.settings.lti#setEmbedded': 'service:lti.setCourseLinkEmbedded',
 
   // ── Ask Moji: the session service records its conversations and ratings ──
   'api.ask-moji.$class.start#*': 'service:askMojiSession.start',

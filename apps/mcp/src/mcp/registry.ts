@@ -395,8 +395,9 @@ export const ASK_MOJI_TOOL_PREFIX = 'ask_moji_';
  * reads the asker's own plan, card and receipt email; the classroom create
  * tools (`classroom_create_options`, `classroom_create`) and its import job's
  * (`import_job_get`, `import_job_retry`) act on the person's account and
- * classes as a whole,
- * and also refuse in their handlers (`refuseAgentOrViewAs`).
+ * classes as a whole; the LTI setup tools (`lti_*`) register installs and
+ * unlink courses in the owner's name. All of them also refuse in their
+ * handlers (`refuseAgentOrViewAs`).
  */
 export const ASK_MOJI_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'billing_status',
@@ -404,6 +405,10 @@ export const ASK_MOJI_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'classroom_create',
   'import_job_get',
   'import_job_retry',
+  'lti_connections_list',
+  'lti_install_register',
+  'lti_course_unbind',
+  'lti_course_link_update',
 ]);
 
 export function hiddenFromClient(name: string, viewer: Pick<Viewer, 'clientId'>): boolean {

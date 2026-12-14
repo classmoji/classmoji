@@ -139,6 +139,10 @@ const LOADERS: Record<string, Entry> = {
   'admin.$class.settings.repos#loader': SETTINGS,
   'admin.$class.settings.team#loader': SETTINGS,
   'admin.$class.settings.website#loader': SETTINGS,
+  'admin.$class.settings#loader':
+    'none:the settings tabs (whether LTI setup is open to the caller)',
+  'admin.$class.settings.lti#loader':
+    "own:the caller's own LTI installs, and the classroom's course links (settings)",
   'student.$class.settings#loader': "own:the caller's own settings",
 
   // ── API ──
