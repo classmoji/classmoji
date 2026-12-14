@@ -21,60 +21,26 @@
  * `@classmoji/services/lti-tool-key-retire`), never by listing or publishing.
  */
 
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import type { PlatformAuditRow } from '@classmoji/services/audit';
-import { authSecret } from '@classmoji/services/auth-secret';
 import { dropRetiredPrivateHalves } from '@classmoji/services/lti-tool-key-retire';
+import {
+  openPrivateJwk as openSealed,
+  opensUnderCurrentSecret as opens,
+  sealPrivateJwk as sealJwk,
+} from '@classmoji/services/lti-tool-key-seal';
 import { exportJWK, generateKeyPair, type JWK } from 'jose';
 
 /** How long LMS key caches get to fetch a new key before it signs. */
 export const TOOL_KEY_CACHE_WAIT_MS = 24 * 60 * 60 * 1000;
 
-const CIPHER_VERSION = 'v1';
-
-/** The secret a key is sealed under; never the development one outside development and tests. */
-const currentSecret = (): string => authSecret('LTI tool keys');
-
-const cipherKey = (secret: string): Buffer =>
-  createHash('sha256').update(`classmoji:lti-tool-key:${secret}`).digest();
-
 /** Seals a private JWK under `secret` (the current one by default). */
-export function sealPrivateJwk(jwk: JWK, secret = currentSecret()): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', cipherKey(secret), iv);
-  const data = Buffer.concat([cipher.update(JSON.stringify(jwk), 'utf8'), cipher.final()]);
-  return [CIPHER_VERSION, iv, cipher.getAuthTag(), data]
-    .map(part => (typeof part === 'string' ? part : part.toString('base64url')))
-    .join('.');
-}
+export const sealPrivateJwk = (jwk: JWK, secret?: string): string =>
+  secret === undefined ? sealJwk({ ...jwk }) : sealJwk({ ...jwk }, secret);
 
 /** Opens a private JWK sealed under the current secret. */
-export function openPrivateJwk(sealed: string): JWK {
-  const [version, iv, tag, data] = sealed.split('.');
-  if (version !== CIPHER_VERSION || !iv || !tag || data === undefined) {
-    throw new Error('Unrecognized sealed tool key');
-  }
-  const decipher = createDecipheriv(
-    'aes-256-gcm',
-    cipherKey(currentSecret()),
-    Buffer.from(iv, 'base64url')
-  );
-  decipher.setAuthTag(Buffer.from(tag, 'base64url'));
-  const plain = Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]);
-  return JSON.parse(plain.toString('utf8')) as JWK;
-}
-
-/** Whether a sealed private half opens under the current secret (one sealed under an earlier secret does not). */
-const opens = (sealed: string | null): boolean => {
-  if (sealed === null) return false;
-  try {
-    openPrivateJwk(sealed);
-    return true;
-  } catch {
-    return false;
-  }
-};
+export const openPrivateJwk = (sealed: string): JWK => openSealed(sealed) as unknown as JWK;
 
 /** The public members of an RSA JWK, as published. */
 const publicMembers = (jwk: JWK, kid: string): JWK => ({

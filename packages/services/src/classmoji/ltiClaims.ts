@@ -8,6 +8,8 @@
 import type { LtiPlatformKind } from '@classmoji/database/client';
 
 const LTI = 'https://purl.imsglobal.org/spec/lti/claim/';
+/** The AGS scope that lets a tool post scores to a line item. */
+export const AGS_SCORE_SCOPE = 'https://purl.imsglobal.org/spec/lti-ags/scope/score';
 export const CLAIM = {
   messageType: `${LTI}message_type`,
   version: `${LTI}version`,
@@ -155,6 +157,11 @@ export interface LaunchClaims {
   /** Canvas: the expanded act-as field (a TestUser launch only). */
   actingId: string | null;
   agsLineitems: string | null;
+  /**
+   * The resource link's own line item, only when the launch grants the AGS
+   * score scope (a score can be posted to it); else null.
+   */
+  agsLineitem: string | null;
   nrpsMemberships: string | null;
 }
 
@@ -279,6 +286,10 @@ export function readLaunchClaims(
     },
     actingId,
     agsLineitems: text(ags.lineitems, 2048),
+    agsLineitem:
+      Array.isArray(ags.scope) && ags.scope.slice(0, 20).includes(AGS_SCORE_SCOPE)
+        ? text(ags.lineitem, 2048)
+        : null,
     nrpsMemberships: text(nrps.context_memberships_url, 2048),
   };
 }

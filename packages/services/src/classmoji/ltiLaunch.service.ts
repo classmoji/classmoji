@@ -19,10 +19,12 @@ import getPrisma from '@classmoji/database';
 import type { LtiPlatformKind, Prisma } from '@classmoji/database/client';
 import { openToStudents } from '@classmoji/utils';
 import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
+import { reportError } from '@classmoji/utils/error-report';
 import { recordForActor, recordPlatformAudit, recordSystem } from './audit.service.ts';
 import { authSecret } from './authSecret.ts';
 import { quizzesVisible } from './entitlement.service.ts';
 import { isLearnerLaunch, isPrincipalInstructor, type LaunchClaims } from './ltiClaims.ts';
+import { queueGradeSync, type GradeSyncScope } from './ltiGradeQueue.ts';
 import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
 import { installApiOrigin, LTI_ADMINS_ONLY, ltiUserKey, platformStamp } from './lti.service.ts';
 import { endLaunchSessions } from './sessionEpoch.ts';
@@ -639,6 +641,28 @@ async function proveInstall(
 }
 
 /**
+ * The one origin Classmoji calls an install's LMS services on (and sends its
+ * bearer to): the install's own, else the platform's when that is a single
+ * origin, not a pattern. Null when there is none.
+ */
+export function lmsApiOrigin(
+  install: { api_origin: string | null },
+  platform: { api_origin: string }
+): string | null {
+  return install.api_origin ?? (platform.api_origin.includes('*') ? null : platform.api_origin);
+}
+
+/** `value` when it is a URL on `origin`, else null. */
+export function onLmsApiOrigin(value: string | null, origin: string | null): string | null {
+  if (!value || !origin) return null;
+  try {
+    return new URL(value).origin === origin ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * A staff launch refreshes the course link's grade and roster endpoints, kept
  * only on the install's API origin. A change is written only over the values
  * it read, and only while the platform still has the stamp the launch was
@@ -659,18 +683,9 @@ async function refreshEndpoints(
   platform: LaunchPlatform,
   db: Db
 ) {
-  const origin =
-    install.api_origin ?? (platform.api_origin.includes('*') ? null : platform.api_origin);
-  const onOrigin = (value: string | null) => {
-    if (!value || !origin) return null;
-    try {
-      return new URL(value).origin === origin ? value : null;
-    } catch {
-      return null;
-    }
-  };
-  const lineitems = onOrigin(claims.agsLineitems);
-  const memberships = onOrigin(claims.nrpsMemberships);
+  const origin = lmsApiOrigin(install, platform);
+  const lineitems = onLmsApiOrigin(claims.agsLineitems, origin);
+  const memberships = onLmsApiOrigin(claims.nrpsMemberships, origin);
   if (lineitems === link.ags_lineitems_url && memberships === link.nrps_memberships_url) return;
   const changed = await db.$transaction(async tx => {
     // The platform row as it stands once any edit holding it has finished.
@@ -1174,7 +1189,11 @@ async function enrolOnce(
       data: { course_link_id: outcome.link.id, ...testData },
     });
   }
-  const path = await itemPath(outcome.link, claims, db);
+  const { path, item } = await resolveItem(outcome.link, claims, db);
+  const pair = await recordGradeTarget(outcome.userId, outcome.link, claims, item, db);
+  // Every launch with a grade target queues its pair: the first posts what is
+  // there already, and a page with nothing to tick is complete once opened.
+  if (pair) await queueGradeSync(pair);
   return {
     userId: outcome.userId,
     sessionId: outcome.sessionId,
@@ -1185,21 +1204,88 @@ async function enrolOnce(
   };
 }
 
-// ─── The item a launch opens ──────────────────────────────────────────────────
+// ─── The grade target ─────────────────────────────────────────────────────────
 
 /**
- * Where a learner launch lands: the item named by the launch's custom fields
- * when it is in the bound classroom and open to students, else the class
- * home. Only ids of rows resolved in the classroom reach the path; the
- * classroom is the course link's, never `custom`'s.
+ * Records where this learner's score for the launched item goes: the launch's
+ * resource link and line item (only when the launch granted the AGS score
+ * scope and the line item is on the install's API origin), for an item the
+ * launch resolved in the classroom. A target that moved (another user, line
+ * item, item or course link) forgets what was last sent to it. Answers the
+ * pair to queue, or null. A failure here never fails the launch.
  */
-export async function itemPath(
+async function recordGradeTarget(
+  userId: string,
+  link: {
+    id: string;
+    tenant: string;
+    install: { api_origin: string | null };
+    platform: { api_origin: string };
+  },
+  claims: LaunchClaims,
+  item: LaunchItem | null,
+  db: Db
+): Promise<GradeSyncScope | null> {
+  if (!item || !claims.resourceLinkId || !claims.agsLineitem) return null;
+  const lineitem = onLmsApiOrigin(claims.agsLineitem, lmsApiOrigin(link.install, link.platform));
+  if (!lineitem) return null;
+  const platform = link.platform as unknown as LaunchPlatform;
+  const userKey = ltiUserKey(platform, claims.sub, platform.multi_tenant ? link.tenant : null);
+  const fields = {
+    user_id: userId,
+    lms_user_id: claims.sub,
+    course_link_id: link.id,
+    lineitem_url: lineitem,
+    assignment_id: 'assignmentId' in item ? item.assignmentId : null,
+    page_id: 'pageId' in item ? item.pageId : null,
+  };
+  try {
+    const where = {
+      user_key_resource_link_id: { user_key: userKey, resource_link_id: claims.resourceLinkId },
+    };
+    const existing = await db.ltiGradeTarget.findUnique({ where });
+    if (!existing) {
+      await db.ltiGradeTarget.create({
+        data: { ...fields, user_key: userKey, resource_link_id: claims.resourceLinkId },
+      });
+    } else if (
+      (Object.keys(fields) as (keyof typeof fields)[]).some(key => existing[key] !== fields[key])
+    ) {
+      await db.ltiGradeTarget.update({
+        where,
+        data: { ...fields, last_score_sent: null, last_sent_at: null },
+      });
+    }
+  } catch (error) {
+    reportError(error, { surface: 'lti.grade_target' });
+    return null;
+  }
+  return 'assignmentId' in item
+    ? { assignmentId: item.assignmentId, userIds: [userId] }
+    : { pageId: item.pageId, userIds: [userId] };
+}
+
+// ─── The item a launch opens ──────────────────────────────────────────────────
+
+/** The item a learner launch opened: the assignment or page its path names. */
+export type LaunchItem = { assignmentId: string } | { pageId: string };
+
+/**
+ * Where a learner launch lands (`path`): the item named by the launch's custom
+ * fields when it is in the bound classroom and open to students, else the
+ * class home. `item` is the row it opened (the assignment, a quiz's own
+ * assignment for a quiz, or the page), null for the class home. Only ids of
+ * rows resolved in the classroom reach the path; the classroom is the course
+ * link's, never `custom`'s.
+ */
+export async function resolveItem(
   link: { classroom_id: string; classroom: { slug: string } },
   claims: Pick<LaunchClaims, 'custom'>,
-  db: Db = getPrisma()
-): Promise<string> {
+  db: Db | Tx = getPrisma()
+): Promise<{ path: string; item: LaunchItem | null }> {
   const classroomId = link.classroom_id;
   const base = `/student/${encodeURIComponent(link.classroom.slug)}`;
+  const home = { path: base, item: null };
   const { page, pageId, assignment, quizId } = claims.custom;
 
   if (page || pageId) {
@@ -1211,9 +1297,9 @@ export async function itemPath(
       },
       select: { id: true },
     });
-    if (row) return `${base}/pages/${row.id}`;
+    if (row) return { path: `${base}/pages/${row.id}`, item: { pageId: row.id } };
   }
-  if (!assignment && !quizId) return base;
+  if (!assignment && !quizId) return home;
   const now = new Date();
   const context = { quizzesVisible: await quizzesVisible(classroomId) };
   const include = {
@@ -1229,9 +1315,13 @@ export async function itemPath(
     });
     const row = rows.length === 1 ? rows[0]! : null;
     if (row && openToStudents(row, now, context)) {
-      return row.type === 'QUIZ' && row.quiz_id
-        ? `${base}/quizzes/${row.quiz_id}`
-        : `${base}/assignments/${row.id}`;
+      return {
+        path:
+          row.type === 'QUIZ' && row.quiz_id
+            ? `${base}/quizzes/${row.quiz_id}`
+            : `${base}/assignments/${row.id}`,
+        item: { assignmentId: row.id },
+      };
     }
   }
   if (quizId) {
@@ -1239,9 +1329,11 @@ export async function itemPath(
       where: { quiz_id: quizId, module: { classroom_id: classroomId } },
       include,
     });
-    if (row && openToStudents(row, now, context)) return `${base}/quizzes/${quizId}`;
+    if (row && openToStudents(row, now, context)) {
+      return { path: `${base}/quizzes/${quizId}`, item: { assignmentId: row.id } };
+    }
   }
-  return base;
+  return home;
 }
 
 /** The section of the app each staff role works in. */
@@ -1298,7 +1390,7 @@ async function staffItemSubpath(
  * there lands the same way every time.
  *
  * - A staff role: the item in that role's own section, else its dashboard.
- * - STUDENT: the learner's landing (`itemPath`), under the learner's rules.
+ * - STUDENT: the learner's landing (`resolveItem`), under the learner's rules.
  * - No role: the class's student home, whose gate refuses them; nothing is
  *   looked up for them, so no draft or hidden item's id reaches them.
  */
@@ -1312,7 +1404,7 @@ export async function staffLaunchPath(
   const { role } = viewer;
   if (role === 'STUDENT') {
     const learnerLink = { classroom_id: link.classroomId, classroom: { slug: link.classroomSlug } };
-    return itemPath(learnerLink, claims, db);
+    return (await resolveItem(learnerLink, claims, db)).path;
   }
   if (role === 'OWNER' || role === 'TEACHER' || role === 'ASSISTANT') {
     const sub = await staffItemSubpath(link.classroomId, claims, db);

@@ -661,6 +661,7 @@ model User {
   lti_course_links_test_student LtiCourseLink[]           @relation("LtiCourseLinkTestStudent")
   lti_classroom_identities      LtiClassroomIdentity[]
   lti_course_identities         LtiCourseIdentity[]
+  lti_grade_targets             LtiGradeTarget[]
   lti_launch_blocks             LtiLaunchBlock[]          @relation("LtiLaunchBlockUser")
   lti_launch_blocks_for         LtiLaunchBlock[]          @relation("LtiLaunchBlockFor")
   lti_launch_blocks_written     LtiLaunchBlock[]          @relation("LtiLaunchBlockBy")
@@ -1359,6 +1360,8 @@ model Assignment {
   token_transactions   TokenTransaction[]
   // Students whose late penalty staff waived on this quiz (QUIZ only).
   quiz_late_waivers    QuizLateWaiver[]
+  // LMS items (LTI) this assignment's grade is posted to.
+  lti_grade_targets    LtiGradeTarget[]
 
   @@unique([repository_id, title])
   @@index([repository_id])
@@ -2164,6 +2167,7 @@ model Page {
   site_home_for      ClassroomSite[]         @relation("SiteHomePage")
   section_checks     PageSectionCheck[]
   section_unlocks    PageSectionUnlock[]
+  lti_grade_targets  LtiGradeTarget[]
   comment_threads    PageCommentThread[]
   lexicon_term_uses  LexiconTermUse[]
 
@@ -3781,6 +3785,7 @@ model LtiCourseLink {
   approved_by_user  User?               @relation("LtiCourseLinkApprovedBy", fields: [approved_by], references: [id], onDelete: SetNull)
   test_student      User?               @relation("LtiCourseLinkTestStudent", fields: [test_student_id], references: [id], onDelete: SetNull)
   course_identities LtiCourseIdentity[]
+  grade_targets     LtiGradeTarget[]
   sessions          Session[]
 
   @@index([classroom_id])
@@ -3824,6 +3829,43 @@ model LtiCourseIdentity {
   @@unique([course_link_id, user_key])
   @@index([user_id])
   @@map("lti_course_identities")
+}
+
+/// Where a learner's score on one LMS item goes: the line item of the resource
+/// link they launched, for their LMS user (`lms_user_id` is the launch's `sub`,
+/// the AGS userId). Written by the launch (unique on the LMS user key and the
+/// resource link); a score posts only for a target. The item is the assignment
+/// or page the launch resolved, exactly one of the two (CHECK
+/// `lti_grade_targets_one_item`). Deleted with its course link, user or item.
+model LtiGradeTarget {
+  id               String    @id @default(uuid())
+  user_id          String
+  user_key         String
+  lms_user_id      String
+  course_link_id   String
+  resource_link_id String
+  /// The resource link's line item (on the install's API origin only).
+  lineitem_url     String
+  assignment_id    String?
+  page_id          String?
+  /// The last score posted (0-100), null until one is, and after a cleared one.
+  last_score_sent  Float?
+  /// When the last score (or clear) was computed: an older run never overwrites it.
+  last_sent_at     DateTime?
+  created_at       DateTime  @default(now())
+  updated_at       DateTime  @default(now()) @updatedAt
+
+  user        User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  course_link LtiCourseLink @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
+  assignment  Assignment?   @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  page        Page?         @relation(fields: [page_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_key, resource_link_id])
+  @@index([assignment_id, user_id])
+  @@index([page_id, user_id])
+  @@index([user_id])
+  @@index([course_link_id])
+  @@map("lti_grade_targets")
 }
 
 /// A staff removal's block on launches into a classroom: one row for the user

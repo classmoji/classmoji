@@ -236,6 +236,11 @@ const TASKS: Record<string, TaskEntry> = {
   calculate_repo_contributions: exempt(DERIVED),
   'refresh-repo-analytics': exempt(DERIVED),
   'refresh-repo-analytics-repo': exempt(DERIVED),
+  // A score it posted to an LMS line item (LTI_GRADE / UPDATE, the student's id).
+  'lti-grade-sync': system('syncGradePair', `${SERVICES}/ltiPassback.service.ts`),
+  'lti-grade-sync-fanout': exempt(
+    'changes nothing: it queues lti-grade-sync runs in batches, and each writes its own rows'
+  ),
   send_email: exempt('sends email; marks its own delivery state'),
   send_batch_email: exempt('sends email; marks its own delivery state'),
   quiz_regrade_resolved: exempt('sends the resolution email; the resolution is recorded'),

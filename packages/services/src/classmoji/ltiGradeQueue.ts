@@ -1,0 +1,217 @@
+/**
+ * Queueing the LMS grade passback: every path that changes what a student's
+ * gradebook cell (or a page's completion) would be calls one of these after
+ * its write has committed. They only queue: the `lti-grade-sync` task reads
+ * the score when it runs, so the latest state is what reaches the LMS, and a
+ * burst of changes to one (item, student) pair is one debounced run.
+ *
+ * A pair is an assignment or a page with one student. Only pairs that have an
+ * LMS grade target (a learner launched that item from an LMS whose launch
+ * named a line item) are queued; a classroom with no LMS link costs one
+ * indexed read and nothing else.
+ *
+ * Nothing here throws to its caller: a failed queue costs one stale LMS score
+ * until the pair's next change, never the grade write that called it.
+ *
+ * Payloads carry ids only. This module is light on purpose (Prisma and the
+ * Trigger client): the services that call it are imported everywhere.
+ */
+
+import getPrisma from '@classmoji/database';
+import type { Prisma } from '@classmoji/database/client';
+import { reportError } from '@classmoji/utils/error-report';
+import { tasks } from '@trigger.dev/sdk';
+import { isTriggerConfigured } from '../helper/triggerConfig.ts';
+
+export const LTI_GRADE_SYNC_TASK_ID = 'lti-grade-sync';
+export const LTI_GRADE_FANOUT_TASK_ID = 'lti-grade-sync-fanout';
+
+/** One (item, student) pair: what one sync run posts. */
+export type GradePair = { assignmentId: string; userId: string } | { pageId: string; userId: string };
+
+/**
+ * The pairs a change touches. `classroomId` covers every assignment target of
+ * the classroom (a scale or late-penalty change); pages are never in it.
+ */
+export type GradeSyncScope =
+  | { assignmentId: string; userIds?: string[] }
+  | { quizId: string; userIds?: string[] }
+  | { classroomId: string; userIds?: string[] }
+  | { pageId: string; userIds: string[] };
+
+/** Up to this many pairs are triggered here; more go through the fan-out task. */
+export const DIRECT_PAIR_LIMIT = 25;
+/** The quiet time a pair waits for more changes before its run starts. */
+export const SYNC_DEBOUNCE_DELAY = '5s';
+/** The longest a stream of changes can push a pair's run back. */
+export const SYNC_DEBOUNCE_MAX_DELAY = '1m';
+
+export const pairKey = (pair: GradePair): string =>
+  'assignmentId' in pair ? `a:${pair.assignmentId}:${pair.userId}` : `p:${pair.pageId}:${pair.userId}`;
+
+/**
+ * The trigger options of one pair's run: a trailing debounce per pair (a burst
+ * posts once), and the pair as the concurrency key on a queue of one, so two
+ * runs of a pair never overlap and the later one reads the later state.
+ */
+export const syncTriggerOptions = (pair: GradePair) => ({
+  concurrencyKey: pairKey(pair),
+  debounce: {
+    key: `lti-grade:${pairKey(pair)}`,
+    delay: SYNC_DEBOUNCE_DELAY,
+    maxDelay: SYNC_DEBOUNCE_MAX_DELAY,
+    mode: 'trailing' as const,
+  },
+});
+
+/** The grade targets a scope names. */
+export function scopeWhere(scope: GradeSyncScope): Prisma.LtiGradeTargetWhereInput {
+  const users = scope.userIds ? { user_id: { in: [...new Set(scope.userIds)] } } : {};
+  if ('pageId' in scope) return { page_id: scope.pageId, ...users };
+  if ('assignmentId' in scope) return { assignment_id: scope.assignmentId, ...users };
+  if ('quizId' in scope) {
+    return { assignment: { quiz_id: scope.quizId }, ...users };
+  }
+  return {
+    assignment_id: { not: null },
+    course_link: { classroom_id: scope.classroomId },
+    ...users,
+  };
+}
+
+type TargetRow = { assignment_id: string | null; page_id: string | null; user_id: string };
+
+const toPair = (row: TargetRow): GradePair =>
+  row.assignment_id
+    ? { assignmentId: row.assignment_id, userId: row.user_id }
+    : { pageId: row.page_id!, userId: row.user_id };
+
+/** The distinct pairs of a scope, at most `take`. */
+export async function pairsFor(
+  scope: GradeSyncScope,
+  { take, db = getPrisma() }: { take?: number; db?: Pick<ReturnType<typeof getPrisma>, 'ltiGradeTarget'> } = {}
+): Promise<GradePair[]> {
+  if (scope.userIds && scope.userIds.length === 0) return [];
+  const rows = await db.ltiGradeTarget.findMany({
+    where: scopeWhere(scope),
+    distinct: ['assignment_id', 'page_id', 'user_id'],
+    select: { assignment_id: true, page_id: true, user_id: true },
+    orderBy: [{ assignment_id: 'asc' }, { page_id: 'asc' }, { user_id: 'asc' }],
+    ...(take ? { take } : {}),
+  });
+  return rows.map(toPair);
+}
+
+/** The Trigger client calls, injectable for tests. */
+export interface QueueDeps {
+  configured?: () => boolean;
+  trigger?: (id: string, payload: unknown, options: Record<string, unknown>) => Promise<unknown>;
+  db?: Pick<ReturnType<typeof getPrisma>, 'ltiGradeTarget'>;
+}
+
+const defaultTrigger: NonNullable<QueueDeps['trigger']> = (id, payload, options) =>
+  tasks.trigger(id, payload as never, options as never);
+
+/**
+ * Queue a sync of every pair `scope` names that has a grade target: each pair
+ * directly when there are few, else one fan-out run that queues them all.
+ * Never throws.
+ */
+export async function queueGradeSync(scope: GradeSyncScope, deps: QueueDeps = {}): Promise<void> {
+  const configured = deps.configured ?? isTriggerConfigured;
+  const trigger = deps.trigger ?? defaultTrigger;
+  try {
+    if (!configured()) return;
+    const pairs = await pairsFor(scope, { take: DIRECT_PAIR_LIMIT + 1, db: deps.db });
+    if (pairs.length === 0) return;
+    if (pairs.length <= DIRECT_PAIR_LIMIT) {
+      await Promise.all(
+        pairs.map(pair => trigger(LTI_GRADE_SYNC_TASK_ID, pair, syncTriggerOptions(pair)))
+      );
+      return;
+    }
+    await trigger(LTI_GRADE_FANOUT_TASK_ID, scope, {
+      debounce: {
+        key: `lti-grade-fanout:${scopeKey(scope)}`,
+        delay: SYNC_DEBOUNCE_DELAY,
+        maxDelay: SYNC_DEBOUNCE_MAX_DELAY,
+        mode: 'trailing',
+      },
+    });
+  } catch (error) {
+    reportError(error, { surface: 'lti.grade_queue' });
+  }
+}
+
+/** A stable key for a scope (its kind, id and sorted users), bounded for Trigger's 512 characters. */
+function scopeKey(scope: GradeSyncScope): string {
+  const [kind, id] =
+    'pageId' in scope
+      ? ['p', scope.pageId]
+      : 'assignmentId' in scope
+        ? ['a', scope.assignmentId]
+        : 'quizId' in scope
+          ? ['q', scope.quizId]
+          : ['c', scope.classroomId];
+  const users = scope.userIds ? [...new Set(scope.userIds)].sort().join(',') : '*';
+  const key = `${kind}:${id}:${users}`;
+  return key.length <= 400 ? key : `${kind}:${id}:${users.length}:${hash(users)}`;
+}
+
+function hash(value: string): string {
+  let h = 0;
+  for (let i = 0; i < value.length; i++) h = (Math.imul(h, 31) + value.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/**
+ * The scopes of submissions (`GitRepoAssignment` ids): each one's assignment
+ * with the students it counts for (the repo's student, or its team's current
+ * members). Read before a delete; queue the scopes after it.
+ */
+export async function submissionScopes(
+  gitRepoAssignmentIds: string[],
+  db: Pick<ReturnType<typeof getPrisma>, 'gitRepoAssignment'> = getPrisma()
+): Promise<GradeSyncScope[]> {
+  const ids = [...new Set(gitRepoAssignmentIds.filter(Boolean))];
+  if (ids.length === 0) return [];
+  const rows = await db.gitRepoAssignment.findMany({
+    where: { id: { in: ids } },
+    select: {
+      assignment_id: true,
+      git_repo: {
+        select: {
+          student_id: true,
+          team: { select: { memberships: { select: { user_id: true } } } },
+        },
+      },
+    },
+  });
+  const byAssignment = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const users = byAssignment.get(row.assignment_id) ?? new Set<string>();
+    if (row.git_repo.student_id) users.add(row.git_repo.student_id);
+    for (const m of row.git_repo.team?.memberships ?? []) users.add(m.user_id);
+    byAssignment.set(row.assignment_id, users);
+  }
+  return [...byAssignment].map(([assignmentId, users]) => ({ assignmentId, userIds: [...users] }));
+}
+
+/** Queue a list of scopes. Never throws. */
+export async function queueScopes(scopes: GradeSyncScope[], deps: QueueDeps = {}): Promise<void> {
+  await Promise.all(scopes.map(scope => queueGradeSync(scope, deps)));
+}
+
+/** Queue the pairs of submissions (`GitRepoAssignment` ids) that changed. Never throws. */
+export async function queueSubmissionSync(
+  gitRepoAssignmentIds: string | string[],
+  deps: QueueDeps = {}
+): Promise<void> {
+  try {
+    if (!(deps.configured ?? isTriggerConfigured)()) return;
+    const ids = Array.isArray(gitRepoAssignmentIds) ? gitRepoAssignmentIds : [gitRepoAssignmentIds];
+    await queueScopes(await submissionScopes(ids), deps);
+  } catch (error) {
+    reportError(error, { surface: 'lti.grade_queue' });
+  }
+}

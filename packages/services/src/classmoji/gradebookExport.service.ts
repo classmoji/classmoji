@@ -1,9 +1,4 @@
-import {
-  calculateAssignmentGrade,
-  calculateStudentFinalGrade,
-  finalStudentGrade,
-  gradedItemValue,
-} from '@classmoji/utils';
+import { calculateStudentFinalGrade, finalStudentGrade, gradebookCellValue } from '@classmoji/utils';
 import type { GitRepo, GitRepoAssignment, OrganizationSettings } from '@classmoji/utils';
 
 import { findRepositoriesPerStudent } from './user.service.ts';
@@ -110,15 +105,16 @@ export const buildGradebookExport = async (classroom: {
     const items = quizItems.get(student.id) ?? [];
 
     const grades = columns.map(assignment => {
-      if (assignment.type === 'QUIZ') {
-        const item = items.find(i => i.assignment_id === assignment.id);
-        const value = item ? gradedItemValue(item) : null;
-        return value === null ? null : round1(value);
-      }
-      const submission = submissionFor(repos, assignment.id);
-      const value = submission
-        ? calculateAssignmentGrade(submission as GitRepoAssignment, emojiMappings, settings)
-        : null;
+      const value = gradebookCellValue({
+        type: assignment.type,
+        item: items.find(i => i.assignment_id === assignment.id),
+        submission:
+          assignment.type === 'REPO'
+            ? (submissionFor(repos, assignment.id) as GitRepoAssignment | undefined)
+            : null,
+        emojiMappings,
+        settings,
+      });
       return value === null ? null : round1(value);
     });
 
