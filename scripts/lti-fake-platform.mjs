@@ -86,7 +86,8 @@
  * coursera; the product family code it sends), --refuse <sub> (repeatable),
  * --fail-scores <n>. Options (seed): the same
  * --client, --deployment, --course and --kind, plus --owner <user id> (the
- * classroom's first owner when left out).
+ * classroom's first owner when left out) and --mode (lms_only | classmoji;
+ * classmoji needs --kind canvas; a classroom that has a mode keeps it).
  *
  * Only for local testing: it signs whatever you ask it to.
  */
@@ -459,9 +460,16 @@ function seedStatements(options) {
   }
   const kind = options.kind ?? 'other';
   if (!(kind in FAMILY)) throw new Error(`unknown --kind ${kind}`);
+  // The classroom's learner accounts; a classroom that already has a mode keeps it.
+  const mode = options.mode ?? 'lms_only';
+  if (mode !== 'lms_only' && mode !== 'classmoji') throw new Error(`unknown --mode ${mode}`);
+  if (mode === 'classmoji' && kind !== 'canvas') {
+    throw new Error('--mode classmoji needs --kind canvas');
+  }
   return {
     issuer,
     kind,
+    mode,
     clientId: options.client ?? 'fake-client',
     deploymentId: options.deployment ?? 'fake-deployment',
     course: options.course ?? 'fake-course',
@@ -503,8 +511,8 @@ INSERT INTO lti_platforms (id, name, issuer, auth_url, keys_url, api_origin, tok
 INSERT INTO lti_installs (id, platform_id, client_id, deployment_id, registered_by, proven_at, approved_at, prerollout_user_keys)
   VALUES ('${installId}', '${platformId}', '${s.clientId}', '${s.deploymentId}', '<owner id>', now(), now(), ARRAY[${keys.map(k => `'${k}'`).join(', ')}]);
 INSERT INTO lti_course_links (id, install_id, platform_id, course_key, classroom_id, bound_by, approved_at, learner_accounts)
-  VALUES ('${randomUUID()}', '${installId}', '${platformId}', '${s.course}', '<classroom id>', '<owner id>', now(), 'lms_only');
-UPDATE classrooms SET lti_learner_accounts = 'lms_only' WHERE id = '<classroom id>' AND lti_learner_accounts IS NULL;`);
+  VALUES ('${randomUUID()}', '${installId}', '${platformId}', '${s.course}', '<classroom id>', '<owner id>', now(), '${s.mode}');
+UPDATE classrooms SET lti_learner_accounts = '${s.mode}' WHERE id = '<classroom id>' AND lti_learner_accounts IS NULL;`);
     return;
   }
 
@@ -549,12 +557,13 @@ UPDATE classrooms SET lti_learner_accounts = 'lms_only' WHERE id = '<classroom i
     );
     await client.query(
       `INSERT INTO lti_course_links (id, install_id, platform_id, course_key, classroom_id, bound_by, approved_at, learner_accounts)
-       VALUES ($1, $2, $3, $4, $5, $6, now(), 'lms_only')`,
-      [randomUUID(), installId, id, s.course, classroomId, ownerId]
+       VALUES ($1, $2, $3, $4, $5, $6, now(), $7::"LtiLearnerAccounts")`,
+      [randomUUID(), installId, id, s.course, classroomId, ownerId, s.mode]
     );
     await client.query(
-      `UPDATE classrooms SET lti_learner_accounts = 'lms_only' WHERE id = $1 AND lti_learner_accounts IS NULL`,
-      [classroomId]
+      `UPDATE classrooms SET lti_learner_accounts = $2::"LtiLearnerAccounts"
+       WHERE id = $1 AND lti_learner_accounts IS NULL`,
+      [classroomId, s.mode]
     );
     await client.query('COMMIT');
     console.log(
