@@ -79,10 +79,10 @@ describe('generateAssistantWeekSummary', () => {
     const { clauses } = generate(
       [],
       [],
-      [event({ title: 'Midterm', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' })]
+      [event({ title: 'Midterm: Loops', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' })]
     );
-    const clause = clauses.find(c => text(c).includes('quiz'))!;
-    expect(text(clause)).toBe("There's a quiz on Midterm today in class.");
+    const clause = clauses.find(c => text(c).includes('midterm'))!;
+    expect(text(clause)).toBe("There's a midterm on Loops today in class.");
     expect(clause.chip).toBeNull();
   });
 
@@ -143,5 +143,11 @@ describe('generateAssistantWeekSummary', () => {
   it('omits "all caught up" when the queue itself has work', () => {
     const { clauses } = generate([queueItem()], [], [], true);
     expect(clauses.some(c => text(c).includes('caught up'))).toBe(false);
+  });
+
+  it('omits "all caught up" when the queue is empty but a regrade request of this grader\'s own is still open', () => {
+    const { clauses } = generate([], [regradeItem()], [], true);
+    expect(clauses.some(c => text(c).includes('caught up'))).toBe(false);
+    expect(clauses.some(c => text(c).includes('open regrade request'))).toBe(true);
   });
 });

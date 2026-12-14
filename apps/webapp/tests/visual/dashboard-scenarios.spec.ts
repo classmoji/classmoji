@@ -104,6 +104,8 @@ const SCENARIOS: ScenarioSpec[] = [
     checks: () => ({ expect: ['Linked Lists'] }) },
   { name: 'lecture-assessment-same-day', roles: ['owner', 'teacher', 'assistant', 'student'],
     checks: () => ({ expect: ['Recursion', 'Recursion and Backtracking'] }) },
+  { name: 'generic-titles', roles: ['owner', 'teacher', 'assistant', 'student'],
+    checks: () => ({ expect: ['Class', 'final exam'] }) },
   { name: 'lecture-today', roles: ['student', 'assistant'],
     checks: () => ({ expect: ['Binary Trees'] }) },
   { name: 'lecture-tomorrow', roles: ['student', 'assistant'],

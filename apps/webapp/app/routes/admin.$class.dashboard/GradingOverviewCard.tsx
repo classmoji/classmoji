@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { IconChecklist } from '@tabler/icons-react';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import ListRow from '~/components/ui/lists/ListRow';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
@@ -60,6 +61,7 @@ const NeedsGradingPanel = ({
             caption={`${Math.round(item.progress)}% graded`}
             action={
               <Link to={gradingHref} className={rowActionLinkClass}>
+                <IconChecklist size={17} />
                 <span>Grade</span>
               </Link>
             }

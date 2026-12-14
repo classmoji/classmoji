@@ -170,6 +170,83 @@ describe('generateWeekSummary — assessment callout', () => {
     expect(text(result.clauses[0])).toBe('Later this week, there’s a quiz on Trees & Traversal.');
   });
 
+  it('pulls a recognized label off the title so the sentence says "a midterm" instead of "a quiz", and drops the label from the bolded title', () => {
+    const result = generateWeekSummary(
+      [],
+      [],
+      [
+        event({
+          title: 'Midterm: Loops & Recursion',
+          event_type: 'ASSESSMENT',
+          start_time: '2026-12-01T18:00:00',
+        }),
+      ],
+      [],
+      NOW
+    );
+    expect(text(result.clauses[0])).toBe("There's a midterm on Loops & Recursion today in class.");
+  });
+
+  it('recognizes "Final Exam", "Exam" (with "an"), and "Test" labels too', () => {
+    const finalExam = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Final Exam: Everything', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(finalExam.clauses[0])).toBe("There's a final exam on Everything today in class.");
+
+    const exam = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Exam: Everything', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(exam.clauses[0])).toBe("There's an exam on Everything today in class.");
+
+    const test = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Test - Everything', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(test.clauses[0])).toBe("There's a test on Everything today in class.");
+  });
+
+  it('falls back to "a quiz" and the title as given when no recognized label is found', () => {
+    const result = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Loops & Recursion', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(result.clauses[0])).toBe("There's a quiz on Loops & Recursion today in class.");
+  });
+
+  it('drops "on <title>" when an assessment title is nothing but a recognized label (e.g. "Midterm 1", "Final Exam") — no topic to name', () => {
+    const midterm = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Midterm 1', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(midterm.clauses[0])).toBe("There's a midterm today in class.");
+
+    const finalExam = generateWeekSummary(
+      [],
+      [],
+      [event({ title: 'Final Exam', event_type: 'ASSESSMENT', start_time: '2026-12-04T18:00:00' })],
+      [],
+      NOW
+    );
+    expect(text(finalExam.clauses[0])).toBe('Later this week, there’s a final exam.');
+  });
+
   it('has no chip — no study-guide link field exists on an assessment event today', () => {
     const result = generateWeekSummary(
       [],

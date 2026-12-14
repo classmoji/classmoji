@@ -7,7 +7,7 @@ import {
   IconEyeOff,
   IconFileText,
   IconFolder,
-  IconListCheck,
+  IconLockOpen,
 } from '@tabler/icons-react';
 import { Panel } from '@classmoji/ui-components';
 import type { PillHue } from '@classmoji/ui-components';
@@ -93,7 +93,7 @@ const ContentCardView = ({
       <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
         <div className="flex items-center gap-1.5">
           <span className={cardLabelClass(meta.hue)}>
-            <MeetingIcon size={12} strokeWidth={2.5} />
+            <MeetingIcon size={14} strokeWidth={2.5} />
             {cap(card.meetingType.toLowerCase())}
           </span>
           <span className="text-xs text-ink-3">•</span>
@@ -122,7 +122,7 @@ const ContentCardView = ({
     return (
       <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
         <span className={cardLabelClass('honey')}>
-          <IconClipboardCheck size={12} strokeWidth={2.5} />
+          <IconClipboardCheck size={14} strokeWidth={2.5} />
           Assessment
         </span>
         <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
@@ -166,7 +166,7 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
     return (
       <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
         <span className={cardLabelClass('rose')}>
-          <IconAlarm size={12} strokeWidth={2.5} />
+          <IconAlarm size={14} strokeWidth={2.5} />
           Due
         </span>
         {card.href ? (
@@ -200,7 +200,7 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
     return (
       <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
         <span className={cardLabelClass('indigo')}>
-          <IconListCheck size={12} strokeWidth={2.5} />
+          <IconLockOpen size={14} strokeWidth={2.5} />
           Out
         </span>
         {card.href ? (
@@ -247,7 +247,7 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
   return (
     <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
       <span className={cardLabelClass('amber')}>
-        <IconEyeOff size={12} strokeWidth={2.5} />
+        <IconEyeOff size={14} strokeWidth={2.5} />
         Not published
       </span>
       {card.href ? (

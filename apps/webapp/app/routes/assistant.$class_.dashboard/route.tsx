@@ -25,7 +25,7 @@ import {
 } from '~/components/features/dashboard/daybook/daybook';
 import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
-import { generateAssistantWeekSummary } from './assistantWeekSummary';
+import { generateAssistantWeekSummary, type AssistantRegradeRequestItem } from './assistantWeekSummary';
 import GradingQueueCard, { type GradingQueueItem } from './GradingQueueCard';
 import MyGradingActivityCard, { type GradedItem } from './MyGradingActivityCard';
 
@@ -41,6 +41,8 @@ interface DashboardData {
   queue: GradingQueueItem[];
   graded: GradedItem[];
   regradeRequests: StaffRegradeRequestItem[];
+  /** Open regrade requests on this grader's own assigned repo assignments only — a quiz request has no assigned grader, so none ever land here (see `ownOpenRegradeRequests`'s own comment). */
+  ownOpenRegradeRequests: AssistantRegradeRequestItem[];
   hasPastDueAssignment: boolean;
 }
 
@@ -186,6 +188,21 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       studentName: r.student?.name ?? null,
     }));
 
+    // This grader's own open regrade requests — a REPO request on an
+    // assignment they're an assigned grader for. A quiz request has no
+    // assigned-grader concept at all (no `GitRepoAssignmentGrader`-style
+    // row), so it never narrows to one assistant and is left out here; it
+    // still counts in `regradeRequests` above, for the panel every teaching-
+    // team role sees. Powers both the week-summary's "on your assignments"
+    // callout and the "all caught up" suppression below — a grader isn't
+    // caught up while a request of their own is still open.
+    const assignedRepoAssignmentIds = new Set(
+      assignedGraderItems.map(item => item.git_repo_assignment.id)
+    );
+    const ownOpenRegradeRequests: AssistantRegradeRequestItem[] = allRequests
+      .filter(r => r.git_repo_assignment_id && assignedRepoAssignmentIds.has(r.git_repo_assignment_id))
+      .map(r => ({ id: r.id, createdAt: r.created_at }));
+
     // Whether the "all caught up" clause can claim anything — a published
     // assignment's deadline has already passed, so there was something to
     // grade at all (an empty queue before any deadline has nothing to be
@@ -205,6 +222,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       queue,
       graded,
       regradeRequests,
+      ownOpenRegradeRequests,
       hasPastDueAssignment,
     };
   })();
@@ -240,7 +258,7 @@ const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {
                       title: q.title,
                       lastTouchedAt: q.lastTouchedAt,
                     })),
-                    d.regradeRequests.map(r => ({ id: r.id, createdAt: r.createdAt })),
+                    d.ownOpenRegradeRequests,
                     d.weekEvents,
                     gradingHref,
                     regradeRequestsHref,

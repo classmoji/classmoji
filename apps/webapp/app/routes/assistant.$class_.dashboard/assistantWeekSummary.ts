@@ -55,7 +55,8 @@ export const generateAssistantWeekSummary = (
   // `~/utils/gradingNeedsAttention`). An empty queue is itself worth a
   // clause, but only once the class has had something due to grade — a
   // brand-new class with no past deadline hasn't earned "all caught up", it
-  // simply has nothing yet.
+  // simply has nothing yet. An open regrade request of this grader's own
+  // also blocks it, same as the owner/teacher summary.
   if (queue.length > 0) {
     candidates.push({
       segments: [
@@ -65,7 +66,7 @@ export const generateAssistantWeekSummary = (
       ],
       chip: { label: 'Open grading queue', href: gradingHref },
     });
-  } else if (hasPastDueAssignment) {
+  } else if (hasPastDueAssignment && openRegradeRequests.length === 0) {
     candidates.push({
       segments: [plain("You're all caught up on grading—nice job! ✨")],
       chip: null,

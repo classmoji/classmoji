@@ -493,6 +493,22 @@ async function scenarioLectureAssessmentSameDay(classroom, users) {
   await createEvent(classroom.id, users.ta.id, { title: 'Recursion and Backtracking', event_type: 'ASSESSMENT', ...dayAssess, location: 'Room 101' });
 }
 
+/**
+ * 4b. Generic, non-descriptive titles with no real "topic" in them at all
+ * ("Class", "Final Exam") — the lead sentence and the assessment callout
+ * must still read naturally with nothing to bold: "We're covering Class
+ * today in class." and "Later this week, there's a final exam." (not
+ * "...there's a quiz on Final Exam", which would name the label twice).
+ */
+async function scenarioGenericTitles(classroom, users) {
+  await resetScenarioClassroom(classroom.id);
+  await createEvent(classroom.id, users.ta.id, { title: 'Class', event_type: 'LECTURE', ...atHour(todayMidnight(), 10, 90), location: 'Room 101' });
+  const week = startOfWeek();
+  const endOfWeek = new Date(week.getTime() + 6 * DAY);
+  const target = new Date(Math.min(daysFromNow(3).getTime(), endOfWeek.getTime()));
+  await createEvent(classroom.id, users.ta.id, { title: 'Final Exam', event_type: 'ASSESSMENT', ...atHour(target, 14, 60), location: 'Room 101' });
+}
+
 /** 5a/5b/5c. Lecture today / only tomorrow / only later this week. */
 async function scenarioLectureToday(classroom, users) {
   await resetScenarioClassroom(classroom.id);
@@ -851,6 +867,7 @@ const SCENARIOS = {
   'owner-banners': { fn: scenarioOwnerBanners, classroom: 'dedicated' },
   'dense-week': { fn: scenarioDenseWeek, classroom: 'scenario' },
   'lecture-assessment-same-day': { fn: scenarioLectureAssessmentSameDay, classroom: 'scenario' },
+  'generic-titles': { fn: scenarioGenericTitles, classroom: 'scenario' },
   'lecture-today': { fn: scenarioLectureToday, classroom: 'scenario' },
   'lecture-tomorrow': { fn: scenarioLectureTomorrow, classroom: 'scenario' },
   'lecture-later-this-week': { fn: scenarioLectureLaterThisWeek, classroom: 'scenario' },

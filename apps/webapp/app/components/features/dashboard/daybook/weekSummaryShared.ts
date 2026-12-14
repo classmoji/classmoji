@@ -75,6 +75,44 @@ export const weekMeetingClause = (
 };
 
 /**
+ * The schema has one ASSESSMENT event type — "quiz", "midterm", "final" and
+ * "test" are not distinct kinds, only words an instructor puts in the
+ * title (as `dev-seed-dashboard-events.js`'s own "Midterm: Loops &
+ * Recursion" does). Pulling a recognized label off the front lets the
+ * sentence say "there's a midterm on X" instead of repeating the word in
+ * both the sentence and the bolded title ("there's a quiz on Midterm: X").
+ * A title that's nothing but the label itself ("Midterm 1", "Final Exam",
+ * with no topic after a separator) gets `topic: null` — the sentence then
+ * drops "on <title>" entirely rather than naming the label twice ("there's
+ * a quiz on Midterm 1"). No label recognized at all (most titles don't
+ * carry one) falls back to "a quiz" and the title exactly as given — the
+ * original, unconditional wording.
+ */
+const ASSESSMENT_LABELS: Record<string, string> = {
+  quiz: 'a quiz',
+  midterm: 'a midterm',
+  'final exam': 'a final exam',
+  final: 'a final',
+  exam: 'an exam',
+  test: 'a test',
+};
+const ASSESSMENT_LABEL_PATTERN =
+  /^(quiz|midterm|final exam|final|exam|test)\s*\d*\s*[:\-–—]\s*(.+)$/i;
+const ASSESSMENT_BARE_LABEL_PATTERN = /^(quiz|midterm|final exam|final|exam|test)\s*\d*\s*$/i;
+
+const parseAssessmentTitle = (title: string): { article: string; topic: string | null } => {
+  const labeled = title.match(ASSESSMENT_LABEL_PATTERN);
+  if (labeled) {
+    return { article: ASSESSMENT_LABELS[labeled[1].toLowerCase()] ?? 'a quiz', topic: labeled[2].trim() };
+  }
+  const bare = title.match(ASSESSMENT_BARE_LABEL_PATTERN);
+  if (bare) {
+    return { article: ASSESSMENT_LABELS[bare[1].toLowerCase()] ?? 'a quiz', topic: null };
+  }
+  return { article: 'a quiz', topic: title };
+};
+
+/**
  * Upcoming-assessment callout: the nearest ASSESSMENT event from today
  * through the end of the week, always with the "there's a quiz on X"
  * framing, never folded into the lead sentence. Every role's summary that
@@ -96,11 +134,20 @@ export const assessmentClause = (
     })
     .sort((a, b) => dayjs(a.start_time).valueOf() - dayjs(b.start_time).valueOf())[0];
   if (!assessment) return null;
+  const { article, topic } = parseAssessmentTitle(assessment.title);
   const isToday = dayOf(assessment.start_time).isSame(today, 'day');
+  if (topic === null) {
+    return {
+      segments: isToday
+        ? [plain(`There's ${article} today in class.`)]
+        : [plain(`Later this week, there’s ${article}.`)],
+      chip: null,
+    };
+  }
   return {
     segments: isToday
-      ? [plain("There's a quiz on "), strong(assessment.title), plain(' today in class.')]
-      : [plain('Later this week, there’s a quiz on '), strong(assessment.title), plain('.')],
+      ? [plain(`There's ${article} on `), strong(topic), plain(' today in class.')]
+      : [plain(`Later this week, there’s ${article} on `), strong(topic), plain('.')],
     chip: null,
   };
 };

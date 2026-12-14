@@ -79,28 +79,36 @@ describe('generateStaffWeekSummary', () => {
 
   it('includes an assessment callout, no chip, same copy as the student summary', () => {
     const { clauses } = generate(0, 0, null, [
-      event({ title: 'Midterm', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' }),
+      event({ title: 'Midterm: Loops', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' }),
     ]);
-    const clause = clauses.find(c => text(c).includes('quiz'))!;
-    expect(text(clause)).toBe("There's a quiz on Midterm today in class.");
+    const clause = clauses.find(c => text(c).includes('midterm'))!;
+    expect(text(clause)).toBe("There's a midterm on Loops today in class.");
     expect(clause.chip).toBeNull();
   });
 
   it('phrases a later-in-week assessment as "Later this week"', () => {
     const { clauses } = generate(0, 0, null, [
-      event({ title: 'Midterm', event_type: 'ASSESSMENT', start_time: '2026-12-04T14:00:00' }),
+      event({ title: 'Midterm: Loops', event_type: 'ASSESSMENT', start_time: '2026-12-04T14:00:00' }),
     ]);
-    const clause = clauses.find(c => text(c).includes('quiz'))!;
-    expect(text(clause)).toBe('Later this week, there’s a quiz on Midterm.');
+    const clause = clauses.find(c => text(c).includes('midterm'))!;
+    expect(text(clause)).toBe('Later this week, there’s a midterm on Loops.');
+  });
+
+  it('drops "on <title>" when an assessment title is nothing but the label itself (no topic)', () => {
+    const { clauses } = generate(0, 0, null, [
+      event({ title: 'Midterm 1', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' }),
+    ]);
+    const clause = clauses.find(c => text(c).includes('midterm'))!;
+    expect(text(clause)).toBe("There's a midterm today in class.");
   });
 
   it('puts the assessment callout right after the lead sentence, before needs-attention', () => {
     const { clauses } = generate(5, 0, null, [
       event({ title: 'Week 1 Lecture', start_time: '2026-12-01T10:00:00' }),
-      event({ title: 'Midterm', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' }),
+      event({ title: 'Midterm: Recursion', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' }),
     ]);
     expect(text(clauses[0])).toContain('Week 1 Lecture');
-    expect(text(clauses[1])).toContain('Midterm');
+    expect(text(clauses[1])).toContain('Recursion');
     expect(text(clauses[2])).toContain('submissions');
   });
 
@@ -165,6 +173,12 @@ describe('generateStaffWeekSummary', () => {
   it('omits "all caught up" when the queue itself has work', () => {
     const { clauses } = generate(2, 0, null, [], true);
     expect(clauses.some(c => text(c).includes('caught up'))).toBe(false);
+  });
+
+  it('omits "all caught up" when the queue is empty but a regrade request is still open', () => {
+    const { clauses } = generate(0, 1, null, [], true);
+    expect(clauses.some(c => text(c).includes('caught up'))).toBe(false);
+    expect(clauses.some(c => text(c).includes('open regrade request'))).toBe(true);
   });
 
   it('flags a draft linked to today\'s class, ranked right after the lead sentence', () => {
