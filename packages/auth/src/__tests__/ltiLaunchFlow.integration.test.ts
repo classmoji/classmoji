@@ -360,6 +360,25 @@ describe.skipIf(!RUN)('LTI launch against a fake platform (real database)', asyn
     );
     expect(decoyed.status).toBe(403);
 
+    // Still refused when the token cookie's value comes in double quotes,
+    // which better-auth drops before it reads the session.
+    const quotedCookie = jar
+      .header()
+      .replace(/(classmoji\.session_token=)([^;]+)/, (_m, name, value) => `${name}"${value}"`);
+    expect(quotedCookie).toContain('classmoji.session_token="');
+    const quoted = await auth.handler(
+      new Request(`${WEBAPP}/api/auth/update-user`, {
+        method: 'POST',
+        headers: {
+          cookie: quotedCookie,
+          'content-type': 'application/json',
+          origin: WEBAPP,
+        },
+        body: JSON.stringify({ name: 'x' }),
+      })
+    );
+    expect(quoted.status).toBe(403);
+
     // The classroom gate: its own classroom as STUDENT, never another.
     const { assertClassroomAccess } = await import('../server.ts');
     const own = await assertClassroomAccess({
