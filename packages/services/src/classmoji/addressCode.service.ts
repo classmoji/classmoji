@@ -17,14 +17,14 @@
  * user, address, new address, binding and the code itself, so a code never
  * passes for another purpose, user, address or browser.
  *
- * A check is ONE conditional UPDATE … RETURNING on the row: it counts the try
- * and compares the HMAC in the same statement, and only while fewer than five
- * tries were counted. Postgres re-checks `attempts < 5` on the locked row, so
- * parallel tries never get past five, and the fifth wrong try leaves the row
- * dead. A matching `consume` sets the count to 1000 (used); a `peek` counts
- * the try and leaves a matching row usable (registration's verify step); a
- * `read` counts only a wrong try (the support link's confirmation page, so
- * opening the link, however often, changes nothing).
+ * A check is ONE conditional UPDATE … RETURNING on the row: it compares the
+ * HMAC and counts a wrong try in the same statement, and only while fewer
+ * than five wrong tries were counted. Postgres re-checks `attempts < 5` on the
+ * locked row, so parallel wrong tries never get past five, and the fifth wrong
+ * try leaves the row dead. A right code uses no try: a matching `consume` sets
+ * the count to 1000 (used); a matching `peek` leaves the row as it was
+ * (registration's and settings' verify steps, and the support link's
+ * confirmation page, so opening the link, however often, changes nothing).
  *
  * The support confirmation link (`support-change`, apps/admin's Change
  * address): a 32-byte random token, stored the same way, for one user and one
@@ -249,25 +249,19 @@ async function ipMayTry(ip: string | null | undefined): Promise<boolean> {
 /**
  * The one conditional update of a check (see the module comment). Answers
  * whether the row's value matched; a missing, expired, used or dead row
- * answers false. `consume` marks a match used; `peek` leaves it usable and
- * counts the try; `read` leaves it as it was. A wrong try is always counted,
- * in the same statement.
+ * answers false. `consume` marks a match used; `peek` leaves a match as it
+ * was. A wrong try is always counted, in the same statement; a right one never.
  */
 async function tryRow(
   db: Pick<ReturnType<typeof getPrisma>, '$queryRaw'>,
   where: { identifier: string } | { id: string },
   expected: string,
-  mode: 'consume' | 'peek' | 'read'
+  mode: 'consume' | 'peek'
 ): Promise<boolean> {
   const now = new Date();
   const target =
     'id' in where ? Prisma.sql`id = ${where.id}` : Prisma.sql`identifier = ${where.identifier}`;
-  const onMatch =
-    mode === 'consume'
-      ? Prisma.sql`${USED}`
-      : mode === 'peek'
-        ? Prisma.sql`attempts + 1`
-        : Prisma.sql`attempts`;
+  const onMatch = mode === 'consume' ? Prisma.sql`${USED}` : Prisma.sql`attempts`;
   const rows = await db.$queryRaw<{ matched: boolean }[]>`
     UPDATE verifications
     SET attempts = CASE WHEN value = ${expected} THEN ${onMatch} ELSE attempts + 1 END,
@@ -382,9 +376,10 @@ export async function sendAddressCode(
 export type AddressCodeCheck = { ok: true } | { ok: false; reason: 'wrong' | 'too_many_tries' };
 
 /**
- * Checks `code` against `target`'s code: one try, counted on the row (and,
- * when wrong, toward the user's wrong tries; and toward `ip`'s tries before
- * it runs). `consume` uses a matching code up; `peek` leaves it usable.
+ * Checks `code` against `target`'s code. A wrong code is one try, counted on
+ * the row and toward the user's wrong tries; a right one uses none. Every
+ * check counts toward `ip`'s tries before it runs. `consume` uses a matching
+ * code up; `peek` leaves it usable.
  */
 export async function checkAddressCode(
   target: CodeTarget & { code: unknown; ip?: string | null; mode: 'consume' | 'peek' }
@@ -595,7 +590,7 @@ export async function describeSupportChange({
     prisma,
     { id: row.id },
     supportValue(userId, row.newAddress, token as string),
-    'read'
+    'peek'
   );
   return matched ? { ok: true, newAddress: row.newAddress } : { ok: false, reason: 'invalid' };
 }

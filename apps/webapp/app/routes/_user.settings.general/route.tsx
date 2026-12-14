@@ -178,8 +178,9 @@ export const action = async ({ request }: Route.ActionArgs) => {
         }
       : null;
 
-    // Each code is checked first (a try each), and only when both pass are
-    // they used up, so a mistyped second code does not cost the first.
+    // Each code is checked first (a wrong one is a try, a right one uses
+    // none), and only when both pass are they used up, so a mistyped second
+    // code does not cost the first.
     const newCheck = await checkAddressCode({ ...newCode, code: body.code, mode: 'peek' });
     if (!newCheck.ok) {
       return {

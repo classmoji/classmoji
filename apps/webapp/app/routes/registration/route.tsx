@@ -598,7 +598,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
     return data({ codeSent: true }, { headers: { 'Set-Cookie': setCookie } });
   }
 
-  // ── Check the code inline (a try; the code stays usable) ────────────────
+  // ── Check the code inline (a wrong code is a try; a right one stays usable)
   if (intent === 'verify-code') {
     if (!email) return { verifyError: addressCodeCheckMessage({ ok: false, reason: 'wrong' }) };
     const check = await checkAddressCode({

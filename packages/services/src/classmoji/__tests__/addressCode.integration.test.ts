@@ -4,8 +4,10 @@
  *
  *   - codes: 8 digits from the crypto source; stored only as the keyed HMAC;
  *     each purpose's email wording; a code for another user, purpose, address
- *     or browser fails; parallel wrong tries never pass five; used, expired or
- *     dead codes fail; `peek` leaves a code usable;
+ *     or browser fails; only a wrong check is a try, and a right code uses
+ *     none (four wrong, then the right one passes its peek and its consume);
+ *     the fifth wrong try kills it; parallel wrong tries never pass five;
+ *     used, expired or dead codes fail; `peek` leaves a code usable;
  *   - limits: sends per address and per user, wrong tries per user, tries per
  *     IP; a lab's worth of registrations from one IP stays under the ceiling;
  *   - better-auth's hash is the same keyed HMAC;
@@ -379,16 +381,87 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
       });
     });
 
-    it('a peek counts as a try: five peeks of the right code leave it dead', async () => {
+    it('a right code uses no try: any number of right peeks leave it usable', async () => {
       const u = await makeUser('peek-tries');
       const address = addr('peek-tries-new');
       await svc.sendAddressCode({ purpose: 'sign-up', userId: u, address, binding: B1 });
       const code = codeIn(lastMail().html);
       const base = { purpose: 'sign-up' as const, userId: u, address, binding: B1, code };
-      for (let i = 0; i < svc.ADDRESS_CODE_MAX_TRIES; i++) {
+      for (let i = 0; i < svc.ADDRESS_CODE_MAX_TRIES * 2; i++) {
         expect(await svc.checkAddressCode({ ...base, mode: 'peek' })).toEqual({ ok: true });
       }
-      expect(await svc.checkAddressCode({ ...base, mode: 'consume' })).toEqual({
+      expect((await rowsOf(u))[0].attempts).toBe(0);
+      expect(await svc.checkAddressCode({ ...base, mode: 'consume' })).toEqual({ ok: true });
+    });
+
+    it('after four wrong tries a right code still passes, and saves (peek, then consume)', async () => {
+      const u = await makeUser('four-wrong');
+      const address = addr('four-wrong-new');
+      await svc.sendAddressCode({ purpose: 'sign-up', userId: u, address, binding: B1 });
+      const code = codeIn(lastMail().html);
+      const wrong = code === '00000000' ? '00000001' : '00000000';
+      const base = { purpose: 'sign-up' as const, userId: u, address, binding: B1 };
+      for (let i = 0; i < svc.ADDRESS_CODE_MAX_TRIES - 1; i++) {
+        expect(await svc.checkAddressCode({ ...base, code: wrong, mode: 'peek' })).toEqual({
+          ok: false,
+          reason: 'wrong',
+        });
+      }
+      // Registration's verify step, then its save: the right code passes both.
+      expect(await svc.checkAddressCode({ ...base, code, mode: 'peek' })).toEqual({ ok: true });
+      expect((await rowsOf(u))[0].attempts).toBe(svc.ADDRESS_CODE_MAX_TRIES - 1);
+      expect(await svc.checkAddressCode({ ...base, code, mode: 'consume' })).toEqual({ ok: true });
+    });
+
+    it('the fifth wrong try kills the code: the right one then fails, peek or consume', async () => {
+      const u = await makeUser('fifth-wrong');
+      const address = addr('fifth-wrong-new');
+      await svc.sendAddressCode({ purpose: 'sign-up', userId: u, address, binding: B1 });
+      const code = codeIn(lastMail().html);
+      const wrong = code === '00000000' ? '00000001' : '00000000';
+      const base = { purpose: 'sign-up' as const, userId: u, address, binding: B1 };
+      // A right peek in between uses none of the five.
+      expect(await svc.checkAddressCode({ ...base, code, mode: 'peek' })).toEqual({ ok: true });
+      for (let i = 0; i < svc.ADDRESS_CODE_MAX_TRIES; i++) {
+        expect(await svc.checkAddressCode({ ...base, code: wrong, mode: 'peek' })).toEqual({
+          ok: false,
+          reason: 'wrong',
+        });
+      }
+      expect((await rowsOf(u))[0].attempts).toBe(svc.ADDRESS_CODE_MAX_TRIES);
+      for (const mode of ['peek', 'consume'] as const) {
+        expect(await svc.checkAddressCode({ ...base, code, mode })).toEqual({
+          ok: false,
+          reason: 'wrong',
+        });
+      }
+    });
+
+    it('parallel wrong peeks never pass five, and a right peek among them uses none', async () => {
+      const u = await makeUser('parallel-peek');
+      const address = addr('parallel-peek-new');
+      await svc.sendAddressCode({ purpose: 'sign-up', userId: u, address, binding: B1 });
+      const code = codeIn(lastMail().html);
+      const wrong = code === '00000000' ? '00000001' : '00000000';
+      const base = { purpose: 'sign-up' as const, userId: u, address, binding: B1 };
+      // Four wrong and eight right peeks at once: only the four count.
+      const mixed = await Promise.all([
+        ...Array.from({ length: 4 }, () =>
+          svc.checkAddressCode({ ...base, code: wrong, mode: 'peek' })
+        ),
+        ...Array.from({ length: 8 }, () => svc.checkAddressCode({ ...base, code, mode: 'peek' })),
+      ]);
+      expect(mixed.map(a => a.ok)).toEqual([...Array(4).fill(false), ...Array(8).fill(true)]);
+      expect((await rowsOf(u))[0].attempts).toBe(svc.ADDRESS_CODE_MAX_TRIES - 1);
+      // Then twelve wrong ones at once: the count stops at five.
+      const answers = await Promise.all(
+        Array.from({ length: 12 }, () =>
+          svc.checkAddressCode({ ...base, code: wrong, mode: 'peek' })
+        )
+      );
+      expect(answers.every(a => !a.ok)).toBe(true);
+      expect((await rowsOf(u))[0].attempts).toBe(svc.ADDRESS_CODE_MAX_TRIES);
+      expect(await svc.checkAddressCode({ ...base, code, mode: 'consume' })).toEqual({
         ok: false,
         reason: 'wrong',
       });
