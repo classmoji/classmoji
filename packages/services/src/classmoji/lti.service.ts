@@ -1181,6 +1181,10 @@ export async function unbindCourseLink(
 ) {
   const link = await linkInClassroom(linkId, classroomId, db);
   const endedSessions = await db.$transaction(async tx => {
+    // The link's row first, as the switch-offs do: a launch holding it FOR
+    // SHARE inserts its session before this delete runs, and one after it
+    // finds the link gone; none is left to the cascade, unbumped.
+    await tx.$queryRaw`SELECT id FROM lti_course_links WHERE id = ${link.id} FOR UPDATE`;
     const [ended] = await endLaunchSessions({ linkIds: [link.id] }, tx);
     await tx.ltiCourseLink.delete({ where: { id: link.id } });
     return ended.sessions;

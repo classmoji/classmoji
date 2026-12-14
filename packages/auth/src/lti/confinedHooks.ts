@@ -21,6 +21,7 @@
 
 import { APIError } from 'better-auth/api';
 import getPrisma from '@classmoji/database';
+import { endSessionByToken } from '@classmoji/services/lti-launch';
 import { COOKIE_PREFIX } from '../secret.ts';
 import { parseCookieHeader } from './cookies.ts';
 import { LTI_ENDPOINT_PATHS } from './plugin.ts';
@@ -101,9 +102,10 @@ export async function confinedPathRule(ctx: RuleContext) {
   if (!isSignInPath(ctx.path)) {
     throw new APIError('FORBIDDEN', { message: CONFINED_REFUSED_MESSAGE });
   }
-  // A sign-in from a confined browser: the confined session ends, and the
-  // sign-in runs as if no session were sent.
-  await getPrisma().session.deleteMany({ where: { token: token! } });
+  // A sign-in from a confined browser: the confined session ends (its row
+  // deleted, its user's session epoch bumped), and the sign-in runs as if no
+  // session were sent.
+  await endSessionByToken(token!);
   const kept = parseCookieHeader(ctx.headers?.get('cookie'))
     .filter(([name]) => !isSessionCookie(name))
     .map(([name, value]) => `${name}=${value}`)

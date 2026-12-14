@@ -1,0 +1,341 @@
+/**
+ * The confined launch session ends on each event that should end it, through
+ * the real code paths: its course link switched off or unbound, its install
+ * or platform switched off (the registry's functions), the removal block, the
+ * membership removed, a staff role, a sign-in on that browser, and a staff
+ * launch after Student View. Each deletes the session's row and bumps its
+ * user's session epoch. A launch racing a switch-off or an unbind either has
+ * its session ended with the others or is refused: none survives.
+ *
+ * Runs only against a local database that is not the shared dev one:
+ *   DATABASE_URL=postgresql://…@localhost:5432/<scratch> npx vitest run src/__tests__/ltiConfinedEnd.integration.test.ts
+ */
+
+import { randomBytes } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  deferred,
+  Jar,
+  makeHarness,
+  ROLE,
+  RUN,
+  TEST_USER,
+  until,
+  WEBAPP,
+  type FakeInstall,
+} from './ltiHarness.ts';
+
+const keysByUrl = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('@classmoji/services/lti-fetch', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/services/lti-fetch')>()),
+  ltiFetchJson: vi.fn(async (url: string) => {
+    const keys = keysByUrl.get(url);
+    if (!keys) throw new Error('unreachable');
+    return keys;
+  }),
+}));
+
+describe.skipIf(!RUN)('the confined session’s end (real database)', async () => {
+  const h = makeHarness(keysByUrl);
+  const { db, server, launch: ltiLaunch, lti } = await h.m();
+  const { lockClassroomUserKey } = await import('@classmoji/services/lti-locks');
+  const ltiBlock = await import('@classmoji/services/lti-block');
+
+  let owner: { id: string };
+  beforeAll(async () => {
+    owner = await h.createUser('End owner');
+  });
+  afterAll(() => h.cleanup());
+
+  /** A fresh platform, install, classroom and link, with `sub` listed. */
+  async function setup(sub = 'learner-1') {
+    const p = await h.createPlatform();
+    const key = await h.userKey(p, sub);
+    const install = await h.createInstall(p, { registeredBy: owner.id, prerollout: [key] });
+    const classroom = await h.createClassroom(owner.id);
+    const link = await h.createLink(install, classroom.id, {
+      courseKey: 'course-1',
+      boundBy: owner.id,
+    });
+    return { p, install, classroom, link, key };
+  }
+
+  /** A learner launch in a new browser; answers the browser, the user and the session. */
+  async function launched(install: FakeInstall, key: string, sub = 'learner-1') {
+    const jar = new Jar();
+    const done = await h.launch(jar, install, { sub });
+    expect(done.status).toBe(302);
+    const userId = (await h.userOfKey(key))!;
+    const session = await db.session.findUniqueOrThrow({ where: { token: jar.sessionToken()! } });
+    return { jar, userId, session };
+  }
+
+  const confinedRead = (jar: Jar) =>
+    server.getAuthSession(
+      new Request(`${WEBAPP}/student/x`, { headers: { cookie: jar.header() } }),
+      {
+        allowConfined: true,
+      }
+    );
+
+  /** Expects the session gone, its user's epoch past `before`, and the browser signed out. */
+  async function ended(jar: Jar, sessionId: string, userId: string, before: number) {
+    expect(await db.session.findUnique({ where: { id: sessionId } })).toBeNull();
+    expect(await h.epoch(userId)).toBeGreaterThan(before);
+    expect(await confinedRead(jar)).toBeNull();
+  }
+
+  it('stands until an event ends it (the control)', async () => {
+    const { install, key, classroom } = await setup();
+    const { jar } = await launched(install, key);
+    expect((await confinedRead(jar))?.confined?.classroomId).toBe(classroom.id);
+  });
+
+  it('ends when its course link is switched off', async () => {
+    const { install, key, link } = await setup();
+    const { jar, userId, session } = await launched(install, key);
+    const before = await h.epoch(userId);
+    await lti.setCourseLinkDisabled(link.id, true);
+    await ended(jar, session.id, userId, before);
+  });
+
+  it('ends when its install is switched off', async () => {
+    const { install, key } = await setup();
+    const { jar, userId, session } = await launched(install, key);
+    const before = await h.epoch(userId);
+    await lti.setInstallDisabled(install.id, true);
+    await ended(jar, session.id, userId, before);
+  });
+
+  it('ends when its platform is switched off', async () => {
+    const { p, install, key } = await setup();
+    const { jar, userId, session } = await launched(install, key);
+    const before = await h.epoch(userId);
+    await lti.setPlatformDisabled(p.id, true);
+    await ended(jar, session.id, userId, before);
+  });
+
+  it('ends when its course is unbound', async () => {
+    const { install, key, link, classroom } = await setup();
+    const { jar, userId, session } = await launched(install, key);
+    const before = await h.epoch(userId);
+    const result = await lti.unbindCourseLink({
+      linkId: link.id,
+      classroomId: classroom.id,
+      actor: null,
+    });
+    expect(result.endedSessions).toBe(1);
+    await ended(jar, session.id, userId, before);
+  });
+
+  it('ends when the student is removed (the removal block), in that classroom only', async () => {
+    const { install, key, classroom } = await setup();
+    const { jar, userId, session } = await launched(install, key);
+    // The same user's session in another classroom stays.
+    const elsewhere = await db.session.create({
+      data: {
+        id: crypto.randomUUID(),
+        user_id: userId,
+        token: randomBytes(24).toString('base64url'),
+        expires_at: new Date(Date.now() + 3600_000),
+        lti_classroom_id: (await h.createClassroom(owner.id)).id,
+      },
+    });
+    const before = await h.epoch(userId);
+    await ltiBlock.writeBlockForRemoval(db, {
+      classroomId: classroom.id,
+      userId,
+      writtenBy: owner.id,
+    });
+    await ended(jar, session.id, userId, before);
+    expect(await db.session.findUnique({ where: { id: elsewhere.id } })).not.toBeNull();
+  });
+
+  it('ends when its membership is removed', async () => {
+    const { install, key, classroom } = await setup();
+    const { jar, userId, session } = await launched(install, key);
+    const before = await h.epoch(userId);
+    // As the removal run deletes it.
+    await db.classroomMembership.deleteMany({
+      where: { classroom_id: classroom.id, user_id: userId },
+    });
+    expect(await confinedRead(jar)).toBeNull();
+    await ended(jar, session.id, userId, before);
+  });
+
+  it('ends when its user holds a staff role anywhere; the staff add itself refuses the account', async () => {
+    const { install, key } = await setup();
+    const { jar, userId, session } = await launched(install, key);
+    const { refuseLaunchOnly, LaunchOnlyRefusal } = await import('@classmoji/services/launch-only');
+    await expect(refuseLaunchOnly(userId)).rejects.toBeInstanceOf(LaunchOnlyRefusal);
+    expect(await confinedRead(jar)).not.toBeNull();
+    // A staff row written by any other path ends it at the next read.
+    const before = await h.epoch(userId);
+    const other = await h.createClassroom(owner.id);
+    await db.classroomMembership.create({
+      data: {
+        classroom_id: other.id,
+        user_id: userId,
+        role: 'ASSISTANT',
+        has_accepted_invite: false,
+      },
+    });
+    expect(await confinedRead(jar)).toBeNull();
+    await ended(jar, session.id, userId, before);
+  });
+
+  it('ends on a sign-in from that browser', async () => {
+    const { install, key } = await setup();
+    const { jar, userId, session } = await launched(install, key);
+    const before = await h.epoch(userId);
+    await h.postJson(jar, '/sign-in/email', {
+      email: 'nobody@example.test',
+      password: 'wrong-password-123',
+    });
+    await ended(jar, session.id, userId, before);
+  });
+
+  it('a staff launch after Student View ends the test student’s session', async () => {
+    const { install, link } = await setup();
+    const jar = new Jar();
+    const view = await h.launch(jar, install, {
+      sub: 'test-sub',
+      roles: [ROLE('Learner'), TEST_USER],
+    });
+    expect(view.status).toBe(302);
+    const testStudent = (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } }))
+      .test_student_id!;
+    const session = await db.session.findUniqueOrThrow({ where: { token: jar.sessionToken()! } });
+    expect(session.user_id).toBe(testStudent);
+    const before = await h.epoch(testStudent);
+    const staff = await h.launch(jar, install, { sub: 'staff-sub', roles: [ROLE('Instructor')] });
+    expect(staff.headers.get('location')).toMatch(/^\/\?redirect=/);
+    await ended(jar, session.id, testStudent, before);
+  });
+
+  describe('a launch racing a switch-off', () => {
+    /** Advisory lock waits on one key's lock, and row lock waits of statements like `pattern`. */
+    const waitingOnKey = async (classroomId: string, userKey: string) => {
+      const lock = `lti-classroom-key:${classroomId}:${userKey}`;
+      const rows = await db.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM pg_locks
+        WHERE locktype = 'advisory' AND NOT granted
+          AND objid::bigint = (hashtext(${lock})::bigint & 4294967295)`;
+      return Number(rows[0]!.n) > 0;
+    };
+    const waitingStatement = async (pattern: string) => {
+      const rows = await db.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM pg_stat_activity
+        WHERE wait_event_type = 'Lock' AND query ILIKE ${pattern}`;
+      return Number(rows[0]!.n) > 0;
+    };
+
+    /**
+     * Holds the real enrolment of a new learner at its key lock (it holds the
+     * link, install and platform FOR SHARE by then), runs `switchOff`, which
+     * must wait on those rows, then lets the enrolment finish.
+     */
+    async function race(
+      switchOff: (ctx: Awaited<ReturnType<typeof setup>>) => Promise<unknown>,
+      statement: string
+    ) {
+      const ctx = await setup('racer');
+      const held = deferred();
+      const release = deferred();
+      const holder = db.$transaction(
+        async tx => {
+          await lockClassroomUserKey(tx, ctx.classroom.id, ctx.key);
+          held.resolve();
+          await release.promise;
+        },
+        { timeout: 15_000 }
+      );
+      await held.promise;
+      const claims = await h.claimsFor(ctx.install, { sub: 'racer' });
+      const opening = ltiLaunch.openLaunch(claims, {
+        linkId: ctx.link.id,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+      });
+      await until(() => waitingOnKey(ctx.classroom.id, ctx.key));
+      const switching = switchOff(ctx);
+      await until(() => waitingStatement(statement));
+      release.resolve();
+      await holder;
+      const opened = await opening;
+      const result = await switching;
+      return { ctx, opened, result };
+    }
+
+    it.each([
+      [
+        'its course link switched off',
+        (c: Awaited<ReturnType<typeof setup>>) => lti.setCourseLinkDisabled(c.link.id, true),
+        '%UPDATE%lti_course_links%',
+      ],
+      [
+        'its install switched off',
+        (c: Awaited<ReturnType<typeof setup>>) => lti.setInstallDisabled(c.install.id, true),
+        '%UPDATE%lti_installs%',
+      ],
+      [
+        'its platform switched off',
+        (c: Awaited<ReturnType<typeof setup>>) => lti.setPlatformDisabled(c.p.id, true),
+        '%UPDATE%lti_platforms%',
+      ],
+    ] as const)(
+      'a session opened while %s waits is ended with the others',
+      async (_label, switchOff, statement) => {
+        const { opened } = await race(switchOff, statement);
+        if ('refused' in opened) throw new Error(`refused: ${opened.refused}`);
+        expect(await db.session.findUnique({ where: { id: opened.sessionId } })).toBeNull();
+        expect(await h.epoch(opened.userId)).toBeGreaterThan(0);
+      }
+    );
+
+    it('a session opened while an unbind waits is ended by it, and counted', async () => {
+      const { opened, result } = await race(
+        c => lti.unbindCourseLink({ linkId: c.link.id, classroomId: c.classroom.id, actor: null }),
+        '%lti_course_links%'
+      );
+      if ('refused' in opened) throw new Error(`refused: ${opened.refused}`);
+      expect(await db.session.findUnique({ where: { id: opened.sessionId } })).toBeNull();
+      expect(await h.epoch(opened.userId)).toBeGreaterThan(0);
+      expect((result as { endedSessions: number }).endedSessions).toBe(1);
+    });
+
+    it('a launch arriving while a switch-off holds the install is refused and makes nothing', async () => {
+      const ctx = await setup('late');
+      const held = deferred();
+      const release = deferred();
+      const switching = db.$transaction(
+        async tx => {
+          await tx.ltiInstall.update({
+            where: { id: ctx.install.id },
+            data: { disabled_at: new Date() },
+          });
+          held.resolve();
+          await release.promise;
+        },
+        { timeout: 15_000 }
+      );
+      await held.promise;
+      const claims = await h.claimsFor(ctx.install, { sub: 'late' });
+      const opening = ltiLaunch.openLaunch(claims, {
+        linkId: ctx.link.id,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+      });
+      await until(() => waitingStatement('%FOR SHARE%'));
+      release.resolve();
+      await switching;
+      await expect(opening).resolves.toEqual({ refused: 'not_set_up' });
+      expect(await h.userOfKey(ctx.key)).toBeNull();
+      expect(await db.session.count({ where: { lti_course_link_id: ctx.link.id } })).toBe(0);
+    });
+  });
+});

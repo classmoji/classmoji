@@ -27,6 +27,7 @@ import { generateId } from 'better-auth';
 import * as z from 'zod';
 import getPrisma from '@classmoji/database';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
+import { bumpSessionEpoch } from '@classmoji/services/session-epoch';
 import type { LaunchClaims } from '@classmoji/services/lti-claims';
 import { clientIp } from '../clientIp.ts';
 import { recordMemberOrNonMemberRefusal } from '../refusalAudit.ts';
@@ -123,6 +124,8 @@ async function endBrowserSession(
   { clearCookies }: { clearCookies: boolean }
 ) {
   await ctx.context.internalAdapter.deleteSession(session.token);
+  // A confined session that ends moves its user's session epoch too.
+  if (session.confined) await bumpSessionEpoch(session.userId);
   if (clearCookies) {
     const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
     expireCookie(ctx, sessionToken);
@@ -218,9 +221,10 @@ export const lti = () =>
               throw ctx.redirect(`/?redirect=${encodeURIComponent(home)}`);
             }
             case 'continue_as': {
+              // The screen and the open need no LMS address: it is not kept.
               const state = await ltiLaunch.storeState(
                 'continue-as',
-                { claims },
+                { claims: { ...claims, email: null } },
                 binding,
                 ltiLaunch.STATE_TTL_MS
               );

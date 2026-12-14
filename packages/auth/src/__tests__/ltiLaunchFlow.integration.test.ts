@@ -310,7 +310,7 @@ describe.skipIf(!RUN)('LTI launch against a fake platform (real database)', asyn
       },
     });
     expect(audit?.action).toBe('CREATE');
-    expect((audit?.data as { tool?: string }).tool).toBe('lti:launch');
+    expect((audit?.data as { tool?: string } | undefined)?.tool).toBe('lti:launch');
 
     // Default deny: a caller that does not allow confined sessions sees none.
     const request = new Request(`${WEBAPP}/student/${ids.slug}`, {

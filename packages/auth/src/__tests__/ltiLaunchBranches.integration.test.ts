@@ -1,0 +1,779 @@
+/**
+ * Where a verified launch leads (`/api/auth/lti/continue` and the services
+ * behind it), on a real database against fake platforms:
+ *  - branch order: a switched-off platform or install, or one with no replay
+ *    check, stores no proof or bind and makes no pending link;
+ *  - two owners registering one install (one proof wins, also at once);
+ *  - two deployments of one course binding two classrooms (refused);
+ *  - the bind's mode rules as far as LMS-only links go;
+ *  - pairings: a classroom pairing opens its user; one user with two LMS
+ *    identities in a classroom is refused;
+ *  - blocked learners, by key and by user, and a launch racing a removal;
+ *  - a Coursera learner sees only the item, "Continue as B?" or an error;
+ *  - Canvas: act-as and field-absent launches refused, Student View opening
+ *    only the test student with the acting id on its rows;
+ *  - before rollout, an unlisted learner creates and links nothing.
+ *
+ * Runs only against a local database that is not the shared dev one:
+ *   DATABASE_URL=postgresql://…@localhost:5432/<scratch> npx vitest run src/__tests__/ltiLaunchBranches.integration.test.ts
+ */
+
+import { randomBytes } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { BindState } from '@classmoji/services/lti-launch';
+import {
+  deferred,
+  Jar,
+  makeHarness,
+  ROLE,
+  RUN,
+  TEST_USER,
+  until,
+  WEBAPP,
+  type FakeInstall,
+} from './ltiHarness.ts';
+
+const keysByUrl = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('@classmoji/services/lti-fetch', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/services/lti-fetch')>()),
+  ltiFetchJson: vi.fn(async (url: string) => {
+    const keys = keysByUrl.get(url);
+    if (!keys) throw new Error('unreachable');
+    return keys;
+  }),
+}));
+
+describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
+  const h = makeHarness(keysByUrl);
+  const { db, launch: ltiLaunch, lti } = await h.m();
+  const { lockClassroomUser } = await import('@classmoji/services/lti-locks');
+  const ltiBlock = await import('@classmoji/services/lti-block');
+
+  let owner: { id: string };
+  afterAll(() => h.cleanup());
+  beforeAll(async () => {
+    owner = await h.createUser('Branch owner');
+  });
+
+  const where = (response: Response) => response.headers.get('location') ?? '';
+  const stateOf = (location: string) => new URL(location, WEBAPP).searchParams.get('state')!;
+  const instructor = [ROLE('Instructor')];
+
+  /** A launch through the handlers that stores a ticket; answers the continue path. */
+  async function ticketFor(
+    jar: Jar,
+    install: FakeInstall,
+    options: Parameters<typeof h.idToken>[2]
+  ) {
+    const { state, nonce } = await h.login(jar, install);
+    const response = await h.post(jar, state, await h.idToken(install, nonce, options));
+    const location = where(response);
+    expect(location).toMatch(/^\/api\/auth\/lti\/continue\?ticket=/);
+    return location;
+  }
+
+  describe('branch order: switched off, or no replay check, stores nothing', () => {
+    const switches = [
+      ['the platform switched off', 'platform', { disabled_at: new Date() }],
+      ['the platform without its replay check', 'platform', { replay_checked_at: null }],
+      ['the install switched off', 'install', { disabled_at: new Date() }],
+    ] as const;
+
+    it.each(switches)('a proof launch with %s proves nothing', async (_label, row, change) => {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id, proven: false });
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+      const path = await ticketFor(jar, i, { roles: instructor });
+      // Switched off between the launch and the continue step.
+      if (row === 'platform') await db.ltiPlatform.update({ where: { id: p.id }, data: change });
+      else await db.ltiInstall.update({ where: { id: i.id }, data: change });
+      expect(where(await h.follow(jar, path))).toBe('/lti/notice?reason=not_set_up');
+      const after = await db.ltiInstall.findUniqueOrThrow({ where: { id: i.id } });
+      expect(after.proven_at).toBeNull();
+      expect(after.proof_launch).toBeNull();
+    });
+
+    it.each(switches)('a bind with %s makes no pending link', async (_label, row, change) => {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const classroom = await h.createClassroom(owner.id, { mode: null });
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+
+      // Switched off before the continue step: no bind screen.
+      const path = await ticketFor(jar, i, { roles: instructor, contextId: 'bind-course' });
+      const apply = async () => {
+        if (row === 'platform') await db.ltiPlatform.update({ where: { id: p.id }, data: change });
+        else await db.ltiInstall.update({ where: { id: i.id }, data: change });
+      };
+      const restore = async () => {
+        await db.ltiPlatform.update({
+          where: { id: p.id },
+          data: { disabled_at: null, replay_checked_at: new Date() },
+        });
+        await db.ltiInstall.update({ where: { id: i.id }, data: { disabled_at: null } });
+      };
+      await apply();
+      expect(where(await h.follow(jar, path))).toBe('/lti/notice?reason=not_set_up');
+      await restore();
+
+      // Switched off after the screen: its post binds nothing.
+      const screen = await h.launch(jar, i, { roles: instructor, contextId: 'bind-course' });
+      expect(where(screen)).toMatch(/^\/lti\/bind\?state=/);
+      await apply();
+      const posted = await h.postJson(jar, '/lti/bind', {
+        state: stateOf(where(screen)),
+        classroomId: classroom.id,
+        mode: 'lms_only',
+      });
+      expect(await posted.json()).toEqual({ refused: 'not_set_up' });
+      expect(await db.ltiCourseLink.count({ where: { platform_id: p.id } })).toBe(0);
+
+      // Switched back on, the same screen binds: a pending link with its bind launch.
+      await restore();
+      const again = await h.postJson(jar, '/lti/bind', {
+        state: stateOf(where(screen)),
+        classroomId: classroom.id,
+        mode: 'lms_only',
+      });
+      expect(await again.json()).toEqual({ ok: true });
+      const link = await db.ltiCourseLink.findFirstOrThrow({ where: { platform_id: p.id } });
+      expect(link).toMatchObject({ approved_at: null, learner_accounts: 'lms_only' });
+      expect(link.bind_launch).toMatchObject({ roles: ['Instructor'] });
+      expect(JSON.stringify(link.bind_launch)).not.toContain('@');
+    });
+  });
+
+  describe('two owners registering one install', () => {
+    it('the first proof wins and deletes the other registration; the other owner then proves nothing', async () => {
+      const p = await h.createPlatform();
+      const a = await h.createUser('Owner A');
+      const b = await h.createUser('Owner B');
+      const classroomA = await h.createClassroom(a.id);
+      const classroomB = await h.createClassroom(b.id);
+      const input = {
+        platformId: p.id,
+        clientId: 'shared-client',
+        deploymentId: 'shared-dep',
+        ip: null,
+      };
+      const regA = await lti.registerInstall(
+        { ...input, userId: a.id },
+        { actor: null, classroomId: classroomA.id }
+      );
+      const regB = await lti.registerInstall(
+        { ...input, userId: b.id },
+        { actor: null, classroomId: classroomB.id }
+      );
+      expect(regA.install.id).not.toBe(regB.install.id);
+      const install: FakeInstall = {
+        id: regB.install.id,
+        platform: p,
+        clientId: 'shared-client',
+        deploymentId: 'shared-dep',
+        tenant: null,
+      };
+
+      const jarB = new Jar();
+      await h.signIn(jarB, b.id);
+      expect(where(await h.launch(jarB, install, { roles: instructor }))).toBe(
+        '/lti/notice?reason=proven'
+      );
+      expect(await db.ltiInstall.findUnique({ where: { id: regA.install.id } })).toBeNull();
+      const proven = await db.ltiInstall.findUniqueOrThrow({ where: { id: regB.install.id } });
+      expect(proven.proven_at).not.toBeNull();
+      const row = await db.platformAuditLog.findFirst({
+        where: { action: 'lti.install.prove', target_id: regB.install.id },
+      });
+      expect(row).toMatchObject({ actor_id: b.id, data: { removed_pending: 1 } });
+
+      // A's proof launch now finds a proven install awaiting approval: nothing,
+      // from its login on.
+      const jarA = new Jar();
+      await h.signIn(jarA, a.id);
+      expect(where((await h.login(jarA, install)).response)).toBe('/lti/notice?reason=not_set_up');
+      const claims = await h.claimsFor(install, { roles: instructor });
+      expect(
+        await ltiLaunch.decideLaunch(claims, { userId: a.id, confined: false, viewingAs: false })
+      ).toEqual({ kind: 'notice', reason: 'not_set_up' });
+      // A TA, or someone not signed in, never proves one.
+      const p2 = await h.createPlatform();
+      const pending = await h.createInstall(p2, { registeredBy: a.id, proven: false });
+      const ta = await h.launch(jarA, pending, {
+        roles: [
+          ROLE('Instructor'),
+          'http://purl.imsglobal.org/vocab/lis/v2/membership/Instructor#TeachingAssistant',
+        ],
+      });
+      expect(where(ta)).toBe('/lti/notice?reason=not_set_up');
+      expect(where(await h.launch(new Jar(), pending, { roles: instructor }))).toBe(
+        '/lti/notice?reason=not_set_up'
+      );
+      expect(
+        (await db.ltiInstall.findUniqueOrThrow({ where: { id: pending.id } })).proven_at
+      ).toBeNull();
+    });
+
+    it('two proofs at once: exactly one wins, the other proves nothing and nothing fails', async () => {
+      const p = await h.createPlatform();
+      const a = await h.createUser('Racer A');
+      const b = await h.createUser('Racer B');
+      const shared = { clientId: 'race-client', deploymentId: 'race-dep' };
+      const ia = await h.createInstall(p, { registeredBy: a.id, proven: false, ...shared });
+      const ib = await h.createInstall(p, { registeredBy: b.id, proven: false, ...shared });
+      const claims = await h.claimsFor(ia, { roles: instructor });
+      const results = await Promise.allSettled([
+        ltiLaunch.decideLaunch(claims, { userId: a.id, confined: false, viewingAs: false }),
+        ltiLaunch.decideLaunch(claims, { userId: b.id, confined: false, viewingAs: false }),
+      ]);
+      expect(results.map(r => r.status)).toEqual(['fulfilled', 'fulfilled']);
+      const reasons = results.map(
+        r => (r as PromiseFulfilledResult<{ reason?: string }>).value.reason
+      );
+      expect(reasons.sort()).toEqual(['not_set_up', 'proven']);
+      const left = await db.ltiInstall.findMany({ where: { id: { in: [ia.id, ib.id] } } });
+      expect(left).toHaveLength(1);
+      expect(left[0]!.proven_at).not.toBeNull();
+    });
+  });
+
+  describe('two deployments of one course', () => {
+    it('bind it to one classroom only: the second is refused and its learners not let in', async () => {
+      const p = await h.createPlatform();
+      const d1 = await h.createInstall(p, {
+        registeredBy: owner.id,
+        clientId: 'two-dep-client',
+        deploymentId: 'dep-1',
+      });
+      const d2 = await h.createInstall(p, {
+        registeredBy: owner.id,
+        clientId: 'two-dep-client',
+        deploymentId: 'dep-2',
+      });
+      const x = await h.createClassroom(owner.id, { mode: null, name: 'Class X' });
+      const y = await h.createClassroom(owner.id, { mode: null, name: 'Class Y' });
+      // Two browsers (each screen's state is bound to its browser's ticket cookie).
+      const jar = new Jar();
+      const jar2 = new Jar();
+      await h.signIn(jar, owner.id);
+      await h.signIn(jar2, owner.id);
+      const course = { roles: instructor, contextId: 'shared-course' };
+
+      // Both bind screens while nothing is bound: two pending links, X and Y.
+      const s1 = await h.launch(jar, d1, course);
+      const s2 = await h.launch(jar2, d2, course);
+      const s3 = await h.launch(new Jar(), d2, course);
+      expect(where(s3)).toBe('/lti/notice?reason=not_set_up'); // not signed in: no screen
+      const bind = (j: Jar, screen: Response, classroomId: string) =>
+        h.postJson(j, '/lti/bind', {
+          state: stateOf(where(screen)),
+          classroomId,
+          mode: 'lms_only',
+        });
+      expect(await (await bind(jar, s1, x.id)).json()).toEqual({ ok: true });
+      expect(await (await bind(jar2, s2, y.id)).json()).toEqual({ ok: true });
+
+      // Approving D1's link deletes D2's pending one for the same course.
+      const l1 = await db.ltiCourseLink.findFirstOrThrow({ where: { install_id: d1.id } });
+      await lti.approveCourseLink(l1.id, owner.id);
+      expect(await db.ltiCourseLink.count({ where: { install_id: d2.id } })).toBe(0);
+      // D2's screen opened again and posted after: refused, the course has an approved link.
+      const again = await h.launch(jar2, d1, course);
+      expect(where(again)).toBe(`/student/${x.slug}`); // D1 is now a staff launch into X
+      const d2Claims = await h.claimsFor(d2, course);
+      const refused = await ltiLaunch.bindCourse({
+        state: {
+          claims: d2Claims,
+          installId: d2.id,
+          tenant: '',
+          offered: { [y.id]: ['lms_only'] },
+        },
+        classroomId: y.id,
+        mode: 'lms_only',
+        userId: owner.id,
+      });
+      expect(refused).toEqual({ refused: 'course_bound' });
+      expect(await db.ltiCourseLink.count({ where: { install_id: d2.id } })).toBe(0);
+
+      // A new launch from D2 gets no bind screen, and its learners are not let in.
+      expect(where(await h.launch(jar, d2, course))).toBe('/lti/notice?reason=not_set_up');
+      const key = await h.userKey(p, 'two-dep-learner');
+      await db.ltiInstall.update({ where: { id: d2.id }, data: { prerollout_user_keys: [key] } });
+      expect(
+        where(await h.launch(new Jar(), d2, { sub: 'two-dep-learner', contextId: 'shared-course' }))
+      ).toBe('/lti/notice?reason=not_set_up');
+      expect(await h.userOfKey(key)).toBeNull();
+    });
+  });
+
+  describe('the bind’s mode', () => {
+    it('a first bind requests LMS only and refuses a forged Classmoji-accounts mode; its row carries the mode', async () => {
+      const p = await h.createPlatform({
+        kind: 'canvas',
+        multiTenant: true,
+        apiOrigin: 'https://*.instructure.com',
+      });
+      const i = await h.createInstall(p, {
+        registeredBy: owner.id,
+        tenant: 'school.instructure.com',
+      });
+      const classroom = await h.createClassroom(owner.id, { mode: null });
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+      const screen = await h.launch(jar, i, { roles: instructor, contextId: 'canvas-course' });
+      const state = stateOf(where(screen));
+      const binding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+      const stored = await ltiLaunch.readState<BindState>('bind', state, binding, {
+        consume: false,
+      });
+      expect(stored!.offered[classroom.id]).toEqual(['lms_only']);
+
+      const forged = await h.postJson(jar, '/lti/bind', {
+        state,
+        classroomId: classroom.id,
+        mode: 'classmoji',
+      });
+      expect(await forged.json()).toEqual({ refused: 'mode_not_offered' });
+      expect(await db.ltiCourseLink.count({ where: { platform_id: p.id } })).toBe(0);
+
+      expect(
+        await (
+          await h.postJson(jar, '/lti/bind', { state, classroomId: classroom.id, mode: 'lms_only' })
+        ).json()
+      ).toEqual({ ok: true });
+      const link = await db.ltiCourseLink.findFirstOrThrow({ where: { platform_id: p.id } });
+      expect(link.tenant).toBe('school.instructure.com');
+      const row = await db.auditLog.findFirst({
+        where: {
+          classroom_id: classroom.id,
+          resource_type: 'LTI_CONNECTION',
+          resource_id: link.id,
+        },
+      });
+      expect(row?.data).toMatchObject({ tool: 'lti:bind', learner_accounts: 'lms_only' });
+    });
+
+    it('a bind whose screen showed another mode writes nothing and shows the mode in force', async () => {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const classroom = await h.createClassroom(owner.id, { mode: null });
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+      const screen = await h.launch(jar, i, { roles: instructor, contextId: 'mode-course' });
+      // Meanwhile another bind into the classroom requested the other mode.
+      const other = await h.createPlatform({ kind: 'canvas' });
+      const otherInstall = await h.createInstall(other, { registeredBy: owner.id });
+      await h.createLink(otherInstall, classroom.id, {
+        courseKey: 'other-course',
+        approved: false,
+        boundBy: owner.id,
+        mode: 'classmoji',
+      });
+      const posted = await h.postJson(jar, '/lti/bind', {
+        state: stateOf(where(screen)),
+        classroomId: classroom.id,
+        mode: 'lms_only',
+      });
+      const body = (await posted.json()) as { refused: string; state: string };
+      expect(body.refused).toBe('mode_changed');
+      expect(await db.ltiCourseLink.count({ where: { platform_id: p.id } })).toBe(0);
+      const binding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+      const next = await ltiLaunch.readState<BindState>('bind', body.state, binding, {
+        consume: false,
+      });
+      expect(next!.offered[classroom.id]).toEqual(['classmoji']);
+      // Accepting that mode on a platform that is not Canvas is refused too.
+      const accepted = await h.postJson(jar, '/lti/bind', {
+        state: body.state,
+        classroomId: classroom.id,
+        mode: 'classmoji',
+      });
+      expect(await accepted.json()).toEqual({ refused: 'mode_not_offered' });
+      expect(await db.ltiCourseLink.count({ where: { platform_id: p.id } })).toBe(0);
+    });
+
+    it('a later bind shows the mode the classroom has', async () => {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const classroom = await h.createClassroom(owner.id, { mode: 'lms_only' });
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+      const screen = await h.launch(jar, i, { roles: instructor, contextId: 'later-course' });
+      const binding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+      const stored = await ltiLaunch.readState<BindState>('bind', stateOf(where(screen)), binding, {
+        consume: false,
+      });
+      expect(stored!.offered[classroom.id]).toEqual(['lms_only']);
+    });
+
+    it('a bind is refused to someone who does not own the classroom, and that refusal is recorded', async () => {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const mine = await h.createClassroom(owner.id, { mode: null });
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+      const screen = await h.launch(jar, i, { roles: instructor, contextId: 'own-course' });
+      // The owner loses the classroom before posting.
+      await db.classroomMembership.updateMany({
+        where: { classroom_id: mine.id, user_id: owner.id },
+        data: { role: 'TEACHER' },
+      });
+      const posted = await h.postJson(jar, '/lti/bind', {
+        state: stateOf(where(screen)),
+        classroomId: mine.id,
+        mode: 'lms_only',
+      });
+      expect(await posted.json()).toEqual({ refused: 'not_owner' });
+      const refusal = await db.auditLog.findFirst({
+        where: { classroom_id: mine.id, user_id: owner.id, action: 'ACCESS_DENIED' },
+      });
+      expect(refusal?.data).toMatchObject({ tool: 'lti:bind', reason: 'not_owner' });
+      expect(await db.ltiCourseLink.count({ where: { platform_id: p.id } })).toBe(0);
+    });
+  });
+
+  /** A platform, an approved install and link into a fresh classroom, with these keys listed. */
+  async function course(
+    options: { kind?: 'other' | 'coursera'; subs?: string[]; courseKey?: string } = {}
+  ) {
+    const p = await h.createPlatform({ kind: options.kind ?? 'other' });
+    const keys = await Promise.all((options.subs ?? []).map(s => h.userKey(p, s)));
+    const i = await h.createInstall(p, { registeredBy: owner.id, prerollout: keys });
+    const classroom = await h.createClassroom(owner.id);
+    const link = await h.createLink(i, classroom.id, {
+      courseKey: options.courseKey ?? 'course-1',
+      boundBy: owner.id,
+    });
+    return { p, i, classroom, link, keys };
+  }
+
+  const sessionsOf = (userId: string, classroomId: string) =>
+    db.session.findMany({ where: { user_id: userId, lti_classroom_id: classroomId } });
+
+  describe('pairings', () => {
+    it('a classroom pairing opens its user, whoever the key’s launch-only account is', async () => {
+      const { i, classroom, keys } = await course({ subs: ['paired'] });
+      const paired = await db.user.create({ data: { name: 'Paired', lti_created_at: new Date() } });
+      const other = await db.user.create({ data: { name: 'Other', lti_created_at: new Date() } });
+      h.track('users', paired.id);
+      h.track('users', other.id);
+      await db.ltiClassroomIdentity.create({
+        data: { classroom_id: classroom.id, user_id: paired.id, user_key: keys[0]! },
+      });
+      await db.account.create({
+        data: { user_id: other.id, provider_id: 'lti', account_id: keys[0]! },
+      });
+      const done = await h.launch(new Jar(), i, { sub: 'paired' });
+      expect(where(done)).toBe(`/student/${classroom.slug}`);
+      expect(await sessionsOf(paired.id, classroom.id)).toHaveLength(1);
+      expect(await sessionsOf(other.id, classroom.id)).toHaveLength(0);
+    });
+
+    it('one user with two LMS identities in a classroom is refused', async () => {
+      const { i, classroom, keys } = await course({ subs: ['first-id', 'second-id'] });
+      const jar = new Jar();
+      expect((await h.launch(jar, i, { sub: 'first-id' })).status).toBe(302);
+      const user = (await h.userOfKey(keys[0]!))!;
+      // The second key resolving to the same account.
+      await db.account.create({
+        data: { user_id: user, provider_id: 'lti', account_id: keys[1]! },
+      });
+      const before = (await sessionsOf(user, classroom.id)).length;
+      const refused = await h.launch(new Jar(), i, { sub: 'second-id' });
+      expect(where(refused)).toBe('/lti/notice?reason=refused');
+      expect(
+        await db.ltiClassroomIdentity.count({
+          where: { classroom_id: classroom.id, user_key: keys[1]! },
+        })
+      ).toBe(0);
+      expect(await sessionsOf(user, classroom.id)).toHaveLength(before);
+    });
+  });
+
+  describe('blocked learners', () => {
+    it('by user: a paired learner whose user is blocked is told to ask their instructor', async () => {
+      const { i, classroom, keys } = await course({ subs: ['by-user'] });
+      expect((await h.launch(new Jar(), i, { sub: 'by-user' })).status).toBe(302);
+      const user = (await h.userOfKey(keys[0]!))!;
+      await db.session.deleteMany({ where: { user_id: user } });
+      await db.ltiLaunchBlock.create({ data: { classroom_id: classroom.id, user_id: user } });
+      expect(where(await h.launch(new Jar(), i, { sub: 'by-user' }))).toBe(
+        '/lti/notice?reason=ask_instructor'
+      );
+      expect(await sessionsOf(user, classroom.id)).toHaveLength(0);
+    });
+
+    it('by identity: a blocked key opens nothing, even with no pairing', async () => {
+      const { i, classroom, keys } = await course({ subs: ['by-key'] });
+      await db.ltiLaunchBlock.create({ data: { classroom_id: classroom.id, user_key: keys[0]! } });
+      expect(where(await h.launch(new Jar(), i, { sub: 'by-key' }))).toBe(
+        '/lti/notice?reason=ask_instructor'
+      );
+      expect(await h.userOfKey(keys[0]!)).toBeNull();
+    });
+
+    /** The real enrolment for a learner, outside HTTP. */
+    async function open(install: FakeInstall, linkId: string, sub: string) {
+      const claims = await h.claimsFor(install, { sub });
+      return ltiLaunch.openLaunch(claims, {
+        linkId,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+      });
+    }
+    const waitingAdvisory = async () => {
+      const rows = await db.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+      return Number(rows[0]!.n) > 0;
+    };
+
+    it('racing a removal: a launch held at the user’s lock sees the block, and nothing deadlocks', async () => {
+      const { i, classroom, link } = await course({ subs: ['racer'] });
+      const first = await open(i, link.id, 'racer');
+      if ('refused' in first) throw new Error(first.refused);
+      const user = first.userId;
+
+      // The removal takes the user's lock; the launch then waits behind it.
+      const locked = deferred();
+      const release = deferred();
+      const removal = db.$transaction(
+        async tx => {
+          await lockClassroomUser(tx, classroom.id, user);
+          locked.resolve();
+          await release.promise;
+          // Then it reads the user's keys and takes each key's lock.
+          return ltiBlock.writeBlockForRemoval(tx, {
+            classroomId: classroom.id,
+            userId: user,
+            writtenBy: owner.id,
+          });
+        },
+        { timeout: 15_000 }
+      );
+      await locked.promise;
+      const launching = open(i, link.id, 'racer');
+      await until(waitingAdvisory);
+      release.resolve();
+      await expect(removal).resolves.toEqual({ written: 2, keys: 1 });
+      await expect(launching).resolves.toEqual({ refused: 'ask_instructor' });
+      // The removal ended the first session, and the launch made none.
+      expect(await sessionsOf(user, classroom.id)).toHaveLength(0);
+    });
+
+    it('racing a removal the other way: whichever goes first, the block stands and no session is left', async () => {
+      const { i, classroom, link } = await course({ subs: ['racer-2'] });
+      const first = await open(i, link.id, 'racer-2');
+      if ('refused' in first) throw new Error(first.refused);
+      const user = first.userId;
+      const held = deferred();
+      const release = deferred();
+      const holder = db.$transaction(
+        async tx => {
+          await lockClassroomUser(tx, classroom.id, user);
+          held.resolve();
+          await release.promise;
+        },
+        { timeout: 15_000 }
+      );
+      await held.promise;
+      const launching = open(i, link.id, 'racer-2');
+      await until(waitingAdvisory);
+      const removal = ltiBlock.writeBlockForRemoval(db, {
+        classroomId: classroom.id,
+        userId: user,
+        writtenBy: owner.id,
+      });
+      release.resolve();
+      await holder;
+      const [opened, written] = await Promise.all([launching, removal]);
+      expect(written.written).toBe(2);
+      expect(await ltiBlock.isBlocked(db, { classroomId: classroom.id, userId: user })).toBe(true);
+      // A session the launch opened first was ended by the removal.
+      expect(await sessionsOf(user, classroom.id)).toHaveLength(0);
+      if (!('refused' in opened)) {
+        expect(await db.session.findUnique({ where: { id: opened.sessionId } })).toBeNull();
+      }
+    });
+  });
+
+  describe('a Coursera launch', () => {
+    it('shows no screen but the item, "Continue as B?" or an error', async () => {
+      const { p, i, classroom, keys } = await course({
+        kind: 'coursera',
+        subs: ['mooc-1', 'mooc-blocked'],
+        courseKey: 'C1',
+      });
+      expect(p.kind).toBe('coursera');
+      const page = await db.page.create({
+        data: {
+          classroom_id: classroom.id,
+          title: 'Week 1',
+          slug: 'week-1',
+          content_path: 'pages/week-1',
+          created_by: owner.id,
+          is_draft: false,
+        },
+      });
+      const item = `/student/${classroom.slug}/pages/${page.id}`;
+      const allowed = (location: string) =>
+        location === item ||
+        location === `/student/${classroom.slug}` ||
+        location.startsWith('/lti/continue-as?state=') ||
+        location.startsWith('/lti/notice?reason=');
+
+      // A new learner lands on the item, in this hidden session or the next one.
+      const jar = new Jar();
+      const first = await h.launch(jar, i, {
+        sub: 'mooc-1',
+        contextId: 'ondemand~C1!~S1',
+        custom: { page: 'week-1' },
+      });
+      expect(where(first)).toBe(item);
+      const next = await h.launch(jar, i, {
+        sub: 'mooc-1',
+        contextId: 'ondemand~C1!~S2',
+        custom: { page: 'week-1' },
+      });
+      expect(where(next)).toBe(item);
+      expect(
+        where(await h.launch(new Jar(), i, { sub: 'mooc-1', contextId: 'ondemand~C1!~S2' }))
+      ).toBe(`/student/${classroom.slug}`);
+
+      // A browser signed in as someone else is asked first, never swapped silently.
+      const other = new Jar();
+      await h.signIn(other, owner.id);
+      const asked = await h.launch(other, i, { sub: 'mooc-1', contextId: 'ondemand~C1!~S1' });
+      expect(where(asked)).toMatch(/^\/lti\/continue-as\?state=/);
+      const continued = await h.postJson(other, '/lti/continue-as', {
+        state: stateOf(where(asked)),
+      });
+      expect(await continued.json()).toEqual({ redirect: `/student/${classroom.slug}` });
+
+      // Errors: blocked, unlisted before rollout, a stale ticket.
+      await db.ltiLaunchBlock.create({ data: { classroom_id: classroom.id, user_key: keys[1]! } });
+      const errors = [
+        await h.launch(new Jar(), i, { sub: 'mooc-blocked', contextId: 'ondemand~C1!~S1' }),
+        await h.launch(new Jar(), i, { sub: 'mooc-unlisted', contextId: 'ondemand~C1!~S1' }),
+        await h.follow(new Jar(), '/api/auth/lti/continue?ticket=stale'),
+      ];
+      for (const response of errors) expect(where(response)).toMatch(/^\/lti\/notice\?reason=/);
+      for (const response of [first, next, asked, ...errors])
+        expect(allowed(where(response))).toBe(true);
+    });
+  });
+
+  describe('Canvas', () => {
+    async function canvasCourse() {
+      const p = await h.createPlatform({
+        kind: 'canvas',
+        multiTenant: true,
+        apiOrigin: 'https://*.instructure.com',
+      });
+      const tenant = 'school.instructure.com';
+      const listed = await h.userKey(p, 'canvas-learner', tenant);
+      const i = await h.createInstall(p, { registeredBy: owner.id, tenant, prerollout: [listed] });
+      const classroom = await h.createClassroom(owner.id);
+      const link = await h.createLink(i, classroom.id, {
+        courseKey: 'canvas-1',
+        boundBy: owner.id,
+      });
+      return { p, i, classroom, link, listed };
+    }
+
+    it('refuses an act-as launch and one without the act-as field', async () => {
+      const { i, listed } = await canvasCourse();
+      const base = { sub: 'canvas-learner', contextId: 'canvas-1' };
+      for (const custom of [{}, { masquerading_user: '4242' }] as Record<string, string>[]) {
+        const response = await h.launch(new Jar(), i, { ...base, custom });
+        expect(where(response)).toBe('/lti/notice?reason=refused');
+      }
+      const actingStaff = await h.launch(new Jar(), i, {
+        ...base,
+        roles: [ROLE('Instructor'), TEST_USER],
+        custom: { masquerading_user: '4242' },
+      });
+      expect(where(actingStaff)).toBe('/lti/notice?reason=refused');
+      expect(await h.userOfKey(listed)).toBeNull();
+      // Unexpanded, the learner opens normally.
+      expect((await h.launch(new Jar(), i, base)).status).toBe(302);
+      expect(await h.userOfKey(listed)).not.toBeNull();
+    });
+
+    it('a TestUser launch with the expanded field opens only the test student, its rows carrying the field', async () => {
+      const { i, classroom, link } = await canvasCourse();
+      const studentView = (actingId: string) =>
+        h.launch(new Jar(), i, {
+          sub: 'canvas-test-student',
+          contextId: 'canvas-1',
+          roles: [ROLE('Learner'), TEST_USER],
+          custom: { masquerading_user: actingId },
+        });
+      expect(where(await studentView('777'))).toBe(`/student/${classroom.slug}`);
+      const withStudent = await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } });
+      const testStudent = withStudent.test_student_id!;
+      expect(testStudent).toBeTruthy();
+      const membership = await db.classroomMembership.findFirstOrThrow({
+        where: { classroom_id: classroom.id, user_id: testStudent },
+      });
+      expect(membership).toMatchObject({ role: 'STUDENT', is_test_student: true });
+      const [session] = await sessionsOf(testStudent, classroom.id);
+      expect(session).toMatchObject({ lti_acting_id: '777', lti_user_key: null });
+      const row = await db.auditLog.findFirstOrThrow({
+        where: {
+          classroom_id: classroom.id,
+          user_id: testStudent,
+          resource_type: 'CLASSROOM_MEMBERSHIP',
+        },
+      });
+      expect(row.data).toMatchObject({ tool: 'lti:launch', test_student: true, acting_id: '777' });
+      // No account, pairing or identity for the shared sub.
+      const key = await h.userKey(i.platform, 'canvas-test-student', 'school.instructure.com');
+      expect(await h.userOfKey(key)).toBeNull();
+      expect(await db.ltiClassroomIdentity.count({ where: { user_key: key } })).toBe(0);
+
+      // Another staffer's Student View opens the same test student, with their id.
+      expect(where(await studentView('888'))).toBe(`/student/${classroom.slug}`);
+      const sessions = await sessionsOf(testStudent, classroom.id);
+      expect(sessions.map(s => s.lti_acting_id).sort()).toEqual(['777', '888']);
+      expect(
+        await db.classroomMembership.count({
+          where: { classroom_id: classroom.id, user_id: testStudent },
+        })
+      ).toBe(1);
+    });
+
+    it('refuses a launch from another Canvas host than the pinned one', async () => {
+      const { i } = await canvasCourse();
+      const response = await h.launch(new Jar(), i, {
+        sub: 'canvas-learner',
+        contextId: 'canvas-1',
+        returnUrl: 'https://other.instructure.com/courses/1',
+      });
+      expect(where(response)).toBe('/lti/notice?reason=not_set_up');
+    });
+  });
+
+  describe('before rollout', () => {
+    it('a learner not on the install’s list creates and links nothing', async () => {
+      const { p, i, classroom } = await course({ subs: [] });
+      const usersBefore = await db.user.count();
+      expect(
+        where(await h.launch(new Jar(), i, { sub: 'unlisted', name: 'Unlisted Person' }))
+      ).toBe('/lti/notice?reason=not_set_up');
+      const key = await h.userKey(p, 'unlisted');
+      expect(await h.userOfKey(key)).toBeNull();
+      expect(await db.ltiClassroomIdentity.count({ where: { user_key: key } })).toBe(0);
+      expect(await db.ltiCourseIdentity.count({ where: { user_key: key } })).toBe(0);
+      expect(await db.user.count({ where: { name: 'Unlisted Person' } })).toBe(0);
+      expect(
+        await db.classroomMembership.count({
+          where: { classroom_id: classroom.id, role: 'STUDENT' },
+        })
+      ).toBe(0);
+      expect(usersBefore).toBeGreaterThan(0);
+    });
+  });
+});

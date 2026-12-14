@@ -4,7 +4,8 @@
  * writes it in the removal request itself, before the request starts the
  * `remove_user_from_organization` run: one row for the user and one per LMS
  * user key the user pairs with in that classroom (`lti_classroom_identities`),
- * each written for that user. A launch enrols nobody a row names.
+ * each written for that user. A launch enrols nobody a row names, and the
+ * write ends the user's launch sessions in that classroom.
  *
  * The write and a launch's enrolment take the same locks (`ltiLocks.ts`: the
  * classroom and user, then each classroom and key) and the launch reads the
@@ -25,6 +26,7 @@
 import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
 import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
+import { bumpSessionEpoch } from './sessionEpoch.ts';
 import {
   NO_SERVICE_AUDIT,
   recordForActor,
@@ -98,6 +100,13 @@ export async function writeBlockForRemoval(
       });
     }
     if (rows.length > 0) await tx.ltiLaunchBlock.createMany({ data: rows });
+    // The removal ends the user's launch sessions in this classroom at once:
+    // their rows go and the user's session epoch moves, under the same locks,
+    // so no launch inserts one after this delete.
+    const ended = await tx.$queryRaw<{ user_id: string }[]>`
+      DELETE FROM sessions WHERE lti_classroom_id = ${classroomId} AND user_id = ${userId}
+      RETURNING user_id`;
+    if (ended.length > 0) await bumpSessionEpoch(userId, tx);
     return { written: rows.length, keys: keys.length };
   });
 }

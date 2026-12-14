@@ -1,0 +1,273 @@
+/**
+ * The launch's id_token check (`verifyIdToken`), each check failing on its
+ * own, and the platform keys cache: an unknown kid or a failed signature
+ * refetches the keys once, then not again until a minute has passed. Uses the
+ * verifier's test seams (the keys fetch and the clock); no network.
+ */
+
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { exportJWK, generateKeyPair, SignJWT, UnsecuredJWT, type JWK, type KeyLike } from 'jose';
+import {
+  forgetPlatformKeys,
+  IdTokenError,
+  KEYS_REFETCH_MIN_MS,
+  verifyIdToken,
+} from '../lti/verifyIdToken.ts';
+
+const ISS = 'https://lms.example';
+const CLIENT_ID = 'client-1';
+const NONCE = 'nonce-1';
+let keysUrlSeq = 0;
+const freshKeysUrl = () => `https://lms.example/jwks-${++keysUrlSeq}`;
+
+let keyA: { privateKey: KeyLike; jwk: JWK };
+let keyB: { privateKey: KeyLike; jwk: JWK };
+
+async function makeKey(kid: string) {
+  const pair = await generateKeyPair('RS256');
+  return {
+    privateKey: pair.privateKey,
+    jwk: { ...(await exportJWK(pair.publicKey)), kid, alg: 'RS256', use: 'sig' },
+  };
+}
+
+beforeAll(async () => {
+  keyA = await makeKey('kid-a');
+  keyB = await makeKey('kid-b');
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  forgetPlatformKeys();
+});
+
+interface TokenOptions {
+  kid?: string;
+  key?: KeyLike;
+  iss?: string;
+  aud?: string | string[];
+  azp?: string;
+  nonce?: string | null;
+  iat?: number;
+  exp?: number | null;
+  sub?: string;
+}
+
+function token(options: TokenOptions = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const claims: Record<string, unknown> = {};
+  if (options.nonce !== null) claims.nonce = options.nonce ?? NONCE;
+  if (options.azp !== undefined) claims.azp = options.azp;
+  const jwt = new SignJWT(claims)
+    .setProtectedHeader({ alg: 'RS256', kid: options.kid ?? 'kid-a' })
+    .setIssuer(options.iss ?? ISS)
+    .setAudience(options.aud ?? CLIENT_ID)
+    .setSubject(options.sub ?? 'sub-1')
+    .setIssuedAt(options.iat ?? now);
+  if (options.exp !== null) jwt.setExpirationTime(options.exp ?? now + 300);
+  return jwt.sign(options.key ?? keyA.privateKey);
+}
+
+function verify(idToken: string, keys: JWK[] = [keyA.jwk], extra: { keysUrl?: string } = {}) {
+  const fetchKeys = vi.fn(async () => ({ keys }));
+  const promise = verifyIdToken({
+    idToken,
+    issuer: ISS,
+    keysUrl: extra.keysUrl ?? freshKeysUrl(),
+    clientId: CLIENT_ID,
+    nonce: NONCE,
+    fetchKeys,
+  });
+  return { promise, fetchKeys };
+}
+
+const refusal = async (promise: Promise<unknown>) => {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof IdTokenError) return error.code;
+    throw error;
+  }
+  return 'passed';
+};
+
+describe('verifyIdToken: each check failing on its own', () => {
+  it('passes a well-formed token', async () => {
+    const { promise } = verify(await token());
+    await expect(promise).resolves.toMatchObject({ sub: 'sub-1', nonce: NONCE });
+  });
+
+  it('refuses a malformed token', async () => {
+    expect(await refusal(verify('not-a-jwt').promise)).toBe('malformed');
+    expect(await refusal(verify('a.b.c').promise)).toBe('malformed');
+    expect(await refusal(verify(`${'x'.repeat(16_400)}.a.b`).promise)).toBe('malformed');
+  });
+
+  it('refuses any algorithm but RS256', async () => {
+    const unsigned = new UnsecuredJWT({ nonce: NONCE })
+      .setIssuer(ISS)
+      .setAudience(CLIENT_ID)
+      .setSubject('s')
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .encode();
+    expect(await refusal(verify(unsigned).promise)).toBe('bad_alg');
+    const hs = await new SignJWT({ nonce: NONCE })
+      .setProtectedHeader({ alg: 'HS256', kid: 'kid-a' })
+      .setIssuer(ISS)
+      .setAudience(CLIENT_ID)
+      .setIssuedAt()
+      .setExpirationTime('5m')
+      .sign(new TextEncoder().encode('a-shared-secret-of-enough-length-000'));
+    expect(await refusal(verify(hs).promise)).toBe('bad_alg');
+  });
+
+  it('refuses a signature by another key under a known kid', async () => {
+    expect(await refusal(verify(await token({ key: keyB.privateKey })).promise)).toBe(
+      'bad_signature'
+    );
+  });
+
+  it('refuses an unknown kid', async () => {
+    expect(await refusal(verify(await token({ kid: 'kid-x' })).promise)).toBe('no_key');
+  });
+
+  it('refuses another issuer', async () => {
+    expect(await refusal(verify(await token({ iss: 'https://other.example' })).promise)).toBe(
+      'bad_iss'
+    );
+  });
+
+  it('refuses an audience without our client ID', async () => {
+    expect(await refusal(verify(await token({ aud: 'someone-else' })).promise)).toBe('bad_aud');
+    expect(await refusal(verify(await token({ aud: ['a', 'b'] })).promise)).toBe('bad_aud');
+  });
+
+  it('refuses azp other than our client ID, and its absence when aud names several', async () => {
+    expect(await refusal(verify(await token({ azp: 'someone-else' })).promise)).toBe('bad_azp');
+    expect(await refusal(verify(await token({ aud: [CLIENT_ID, 'other'] })).promise)).toBe(
+      'bad_azp'
+    );
+    const { promise } = verify(await token({ aud: [CLIENT_ID, 'other'], azp: CLIENT_ID }));
+    await expect(promise).resolves.toBeDefined();
+  });
+
+  it('refuses an expired token and one with no expiry', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    expect(await refusal(verify(await token({ iat: now - 400, exp: now - 120 })).promise)).toBe(
+      'expired'
+    );
+    expect(await refusal(verify(await token({ exp: null })).promise)).toBe('expired');
+  });
+
+  it('refuses an iat older than ten minutes or ahead of the clock', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    expect(await refusal(verify(await token({ iat: now - 11 * 60 })).promise)).toBe('bad_iat');
+    expect(await refusal(verify(await token({ iat: now + 10 * 60 })).promise)).toBe('bad_iat');
+  });
+
+  it('refuses a nonce other than the login state’s, or none', async () => {
+    expect(await refusal(verify(await token({ nonce: 'other' })).promise)).toBe('bad_nonce');
+    expect(await refusal(verify(await token({ nonce: null })).promise)).toBe('bad_nonce');
+  });
+
+  it('answers keys_unreachable when the keys fetch fails or holds no keys', async () => {
+    const idToken = await token();
+    const failing = verifyIdToken({
+      idToken,
+      issuer: ISS,
+      keysUrl: freshKeysUrl(),
+      clientId: CLIENT_ID,
+      nonce: NONCE,
+      fetchKeys: async () => {
+        throw new Error('down');
+      },
+    });
+    expect(await refusal(failing)).toBe('keys_unreachable');
+    expect(await refusal(verify(idToken, []).promise)).toBe('keys_unreachable');
+  });
+});
+
+describe('the keys cache', () => {
+  it('reuses fetched keys for later launches', async () => {
+    const keysUrl = freshKeysUrl();
+    const fetchKeys = vi.fn(async () => ({ keys: [keyA.jwk] }));
+    const input = { issuer: ISS, keysUrl, clientId: CLIENT_ID, nonce: NONCE, fetchKeys };
+    await verifyIdToken({ ...input, idToken: await token() });
+    await verifyIdToken({ ...input, idToken: await token() });
+    expect(fetchKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it('an unknown kid refetches once (a rotation is picked up), then waits out the minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T12:00:00Z'));
+    const keysUrl = freshKeysUrl();
+    let served: JWK[] = [keyA.jwk];
+    const fetchKeys = vi.fn(async () => ({ keys: served }));
+    const input = { issuer: ISS, keysUrl, clientId: CLIENT_ID, nonce: NONCE, fetchKeys };
+
+    await verifyIdToken({ ...input, idToken: await token() });
+    expect(fetchKeys).toHaveBeenCalledTimes(1);
+
+    // The platform rotates to kid-b. Within the minute, a kid-b token waits.
+    served = [keyB.jwk];
+    const rotated = await token({ kid: 'kid-b', key: keyB.privateKey });
+    expect(await refusal(verifyIdToken({ ...input, idToken: rotated }))).toBe('no_key');
+    expect(fetchKeys).toHaveBeenCalledTimes(1);
+
+    // After the minute, one refetch picks it up.
+    vi.setSystemTime(Date.now() + KEYS_REFETCH_MIN_MS);
+    const later = await token({ kid: 'kid-b', key: keyB.privateKey });
+    await expect(verifyIdToken({ ...input, idToken: later })).resolves.toBeDefined();
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+
+    // A forged kid right after refetches nothing: it waits out the minute.
+    for (let i = 0; i < 5; i++) {
+      const forged = await token({ kid: `forged-${i}`, key: keyB.privateKey });
+      expect(await refusal(verifyIdToken({ ...input, idToken: forged }))).toBe('no_key');
+    }
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed signature refetches once, then not again within the minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T13:00:00Z'));
+    const keysUrl = freshKeysUrl();
+    const fetchKeys = vi.fn(async () => ({ keys: [keyA.jwk] }));
+    const input = { issuer: ISS, keysUrl, clientId: CLIENT_ID, nonce: NONCE, fetchKeys };
+    await verifyIdToken({ ...input, idToken: await token() });
+
+    vi.setSystemTime(Date.now() + KEYS_REFETCH_MIN_MS);
+    const forged = await token({ key: keyB.privateKey });
+    expect(await refusal(verifyIdToken({ ...input, idToken: forged }))).toBe('bad_signature');
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+    for (let i = 0; i < 5; i++) {
+      expect(
+        await refusal(verifyIdToken({ ...input, idToken: await token({ key: keyB.privateKey }) }))
+      ).toBe('bad_signature');
+    }
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed keys fetch is not retried within the minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T14:00:00Z'));
+    const keysUrl = freshKeysUrl();
+    const fetchKeys = vi.fn(async () => {
+      throw new Error('down');
+    });
+    const input = { issuer: ISS, keysUrl, clientId: CLIENT_ID, nonce: NONCE, fetchKeys };
+    expect(await refusal(verifyIdToken({ ...input, idToken: await token() }))).toBe(
+      'keys_unreachable'
+    );
+    expect(await refusal(verifyIdToken({ ...input, idToken: await token() }))).toBe(
+      'keys_unreachable'
+    );
+    expect(fetchKeys).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + KEYS_REFETCH_MIN_MS);
+    expect(await refusal(verifyIdToken({ ...input, idToken: await token() }))).toBe(
+      'keys_unreachable'
+    );
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+  });
+});

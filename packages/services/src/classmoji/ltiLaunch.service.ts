@@ -24,6 +24,7 @@ import { quizzesVisible } from './entitlement.service.ts';
 import { isLearnerLaunch, isPrincipalInstructor, type LaunchClaims } from './ltiClaims.ts';
 import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
 import { LTI_ADMINS_ONLY, ltiUserKey } from './lti.service.ts';
+import { bumpSessionEpoch } from './sessionEpoch.ts';
 import { userHoldsStaffPowers } from './staffPowers.ts';
 
 type Db = ReturnType<typeof getPrisma>;
@@ -353,8 +354,8 @@ export async function decideLaunch(
         ? pending.find(p => p.registered_by === viewer.userId && !p.disabled_at)
         : undefined;
     if (!mine) return { kind: 'notice', reason: 'not_set_up' };
-    await proveInstall(mine.id, claims, platform, viewer.userId!, db);
-    return { kind: 'notice', reason: 'proven' };
+    const proved = await proveInstall(mine.id, claims, platform, viewer.userId!, db);
+    return { kind: 'notice', reason: proved ? 'proven' : 'not_set_up' };
   }
   if (proven.disabled_at) return { kind: 'notice', reason: 'not_set_up' };
   if (platform.multi_tenant && proven.tenant !== claims.tenant) {
@@ -509,12 +510,20 @@ async function proveInstall(
   platform: LaunchPlatform,
   userId: string,
   db: Db
-) {
+): Promise<boolean> {
   const apiOrigin = installApiOrigin(platform, claims.returnHost);
   const removed = await db.$transaction(async tx => {
-    const locked = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM lti_installs WHERE id = ${installId} AND proven_at IS NULL FOR UPDATE`;
-    if (locked.length === 0) return null;
+    // Every registration of this client and deployment, locked in one order,
+    // so two owners' proof launches at once queue rather than deadlock; the
+    // second finds its row deleted or another proven, and proves nothing.
+    const locked = await tx.$queryRaw<{ id: string; proven_at: Date | null }[]>`
+      SELECT id, proven_at FROM lti_installs
+      WHERE platform_id = ${claims.platformId} AND client_id = ${claims.clientId}
+        AND deployment_id = ${claims.deploymentId}
+      ORDER BY id FOR UPDATE`;
+    if (!locked.some(row => row.id === installId) || locked.some(row => row.proven_at)) {
+      return null;
+    }
     const others = await tx.ltiInstall.deleteMany({
       where: {
         platform_id: claims.platformId,
@@ -536,7 +545,7 @@ async function proveInstall(
     });
     return others.count;
   });
-  if (removed === null) return;
+  if (removed === null) return false;
   await recordPlatformAudit({
     actor_id: userId,
     action: 'lti.install.prove',
@@ -545,6 +554,7 @@ async function proveInstall(
     classroom_id: null,
     data: { platform_id: claims.platformId, removed_pending: removed },
   });
+  return true;
 }
 
 /**
@@ -751,6 +761,46 @@ export interface OpenedSession {
  */
 export async function openLaunch(
   claims: LaunchClaims,
+  options: {
+    linkId: string;
+    test: boolean;
+    token: string;
+    ip: string | null;
+    userAgent: string | null;
+  },
+  db: Db = getPrisma()
+): Promise<OpenedSession | { refused: OpenRefusal }> {
+  // The course's test student is made, once, in its own short transaction: a
+  // write to the course link inside the enrolment (which holds the link FOR
+  // SHARE) would deadlock two first launches at once.
+  const madeTestStudent = options.test ? await ensureTestStudent(options.linkId, db) : false;
+  // A pairing that moved between its unlocked read and its read under the
+  // locks starts the enrolment over (at most twice), so the locks are always
+  // taken in their order.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const outcome = await enrolOnce(claims, options, madeTestStudent, db);
+    if (outcome !== 'retry') return outcome;
+  }
+  return { refused: 'refused' };
+}
+
+/** Makes the course link's test student when it has none. True when it made one. */
+async function ensureTestStudent(linkId: string, db: Db): Promise<boolean> {
+  return db.$transaction(async tx => {
+    const rows = await tx.$queryRaw<{ test_student_id: string | null }[]>`
+      SELECT test_student_id FROM lti_course_links WHERE id = ${linkId} FOR UPDATE`;
+    if (rows.length === 0 || rows[0]!.test_student_id) return false;
+    const user = await tx.user.create({
+      data: { name: TEST_STUDENT_NAME, lti_created_at: new Date() },
+      select: { id: true },
+    });
+    await tx.ltiCourseLink.update({ where: { id: linkId }, data: { test_student_id: user.id } });
+    return true;
+  });
+}
+
+async function enrolOnce(
+  claims: LaunchClaims,
   {
     linkId,
     test,
@@ -758,8 +808,9 @@ export async function openLaunch(
     ip,
     userAgent,
   }: { linkId: string; test: boolean; token: string; ip: string | null; userAgent: string | null },
-  db: Db = getPrisma()
-): Promise<OpenedSession | { refused: OpenRefusal }> {
+  madeTestStudent: boolean,
+  db: Db
+): Promise<OpenedSession | { refused: OpenRefusal } | 'retry'> {
   const outcome = await db.$transaction(
     async tx => {
       const locked = await tx.$queryRaw<{ id: string }[]>`
@@ -794,23 +845,18 @@ export async function openLaunch(
       let userId: string;
       let createdUser = false;
       if (test) {
-        if (link.test_student_id) {
-          userId = link.test_student_id;
-        } else {
-          const user = await tx.user.create({
-            data: { name: TEST_STUDENT_NAME, lti_created_at: new Date() },
-            select: { id: true },
-          });
-          await tx.ltiCourseLink.update({
-            where: { id: link.id },
-            data: { test_student_id: user.id },
-          });
-          userId = user.id;
-          createdUser = true;
-        }
+        if (!link.test_student_id) return { refused: 'not_set_up' as const };
+        userId = link.test_student_id;
+        createdUser = madeTestStudent;
       } else {
+        // The lock order is the user's, then the key's (ltiLocks.ts), as the
+        // removal block takes them. The pairing is read first without a lock,
+        // then again under both; a pairing that moved in between starts over.
+        const seen = await pairedUser(classroomId, userKey, tx);
+        if (seen.userId) await lockClassroomUser(tx, classroomId, seen.userId);
         await lockClassroomUserKey(tx, classroomId, userKey);
         const pairing = await pairedUser(classroomId, userKey, tx);
+        if (pairing.userId !== seen.userId) return { retry: true as const };
         if (
           !pairing.paired &&
           LTI_ADMINS_ONLY &&
@@ -833,7 +879,10 @@ export async function openLaunch(
         }
       }
 
-      // The removal block's locks (user, then key), and the block read inside them.
+      // The removal block's locks, and the block read inside them. Both are
+      // held already for a paired user (re-entrant); a user made just now is
+      // in no other transaction, so its lock taken after the key's waits on
+      // no one.
       await lockClassroomUser(tx, classroomId, userId);
       if (!test) await lockClassroomUserKey(tx, classroomId, userKey);
       const blocked = await tx.ltiLaunchBlock.findFirst({
@@ -934,6 +983,7 @@ export async function openLaunch(
     },
     { timeout: 15_000 }
   );
+  if (outcome.retry) return 'retry';
   if (outcome.refused) return { refused: outcome.refused };
 
   if (outcome.membershipId) {
@@ -1037,8 +1087,9 @@ export interface ConfinedSessionInfo {
 /**
  * A confined session's live state, or null when it no longer stands: its row
  * gone or expired, its course link, install or platform switched off or
- * unapproved, the classroom closed, or its user holding staff powers anywhere
- * (a staff role granted ends it).
+ * unapproved, the classroom closed, its user no longer an accepted STUDENT
+ * there or named by a removal's block, or its user holding staff powers
+ * anywhere (a staff role granted ends it).
  */
 export async function liveConfinedSession(
   sessionId: string,
@@ -1067,6 +1118,31 @@ export async function liveConfinedSession(
       user: { select: { lti_created_at: true } },
     },
   });
+  if (row?.lti_classroom_id) {
+    // The membership removed, or a removal's block written: it no longer stands.
+    const [membership, block] = await Promise.all([
+      db.classroomMembership.findFirst({
+        where: {
+          classroom_id: row.lti_classroom_id,
+          user_id: row.user_id,
+          role: 'STUDENT',
+          has_accepted_invite: true,
+        },
+        select: { id: true },
+      }),
+      db.ltiLaunchBlock.findFirst({
+        where: {
+          classroom_id: row.lti_classroom_id,
+          OR: [
+            { user_id: row.user_id },
+            ...(row.lti_user_key ? [{ user_key: row.lti_user_key }] : []),
+          ],
+        },
+        select: { id: true },
+      }),
+    ]);
+    if (!membership || block) return null;
+  }
   const link = row?.lti_course_link;
   if (
     !row ||
@@ -1098,7 +1174,30 @@ export async function liveConfinedSession(
   };
 }
 
-/** Deletes one session row (a confined session that no longer stands, or one replaced). */
+/**
+ * Ends one session (a confined session that no longer stands, or one
+ * replaced): deletes its row and bumps its user's session epoch, in one
+ * transaction.
+ */
 export async function endSessionRow(sessionId: string, db: Db = getPrisma()) {
-  await db.session.deleteMany({ where: { id: sessionId } });
+  await db.$transaction(async tx => {
+    const ended = await tx.$queryRaw<{ user_id: string }[]>`
+      DELETE FROM sessions WHERE id = ${sessionId} RETURNING user_id`;
+    await bumpSessionEpoch(
+      ended.map(row => row.user_id),
+      tx
+    );
+  });
+}
+
+/** Ends a session by its token (a confined session a sign-in or a staff launch replaces). */
+export async function endSessionByToken(token: string, db: Db = getPrisma()) {
+  await db.$transaction(async tx => {
+    const ended = await tx.$queryRaw<{ user_id: string }[]>`
+      DELETE FROM sessions WHERE token = ${token} RETURNING user_id`;
+    await bumpSessionEpoch(
+      ended.map(row => row.user_id),
+      tx
+    );
+  });
 }
