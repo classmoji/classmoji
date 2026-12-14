@@ -132,12 +132,19 @@ export function ltiSetupRefusal(
 
 // ─── Keys and URLs ────────────────────────────────────────────────────────────
 
-/** `<platform id>|<sub>`, or `<platform id>|<tenant>|<sub>` on a multi-tenant platform. */
+/**
+ * `<platform id>|<sub>`, or `<platform id>|<tenant>|<sub>` on a multi-tenant
+ * platform. A tenant or sub holding `|` is refused, so no two LMS users share
+ * a key.
+ */
 export function ltiUserKey(
   platform: { id: string; multi_tenant: boolean },
   sub: string,
   tenant?: string | null
 ): string {
+  if (!sub || sub.includes('|') || tenant?.includes('|')) {
+    throw new Error('An LMS user key part is empty or holds "|"');
+  }
   if (platform.multi_tenant) {
     if (!tenant) throw new Error('A multi-tenant platform names its tenant');
     return `${platform.id}|${tenant}|${sub}`;
