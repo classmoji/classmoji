@@ -40,9 +40,6 @@ const prisma = createPgPrismaClient(process.env.DATABASE_URL);
 
 const BASE_SLUG = 'classmoji-dev-winter-2025';
 const SCENARIO_SLUG = 'classmoji-dev-dash-scenario';
-const REPO_ONLY_SLUG = 'classmoji-dev-dash-repo-only';
-const FORMS_ONLY_SLUG = 'classmoji-dev-dash-forms-only';
-const BANNERS_SLUG = 'classmoji-dev-dash-banners';
 
 const DAY = 24 * 60 * 60 * 1000;
 const daysFromNow = n => new Date(Date.now() + n * DAY);
@@ -745,7 +742,7 @@ async function scenarioStudentRegradeRequests(classroom, users) {
 }
 
 /** 13. OWNER: assignment due this week, unpublished — must be invisible to teacher/assistant. */
-async function scenarioOwnerUnpublishedDueSoon(classroom, users) {
+async function scenarioOwnerUnpublishedDueSoon(classroom) {
   await resetScenarioClassroom(classroom.id);
   const mod = await createModule(classroom.id, 'Scenario 13 Module');
   const repo = await createRepo(classroom.id, 'Recursion Project Repo');
