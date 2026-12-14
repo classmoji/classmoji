@@ -87,6 +87,13 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
     expect(await sessionFor(cookie)).toBeNull();
   });
 
+  it("never answers better-auth's default version, which every older cookie carries", async () => {
+    const { sessionCacheVersion } = await import('../server.ts');
+    await db.user.update({ where: { id: userId }, data: { session_epoch: 1 } });
+    expect(await sessionCacheVersion(null, { id: userId })).toBe('e1');
+    expect(await sessionCacheVersion(null, { id: 'no-such-user' })).toBe('none');
+  });
+
   it('a live session survives a bump (its row is read and cached again)', async () => {
     const cookie = await signIn();
     await bumpSessionEpoch([userId]);

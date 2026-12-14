@@ -31,7 +31,11 @@ export async function bumpSessionEpoch(
   return count;
 }
 
-/** The user's current epoch as better-auth's cache version: a string. */
+/**
+ * The user's current epoch as better-auth's cache version: `e<epoch>`. The
+ * prefix keeps it apart from `"1"`, the version better-auth writes when none
+ * is configured, so no cookie written before the epoch existed ever matches.
+ */
 export async function readSessionEpoch(
   userId: string,
   db: EpochWriter = getPrisma()
@@ -41,5 +45,5 @@ export async function readSessionEpoch(
     select: { session_epoch: true },
   });
   // A user with no row has no live session: a version no cookie carries.
-  return row ? String(row.session_epoch) : 'none';
+  return row ? `e${row.session_epoch}` : 'none';
 }

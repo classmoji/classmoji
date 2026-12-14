@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { betterAuth } from "better-auth";
 import {
   APIError,
@@ -1569,7 +1569,8 @@ const CIMD_PLUGIN_OPTIONS: Parameters<typeof cimd>[0] = {
 /**
  * better-auth's cookie cache version for a session: its user's session epoch
  * (users.session_epoch), read from the database, never from the cookie. When
- * the read fails the answer matches no cookie, so the session is read from
+ * the read fails the answer is new each time, so it matches no cookie (not
+ * even one written during another failed read) and the session is read from
  * its row instead.
  */
 export async function sessionCacheVersion(
@@ -1581,7 +1582,7 @@ export async function sessionCacheVersion(
     return await readSessionEpoch(String(user.id));
   } catch (error) {
     console.error("[auth] session epoch not read", error);
-    return "unavailable";
+    return `unavailable:${randomUUID()}`;
   }
 }
 
