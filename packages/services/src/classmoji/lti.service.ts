@@ -31,7 +31,7 @@ import {
 } from './audit.service.ts';
 import { authSecret } from './authSecret.ts';
 import { LTI_KEYS_MAX_BYTES, LtiFetchError, ltiFetchJson } from './ltiFetch.ts';
-import { bumpSessionEpoch } from './sessionEpoch.ts';
+import { endLaunchSessions } from './sessionEpoch.ts';
 import { isPlatformAdminId } from './staffPowers.ts';
 
 // ─── Flags (in code) ──────────────────────────────────────────────────────────
@@ -562,7 +562,7 @@ export function setPlatformDisabled(
       where: { id },
       data: { disabled_at: disabled ? new Date() : null },
     });
-    if (disabled) await endConfinedSessions(tx, { platformId: id });
+    if (disabled) await endLaunchSessions({ platformId: id }, tx);
     if (audit) await tx.platformAuditLog.create({ data: audit });
     return platform;
   });
@@ -735,7 +735,7 @@ export function setInstallDisabled(
       where: { id },
       data: { disabled_at: disabled ? new Date() : null },
     });
-    if (disabled) await endConfinedSessions(tx, { installId: id });
+    if (disabled) await endLaunchSessions({ installId: id }, tx);
     if (audit) await tx.platformAuditLog.create({ data: audit });
     return install;
   });
@@ -900,7 +900,7 @@ export async function approveCourseLink(
     });
     const removedIds = removedLinks.map(l => l.id);
     if (removedIds.length > 0) {
-      await endConfinedSessions(tx, { linkIds: removedIds });
+      await endLaunchSessions({ linkIds: removedIds }, tx);
       await tx.ltiCourseLink.deleteMany({ where: { id: { in: removedIds } } });
     }
     const removed = { count: removedLinks.length };
@@ -923,46 +923,6 @@ export async function approveCourseLink(
   });
 }
 
-type SessionScope =
-  | { linkId: string }
-  | { linkIds: string[] }
-  | { installId: string }
-  | { platformId: string };
-
-/**
- * Ends the confined sessions of a course link, or of every course link of an
- * install or platform: deletes their rows and bumps each of their users'
- * session epoch (so no cached copy is trusted again), inside the caller's
- * transaction. One DELETE … RETURNING, so a session made meanwhile is either
- * deleted with its user bumped or left alone. Returns how many users.
- */
-async function endConfinedSessions(
-  tx: Prisma.TransactionClient,
-  scope: SessionScope
-): Promise<number> {
-  type Ended = { user_id: string }[];
-  const ended =
-    'linkId' in scope
-      ? await tx.$queryRaw<Ended>`
-          DELETE FROM sessions WHERE lti_course_link_id = ${scope.linkId} RETURNING user_id`
-      : 'linkIds' in scope
-        ? await tx.$queryRaw<Ended>`
-            DELETE FROM sessions WHERE lti_course_link_id = ANY(${scope.linkIds}::text[])
-            RETURNING user_id`
-        : 'installId' in scope
-          ? await tx.$queryRaw<Ended>`
-            DELETE FROM sessions WHERE lti_course_link_id IN
-              (SELECT id FROM lti_course_links WHERE install_id = ${scope.installId})
-            RETURNING user_id`
-          : await tx.$queryRaw<Ended>`
-            DELETE FROM sessions WHERE lti_course_link_id IN
-              (SELECT id FROM lti_course_links WHERE platform_id = ${scope.platformId})
-            RETURNING user_id`;
-  const users = [...new Set(ended.map(row => row.user_id))];
-  await bumpSessionEpoch(users, tx);
-  return users.length;
-}
-
 /** Rejects (deletes) a pending course link, ending any session under it. */
 export async function rejectCourseLink(
   id: string,
@@ -973,7 +933,7 @@ export async function rejectCourseLink(
   if (!link) return refuse('not_found');
   if (link.approved_at) refuse('already_approved');
   return db.$transaction(async tx => {
-    await endConfinedSessions(tx, { linkId: id });
+    await endLaunchSessions({ linkIds: [id] }, tx);
     const deleted = await tx.ltiCourseLink.delete({ where: { id } });
     if (audit) await tx.platformAuditLog.create({ data: audit });
     return deleted;
@@ -992,7 +952,7 @@ export async function setCourseLinkDisabled(
       where: { id },
       data: { disabled_at: disabled ? new Date() : null },
     });
-    if (disabled) await endConfinedSessions(tx, { linkId: id });
+    if (disabled) await endLaunchSessions({ linkIds: [id] }, tx);
     if (audit) await tx.platformAuditLog.create({ data: audit });
   });
 }
@@ -1083,7 +1043,7 @@ export async function unbindCourseLink(
 ) {
   const link = await linkInClassroom(linkId, classroomId, db);
   const endedSessions = await db.$transaction(async tx => {
-    const ended = await endConfinedSessions(tx, { linkId: link.id });
+    const ended = await endLaunchSessions({ linkIds: [link.id] }, tx);
     await tx.ltiCourseLink.delete({ where: { id: link.id } });
     return ended;
   });

@@ -24,7 +24,7 @@ import {
 // The barrel, whose write half (and the S3 client behind it) loads only when a
 // classroom is actually deleted.
 import { purgeClassroomMedia } from '../media/index.ts';
-import { endClassroomLaunchSessions } from './sessionEpoch.ts';
+import { endLaunchSessions } from './sessionEpoch.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
 
 /**
@@ -350,7 +350,7 @@ export const deleteById = async (id: string, by: ClassroomDeleteActor) => {
     [
       // Its launch sessions go first, with their users' epochs bumped, so no
       // cached copy outlives the cascade.
-      endClassroomLaunchSessions(id, prisma),
+      endLaunchSessions({ classroomId: id }, prisma),
       prisma.classroom.delete({ where: { id } }),
       prisma.platformAuditLog.create({
         data: {

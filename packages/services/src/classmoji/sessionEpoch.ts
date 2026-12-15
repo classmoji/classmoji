@@ -7,15 +7,17 @@
  * row deletes, so a browser still holding an ended session's unexpired cookie
  * cache is read from the database on its next request, and finds no row.
  *
- * The events: a password reset, a password change that signs out the other
- * sessions, a revoke of one, several or the other sessions, a ban, an
- * unconfirmed sign-up's reset of an unverified account, and each change that
- * ends launch sessions (a course link unbound, rejected, deleted by another
- * link's approval or switched off, an install or platform switched off, a
- * classroom deleted).
+ * The events: a sign-out, a View as stopped, a password reset, a password
+ * change that signs out the other sessions, a revoke of one, several or the
+ * other sessions, a ban, an unconfirmed sign-up's reset of an unverified
+ * account, and each change that ends launch sessions (`endLaunchSessions`: a
+ * course link unbound, rejected, deleted by another link's approval or
+ * switched off, an install or platform switched off, a platform's issuer,
+ * auth URL or keys URL edited, a classroom deleted).
  */
 
 import getPrisma from '@classmoji/database';
+import { Prisma } from '@classmoji/database/client';
 
 type EpochWriter = Pick<ReturnType<typeof getPrisma>, 'user'>;
 
@@ -50,20 +52,48 @@ export async function readSessionEpoch(
   return row ? `e${row.session_epoch}` : 'none';
 }
 
+/** Which launch sessions `endLaunchSessions` ends. */
+export type LaunchSessionScope =
+  /** Every launch session in the classroom (by the classroom or one of its course links). */
+  | { classroomId: string }
+  /** The sessions under these course links. */
+  | { linkIds: readonly string[] }
+  /** The sessions under every course link of an install. */
+  | { installId: string }
+  /** The sessions under every course link of a platform. */
+  | { platformId: string };
+
+function launchSessionWhere(scope: LaunchSessionScope): Prisma.Sql {
+  if ('classroomId' in scope) {
+    return Prisma.sql`lti_classroom_id = ${scope.classroomId}
+      OR lti_course_link_id IN (SELECT id FROM lti_course_links WHERE classroom_id = ${scope.classroomId})`;
+  }
+  if ('linkIds' in scope) {
+    return Prisma.sql`lti_course_link_id = ANY(${[...scope.linkIds]}::text[])`;
+  }
+  if ('installId' in scope) {
+    return Prisma.sql`lti_course_link_id IN
+      (SELECT id FROM lti_course_links WHERE install_id = ${scope.installId})`;
+  }
+  return Prisma.sql`lti_course_link_id IN
+    (SELECT id FROM lti_course_links WHERE platform_id = ${scope.platformId})`;
+}
+
 /**
- * Ends every launch session in a classroom (by its classroom or one of its
- * course links) and bumps those users' epochs, in ONE statement, so it can sit
- * in a batch transaction before the classroom's delete (whose cascade would
- * otherwise remove the rows with no bump).
+ * The one way launch sessions end: deletes the sessions in `scope` and bumps
+ * each of their users' epochs (so no cached copy is trusted again), in ONE
+ * statement. A session made meanwhile is either deleted with its user bumped
+ * or left alone, and the statement can sit in an interactive transaction or a
+ * batch one (a classroom's delete puts it before the delete, whose cascade
+ * would otherwise remove the rows with no bump). Resolves to how many users
+ * were bumped.
  */
-export const endClassroomLaunchSessions = (
-  classroomId: string,
+export const endLaunchSessions = (
+  scope: LaunchSessionScope,
   db: Pick<ReturnType<typeof getPrisma>, '$executeRaw'> = getPrisma()
 ) => db.$executeRaw`
   WITH ended AS (
-    DELETE FROM sessions
-    WHERE lti_classroom_id = ${classroomId}
-       OR lti_course_link_id IN (SELECT id FROM lti_course_links WHERE classroom_id = ${classroomId})
+    DELETE FROM sessions WHERE ${launchSessionWhere(scope)}
     RETURNING user_id
   )
   UPDATE users SET session_epoch = session_epoch + 1
