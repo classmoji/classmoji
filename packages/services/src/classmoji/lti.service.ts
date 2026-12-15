@@ -393,6 +393,16 @@ export const listPlatforms = (db: Db = getPrisma()) =>
     include: { _count: { select: { installs: true, course_links: true } } },
   });
 
+/**
+ * Whether the platform's kind and `multi_tenant` can no longer change
+ * (`platformFrozen`, the rule an edit is refused by): for apps/admin's form,
+ * which shows them as fixed.
+ */
+export const isPlatformFrozen = (
+  platform: { id: string; once_proven: boolean },
+  db: Db = getPrisma()
+): Promise<boolean> => platformFrozen(platform.id, platform.once_proven, db);
+
 /** Adds a platform, once its keys URL answers a key set (`probePlatformKeys`). */
 export async function createPlatform(
   input: PlatformInput,

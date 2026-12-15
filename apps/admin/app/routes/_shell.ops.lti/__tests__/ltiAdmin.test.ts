@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   userFindMany: vi.fn(),
   auditCreate: vi.fn(),
   listPlatforms: vi.fn(),
+  isPlatformFrozen: vi.fn(),
   createPlatform: vi.fn(),
   updatePlatform: vi.fn(),
   setPlatformReplayCheck: vi.fn(),
@@ -60,6 +61,7 @@ vi.mock('@classmoji/services/lti', async importOriginal => {
     checkPlatformInput: actual.checkPlatformInput,
     parsePrerolloutKeys: actual.parsePrerolloutKeys,
     listPlatforms: pass('listPlatforms'),
+    isPlatformFrozen: pass('isPlatformFrozen'),
     createPlatform: pass('createPlatform'),
     updatePlatform: pass('updatePlatform'),
     setPlatformReplayCheck: pass('setPlatformReplayCheck'),
@@ -361,6 +363,36 @@ describe('platforms', () => {
     });
     await post({ intent: 'update', platformId: 'plat-1', ...pattern, multi_tenant: 'on' });
     expect(rowFor(mocks.updatePlatform).data.changed).toEqual(['api_origin', 'multi_tenant']);
+  });
+
+  it('the list says which platforms are frozen, as the service decides for each', async () => {
+    const stored = (id: string, onceProven: boolean) => ({
+      ...STORED_PLATFORM,
+      id,
+      replay_checked_by: null,
+      once_proven: onceProven,
+      _count: { installs: 0, course_links: 0 },
+    });
+    mocks.listPlatforms.mockResolvedValue([stored('plat-1', true), stored('plat-2', false)]);
+    mocks.isPlatformFrozen.mockImplementation(async (p: { id: string }) => p.id === 'plat-1');
+    const { rows } = (await call(platforms.loadLtiPlatforms as Handler, '/ops/lti')) as {
+      rows: { id: string; frozen: boolean }[];
+    };
+    expect(rows.map(r => [r.id, r.frozen])).toEqual([
+      ['plat-1', true],
+      ['plat-2', false],
+    ]);
+    expect(mocks.isPlatformFrozen).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'plat-1', once_proven: true })
+    );
+  });
+
+  it("a frozen platform's form sends its multi-tenant setting as it is: no change, no write", async () => {
+    mocks.platformFind.mockResolvedValue({ ...STORED_PLATFORM, multi_tenant: true });
+    await expect(
+      post({ intent: 'update', platformId: 'plat-1', ...PLATFORM_INPUT, multi_tenant: 'true' })
+    ).resolves.toEqual({ ok: true, intent: 'update', replayReset: false });
+    expect(mocks.updatePlatform).not.toHaveBeenCalled();
   });
 
   it('a multi-tenant change on a platform with a proven install answers the refusal', async () => {

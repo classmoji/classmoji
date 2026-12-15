@@ -47,10 +47,18 @@ const Field = ({
   </label>
 );
 
-/** Add a platform, or edit one (`row`). */
-const PlatformForm = ({ row, onDone }: { row?: PlatformRow; onDone?: () => void }) => {
+/** Why a frozen platform's kind and multi-tenant setting are shown as fixed. */
+const FROZEN_HINT = 'Fixed: an install has been proven, or LMS users hold keys of this platform.';
+
+/**
+ * Add a platform, or edit one (`row`). A frozen platform's kind and
+ * multi-tenant setting are shown as fixed and sent as they are (hidden
+ * inputs: a disabled control is not submitted).
+ */
+export const PlatformForm = ({ row, onDone }: { row?: PlatformRow; onDone?: () => void }) => {
   const fetcher = useFetcher<Result>();
   const [multiTenant, setMultiTenant] = useState(row?.multiTenant ?? false);
+  const frozen = row?.frozen ?? false;
   const saved = fetcher.state === 'idle' && fetcher.data?.ok;
   return (
     <fetcher.Form method="post" className="flex flex-col gap-3">
@@ -58,22 +66,31 @@ const PlatformForm = ({ row, onDone }: { row?: PlatformRow; onDone?: () => void 
       {row ? <input type="hidden" name="platformId" value={row.id} /> : null}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Name" name="name" defaultValue={row?.name} />
-        <label className="flex flex-col gap-1 text-xs text-ink-2">
-          Kind
-          <select name="kind" defaultValue={row?.kind ?? ''} className={INPUT_CLASS} required>
-            <option value="" disabled>
-              Choose…
-            </option>
-            {(Object.keys(KIND_LABEL) as PlatformKind[]).map(k => (
-              <option key={k} value={k}>
-                {KIND_LABEL[k]}
+        {frozen && row ? (
+          <div className="flex flex-col gap-1 text-xs text-ink-2">
+            Kind
+            <input type="hidden" name="kind" value={row.kind} />
+            <span className="py-1.5 text-sm text-ink-0">{KIND_LABEL[row.kind]}</span>
+            <span className="text-[11px] text-ink-3">{FROZEN_HINT}</span>
+          </div>
+        ) : (
+          <label className="flex flex-col gap-1 text-xs text-ink-2">
+            Kind
+            <select name="kind" defaultValue={row?.kind ?? ''} className={INPUT_CLASS} required>
+              <option value="" disabled>
+                Choose…
               </option>
-            ))}
-          </select>
-          <span className="text-[11px] text-ink-3">
-            Launches must name the matching product. Fixed once an install has been proven.
-          </span>
-        </label>
+              {(Object.keys(KIND_LABEL) as PlatformKind[]).map(k => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
+                </option>
+              ))}
+            </select>
+            <span className="text-[11px] text-ink-3">
+              Launches must name the matching product. Fixed once an install has been proven.
+            </span>
+          </label>
+        )}
         <Field
           label="Issuer"
           name="issuer"
@@ -95,15 +112,27 @@ const PlatformForm = ({ row, onDone }: { row?: PlatformRow; onDone?: () => void 
               : 'https://host, no path.'
           }
         />
-        <label className="flex items-center gap-2 text-xs text-ink-2 self-center">
-          <input
-            type="checkbox"
-            name="multi_tenant"
-            checked={multiTenant}
-            onChange={e => setMultiTenant(e.currentTarget.checked)}
-          />
-          Multi-tenant (one issuer for many schools; each install pins its own)
-        </label>
+        {frozen && row ? (
+          <div className="flex flex-col gap-1 text-xs text-ink-2 self-center">
+            <input type="hidden" name="multi_tenant" value={row.multiTenant ? 'true' : 'false'} />
+            <span>
+              {row.multiTenant
+                ? 'Multi-tenant (one issuer for many schools; each install pins its own)'
+                : 'Single-tenant'}
+            </span>
+            <span className="text-[11px] text-ink-3">{FROZEN_HINT}</span>
+          </div>
+        ) : (
+          <label className="flex items-center gap-2 text-xs text-ink-2 self-center">
+            <input
+              type="checkbox"
+              name="multi_tenant"
+              checked={multiTenant}
+              onChange={e => setMultiTenant(e.currentTarget.checked)}
+            />
+            Multi-tenant (one issuer for many schools; each install pins its own)
+          </label>
+        )}
       </div>
       {row ? (
         <p className="text-[11px] text-ink-3">

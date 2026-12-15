@@ -14,7 +14,8 @@ import { ltiActionError, notFound, userNames } from '~/utils/lti.server';
  * an edit of a URL (issuer, auth, keys, token or API origin) or of
  * `multi_tenant` clears every install's approval. The kind and
  * `multi_tenant` cannot change once an install has been proven, or while LMS
- * users hold keys of the platform. Each change is saved with its
+ * users hold keys of the platform: the form shows them as fixed then, and the
+ * service refuses an edit of either. Each change is saved with its
  * `platform_audit_logs` row in ONE transaction (the service runs it): a
  * change that cannot be recorded does not happen. The row holds the
  * platform's id, its kind and which fields changed (an edit also names the
@@ -52,14 +53,19 @@ export interface PlatformRow {
   disabled: boolean;
   installs: number;
   courseLinks: number;
+  /** The kind and `multi_tenant` can no longer change (`lti.isPlatformFrozen`). */
+  frozen: boolean;
 }
 
 export async function loadLtiPlatforms({ request }: LoaderFunctionArgs) {
   await requirePlatformAdmin(request);
   const platforms = await lti.listPlatforms();
-  const names = await userNames(platforms.map(p => p.replay_checked_by));
+  const [names, frozen] = await Promise.all([
+    userNames(platforms.map(p => p.replay_checked_by)),
+    Promise.all(platforms.map(p => lti.isPlatformFrozen(p))),
+  ]);
   return {
-    rows: platforms.map((p): PlatformRow => ({
+    rows: platforms.map((p, i): PlatformRow => ({
       id: p.id,
       name: p.name,
       issuer: p.issuer,
@@ -74,6 +80,7 @@ export async function loadLtiPlatforms({ request }: LoaderFunctionArgs) {
       disabled: Boolean(p.disabled_at),
       installs: p._count.installs,
       courseLinks: p._count.course_links,
+      frozen: frozen[i],
     })),
   };
 }
