@@ -280,13 +280,28 @@ backlog is sized for several independent future branches, not one:
 1. ~~`chore/ui-color-admin-neutral`~~ — **retired, 2026-12-15** (see Section
    F): nothing admin-specific was left once the danger-token fix landed.
 2. `chore/ui-color-neutral-sweep` — the dominant `gray-*`/`neutral-*`/
-   `stone-*` → `ink-*`/`line-*` migration across webapp/slides/pages (the
-   bulk of the 334-file, thousands-of-occurrences volume). Decide first
-   whether AGENTS.md's own `text-center py-12 text-gray-500` empty-state
-   convention (25+ intentional call sites) becomes a real token here, or
-   stays a documented literal exception — it's the one deliberate,
-   house-style literal this audit found, not drift, so it needs its own
-   call rather than being swept in by default.
+   `stone-*` → `ink-*`/`line-*` migration. **Scope corrected, 2026-12-15,
+   caught before any file was touched**: this was wrongly framed as
+   spanning webapp/slides/pages. It only ever applies cleanly to
+   **webapp** (and the already-done admin): `apps/slides`' own
+   `tailwind.css` states, in its own words, that it deliberately imports
+   neither `theme.css` nor `fonts.css` ("Slides is built on stock Tailwind
+   utilities... adding those would restyle the whole app") — confirmed,
+   zero `ink-*`/`line-*`/`panel`/`paper` utility usage anywhere in that
+   app. Its gray/stone usage (670 occurrences) is the app's own documented
+   house style, not token-bypassing drift — **left out of this sweep
+   entirely**, on purpose. `apps/pages` turned out to have its own,
+   separate, Notion-styled neutral/surface palette (`--color-bg-default`,
+   `--color-text-default: #37352f`, warm by its own design) — not the
+   `ink`/`line` system at all, and not just the already-known pill/hue
+   copy. **Batch 1 is webapp only.** See the new pages item below for what
+   happens there instead.
+
+   Decide first whether AGENTS.md's own `text-center py-12 text-gray-500`
+   empty-state convention (25+ intentional call sites) becomes a real
+   token here, or stays a documented literal exception — it's the one
+   deliberate, house-style literal this audit found, not drift, so it
+   needs its own call rather than being swept in by default.
    **Resolved, 2026-12-15**: stone (185 occurrences, 71 files) is NOT a
    deliberate warm/cool split against gray (3,583 occurrences, 287 files)
    — confirmed incidental drift: 36 of 51 webapp files using `stone` also
@@ -311,15 +326,32 @@ backlog is sized for several independent future branches, not one:
    its own light/dark pair (warm → cool), independent of the gray/stone
    migration decision above, which still stands on its own terms since
    literal gray utilities map onto `ink`/`line`, not `--bg-page` directly.
-3. `chore/ui-color-categorical-palette` — consolidate the 6 hash-to-color
+3. `chore/ui-color-pages-tokens` — **scope decided live, 2026-12-15, bigger
+   than this audit originally proposed**: Kate opted to finally bring
+   `apps/pages`' own Notion-styled palette in line with classmoji's shared
+   `ink`/`line`/`paper`/`panel` values — same numbers, in pages' own
+   `tailwind.css`, the same "copy the values, never the import" pattern
+   chip-unification already used for the hue/pill tokens (AGENTS.md's
+   Service Isolation rule stays intact: no import of
+   `packages/ui-components`). Bundled into the same branch: the page
+   content body's own inline links (what a teacher/student writes into a
+   page, rendered by `PageReader`) get the same look as webapp's
+   `TextLink` (accent-green at rest, underline on hover) — explicitly
+   *not* the page-comments subsystem's or the Forms feature's own
+   literal-blue-link families, both already flagged separately and left
+   alone here, still open from button-unification's scope boundary.
+4. `chore/ui-color-categorical-palette` — consolidate the 6 hash-to-color
    implementations (Section D) into one shared, token-driven utility.
-4. `chore/ui-color-quiz-chat` — the quiz-chat subsystem's inline-hex,
+5. `chore/ui-color-quiz-chat` — the quiz-chat subsystem's inline-hex,
    manual dark-mode branching (Section C, 55 of 69 inline-style usages).
-5. `chore/ui-color-antd-sync` — decide and build the antd-config
+6. `chore/ui-color-antd-sync` — decide and build the antd-config
    duplication fix (generate from tokens vs. keep hand-synced), and settle
    `colorWarning`/`colorError`/`colorInfo`'s scope.
-6. `chore/ui-color-pages-links` — `apps/pages`' already-known literal-blue
-   link family (not a new finding, still open from button-unification).
+7. `chore/ui-color-pages-remaining-links` — `apps/pages`' *other* two
+   literal-blue-link families (the comments subsystem — `LinkedText.tsx`/
+   `CommentsPanel.tsx`/`CommentItem.tsx` — and the Forms feature), both
+   explicitly excluded from item 3's page-content-body link fix above, not
+   a new finding, still open from button-unification's scope boundary.
 
 Only once that backlog converges does a real "second palette" branch make
 sense: design the swap mechanism (very likely reusing admin's override-block
