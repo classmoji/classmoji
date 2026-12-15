@@ -456,26 +456,6 @@ html[data-theme='dark'] .evt:hover {
   border-color: var(--btn-hover-border);
 }
 
-/* Progress bars */
-.bar {
-  height: 6px;
-  background: var(--bar-track);
-  border-radius: 99px;
-  overflow: hidden;
-}
-.bar .fill {
-  height: 100%;
-  background: var(--accent);
-  border-radius: 99px;
-  transition: width 300ms;
-}
-.bar .fill.done {
-  background: var(--bar-fill-done);
-}
-.bar.thin {
-  height: 4px;
-}
-
 /* Separators */
 .sep-dashed {
   border-top: 1px dashed var(--line);
