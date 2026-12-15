@@ -5,10 +5,13 @@
  *     with nothing recorded;
  *   - a classroom that is not open (locked, unpublished, archived, example):
  *     refused and recorded as `feature_off`;
- *   - View as: every action refused and recorded as `impersonating`;
+ *   - View as: the screen read-only, its load recorded as a VIEW row (another
+ *     person's setup), and every action refused and recorded as `impersonating`;
+ *   - the gate is the shared OWNER gate, applied as every OWNER screen applies it;
  *   - the mutation gate's recorder runs before the gate;
- *   - each intent calls the LTI service with the gate's classroom (never one
- *     the request names) and the actor for its tool; the route writes no row;
+ *   - each intent (register, withdraw, unbind, embedded) calls the LTI
+ *     service with the gate's classroom (never one the request names) and the
+ *     actor for its tool; the route writes no row;
  *   - a course link of another classroom answers like a missing one and is
  *     recorded as `other_classroom` (the owner of Y never reaches X's link).
  * A TEACHER is refused by the gate itself (`requireClassroomAdmin` admits
@@ -25,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   requestImpersonator: vi.fn(),
   connectionsForOwner: vi.fn(),
   registerInstall: vi.fn(),
+  withdrawInstall: vi.fn(),
+  recordView: vi.fn(),
   unbindCourseLink: vi.fn(),
   setCourseLinkEmbedded: vi.fn(),
   linkFindUnique: vi.fn(),
@@ -38,6 +43,10 @@ vi.mock('~/utils/routeAuth.server', () => ({
 vi.mock('@classmoji/auth/refusal-audit', () => ({
   recordRefusal: (...a: unknown[]) => mocks.recordRefusal(...a),
   recordMutationRefusal: (...a: unknown[]) => mocks.recordMutationRefusal(...a),
+}));
+
+vi.mock('~/utils/viewAudit.server', () => ({
+  recordView: (...a: unknown[]) => mocks.recordView(...a),
 }));
 
 vi.mock('@classmoji/auth/request-impersonator', () => ({
@@ -57,6 +66,7 @@ vi.mock('@classmoji/services/lti', async () => {
     ...real,
     connectionsForOwner: (...a: unknown[]) => mocks.connectionsForOwner(...a),
     registerInstall: (...a: unknown[]) => mocks.registerInstall(...a),
+    withdrawInstall: (...a: unknown[]) => mocks.withdrawInstall(...a),
     unbindCourseLink: (...a: unknown[]) => mocks.unbindCourseLink(...a),
     setCourseLinkEmbedded: (...a: unknown[]) => mocks.setCourseLinkEmbedded(...a),
   };
@@ -128,6 +138,8 @@ beforeEach(() => {
   mocks.recordMutationRefusal.mockResolvedValue(undefined);
   mocks.connectionsForOwner.mockResolvedValue({ platforms: [], installs: [], courseLinks: [] });
   mocks.registerInstall.mockResolvedValue({ install: { id: 'i1' }, created: true });
+  mocks.withdrawInstall.mockResolvedValue({ withdrawn: true, audit: { written: 1, missed: 0 } });
+  mocks.recordView.mockResolvedValue(undefined);
   mocks.unbindCourseLink.mockResolvedValue({ endedSessions: 0, audit: { written: 1, missed: 0 } });
   mocks.setCourseLinkEmbedded.mockResolvedValue({
     changed: true,
@@ -219,6 +231,7 @@ describe('the gate', () => {
     mocks.requireClassroomAdmin.mockResolvedValue(gate({ impersonatedBy: 'admin-9' }));
     for (const [intent, body] of [
       ['register', { platform_id: 'p1', client_id: 'c', deployment_id: 'd' }],
+      ['withdraw', { install_id: 'i1' }],
       ['unbind', { course_link_id: 'l1' }],
       ['setEmbedded', { course_link_id: 'l1', embedded: true }],
     ] as const) {
@@ -226,18 +239,50 @@ describe('the gate', () => {
       expect(answer.status).toBe(403);
     }
     expect(mocks.registerInstall).not.toHaveBeenCalled();
+    expect(mocks.withdrawInstall).not.toHaveBeenCalled();
     expect(mocks.unbindCourseLink).not.toHaveBeenCalled();
     expect(mocks.setCourseLinkEmbedded).not.toHaveBeenCalled();
-    expect(mocks.recordRefusal).toHaveBeenCalledTimes(3);
+    expect(mocks.recordRefusal).toHaveBeenCalledTimes(4);
     for (const call of mocks.recordRefusal.mock.calls) {
       expect(call[1]).toMatchObject({ impersonatedBy: 'admin-9', role: 'OWNER' });
       expect(call[2]).toEqual({ tool: 'web:admin.settings.lti', reason: 'impersonating' });
     }
   });
 
-  it('shows the screen read-only under View as', async () => {
-    mocks.requireClassroomAdmin.mockResolvedValue(gate({ impersonatedBy: 'admin-9' }));
+  it('shows the screen read-only under View as, recording the read as a VIEW row', async () => {
+    const viewed = gate({ impersonatedBy: 'admin-9' });
+    mocks.requireClassroomAdmin.mockResolvedValue(viewed);
+    mocks.connectionsForOwner.mockResolvedValue({
+      platforms: [],
+      installs: [{ id: 'i1' }, { id: 'i2' }],
+      courseLinks: [{ id: 'l1' }],
+    });
     expect(await load()).toMatchObject({ open: true, viewingAs: true });
+    expect(mocks.recordView).toHaveBeenCalledTimes(1);
+    expect(mocks.recordView.mock.calls[0][1]).toBe(viewed);
+    expect(mocks.recordView.mock.calls[0][2]).toEqual({
+      resourceType: 'LTI_CONNECTION',
+      tool: 'web:settings.lti.view',
+      data: { installs: 2, course_links: 1 },
+    });
+  });
+
+  it('records no VIEW row for the owner reading their own setup', async () => {
+    await load();
+    expect(mocks.recordView).not.toHaveBeenCalled();
+  });
+
+  it('follows the shared OWNER gate', async () => {
+    mocks.requireClassroomAdmin.mockResolvedValue(
+      gate({ membership: { role: 'OWNER', has_accepted_invite: false } })
+    );
+    expect(await load()).toMatchObject({ open: true });
+    const answer = await post('withdraw', { install_id: 'i1' });
+    expect(answer.body.success).toBe('Install withdrawn');
+    expect(mocks.withdrawInstall.mock.calls[0][0]).toMatchObject({
+      userId: ADMIN,
+      actor: expect.objectContaining({ role: 'OWNER' }),
+    });
   });
 
   it('runs the mutation gate’s recorder before the gate', async () => {
@@ -311,6 +356,27 @@ describe('the actions', () => {
     const answer = await post('register', { platform_id: 'p1', client_id: 5 });
     expect(answer.status).toBe(400);
     expect(mocks.registerInstall).not.toHaveBeenCalled();
+  });
+
+  it('withdraws an install of the owner, in the gated classroom, for the actor', async () => {
+    const answer = await post('withdraw', { install_id: 'i1', classroom_id: 'class-y' });
+    expect(answer.body).toEqual({ success: 'Install withdrawn', action: 'withdraw-lti-install' });
+    expect(mocks.withdrawInstall).toHaveBeenCalledWith({
+      installId: 'i1',
+      userId: ADMIN,
+      classroomId: 'class-x',
+      actor: actor('web:settings.lti.withdraw'),
+    });
+  });
+
+  it('answers a withdraw of a launched install with its sentence, and one without an id with 400', async () => {
+    mocks.withdrawInstall.mockRejectedValueOnce(new LtiRefusal('install_proven'));
+    const proven = await post('withdraw', { install_id: 'i1' });
+    expect(proven.status).toBe(400);
+    expect(proven.body.error).toBe(new LtiRefusal('install_proven').message);
+    const none = await post('withdraw', {});
+    expect(none.status).toBe(400);
+    expect(mocks.withdrawInstall).toHaveBeenCalledTimes(1);
   });
 
   it('unbinds a link of the gated classroom, for the actor', async () => {

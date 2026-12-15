@@ -325,6 +325,7 @@ const ACTIONS: Record<string, Entry> = {
   // The LTI service writes the LTI_CONNECTION row for the actor: a created
   // install, an unbind, an embedded switch that changed.
   'admin.$class.settings.lti#register': 'service:lti.registerInstall',
+  'admin.$class.settings.lti#withdraw': 'service:lti.withdrawInstall',
   'admin.$class.settings.lti#unbind': 'service:lti.unbindCourseLink',
   'admin.$class.settings.lti#setEmbedded': 'service:lti.setCourseLinkEmbedded',
 

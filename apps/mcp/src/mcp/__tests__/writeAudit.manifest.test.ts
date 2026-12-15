@@ -106,6 +106,7 @@ const WRITES: Record<string, Entry> = {
   // ── LTI setup: the LTI service writes the LTI_CONNECTION row for the actor
   // (a created install only; an unbind; an embedded switch that changed) ──
   lti_install_register: { kind: 'service', fn: 'registerInstall', actor: 'serviceActor' },
+  lti_install_withdraw: { kind: 'service', fn: 'withdrawInstall', actor: 'serviceActor' },
   lti_course_unbind: { kind: 'service', fn: 'unbindCourseLink', actor: 'serviceActor' },
   lti_course_link_update: {
     kind: 'service',

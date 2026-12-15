@@ -2,7 +2,8 @@
  * LTI setup for an MCP client: the web's Settings → LTI
  * (`admin.$class.settings.lti`). `lti_connections_list` reads the owner's
  * installs and this classroom's course links, `lti_install_register` registers
- * a client ID + deployment ID, `lti_course_unbind` unlinks a course and
+ * a client ID + deployment ID, `lti_install_withdraw` withdraws one still
+ * waiting for its first launch, `lti_course_unbind` unlinks a course and
  * `lti_course_link_update` switches its embedded reader.
  *
  * WHO: the OWNER (the registry's role gate), then the one rule the web screen
@@ -30,6 +31,7 @@ import {
   registerInstall,
   setCourseLinkEmbedded,
   unbindCourseLink,
+  withdrawInstall,
 } from '@classmoji/services/lti';
 import { z } from 'zod';
 import type { ClassroomContext } from '../authz/classroomContext.ts';
@@ -142,11 +144,13 @@ export const ltiInstallRegisterTool: ToolDefinition<RegisterArgs> = {
     'lti_connections_list names. The install waits for its first launch from the LMS, then for ' +
     "Classmoji's approval. Registering the same one again answers created: false. Refused when " +
     'an install that has had its first launch already holds it, and past the number of ' +
-    'installs one owner may have waiting for a first launch. Owner only.',
+    'installs one owner may have waiting for a first launch (lti_install_withdraw frees one). ' +
+    'Owner only.',
   scope: 'write',
   roles: OWNER_ONLY,
-  // A claim in the owner's name that only Classmoji can withdraw, counted toward
-  // their pending installs: destructive, so clients ask first. Repeating it adds nothing.
+  // A claim in the owner's name, counted toward their pending installs, that
+  // stands for good once the LMS launches it: destructive, so clients ask
+  // first. Repeating it adds nothing.
   annotations: { destructive: true, idempotent: true, openWorld: false },
   rateLimit: { capacity: 5, refillPerSecond: 1 / 60 },
   inputSchema: {
@@ -164,7 +168,10 @@ export const ltiInstallRegisterTool: ToolDefinition<RegisterArgs> = {
           clientId: args.client_id,
           deploymentId: args.deployment_id,
           userId: ctx.viewer.userId,
-          // The MCP request carries no client address: only the per-owner cap applies.
+          // Only the per-owner cap applies here. An MCP request comes from the
+          // client's own servers (claude.ai's, say), so its address is shared by
+          // every user of that client: a per-address cap would count them all
+          // together.
           ip: null,
         },
         {
@@ -184,6 +191,38 @@ export const ltiInstallRegisterTool: ToolDefinition<RegisterArgs> = {
           created_at: install.created_at,
         },
       });
+    } catch (error) {
+      throw asToolError(error);
+    }
+  },
+};
+
+export const ltiInstallWithdrawTool: ToolDefinition<{ classroom: string; install_id: string }> = {
+  name: 'lti_install_withdraw',
+  title: 'Withdraw an LTI install',
+  description:
+    'Withdraws an install you registered that is still waiting for its first launch ' +
+    '(state awaiting_first_launch in lti_connections_list), so it no longer counts toward ' +
+    'the installs you may have waiting. Refused once the LMS has launched it. Owner only.',
+  scope: 'write',
+  roles: OWNER_ONLY,
+  annotations: { destructive: true, idempotent: false, openWorld: false },
+  rateLimit: { capacity: 5, refillPerSecond: 0.1 },
+  inputSchema: {
+    classroom: classroomArg,
+    install_id: z.string().min(1).max(100).describe('An install id from lti_connections_list'),
+  },
+  handler: async (args, ctx) => {
+    const classroom = ltiClassroom(ctx);
+    try {
+      const { audit } = await withdrawInstall({
+        installId: args.install_id,
+        userId: ctx.viewer.userId,
+        classroomId: classroom.classroomId,
+        actor: serviceActor(ctx, 'lti_install_withdraw'),
+      });
+      noteServiceAudit(ctx, audit);
+      return ok({ withdrawn: true, install_id: args.install_id });
     } catch (error) {
       throw asToolError(error);
     }

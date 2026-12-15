@@ -21,6 +21,7 @@ import {
   ltiCourseLinkUpdateTool,
   ltiCourseUnbindTool,
   ltiInstallRegisterTool,
+  ltiInstallWithdrawTool,
 } from './lti.ts';
 import { feedbackReadTool, feedbackWriteTool, feedbackDeleteTool } from './feedback.ts';
 import { readTools } from './reads.ts';
@@ -177,6 +178,7 @@ export function registerAllTools(): void {
   // the rows for the caller (serviceActor).
   registerToolDefinition(ltiConnectionsListTool);
   registerToolDefinition(ltiInstallRegisterTool);
+  registerToolDefinition(ltiInstallWithdrawTool);
   registerToolDefinition(ltiCourseUnbindTool);
   registerToolDefinition(ltiCourseLinkUpdateTool);
 

@@ -1,7 +1,9 @@
 /**
  * The LTI setup tools (`lti_connections_list`, `lti_install_register`,
- * `lti_course_unbind`, `lti_course_link_update`), through the real registry:
- *   - OWNER only: a TEACHER is refused by the role gate, recorded;
+ * `lti_install_withdraw`, `lti_course_unbind`, `lti_course_link_update`),
+ * through the real registry:
+ *   - OWNER only: a TEACHER is refused by the role gate, recorded; the gate
+ *     is the shared OWNER gate, applied as every OWNER tool applies it;
  *   - LTI not open to the caller (not a platform admin while `LTI_ADMINS_ONLY`):
  *     answered as not found, recording nothing;
  *   - a classroom that is not open (locked, archived, example): refused and
@@ -27,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   nonMember: vi.fn(),
   connectionsForOwner: vi.fn(),
   registerInstall: vi.fn(),
+  withdrawInstall: vi.fn(),
   unbindCourseLink: vi.fn(),
   setCourseLinkEmbedded: vi.fn(),
 }));
@@ -42,6 +45,7 @@ vi.mock('@classmoji/services/lti', async () => {
     ...real,
     connectionsForOwner: (...a: unknown[]) => mocks.connectionsForOwner(...a),
     registerInstall: (...a: unknown[]) => mocks.registerInstall(...a),
+    withdrawInstall: (...a: unknown[]) => mocks.withdrawInstall(...a),
     unbindCourseLink: (...a: unknown[]) => mocks.unbindCourseLink(...a),
     setCourseLinkEmbedded: (...a: unknown[]) => mocks.setCourseLinkEmbedded(...a),
   };
@@ -75,6 +79,7 @@ const { LtiRefusal } = await import('@classmoji/services/lti');
 const {
   ltiConnectionsListTool,
   ltiInstallRegisterTool,
+  ltiInstallWithdrawTool,
   ltiCourseUnbindTool,
   ltiCourseLinkUpdateTool,
 } = await import('../lti.ts');
@@ -86,6 +91,7 @@ const { resetPrismaStub, setPrismaRows } = await import('../../__tests__/prismaS
 const TOOLS = [
   ltiConnectionsListTool,
   ltiInstallRegisterTool,
+  ltiInstallWithdrawTool,
   ltiCourseUnbindTool,
   ltiCourseLinkUpdateTool,
 ];
@@ -101,8 +107,15 @@ const classroomRow = (id: string, slug: string, over: Record<string, unknown> = 
   ...over,
 });
 let classrooms = [classroomRow('class-x', 'x'), classroomRow('class-y', 'y')];
-const MEMBERSHIPS: Array<{ classroom_id: string; user_id: string; role: Role }> = [
+const SECOND_OWNER = 'second-owner';
+const MEMBERSHIPS: Array<{
+  classroom_id: string;
+  user_id: string;
+  role: Role;
+  has_accepted_invite?: boolean;
+}> = [
   { classroom_id: 'class-x', user_id: ADMIN_OWNER, role: 'OWNER' },
+  { classroom_id: 'class-x', user_id: SECOND_OWNER, role: 'OWNER', has_accepted_invite: false },
   { classroom_id: 'class-x', user_id: 'teacher-x', role: 'TEACHER' },
   { classroom_id: 'class-x', user_id: 'plain-owner', role: 'OWNER' },
   { classroom_id: 'class-y', user_id: ADMIN_OWNER, role: 'OWNER' },
@@ -116,6 +129,7 @@ const CALLS = (slug = 'x'): Array<[string, Record<string, unknown>]> => [
     'lti_install_register',
     { classroom: `org/${slug}`, platform_id: 'p1', client_id: 'c1', deployment_id: 'd1' },
   ],
+  ['lti_install_withdraw', { classroom: `org/${slug}`, install_id: 'i1' }],
   ['lti_course_unbind', { classroom: `org/${slug}`, course_link_id: 'link-x' }],
   [
     'lti_course_link_update',
@@ -129,7 +143,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubEnv('PLATFORM_ADMIN_USER_IDS', ADMIN_OWNER);
+  vi.stubEnv('PLATFORM_ADMIN_USER_IDS', `${ADMIN_OWNER},${SECOND_OWNER}`);
   resetRateLimits();
   resetPrismaStub();
   classrooms = [classroomRow('class-x', 'x'), classroomRow('class-y', 'y')];
@@ -180,6 +194,7 @@ beforeEach(() => {
       proof_launch: { roles: ['x'] },
     },
   });
+  mocks.withdrawInstall.mockResolvedValue({ withdrawn: true, audit: { written: 1, missed: 0 } });
   mocks.unbindCourseLink.mockResolvedValue({ endedSessions: 3, audit: { written: 1, missed: 0 } });
   mocks.setCourseLinkEmbedded.mockResolvedValue({
     changed: true,
@@ -235,6 +250,7 @@ const refusals = () =>
 const serviceCalls = () =>
   mocks.connectionsForOwner.mock.calls.length +
   mocks.registerInstall.mock.calls.length +
+  mocks.withdrawInstall.mock.calls.length +
   mocks.unbindCourseLink.mock.calls.length +
   mocks.setCourseLinkEmbedded.mock.calls.length;
 
@@ -333,6 +349,11 @@ describe('the gate', () => {
       destructiveHint: true,
       idempotentHint: true,
     });
+    expect(toolAnnotations(ltiInstallWithdrawTool as never)).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+    });
     expect(toolAnnotations(ltiCourseUnbindTool as never)).toMatchObject({
       readOnlyHint: false,
       destructiveHint: true,
@@ -428,6 +449,57 @@ describe('the tools', () => {
     expect(isError).toBe(true);
     expect(json).toMatchObject({ error: 'invalid_params', code: 'PENDING_CAP_OWNER' });
     expect(refusals()).toEqual([]);
+  });
+
+  it('withdraws an install for the caller, in the resolved classroom', async () => {
+    const { isError, json } = await call(viewer(ADMIN_OWNER), 'lti_install_withdraw', {
+      classroom: 'org/x',
+      install_id: 'i1',
+    });
+    expect(isError).toBeFalsy();
+    expect(mocks.withdrawInstall).toHaveBeenCalledWith({
+      installId: 'i1',
+      userId: ADMIN_OWNER,
+      classroomId: 'class-x',
+      actor: actor('lti_install_withdraw'),
+    });
+    expect(json).toEqual({ withdrawn: true, install_id: 'i1' });
+  });
+
+  it('answers a withdraw of a launched install as invalid_params, and another owner’s as missing', async () => {
+    mocks.withdrawInstall.mockRejectedValueOnce(new LtiRefusal('install_proven'));
+    const proven = await call(viewer(ADMIN_OWNER), 'lti_install_withdraw', {
+      classroom: 'org/x',
+      install_id: 'i1',
+    });
+    expect(proven.json).toMatchObject({ error: 'invalid_params', code: 'INSTALL_PROVEN' });
+    mocks.withdrawInstall.mockRejectedValueOnce(new LtiRefusal('not_found'));
+    const missing = await call(viewer(ADMIN_OWNER), 'lti_install_withdraw', {
+      classroom: 'org/x',
+      install_id: 'someone-elses',
+    });
+    expect(missing.json).toMatchObject({ error: 'not_found' });
+    expect(refusals()).toEqual([]);
+  });
+
+  it('follows the shared OWNER gate, with OWNER as its role', async () => {
+    const { isError } = await call(viewer(SECOND_OWNER), 'lti_install_withdraw', {
+      classroom: 'org/x',
+      install_id: 'i1',
+    });
+    expect(isError).toBeFalsy();
+    expect(mocks.withdrawInstall.mock.calls[0][0]).toMatchObject({
+      userId: SECOND_OWNER,
+      actor: expect.objectContaining({ userId: SECOND_OWNER, role: 'OWNER' }),
+    });
+    const listed = await call(viewer(SECOND_OWNER), 'lti_connections_list', {
+      classroom: 'org/x',
+    });
+    expect(listed.isError).toBeFalsy();
+    expect(mocks.connectionsForOwner).toHaveBeenCalledWith({
+      userId: SECOND_OWNER,
+      classroomId: 'class-x',
+    });
   });
 
   it('unbinds a link of the resolved classroom, for the caller', async () => {

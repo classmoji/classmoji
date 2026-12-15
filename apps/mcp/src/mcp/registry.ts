@@ -407,6 +407,7 @@ export const ASK_MOJI_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'import_job_retry',
   'lti_connections_list',
   'lti_install_register',
+  'lti_install_withdraw',
   'lti_course_unbind',
   'lti_course_link_update',
 ]);

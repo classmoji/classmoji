@@ -141,8 +141,9 @@ const LOADERS: Record<string, Entry> = {
   'admin.$class.settings.website#loader': SETTINGS,
   'admin.$class.settings#loader':
     'none:the settings tabs (whether LTI setup is open to the caller)',
-  'admin.$class.settings.lti#loader':
-    "own:the caller's own LTI installs, and the classroom's course links (settings)",
+  // The caller's own installs and the classroom's course links; under View as
+  // the owner's, read by a platform admin: a VIEW row.
+  'admin.$class.settings.lti#loader': 'view:web:settings.lti.view',
   'student.$class.settings#loader': "own:the caller's own settings",
 
   // ── API ──

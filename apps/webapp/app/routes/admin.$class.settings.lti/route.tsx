@@ -1,7 +1,8 @@
 /**
  * Settings → LTI: the OWNER connects this class to courses in an LMS
  * (Coursera, Canvas) over LTI 1.3. They register the client ID and deployment
- * ID their LMS gave Classmoji (an install), see their installs and this
+ * ID their LMS gave Classmoji (an install), withdraw an install of theirs
+ * that is still waiting for its first launch, see their installs and this
  * class's course links with their state, unbind a course and switch its
  * embedded reader, and copy the URLs the LMS asks for.
  *
@@ -20,7 +21,9 @@
  * Audit: the LTI service writes each change's `LTI_CONNECTION` row for the
  * actor the action passes; the route writes none. The loader reads the
  * caller's own installs and this class's course links (settings), recorded by
- * nobody.
+ * nobody, except under View as: a platform admin reading the owner's LTI
+ * setup writes a VIEW row (`recordView`), as any read of another person's
+ * data does.
  */
 
 import { useState } from 'react';
@@ -37,6 +40,7 @@ import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { auditActor } from '~/utils/auditActor.server';
 import { namedAction } from '~/utils/namedAction.server';
+import { recordView } from '~/utils/viewAudit.server';
 import { assertClassroomMutationAllowed, requireClassroomAdmin } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
 
@@ -75,6 +79,17 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     return { open: false as const, viewingAs, connections: null };
   }
   const connections = await lti.connectionsForOwner({ userId, classroomId: classroom.id });
+  // A platform admin viewing as the owner reads another person's setup: recorded.
+  if (viewingAs) {
+    await recordView(request, gate, {
+      resourceType: 'LTI_CONNECTION',
+      tool: 'web:settings.lti.view',
+      data: {
+        installs: connections.installs.length,
+        course_links: connections.courseLinks.length,
+      },
+    });
+  }
   return { open: true as const, viewingAs, connections };
 };
 
@@ -157,6 +172,27 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         };
       } catch (error: unknown) {
         return refused(error, ActionTypes.REGISTER_LTI_INSTALL);
+      }
+    },
+
+    async withdraw() {
+      const installId = text(body.install_id);
+      if (!installId) {
+        return data(
+          { error: 'No install was named.', action: ActionTypes.WITHDRAW_LTI_INSTALL },
+          { status: 400 }
+        );
+      }
+      try {
+        await lti.withdrawInstall({
+          installId,
+          userId,
+          classroomId: classroom.id,
+          actor: await auditActor(request, gate, 'web:settings.lti.withdraw'),
+        });
+        return { success: 'Install withdrawn', action: ActionTypes.WITHDRAW_LTI_INSTALL };
+      } catch (error: unknown) {
+        return refused(error, ActionTypes.WITHDRAW_LTI_INSTALL);
       }
     },
 
@@ -304,6 +340,15 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
       deployment_id: deploymentId.trim(),
     });
 
+  const confirmWithdraw = (install: (typeof installs)[number]) =>
+    modal.confirm({
+      title: 'Withdraw this install?',
+      content: `${install.platform.name} client ID ${install.client_id} is no longer registered for you. Register it again to use it.`,
+      okText: 'Withdraw',
+      okButtonProps: { danger: true },
+      onOk: () => submit('withdraw', { install_id: install.id }),
+    });
+
   const confirmUnbind = (link: (typeof courseLinks)[number]) =>
     modal.confirm({
       title: 'Unlink this course?',
@@ -408,7 +453,7 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
 
       <SettingSection
         title="Your installs"
-        description="The installs you registered, in any class."
+        description="The installs you registered, in any class. One still waiting for its first launch can be withdrawn."
       >
         {installs.length === 0 ? (
           <EmptyState
@@ -423,7 +468,8 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
                   <th className="py-2 pr-4 font-medium">Platform</th>
                   <th className="py-2 pr-4 font-medium">Client ID</th>
                   <th className="py-2 pr-4 font-medium">Deployment ID</th>
-                  <th className="py-2 font-medium">State</th>
+                  <th className="py-2 pr-4 font-medium">State</th>
+                  <th className="py-2 font-medium" aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
@@ -432,8 +478,19 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
                     <td className="py-2 pr-4 text-ink-1">{install.platform.name}</td>
                     <td className="py-2 pr-4 font-mono text-ink-2">{install.client_id}</td>
                     <td className="py-2 pr-4 font-mono text-ink-2">{install.deployment_id}</td>
-                    <td className="py-2">
+                    <td className="py-2 pr-4">
                       <StatePill state={install.state} />
+                    </td>
+                    <td className="py-2 text-right">
+                      {install.state === 'awaiting_first_launch' && (
+                        <Button
+                          variant="danger"
+                          disabled={!writable}
+                          onClick={() => confirmWithdraw(install)}
+                        >
+                          Withdraw
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 ))}
