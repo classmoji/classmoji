@@ -817,44 +817,32 @@ async function scenarioGradingQueueFull(classroom, users) {
   await assignGrader(subFuture.id, users.ta.id);
 }
 
-/** 15. Staff: at-risk students populated (>= 2 past-due, ungraded, OPEN submissions for a student). */
-async function scenarioAtRiskPopulated(classroom, users) {
+/**
+ * 15. Student: a draft page (linked to today's lecture) and an unpublished
+ * assignment due this week are both in the classroom — neither should ever
+ * reach the student dashboard. The owner sees both (today's row names the
+ * draft page; the owner-only unpublished-due-soon clause names the
+ * assignment); the student sees neither, anywhere on the page.
+ */
+async function scenarioStudentDraftsHidden(classroom, users) {
   await resetScenarioClassroom(classroom.id);
+  await createDraftPage(classroom.id, users.teacher.id, 'Hash Table Internals', 'student-drafts-hidden-page');
   const mod = await createModule(classroom.id, 'Scenario 15 Module');
-  const topics = ['Graphs', 'Hash Maps'];
-  for (let i = 0; i < 2; i++) {
-    const repo = await createRepo(classroom.id, `${topics[i]} Repo`);
-    const asn = await createRepoAssignment(mod.id, repo.id, `${topics[i]} Assignment`, {
-      weight: 5, is_published: true, release_at: daysFromNow(-10), student_deadline: daysFromNow(-3 - i), tokens_per_hour: 0,
-    });
-    const gitRepo = await createStudentRepo(classroom.id, repo.id, users.student2, `s15-missed-${i}`);
-    await createSubmission(gitRepo.id, asn.id, `s15-missed-${i}`, { status: 'OPEN', closedAt: null });
-  }
-}
+  const draftPage = await prisma.page.findFirstOrThrow({ where: { classroom_id: classroom.id, title: 'Hash Table Internals' } });
+  await prisma.moduleItem.create({ data: { module_id: mod.id, item_type: 'PAGE', page_id: draftPage.id, position: 0 } });
 
-/** 16. Staff: multiple assistants with varied grading progress vs a class with no assistants (reusing the shared users, but only crediting fake-ta in the "none" case). */
-async function scenarioAssistantsMultiple(classroom, users) {
-  await resetScenarioClassroom(classroom.id);
-  await ensureMembership(classroom.id, users.ta2.id, 'ASSISTANT');
-  const mod = await createModule(classroom.id, 'Scenario 16 Module');
-  const repo = await createRepo(classroom.id, 'Dynamic Programming Repo');
-  const asn = await createRepoAssignment(mod.id, repo.id, 'Dynamic Programming Assignment', {
-    weight: 5, is_published: true, release_at: daysFromNow(-10), student_deadline: daysFromNow(-3),
+  const lecture = await createEvent(classroom.id, users.ta.id, {
+    title: 'Hash Tables', event_type: 'LECTURE', ...atHour(todayMidnight(), 10, 90), location: 'Room 101',
   });
-  const gr1 = await createStudentRepo(classroom.id, repo.id, users.student1, 's16-ta1');
-  const sub1 = await createSubmission(gr1.id, asn.id, 's16-ta1', { status: 'CLOSED', closedAt: daysFromNow(-2) });
-  await assignGrader(sub1.id, users.ta.id);
-  await grade(sub1.id, users.ta.id, '🟢');
+  await linkPageToEvent(lecture.id, draftPage.id);
 
-  const gr2 = await createStudentRepo(classroom.id, repo.id, users.student2, 's16-ta2');
-  const sub2 = await createSubmission(gr2.id, asn.id, 's16-ta2', { status: 'CLOSED', closedAt: daysFromNow(-1) });
-  await assignGrader(sub2.id, users.ta2.id); // not yet graded — ta2's progress lags fake-ta's
-}
-async function scenarioAssistantsNone(classroom) {
-  await resetScenarioClassroom(classroom.id);
-  // Leaves fake-ta's own membership in place (ensureStandardMemberships ran
-  // once already); "no assistants" here means no graded/assigned work to
-  // show progress for, not literally zero ASSISTANT memberships.
+  const repo = await createRepo(classroom.id, 'Heap Sort Repo');
+  await createRepoAssignment(mod.id, repo.id, 'Heap Sort Assignment', {
+    weight: 5,
+    is_published: false,
+    release_at: daysFromNow(-1),
+    student_deadline: daysFromNow(2),
+  });
 }
 
 const SCENARIOS = {
@@ -878,9 +866,7 @@ const SCENARIOS = {
   'owner-unpublished-due-soon': { fn: scenarioOwnerUnpublishedDueSoon, classroom: 'scenario' },
   'grading-queue-empty': { fn: scenarioGradingQueueEmpty, classroom: 'scenario' },
   'grading-queue-full': { fn: scenarioGradingQueueFull, classroom: 'scenario' },
-  'at-risk-populated': { fn: scenarioAtRiskPopulated, classroom: 'scenario' },
-  'assistants-multiple': { fn: scenarioAssistantsMultiple, classroom: 'scenario' },
-  'assistants-none': { fn: scenarioAssistantsNone, classroom: 'scenario' },
+  'student-drafts-hidden': { fn: scenarioStudentDraftsHidden, classroom: 'scenario' },
 };
 
 export const SCENARIO_NAMES = Object.keys(SCENARIOS);

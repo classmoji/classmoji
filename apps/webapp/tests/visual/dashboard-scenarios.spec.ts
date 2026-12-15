@@ -138,14 +138,13 @@ const SCENARIOS: ScenarioSpec[] = [
   { name: 'grading-queue-empty', roles: ['assistant', 'owner', 'teacher'],
     checks: () => ({ expect: ['caught up'] }) },
   { name: 'grading-queue-full', roles: ['assistant', 'owner', 'teacher'] },
-  // The "At risk" tab was StaffAndStudentsCard's, which no longer renders
-  // here (replaced by RecentlyViewedCard) — nothing on this screen surfaces
-  // at-risk students anymore, so there's nothing left to check; the seeded
-  // data is still captured as a screenshot for visual review.
-  { name: 'at-risk-populated', roles: ['owner', 'teacher'] },
-  { name: 'assistants-multiple', roles: ['owner', 'teacher'],
-    checks: () => ({ expect: ['Dev TA 2'] }) },
-  { name: 'assistants-none', roles: ['owner', 'teacher'] },
+  // A draft page (linked to today's lecture) and an unpublished assignment
+  // due this week: the owner sees both, the student neither.
+  { name: 'student-drafts-hidden', roles: ['owner', 'student'],
+    checks: role =>
+      role === 'owner'
+        ? { expect: ['Hash Table Internals', 'Heap Sort Assignment'] }
+        : { refute: ['Hash Table Internals', 'Heap Sort Assignment'] } },
   { name: 'owner-banners', roles: ['owner'] },
   { name: 'forms-only', roles: ['student'],
     checks: () => ({ expect: ['Variables and Control Flow'] }) },
