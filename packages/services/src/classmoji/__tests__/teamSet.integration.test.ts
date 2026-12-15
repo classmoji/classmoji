@@ -243,15 +243,6 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
   let setId: string;
   let setName: string;
 
-  /** The unique key of a Github account by username. */
-  const githubUsername = (username: string) => ({
-    provider_id_gitlab_instance_id_username: {
-      provider_id: 'github',
-      gitlab_instance_id: '',
-      username,
-    },
-  });
-
   const makeUser = async (label: string) => {
     const login = `tstest-${suite}-${label}`;
     const user = await prisma.user.create({
@@ -372,8 +363,8 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
       tagsFailed: [],
     };
   };
-  const allAdded = async ({ logins: requested }: { logins: string[] }) => ({
-    succeeded: requested.map(login => ({ login })),
+  const allAdded = async ({ userIds: requested }: { userIds: string[] }) => ({
+    succeeded: requested.map(user_id => ({ login: null, user_id })),
     failed: [],
   });
 
@@ -1345,7 +1336,8 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
     });
     const teamCount = run.result!.teams.length;
     expect(teamCount).toBeGreaterThanOrEqual(3);
-    const failingLogin = logins.get(run.result!.teams[0]!.member_user_ids[0]!)!;
+    const failingId = run.result!.teams[0]!.member_user_ids[0]!;
+    const failingLogin = logins.get(failingId)!;
 
     let n = 0;
     createTeamMock.mockImplementation(
@@ -1360,12 +1352,16 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
         };
       }
     );
-    addTeamMembersMock.mockImplementation(async ({ logins: requested }: { logins: string[] }) => ({
-      succeeded: requested.filter(l => l !== failingLogin).map(login => ({ login })),
-      failed: requested.includes(failingLogin)
-        ? [{ login: failingLogin, error: 'provider_error' }]
-        : [],
-    }));
+    addTeamMembersMock.mockImplementation(
+      async ({ userIds: requested }: { userIds: string[] }) => ({
+        succeeded: requested
+          .filter(id => id !== failingId)
+          .map(user_id => ({ login: null, user_id })),
+        failed: requested.includes(failingId)
+          ? [{ login: failingLogin, user_id: failingId, error: 'provider_error' }]
+          : [],
+      })
+    );
 
     const progress: number[] = [];
     const claimed = set.create_state as unknown as CreateState;
@@ -1402,6 +1398,13 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
       { team: names[1], reason: 'name_collision' },
     ]);
     expect(JSON.stringify(state)).not.toContain('raw provider text');
+    // Members go by user id, whether or not they have a git login (one with
+    // none, a learner an LMS launch enrolled, is put on the team in Classmoji
+    // only by addTeamMembers).
+    expect(addTeamMembersMock).toHaveBeenCalledWith(
+      expect.objectContaining({ userIds: run.result!.teams[0]!.member_user_ids })
+    );
+    expect(addTeamMembersMock.mock.calls.every(([args]) => !('logins' in args))).toBe(true);
     expect(progress.at(-1)).toBe(teamCount);
     expect(createTeamMock).toHaveBeenCalledWith(
       expect.objectContaining({ classroomId, isVisible: true })
@@ -1531,19 +1534,18 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
         tagsFailed: [],
       })
     );
-    addTeamMembersMock.mockImplementation(async ({ logins: requested }: { logins: string[] }) => {
-      await prisma.account.update({
-        where: githubUsername(requested[1]!),
-        data: { username: `${requested[1]}-renamed` },
-      });
-      return {
-        succeeded: requested.slice(2).map(login => ({ login })),
+    const team2Ids = run.result!.teams[1]!.member_user_ids;
+    addTeamMembersMock.mockImplementation(
+      async ({ userIds: requested }: { userIds: string[] }) => ({
+        succeeded: requested.slice(2).map(user_id => ({ login: null, user_id })),
         failed: [
-          { login: requested[0]!, error: 'not_found' },
-          { login: requested[1]!, error: 'not_found' },
+          // GitHub answered 404 for the login.
+          { login: team2[0]!, user_id: requested[0]!, error: 'not_found' },
+          // The user no longer exists.
+          { login: null, user_id: requested[1]!, error: 'not_found' },
         ],
-      };
-    });
+      })
+    );
 
     const state = await teamSetService.applyCreate({
       teamSetId: setId,
@@ -1560,18 +1562,14 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
       team: plannedNames(setName, run)[1],
       reason: 'members_failed',
       members: [
-        { user_id: expect.any(String), login: team2[0], reason: 'github_user_not_found' },
-        { user_id: expect.any(String), login: team2[1], reason: 'no_local_user' },
+        { user_id: team2Ids[0], login: team2[0], reason: 'github_user_not_found' },
+        { user_id: team2Ids[1], login: null, reason: 'no_local_user' },
       ],
     });
     expect(state.counts).toMatchObject({
       teams_created: run.result!.teams.length,
       teams_failed: 0,
       members_failed: 3,
-    });
-    await prisma.account.update({
-      where: githubUsername(`${team2[1]}-renamed`),
-      data: { username: team2[1]! },
     });
 
     // PARTIAL is final: the set is locked, and the rest is by hand on the Teams screen.
@@ -1755,11 +1753,16 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
       }
     );
     // …and one of its members could not be added.
-    const missing = logins.get(run.result!.teams[0]!.member_user_ids[0]!)!;
-    addTeamMembersMock.mockImplementation(async ({ logins: requested }: { logins: string[] }) => ({
-      succeeded: requested.filter(l => l !== missing).map(login => ({ login })),
-      failed: [{ login: missing, error: 'provider_error' }],
-    }));
+    // They left the class meanwhile.
+    const missing = run.result!.teams[0]!.member_user_ids[0]!;
+    addTeamMembersMock.mockImplementation(
+      async ({ userIds: requested }: { userIds: string[] }) => ({
+        succeeded: requested
+          .filter(id => id !== missing)
+          .map(user_id => ({ login: null, user_id })),
+        failed: [{ login: null, user_id: missing, error: 'invalid' }],
+      })
+    );
 
     const state = await teamSetService.applyCreate({ teamSetId: third.id, attemptId });
     expect(createTeamMock).toHaveBeenCalledTimes(1);
@@ -1774,9 +1777,9 @@ describe.skipIf(!RUN)('teamSet.service (integration)', () => {
         reason: 'members_failed',
         members: [
           {
-            user_id: run.result!.teams[0]!.member_user_ids[0],
-            login: missing,
-            reason: 'provider_error',
+            user_id: missing,
+            login: null,
+            reason: 'not_in_classroom',
           },
         ],
       },
