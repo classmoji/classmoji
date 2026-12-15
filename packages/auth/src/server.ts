@@ -357,15 +357,25 @@ export const SIGN_UP_TEXT_MESSAGE =
   "Name, picture and School ID must be plain text.";
 
 /**
- * A text field of the email sign-up: a string with no NUL character, which
- * Postgres cannot store. Checked before the address is looked up (the
- * `school_id` validator; the sign-up-plain-text rule for name and picture),
- * so a value the database would refuse gets the same answer for every
+ * An unpaired UTF-16 surrogate (String.prototype.isWellFormed is ES2024,
+ * past this package's lib).
+ */
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * A text field of the email sign-up: a well-formed string with no NUL
+ * character. Postgres cannot store a NUL, and stores an unpaired surrogate
+ * as U+FFFD. Checked before the address is looked up (the `school_id`
+ * validator; the sign-up-plain-text rule for name and picture), so a value
+ * the database would refuse or change gets the same answer for every
  * address.
  */
 const SIGN_UP_TEXT = z
   .string({ error: SIGN_UP_TEXT_MESSAGE })
-  .refine((value) => !value.includes("\0"), { error: SIGN_UP_TEXT_MESSAGE });
+  .refine((value) => !value.includes("\0") && !LONE_SURROGATE.test(value), {
+    error: SIGN_UP_TEXT_MESSAGE,
+  });
 
 export const ACCOUNT_LINK_VIEWING_AS_MESSAGE =
   "Connecting or removing a sign-in account isn't available while viewing as another user.";

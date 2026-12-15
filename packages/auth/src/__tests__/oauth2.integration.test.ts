@@ -2152,6 +2152,10 @@ describe.skipIf(!DATABASE_URL)(
         { school_id: 'F00\u000001' },
         { name: 'Some\u0000one' },
         { image: 'https://pictures.example.org/\u0000.png' },
+        // Unpaired UTF-16 surrogates, which the database would store replaced.
+        { name: 'a\ud800b' },
+        { image: 'https://pictures.example.org/a\udc00b.png' },
+        { school_id: 'F0\ud800' },
         { name: 123 },
         { image: 123 },
         { image: null },

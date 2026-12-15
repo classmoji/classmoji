@@ -386,8 +386,14 @@ describe('sign-up-plain-text', () => {
       context: {},
     });
 
-  it('refuses a NUL character in the name or the picture', async () => {
-    for (const body of [{ name: 'Some\u0000one' }, { name: 'Someone', image: 'a\u0000.png' }]) {
+  it('refuses a NUL character or an unpaired surrogate in the name or the picture', async () => {
+    for (const body of [
+      { name: 'Some\u0000one' },
+      { name: 'Someone', image: 'a\u0000.png' },
+      { name: 'a\ud800b' },
+      { name: 'ab\udc00' },
+      { name: 'Someone', image: 'a\udbff.png' },
+    ]) {
       await expect(run(body)).rejects.toMatchObject({
         status: 'BAD_REQUEST',
         body: { code: 'VALIDATION_ERROR' },
@@ -398,6 +404,7 @@ describe('sign-up-plain-text', () => {
   it('lets plain text, an absent picture and other types through to the body schema', async () => {
     for (const body of [
       { name: 'Someone', image: 'https://pictures.example.org/a.png' },
+      { name: 'Some\u{1F600}one \u00e9' },
       { name: 'Someone' },
       { name: 123, image: null },
       undefined,
