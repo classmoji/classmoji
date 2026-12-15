@@ -5,11 +5,9 @@
  * non-owners, which the mutation rule decides; archiving closes it to no
  * member).
  *
- * The one copy. Read by the web, pages and slides gates
- * (`@classmoji/auth/server`), the MCP's (`authz/pure.ts` and the registry),
- * the pages app's section rule (`pageSections.server.ts`), page comments
- * (`pageComments.service.ts`) and an LMS launch (`ltiLaunch.service.ts`).
- * `role` null (no role, or a launch that names none) is no owner.
+ * The one copy: every check of whether a classroom takes a person in
+ * imports it from here, never a rule of its own. `role` null (no role, or a
+ * launch that names none) is no owner.
  */
 export function canEnterClassroom({
   status,
