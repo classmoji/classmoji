@@ -59,6 +59,7 @@ export type LtiRefusalCode =
   | 'platform_disabled'
   | 'issuer_taken'
   | 'kind_frozen'
+  | 'multi_tenant_frozen'
   | 'already_registered'
   | 'pending_cap_owner'
   | 'pending_cap_ip'
@@ -85,6 +86,7 @@ const MESSAGES: Record<LtiRefusalCode, string> = {
   platform_disabled: 'That platform is turned off.',
   issuer_taken: 'Another platform has that issuer.',
   kind_frozen: 'The kind cannot change once an install of the platform is proven.',
+  multi_tenant_frozen: 'Multi-tenant cannot change once an install of the platform is proven.',
   already_registered: 'That client ID and deployment ID are already registered.',
   pending_cap_owner: 'You have too many installs waiting for their first launch.',
   pending_cap_ip: 'Too many installs are waiting for their first launch from this network.',
@@ -422,7 +424,10 @@ export interface PlatformEditResult {
   movedCount: number;
   /** The first PLATFORM_EDIT_AUDIT_IDS of them, by id. */
   movedInstalls: string[];
-  /** How many users' launch sessions it ended (an issuer, auth URL or keys URL change). */
+  /**
+   * How many users' launch sessions it ended (an issuer, auth URL, keys URL or
+   * `multi_tenant` change).
+   */
   endedSessionUsers: number;
 }
 
@@ -433,25 +438,37 @@ function pinnedHost(install: { api_origin: string | null; proof_launch: Prisma.J
   return hostOf(install.api_origin ?? undefined);
 }
 
-/** The fields whose edit clears the platform's installs' approval. */
-const APPROVAL_FIELDS = ['issuer', 'auth_url', 'keys_url', 'token_url', 'api_origin'] as const;
+/**
+ * The fields whose edit clears the platform's installs' approval.
+ * `multi_tenant` decides the LMS user keys (`ltiUserKey`), so it is here too.
+ */
+const APPROVAL_FIELDS = [
+  'issuer',
+  'auth_url',
+  'keys_url',
+  'token_url',
+  'api_origin',
+  'multi_tenant',
+] as const;
 
 /**
- * The edit's refusals against the platform as `current` holds it: the kind is
- * frozen once an install of the platform is proven, and a new issuer must be
- * free.
+ * The edit's refusals against the platform as `current` holds it: the kind
+ * and `multi_tenant` (which decides the LMS user keys) are frozen once an
+ * install of the platform is proven, and a new issuer must be free.
  */
 async function refuseEdit(
   id: string,
-  current: { kind: string; issuer: string },
+  current: { kind: string; issuer: string; multi_tenant: boolean },
   data: PlatformInput,
   db: Db | Prisma.TransactionClient
 ) {
-  if (data.kind !== current.kind) {
+  const kindChanges = data.kind !== current.kind;
+  const tenancyChanges = data.multi_tenant !== current.multi_tenant;
+  if (kindChanges || tenancyChanges) {
     const proven = await db.ltiInstall.count({
       where: { platform_id: id, proven_at: { not: null } },
     });
-    if (proven > 0) refuse('kind_frozen');
+    if (proven > 0) refuse(kindChanges ? 'kind_frozen' : 'multi_tenant_frozen');
   }
   if (data.issuer !== current.issuer) {
     const taken = await db.ltiPlatform.findUnique({
@@ -474,12 +491,13 @@ async function refuseEdit(
  *     URL follow the platform's (a host pattern completed by the install's
  *     pinned host; null when that host no longer fits it), in one statement,
  *     so a launch and a grade post read the new ones;
- *   - a change of the issuer, auth URL, keys URL, token URL or API origin
- *     clears every install's approval (an admin approves them again); a
- *     change of the name, the kind or `multi_tenant` alone clears none;
+ *   - a change of the issuer, auth URL, keys URL, token URL, API origin or
+ *     `multi_tenant` clears every install's approval (an admin approves them
+ *     again); a change of the name or the kind alone clears none;
  *   - the replay check is cleared when the issuer or auth URL changes;
- *   - a change of the issuer, auth URL or keys URL ends the platform's launch
- *     sessions (`endLaunchSessions`): they were opened under what it replaces.
+ *   - a change of the issuer, auth URL, keys URL or `multi_tenant` ends the
+ *     platform's launch sessions (`endLaunchSessions`): they were opened
+ *     under what it replaces.
  *     A change of the API origin or token URL alone deletes no session, but
  *     its cleared approval ends each one at its next read (a session stands
  *     only under an approved install) and refuses launches until an admin
@@ -511,7 +529,10 @@ export async function updatePlatform(
       if (!current) return refuse('not_found');
       await refuseEdit(id, current, data, tx);
       const replayReset = data.issuer !== current.issuer || data.auth_url !== current.auth_url;
-      const endsSessions = replayReset || data.keys_url !== current.keys_url;
+      const endsSessions =
+        replayReset ||
+        data.keys_url !== current.keys_url ||
+        data.multi_tenant !== current.multi_tenant;
       const clearsApprovals = APPROVAL_FIELDS.some(field => data[field] !== current[field]);
       await tx.ltiPlatform.update({
         where: { id },

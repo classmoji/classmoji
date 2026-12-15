@@ -329,6 +329,15 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       ).rejects.toMatchObject({ code: 'kind_frozen' });
     });
 
+    it('freezes multi_tenant once an install is proven', async () => {
+      await expect(
+        lti.updatePlatform(ids.platform, platformInput({ multi_tenant: true }))
+      ).rejects.toMatchObject({ code: 'multi_tenant_frozen' });
+      expect(
+        (await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } })).multi_tenant
+      ).toBe(false);
+    });
+
     it('an edit of the API origin or token URL moves proven installs, unapproves them and moves the stamp', async () => {
       const proven = await db.ltiInstall.findFirstOrThrow({
         where: { platform_id: ids.platform, proven_at: { not: null } },
@@ -587,6 +596,25 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         expect((await db.user.findUniqueOrThrow({ where: { id: ids.ownerB } })).session_epoch).toBe(
           before + 1
         );
+      } finally {
+        await p.drop();
+      }
+    });
+
+    it('a multi_tenant edit before any proven install clears approval and ends launch sessions', async () => {
+      const p = await platformWithSession('tenancy');
+      try {
+        await db.ltiInstall.update({ where: { id: p.install.id }, data: { proven_at: null } });
+        const result = await lti.updatePlatform(p.platform.id, { ...p.input, multi_tenant: true });
+        expect(result).toMatchObject({
+          endedSessionUsers: 1,
+          unapprovedCount: 1,
+          replayReset: false,
+        });
+        expect(await db.session.count({ where: { token: p.token } })).toBe(0);
+        expect(
+          (await db.ltiInstall.findUniqueOrThrow({ where: { id: p.install.id } })).approved_at
+        ).toBeNull();
       } finally {
         await p.drop();
       }

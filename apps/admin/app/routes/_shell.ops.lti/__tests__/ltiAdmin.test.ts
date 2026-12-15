@@ -363,6 +363,14 @@ describe('platforms', () => {
     expect(rowFor(mocks.updatePlatform).data.changed).toEqual(['api_origin', 'multi_tenant']);
   });
 
+  it('a multi-tenant change on a platform with a proven install answers the refusal', async () => {
+    mocks.updatePlatform.mockRejectedValue(new LtiRefusal('multi_tenant_frozen'));
+    await expect(
+      post({ intent: 'update', platformId: 'plat-1', ...PLATFORM_INPUT, multi_tenant: 'on' })
+    ).resolves.toEqual({ error: new LtiRefusal('multi_tenant_frozen').message });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
   it('the replay check: recorded or cleared, by this admin', async () => {
     await post({ intent: 'replay_check', platformId: 'plat-1', passed: 'true' });
     expect(mocks.setPlatformReplayCheck).toHaveBeenCalledWith(
