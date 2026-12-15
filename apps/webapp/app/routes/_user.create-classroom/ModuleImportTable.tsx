@@ -112,7 +112,7 @@ const ModuleImportTable = ({
       pagination={false}
       size="small"
       scroll={{ x: 'max-content' }}
-      className="border border-gray-200 dark:border-neutral-700 rounded-lg"
+      className="border border-line rounded-lg"
     />
   );
 };

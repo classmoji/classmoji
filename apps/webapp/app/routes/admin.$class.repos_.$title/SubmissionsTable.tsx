@@ -252,7 +252,7 @@ const SubmissionsTable = ({
               {web.isGitLab ? (
                 <GitlabLogo size={14} className="shrink-0" />
               ) : (
-                <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
+                <IconBrandGithub size={14} className="shrink-0 text-ink-0" />
               )}
               <span className="truncate">{repo.name}</span>
             </TextLink>

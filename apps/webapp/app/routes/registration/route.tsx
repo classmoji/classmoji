@@ -294,9 +294,7 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
             <Logo size={48} />
           </div>
           <h1 className="text-xl font-semibold mb-2 dark:text-gray-100">Create Your Account</h1>
-          <p className="text-gray-600 dark:text-gray-400 text-sm">
-            Complete your profile to get started
-          </p>
+          <p className="text-ink-2 text-sm">Complete your profile to get started</p>
         </div>
 
         {/* Main Form Card */}
@@ -331,7 +329,7 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                   aria-hidden="true"
                   className="mt-px shrink-0 text-sky-700 dark:text-sky-300"
                 />
-                <p className="m-0 text-[13px] leading-snug text-gray-800 dark:text-gray-200">
+                <p className="m-0 text-[13px] leading-snug text-ink-1">
                   <span className="font-semibold">Added by your instructor?</span> Use the email
                   they added you with, and your classes will be waiting.
                 </p>
@@ -438,7 +436,7 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                         {isGitLab ? (
                           <GitlabLogo size={14} />
                         ) : (
-                          <GithubOutlined className="text-gray-900 dark:text-gray-100" />
+                          <GithubOutlined className="text-ink-0" />
                         )}
                         {isGitLab ? 'Gitlab Username' : 'Github Username'}
                       </span>
@@ -478,7 +476,7 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                     the registrar, and it can be added later in Settings. */}
                 <Form.Item
                   label={
-                    <span className="flex items-center gap-2 font-medium text-gray-700 dark:text-gray-300 text-sm">
+                    <span className="flex items-center gap-2 font-medium text-ink-1 text-sm">
                       <IconId size={14} />
                       School ID
                       <span className="font-normal text-gray-400">(optional)</span>

@@ -37,7 +37,7 @@ const textColorForGoodness = (g: number): string => {
   return 'text-red-800 dark:text-red-300';
 };
 
-const emptyTextColor = 'text-gray-400 dark:text-gray-500';
+const emptyTextColor = 'text-ink-3';
 
 // Higher = better: submissionRate, medianGrade/100 — use as-is.
 // Lower = better: regradeRate — invert.

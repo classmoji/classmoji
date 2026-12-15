@@ -65,7 +65,7 @@ const TimeZoneSection = ({ current, zones }: TimeZoneSectionProps) => {
           />
         </Form.Item>
 
-        <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+        <p className="text-sm text-ink-3 mb-4">
           {current
             ? 'Students still see dates in their own browser zone on course pages.'
             : 'Not set: Ask Moji uses each student’s browser time zone, and the public schedule uses UTC.'}

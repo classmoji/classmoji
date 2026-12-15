@@ -39,7 +39,7 @@ export default function StepSelectClassrooms({
       key: 'org',
       width: 220,
       render: (_: unknown, row: ParsedClassroom) => (
-        <span className="text-gray-500 dark:text-gray-400">{row.organization.login}</span>
+        <span className="text-ink-3">{row.organization.login}</span>
       ),
     },
     {
@@ -68,7 +68,7 @@ export default function StepSelectClassrooms({
 
   return (
     <div>
-      <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">
+      <p className="text-sm text-ink-2 mb-4">
         Select the classrooms to bring into Classmoji. Each becomes a new classroom with its roster,
         assignments, and student repositories.
       </p>

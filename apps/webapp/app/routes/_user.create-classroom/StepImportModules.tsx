@@ -200,7 +200,7 @@ const StepImportModules = ({
               )}
 
               {sourceClassroomId && (
-                <div className="p-4 border border-gray-200 dark:border-neutral-700 rounded-lg">
+                <div className="p-4 border border-line rounded-lg">
                   <div className="flex items-center justify-between mb-3">
                     <span className="font-medium">Repositories to Import</span>
                     <Button
@@ -235,9 +235,7 @@ const StepImportModules = ({
                     <>
                       <div className="text-gray-500 text-sm">
                         No repositories selected.{' '}
-                        <TextLink onClick={() => setDrawerOpen(true)}>
-                          Select repositories
-                        </TextLink>
+                        <TextLink onClick={() => setDrawerOpen(true)}>Select repositories</TextLink>
                       </div>
                       {/* The modules bring quizzes without any repository. */}
                       {quizTag && <div className="mt-2 flex flex-wrap gap-2">{quizTag}</div>}
@@ -255,7 +253,7 @@ const StepImportModules = ({
               )}
 
               {sourceClassroomId && (
-                <div className="p-4 border border-gray-200 dark:border-neutral-700 rounded-lg">
+                <div className="p-4 border border-line rounded-lg">
                   <div className="font-medium mb-1">Also copy</div>
                   <div className="text-sm text-gray-500 mb-3">
                     Settings and content to bring over from{' '}

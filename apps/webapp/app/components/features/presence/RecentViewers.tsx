@@ -135,7 +135,7 @@ const RecentViewers = ({
 
   // Dropdown content - grouped or flat list
   const dropdownContent = (
-    <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-lg border border-gray-200 dark:border-neutral-700 p-3 min-w-[280px] max-h-[70vh] overflow-y-auto">
+    <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-lg border border-line p-3 min-w-[280px] max-h-[70vh] overflow-y-auto">
       <Eyebrow className="mb-3 flex items-center justify-between">
         <span>Last viewed by</span>
         <Pill hue="neutral">

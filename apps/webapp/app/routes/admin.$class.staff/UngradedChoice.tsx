@@ -40,7 +40,7 @@ const UngradedChoice = ({
   onChange: (value: Choice) => void;
 }) => (
   <div className="space-y-3">
-    <p className="text-sm font-medium text-gray-800 dark:text-gray-100">
+    <p className="text-sm font-medium text-ink-0">
       {name} is assigned {count} ungraded {count === 1 ? 'submission' : 'submissions'}.
     </p>
     <Radio.Group
@@ -52,17 +52,15 @@ const UngradedChoice = ({
         const disabled = option.value === 'reassign' && !canReassign;
         return (
           <Radio key={option.value} value={option.value} disabled={disabled}>
-            <span className="text-sm text-gray-800 dark:text-gray-100">{option.label}</span>
-            <span className="block text-xs text-gray-500 dark:text-gray-400">
+            <span className="text-sm text-ink-0">{option.label}</span>
+            <span className="block text-xs text-ink-3">
               {disabled ? 'No other assistant or teacher is marked as a grader.' : option.hint}
             </span>
           </Radio>
         );
       })}
     </Radio.Group>
-    <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-      Graded submissions keep their grader.
-    </p>
+    <p className="mt-2 text-xs text-ink-3">Graded submissions keep their grader.</p>
   </div>
 );
 

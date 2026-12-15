@@ -267,8 +267,7 @@ export function ClassroomsLandingScreen({
           {gitMode === 'GITHUB' && (
             <Link to="/import-classroom" data-onboarding="import">
               <Button>
-                <IconGithub size={14} className="text-gray-900 dark:text-gray-100" /> Import from
-                Github Classroom
+                <IconGithub size={14} className="text-ink-0" /> Import from Github Classroom
               </Button>
             </Link>
           )}

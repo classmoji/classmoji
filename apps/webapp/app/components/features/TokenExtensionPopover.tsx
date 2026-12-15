@@ -158,9 +158,7 @@ const TokenExtensionPopover = ({
         {balance !== null && balance !== undefined && (
           <p
             className={`text-sm mt-1 ${
-              hasInsufficientBalance
-                ? 'text-red-500 dark:text-red-400'
-                : 'text-gray-500 dark:text-gray-400'
+              hasInsufficientBalance ? 'text-red-500 dark:text-red-400' : 'text-ink-3'
             }`}
           >
             Balance: {balance} Extension Tokens

@@ -218,9 +218,7 @@ const StatusPill = ({ status }: { status: string }) => (
 const Chips = ({ places }: { places: string[] }) =>
   places.length === 0 ? null : (
     <div className="flex flex-col gap-2 border-t border-stone-200 pt-3 dark:border-neutral-800">
-      <span className="text-xs font-bold tracking-widest text-gray-500 dark:text-gray-400">
-        STUDENTS SEE IT IN
-      </span>
+      <span className="text-xs font-bold tracking-widest text-ink-3">STUDENTS SEE IT IN</span>
       <div className="flex flex-wrap gap-1.5" data-testid="quiz-students-see-it-in">
         {places.map(place => (
           <Pill key={place} hue="neutral">
@@ -275,9 +273,7 @@ export const EditableAssignmentPanel = ({
   return (
     <Panel as="section" className="p-5 flex flex-col gap-3" data-testid="quiz-assignment-panel">
       <div className="flex items-center justify-between">
-        <h2 className="m-0 text-[15px] font-semibold text-gray-900 dark:text-gray-100">
-          Assignment
-        </h2>
+        <h2 className="m-0 text-[15px] font-semibold text-ink-0">Assignment</h2>
         <StatusPill status={panelStatus(isPublished, closesAt, releaseAt)} />
       </div>
 
@@ -373,7 +369,7 @@ export const EditableAssignmentPanel = ({
       </Form.Item>
 
       <div className="flex items-center justify-between border-t border-stone-200 pt-3 dark:border-neutral-800">
-        <span className="text-sm font-semibold text-gray-900 dark:text-gray-100">Published</span>
+        <span className="text-sm font-semibold text-ink-0">Published</span>
         <Form.Item name={['assignment', 'isPublished']} valuePropName="checked" noStyle>
           <Switch aria-label="Published" data-testid="quiz-published-switch" />
         </Form.Item>
@@ -419,9 +415,7 @@ export const ReadOnlyAssignmentPanel = ({
       data-testid="quiz-assignment-panel-readonly"
     >
       <div className="flex items-center justify-between">
-        <h2 className="m-0 text-[15px] font-semibold text-gray-900 dark:text-gray-100">
-          Assignment
-        </h2>
+        <h2 className="m-0 text-[15px] font-semibold text-ink-0">Assignment</h2>
         <StatusPill status={panelStatus(data.isPublished, data.closesAt, data.releaseAt)} />
       </div>
       {!data.moduleId && (
@@ -433,8 +427,8 @@ export const ReadOnlyAssignmentPanel = ({
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
         {rows.map(([label, value]) => (
           <div key={label} className="contents">
-            <dt className="font-semibold text-gray-500 dark:text-gray-400">{label}</dt>
-            <dd className="m-0 text-gray-900 dark:text-gray-100">{value}</dd>
+            <dt className="font-semibold text-ink-3">{label}</dt>
+            <dd className="m-0 text-ink-0">{value}</dd>
           </div>
         ))}
       </dl>

@@ -246,18 +246,12 @@ const SettingsRepos = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="flex flex-col gap-14 pt-4">
       {editBlockedReason === 'impersonating' && (
-        <p
-          className="text-sm text-gray-600 dark:text-gray-400 max-w-[640px]"
-          data-testid="org-settings-edit-notice"
-        >
+        <p className="text-sm text-ink-2 max-w-[640px]" data-testid="org-settings-edit-notice">
           {ORG_SETTINGS_IMPERSONATION_MESSAGE}
         </p>
       )}
       {editBlockedReason === 'not_owner' && (
-        <p
-          className="text-sm text-gray-600 dark:text-gray-400 max-w-[640px]"
-          data-testid="org-settings-edit-notice"
-        >
+        <p className="text-sm text-ink-2 max-w-[640px]" data-testid="org-settings-edit-notice">
           Only GitHub organization owners can change these settings. Changes here run with your own
           GitHub account, which is not an owner of <span className="font-mono">{gitOrgLogin}</span>.
         </p>

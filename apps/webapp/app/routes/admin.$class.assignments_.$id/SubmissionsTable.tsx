@@ -433,7 +433,7 @@ const SubmissionsTable = ({
               {web.isGitLab ? (
                 <GitlabLogo size={14} />
               ) : (
-                <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
+                <IconBrandGithub size={14} className="shrink-0 text-ink-0" />
               )}
               <span className="truncate">{repo.name}</span>
             </TextLink>
@@ -713,9 +713,7 @@ const SubmissionsTable = ({
                 stroke={1.75}
                 className="text-gray-300 dark:text-gray-600 shrink-0"
               />
-              <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                None assigned
-              </span>
+              <span className="text-xs text-ink-3 truncate">None assigned</span>
             </div>
           ) : (
             (() => {

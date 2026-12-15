@@ -572,7 +572,7 @@ const FormModule = ({
               {/* Github Project template: Github Projects have no Gitlab
                   counterpart, so Gitlab classrooms don't get the section. */}
               {!isGitLab && (
-                <div className="mt-4 pt-4 border-t border-gray-200 dark:border-neutral-700">
+                <div className="mt-4 pt-4 border-t border-line">
                   <SectionHeader
                     title="Github Project"
                     subtitle="Optionally create a Github Project board for each team"

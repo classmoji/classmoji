@@ -185,7 +185,7 @@ const GitHubStatsPanel = ({
             Stale
           </Pill>
         )}
-        <span className="text-xs text-gray-400 dark:text-gray-500" data-testid="fetched-at">
+        <span className="text-xs text-ink-3" data-testid="fetched-at">
           Updated {dayjs(fetched_at).fromNow()}
         </span>
         <Button

@@ -27,11 +27,7 @@ export function QuizEmojiPicker({
   currentEmoji = null,
 }: QuizEmojiPickerProps) {
   if (scaleEmojis.length === 0) {
-    return (
-      <span className="text-sm text-gray-500 dark:text-gray-400">
-        This classroom has no grading scale.
-      </span>
-    );
+    return <span className="text-sm text-ink-3">This classroom has no grading scale.</span>;
   }
   return (
     <div
@@ -62,7 +58,7 @@ export function QuizEmojiPicker({
             {current && (
               <span
                 data-testid="quiz-emoji-current"
-                className="mt-0.5 text-[10px] leading-none text-gray-500 dark:text-gray-400"
+                className="mt-0.5 text-[10px] leading-none text-ink-3"
               >
                 current
               </span>

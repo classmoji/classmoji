@@ -403,9 +403,7 @@ function SandboxFooter({
           <Pill hue="honey">Not submitted</Pill>
         )}
         {seededFrom !== null ? (
-          <span className="text-xs text-gray-500 dark:text-gray-400">
-            Starts from attempt {seededFrom}
-          </span>
+          <span className="text-xs text-ink-3">Starts from attempt {seededFrom}</span>
         ) : null}
         {liveElsewhere ? (
           <ClassmojiButton
@@ -451,18 +449,12 @@ function SandboxFooter({
           aria-live decides. */}
       <div role="status" aria-live="polite" data-testid="quiz-sandbox-status">
         {loadFailed ? (
-          <p
-            className="mt-2 mb-0 text-sm text-gray-600 dark:text-gray-400"
-            data-testid="quiz-sandbox-load-failed"
-          >
+          <p className="mt-2 mb-0 text-sm text-ink-2" data-testid="quiz-sandbox-load-failed">
             {LOAD_FAILED_LINE}
           </p>
         ) : null}
         {line ? (
-          <p
-            className="mt-2 mb-0 text-sm text-gray-600 dark:text-gray-400"
-            data-testid="quiz-sandbox-line"
-          >
+          <p className="mt-2 mb-0 text-sm text-ink-2" data-testid="quiz-sandbox-line">
             {line}
           </p>
         ) : null}
@@ -471,7 +463,7 @@ function SandboxFooter({
         className="mt-3 flex flex-wrap items-center justify-between gap-2"
         data-testid="quiz-sandbox-actions"
       >
-        <span className="text-xs text-gray-500 dark:text-gray-400">{label}</span>
+        <span className="text-xs text-ink-3">{label}</span>
         <div className="ml-auto flex flex-wrap justify-end gap-2">
           <ExpandToggle expanded={expanded} onToggle={onToggleExpand} />
           <ClassmojiButton

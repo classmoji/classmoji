@@ -208,7 +208,7 @@ const ImportProgressBanner = ({ job: initialJob, sourceName }: ImportProgressBan
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           {isLive && <Spinner />}
-          <h2 className="truncate text-sm font-semibold text-gray-800 dark:text-gray-100">
+          <h2 className="truncate text-sm font-semibold text-ink-0">
             {failed
               ? 'Import stopped'
               : completed
@@ -266,7 +266,7 @@ const ImportProgressBanner = ({ job: initialJob, sourceName }: ImportProgressBan
           <p className="text-sm text-red-800 dark:text-red-300">
             {job.error || 'The import could not finish.'}
           </p>
-          <p className="text-xs text-gray-600 dark:text-gray-400">
+          <p className="text-xs text-ink-2">
             Everything imported so far is saved. Retrying picks up where it stopped — nothing is
             copied twice.
           </p>
@@ -284,7 +284,7 @@ const ImportProgressBanner = ({ job: initialJob, sourceName }: ImportProgressBan
       )}
 
       {notes.length > 0 && (
-        <ul className="mt-2 space-y-1 text-xs text-gray-600 dark:text-gray-300">
+        <ul className="mt-2 space-y-1 text-xs text-ink-2">
           {notes.map(note => (
             <li key={note}>{note}</li>
           ))}
@@ -293,7 +293,7 @@ const ImportProgressBanner = ({ job: initialJob, sourceName }: ImportProgressBan
 
       {skipped.length > 0 && (
         <div className="mt-2">
-          <p className="text-xs text-gray-500 dark:text-gray-400">
+          <p className="text-xs text-ink-3">
             {skipped.length} item{skipped.length === 1 ? '' : 's'} skipped.
           </p>
           {/*
@@ -308,9 +308,7 @@ const ImportProgressBanner = ({ job: initialJob, sourceName }: ImportProgressBan
             ))}
           </ul>
           {skipped.length > 6 && (
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              …and {skipped.length - 6} more.
-            </p>
+            <p className="mt-1 text-xs text-ink-3">…and {skipped.length - 6} more.</p>
           )}
         </div>
       )}

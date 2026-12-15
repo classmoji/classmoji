@@ -346,7 +346,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
               className="inline-flex items-center gap-1 text-ink-1 hover:underline underline-offset-2"
             >
               {repo.repositoryTitle || web.terms.repo}
-              <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
+              <IconExternalLink size={13} className="shrink-0 text-ink-3" />
             </a>
           </span>
         ) : (
@@ -367,7 +367,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
               className="inline-flex items-center gap-1 text-ink-1 hover:underline underline-offset-2"
             >
               {issueNumber ? `#${issueNumber}` : web.terms.issue}
-              <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
+              <IconExternalLink size={13} className="shrink-0 text-ink-3" />
             </a>
           </span>
         ) : (

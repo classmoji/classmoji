@@ -101,9 +101,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
     {
       title: 'Name',
       dataIndex: 'name',
-      render: (name: string) => (
-        <span className="font-medium text-gray-800 dark:text-gray-100">{name || '-'}</span>
-      ),
+      render: (name: string) => <span className="font-medium text-ink-0">{name || '-'}</span>,
     },
     {
       title: 'Email',

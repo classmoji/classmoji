@@ -1240,10 +1240,10 @@ const RevisedResult = ({
   briefFeedback?: string;
 }) => (
   <div className="flex flex-col gap-0.5">
-    <span className="text-gray-700 dark:text-gray-300">
+    <span className="text-ink-1">
       question {questionNum} revised: <Emoji emoji={emoji} fontSize={16} />
     </span>
-    {briefFeedback && <span className="text-gray-500 dark:text-gray-400">{briefFeedback}</span>}
+    {briefFeedback && <span className="text-ink-3">{briefFeedback}</span>}
   </div>
 );
 
@@ -1323,7 +1323,7 @@ export function AssistantPart({
     }
     case 'data-notice':
       return (
-        <p className="my-1 text-gray-600 dark:text-gray-400" data-testid="quiz-notice">
+        <p className="my-1 text-ink-2" data-testid="quiz-notice">
           {NOTICE_COPY[part.data.code] ?? REPLY_FAILED_LINE}
         </p>
       );
@@ -1364,10 +1364,7 @@ export function AssistantPart({
         <>
           {feedback ? <Markdown text={feedback} isAssistant /> : null}
           {expected ? (
-            <p
-              className="mt-1 mb-2 text-xs text-gray-500 dark:text-gray-400"
-              data-testid="quiz-expected-answer"
-            >
+            <p className="mt-1 mb-2 text-xs text-ink-3" data-testid="quiz-expected-answer">
               <span className="font-medium">Expected:</span> {expected}
             </p>
           ) : null}
@@ -1657,10 +1654,7 @@ export function QuizTranscript({
       className="flex-1 overflow-y-auto px-4 pb-4 outline-none"
     >
       {rulesLine && (
-        <p
-          className="mb-4 text-center text-xs text-gray-500 dark:text-gray-400"
-          data-testid="quiz-answer-rules"
-        >
+        <p className="mb-4 text-center text-xs text-ink-3" data-testid="quiz-answer-rules">
           {rulesLine}
         </p>
       )}
@@ -1880,10 +1874,7 @@ export function QuizTranscript({
       })}
 
       {messagesLeftLine && (
-        <p
-          className="-mt-2 mb-4 pl-10 text-xs text-gray-500 dark:text-gray-400"
-          data-testid="quiz-messages-left"
-        >
+        <p className="-mt-2 mb-4 pl-10 text-xs text-ink-3" data-testid="quiz-messages-left">
           {messagesLeftLine}
         </p>
       )}
@@ -2750,7 +2741,7 @@ function LiveQuizChat({
                 className={
                   counter.state === 'last'
                     ? 'text-xs font-medium text-amber-600 dark:text-amber-400'
-                    : 'text-xs text-gray-500 dark:text-gray-400'
+                    : 'text-xs text-ink-3'
                 }
               >
                 {counter.label}

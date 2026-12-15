@@ -126,7 +126,7 @@ const FileDiff = memo(function FileDiff({
       data-path={path}
     >
       <div className="flex items-center justify-between gap-3 border-b border-[#d0d7de] px-2.5 py-1 text-xs dark:border-[#30363d]">
-        <span className="truncate text-gray-700 dark:text-gray-300" style={{ fontFamily: MONO }}>
+        <span className="truncate text-ink-1" style={{ fontFamily: MONO }}>
           {path.replace(/^\//, '')}
         </span>
         {whole ? null : (
@@ -137,7 +137,7 @@ const FileDiff = memo(function FileDiff({
         )}
       </div>
       <div
-        className="overflow-x-auto py-1 text-[12px] leading-[1.55] text-gray-800 dark:text-gray-200"
+        className="overflow-x-auto py-1 text-[12px] leading-[1.55] text-ink-1"
         style={{ fontFamily: MONO }}
       >
         {rows.map((r, k) =>
@@ -190,7 +190,7 @@ function ConsoleSummary({ lines }: { lines: CodeSubmissionData['console'] }) {
       data-testid="quiz-submission-console"
     >
       <div className="flex items-center justify-between border-b border-[#d0d7de] px-2.5 py-1 text-xs last:border-b-0 dark:border-[#30363d]">
-        <span className="text-gray-700 dark:text-gray-300">Console</span>
+        <span className="text-ink-1">Console</span>
         <span className="flex gap-1.5">
           {errors > 0 && (
             <CountBadge
@@ -214,9 +214,7 @@ function ConsoleSummary({ lines }: { lines: CodeSubmissionData['console'] }) {
             />
           )}
           {lines.length === 0 && (
-            <span className={`${BADGE} font-normal text-gray-400 dark:text-gray-500`}>
-              No output
-            </span>
+            <span className={`${BADGE} font-normal text-ink-3`}>No output</span>
           )}
         </span>
       </div>
@@ -233,7 +231,7 @@ function ConsoleSummary({ lines }: { lines: CodeSubmissionData['console'] }) {
                   ? 'text-[#dc2626] dark:text-[#f87171]'
                   : l.method === 'warn'
                     ? 'text-[#b45309] dark:text-[#fbbf24]'
-                    : 'text-gray-800 dark:text-gray-200'
+                    : 'text-ink-1'
               }`}
             >
               {l.text}
@@ -280,10 +278,10 @@ function CodeSubmissionCard({
       <div className="flex flex-wrap items-center gap-x-2">
         <CodeOutlined />
         <span className="font-medium">Submitted code</span>
-        <span className="text-sm text-gray-500 dark:text-gray-400">· Attempt {attempt}</span>
+        <span className="text-sm text-ink-3">· Attempt {attempt}</span>
       </div>
       {changed.length === 0 ? (
-        <div className="text-sm text-gray-500 dark:text-gray-400">No files changed</div>
+        <div className="text-sm text-ink-3">No files changed</div>
       ) : (
         changed
           .filter(path => typeof submission.files[path] === 'string')
@@ -298,10 +296,7 @@ function CodeSubmissionCard({
       )}
       <ConsoleSummary lines={submission.console} />
       {submission.timed_out ? (
-        <div
-          className="text-xs text-gray-500 dark:text-gray-400"
-          data-testid="quiz-submission-timed-out"
-        >
+        <div className="text-xs text-ink-3" data-testid="quiz-submission-timed-out">
           The code didn&apos;t finish running.
         </div>
       ) : null}
