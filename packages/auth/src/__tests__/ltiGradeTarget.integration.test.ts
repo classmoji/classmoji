@@ -57,7 +57,7 @@ const LINEITEM_READ = 'https://purl.imsglobal.org/spec/lti-ags/scope/lineitem.re
 
 describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)', async () => {
   const h = makeHarness(keysByUrl);
-  const { db, launch: ltiLaunch, claims: ltiClaims } = await h.m();
+  const { db, launch: ltiLaunch, claims: ltiClaims, lti } = await h.m();
   const savedTriggerKey = process.env.TRIGGER_SECRET_KEY;
 
   let owner: { id: string };
@@ -65,6 +65,8 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
   let i: FakeInstall;
   let classroom: { id: string };
   let link: { id: string };
+  /** The platform's stamp, read once its rows are made: no test edits it. */
+  let stamp = 0;
   let pageId = '';
   let assignmentId = '';
   let assignmentSlug = '';
@@ -78,6 +80,7 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
     i = await h.createInstall(p, { registeredBy: owner.id, prerollout: keys });
     classroom = await h.createClassroom(owner.id);
     link = await h.createLink(i, classroom.id, { courseKey: 'course-1', boundBy: owner.id });
+    stamp = lti.platformStamp(await db.ltiPlatform.findUniqueOrThrow({ where: { id: p.id } }));
     const tag = randomBytes(3).toString('hex');
     pageId = (
       await db.page.create({
@@ -141,7 +144,7 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
     const read = ltiClaims.readLaunchClaims(
       { ...h.payload(i, 'n', o), sub: o.sub ?? 'ada', ...extra },
       { id: p.id, kind: p.kind, multi_tenant: p.multiTenant },
-      { clientId: i.clientId, launchUrl: `${WEBAPP}/lti/launch` }
+      { clientId: i.clientId, launchUrl: `${WEBAPP}/lti/launch`, platformStamp: stamp }
     );
     if ('refused' in read) throw new Error(`claims refused: ${read.refused}`);
     return read;
