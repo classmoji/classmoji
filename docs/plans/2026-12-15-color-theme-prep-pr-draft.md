@@ -4,7 +4,7 @@ findings and fixes (the color-theme readiness audit, plus everything that
 came out of it as a zero-risk quick fix). Follows .github/PULL_REQUEST_TEMPLATE.md.
 Copy this whole body in as-is to open or update the PR.
 
-STATUS: not yet opened. Branch: `chore/ui-color-theme-prep`, based on
+STATUS: open as PR #1226. Branch: `chore/ui-color-theme-prep`, based on
 `chore/ui-cleanup-misc-batch3` (PR #1225, itself based on
 `feat/dashboard-daybook-redesign`) — stacked, not against `staging` directly.
 
