@@ -149,6 +149,7 @@ const ModuleForm = ({ loaderData }: Route.ComponentProps) => {
   return (
     <div className="min-h-full relative">
       <BreadcrumbTrail
+        className="!gap-2 !mb-4"
         onBack={goBack}
         backLabel={`Back to ${terms.repos}`}
         icon={<IconFolder size={18} className="text-gray-400" />}
