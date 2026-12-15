@@ -45,7 +45,7 @@ export type { PillProps, PillHue } from './Pill/index.ts';
 export { Button } from './Button/index.ts';
 export type { ButtonProps, ButtonVariant } from './Button/index.ts';
 
-export { Avatar } from './Avatar/index.ts';
+export { Avatar, avatarSeed } from './Avatar/index.ts';
 export type { AvatarProps } from './Avatar/index.ts';
 
 // Callout system

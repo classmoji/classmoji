@@ -1,2 +1,2 @@
-export { Avatar } from './Avatar.tsx';
+export { Avatar, avatarSeed } from './Avatar.tsx';
 export type { AvatarProps } from './Avatar.tsx';

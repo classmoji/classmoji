@@ -4,7 +4,13 @@ import dayjs from 'dayjs';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { useEffect, useMemo, useState } from 'react';
 
-import { Avatar, Button as ClassmojiButton, Panel, Pill } from '@classmoji/ui-components';
+import {
+  Avatar,
+  avatarSeed,
+  Button as ClassmojiButton,
+  Panel,
+  Pill,
+} from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
 import {
   gitUsername,
@@ -895,7 +901,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
           image={student.image}
           name={student.name}
           login={student.login}
-          seed={student.login ? null : student.id}
+          seed={avatarSeed(student)}
           size={48}
           ringClassName="ring-1 ring-line"
         />

@@ -31,6 +31,20 @@ const getInitials = (name?: string | null, login?: string | null) => {
   return initials || source.slice(0, 1).toUpperCase();
 };
 
+/**
+ * The `seed` for a person's avatar: their user id when they have no login (or
+ * slug) to hash, as a learner an LMS launch enrolled has none, so two of them
+ * with one name get their own colours; otherwise nothing, and the login seeds
+ * it as before.
+ */
+export const avatarSeed = (
+  person?: {
+    id?: string | null;
+    login?: string | null;
+    slug?: string | null;
+  } | null
+): string | null => (person?.login || person?.slug ? null : (person?.id ?? null));
+
 export interface AvatarProps {
   login?: string | null;
   image?: string | null;

@@ -1,4 +1,4 @@
-import { Avatar } from '@classmoji/ui-components';
+import { Avatar, avatarSeed } from '@classmoji/ui-components';
 import { rowClickProps } from '~/components/ui/links/RowTitleLink';
 
 interface UserThumbnailViewProps {
@@ -27,7 +27,7 @@ const UserThumbnailView = ({ user, truncate = false, onClick }: UserThumbnailVie
         image={user?.avatar_url}
         name={user?.name}
         login={user?.login || user?.slug}
-        seed={user?.login || user?.slug ? null : user?.id}
+        seed={avatarSeed(user)}
         size={40}
       />
 
