@@ -39,6 +39,7 @@
  */
 
 import { ClassmojiService } from '@classmoji/services';
+import { isRepoSetUp } from '@classmoji/utils';
 import type { ResourceDefinition } from '../mcp/registry.ts';
 import { MEMBER, TEACHING_TEAM, classroomCtx, isStaff, publicUser } from './shape.ts';
 
@@ -106,7 +107,7 @@ interface TeamRow {
     user?: { id: string; name?: string | null; login?: string | null; image?: string | null };
   }>;
   tags?: Array<{ tag?: { name?: string | null; team_sets?: Array<{ name: string }> } | null }>;
-  git_repos?: Array<{ name: string }>;
+  git_repos?: Array<{ name: string; setup_finished_at: Date | string | null }>;
 }
 
 export const teamsResource: ResourceDefinition = {
@@ -147,7 +148,11 @@ export const teamsResource: ResourceDefinition = {
         tags: (t.tags ?? []).map(tt => tt.tag?.name).filter(Boolean),
         // A team set is named by its tag (TeamSet.tag_id); a plain tag is not one.
         team_sets: (t.tags ?? []).flatMap(tt => (tt.tag?.team_sets ?? []).map(s => s.name)),
-        repositories: (t.git_repos ?? []).map(r => r.name),
+        // A student sees a repo once its set-up has finished, as on the web
+        // (findSelfFormedForStudent); staff see every one, as their repo lists do.
+        repositories: (t.git_repos ?? [])
+          .filter(r => role !== 'STUDENT' || isRepoSetUp(r))
+          .map(r => r.name),
       })),
     };
   },

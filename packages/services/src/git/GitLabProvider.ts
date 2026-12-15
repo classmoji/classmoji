@@ -1,5 +1,5 @@
 import { GitProvider } from './GitProvider.ts';
-import type { GitIssue, GitRepository } from './GitProvider.ts';
+import type { GitIssue, GitRepository, RepositoryById } from './GitProvider.ts';
 import type {
   CommitRecord,
   ContributorRecord,
@@ -167,8 +167,8 @@ export class GitLabProvider extends GitProvider {
    * {@link GitLabProvider.request}, but throws on a non-2xx response.
    *
    * The error carries `status`, like Octokit's, because shared callers branch
-   * on it (`ensureClassroomTeam` creates on 404, `createRepository` adopts on
-   * 422). GitLab reports a taken name as 400 "has already been taken"; that is
+   * on it (`ensureClassroomTeam` creates on 404, `createOrFindRepository`
+   * looks the project up on 422). GitLab reports a taken name as 400 "has already been taken"; that is
    * surfaced as 422, Github's status for the same condition.
    */
   async api(path: string, init: { method?: string; body?: unknown } = {}): Promise<unknown> {
@@ -390,12 +390,43 @@ export class GitLabProvider extends GitProvider {
   }
 
   /**
+   * A project by the id Gitlab gave it (the raw id, not the instance-scoped
+   * one Classmoji stores), wherever it is now and whatever its path; null
+   * when Gitlab answers 404. A project scheduled for deletion is still found,
+   * marked `pendingDeletion`.
+   */
+  async getRepositoryById(id: string): Promise<RepositoryById | null> {
+    const { ok, status, body } = await this.request(`/api/v4/projects/${encodeURIComponent(id)}`);
+    if (status === 404) return null;
+    if (!ok) {
+      throw Object.assign(new Error(`Gitlab project lookup failed (${status})`), { status });
+    }
+    const project = body as {
+      path: string;
+      namespace: { full_path: string; id: number };
+      marked_for_deletion_on?: string | null;
+      marked_for_deletion_at?: string | null;
+    };
+    return {
+      name: project.path,
+      namespace: project.namespace.full_path,
+      namespaceId: String(project.namespace.id),
+      pendingDeletion: Boolean(project.marked_for_deletion_on ?? project.marked_for_deletion_at),
+    };
+  }
+
+  /**
    * Delete a project
    * @param {string} group - Group path
    * @param {string} name - Project name
    */
   async deleteRepository(group: string, name: string): Promise<void> {
     await this.api(this.projectApi(group, name), { method: 'DELETE' });
+  }
+
+  /** Delete a project by the id Gitlab gave it (the raw id, not the instance-scoped one). */
+  async deleteRepositoryById(id: string): Promise<void> {
+    await this.api(`/api/v4/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 
   /** The project's default branch. */
@@ -954,6 +985,14 @@ export class GitLabProvider extends GitProvider {
     return { id: String(created.id), number: created.iid, url: created.web_url };
   }
 
+  /** Close an issue by its iid. */
+  async closeIssue(group: string, project: string, issueIid: number): Promise<void> {
+    await this.api(
+      `/api/v4/projects/${encodeURIComponent(`${group}/${project}`)}/issues/${issueIid}`,
+      { method: 'PUT', body: { state_event: 'close' } }
+    );
+  }
+
   /** An issue whose title is exactly `title`, open or closed, if there is one. */
   async findIssueByTitle(group: string, project: string, title: string): Promise<GitIssue | null> {
     const params = new URLSearchParams({ search: title, in: 'title', per_page: '100' });
@@ -1411,14 +1450,18 @@ export class GitLabProvider extends GitProvider {
     return { subgroups: items.map(g => ({ id: g.id, path: g.path, name: g.name })), complete };
   }
 
-  /** Delete a team subgroup. Already gone is fine. */
+  /**
+   * Delete a team subgroup. Throws with `.status` when Gitlab refuses it,
+   * 404 included (no such team), as Github's delete does, so a caller can
+   * tell a team it removed from one already gone.
+   */
   async deleteTeam(group: string, subgroupPath: string): Promise<void> {
     const { ok, status } = await this.request(
       `/api/v4/groups/${encodeURIComponent(`${group}/${subgroupPath}`)}`,
       { method: 'DELETE' }
     );
-    if (!ok && status !== 404) {
-      throw new Error(`Gitlab API DELETE group failed (${status})`);
+    if (!ok) {
+      throw Object.assign(new Error(`Gitlab API DELETE group failed (${status})`), { status });
     }
   }
 

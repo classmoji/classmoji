@@ -1,5 +1,5 @@
 import { Modal, Form, Input, Alert } from 'antd';
-import { repoNamespace, resolveTemplateRef } from '@classmoji/utils';
+import { isRepoSetUp, repoNamespace, resolveTemplateRef } from '@classmoji/utils';
 import { useNavigate, useParams } from 'react-router';
 import { useEffect } from 'react';
 import { auth, tasks } from '@trigger.dev/sdk';
@@ -145,6 +145,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     throw new Response('Github organization not configured', { status: 400 });
   }
 
+  // Every repo. One whose set-up has not finished says so, and the update
+  // skips it unless its set-up branches are all there (`setupFinished`).
   const repositories = await ClassmojiService.gitRepo.findByRepository(classSlug!, repository.id);
   const { owner: templateOwner, repo: templateRepo } = templateRef;
 
@@ -153,6 +155,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       payload: {
         gitOrganization: classroom.git_organization,
         repoName: repo.name,
+        setupFinished: isRepoSetUp(repo),
         branchName: values.branchName,
         prTitle: values.title,
         prDescription: values.description,

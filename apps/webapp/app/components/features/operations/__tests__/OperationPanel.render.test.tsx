@@ -88,6 +88,31 @@ describe('OperationPanel', () => {
     expect(html).toContain('Show');
   });
 
+  it('lists skipped units apart from failures, with why and what to do', () => {
+    const html = render({
+      ...base,
+      title: 'Student repositories updated',
+      status: 'done',
+      done: 2,
+      total: 3,
+      current: undefined,
+      skipped: [
+        {
+          key: 'setup_not_finished',
+          title: 'Set-up not finished',
+          fix: 'Run Sync on the repository, then run Update again.',
+          names: ['lab-1-ada'],
+        },
+      ],
+    });
+    expect(html).toContain('2 of 3 repositories');
+    expect(html).toContain('1 skipped');
+    expect(html).toContain('Set-up not finished');
+    expect(html).toContain('Run Sync on the repository, then run Update again.');
+    expect(html).toContain('data-testid="operation-skip-group"');
+    expect(html).not.toContain('did not finish');
+  });
+
   it('says when it lost track', () => {
     expect(render({ ...base, status: 'lost' })).toContain('Lost track. Reload to check.');
   });

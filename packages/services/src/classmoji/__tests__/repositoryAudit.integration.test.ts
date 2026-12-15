@@ -486,9 +486,13 @@ describe.skipIf(!RUN)('repository services write their audit rows (integration)'
           actor: webActor(X, 'web:repos.delete_student_repo'),
         })
       );
-      // The answer is the audit outcome only: what went is in the row (a run
-      // that returns this stores it).
-      expect(value).toEqual({ audit: { written: 1, missed: 0 } });
+      // The answer is the audit outcome and what the message needs: what
+      // went is in the row (a run that returns this stores it).
+      expect(value).toEqual({
+        audit: { written: 1, missed: 0 },
+        providerSkipped: null,
+        alreadyDeleted: false,
+      });
       expect(rows).toEqual([
         {
           user_id: X.ownerId,

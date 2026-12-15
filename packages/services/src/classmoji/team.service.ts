@@ -2,6 +2,7 @@ import getPrisma, { GIT_IDENTITY, USER_STAFF_VIEW_SELECT } from '@classmoji/data
 import { sortNaturallyBy, withLogins } from '@classmoji/utils';
 import type { GitProvider, Prisma } from '@classmoji/database/client';
 import { recordForActor, type AuditActor } from './audit.service.ts';
+import { SET_UP_REPO_WHERE } from './gitRepo.service.ts';
 
 interface TeamCreatePayload {
   providerId?: string | number | null;
@@ -33,6 +34,8 @@ interface TeamCreateWithMembershipAndTagPayload {
   tagId: string;
   /** The team's provider; GitLab teams are subgroups. Default Github. */
   provider?: 'GITHUB' | 'GITLAB';
+  /** Its Github team took the class-specific name (recorded as `class_specific_name`). */
+  classSpecificName?: boolean;
 }
 
 /**
@@ -82,7 +85,9 @@ export const findByClassroomId = async (classroomId: string) => {
           user: { select: USER_STAFF_VIEW_SELECT },
         },
       },
-      git_repos: { select: { name: true } },
+      // Whether set-up finished, so a student-facing reader can leave out a
+      // repo still being set up (`isRepoSetUp`); staff see every one.
+      git_repos: { select: { name: true, setup_finished_at: true } },
     },
   });
 
@@ -271,7 +276,8 @@ export const findSelfFormedForStudent = async (classroomId: string, userId: stri
       include: {
         tags: { include: { tag: { select: { name: true } } } },
         git_repos: {
-          where: { repository_id: { in: repositories.map(r => r.id) } },
+          // Linked only once set up: until then the team has no access to it.
+          where: { repository_id: { in: repositories.map(r => r.id) }, ...SET_UP_REPO_WHERE },
           select: { name: true, repository_id: true },
         },
         memberships: {
@@ -322,14 +328,25 @@ export const findUserTeamByTag = async (classroomId: string, tagId: string, user
  * A team a student forms for themselves, with them as its first member and
  * the repository's tag, in one create. Recorded for `actor` after the write:
  * TEAMS / CREATE on the team, in team_create's shape (`team_id`, `slug`,
- * `is_visible`, `tags_added`, `tags_failed`) plus the member, `user_id`.
- * `actor: null`: no row.
+ * `is_visible`, `tags_added`, `tags_failed`) plus the member, `user_id`, and
+ * `class_specific_name: true` under the class-specific Github name.
+ * `actor: null`: no row. Called by `teamAdmin.createStudentTeam`, which makes
+ * the provider team first.
  */
 export const createWithMembershipAndTag = async (
   payload: TeamCreateWithMembershipAndTagPayload,
   actor: AuditActor | null
 ) => {
-  const { name, slug, classroomId, providerId, userId, tagId, provider = 'GITHUB' } = payload;
+  const {
+    name,
+    slug,
+    classroomId,
+    providerId,
+    userId,
+    tagId,
+    provider = 'GITHUB',
+    classSpecificName = false,
+  } = payload;
   const team = await getPrisma().team.create({
     data: {
       name,
@@ -358,6 +375,7 @@ export const createWithMembershipAndTag = async (
       tags_added: 1,
       tags_failed: 0,
       user_id: userId,
+      ...(classSpecificName ? { class_specific_name: true } : {}),
     },
   });
   return { team, audit };

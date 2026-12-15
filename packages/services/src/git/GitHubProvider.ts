@@ -1,7 +1,7 @@
 import { App, Octokit } from 'octokit';
 import { createHmac, timingSafeEqual } from 'crypto';
 import jwt from 'jsonwebtoken';
-import { GitProvider, type RepoPagesInfo } from './GitProvider.ts';
+import { GitProvider, type RepoPagesInfo, type RepositoryById } from './GitProvider.ts';
 import { watchRateLimits } from './rateLimitWatch.ts';
 import { retryRejectedAuth } from './authRetry.ts';
 import type {
@@ -156,6 +156,41 @@ function isNotFound(error: unknown): boolean {
     'status' in error &&
     (error as Error & { status: number }).status === 404
   );
+}
+
+/** A Github team as the team routes answer it. */
+export interface GithubTeamRef {
+  id: number;
+  slug: string;
+  name: string;
+}
+
+/**
+ * A team of an organization by its id (`GET /organizations/{org_id}/team/{team_id}`,
+ * the by-id form of "Get a team by name"), whatever it is called now; null on
+ * a 404 (deleted, or not a team of that organization). Takes the client, so
+ * the installation (getTeamById) and a person's own token (classroom cleanup)
+ * read it the same way. A team id that is not a number is no team: null; an
+ * organization id that is not one throws.
+ */
+export async function fetchTeamById(
+  octokit: Pick<Octokit, 'request'>,
+  orgId: string,
+  teamId: string
+): Promise<GithubTeamRef | null> {
+  if (!/^\d+$/.test(orgId)) throw new Error('A Github organization id is a number');
+  if (!/^\d+$/.test(teamId)) return null;
+  try {
+    const { data } = await octokit.request('GET /organizations/{org_id}/team/{team_id}', {
+      org_id: Number(orgId),
+      team_id: Number(teamId),
+    });
+    const team = data as { id: number; slug: string; name: string };
+    return { id: team.id, slug: team.slug, name: team.name };
+  } catch (error: unknown) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
 }
 
 /**
@@ -669,6 +704,31 @@ export class GitHubProvider extends GitProvider {
   }
 
   /**
+   * A repository by its id (`GET /repositories/{id}`), wherever it is now and
+   * whatever it is called; null when Github answers 404 (deleted, or out of
+   * the app's reach). A renamed or transferred repository is found under its
+   * new name and owner.
+   */
+  async getRepositoryById(id: string): Promise<RepositoryById | null> {
+    const octokit = await this.#getOctokit();
+    try {
+      const { data } = await octokit.request('GET /repositories/{repository_id}', {
+        repository_id: Number(id),
+      });
+      const repo = data as { name: string; owner: { login: string; id: number } };
+      return {
+        name: repo.name,
+        namespace: repo.owner.login,
+        namespaceId: String(repo.owner.id),
+        pendingDeletion: false,
+      };
+    } catch (error: unknown) {
+      if (isNotFound(error)) return null;
+      throw error;
+    }
+  }
+
+  /**
    * Delete a repository
    * @param {string} org - Organization login
    * @param {string} name - Repository name
@@ -1034,6 +1094,18 @@ export class GitHubProvider extends GitProvider {
     return { id: String(data.id), number: data.number, url: data.html_url };
   }
 
+  /** Close an issue as not planned. */
+  async closeIssue(org: string, repo: string, issueNumber: number): Promise<void> {
+    const octokit = await this.#getOctokit();
+    await octokit.request('PATCH /repos/{owner}/{repo}/issues/{issue_number}', {
+      owner: org,
+      repo,
+      issue_number: issueNumber,
+      state: 'closed',
+      state_reason: 'not_planned',
+    });
+  }
+
   async findIssueByTitle(
     org: string,
     repo: string,
@@ -1286,7 +1358,12 @@ export class GitHubProvider extends GitProvider {
   // ─── Teams ─────────────────────────────────────────────────────────────────
 
   /**
-   * Create a team (idempotent - returns existing team if it already exists)
+   * Create a team. Github answers 422 when the organization already has a team
+   * of that name (or slug); that error is thrown as is, with its `status`, and
+   * the existing team is never returned in its place: a team of the same name
+   * may be another classroom's. Callers that may take an existing team (a
+   * classroom's own `-students` / `-assistants` team, see ensureClassroomTeam)
+   * look it up themselves.
    * @param {string} org - Organization login
    * @param {string} name - Team name
    * @returns {Promise<{id: number, slug: string, name: string}>}
@@ -1296,25 +1373,12 @@ export class GitHubProvider extends GitProvider {
     name: string
   ): Promise<{ id: number; slug: string; name: string; node_id?: string }> {
     const octokit = await this.#getOctokit();
-    try {
-      const { data } = await octokit.request('POST /orgs/{org}/teams', {
-        org,
-        name,
-        privacy: 'closed',
-      });
-      return { id: data.id, slug: data.slug, name: data.name };
-    } catch (error: unknown) {
-      if (
-        error instanceof Error &&
-        'status' in error &&
-        (error as Error & { status: number }).status === 422
-      ) {
-        // Team already exists - fetch it
-        const slug = name.toLowerCase().replace(/\s+/g, '-');
-        return this.getTeam(org, slug);
-      }
-      throw error;
-    }
+    const { data } = await octokit.request('POST /orgs/{org}/teams', {
+      org,
+      name,
+      privacy: 'closed',
+    });
+    return { id: data.id, slug: data.slug, name: data.name };
   }
 
   /**
@@ -1333,6 +1397,16 @@ export class GitHubProvider extends GitProvider {
       team_slug: teamSlug,
     });
     return { id: data.id, slug: data.slug, name: data.name, node_id: data.node_id };
+  }
+
+  /**
+   * A team of the organization by its id, under its current slug and name;
+   * null when Github has no team of that id there (see fetchTeamById).
+   * @param {string} orgId - The organization's Github id (GitOrganization.provider_id)
+   * @param {string} teamId - The team's Github id (Team.provider_id)
+   */
+  async getTeamById(orgId: string, teamId: string): Promise<GithubTeamRef | null> {
+    return fetchTeamById(await this.#getOctokit(), orgId, teamId);
   }
 
   // ─── Latency-bounded probes ────────────────────────────────────────────────
