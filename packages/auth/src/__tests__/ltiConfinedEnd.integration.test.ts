@@ -237,9 +237,21 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
   });
 
   describe('the classroom’s status, by the app’s entry rule', () => {
-    // MUTATION: refuse a LOCKED class at launch, or end its sessions → this fails.
-    it('a LOCKED class opens, read-only: the gate admits the session and the mutation rule refuses its writes', async () => {
+    /** Lists a second learner's key on the install, so only the class status refuses it. */
+    async function listed(install: FakeInstall, sub: string) {
+      const key = await h.userKey(install.platform, sub);
+      await db.ltiInstall.update({
+        where: { id: install.id },
+        data: { prerollout_user_keys: { push: key } },
+      });
+      return key;
+    }
+
+    // MUTATION: refuse a LOCKED class to its members at launch, or end their sessions → this fails.
+    it('a LOCKED class opens to a member, read-only: the gate admits the session and the mutation rule refuses its writes', async () => {
       const { install, key, classroom } = await setup();
+      // Enrolled while the class was active.
+      await launched(install, key);
       await db.classroom.update({ where: { id: classroom.id }, data: { status: 'LOCKED' } });
       const { jar } = await launched(install, key);
       expect((await confinedRead(jar))?.confined?.classroomId).toBe(classroom.id);
@@ -264,11 +276,131 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       expect(await (refusal as Response).json()).toMatchObject({ error: 'CLASSROOM_LOCKED' });
     });
 
-    it('an archived class opens as any other', async () => {
+    it('an archived class opens to a member', async () => {
       const { install, key, classroom } = await setup();
+      await launched(install, key);
       await db.classroom.update({ where: { id: classroom.id }, data: { is_archived: true } });
       const { jar } = await launched(install, key);
       expect((await confinedRead(jar))?.confined?.classroomId).toBe(classroom.id);
+    });
+
+    // MUTATION: drop the newcomer check from decideLaunch or enrolOnce → a user is made.
+    it.each([
+      ['LOCKED', { status: 'LOCKED' as const }],
+      ['archived', { is_archived: true }],
+    ])(
+      'a class that is %s enrols no newcomer, and a member’s open session stands',
+      async (_l, change) => {
+        const { install, key, classroom, link } = await setup();
+        const member = await launched(install, key);
+        const before = await h.epoch(member.userId);
+        const newKey = await listed(install, 'newcomer');
+        await db.classroom.update({ where: { id: classroom.id }, data: change });
+
+        const refused = await h.launch(new Jar(), install, { sub: 'newcomer' });
+        expect(refused.headers.get('location')).toBe('/lti/notice?reason=class_not_open');
+        // The Student View's test student is not made either.
+        const view = await h.launch(new Jar(), install, {
+          sub: 'test-sub',
+          roles: [ROLE('Learner'), TEST_USER],
+        });
+        expect(view.headers.get('location')).toBe('/lti/notice?reason=class_not_open');
+        // The enrolment refuses on its own too (a class closed after the decision).
+        const open = async (sub: string, test: boolean) =>
+          ltiLaunch.openLaunch(
+            await h.claimsFor(install, {
+              sub,
+              roles: test ? [ROLE('Learner'), TEST_USER] : [ROLE('Learner')],
+            }),
+            {
+              linkId: link.id,
+              test,
+              token: randomBytes(16).toString('hex'),
+              ip: null,
+              userAgent: null,
+            }
+          );
+        expect(await open('newcomer', false)).toEqual({ refused: 'class_not_open' });
+        expect(await open('test-sub', true)).toEqual({ refused: 'class_not_open' });
+        expect(await h.userOfKey(newKey)).toBeNull();
+        expect(
+          await db.ltiClassroomIdentity.count({
+            where: { classroom_id: classroom.id, user_key: newKey },
+          })
+        ).toBe(0);
+        expect(
+          (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } })).test_student_id
+        ).toBeNull();
+
+        // The refusal ends nothing.
+        expect(await db.session.findUnique({ where: { id: member.session.id } })).not.toBeNull();
+        expect(await h.epoch(member.userId)).toBe(before);
+        expect((await confinedRead(member.jar))?.confined?.classroomId).toBe(classroom.id);
+      }
+    );
+
+    it('a LOCKED class accepts a member’s pending invite, as an active one does', async () => {
+      const { install, classroom } = await setup();
+      const key = await listed(install, 'invited');
+      const invited = await db.user.create({
+        data: { name: 'Invited learner', lti_created_at: new Date() },
+      });
+      await db.account.create({
+        data: { user_id: invited.id, provider_id: 'lti', account_id: key },
+      });
+      await db.classroomMembership.create({
+        data: {
+          classroom_id: classroom.id,
+          user_id: invited.id,
+          role: 'STUDENT',
+          has_accepted_invite: false,
+        },
+      });
+      await db.classroom.update({ where: { id: classroom.id }, data: { status: 'LOCKED' } });
+      const { jar, userId } = await launched(install, key, 'invited');
+      expect(userId).toBe(invited.id);
+      expect((await confinedRead(jar))?.confined?.classroomId).toBe(classroom.id);
+      const row = await db.classroomMembership.findFirstOrThrow({
+        where: { classroom_id: classroom.id, user_id: invited.id, role: 'STUDENT' },
+      });
+      expect(row.has_accepted_invite).toBe(true);
+    });
+
+    // MUTATION: open an UNPUBLISHED class to any staff launch, or refuse its OWNER's → this fails.
+    it('an UNPUBLISHED class opens to its accepted OWNER’s staff launch only', async () => {
+      const { install, classroom } = await setup();
+      await db.classroom.update({ where: { id: classroom.id }, data: { status: 'UNPUBLISHED' } });
+      const claims = await h.claimsFor(install, { sub: 'staff-sub', roles: [ROLE('Instructor')] });
+      const as = (userId: string | null) =>
+        ltiLaunch.decideLaunch(claims, { userId, confined: false, viewingAs: false });
+      expect(await as(owner.id)).toMatchObject({ kind: 'staff', classroomId: classroom.id });
+
+      const teacher = await h.createUser('Unpublished teacher');
+      const invitedOwner = await h.createUser('Unpublished second owner');
+      await db.classroomMembership.createMany({
+        data: [
+          {
+            classroom_id: classroom.id,
+            user_id: teacher.id,
+            role: 'TEACHER',
+            has_accepted_invite: true,
+          },
+          {
+            classroom_id: classroom.id,
+            user_id: invitedOwner.id,
+            role: 'OWNER',
+            has_accepted_invite: false,
+          },
+        ],
+      });
+      const closed = { kind: 'notice', reason: 'class_not_open' };
+      expect(await as(teacher.id)).toEqual(closed);
+      expect(await as(invitedOwner.id)).toEqual(closed);
+      expect(await as(null)).toEqual(closed);
+      // The owner inside a confined session is no owner launch.
+      expect(
+        await ltiLaunch.decideLaunch(claims, { userId: owner.id, confined: true, viewingAs: false })
+      ).toEqual(closed);
     });
 
     // MUTATION: drop the UNPUBLISHED check from liveConfinedSession → the session stands.

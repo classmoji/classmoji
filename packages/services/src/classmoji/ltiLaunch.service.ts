@@ -322,7 +322,7 @@ export type LaunchOutcome =
 /** The ids a resolved, approved launch reaches (the course link's, never `custom`'s). */
 interface ResolvedLink {
   id: string;
-  classroom: { id: string; slug: string; status: string };
+  classroom: { id: string; slug: string; status: string; is_archived: boolean };
   install: { id: string; prerollout_user_keys: string[] };
   embedded: boolean;
   test_student_id: string | null;
@@ -381,14 +381,19 @@ export async function decideLaunch(
   if (!proven.approved_at || link.disabled_at || link.install_id !== proven.id) {
     return { kind: 'notice', reason: 'not_set_up' };
   }
-  // The app's entry rule: only an UNPUBLISHED class is closed to its students.
-  // A LOCKED one opens read-only (the mutation gates refuse writes there), an
-  // archived one as any other.
+  // The app's entry rule: an UNPUBLISHED class is closed to all but its
+  // owners, so only an accepted OWNER's staff launch opens it.
+  const learner = isLearnerLaunch(claims.roles);
   if (!classroomOpensToLaunches(link.classroom)) {
-    return { kind: 'notice', reason: 'class_not_open' };
+    const ownerLaunch =
+      !learner &&
+      viewer.userId !== null &&
+      !viewer.confined &&
+      (await holdsAcceptedOwner(viewer.userId, link.classroom_id, db));
+    if (!ownerLaunch) return { kind: 'notice', reason: 'class_not_open' };
   }
 
-  if (!isLearnerLaunch(claims.roles)) {
+  if (!learner) {
     await refreshEndpoints(link, claims, proven, platform, db);
     return {
       kind: 'staff',
@@ -434,6 +439,15 @@ export async function decideLaunch(
     });
     if (userBlock) return { kind: 'notice', reason: 'ask_instructor' };
   }
+  // A LOCKED or archived class opens to its members only (read-only when
+  // LOCKED, which the mutation gates enforce), as the join link takes no one
+  // into it: a learner with no STUDENT row there is not enrolled.
+  if (
+    !classroomTakesNewcomers(resolved.classroom) &&
+    !(userId && (await holdsStudentRow(userId, link.classroom_id, db)))
+  ) {
+    return { kind: 'notice', reason: 'class_not_open' };
+  }
 
   // Never a silent swap: a browser signed in as someone else is asked first.
   if (viewer.userId && viewer.userId !== userId) {
@@ -446,12 +460,33 @@ export async function decideLaunch(
 }
 
 /**
- * Whether a launch opens the classroom, by the app's entry rule: every status
- * but UNPUBLISHED (a LOCKED class is read-only for its students, which the
- * mutation gates enforce; archiving does not close a class).
+ * Whether a launch opens the classroom to its members, by the app's entry
+ * rule: every status but UNPUBLISHED (a LOCKED class is read-only for its
+ * students, which the mutation gates enforce; archiving does not close a
+ * class to its members).
  */
 export const classroomOpensToLaunches = (classroom: { status: string }) =>
   classroom.status !== 'UNPUBLISHED';
+
+/**
+ * Whether a launch may enrol someone new: an ACTIVE class that is not
+ * archived. A LOCKED or archived one takes its members only, as the join link
+ * refuses those classes.
+ */
+export const classroomTakesNewcomers = (classroom: { status: string; is_archived: boolean }) =>
+  classroom.status === 'ACTIVE' && !classroom.is_archived;
+
+/** Whether the user has a STUDENT row in the classroom, a pending one included (a launch accepts it). */
+const holdsStudentRow = async (userId: string, classroomId: string, db: Db | Tx) =>
+  (await db.classroomMembership.count({
+    where: { classroom_id: classroomId, user_id: userId, role: 'STUDENT' },
+  })) > 0;
+
+/** Whether the user is an accepted OWNER of the classroom. */
+const holdsAcceptedOwner = async (userId: string, classroomId: string, db: Db | Tx) =>
+  (await db.classroomMembership.count({
+    where: { classroom_id: classroomId, user_id: userId, role: 'OWNER', has_accepted_invite: true },
+  })) > 0;
 
 /** The test student's name (one per course link). */
 export const TEST_STUDENT_NAME = 'Test student';
@@ -830,12 +865,21 @@ export async function openLaunch(
   return { refused: 'refused' };
 }
 
-/** Makes the course link's test student when it has none. True when it made one. */
+/**
+ * Makes the course link's test student when it has none and its class takes
+ * newcomers. True when it made one.
+ */
 async function ensureTestStudent(linkId: string, db: Db): Promise<boolean> {
   return db.$transaction(async tx => {
-    const rows = await tx.$queryRaw<{ test_student_id: string | null }[]>`
-      SELECT test_student_id FROM lti_course_links WHERE id = ${linkId} FOR UPDATE`;
-    if (rows.length === 0 || rows[0]!.test_student_id) return false;
+    const rows = await tx.$queryRaw<
+      { test_student_id: string | null; status: string; is_archived: boolean }[]
+    >`
+      SELECT l.test_student_id, c.status::text AS status, c.is_archived
+      FROM lti_course_links l JOIN classrooms c ON c.id = l.classroom_id
+      WHERE l.id = ${linkId} FOR UPDATE OF l`;
+    const row = rows[0];
+    // A class that takes no newcomers gets no new test student (enrolOnce refuses it).
+    if (!row || row.test_student_id || !classroomTakesNewcomers(row)) return false;
     const user = await tx.user.create({
       data: { name: TEST_STUDENT_NAME, lti_created_at: new Date() },
       select: { id: true },
@@ -887,10 +931,16 @@ async function enrolOnce(
       const platform = link.platform as unknown as LaunchPlatform;
       const userKey = ltiUserKey(platform, claims.sub, platform.multi_tenant ? link.tenant : null);
       const classroomId = link.classroom_id;
+      // A LOCKED or archived class: members only, decided before anyone, any
+      // account or any identity is made.
+      const membersOnly = !classroomTakesNewcomers(link.classroom);
+      const notMember = async (id: string | null) =>
+        membersOnly && !(id && (await holdsStudentRow(id, classroomId, tx)));
 
       let userId: string;
       let createdUser = false;
       if (test) {
+        if (await notMember(link.test_student_id)) return { refused: 'class_not_open' as const };
         if (!link.test_student_id) return { refused: 'not_set_up' as const };
         userId = link.test_student_id;
         createdUser = madeTestStudent;
@@ -910,6 +960,7 @@ async function enrolOnce(
         ) {
           return { refused: 'not_set_up' as const };
         }
+        if (await notMember(pairing.userId)) return { refused: 'class_not_open' as const };
         if (pairing.userId) {
           userId = pairing.userId;
         } else {
