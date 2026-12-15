@@ -71,6 +71,7 @@ import LinkScreen, {
   NO_PROGRESS,
 } from '../lti.link/route';
 import JoinScreen, { loader as joinLoader } from '../lti.join/route';
+import { loader as continueAsLoader } from '../lti.continue-as/route';
 import BindScreen, { offeredModes } from '../lti.bind/route';
 import Notice from '../lti.notice/route';
 
@@ -617,6 +618,33 @@ describe('join screen', () => {
     await click(button(label));
     expect(posted(0)).toEqual({ path: '/api/auth/lti/join', body: { state: STATE, choice } });
     expect(assign).toHaveBeenCalledWith('/lti/notice?reason=not_joined');
+  });
+});
+
+describe('continue-as screen', () => {
+  const claims = { name: 'Ada Lovelace', roles: { testUser: false } };
+  const load = () => {
+    const url = new URL(`https://app.test/lti/continue-as?state=${STATE}`);
+    return continueAsLoader({ request: new Request(url), url } as never);
+  };
+
+  it('from the Join screen: names the Classmoji account it opens, masked', async () => {
+    mocks.readState.mockResolvedValue({ claims, join: { linkId: 'link-1', userId: 'user-1' } });
+    mocks.joinView.mockResolvedValue({
+      classroomName: 'Web Dev',
+      account: 'ad…@example.com',
+      staffSee: 'your name and your Classmoji address',
+    });
+    const data = await load();
+    expect(data.targetName).toBe('ad…@example.com');
+    expect(mocks.joinView).toHaveBeenCalledWith({ claims, linkId: 'link-1', userId: 'user-1' });
+  });
+
+  it('from a launch: names the LMS learner', async () => {
+    mocks.readState.mockResolvedValue({ claims });
+    const data = await load();
+    expect(data.targetName).toBe('Ada Lovelace');
+    expect(mocks.joinView).not.toHaveBeenCalled();
   });
 });
 

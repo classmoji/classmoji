@@ -277,8 +277,9 @@ async function openForBrowser(
   }
   const path = isSafeRelativePath(opened.path, 2048) ? opened.path : '/';
   if (opened.sessionId === null) return path;
-  // Replaces the browser's session: its row is deleted, its cookies overwritten.
-  if (current) await ctx.context.internalAdapter.deleteSession(current.token).catch(() => {});
+  // Replaces the browser's session (a launch session through
+  // `endLaunchSessions`); its cookies are overwritten.
+  if (current) await endBrowserSession(ctx, current, { clearCookies: false }).catch(() => {});
   await setConfinedSessionCookies(ctx, token);
   return path;
 }
@@ -747,10 +748,10 @@ export const lti = () =>
               redirect: `${LTI_LINK_SCREEN_PATH}?state=${encodeURIComponent(started.stateId)}`,
             });
           }
-          // Never a silent swap: a browser signed in as someone else is asked
-          // first, on the "Continue as" screen, which then joins.
-          const full = fullSessionUser(current);
-          if (full && full !== data.userId) {
+          // Never a silent swap: a browser holding anyone else's session (a
+          // full one or another learner's launch session) is asked first, on
+          // the "Continue as" screen, which ends it and then joins.
+          if (current && current.userId !== data.userId) {
             const state = await ltiLaunch.storeState(
               'continue-as',
               {

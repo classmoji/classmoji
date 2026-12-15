@@ -5,6 +5,7 @@ import { Button, Logo, Panel } from '@classmoji/ui-components';
 import { getAuthSession } from '@classmoji/auth/server';
 import { ticketBinding } from '@classmoji/auth/lti';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
+import * as ltiLink from '@classmoji/services/lti-link';
 import type { LaunchClaims } from '@classmoji/services/lti-claims';
 import type { Route } from './+types/route';
 
@@ -15,8 +16,10 @@ import type { Route } from './+types/route';
  * launch as B; never a silent swap.
  *
  * The state is the launch's own (bound to this browser's ticket cookie); the
- * page shows only B's LMS name and A's name. It reads the session with
- * `allowConfined` (an LTI screen): A may be another learner's launch session.
+ * page shows only B and A's name. B is the launch's LMS name, or, when the
+ * Join screen led here, the Classmoji account it joins, masked as the Join
+ * screen shows it. It reads the session with `allowConfined` (an LTI
+ * screen): A may be another learner's launch session.
  */
 
 export const headers = () => ({
@@ -31,22 +34,19 @@ export const meta = () => [{ title: 'Continue | Classmoji' }];
 
 export const loader = async ({ request, url }: Route.LoaderArgs) => {
   const state = url.searchParams.get('state');
-  const data = await ltiLaunch.readState<{ claims: LaunchClaims }>(
-    'continue-as',
-    state,
-    ticketBinding(request),
-    { consume: false }
-  );
+  const data = await ltiLaunch.readState<{
+    claims: LaunchClaims;
+    join?: { linkId: string; userId: string };
+  }>('continue-as', state, ticketBinding(request), { consume: false });
   if (!data || !state) throw redirect('/lti/notice?reason=expired');
   const session = await getAuthSession(request, { allowConfined: true });
   const current = (session?.session as { user?: { name?: string | null } } | undefined)?.user;
-  return {
-    state,
-    currentName: current?.name ?? null,
-    targetName: data.claims.roles.testUser
+  const targetName = data.join
+    ? (await ltiLink.joinView({ claims: data.claims, ...data.join })).account
+    : data.claims.roles.testUser
       ? ltiLaunch.TEST_STUDENT_NAME
-      : (data.claims.name ?? 'this learner'),
-  };
+      : (data.claims.name ?? 'this learner');
+  return { state, currentName: current?.name ?? null, targetName };
 };
 
 const ContinueAs = () => {
