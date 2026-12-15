@@ -642,9 +642,10 @@ async function proveInstall(
  * A staff launch refreshes the course link's grade and roster endpoints, kept
  * only on the install's API origin. A change is written only over the values
  * it read, and only while the platform still has the stamp the launch was
- * verified under (a launch verified before a platform edit writes nothing),
- * and recorded as a system row (the launch proves an LMS user, not a
- * Classmoji person), with what changed and never the addresses.
+ * verified under, read FOR SHARE in the write's transaction: an edit in
+ * progress is waited for, and a launch verified before a platform edit
+ * writes nothing. It is recorded as a system row (the launch proves an LMS
+ * user, not a Classmoji person), with what changed and never the addresses.
  */
 async function refreshEndpoints(
   link: {
@@ -668,21 +669,26 @@ async function refreshEndpoints(
       return null;
     }
   };
-  if (platformStamp(platform) !== claims.platformStamp) return;
   const lineitems = onOrigin(claims.agsLineitems);
   const memberships = onOrigin(claims.nrpsMemberships);
   if (lineitems === link.ags_lineitems_url && memberships === link.nrps_memberships_url) return;
-  const changed = await db.ltiCourseLink.updateMany({
-    where: {
-      id: link.id,
-      ags_lineitems_url: link.ags_lineitems_url,
-      nrps_memberships_url: link.nrps_memberships_url,
-      // The platform as the launch was verified under (an edit moves it).
-      platform: { is: { updated_at: new Date(claims.platformStamp) } },
-    },
-    data: { ags_lineitems_url: lineitems, nrps_memberships_url: memberships },
+  const changed = await db.$transaction(async tx => {
+    // The platform row as it stands once any edit holding it has finished.
+    const [held] = await tx.$queryRaw<{ updated_at: Date }[]>`
+      SELECT updated_at FROM lti_platforms WHERE id = ${claims.platformId} FOR SHARE`;
+    // Verified under another stamp: the platform was edited since.
+    if (!held || platformStamp(held) !== claims.platformStamp) return 0;
+    const { count } = await tx.ltiCourseLink.updateMany({
+      where: {
+        id: link.id,
+        ags_lineitems_url: link.ags_lineitems_url,
+        nrps_memberships_url: link.nrps_memberships_url,
+      },
+      data: { ags_lineitems_url: lineitems, nrps_memberships_url: memberships },
+    });
+    return count;
   });
-  if (changed.count === 0) return;
+  if (changed === 0) return;
   const change = (before: string | null, after: string | null) =>
     before === after ? 'unchanged' : after === null ? 'cleared' : 'set';
   await recordSystem({

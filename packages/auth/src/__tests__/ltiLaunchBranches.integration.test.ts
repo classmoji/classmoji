@@ -1279,6 +1279,59 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(await endpoints()).toBe(lineitems);
     });
 
+    // MUTATION: read the platform row without FOR SHARE in refreshEndpoints →
+    // the endpoints are written under the stamp the edit is replacing.
+    it('a staff launch during a platform edit waits for it and refreshes no endpoint', async () => {
+      const { p, i, link } = await canvasCourse();
+      await db.ltiInstall.update({
+        where: { id: i.id },
+        data: { api_origin: 'https://school.instructure.com' },
+      });
+      const lineitems = 'https://school.instructure.com/api/lti/courses/1/line_items';
+      const claims = await h.claimsFor(i, {
+        sub: 'canvas-teacher',
+        contextId: 'canvas-1',
+        roles: [ROLE('Instructor')],
+        ags: { lineitems },
+      });
+      const holding = deferred();
+      const release = deferred();
+      const edit = db.$transaction(
+        async tx => {
+          await tx.$executeRaw`
+            UPDATE lti_platforms SET name = ${`${p.id} editing`}, updated_at = now()
+            WHERE id = ${p.id}`;
+          holding.resolve();
+          await release.promise;
+        },
+        { timeout: 15_000 }
+      );
+      await holding.promise;
+      const staff = ltiLaunch.decideLaunch(claims, {
+        userId: null,
+        confined: false,
+        viewingAs: false,
+      });
+      // The refresh waits on the platform row the edit holds.
+      await until(async () => {
+        const [row] = await db.$queryRaw<{ n: bigint }[]>`
+          SELECT count(*) AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        return (row?.n ?? 0n) > 0n;
+      });
+      release.resolve();
+      await edit;
+      expect(await staff).toMatchObject({ kind: 'staff' });
+      expect(
+        (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } })).ags_lineitems_url
+      ).toBeNull();
+      expect(
+        await db.auditLog.count({
+          where: { resource_type: 'LTI_CONNECTION', resource_id: link.id, action: 'UPDATE' },
+        })
+      ).toBe(0);
+    });
+
     it('refuses a launch from another Canvas host than the pinned one', async () => {
       const { i } = await canvasCourse();
       const response = await h.launch(new Jar(), i, {
