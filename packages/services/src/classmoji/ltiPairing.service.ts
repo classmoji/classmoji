@@ -62,7 +62,7 @@ import {
   buildRemoveUserPayload,
   withinRemovalBudget,
 } from './removeUserPayload.ts';
-import { bumpSessionEpoch } from './sessionEpoch.ts';
+import { endLaunchSessions } from './sessionEpoch.ts';
 
 type Tx = Prisma.TransactionClient;
 type Db = ReturnType<typeof getPrisma>;
@@ -149,16 +149,13 @@ async function unpairInTx(
   // The user's launch sessions in this classroom end at once: their rows go
   // and the user's epoch moves, under the same locks, so no launch inserts
   // one after this delete.
-  const ended = await tx.$queryRaw<{ id: string }[]>`
-    DELETE FROM sessions WHERE lti_classroom_id = ${classroomId} AND user_id = ${userId}
-    RETURNING id`;
-  if (ended.length > 0) await bumpSessionEpoch(userId, tx);
+  const [ended] = await endLaunchSessions({ classroomId, userId }, tx);
   return {
     classroomId,
     keys: keys.length,
     courseIdentities: courseIdentities.count,
     gradeTargets: gradeTargets.count,
-    endedSessions: ended.length,
+    endedSessions: ended.sessions,
   };
 }
 

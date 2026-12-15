@@ -14,8 +14,8 @@
  * course link unbound, rejected, deleted by another link's approval or
  * switched off, an install or platform switched off, a platform's issuer,
  * auth URL, keys URL or `multi_tenant` edited, a classroom deleted, a learner
- * removed from a classroom, and one confined session replaced, signed in over
- * or found no longer standing).
+ * removed from a classroom or their LMS pairing in it undone, and one
+ * confined session replaced, signed in over or found no longer standing).
  */
 
 import getPrisma from '@classmoji/database';
