@@ -369,7 +369,7 @@ export type LaunchOutcome =
   /** Classmoji accounts: the key's linked account is not in this classroom yet. */
   | { kind: 'join'; linkId: string; userId: string; classroomId: string; userKey: string }
   /** Classmoji accounts: the linked account holds staff powers (never a launch session). */
-  | { kind: 'staff_powers'; userId: string; classroomSlug: string };
+  | { kind: 'staff_powers'; userId: string; classroomId: string; classroomSlug: string };
 
 /** The ids a resolved, approved launch reaches (the course link's, never `custom`'s). */
 interface ResolvedLink {
@@ -563,7 +563,12 @@ export async function decideLaunch(
     if (!user || user.lti_created_at) return { kind: 'notice', reason: 'refused' };
     // Staff and launch sessions never meet.
     if (await userHoldsStaffPowers(userId, db)) {
-      return { kind: 'staff_powers', userId, classroomSlug: link.classroom.slug };
+      return {
+        kind: 'staff_powers',
+        userId,
+        classroomId: link.classroom_id,
+        classroomSlug: link.classroom.slug,
+      };
     }
     if (!(await takesLearner())) return classNotOpen(userId);
     // The key's linked account, not in this classroom yet: the Join screen
@@ -913,7 +918,9 @@ export async function modesInForce(classroomIds: string[], db: Db | Tx = getPris
 /**
  * The modes a bind screen offers for each classroom: the mode in force when
  * there is one; else, on a `canvas` platform once Classmoji accounts may be
- * chosen, LMS only and Classmoji accounts; else LMS only.
+ * chosen, LMS only and Classmoji accounts; else LMS only. A classroom whose
+ * mode in force is Classmoji accounts is left out on another platform kind
+ * (its bind would be refused): only modes the bind accepts are offered.
  */
 export async function bindOffers(
   classroomIds: string[],
@@ -923,31 +930,13 @@ export async function bindOffers(
   const inForce = await modesInForce(classroomIds, db);
   const free: LearnerAccountsMode[] =
     kind === 'canvas' && classmojiAccountsReady() ? ['lms_only', 'classmoji'] : ['lms_only'];
-  return Object.fromEntries(classroomIds.map(id => [id, inForce[id] ? [inForce[id]!] : free]));
-}
-
-/**
- * The single mode a bind into each classroom shows when one is in force,
- * else LMS only (kept for callers that show one mode).
- */
-export async function bindModes(classroomIds: string[], db: Db | Tx = getPrisma()) {
-  const [classrooms, pending] = await Promise.all([
-    db.classroom.findMany({
-      where: { id: { in: classroomIds } },
-      select: { id: true, lti_learner_accounts: true },
-    }),
-    db.ltiCourseLink.findMany({
-      where: { classroom_id: { in: classroomIds }, approved_at: null },
-      select: { classroom_id: true, learner_accounts: true },
-    }),
-  ]);
-  const modes: Record<string, 'lms_only' | 'classmoji'> = {};
+  const offers: Record<string, LearnerAccountsMode[]> = {};
   for (const id of classroomIds) {
-    const set = classrooms.find(c => c.id === id)?.lti_learner_accounts;
-    const requested = pending.find(p => p.classroom_id === id)?.learner_accounts;
-    modes[id] = set ?? requested ?? 'lms_only';
+    const mode = inForce[id];
+    if (mode === 'classmoji' && kind !== 'canvas') continue;
+    offers[id] = mode ? [mode] : free;
   }
-  return modes;
+  return offers;
 }
 
 /**

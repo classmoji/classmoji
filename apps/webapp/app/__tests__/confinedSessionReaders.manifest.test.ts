@@ -17,6 +17,13 @@
  *   - SIGNED_OUT: a bare `getAuthSession` or `requireAuth`, which reads a
  *     confined session as no session at all (a redirect to sign in, an empty
  *     answer, or 401).
+ *   - LINK_FLOW: the LTI link screen, which reads only its own link state's
+ *     link session (`linkScreen`) and answers View as with its notice.
+ *
+ * The link flow's endpoints in packages/auth (the code send and verify, the
+ * confirm, an email sign-up or sign-in naming the link screen) and
+ * `linkScreen` refuse a browser viewing as someone: pinned below from their
+ * source, and by packages/auth's link suite.
  *
  * View as is refused by better-auth's own hook before any route runs
  * (packages/auth/src/lti/confinedHooks.ts). Classroom gates
@@ -35,7 +42,7 @@ import { stripComments } from './support/webActions.ts';
 const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const READERS =
-  /(?<![\w$.])(getAuthSession|requireAuth|checkAuth|readBetterAuthSession|accountSession|requireAccountSession)\s*\(|auth\.api\.getSession\s*\(/;
+  /(?<![\w$.])(getAuthSession|requireAuth|checkAuth|readBetterAuthSession|accountSession|requireAccountSession|linkScreen)\s*\(|auth\.api\.getSession\s*\(/;
 const REFUSING = /(?<![\w$.])(accountSession|requireAccountSession|checkAuth)\s*\(/;
 const BARE = /(?<![\w$.])(getAuthSession|requireAuth)\s*\(/;
 const OPTS_IN = /allowConfined\s*:\s*true|confinedMarkerOf\s*\(/;
@@ -110,6 +117,11 @@ const SIGNED_OUT: Record<string, string> = {
   'utils/studentRouteRedirect.server.ts': 'the staff redirect after a student gate refusal',
 };
 
+/** Reads the link state's own link session only (`linkScreen`); answers View as with its notice. */
+const LINK_FLOW: Record<string, string> = {
+  'routes/lti.link/route.tsx': 'the link screen: its state’s link session, or signed out',
+};
+
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap(entry => {
     const full = join(dir, entry);
@@ -130,7 +142,7 @@ describe('confined session readers', () => {
     expect(readers.size).toBeGreaterThanOrEqual(35);
   });
 
-  const LISTS = { CONFINED, REFUSED, SIGNED_OUT };
+  const LISTS = { CONFINED, REFUSED, SIGNED_OUT, LINK_FLOW };
 
   it('sorts every reader into exactly one list', () => {
     const wrong = [...readers.keys()].flatMap(file => {
@@ -162,6 +174,9 @@ describe('confined session readers', () => {
       if (file in SIGNED_OUT && (optsIn || refuses)) {
         return [`${file}: listed SIGNED_OUT but opts in or refuses`];
       }
+      if (file in LINK_FLOW && (optsIn || refuses || bare || !/'viewing_as'/.test(text))) {
+        return [`${file}: listed LINK_FLOW but reads another way, or lets View as through`];
+      }
       return [];
     });
     expect(wrong).toEqual([]);
@@ -173,5 +188,42 @@ describe('confined session readers', () => {
     for (const list of Object.values(LISTS)) {
       expect('routes/new-thing/route.tsx' in list).toBe(false);
     }
+  });
+});
+
+describe('the link flow refuses View as', () => {
+  const LTI_DIR = resolve(APP_DIR, '../../../packages/auth/src/lti');
+  const source = (file: string) => stripComments(readFileSync(join(LTI_DIR, file), 'utf8'));
+  /** The text of `name`'s body: from its declaration to the next top-level one. */
+  const bodyOf = (text: string, start: RegExp) => {
+    const at = text.search(start);
+    expect(at).toBeGreaterThanOrEqual(0);
+    const rest = text.slice(at + 1);
+    const next = rest.search(
+      /\n(?:export )?(?:async )?function |\n {6}lti\w+: createAuthEndpoint\(/
+    );
+    return next < 0 ? rest : rest.slice(0, next);
+  };
+
+  it.each(['ltiLinkSend', 'ltiLinkVerify', 'ltiLinkConfirm'])(
+    '%s refuses it before reading the link',
+    endpoint => {
+      const body = bodyOf(source('plugin.ts'), new RegExp(`\\b${endpoint}: createAuthEndpoint\\(`));
+      const refusal = body.indexOf('refuseViewingAs(');
+      expect(refusal).toBeGreaterThanOrEqual(0);
+      expect(refusal).toBeLessThan(body.indexOf('ltiLink.'));
+    }
+  );
+
+  it('the sign-in and sign-up rule naming the link screen refuses it', () => {
+    expect(bodyOf(source('linkHooks.ts'), /function linkSignInRule\(/)).toMatch(
+      /requestViewingAs\(/
+    );
+  });
+
+  it('the link screen’s read answers it before the state', () => {
+    const body = bodyOf(source('handlers.ts'), /function linkScreen\(/);
+    expect(body.indexOf('requestViewingAs(')).toBeGreaterThanOrEqual(0);
+    expect(body.indexOf('requestViewingAs(')).toBeLessThan(body.indexOf('readLink('));
   });
 });

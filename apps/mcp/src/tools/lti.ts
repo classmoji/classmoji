@@ -15,7 +15,9 @@
  *   - `classroom_not_open` (not ACTIVE, archived or an example): refused and
  *     recorded as `feature_off`.
  * `lti_pairing_undo` is not setup: like the web Students page it takes the
- * OWNER gate and the registry's mutation rule only.
+ * OWNER gate and the registry's mutation rule only, not `not_available`. It
+ * is the remedy for a wrong link, and a classroom has pairings only once a
+ * platform admin approved its course link.
  * Every tool is hidden from Ask Moji (`ASK_MOJI_HIDDEN_TOOLS`) and refused
  * for it and for a token minted under View as (`refuseAgentOrViewAs`): an
  * install binds the owner's LMS in their name. Linking a course is done only

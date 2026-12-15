@@ -22,7 +22,7 @@ import { ltiToolUrls, platformStamp } from '@classmoji/services/lti';
 import * as ltiLink from '@classmoji/services/lti-link';
 import { clientIp } from '../clientIp.ts';
 import { AUTH_SECRET } from '../secret.ts';
-import { requestSessionTokens } from './confinedHooks.ts';
+import { requestSessionTokens, requestViewingAs } from './confinedHooks.ts';
 import {
   expiredStateCookie,
   linkCookieName,
@@ -122,9 +122,13 @@ export function ticketBinding(request: Request): string | null {
  * The link screen's state for its loader (Classmoji accounts): the browser's
  * link cookie must hold `stateId`, live. `userId` is the user of this
  * state's link session, when the browser holds one (any other session,
- * full or confined, reads as signed out here). Null when there is no state.
+ * full or confined, reads as signed out here). `prefillEmail` is the launch's
+ * email claim for the create form, on the first signed-out load only (the
+ * state's one-use prefill mark). Null when there is no state; `'viewing_as'`
+ * when the browser is viewing as someone (the link flow never runs then).
  */
 export async function linkScreen(request: Request, stateId: string | null) {
+  if (await requestViewingAs(request.headers, AUTH_SECRET)) return 'viewing_as' as const;
   const cookie = ltiLink.parseLinkCookie(readCookie(request.headers, linkCookieName()));
   if (!stateId || !cookie || cookie.stateId !== stateId) return null;
   const state = await ltiLink.readLink(cookie.stateId, cookie.nonce);
@@ -134,7 +138,9 @@ export async function linkScreen(request: Request, stateId: string | null) {
     userId = await ltiLink.linkSessionUser(token, state, cookie.nonce);
     if (userId) break;
   }
-  return { stateId, state, userId };
+  const prefillEmail =
+    userId === null ? await ltiLink.takePrefill(stateId, cookie.nonce, state) : null;
+  return { stateId, state, userId, prefillEmail };
 }
 
 /** GET|POST /lti/login. */

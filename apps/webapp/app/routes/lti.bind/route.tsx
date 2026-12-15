@@ -95,9 +95,13 @@ const MODE_COPY: Record<Mode, { label: string; body: string }> = {
   },
   classmoji: {
     label: 'Classmoji accounts',
-    body: 'learners link their own Classmoji account (Github or email)',
+    body: 'each learner links their own Classmoji account (Github, Gitlab or email)',
   },
 };
+
+/** The line under a mode: it holds for good. */
+const FOR_GOOD =
+  "This can't be changed later; a course that wants the other needs a new Classmoji class.";
 
 const REFUSALS: Record<string, string> = {
   expired: 'This screen expired. Open the course from your LMS again.',
@@ -218,7 +222,7 @@ const Bind = () => {
                 {selected && selected.modes.length > 1 && (
                   <fieldset className="mt-5 space-y-2">
                     <legend className="mb-2 text-sm font-medium text-ink-1">
-                      Learner accounts
+                      How will learners use Classmoji in {selected.name}?
                     </legend>
                     {selected.modes.map(mode => (
                       <label
@@ -239,16 +243,14 @@ const Bind = () => {
                         </span>
                       </label>
                     ))}
-                    <p className="pt-1 text-sm text-ink-2">This can&rsquo;t be changed later.</p>
+                    <p className="pt-1 text-sm text-ink-2">{FOR_GOOD}</p>
                   </fieldset>
                 )}
                 {selected && selected.modes.length === 1 && selectedMode && (
                   <p className="mt-4 text-sm text-ink-2">
                     <span className="font-medium text-ink-1">{MODE_COPY[selectedMode].label}:</span>{' '}
                     {MODE_COPY[selectedMode].body}.
-                    {selected.modeSet
-                      ? ' This class already uses it.'
-                      : " This can't be changed later; a course that wants another mode needs a new Classmoji class."}
+                    {selected.modeSet ? ' This class already uses it.' : ` ${FOR_GOOD}`}
                   </p>
                 )}
                 {refusal && (

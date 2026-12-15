@@ -471,15 +471,19 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       const next = await ltiLaunch.readState<BindState>('bind', body.state, binding, {
         consume: false,
       });
-      expect(next!.offered[classroom.id]).toEqual(['classmoji']);
-      // Accepting that mode on a platform that is not Canvas is refused too.
+      // That mode can't be bound from a platform that is not Canvas: the screen
+      // no longer lists the classroom, and a bind into it is refused, recording nothing.
+      expect(next!.offered[classroom.id]).toBeUndefined();
       const accepted = await h.postJson(jar, '/lti/bind', {
         state: body.state,
         classroomId: classroom.id,
         mode: 'classmoji',
       });
-      expect(await accepted.json()).toEqual({ refused: 'mode_not_offered' });
+      expect(await accepted.json()).toEqual({ refused: 'not_owner' });
       expect(await db.ltiCourseLink.count({ where: { platform_id: p.id } })).toBe(0);
+      expect(
+        await db.auditLog.count({ where: { classroom_id: classroom.id, action: 'ACCESS_DENIED' } })
+      ).toBe(0);
     });
 
     it('a later bind shows the mode the classroom has', async () => {
@@ -761,7 +765,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       const links = await db.ltiCourseLink.findMany({ where: { classroom_id: classroom.id } });
       expect(links).toHaveLength(1);
       // The mode the loser's screen is shown again with is the winner's.
-      const modes = await ltiLaunch.bindModes([classroom.id]);
+      const modes = await ltiLaunch.modesInForce([classroom.id]);
       expect(modes[classroom.id]).toBe(links[0]!.learner_accounts);
     });
 
@@ -778,7 +782,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
           boundBy: owner.id,
           mode: 'classmoji',
         });
-        expect((await ltiLaunch.bindModes([classroom.id]))[classroom.id]).toBe('classmoji');
+        expect((await ltiLaunch.modesInForce([classroom.id]))[classroom.id]).toBe('classmoji');
         if (how === 'rejected') await lti.rejectCourseLink(pending.id);
         else if (how === 'unbound') {
           await lti.unbindCourseLink({
@@ -797,7 +801,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
           await lti.approveCourseLink(rival.id, owner.id);
         }
         expect(await db.ltiCourseLink.count({ where: { classroom_id: classroom.id } })).toBe(0);
-        expect((await ltiLaunch.bindModes([classroom.id]))[classroom.id]).toBe('lms_only');
+        expect((await ltiLaunch.modesInForce([classroom.id]))[classroom.id]).toBeNull();
         // And a bind screen for it offers that again.
         const p = await h.createPlatform();
         const i = await h.createInstall(p, { registeredBy: owner.id });
@@ -814,6 +818,22 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         expect(stored!.offered[classroom.id]).toEqual(['lms_only']);
       }
     );
+
+    it('a bind screen on another platform kind leaves out a class in Classmoji-accounts mode', async () => {
+      const set = await h.createClassroom(owner.id, { mode: 'classmoji' });
+      const free = await h.createClassroom(owner.id, { mode: null });
+      const p = await h.createPlatform({ kind: 'other' });
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+      const screen = await h.launch(jar, i, { roles: instructor, contextId: 'other-kind-bind' });
+      const binding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+      const stored = await ltiLaunch.readState<BindState>('bind', stateOf(where(screen)), binding, {
+        consume: false,
+      });
+      expect(stored!.offered[set.id]).toBeUndefined();
+      expect(stored!.offered[free.id]).toEqual(['lms_only']);
+    });
 
     it('with the pending link deleted by the winning proof of two at once, the next bind chooses the mode again', async () => {
       const canvas = await h.createPlatform({ kind: 'canvas' });
@@ -849,9 +869,9 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       const [won, lost] =
         winner!.id === ia.id ? [classroomA, classroomB] : [classroomB, classroomA];
       expect(await db.ltiCourseLink.count({ where: { classroom_id: lost.id } })).toBe(0);
-      const modes = await ltiLaunch.bindModes([won.id, lost.id]);
+      const modes = await ltiLaunch.modesInForce([won.id, lost.id]);
       expect(modes[won.id]).toBe('classmoji');
-      expect(modes[lost.id]).toBe('lms_only');
+      expect(modes[lost.id]).toBeNull();
     });
   });
 

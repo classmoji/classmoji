@@ -52,7 +52,9 @@ import {
 import { recordForActor, recordPlatformAudit } from './audit.service.ts';
 import { linkNoticeEmail } from './authEmail.service.ts';
 import type { LaunchClaims } from './ltiClaims.ts';
+import { platformStamp } from './lti.service.ts';
 import {
+  classroomTakesNewcomers,
   decideLaunch,
   dropState,
   hitLimit,
@@ -96,6 +98,8 @@ export interface LinkState extends Record<string, unknown> {
    * password it removed (`resetUnverifiedPasswordAccount`), when it found one.
    */
   resetUserId?: string;
+  /** Set once the create form's address was prefilled from the launch's email claim. */
+  prefillTaken?: boolean;
 }
 
 const STATE_ID_RE = /^[A-Za-z0-9_-]{32}$/;
@@ -113,6 +117,18 @@ export function parseLinkCookie(
   if (extra !== undefined || !stateId || !nonce) return null;
   if (!STATE_ID_RE.test(stateId) || !NONCE_RE.test(nonce)) return null;
   return { stateId, nonce };
+}
+
+/**
+ * Whether the platform still has the stamp the launch was verified under,
+ * read FOR SHARE in `tx` (so an edit in progress is waited for, and one after
+ * it finds this write done). A launch verified before a platform edit writes
+ * nothing.
+ */
+async function platformStampHolds(tx: Tx, claims: LaunchClaims): Promise<boolean> {
+  const [platform] = await tx.$queryRaw<{ updated_at: Date }[]>`
+    SELECT updated_at FROM lti_platforms WHERE id = ${claims.platformId} FOR SHARE`;
+  return platform !== undefined && platformStamp(platform) === claims.platformStamp;
 }
 
 /** What a link session's row stores of the nonce (never the nonce itself). */
@@ -152,6 +168,24 @@ export async function isLinkSession(
 ): Promise<boolean> {
   const row = await db.session.findUnique({ where, select: { lti_link_nonce: true } });
   return Boolean(row?.lti_link_nonce);
+}
+
+/**
+ * The launch's email claim for the create form's address box, once: the
+ * state's one-use prefill mark is set as it is handed out, so a reload, Back
+ * or a typed address shows the box empty. Null when there is no claim or the
+ * mark is already set.
+ */
+export async function takePrefill(
+  stateId: string,
+  nonce: string,
+  state: LinkState,
+  db: Db = getPrisma()
+): Promise<string | null> {
+  const email = state.claims.email?.trim();
+  if (state.prefillTaken || !email || email.length > 320) return null;
+  const taken = await rewriteState('link', stateId, nonce, { ...state, prefillTaken: true }, db);
+  return taken ? email : null;
 }
 
 /** Ends a link state and every link session stamped with its nonce. */
@@ -248,6 +282,7 @@ export async function linkStillLeads(state: LinkState, db: Db = getPrisma()): Pr
 
 export type LinkRefusal =
   | 'expired'
+  | 'viewing_as'
   | 'not_signed_in'
   | 'launch_only'
   | 'unfinished'
@@ -260,21 +295,27 @@ export type LinkRefusal =
   | 'address_taken'
   | OpenRefusal;
 
+/**
+ * What each refusal says: the reason only. A link endpoint's refusal ends the
+ * link flow (its state and cookie), and the screen then says to open the
+ * class from Canvas again; the link screen's own view shows some of them
+ * beside the sign-in options (another account may still be linked).
+ */
 export const LINK_REFUSAL_MESSAGES: Record<LinkRefusal, string> = {
-  expired: 'This link has expired. Open the class from Canvas again.',
-  not_signed_in: 'Sign in to your Classmoji account to link it.',
-  launch_only: "This account can't be linked. Sign in to your own Classmoji account.",
-  unfinished:
-    'Finish setting up this Classmoji account first (sign in at Classmoji), then open the class from Canvas again.',
+  expired: 'This link has expired.',
+  viewing_as: "This can't be done while viewing as someone.",
+  not_signed_in: 'Your sign-in ended.',
+  launch_only: "This account can't be linked. Use your own Classmoji account.",
+  unfinished: 'Finish setting up this Classmoji account first (sign in at Classmoji).',
   other_identity: 'This account is already linked to another LMS account in this class.',
   blocked: 'Ask your instructor to add you back to this class.',
-  not_verified: 'Enter the code we sent first.',
+  not_verified: "The code wasn't checked.",
   send_limit: 'Too many codes requested. Try again later.',
-  wrong_code: 'Invalid or expired code. Try resending.',
+  wrong_code: "That code didn't work.",
   too_many_tries: 'Too many tries. Try again later.',
   address_taken:
     'This address belongs to another Classmoji account. Sign in to that account to link it.',
-  not_set_up: 'This class is not set up for this link. Open it from Canvas again.',
+  not_set_up: 'This class is not set up for this link.',
   class_not_open: 'This class is not open.',
   ask_instructor: 'Ask your instructor to add you back to this class.',
   refused: "This account can't be linked here.",
@@ -361,27 +402,35 @@ export async function linkView(
   verified: boolean;
   /** The create path (no session): the typed address, masked, and whether its code went out. */
   create: { maskedAddress: string; codeSent: boolean } | null;
+  /**
+   * Whether the screen offers "Create a Classmoji account": not in a LOCKED or
+   * archived class, whose confirm links only an account already in it.
+   */
+  createOffered: boolean;
 }> {
   const classroom = await db.classroom.findUnique({
     where: { id: state.classroomId },
-    select: { name: true },
+    select: { name: true, status: true, is_archived: true },
   });
+  const createOffered = classroom ? classroomTakesNewcomers(classroom) : false;
   const base = {
     classroomName: classroom?.name ?? 'this class',
     lmsName: state.claims.name,
     lmsEmail: state.claims.email,
     create: null,
+    createOffered,
   };
   if (!userId) {
     return {
       ...base,
       // Built from the typed address alone, whether or not an account holds it.
-      create: state.typedAddress
-        ? {
-            maskedAddress: maskAddress(state.typedAddress) ?? 'your address',
-            codeSent: state.codeAddress === state.typedAddress,
-          }
-        : null,
+      create:
+        state.typedAddress && createOffered
+          ? {
+              maskedAddress: maskAddress(state.typedAddress) ?? 'your address',
+              codeSent: state.codeAddress === state.typedAddress,
+            }
+          : null,
       account: null,
       refusal: null,
       member: false,
@@ -585,8 +634,8 @@ async function pairAndOpen(
 
 /**
  * The notices of a new link: to the account's address and, once, to the
- * launch's email claim when it differs. Capped per LMS user key and per
- * address (an HMAC of it).
+ * launch's email claim when it differs. Capped per LMS user key (a link
+ * counts once) and per address (an HMAC of it).
  */
 async function sendLinkNotices(state: LinkState, account: Candidate, db: Db) {
   const classroom = await db.classroom.findUnique({
@@ -600,8 +649,9 @@ async function sendLinkNotices(state: LinkState, account: Candidate, db: Db) {
   const addresses = [account.email];
   const claim = state.claims.email?.trim();
   if (claim && claim.toLowerCase() !== account.email.toLowerCase()) addresses.push(claim);
+  // One link counts once against the key's cap, however many addresses it tells.
+  if (!(await hitLimit('link_notice_key', ltiHmac('link-notice', state.userKey), db))) return;
   for (const to of addresses) {
-    if (!(await hitLimit('link_notice_key', ltiHmac('link-notice', state.userKey), db))) return;
     const addressKey = ltiHmac('link-notice-address', to.toLowerCase());
     if (!(await hitLimit('link_notice_address', addressKey, db))) continue;
     await tasks.trigger('send_email', { to, subject: email.subject, html: email.html });
@@ -612,14 +662,27 @@ async function sendLinkNotices(state: LinkState, account: Candidate, db: Db) {
 
 const normalizeAddress = (address: string) => address.trim().toLowerCase();
 
+/**
+ * Whether the state's class takes a new account: a LOCKED or archived one
+ * takes its members only, so the create path (whose account is in no class)
+ * is not offered there and its steps are refused.
+ */
+async function createPathOpen(state: LinkState, db: Db): Promise<boolean> {
+  const classroom = await db.classroom.findUnique({
+    where: { id: state.classroomId },
+    select: { status: true, is_archived: true },
+  });
+  return classroom !== null && classroomTakesNewcomers(classroom);
+}
+
 /** The longest name the create path keeps from a sign-up. */
 const TYPED_NAME_MAX = 200;
 
 /**
  * Records the address (and the name) an email sign-up on this link screen
  * typed, before the sign-up runs; better-auth answers it the same whether or
- * not an account holds the address. False when the state is gone or the
- * address is not one.
+ * not an account holds the address. `gone` when the state is gone or the
+ * address is not one; `closed` when the class takes no new account.
  */
 export async function noteTypedAddress(
   stateId: string,
@@ -627,10 +690,11 @@ export async function noteTypedAddress(
   address: unknown,
   db: Db = getPrisma(),
   name?: unknown
-): Promise<boolean> {
-  if (typeof address !== 'string' || address.length > 320 || !address.includes('@')) return false;
+): Promise<'noted' | 'gone' | 'closed'> {
+  if (typeof address !== 'string' || address.length > 320 || !address.includes('@')) return 'gone';
   const state = await readLink(stateId, nonce, db);
-  if (!state) return false;
+  if (!state) return 'gone';
+  if (!(await createPathOpen(state, db))) return 'closed';
   const typedAddress = normalizeAddress(address);
   const sameAddress = typedAddress === state.typedAddress;
   const resetUserId = await passwordOnlyHolder(typedAddress, db);
@@ -650,7 +714,7 @@ export async function noteTypedAddress(
     codeAddress: undefined,
     verifiedUserId: undefined,
   };
-  return rewriteState('link', stateId, nonce, next, db);
+  return (await rewriteState('link', stateId, nonce, next, db)) ? 'noted' : 'gone';
 }
 
 /**
@@ -808,6 +872,7 @@ export async function sendCreateCode(
 ): Promise<{ sent: true; maskedAddress: string } | { refused: LinkRefusal }> {
   if (!state.typedAddress) return { refused: 'not_signed_in' };
   if (!(await linkStillLeads(state, db))) return { refused: 'not_set_up' };
+  if (!(await createPathOpen(state, db))) return { refused: 'class_not_open' };
   if (!(await hitLimit('link_send_key', ltiHmac('link-send', state.userKey), db))) {
     return { refused: 'send_limit' };
   }
@@ -875,6 +940,7 @@ export async function verifyCreateCode(
     return { refused: 'wrong_code' };
   }
   if (!(await linkStillLeads(state, db))) return { refused: 'not_set_up' };
+  if (!(await createPathOpen(state, db))) return { refused: 'class_not_open' };
   // Counted before anything depends on the address, and the code check's own
   // refusals answer as a wrong code: the answers never tell whether an
   // account holds it.
@@ -893,8 +959,12 @@ export async function verifyCreateCode(
     mode: 'consume',
   });
   if (!check.ok) return { refused: 'wrong_code' };
-  type Finish = { done: false } | { done: true; ended: Record<string, number> };
+  type Finish = { done: false; expired?: true } | { done: true; ended: Record<string, number> };
   const finished = await db.$transaction(async (tx): Promise<Finish> => {
+    // The platform first (the order a platform edit takes it, before the
+    // users whose sessions it ends): a launch verified before an edit
+    // finishes no account.
+    if (!(await platformStampHolds(tx, state.claims))) return { done: false, expired: true };
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${user.id} FOR UPDATE`;
     const row = await tx.user.findUnique({
       where: { id: user.id },
@@ -937,7 +1007,7 @@ export async function verifyCreateCode(
       },
     };
   });
-  if (!finished.done) return { refused: 'address_taken' };
+  if (!finished.done) return { refused: finished.expired ? 'expired' : 'address_taken' };
   if (Object.values(finished.ended).some(count => count > 0)) {
     await recordPlatformAudit({
       actor_id: null,
@@ -991,16 +1061,27 @@ export async function joinView(state: JoinState, db: Db = getPrisma()) {
 /**
  * "This isn't my account" on the Join screen: the key's `lti-linked` Account
  * naming that user is deleted (audited); no classroom changes. The key's
- * next launch shows the link screen.
+ * next launch shows the link screen. `expired` (nothing deleted) when the
+ * platform was edited after the launch was verified.
  */
 export async function disownLinkedAccount(
-  { userKey, userId, classroomId }: { userKey: string; userId: string; classroomId: string },
+  {
+    userKey,
+    userId,
+    classroomId,
+    claims,
+  }: { userKey: string; userId: string; classroomId: string; claims: LaunchClaims },
   db: Db = getPrisma()
-): Promise<boolean> {
-  const { count } = await db.account.deleteMany({
-    where: { provider_id: 'lti-linked', account_id: userKey, user_id: userId },
+): Promise<'deleted' | 'none' | 'expired'> {
+  const count = await db.$transaction(async tx => {
+    if (!(await platformStampHolds(tx, claims))) return null;
+    const deleted = await tx.account.deleteMany({
+      where: { provider_id: 'lti-linked', account_id: userKey, user_id: userId },
+    });
+    return deleted.count;
   });
-  if (count === 0) return false;
+  if (count === null) return 'expired';
+  if (count === 0) return 'none';
   // The person acting is the LMS user, who holds no role in the classroom:
   // the row names the account the link was removed from.
   await recordForActor(
@@ -1013,5 +1094,5 @@ export async function disownLinkedAccount(
       data: { kind: 'linked_account', reason: 'not_mine', user_id: userId },
     }
   );
-  return true;
+  return 'deleted';
 }

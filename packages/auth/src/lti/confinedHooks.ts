@@ -104,6 +104,22 @@ export function requestSessionTokens(headers: Headers | undefined, secret: strin
   return [...new Set(tokens)];
 }
 
+/**
+ * Whether any session a request's cookies carry is View as (a platform admin
+ * viewing as someone): the LTI link flow refuses such a browser at every step.
+ */
+export async function requestViewingAs(
+  headers: Headers | undefined,
+  secret: string
+): Promise<boolean> {
+  const tokens = requestSessionTokens(headers, secret);
+  if (tokens.length === 0) return false;
+  const viewing = await getPrisma().session.count({
+    where: { token: { in: tokens }, impersonatedBy: { not: null } },
+  });
+  return viewing > 0;
+}
+
 /** Whether `token` names a confined session row. */
 export async function isConfinedToken(token: string | null): Promise<boolean> {
   if (!token) return false;

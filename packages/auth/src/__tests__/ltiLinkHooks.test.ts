@@ -32,7 +32,7 @@ vi.mock('@classmoji/services/lti-link', () => ({
   readLink: vi.fn(async () => (live.ok ? { classroomId: 'c' } : null)),
   noteTypedAddress: vi.fn(async (_s: string, _n: string, address: unknown) => {
     typed.push(address);
-    return live.ok;
+    return live.ok ? 'noted' : 'gone';
   }),
   linkStamp: vi.fn(async () =>
     live.ok

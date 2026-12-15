@@ -10,8 +10,10 @@
  *     returns what the screen shows (never the state, claims or user id), the
  *     refusal as its message, and a failed provider sign-in without its code;
  *   - send → code → verify → confirm, following only a path on this site;
- *   - a final refusal ends the screen with its message and no controls; a
- *     confirm answered `not_verified` asks for a new code;
+ *   - every refusal ends the screen with its message, a fresh-start line
+ *     where opening the class again helps, and no controls;
+ *   - View as gets its notice; the create form is filled with the LMS
+ *     address the loader gives, and is not offered in a closed class;
  *   - sign-in and sign-up name this screen as `callbackURL`;
  *   - the create path: sign-up → send → one verify that answers where to go;
  *     "Use a different address" shows the sign-up form again.
@@ -90,6 +92,8 @@ const linkData = (over: Record<string, unknown> = {}) => ({
   codeSent: false,
   verified: false,
   create: null,
+  createOffered: true,
+  prefillEmail: null,
   gitlab: true,
   signInFailed: false,
   ...over,
@@ -199,14 +203,6 @@ describe('chooseLinkStep', () => {
     );
     expect(chooseLinkStep(view, { ...NO_PROGRESS, verified: true })).toBe('confirm');
   });
-
-  it('a restart sets aside what the loader saw', () => {
-    const restart = { ...NO_PROGRESS, restart: true };
-    expect(chooseLinkStep({ ...view, codeSent: true, verified: true }, restart)).toBe('send');
-    expect(chooseLinkStep({ ...view, verified: true }, { ...restart, codeSent: true })).toBe(
-      'code'
-    );
-  });
 });
 
 describe('isSitePath', () => {
@@ -224,6 +220,13 @@ describe('link loader', () => {
     return { request: new Request(url), url } as unknown as Parameters<typeof linkLoader>[0];
   };
 
+  it('a browser viewing as someone: the View as notice', async () => {
+    mocks.linkScreen.mockResolvedValue('viewing_as');
+    const thrown = await linkLoader(args(`?state=${STATE}`)).catch(e => e);
+    expect((thrown as Response).headers.get('Location')).toBe('/lti/notice?reason=viewing_as');
+    expect(mocks.linkView).not.toHaveBeenCalled();
+  });
+
   it('no live state for this browser: the expired notice', async () => {
     mocks.linkScreen.mockResolvedValue(null);
     const thrown = await linkLoader(args(`?state=${STATE}`)).catch(e => e);
@@ -235,7 +238,12 @@ describe('link loader', () => {
 
   it('returns what the screen shows, never the state or user id', async () => {
     const state = { claims: { sub: 'lms-sub', email: 'ada@school.edu' }, userKey: 'k' };
-    mocks.linkScreen.mockResolvedValue({ stateId: STATE, state, userId: 'user-1' });
+    mocks.linkScreen.mockResolvedValue({
+      stateId: STATE,
+      state,
+      userId: 'user-1',
+      prefillEmail: null,
+    });
     mocks.linkView.mockResolvedValue({
       classroomName: 'Web Dev',
       lmsName: 'Ada',
@@ -331,6 +339,25 @@ describe('link screen', () => {
     expect(() => button('Create a Classmoji account')).toThrow();
   });
 
+  it('create: the email box starts with the address the loader gave', async () => {
+    mocks.loaderData = linkData({ signedIn: false, account: null, prefillEmail: 'ada@school.edu' });
+    await render(LinkScreen);
+    await click(button('Create a Classmoji account'));
+    expect(container.querySelector<HTMLInputElement>('#link-new-email')!.value).toBe(
+      'ada@school.edu'
+    );
+    // The sign-in form's box is its own.
+    await click(button('I already have an account'));
+    expect(container.querySelector<HTMLInputElement>('#link-email')!.value).toBe('');
+  });
+
+  it('a class that takes no new account offers sign-in only', async () => {
+    mocks.loaderData = linkData({ signedIn: false, account: null, createOffered: false });
+    await render(LinkScreen);
+    expect(button('Continue with Github')).toBeTruthy();
+    expect(() => button('Create a Classmoji account')).toThrow();
+  });
+
   it('create: the sign-up names this screen; its message on error; a reload on success', async () => {
     mocks.loaderData = linkData({ signedIn: false, account: null });
     await render(LinkScreen);
@@ -387,7 +414,7 @@ describe('link screen', () => {
     expect(assign).toHaveBeenCalledWith('/student/web-dev');
   });
 
-  it('create: a refusal shows its message; only a final one hides the controls', async () => {
+  it('create: a refusal ends the screen with its message', async () => {
     mocks.loaderData = linkData({
       signedIn: false,
       account: null,
@@ -396,17 +423,11 @@ describe('link screen', () => {
     await render(LinkScreen);
     await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
     fetchMock.mockReturnValueOnce(
-      answer({ refused: 'wrong_code', message: 'Invalid or expired code.', final: false })
+      answer({ refused: 'wrong_code', message: "That code didn't work.", final: true })
     );
     await click(button('Link and open the class'));
-    expect(container.querySelector('[role=alert]')?.textContent).toBe('Invalid or expired code.');
-    expect(container.querySelector('#link-code')).not.toBeNull();
-
-    fetchMock.mockReturnValueOnce(
-      answer({ refused: 'address_taken', message: 'That address is taken.', final: true })
-    );
-    await click(button('Link and open the class'));
-    expect(container.textContent).toContain('That address is taken.');
+    expect(container.textContent).toContain("That code didn't work.");
+    expect(container.textContent).toContain('To start again, open the class from Canvas.');
     expect(container.querySelectorAll('button, input')).toHaveLength(0);
   });
 
@@ -483,41 +504,37 @@ describe('link screen', () => {
     expect(container.querySelectorAll('button, input')).toHaveLength(0);
   });
 
-  it('a wrong code keeps the code step', async () => {
-    mocks.loaderData = linkData({ codeSent: true });
+  it.each([
+    ['a wrong code', 'wrong_code', 'Continue', { codeSent: true }],
+    [
+      'a confirm with no checked code',
+      'not_verified',
+      'Link and open the class',
+      { codeSent: true, verified: true },
+    ],
+    ['a lost link session', 'not_signed_in', /^Send a code to/, {}],
+  ] as const)('%s ends the screen too', async (_label, refusal, control, over) => {
+    mocks.loaderData = linkData(over);
     await render(LinkScreen);
-    await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
-    fetchMock.mockReturnValueOnce(
-      answer({ refused: 'wrong_code', message: 'Invalid or expired code.', final: false })
-    );
-    await click(button('Continue'));
-    expect(container.querySelector('[role=alert]')?.textContent).toBe('Invalid or expired code.');
-    expect(container.querySelector('#link-code')).not.toBeNull();
-    expect(button('Send a new code')).toBeTruthy();
+    const input = container.querySelector<HTMLInputElement>('#link-code');
+    if (input) await type(input, '12345678');
+    fetchMock.mockReturnValueOnce(answer({ refused: refusal, message: 'Refused.', final: true }));
+    await click(button(control));
+    expect(container.textContent).toContain('Not linked');
+    expect(container.textContent).toContain('To start again, open the class from Canvas.');
+    expect(container.querySelectorAll('button, input')).toHaveLength(0);
+    expect(mocks.revalidate).not.toHaveBeenCalled();
   });
 
-  it('a confirm answered not_verified asks for a new code', async () => {
-    mocks.loaderData = linkData({ codeSent: true, verified: true });
-    await render(LinkScreen);
-    fetchMock.mockReturnValueOnce(
-      answer({ refused: 'not_verified', message: 'Enter the code we sent first.', final: false })
-    );
-    await click(button('Link and open the class'));
-    expect(container.querySelector('[role=alert]')?.textContent).toBe(
-      'Enter the code we sent first.'
-    );
-    expect(button(/^Send a code to/)).toBeTruthy();
-  });
-
-  it('a lost link session shows the sign-in again', async () => {
+  it('a refusal that opening the class again does not change says no more', async () => {
     mocks.loaderData = linkData();
     await render(LinkScreen);
     fetchMock.mockReturnValueOnce(
-      answer({ refused: 'not_signed_in', message: 'Sign in to link it.', final: true })
+      answer({ refused: 'ask_instructor', message: 'Ask your instructor.', final: true })
     );
     await click(button(/^Send a code to/));
-    expect(mocks.revalidate).toHaveBeenCalled();
-    expect(container.textContent).not.toContain('Not linked');
+    expect(container.textContent).toContain('Ask your instructor.');
+    expect(container.textContent).not.toContain('To start again');
   });
 
   it('Cancel posts nothing', async () => {
@@ -579,7 +596,11 @@ describe('bind screen modes', () => {
   it('both offered: asks, and posts the mode picked', async () => {
     mocks.loaderData = bindData(['lms_only', 'classmoji']);
     await render(BindScreen);
-    expect(container.textContent).toContain('This can’t be changed later.');
+    expect(container.textContent).toContain('How will learners use Classmoji in Web Dev?');
+    expect(container.textContent).toContain('(Github, Gitlab or email)');
+    expect(container.textContent).toContain(
+      "This can't be changed later; a course that wants the other needs a new Classmoji class."
+    );
     expect(button('Link course').disabled).toBe(true);
     await click(container.querySelector<HTMLInputElement>('input[value=classmoji]')!);
     fetchMock.mockReturnValueOnce(answer({ ok: true }));

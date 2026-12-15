@@ -18,6 +18,12 @@ import type { Route } from './+types/route';
  *    the class;
  *  - create a Classmoji account (name, email, password): a code to the typed
  *    address verifies it, finishes the account and links it in one step.
+ *    Its email box is filled with the launch's LMS address on the first
+ *    signed-out load only. A LOCKED or archived class offers sign-in only.
+ *
+ * Every refusal of a step ends the link: the screen says so, with no more
+ * controls, and the learner opens the class from Canvas again. A browser
+ * viewing as someone gets the View as notice.
  *
  * INTENTIONALLY NOT GATED BY A CLASSROOM ROLE: the gate is the link state
  * itself. `linkScreen` answers only when the browser's link cookie holds this
@@ -46,6 +52,7 @@ export const meta = () => [{ title: 'Link your Classmoji account | Classmoji' }]
 
 export const loader = async ({ request, url }: Route.LoaderArgs) => {
   const link = await linkScreen(request, url.searchParams.get('state'));
+  if (link === 'viewing_as') throw redirect('/lti/notice?reason=viewing_as');
   if (!link) throw redirect('/lti/notice?reason=expired');
   const view = await ltiLink.linkView(link.state, link.userId);
   return {
@@ -60,6 +67,8 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     codeSent: view.codeSent,
     verified: view.verified,
     create: view.create,
+    createOffered: view.createOffered,
+    prefillEmail: link.prefillEmail,
     gitlab: gitlabInstance.defaultConfigured(),
     // A provider sign-in that failed comes back with `?error=`; its value is never shown.
     signInFailed: link.userId === null && url.searchParams.has('error'),
@@ -83,8 +92,6 @@ export interface LinkProgress {
   otherAccount: boolean;
   /** "Use a different address": the sign-up form again. */
   newAddress: boolean;
-  /** The server asked for a new code: the loader's code and check no longer count. */
-  restart: boolean;
 }
 
 export const NO_PROGRESS: LinkProgress = {
@@ -92,7 +99,6 @@ export const NO_PROGRESS: LinkProgress = {
   verified: false,
   otherAccount: false,
   newAddress: false,
-  restart: false,
 };
 
 /** Which step the link screen shows, from the loader's view and what this page has done since. */
@@ -112,8 +118,8 @@ export function chooseLinkStep(
   }
   if (local.otherAccount) return 'sign_in';
   if (view.refused) return 'refused';
-  if (local.verified || (!local.restart && view.verified)) return 'confirm';
-  if (local.codeSent || (!local.restart && view.codeSent)) return 'code';
+  if (local.verified || view.verified) return 'confirm';
+  if (local.codeSent || view.codeSent) return 'code';
   return 'send';
 }
 
@@ -124,8 +130,10 @@ export const isSitePath = (value: unknown): value is string =>
 interface Refusal {
   refused?: string;
   message?: string;
-  final?: boolean;
 }
+
+/** Refusals that opening the class again does not change: no "start again" line. */
+const NO_FRESH_START = new Set(['viewing_as', 'ask_instructor', 'blocked', 'class_not_open']);
 
 const FAILED = "That didn't work. Try again.";
 const SIGN_IN_FAILED = "That sign-in didn't work. Try again.";
@@ -164,13 +172,15 @@ const LtiLink = () => {
   const [form, setForm] = useState<'sign_in' | 'create'>('sign_in');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  // The create form's address: the LMS address on the first load, as the loader gave it.
+  const [newEmail, setNewEmail] = useState(data.prefillEmail ?? '');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(data.signInFailed ? SIGN_IN_FAILED : null);
   const [notice, setNotice] = useState<string | null>(null);
   // A refusal that ended the link state: its message, and no more controls.
-  const [ended, setEnded] = useState<string | null>(null);
+  const [ended, setEnded] = useState<{ message: string; freshStart: boolean } | null>(null);
   const [cancelled, setCancelled] = useState(false);
   // Set once the browser is sent elsewhere, so nothing posts again meanwhile.
   const [leaving, setLeaving] = useState(false);
@@ -198,26 +208,12 @@ const LtiLink = () => {
     setBusy(false);
   };
 
-  /**
-   * A link endpoint's refusal: a final one ends the screen; a lost sign-in
-   * shows the sign-in again; a confirm without a valid check asks for a new
-   * code; any other shows its message beside the controls.
-   */
-  const refused = async (body: Refusal) => {
-    const message = typeof body.message === 'string' ? body.message : FAILED;
-    if (body.refused === 'not_signed_in') {
-      setLocal(NO_PROGRESS);
-      setError(message);
-      await revalidator.revalidate();
-      return;
-    }
-    if (body.refused === 'not_verified') {
-      setLocal({ ...NO_PROGRESS, restart: true });
-      setError(message);
-      return;
-    }
-    if (body.final) setEnded(message);
-    else setError(message);
+  /** A link endpoint's refusal: it ended the link, so the screen ends with its message. */
+  const refused = (body: Refusal) => {
+    setEnded({
+      message: typeof body.message === 'string' ? body.message : FAILED,
+      freshStart: !NO_FRESH_START.has(String(body.refused)),
+    });
   };
 
   const signInEmail = (e: FormEvent) => {
@@ -251,7 +247,7 @@ const LtiLink = () => {
     void run(async () => {
       const { ok, body } = await post('/api/auth/sign-up/email', {
         name,
-        email,
+        email: newEmail,
         password,
         callbackURL,
       });
@@ -278,7 +274,7 @@ const LtiLink = () => {
         if (step === 'code' || step === 'create_code') setNotice('We sent a new code.');
         return;
       }
-      await refused(body as Refusal);
+      refused(body as Refusal);
     });
 
   const verifyCode = (e: FormEvent) => {
@@ -297,7 +293,7 @@ const LtiLink = () => {
         setLocal(l => ({ ...l, verified: true }));
         return;
       }
-      await refused(body as Refusal);
+      refused(body as Refusal);
     });
   };
 
@@ -308,7 +304,7 @@ const LtiLink = () => {
         leave(body.redirect);
         return;
       }
-      await refused(body as Refusal);
+      refused(body as Refusal);
     });
 
   const chooseDifferentAddress = () => {
@@ -424,8 +420,9 @@ const LtiLink = () => {
             Continue with Gitlab
           </button>
         )}
-        {/* Creating an account needs no session: offered only while signed out. */}
-        {!data.signedIn && (
+        {/* Creating an account needs no session: offered only while signed out,
+            and only in a class that takes new accounts. */}
+        {!data.signedIn && data.createOffered && (
           <button
             type="button"
             className={optionButton}
@@ -454,8 +451,8 @@ const LtiLink = () => {
         {field('link-new-email', 'Email', {
           type: 'email',
           autoComplete: 'email',
-          value: email,
-          onChange: setEmail,
+          value: newEmail,
+          onChange: setNewEmail,
         })}
         {field('link-new-password', 'Password', {
           type: 'password',
@@ -533,11 +530,14 @@ const LtiLink = () => {
       <div className="text-center">
         {heading('Not linked')}
         <p className="mt-2 text-sm text-ink-2" role="alert">
-          {ended}
+          {ended.message}
         </p>
+        {ended.freshStart && (
+          <p className="mt-2 text-sm text-ink-2">To start again, open the class from Canvas.</p>
+        )}
       </div>
     );
-  } else if (step === 'sign_in' && !data.signedIn && form === 'create') {
+  } else if (step === 'sign_in' && !data.signedIn && data.createOffered && form === 'create') {
     body = (
       <>
         {heading('Create a Classmoji account')}

@@ -338,9 +338,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   /**
    * "Undo LMS link" and "Undo and remove": the OWNER's undo of a student's
    * pairing in this classroom (the LTI pairing service; MCP
-   * `lti_pairing_undo`). Never under View as. The service records the undo
-   * (and, with remove, the block) for this owner; the removal run records the
-   * removal.
+   * `lti_pairing_undo`). Never under View as. Not limited to platform admins
+   * while `LTI_ADMINS_ONLY` is on, as the LTI setup is: it is the remedy for a wrong link,
+   * and pairings exist only where a platform admin approved the course link.
+   * The service records the undo (and, with remove, the block) for this
+   * owner; the removal run records the removal.
    */
   const undoLink = async (remove: boolean) => {
     const intent = remove ? 'UNDO_LTI_LINK_REMOVE' : 'UNDO_LTI_LINK';
