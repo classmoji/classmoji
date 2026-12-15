@@ -300,7 +300,11 @@ describe('AssignmentsTabsCard', () => {
     });
   });
 
-  it('shows a row’s linked pages and decks under its module caption', () => {
+  it('never shows a row’s linked pages or decks, even when it carries them', () => {
+    // Deliberately moved off the table: a row's linked pages/decks now show
+    // on the assignment's own instructions page (student.$class.assignments_.$id's
+    // "other pages" dropdown and slide-deck link), not repeated here, whatever
+    // `row.materials` carries.
     const html = render([
       {
         ...REPO_LATE,
@@ -316,16 +320,10 @@ describe('AssignmentsTabsCard', () => {
       },
     ]);
 
-    expect(html).toContain('Lab 1 spec');
-    expect(html).toContain('pages.test');
-    expect(html).toContain('Week 1 deck');
-    expect(html).toContain('slides.test');
-  });
-
-  it('shows nothing for a row with no linked materials', () => {
-    const html = render([{ ...REPO_LATE, materials: [] }]);
-    expect(html).not.toContain('tabler-icon-file-text');
-    expect(html).not.toContain('tabler-icon-presentation');
+    expect(html).not.toContain('Lab 1 spec');
+    expect(html).not.toContain('pages.test');
+    expect(html).not.toContain('Week 1 deck');
+    expect(html).not.toContain('slides.test');
   });
 
   it('shows a quiz row with its attempts and its own link', () => {

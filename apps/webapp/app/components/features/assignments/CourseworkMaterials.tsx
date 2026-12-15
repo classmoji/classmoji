@@ -26,16 +26,7 @@ const materialLink =
  * elsewhere, as PageLink does everywhere); a deck opens the slides app in a
  * new tab. Nothing is drawn for a row with none.
  */
-const CourseworkMaterials = ({
-  materials,
-  from,
-}: {
-  materials: CourseworkMaterial[];
-  /** The nav section (`~/constants/routes.ts`) this row's own page lives on —
-   * carried to the peek drawer so "Open full page" leads back here instead
-   * of a generic Pages crumb. Only read in the peek branch (`PageLink`). */
-  from?: string;
-}) => {
+const CourseworkMaterials = ({ materials }: { materials: CourseworkMaterial[] }) => {
   if (materials.length === 0) return null;
   return (
     <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 min-w-0">
@@ -57,7 +48,6 @@ const CourseworkMaterials = ({
             title={m.title}
             href={m.href}
             className={materialLink}
-            from={from}
           >
             {content}
           </PageLink>
