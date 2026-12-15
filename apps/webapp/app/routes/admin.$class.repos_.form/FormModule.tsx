@@ -694,7 +694,7 @@ const FormModule = ({
             />
 
             <div className="mb-4">
-              <p className="block text-sm font-medium text-gray-700 mb-2">Pages</p>
+              <p className="block text-sm font-medium text-ink-1 mb-2">Pages</p>
               <Select
                 mode="multiple"
                 placeholder={pages.length > 0 ? 'Select pages to link' : 'No pages available'}
@@ -711,7 +711,7 @@ const FormModule = ({
             </div>
 
             <div>
-              <p className="block text-sm font-medium text-gray-700 mb-2">Slides</p>
+              <p className="block text-sm font-medium text-ink-1 mb-2">Slides</p>
               <Select
                 mode="multiple"
                 placeholder={slides.length > 0 ? 'Select slides to link' : 'No slides available'}

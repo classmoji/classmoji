@@ -246,13 +246,13 @@ const NodeIcon = ({ node, isExpanded }: { node: ModuleTreeNode; isExpanded: bool
       <span className="relative inline-flex shrink-0 w-[18px] h-[18px]">
         <IconFolder
           size={18}
-          className={`absolute inset-0 text-gray-400 transition-opacity duration-200 ease-in-out ${
+          className={`absolute inset-0 text-ink-3 transition-opacity duration-200 ease-in-out ${
             isExpanded ? 'opacity-0' : 'opacity-100'
           }`}
         />
         <IconFolderOpen
           size={18}
-          className={`absolute inset-0 text-gray-400 transition-opacity duration-200 ease-in-out ${
+          className={`absolute inset-0 text-ink-3 transition-opacity duration-200 ease-in-out ${
             isExpanded ? 'opacity-100' : 'opacity-0'
           }`}
         />
@@ -276,7 +276,7 @@ const NodeIcon = ({ node, isExpanded }: { node: ModuleTreeNode; isExpanded: bool
     );
   }
   if (node.kind === 'assignment') {
-    return <IconFileText size={16} className="text-gray-400 shrink-0" />;
+    return <IconFileText size={16} className="text-ink-3 shrink-0" />;
   }
   const Icon =
     node.resourceIcon === 'slide'

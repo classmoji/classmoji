@@ -62,7 +62,7 @@ export default function StepSelectClassrooms({
       align: 'right' as const,
       width: 96,
       render: (_: unknown, row: ParsedClassroom) =>
-        row.grades.length ? row.grades.length : <span className="text-gray-400">—</span>,
+        row.grades.length ? row.grades.length : <span className="text-ink-3">—</span>,
     },
   ];
 

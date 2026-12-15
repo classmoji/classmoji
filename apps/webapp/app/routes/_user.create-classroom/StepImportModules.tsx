@@ -186,7 +186,7 @@ const StepImportModules = ({
                           />
                         )}
                         <span>{classroom.name}</span>
-                        <span className="text-gray-400 ml-auto">
+                        <span className="text-ink-3 ml-auto">
                           {classroom.repositories?.length || 0} repositories
                         </span>
                       </div>
@@ -369,7 +369,7 @@ const StepImportModules = ({
                           <span className="text-sm">
                             {row.label}
                             {row.count !== undefined && (
-                              <span className="text-gray-400"> ({row.count})</span>
+                              <span className="text-ink-3"> ({row.count})</span>
                             )}
                           </span>
                           {row.sublabel && (

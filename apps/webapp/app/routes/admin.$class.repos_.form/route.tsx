@@ -152,7 +152,7 @@ const ModuleForm = ({ loaderData }: Route.ComponentProps) => {
         className="!gap-2 !mb-4"
         onBack={goBack}
         backLabel={`Back to ${terms.repos}`}
-        icon={<IconFolder size={18} className="text-gray-400" />}
+        icon={<IconFolder size={18} className="text-ink-3" />}
         items={[
           { key: 'root', label: terms.Repos, to: `/admin/${classSlug}/repos` },
           {

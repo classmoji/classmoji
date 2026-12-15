@@ -96,16 +96,14 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
           dataIndex: 'school_id',
           key: 'school_id',
           width: 130,
-          render: (id: string | null) => (
-            <span className="font-mono text-sm text-gray-700">{id}</span>
-          ),
+          render: (id: string | null) => <span className="font-mono text-sm text-ink-1">{id}</span>,
         },
         {
           title: 'Email',
           dataIndex: 'email',
           key: 'email',
           width: 240,
-          render: (email: string | null) => <span className="text-gray-700">{email}</span>,
+          render: (email: string | null) => <span className="text-ink-1">{email}</span>,
         },
       ]
     : [];

@@ -162,7 +162,7 @@ export default function ImportTab({ form, onFilesChange }: ImportTabProps) {
                 ? 'border-green-500 bg-green-50'
                 : extractError
                   ? 'border-red-500 bg-red-50'
-                  : 'border-gray-300 hover:border-gray-400'
+                  : 'border-line hover:border-line-strong'
           }`}
         >
           <input {...getInputProps()} />
@@ -187,7 +187,7 @@ export default function ImportTab({ form, onFilesChange }: ImportTabProps) {
                   + {imageFiles.length} image{imageFiles.length !== 1 ? 's' : ''}
                 </p>
               )}
-              <p className="text-xs text-gray-500 mt-2">
+              <p className="text-xs text-ink-3 mt-2">
                 Drop images to add, or another file to replace
               </p>
             </div>
@@ -195,21 +195,21 @@ export default function ImportTab({ form, onFilesChange }: ImportTabProps) {
             <div className="flex flex-col items-center gap-2">
               <WarningOutlined className="text-3xl text-red-600" />
               <p className="text-red-700 font-medium">{extractError}</p>
-              <p className="text-sm text-gray-500">Try again with a valid file</p>
+              <p className="text-sm text-ink-3">Try again with a valid file</p>
             </div>
           ) : (
             <div>
               <div className="flex justify-center gap-4 mb-3">
-                <FileZipOutlined className="text-3xl text-gray-400" />
-                <FileTextOutlined className="text-3xl text-gray-400" />
+                <FileZipOutlined className="text-3xl text-ink-3" />
+                <FileTextOutlined className="text-3xl text-ink-3" />
               </div>
-              <p className="text-gray-600 font-medium">
+              <p className="text-ink-2 font-medium">
                 {isDragActive ? 'Drop files here' : 'Drop a ZIP, markdown, or markdown + images'}
               </p>
-              <p className="text-sm text-gray-500 mt-1">
+              <p className="text-sm text-ink-3 mt-1">
                 ZIP files will auto-extract markdown and images
               </p>
-              <p className="text-xs text-gray-400 mt-2">.zip, .md, .png, .jpg, .gif, .svg, .webp</p>
+              <p className="text-xs text-ink-3 mt-2">.zip, .md, .png, .jpg, .gif, .svg, .webp</p>
             </div>
           )}
         </div>
@@ -236,7 +236,7 @@ export default function ImportTab({ form, onFilesChange }: ImportTabProps) {
                   </div>
                   <button
                     onClick={() => removeImage(imageFiles.indexOf(file))}
-                    className="text-gray-500 hover:text-red-600"
+                    className="text-ink-3 hover:text-danger"
                   >
                     ✕
                   </button>
@@ -262,7 +262,7 @@ export default function ImportTab({ form, onFilesChange }: ImportTabProps) {
                   </div>
                   <button
                     onClick={() => removeImage(imageFiles.indexOf(file))}
-                    className="text-gray-500 hover:text-red-600"
+                    className="text-ink-3 hover:text-danger"
                   >
                     ✕
                   </button>

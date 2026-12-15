@@ -60,7 +60,9 @@ const NeedsGradingPanel = ({
           <ListRow
             key={item.assignmentId}
             twoLine
-            leading={<ASSIGNMENT_TYPE_META.REPO.icon size={18} className="text-gray-400 shrink-0 mt-px" />}
+            leading={
+              <ASSIGNMENT_TYPE_META.REPO.icon size={18} className="text-ink-3 shrink-0 mt-px" />
+            }
             title={item.title}
             caption={`${Math.round(item.progress)}% graded`}
             action={
@@ -89,7 +91,10 @@ const GradingOverviewCard = ({
         <NeedsGradingPanel items={gradingProgress} gradingHref={gradingHref} />
       )}
       {active === 'regrade' && (
-        <StaffRegradeRequestsPanel items={regradeRequests} emptyMessage="No open regrade requests" />
+        <StaffRegradeRequestsPanel
+          items={regradeRequests}
+          emptyMessage="No open regrade requests"
+        />
       )}
     </TabbedCardShell>
   );

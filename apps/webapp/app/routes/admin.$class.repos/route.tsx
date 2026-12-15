@@ -65,11 +65,11 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
               is an issue students receive in their copy of that repository. */}
           <div className="flex items-center gap-4 text-sm text-ink-3" aria-label="Legend">
             <span className="inline-flex items-center gap-1">
-              <IconFolder size={16} className="text-gray-400" />
+              <IconFolder size={16} className="text-ink-3" />
               {terms.repo}
             </span>
             <span className="inline-flex items-center gap-1">
-              <IconFileText size={16} className="text-gray-400" />
+              <IconFileText size={16} className="text-ink-3" />
               issue
             </span>
           </div>

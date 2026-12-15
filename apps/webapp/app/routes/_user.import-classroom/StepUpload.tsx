@@ -41,7 +41,7 @@ export default function StepUpload({ onFile, parsing, parseError, fileName }: Pr
         }}
         disabled={parsing}
       >
-        <p className="flex justify-center text-gray-400 mb-2">
+        <p className="flex justify-center text-ink-3 mb-2">
           {parsing ? <Spin /> : <IconCloudUpload size={36} stroke={1.5} />}
         </p>
         <p className="ant-upload-text">
