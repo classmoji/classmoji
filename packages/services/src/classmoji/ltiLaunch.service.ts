@@ -309,7 +309,12 @@ export interface LaunchViewer {
 }
 
 export type LaunchOutcome =
-  /** `classroomId`: the class a `class_not_open` notice refused entry to. */
+  /**
+   * `classroomId`: set on a `class_not_open` notice only when the person
+   * refused is the browser's own signed-in user (the continue step records
+   * that refusal): the staff launch's user, or the user a learner launch
+   * opens. Never for another person's launch in that browser.
+   */
   | { kind: 'notice'; reason: NoticeReason; classroomId?: string }
   | {
       kind: 'bind';
@@ -383,9 +388,23 @@ export async function decideLaunch(
   if (!proven.approved_at || link.disabled_at || link.install_id !== proven.id) {
     return { kind: 'notice', reason: 'not_set_up' };
   }
+  const learner = isLearnerLaunch(claims.roles);
+  const resolved = link as unknown as ResolvedLink;
+  const userKey = ltiUserKey(platform, claims.sub, platform.multi_tenant ? tenant : null);
+  /**
+   * The class refuses `refusedUserId` (a staff launch's browser user, or the
+   * user a learner launch opens): the notice names the classroom, so the
+   * continue step records the refusal, only when that is the browser's own
+   * user. Alice's browser refused Bob's launch, or an owner's Student View
+   * refused for the test student, records nothing for Alice or the owner.
+   */
+  const classNotOpen = (refusedUserId: string | null): LaunchOutcome =>
+    viewer.userId !== null && !viewer.confined && refusedUserId === viewer.userId
+      ? { kind: 'notice', reason: 'class_not_open', classroomId: link.classroom_id }
+      : { kind: 'notice', reason: 'class_not_open' };
+
   // The app's entry rule (`canEnterClassroom`): a class closed to all but its
   // owners opens only to an accepted OWNER's staff launch, the role it enters as.
-  const learner = isLearnerLaunch(claims.roles);
   const status = link.classroom.status;
   if (!canEnterClassroom({ status, role: null })) {
     const ownerLaunch =
@@ -394,7 +413,16 @@ export async function decideLaunch(
       !viewer.confined &&
       (await holdsAcceptedOwner(viewer.userId, link.classroom_id, db));
     if (!canEnterClassroom({ status, role: ownerLaunch ? 'OWNER' : null })) {
-      return { kind: 'notice', reason: 'class_not_open', classroomId: link.classroom_id };
+      // Whom a learner launch opens is read only to decide whether the
+      // refusal is the signed-in browser's own.
+      const refused = !learner
+        ? viewer.userId
+        : viewer.userId === null || viewer.confined
+          ? null
+          : claims.roles.testUser
+            ? resolved.test_student_id
+            : (await pairedUser(link.classroom_id, userKey, db)).userId;
+      return classNotOpen(refused);
     }
   }
 
@@ -407,9 +435,6 @@ export async function decideLaunch(
       endConfined: viewer.confined,
     };
   }
-
-  const resolved = link as unknown as ResolvedLink;
-  const userKey = ltiUserKey(platform, claims.sub, platform.multi_tenant ? tenant : null);
 
   // Blocked by key (the user's own block is checked once the user is known,
   // and again inside the enrolment's locks).
@@ -451,7 +476,7 @@ export async function decideLaunch(
     !classroomTakesNewcomers(resolved.classroom) &&
     !(userId && (await holdsStudentRow(userId, link.classroom_id, db)))
   ) {
-    return { kind: 'notice', reason: 'class_not_open', classroomId: link.classroom_id };
+    return classNotOpen(userId);
   }
 
   // Never a silent swap: a browser signed in as someone else is asked first.

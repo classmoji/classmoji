@@ -143,11 +143,13 @@ async function endBrowserSession(
 
 /**
  * The bind refusals that are refusals of a person: not an owner of the
- * classroom, viewing as someone, or a class that is not open. A state conflict
- * (the course bound or the mode set meanwhile, the connection switched off)
- * and crafted input (a mode the screen did not offer) record nothing.
+ * classroom, or a class that is not open. A state conflict (the course bound
+ * or the mode set meanwhile, the connection switched off) and crafted input
+ * (a mode the screen did not offer) record nothing. View as never reaches a
+ * bind screen (the launch answers it with its own notice), so a bind posted
+ * under View as is refused and records nothing either.
  */
-const BIND_REFUSALS_RECORDED = ['not_owner', 'impersonating', 'class_not_open'] as const;
+const BIND_REFUSALS_RECORDED = ['not_owner', 'class_not_open'] as const;
 type BindRefusalRecorded = Extract<WebRefusalReason, (typeof BIND_REFUSALS_RECORDED)[number]>;
 const isRecordedBindRefusal = (reason: string): reason is BindRefusalRecorded =>
   (BIND_REFUSALS_RECORDED as readonly string[]).includes(reason);
@@ -289,8 +291,9 @@ export const lti = () =>
           });
           switch (outcome.kind) {
             case 'notice':
-              // A signed-in browser refused entry to the class by its status
-              // gets its one row; a confined one is refused by its own read.
+              // A signed-in browser whose own user the class's status refused
+              // (the notice names the classroom only then) gets its one row;
+              // a confined one is refused by its own read.
               if (outcome.classroomId && current && !current.confined) {
                 await recordViewerRefusal(
                   ctx,
@@ -433,20 +436,17 @@ export const lti = () =>
           if (!current || current.confined) {
             throw new APIError('UNAUTHORIZED', { message: 'Sign in to Classmoji first.' });
           }
+          if (current.viewingAs) {
+            throw new APIError('FORBIDDEN', {
+              message: "This can't be done while viewing as someone.",
+            });
+          }
           const state = await ltiLaunch.readState<ltiLaunch.BindState>(
             'bind',
             ctx.body.state,
             binding,
             { consume: false }
           );
-          if (current.viewingAs) {
-            if (state) {
-              await recordBindRefusal(ctx, current, state, ctx.body.classroomId, 'impersonating');
-            }
-            throw new APIError('FORBIDDEN', {
-              message: "This can't be done while viewing as someone.",
-            });
-          }
           // A screen is its issuer's: anyone else gets it as expired.
           if (!state || !binding || state.issuedTo !== current.userId) {
             return ctx.json({ refused: 'expired' as const });

@@ -583,7 +583,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       ).toBe(0);
     });
 
-    it('a bind under View as is refused and recorded with the admin', async () => {
+    it('a bind under View as is refused and records nothing', async () => {
       const c = await screenFor('view-as-course');
       const admin = await h.createUser('Viewing admin');
       await db.session.updateMany({
