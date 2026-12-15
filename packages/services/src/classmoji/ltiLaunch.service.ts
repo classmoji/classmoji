@@ -1118,6 +1118,80 @@ export async function itemPath(
   return base;
 }
 
+/** The section of the app each staff role works in. */
+const STAFF_SECTIONS = { OWNER: 'admin', TEACHER: 'teacher', ASSISTANT: 'assistant' } as const;
+
+/**
+ * The item a staff launch names, as the subpath of a classroom screen
+ * (`pages/<id>`, `quizzes/<id>`, `assignments/<id>`), or null. Staff see
+ * drafts and unpublished work, so nothing here asks whether students can open
+ * it yet; the row must still be in the course link's classroom.
+ */
+async function staffItemSubpath(
+  classroomId: string,
+  claims: Pick<LaunchClaims, 'custom'>,
+  db: Db
+): Promise<string | null> {
+  const { page, pageId, assignment, quizId } = claims.custom;
+  if (page || pageId) {
+    const row = await db.page.findFirst({
+      where: { classroom_id: classroomId, ...(pageId ? { id: pageId } : { slug: page! }) },
+      select: { id: true },
+    });
+    if (row) return `pages/${row.id}`;
+  }
+  if (assignment) {
+    // The slug is nullable and not unique: only exactly one match counts.
+    const rows = await db.assignment.findMany({
+      where: { slug: assignment, module: { classroom_id: classroomId } },
+      select: { id: true, type: true, quiz_id: true },
+      take: 2,
+    });
+    const row = rows.length === 1 ? rows[0]! : null;
+    if (row) {
+      return row.type === 'QUIZ' && row.quiz_id
+        ? `quizzes/${row.quiz_id}`
+        : `assignments/${row.id}`;
+    }
+  }
+  if (quizId) {
+    const row = await db.quiz.findFirst({
+      where: { id: quizId, classroom_id: classroomId },
+      select: { id: true },
+    });
+    if (row) return `quizzes/${row.id}`;
+  }
+  return null;
+}
+
+/**
+ * Where a staff launch lands. `role` is the caller's highest role in the
+ * course link's classroom, or null when they are signed out or hold none.
+ *
+ * - A staff role: the item in that role's own section, else its dashboard.
+ * - STUDENT: the learner's landing (`itemPath`), under the learner's rules.
+ * - null: the item's student address, else the class's student home. The
+ *   student screens send staff on to their own section's twin of it
+ *   (`staffRedirectPath` in the webapp) and refuse everyone else as always.
+ */
+export async function staffLaunchPath(
+  link: { classroomId: string; classroomSlug: string },
+  claims: Pick<LaunchClaims, 'custom'>,
+  role: string | null,
+  db: Db = getPrisma()
+): Promise<string> {
+  const slug = encodeURIComponent(link.classroomSlug);
+  if (role === 'STUDENT') {
+    const learnerLink = { classroom_id: link.classroomId, classroom: { slug: link.classroomSlug } };
+    return itemPath(learnerLink, claims, db);
+  }
+  const sub = await staffItemSubpath(link.classroomId, claims, db);
+  if (role === 'OWNER' || role === 'TEACHER' || role === 'ASSISTANT') {
+    return `/${STAFF_SECTIONS[role]}/${slug}/${sub ?? 'dashboard'}`;
+  }
+  return sub ? `/student/${slug}/${sub}` : `/student/${slug}`;
+}
+
 // ─── The confined session, as readers see it ──────────────────────────────────
 
 export interface ConfinedSessionInfo {

@@ -259,11 +259,22 @@ export const lti = () =>
               // Student View leaves the test student's confined session: a staff launch ends it.
               if (current?.confined) await endBrowserSession(ctx, current, { clearCookies: true });
               const signedIn = current !== null && !current.confined;
-              // The class's student home sends staff on to their own section
-              // (staffRedirectFromStudentRoute).
-              const home = `/student/${encodeURIComponent(outcome.classroomSlug)}`;
-              if (signedIn) throw ctx.redirect(home);
-              throw ctx.redirect(`/?redirect=${encodeURIComponent(home)}`);
+              // The launch lands on the item it names, in the caller's own
+              // section when signed in. Signed out, the role is not known
+              // until sign-in: the item's student address sends staff on to
+              // their section's twin of it (staffRedirectFromStudentRoute).
+              const role = signedIn
+                ? await findClassroomRole({
+                    userId: current.userId,
+                    classroomId: outcome.classroomId,
+                  })
+                : null;
+              const path = await ltiLaunch.staffLaunchPath(outcome, claims, role);
+              const target = isSafeRelativePath(path)
+                ? path
+                : `/student/${encodeURIComponent(outcome.classroomSlug)}`;
+              if (signedIn) throw ctx.redirect(target);
+              throw ctx.redirect(`/?redirect=${encodeURIComponent(target)}`);
             }
             case 'continue_as': {
               // The screen and the open need no LMS address: it is not kept.

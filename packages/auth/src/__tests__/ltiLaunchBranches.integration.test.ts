@@ -280,7 +280,8 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(await db.ltiCourseLink.count({ where: { install_id: d2.id } })).toBe(0);
       // D2's screen opened again and posted after: refused, the course has an approved link.
       const again = await h.launch(jar2, d1, course);
-      expect(where(again)).toBe(`/student/${x.slug}`); // D1 is now a staff launch into X
+      // D1 is now a staff launch into X, landing in its owner's section.
+      expect(where(again)).toBe(`/admin/${x.slug}/dashboard`);
       const d2Claims = await h.claimsFor(d2, course);
       const refused = await ltiLaunch.bindCourse({
         state: {
@@ -653,7 +654,11 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         expect((await ltiLaunch.bindModes([classroom.id]))[classroom.id]).toBe('classmoji');
         if (how === 'rejected') await lti.rejectCourseLink(pending.id);
         else if (how === 'unbound') {
-          await lti.unbindCourseLink({ linkId: pending.id, classroomId: classroom.id, actor: null });
+          await lti.unbindCourseLink({
+            linkId: pending.id,
+            classroomId: classroom.id,
+            actor: null,
+          });
         } else {
           // The same course's link into another classroom is approved.
           const other = await h.createClassroom(owner.id, { mode: null });
@@ -1028,8 +1033,9 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
           has_accepted_invite: false,
         },
       });
-      expect(where(await h.launch(new Jar(), i, { sub: 'canvas-learner', contextId: 'canvas-1' })))
-        .toBe(`/student/${classroom.slug}`);
+      expect(
+        where(await h.launch(new Jar(), i, { sub: 'canvas-learner', contextId: 'canvas-1' }))
+      ).toBe(`/student/${classroom.slug}`);
       const row = await db.auditLog.findFirstOrThrow({
         where: { classroom_id: classroom.id, user_id: learner.id, action: 'UPDATE' },
       });
@@ -1057,8 +1063,9 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
           where: { resource_type: 'LTI_CONNECTION', resource_id: link.id, action: 'UPDATE' },
         });
       await staffLaunch(lineitems);
-      expect((await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } }))
-        .ags_lineitems_url).toBe(lineitems);
+      expect(
+        (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } })).ags_lineitems_url
+      ).toBe(lineitems);
       const rows = await endpointRows();
       expect(rows).toHaveLength(1);
       expect(rows[0]!.user_id).toBeNull();
@@ -1082,6 +1089,69 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         returnUrl: 'https://other.instructure.com/courses/1',
       });
       expect(where(response)).toBe('/lti/notice?reason=not_set_up');
+    });
+  });
+
+  describe('where a staff launch lands', () => {
+    it('on the named item in the caller’s own section, drafts included', async () => {
+      const { i, classroom } = await course();
+      const slug = classroom.slug;
+      const page = await db.page.create({
+        data: {
+          classroom_id: classroom.id,
+          title: 'Draft week',
+          slug: 'draft-week',
+          content_path: 'pages/draft-week',
+          created_by: owner.id,
+          is_draft: true,
+        },
+      });
+      const quiz = await db.quiz.create({
+        data: { classroom_id: classroom.id, name: 'Quiz 1', rubric_prompt: 'x' },
+      });
+      const member = async (role: 'TEACHER' | 'ASSISTANT' | 'STUDENT') => {
+        const user = await h.createUser(role);
+        await db.classroomMembership.create({
+          data: { classroom_id: classroom.id, user_id: user.id, role, has_accepted_invite: true },
+        });
+        const jar = new Jar();
+        await h.signIn(jar, user.id);
+        return jar;
+      };
+      const staff = (jar: Jar, custom: Record<string, string>) =>
+        h.launch(jar, i, { sub: 'staff-sub', roles: instructor, custom });
+
+      const ownerJar = new Jar();
+      await h.signIn(ownerJar, owner.id);
+      expect(where(await staff(ownerJar, { page: 'draft-week' }))).toBe(
+        `/admin/${slug}/pages/${page.id}`
+      );
+      expect(where(await staff(await member('TEACHER'), { quiz_id: quiz.id }))).toBe(
+        `/teacher/${slug}/quizzes/${quiz.id}`
+      );
+      expect(where(await staff(await member('ASSISTANT'), { page_id: page.id }))).toBe(
+        `/assistant/${slug}/pages/${page.id}`
+      );
+      // A signed-in student gets the learner's landing: a draft is not theirs to open.
+      expect(where(await staff(await member('STUDENT'), { page: 'draft-week' }))).toBe(
+        `/student/${slug}`
+      );
+      // Signed out, the item's student address; its staff redirect finishes the job.
+      expect(where(await staff(new Jar(), { page: 'draft-week' }))).toBe(
+        `/?redirect=${encodeURIComponent(`/student/${slug}/pages/${page.id}`)}`
+      );
+      // Another classroom's item, or none: the section's dashboard.
+      const elsewhere = await h.createClassroom(owner.id);
+      const foreign = await db.quiz.create({
+        data: { classroom_id: elsewhere.id, name: 'Other', rubric_prompt: 'x' },
+      });
+      expect(where(await staff(ownerJar, { quiz_id: foreign.id }))).toBe(
+        `/admin/${slug}/dashboard`
+      );
+      expect(where(await staff(ownerJar, {}))).toBe(`/admin/${slug}/dashboard`);
+      expect(where(await staff(new Jar(), { quiz_id: foreign.id }))).toBe(
+        `/?redirect=${encodeURIComponent(`/student/${slug}`)}`
+      );
     });
   });
 
