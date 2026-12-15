@@ -37,14 +37,21 @@ import getPrisma, {
   whereGitUsername,
   type GitUsernameScope,
 } from '@classmoji/database';
-import { withLogin } from '@classmoji/utils';
+import {
+  classSpecificTeamName,
+  GITHUB_TEAM_NAME_MAX,
+  withLogin,
+  type RepoDeleteSkip,
+} from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import type { GitProvider as GitProviderEnum } from '@classmoji/database/client';
+import { equalsIgnoringCase } from '@classmoji/database/text-match';
 
 import { getGitProvider } from '../git/index.ts';
+import { deleteLocatedRepo, locateProviderRepo, type LocatedRepo } from '../git/deleteRepoById.ts';
 import type { GitHubProvider } from '../git/GitHubProvider.ts';
 import { sleep } from './sleep.ts';
-import { repoNamespace, scopeGitlabId, teamsNamespace } from '@classmoji/utils';
+import { repoNamespace, scopeGitlabId, teamsNamespace, titleToIdentifier } from '@classmoji/utils';
 import * as classroomService from './classroom.service.ts';
 import * as userService from './user.service.ts';
 import * as teamService from './team.service.ts';
@@ -72,7 +79,8 @@ export class TeamServiceError extends Error {
     | 'name_collision'
     | 'tag_not_found'
     | 'tag_required'
-    | 'user_not_found';
+    | 'user_not_found'
+    | 'name_refused';
 
   constructor(code: TeamServiceError['code'], message: string) {
     super(message);
@@ -136,6 +144,16 @@ export interface DeleteTeamResult {
   reposDeleted: number;
   /** Names of those repositories, capped at MAX_REPORTED_REPO_NAMES. */
   deletedRepoNames: string[];
+  /** With the provider delete: how many of those repositories went on the provider too. */
+  providerReposDeleted: number;
+  /** With the provider delete: how many were left there, by why (none: empty). */
+  providerReposLeft: Partial<Record<RepoDeleteSkip, number>>;
+  /**
+   * With the provider delete: the team isn't linked to a Github team (no
+   * stored id, or a provider other than Github on its row), so no Github team
+   * was deleted.
+   */
+  providerTeamLeft: boolean;
   audit: ServiceAudit;
 }
 
@@ -146,12 +164,27 @@ export interface RenameTeamResult {
   /** New names of the repositories that were successfully renamed. */
   renamedRepos: string[];
   failed: RepoRenameFailure[];
+  /** Github was left alone (no Github team to rename): only the name changed. */
+  providerSkipped: ProviderSkip | null;
+  /** The name given is the one the team has: nothing was changed anywhere. */
+  unchanged: boolean;
   audit: ServiceAudit;
 }
 
 export interface AddTeamMembersResult {
   succeeded: { login: string }[];
   failed: MemberFailure[];
+  /** Github was left alone (no Github team to add to): added in Classmoji only. */
+  providerSkipped: ProviderSkip | null;
+  /** The logins added on Github (a login whose Classmoji write then failed included). */
+  providerAdded: string[];
+  /**
+   * The logins this call put on the team in Classmoji only (not those already
+   * on it). All of them when the team had no Github team from the start; the
+   * ones after the 404 when its Github team went partway through
+   * (`providerAdded` then names those that reached Github before it).
+   */
+  providerSkippedLogins: string[];
   audit: ServiceAudit;
 }
 
@@ -160,6 +193,8 @@ export interface RemoveTeamMemberResult {
   login: string;
   /** false when no membership row existed (the removal is idempotent). */
   removed: boolean;
+  /** Github was left alone (no Github team to remove from): removed in Classmoji only. */
+  providerSkipped: ProviderSkip | null;
   audit: ServiceAudit;
 }
 
@@ -176,9 +211,11 @@ export interface RemoveTeamTagResult {
   audit: ServiceAudit;
 }
 
-/** A git provider 404 — the resource genuinely is not there. */
-const isProviderNotFound = (error: unknown): boolean =>
-  typeof error === 'object' && error !== null && (error as { status?: unknown }).status === 404;
+/** A git provider error's HTTP status (404: the resource genuinely is not there). */
+const providerStatus = (error: unknown): number | undefined => {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === 'number' ? status : undefined;
+};
 
 /** A Prisma unique-constraint violation (e.g. the tag is already on the team). */
 const isUniqueViolation = (error: unknown): boolean =>
@@ -261,7 +298,9 @@ export const isReservedSlug = (slug: string): boolean =>
 const MAX_REPORTED_REPO_NAMES = 20;
 
 /**
- * Undo a provider team that failed the authoritative-slug checks.
+ * Undo a provider team that failed the authoritative-slug checks or the local
+ * write. Only ever called with a team the same call just made (on Github the
+ * create never hands back an existing team).
  *
  * Best effort: the refusal is reported either way, and a cleanup that itself
  * fails is logged so the stray provider team can be removed by hand.
@@ -274,9 +313,289 @@ const rollbackProviderTeam = async (
   try {
     await gitProvider.deleteTeam(orgLogin, slug);
   } catch (error: unknown) {
+    // Already gone is what the rollback wanted.
+    if (providerStatus(error) === 404) return;
     console.error(`[team] could not roll back provider team ${orgLogin}/${slug}`, error);
   }
 };
+
+/**
+ * A TeamServiceError's message as a sentence for a person: without the
+ * `[team]` log prefix, capitalized. Its messages name the team and, for a
+ * name nothing can use, what to do.
+ */
+export const teamServiceErrorText = (error: TeamServiceError): string => {
+  const text = error.message.replace(/^\[team\]\s*/, '');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
+/** What a team's own provider team is, as far as Classmoji may act on it. */
+export type ProviderTeamCheck =
+  | { state: 'own'; slug: string; name: string | null }
+  | { state: 'gone' }
+  | { state: 'not_own' };
+
+/**
+ * Why a team change left Github alone and was made in Classmoji only: the team
+ * is not linked to a Github team (`not_own`: no stored id), or its Github team
+ * was deleted or can't be reached (`gone`: not found by its id). Every surface
+ * says it in `teamProviderSkipReason`'s words (`@classmoji/utils`).
+ */
+export type ProviderSkip = 'not_own' | 'gone';
+
+/** A Github team as the provider answers it. */
+interface ProviderTeam {
+  id: number | string;
+  slug: string;
+  name: string;
+}
+
+/** The provider calls the team checks below make. */
+interface TeamLookupProvider {
+  getTeam: (org: string, slug: string) => Promise<ProviderTeam>;
+  getTeamById: (orgId: string, teamId: string) => Promise<ProviderTeam | null>;
+}
+
+/**
+ * Whether a Classmoji team has a provider team of its own to act on, and under
+ * which slug, before anything is done to it or through it.
+ *
+ * On Github the team is looked up by the id stored on its row in the class's
+ * organization (`getTeamById`), so a team renamed on Github is followed and a
+ * team of the same name that is not this one is never reached: found is
+ * `own` with its current slug and name, which every Github call of the action
+ * then uses; a 404 is `gone`; a row with no stored id, or whose `provider` is
+ * set to another provider than Github, is `not_own` (it is not linked to a
+ * Github team). A Gitlab team is a subgroup of the class's own `teams`
+ * subgroup, so its path is the class's: `own` with no lookup. Any other
+ * provider throws.
+ */
+export const checkProviderTeam = async (
+  gitProvider: Pick<TeamLookupProvider, 'getTeamById'>,
+  gitOrganization: { provider: string; provider_id?: string | null },
+  team: { slug: string; provider?: string | null; provider_id?: string | null }
+): Promise<ProviderTeamCheck> => {
+  if (gitOrganization.provider === 'GITLAB') return { state: 'own', slug: team.slug, name: null };
+  if (gitOrganization.provider !== 'GITHUB') {
+    throw new Error(`[team] no team check for the provider ${gitOrganization.provider}`);
+  }
+  if (team.provider && team.provider !== 'GITHUB') return { state: 'not_own' };
+  if (!team.provider_id || !/^\d+$/.test(team.provider_id)) return { state: 'not_own' };
+  if (!gitOrganization.provider_id) {
+    throw new Error('[team] the Github organization has no stored id');
+  }
+  const found = await gitProvider.getTeamById(gitOrganization.provider_id, team.provider_id);
+  return found ? { state: 'own', slug: found.slug, name: found.name } : { state: 'gone' };
+};
+
+/**
+ * The team rows that hold a Github team id: any with that id whose `provider`
+ * is Github or not stored, so one Github team is never two rows' (a Gitlab
+ * row's id is a subgroup's, never a Github team's). The name check below and
+ * the team link script both read it.
+ */
+export const holdsGithubTeamId = (providerId: string) => ({
+  provider_id: providerId,
+  OR: [{ provider: 'GITHUB' as const }, { provider: null }],
+});
+
+/** Why neither the usual name nor the class-specific one can be used. */
+const nameUnavailable = (
+  name: string,
+  specificName: string,
+  orgLogin: string,
+  why: 'taken' | 'too_long'
+): TeamServiceError =>
+  new TeamServiceError(
+    'name_collision',
+    why === 'too_long'
+      ? `[team] "${name}" is taken by another team in the Github organization ${orgLogin}, and its class-specific name "${specificName}" is longer than the ${GITHUB_TEAM_NAME_MAX} characters allowed. Choose another name.`
+      : `[team] "${name}" is taken by another team in the Github organization ${orgLogin}, and so is its class-specific name "${specificName}". Choose another name.`
+  );
+
+/** A name (or its slug) a team of this classroom already has. */
+const nameInClassroom = (): TeamServiceError =>
+  new TeamServiceError(
+    'name_collision',
+    '[team] A team with that name already exists in this classroom.'
+  );
+
+/**
+ * Refuse a name another team of this classroom already has, compared ignoring
+ * letter case (`except`: the team being renamed). Checked beside the slug,
+ * since two names can differ in their slugs (Github folds punctuation).
+ */
+const assertNameFreeInClassroom = async (
+  classroomId: string,
+  name: string,
+  except?: string
+): Promise<void> => {
+  const row = await getPrisma().team.findFirst({
+    where: {
+      classroom_id: classroomId,
+      name: equalsIgnoringCase(name),
+      ...(except ? { id: { not: except } } : {}),
+    },
+    select: { id: true },
+  });
+  if (row) throw nameInClassroom();
+};
+
+/**
+ * Give a team's Github team a name, never one another team of the
+ * organization holds: teams are organization-wide, and a team of the same
+ * name may be another classroom's (two classes sharing an organization), a
+ * team made by hand, or one a delete left on Github. `attempt` makes or
+ * renames the Github team under the name it is given and throws Github's
+ * refusal with its status.
+ *
+ * - The usual name (at most `GITHUB_TEAM_NAME_MAX` characters) when no team
+ *   holds its slug, on Github or in this classroom.
+ * - Held by another team of the organization (found there before, or after
+ *   Github answered 422): the class-specific name (`classSpecificTeamName`,
+ *   slug `<team slug>-<classroom slug>`), checked first against the reserved
+ *   suffixes, this classroom's teams and the organization's.
+ * - Held by one of THIS classroom's teams (its row, or the id stored on one):
+ *   `name_collision`, the classroom has that team.
+ * - A 422 with nobody on the name's slug: Github refused the name for another
+ *   reason, `name_refused`, never the class-specific name.
+ * - The class-specific name too long or taken too: `name_collision`, saying
+ *   so.
+ *
+ * `self` is the team being named (a rename, or a team with no Github team of
+ * its own yet): its own row and Github team do not count as holding a name.
+ * Answers what Github returned (its slug is authoritative) and whether the
+ * class-specific name was used.
+ */
+const claimGithubTeamName = async <T extends ProviderTeam>({
+  gitProvider,
+  orgLogin,
+  classroomId,
+  classroomSlug,
+  name,
+  self,
+  attempt,
+}: {
+  gitProvider: TeamLookupProvider;
+  orgLogin: string;
+  classroomId: string;
+  classroomSlug: string;
+  name: string;
+  self?: { teamId: string; providerId?: string | null };
+  attempt: (teamName: string) => Promise<T>;
+}): Promise<{ team: T; classSpecific: boolean }> => {
+  if (name.length > GITHUB_TEAM_NAME_MAX) {
+    throw new TeamServiceError(
+      'invalid_name',
+      `[team] "${name}" is longer than the ${GITHUB_TEAM_NAME_MAX} characters Github allows for a team name`
+    );
+  }
+  // Github folds punctuation into its slugs, so a name taken there under
+  // another spelling can reach this too: the message says both.
+  const refused = () =>
+    new TeamServiceError(
+      'name_refused',
+      '[team] That name is taken or not allowed on Github. Choose another name.'
+    );
+  const takenInClassroom = async (slug: string) => {
+    const row = await teamService.findBySlugAndClassroomId(slug, classroomId);
+    return Boolean(row && row.id !== self?.teamId);
+  };
+  /** Who holds a slug in the organization, read from Github. */
+  const holderOf = async (slug: string): Promise<'none' | 'self' | 'classroom' | 'other'> => {
+    let held: ProviderTeam;
+    try {
+      held = await gitProvider.getTeam(orgLogin, slug);
+    } catch (error: unknown) {
+      if (providerStatus(error) === 404) return 'none';
+      throw error;
+    }
+    const id = String(held.id);
+    if (self?.providerId && id === self.providerId) return 'self';
+    const row = await getPrisma().team.findFirst({
+      where: { classroom_id: classroomId, ...holdsGithubTeamId(id) },
+      select: { id: true },
+    });
+    return row ? 'classroom' : 'other';
+  };
+  /** Github's 422 (the name or its slug is taken, or refused): null. */
+  const tryName = async (teamName: string): Promise<T | null> => {
+    try {
+      return await attempt(teamName);
+    } catch (error: unknown) {
+      if (providerStatus(error) === 422) return null;
+      throw error;
+    }
+  };
+
+  const usualSlug = predictTeamSlug(name);
+  if (await takenInClassroom(usualSlug)) throw nameInClassroom();
+  const usualHolder = await holderOf(usualSlug);
+  if (usualHolder === 'classroom') throw nameInClassroom();
+  if (usualHolder !== 'other') {
+    const made = await tryName(name);
+    if (made) return { team: made, classSpecific: false };
+    // Refused: who holds the name now decides what it was.
+    const after = await holderOf(usualSlug);
+    if (after === 'classroom') throw nameInClassroom();
+    if (after !== 'other') throw refused();
+  }
+
+  const specificName = classSpecificTeamName(name, classroomSlug);
+  if (specificName.length > GITHUB_TEAM_NAME_MAX) {
+    throw nameUnavailable(name, specificName, orgLogin, 'too_long');
+  }
+  const specificSlug = predictTeamSlug(specificName);
+  if (isReservedSlug(specificSlug)) {
+    throw new TeamServiceError('reserved_name', `[team] "${name}" is reserved for classroom teams`);
+  }
+  if (await takenInClassroom(specificSlug)) throw nameInClassroom();
+  const specificHolder = await holderOf(specificSlug);
+  if (specificHolder === 'classroom') throw nameInClassroom();
+  if (specificHolder === 'other') throw nameUnavailable(name, specificName, orgLogin, 'taken');
+  const made = await tryName(specificName);
+  if (made) return { team: made, classSpecific: true };
+  const after = await holderOf(specificSlug);
+  if (after === 'classroom') throw nameInClassroom();
+  if (after === 'other') throw nameUnavailable(name, specificName, orgLogin, 'taken');
+  throw refused();
+};
+
+/**
+ * Make the Github team of a new team of this classroom, never taking one the
+ * organization already has (`claimGithubTeamName`: the usual name, or the
+ * class-specific one when another team holds it).
+ *
+ * Answers the team Github made (its slug is authoritative) and whether the
+ * class-specific name was used. The caller checks the slug again, writes the
+ * row, and may delete the team on a failure: it is always one this call made.
+ */
+const createGithubTeam = ({
+  gitProvider,
+  orgLogin,
+  classroomId,
+  classroomSlug,
+  name,
+}: {
+  gitProvider: TeamLookupProvider & {
+    createTeam: (org: string, name: string) => Promise<{ id: number; slug: string; name: string }>;
+  };
+  orgLogin: string;
+  classroomId: string;
+  classroomSlug: string;
+  name: string;
+}): Promise<{
+  team: { id: number; slug: string; name: string };
+  classSpecific: boolean;
+}> =>
+  claimGithubTeamName({
+    gitProvider,
+    orgLogin,
+    classroomId,
+    classroomSlug,
+    name,
+    attempt: teamName => gitProvider.createTeam(orgLogin, teamName),
+  });
 
 const requireName = (name: string | null | undefined): string => {
   const trimmed = typeof name === 'string' ? name.trim() : '';
@@ -445,10 +764,16 @@ const toSummary = (team: { id: string; name: string; slug: string; is_visible: b
 /**
  * Create a team on the git provider and mirror it locally.
  *
- * Order matters: the name is validated and the predicted slug is checked
- * against the reserved classroom-team suffixes and against the provider BEFORE
- * anything is created, so a rejected request usually never reaches the
+ * Order matters: the name is validated, checked against this classroom's
+ * teams' names (ignoring case), and the predicted slug is checked against the
+ * reserved classroom-team suffixes and this classroom's teams BEFORE anything
+ * is created, so a rejected request usually never reaches the
  * provider at all. Tag ids are resolved in the same pre-flight pass.
+ *
+ * On Github the team is made by `createGithubTeam`: never an existing team of
+ * the organization, and under the class-specific name when the usual one is
+ * taken (the row keeps the name given, its slug is Github's). On Gitlab a
+ * subgroup already on the predicted path is refused.
  *
  * The prediction is not the last word, though — the provider derives the real
  * slug and folds punctuation the prediction leaves alone, so both checks run
@@ -477,7 +802,8 @@ const toSummary = (team: { id: string; name: string; slug: string; is_visible: b
  * deleted again and the error is thrown, so a team never exists untagged.
  *
  * Recorded for `actor`: TEAMS / CREATE on the team, with `team_id`, `slug`,
- * `is_visible` and the `tags_added` / `tags_failed` counts.
+ * `is_visible`, the `tags_added` / `tags_failed` counts and, under the
+ * class-specific name, `class_specific_name: true`.
  */
 export const createTeam = async ({
   classroomId,
@@ -493,7 +819,8 @@ export const createTeam = async ({
   actor: AuditActor | null;
 }): Promise<CreateTeamResult> => {
   const trimmedName = requireName(name);
-  const { gitOrganization, orgLogin } = await loadClassroomOrg(classroomId);
+  const { classroom, gitOrganization, orgLogin } = await loadClassroomOrg(classroomId);
+  const isGitHub = gitOrganization.provider === 'GITHUB';
 
   const predictedSlug = predictTeamSlug(trimmedName);
   if (isReservedSlug(predictedSlug)) {
@@ -502,6 +829,7 @@ export const createTeam = async ({
       `[team] "${trimmedName}" is reserved for classroom teams`
     );
   }
+  await assertNameFreeInClassroom(classroomId, trimmedName);
 
   const { valid: validTagIds, failed: tagsFailed } = await partitionClassroomTags(
     classroomId,
@@ -516,21 +844,35 @@ export const createTeam = async ({
 
   const gitProvider = getGitProvider(gitOrganization);
 
-  // A team already sitting on the predicted slug would be silently adopted by
-  // the create call, so refuse. Only a 404 means the slug is free — a rate
-  // limit or a bad token must surface as itself, not as "name taken".
-  try {
-    await gitProvider.getTeam(orgLogin, predictedSlug);
-    throw new TeamServiceError(
-      'name_collision',
-      `[team] a team named "${trimmedName}" already exists in ${orgLogin}`
-    );
-  } catch (error: unknown) {
-    if (error instanceof TeamServiceError) throw error;
-    if (!isProviderNotFound(error)) throw error;
+  let providerTeam: { id: number; slug: string; name: string };
+  let classSpecific = false;
+  if (isGitHub) {
+    // Never an existing organization team: a taken name gets the
+    // class-specific one (createGithubTeam).
+    ({ team: providerTeam, classSpecific } = await createGithubTeam({
+      gitProvider,
+      orgLogin,
+      classroomId,
+      classroomSlug: classroom.slug,
+      name: trimmedName,
+    }));
+  } else {
+    // Gitlab: a subgroup of the class's own `teams` subgroup. One already
+    // sitting on the predicted path would be adopted by the create call, so
+    // refuse. Only a 404 means the path is free — a rate limit or a bad token
+    // must surface as itself, not as "name taken".
+    try {
+      await gitProvider.getTeam(orgLogin, predictedSlug);
+      throw new TeamServiceError(
+        'name_collision',
+        `[team] A subgroup named "${trimmedName}" already exists in this Gitlab group. Choose another name.`
+      );
+    } catch (error: unknown) {
+      if (error instanceof TeamServiceError) throw error;
+      if (providerStatus(error) !== 404) throw error;
+    }
+    providerTeam = await gitProvider.createTeam(orgLogin, trimmedName);
   }
-
-  const providerTeam = await gitProvider.createTeam(orgLogin, trimmedName);
 
   // The provider is authoritative for the slug and derives it from more than
   // whitespace, so both pre-flight checks are repeated against the slug it
@@ -547,10 +889,7 @@ export const createTeam = async ({
   const localCollision = await teamService.findBySlugAndClassroomId(authoritativeSlug, classroomId);
   if (localCollision) {
     await rollbackProviderTeam(gitProvider, orgLogin, authoritativeSlug);
-    throw new TeamServiceError(
-      'name_collision',
-      `[team] a team with slug "${authoritativeSlug}" already exists in this classroom`
-    );
+    throw nameInClassroom();
   }
 
   let team;
@@ -558,7 +897,9 @@ export const createTeam = async ({
     team = await teamService.create({
       providerId: storedTeamId(gitOrganization, providerTeam.id),
       provider: gitOrganization.provider as GitProviderEnum,
-      name: providerTeam.name,
+      // Under the class-specific name the team keeps the name it was given;
+      // only its slug (and its name on Github) carry the classroom's.
+      name: classSpecific ? trimmedName : providerTeam.name,
       slug: providerTeam.slug,
       classroomId,
       isVisible,
@@ -566,14 +907,14 @@ export const createTeam = async ({
     });
   } catch (error: unknown) {
     // A unique violation means another local row already holds this slug or
-    // this provider team. The provider create adopts an existing team of the
-    // same name, so two requests racing on one name both get the same provider
-    // team, and it belongs to the row that was written: it is not deleted.
+    // this provider team. On Github the team in hand is always the one this
+    // call made, so it goes again. The Gitlab create adopts an existing
+    // subgroup of the same path, so two requests racing on one name both get
+    // the same subgroup, and it belongs to the row that was written: it is
+    // not deleted.
     if (isUniqueViolation(error)) {
-      throw new TeamServiceError(
-        'name_collision',
-        `[team] a team with slug "${authoritativeSlug}" already exists`
-      );
+      if (isGitHub) await rollbackProviderTeam(gitProvider, orgLogin, authoritativeSlug);
+      throw nameInClassroom();
     }
     await rollbackProviderTeam(gitProvider, orgLogin, authoritativeSlug);
     throw error;
@@ -590,6 +931,7 @@ export const createTeam = async ({
       is_visible: team.is_visible,
       tags_added: validTagIds.length,
       tags_failed: tagsFailed.length,
+      ...(classSpecific ? { class_specific_name: true } : {}),
     },
   });
 
@@ -599,6 +941,122 @@ export const createTeam = async ({
     tagsFailed,
     audit,
   };
+};
+
+export interface CreateStudentTeamResult {
+  team: TeamSummary;
+  /** Its Github team took the class-specific name. */
+  classSpecific: boolean;
+  audit: ServiceAudit;
+}
+
+/**
+ * A team a student forms for themselves (the self-formed team page of a
+ * group repository), with them as its first member and the repository's tag.
+ * The caller's own gate decides who may; this makes the provider team and the
+ * row.
+ *
+ * The provider team is named after the name's identifier
+ * (`titleToIdentifier`); the row keeps the name given. That identifier is
+ * refused when it is empty, reserved, or a team of this classroom already has
+ * it, and the name when a team of this classroom has it (ignoring case). On
+ * Github the team is made by `createGithubTeam` (never an existing team
+ * of the organization; a name another team holds gets the class-specific
+ * name); on Gitlab it is a subgroup of the class's own `teams` subgroup. The
+ * slug the provider returns is checked again (reserved, or another team of the
+ * classroom), and on a refusal or a failed write the Github team just made is
+ * deleted again (a Gitlab create may have taken a subgroup of the class's
+ * own, which stays). A write that loses to another request on the same slug
+ * is `name_collision`.
+ *
+ * Recorded for `actor` by `team.createWithMembershipAndTag` (TEAMS / CREATE,
+ * with the member's `user_id` and, under the class-specific name,
+ * `class_specific_name: true`).
+ */
+export const createStudentTeam = async ({
+  classroomId,
+  name,
+  userId,
+  tagId,
+  actor,
+}: {
+  classroomId: string;
+  name: string;
+  userId: string;
+  tagId: string;
+  actor: AuditActor | null;
+}): Promise<CreateStudentTeamResult> => {
+  const trimmedName = requireName(name);
+  const { classroom, gitOrganization, orgLogin } = await loadClassroomOrg(classroomId);
+  const provider = gitOrganization.provider;
+  if (provider !== 'GITHUB' && provider !== 'GITLAB') {
+    throw new TeamServiceError(
+      'provider_unsupported',
+      '[team] teams are only supported for Github and Gitlab'
+    );
+  }
+  const notAvailable = () =>
+    new TeamServiceError('reserved_name', '[team] that team name is not available.');
+
+  // `{classroom-slug}-students` / `-assistants` name the classroom's own
+  // membership teams, which have no Team row and are never reachable here.
+  const teamSlug = titleToIdentifier(trimmedName);
+  if (!teamSlug || isReservedSlug(teamSlug)) throw notAvailable();
+  await assertNameFreeInClassroom(classroomId, trimmedName);
+  if (await teamService.findBySlugAndClassroomId(teamSlug, classroomId)) throw nameInClassroom();
+
+  const gitProvider = getGitProvider(gitOrganization);
+  let providerTeam: { id: number; slug: string; name: string };
+  let classSpecific = false;
+  if (provider === 'GITHUB') {
+    ({ team: providerTeam, classSpecific } = await createGithubTeam({
+      gitProvider,
+      orgLogin,
+      classroomId,
+      classroomSlug: classroom.slug,
+      name: teamSlug,
+    }));
+  } else {
+    providerTeam = await gitProvider.createTeam(orgLogin, teamSlug);
+  }
+
+  const slug = providerTeam.slug;
+  const rollback = async () => {
+    if (provider === 'GITHUB') await rollbackProviderTeam(gitProvider, orgLogin, slug);
+  };
+  if (isReservedSlug(slug)) {
+    console.error(`[team] refusing to record a team on the slug ${slug} in ${orgLogin}`);
+    await rollback();
+    throw notAvailable();
+  }
+  if (slug !== teamSlug && (await teamService.findBySlugAndClassroomId(slug, classroomId))) {
+    await rollback();
+    throw nameInClassroom();
+  }
+
+  let created;
+  try {
+    created = await teamService.createWithMembershipAndTag(
+      {
+        name: trimmedName,
+        slug,
+        classroomId,
+        providerId: storedTeamId(gitOrganization, providerTeam.id),
+        provider,
+        userId,
+        tagId,
+        classSpecificName: classSpecific,
+      },
+      actor
+    );
+  } catch (error: unknown) {
+    await rollback();
+    // Another request of this classroom took the slug first.
+    if (isUniqueViolation(error)) throw nameInClassroom();
+    throw error;
+  }
+
+  return { team: toSummary(created.team), classSpecific, audit: created.audit };
 };
 
 /**
@@ -614,8 +1072,26 @@ export const createTeam = async ({
  * grades and analytics with them), so they are counted BEFORE the delete and
  * reported back: callers cannot describe what a delete cost afterwards.
  *
+ * With `deleteOnProvider`, every team repo is looked up by the id on its row
+ * first (`locateProviderRepo`), before anything is deleted, so a bad row or a
+ * failed lookup throws with nothing deleted. Then the team's own provider team
+ * goes (`checkProviderTeam`, by the id on its row; a team not linked to one,
+ * with no stored id, deletes none: `providerTeamLeft`), then each repo still
+ * in the class's namespace (never by its stored name, which a
+ * rename frees for another repo): on Gitlab by its id, on Github by the owner
+ * and name a second lookup just before its delete returns. One already gone,
+ * moved elsewhere or waiting to be deleted is left, and counted by why. Any
+ * other failure throws with the local rows kept, so the delete can be run
+ * again.
+ *
  * Recorded for `actor`: TEAMS / DELETE on the team, with `team_id`, `slug`,
- * `removed_from_provider`, `repos_deleted` and `deleted_repo_names`.
+ * `removed_from_provider`, `repos_deleted` and `deleted_repo_names`, and with
+ * the provider delete `provider_repos_deleted` and `provider_repos_left`
+ * (counts by reason). A delete that stops after it deleted something on the
+ * provider is recorded before its error is thrown: `partial: true`,
+ * `step_failed` (`provider_repo_delete` or `local_delete`), what it did on the
+ * provider and `provider_repos_not_reached`; no `repos_deleted`, since the
+ * local rows stay.
  */
 export const deleteTeam = async ({
   classroomId,
@@ -644,24 +1120,86 @@ export const deleteTeam = async ({
     .map((repo: { name: string }) => repo.name);
 
   let removedFromProvider = false;
+  let providerTeamLeft = false;
+  let providerReposDeleted = 0;
+  const providerReposLeft: Partial<Record<RepoDeleteSkip, number>> = {};
+  let step: 'provider_repo_delete' | 'local_delete' = 'provider_repo_delete';
+  let reposReached = 0;
+  const located: Array<{ providerId: string; located: LocatedRepo }> = [];
+  const locate = (providerId: string) =>
+    locateProviderRepo({
+      gitProvider,
+      gitOrganization,
+      providerId,
+      namespace: reposParent,
+      namespaceId: gitOrganization.provider === 'GITHUB' ? gitOrganization.provider_id : null,
+    });
   if (deleteOnProvider) {
-    removedFromProvider = true;
-    try {
-      await gitProvider.deleteTeam(orgLogin, team.slug);
-    } catch (error: unknown) {
-      if (!isProviderNotFound(error)) throw error;
-      removedFromProvider = false;
+    // Every lookup before any delete: a bad row or a failed lookup throws
+    // with the team and every repo still in place.
+    for (const repo of repositories as Array<{ provider_id: string }>) {
+      located.push({ providerId: repo.provider_id, located: await locate(repo.provider_id) });
     }
-    for (const repo of repositories as Array<{ name: string }>) {
+
+    // Only the team's own provider team goes, found by the id on its row
+    // under its current slug; a team with no stored id has none to delete.
+    const own = await checkProviderTeam(gitProvider, gitOrganization, team);
+    providerTeamLeft = own.state === 'not_own';
+    if (own.state === 'own') {
+      removedFromProvider = true;
       try {
-        await gitProvider.deleteRepository(reposParent, repo.name);
+        await gitProvider.deleteTeam(orgLogin, own.slug);
       } catch (error: unknown) {
-        if (!isProviderNotFound(error)) throw error;
+        if (providerStatus(error) !== 404) throw error;
+        removedFromProvider = false;
       }
     }
   }
 
-  await teamService.deleteBySlug(classroomId, team.slug);
+  try {
+    for (const repo of located) {
+      let current = repo.located;
+      // Github deletes by owner and name: looked up again just before, so a
+      // rename or move since the first lookup is followed. Gitlab deletes by id.
+      if (gitOrganization.provider !== 'GITLAB' && !current.skipped) {
+        current = await locate(repo.providerId);
+      }
+      const { deleted, skipped } = await deleteLocatedRepo({
+        gitProvider,
+        gitOrganization,
+        located: current,
+      });
+      reposReached += 1;
+      if (deleted) providerReposDeleted += 1;
+      else if (skipped) providerReposLeft[skipped] = (providerReposLeft[skipped] ?? 0) + 1;
+    }
+
+    step = 'local_delete';
+    await teamService.deleteBySlug(classroomId, team.slug);
+  } catch (error: unknown) {
+    // Stopped after deleting something on the provider: that is recorded, and
+    // the local rows stay so the delete can be run again.
+    if (removedFromProvider || providerReposDeleted > 0) {
+      await recordForActor(actor, {
+        classroomId,
+        resourceType: 'TEAMS',
+        resourceId: team.id,
+        action: 'DELETE',
+        data: {
+          team_id: team.id,
+          slug: team.slug,
+          partial: true,
+          step_failed: step,
+          removed_from_provider: removedFromProvider,
+          ...(providerTeamLeft ? { provider_team_left: true } : {}),
+          provider_repos_deleted: providerReposDeleted,
+          provider_repos_left: providerReposLeft,
+          provider_repos_not_reached: located.length - reposReached,
+        },
+      });
+    }
+    throw error;
+  }
 
   const audit = await recordForActor(actor, {
     classroomId,
@@ -674,6 +1212,13 @@ export const deleteTeam = async ({
       removed_from_provider: removedFromProvider,
       repos_deleted: repositories.length,
       deleted_repo_names: deletedRepoNames,
+      ...(deleteOnProvider
+        ? {
+            provider_repos_deleted: providerReposDeleted,
+            provider_repos_left: providerReposLeft,
+            ...(providerTeamLeft ? { provider_team_left: true } : {}),
+          }
+        : {}),
     },
   });
 
@@ -684,6 +1229,9 @@ export const deleteTeam = async ({
     removedFromProvider,
     reposDeleted: repositories.length,
     deletedRepoNames,
+    providerReposDeleted,
+    providerReposLeft,
+    providerTeamLeft,
     audit,
   };
 };
@@ -691,10 +1239,19 @@ export const deleteTeam = async ({
 /**
  * Rename a team and cascade the new slug onto every linked repository.
  *
- * The local collision check runs against the PREDICTED slug before the provider
- * rename, so a name already taken in this classroom is refused while the
- * provider team is still untouched. GitHub derives the real slug, so the check
- * is repeated against the slug it returns.
+ * The name the team already has is a no-op (`unchanged`): no Github call, no
+ * repository rename, no row. The local collision checks run against the name
+ * (another team of this classroom having it, ignoring case) and the PREDICTED
+ * slug before the provider rename, so a name already taken in this classroom
+ * is refused while the provider team is still untouched. GitHub derives the real slug, so the check
+ * is repeated against the slug it returns. Only the team's own provider team is
+ * renamed (`checkProviderTeam`, by the id on its row), and a name another team
+ * of the Github organization holds gets the class-specific one
+ * (`claimGithubTeamName`, as a create).
+ *
+ * A team with no Github team to rename (not linked: no stored id; or deleted
+ * there) is renamed in Classmoji only: its name changes, its slug and its
+ * repositories' names stay, and `providerSkipped` says why.
  *
  * Repositories are renamed one at a time, throttled, and each failure is
  * isolated: only successful renames are persisted (in one transaction with the
@@ -709,8 +1266,9 @@ export const deleteTeam = async ({
  * repository's name (as read under the team row's lock in that write): TEAMS /
  * UPDATE on the team, with `team_id`, `new_slug`, `previous_slug` (the stored
  * one the write replaced), the `renamed_repos` count (repositories whose name
- * changed) and the names of the `failed_repos`. A rename to the name the team
- * already has writes no row, whatever its repositories.
+ * changed) and the names of the `failed_repos`, plus `class_specific_name:
+ * true` under the class-specific name and `provider_skipped` when Github was
+ * left alone. A rename to the name the team already has writes no row.
  */
 export const renameTeam = async ({
   classroomId,
@@ -724,7 +1282,7 @@ export const renameTeam = async ({
   actor: AuditActor | null;
 }): Promise<RenameTeamResult> => {
   const trimmedName = requireName(newName);
-  const { gitOrganization, orgLogin, reposParent } = await loadClassroomOrg(classroomId);
+  const { classroom, gitOrganization, orgLogin, reposParent } = await loadClassroomOrg(classroomId);
 
   if (gitOrganization.provider !== 'GITHUB' && gitOrganization.provider !== 'GITLAB') {
     throw new TeamServiceError(
@@ -735,6 +1293,21 @@ export const renameTeam = async ({
 
   const team = await resolveTeam(classroomId, slugOrId);
 
+  // The name it already has: nothing is done, on Github or here, even when
+  // its usual Github name has come free since.
+  if (trimmedName === team.name) {
+    return {
+      teamId: team.id,
+      newName: team.name,
+      newSlug: team.slug,
+      renamedRepos: [],
+      failed: [],
+      providerSkipped: null,
+      unchanged: true,
+      audit: NO_SERVICE_AUDIT,
+    };
+  }
+
   const predictedSlug = predictTeamSlug(trimmedName);
   if (isReservedSlug(predictedSlug)) {
     throw new TeamServiceError(
@@ -743,8 +1316,10 @@ export const renameTeam = async ({
     );
   }
 
-  // Pre-flight collision check against the predicted slug. The provider rename
-  // has no rollback, so the local conflict has to be caught before it runs.
+  // Pre-flight collision checks against the name and the predicted slug. The
+  // provider rename has no rollback, so the local conflict has to be caught
+  // before it runs.
+  await assertNameFreeInClassroom(classroomId, trimmedName, team.id);
   await assertSlugFree({
     classroomId,
     slug: predictedSlug,
@@ -752,12 +1327,76 @@ export const renameTeam = async ({
     currentSlug: team.slug,
   });
 
+  const gitProvider = getGitProvider(gitOrganization);
+  // Only the team's own provider team is renamed (checkProviderTeam, by the
+  // id on its row), and its name there now is what a refusal below puts back.
+  const own = await checkProviderTeam(gitProvider, gitOrganization, team);
+  if (own.state !== 'own') {
+    // No Github team to rename (not linked, or deleted there): the name
+    // changes in Classmoji only. The slug and the repository names stay, since
+    // only Github can say what slug a name gets.
+    const written = await teamService.renameAndRepos({
+      teamId: team.id,
+      newName: trimmedName,
+      newSlug: team.slug,
+      repoRenames: [],
+    });
+    const audit =
+      written.previousName !== trimmedName
+        ? await recordForActor(actor, {
+            classroomId,
+            resourceType: 'TEAMS',
+            resourceId: team.id,
+            action: 'UPDATE',
+            data: {
+              team_id: team.id,
+              new_slug: team.slug,
+              previous_slug: written.previousSlug,
+              renamed_repos: 0,
+              failed_repos: [],
+              provider_skipped: own.state,
+            },
+          })
+        : NO_SERVICE_AUDIT;
+    return {
+      teamId: team.id,
+      newName: trimmedName,
+      newSlug: team.slug,
+      renamedRepos: [],
+      failed: [],
+      providerSkipped: own.state,
+      unchanged: false,
+      audit,
+    };
+  }
+  const providerName = own.name ?? team.name;
+
   const teamWithRepos = await teamService.findByIdWithRepositories(team.id);
   const repositories = teamWithRepos?.git_repos ?? [];
 
-  const gitProvider = getGitProvider(gitOrganization);
-  const updated = await gitProvider.updateTeam(orgLogin, team.slug, { name: trimmedName });
+  // On Github a name another team of the organization holds gets the
+  // class-specific one (claimGithubTeamName, as a create does): renaming
+  // never takes over another team.
+  let updated: { id: number | string; slug: string; name: string };
+  let classSpecific = false;
+  if (gitOrganization.provider === 'GITHUB') {
+    ({ team: updated, classSpecific } = await claimGithubTeamName({
+      gitProvider,
+      orgLogin,
+      classroomId,
+      classroomSlug: classroom.slug,
+      name: trimmedName,
+      self: { teamId: team.id, providerId: team.provider_id },
+      attempt: teamName => gitProvider.updateTeam(orgLogin, own.slug, { name: teamName }),
+    }));
+  } else {
+    updated = await gitProvider.updateTeam(orgLogin, own.slug, {
+      name: trimmedName,
+    });
+  }
   const newSlug = updated.slug;
+  // Under the class-specific name the team keeps the name it was given.
+  const storedName = classSpecific ? trimmedName : updated.name;
 
   // GitHub is authoritative for the slug and may not produce the predicted one
   // (it folds punctuation the prediction leaves alone), so BOTH pre-flight
@@ -765,28 +1404,40 @@ export const renameTeam = async ({
   // before anything local is written, so a refusal leaves Classmoji untouched
   // — but the provider rename has already happened, so the previous name is
   // put back best-effort first.
-  if (isReservedSlug(newSlug)) {
+  const restoreProviderName = async () => {
     try {
-      await gitProvider.updateTeam(orgLogin, newSlug, { name: team.name });
+      await gitProvider.updateTeam(orgLogin, newSlug, { name: providerName });
     } catch (error: unknown) {
       console.error(`[team] could not restore the provider name for ${orgLogin}/${newSlug}`, error);
     }
+  };
+  if (isReservedSlug(newSlug)) {
+    await restoreProviderName();
     throw new TeamServiceError(
       'reserved_name',
       `[team] "${trimmedName}" resolves to a reserved team slug`
     );
   }
-  await assertSlugFree({ classroomId, slug: newSlug, teamId: team.id, currentSlug: team.slug });
+  try {
+    await assertSlugFree({ classroomId, slug: newSlug, teamId: team.id, currentSlug: team.slug });
+  } catch (error: unknown) {
+    await restoreProviderName();
+    throw error;
+  }
 
+  // A team repo's name ends with the team's slug (`<repository slug>-<team
+  // slug>`, or `<repository slug>-<class slug>-<team slug>`): only that last
+  // segment changes, never the same text elsewhere in the name (a repository
+  // or class slug that happens to contain it).
   const oldSuffix = `-${team.slug}`;
   const failed: RepoRenameFailure[] = [];
   const succeeded: { id: string; name: string }[] = [];
 
   const renameQueue = queue<(typeof repositories)[number]>(async repo => {
-    if (!repo.name.includes(oldSuffix)) {
+    if (!repo.name.endsWith(oldSuffix)) {
       return;
     }
-    const newRepoName = repo.name.split(oldSuffix).join(`-${newSlug}`);
+    const newRepoName = `${repo.name.slice(0, -oldSuffix.length)}-${newSlug}`;
     try {
       await gitProvider.updateRepo(reposParent, repo.name, { name: newRepoName });
       succeeded.push({ id: repo.id, name: newRepoName });
@@ -806,7 +1457,7 @@ export const renameTeam = async ({
 
   const written = await teamService.renameAndRepos({
     teamId: team.id,
-    newName: updated.name,
+    newName: storedName,
     newSlug,
     repoRenames: succeeded,
   });
@@ -824,7 +1475,7 @@ export const renameTeam = async ({
 
   // Decided from the write: what the stored row held under its lock.
   const changed =
-    written.previousName !== updated.name ||
+    written.previousName !== storedName ||
     written.previousSlug !== newSlug ||
     written.changedRepos.length > 0;
   const audit = changed
@@ -839,16 +1490,19 @@ export const renameTeam = async ({
           previous_slug: written.previousSlug,
           renamed_repos: written.changedRepos.length,
           failed_repos: failed.map(f => f.name),
+          ...(classSpecific ? { class_specific_name: true } : {}),
         },
       })
     : NO_SERVICE_AUDIT;
 
   return {
     teamId: team.id,
-    newName: updated.name,
+    newName: storedName,
     newSlug,
     renamedRepos: succeeded.map(r => r.name),
     failed,
+    providerSkipped: null,
+    unchanged: false,
     audit,
   };
 };
@@ -894,12 +1548,7 @@ const assertSlugFree = async ({
 }) => {
   if (slug === currentSlug) return;
   const existing = await teamService.findBySlugAndClassroomId(slug, classroomId);
-  if (existing && existing.id !== teamId) {
-    throw new TeamServiceError(
-      'name_collision',
-      `[team] a team with slug "${slug}" already exists in this classroom`
-    );
-  }
+  if (existing && existing.id !== teamId) throw nameInClassroom();
 };
 
 /**
@@ -912,11 +1561,23 @@ const assertSlugFree = async ({
  * and still report success. The local write is an upsert, so re-adding an
  * existing member is a no-op rather than an error.
  *
+ * Members are added on the team's own provider team (`checkProviderTeam`, by
+ * the id on its row, under its current slug). A team with none (not linked,
+ * or deleted on Github) gets its members in Classmoji only, and
+ * `providerSkipped` says why. An add that answers 404 has the team checked
+ * again, once per call: found under a new slug, the add is made there and the
+ * rest follow it; gone, that login and the rest are added in Classmoji only;
+ * found under the same slug, the 404 was the login's and it fails alone.
+ * `providerAdded` and `providerSkippedLogins` say which logins reached Github.
+ *
  * Recorded for `actor` when at least one membership was created: ONE TEAMS /
  * UPDATE row on the team, with `team_id`, `slug`, the `succeeded` and
- * `failed` logins (as team_members_add recorded them) and the `user_ids` of
- * the members this call added. Nobody added (every login failed, or each was
- * already on the team): no row.
+ * `failed` logins (as team_members_add recorded them), the `user_ids` of
+ * the members this call added and, when Github was left alone,
+ * `provider_skipped`; when its Github team went partway through, after some
+ * logins reached it, also the `provider_skipped_user_ids` of the members it
+ * added in Classmoji only. Nobody added (every login failed, or each was already on the team):
+ * no row.
  */
 export const addTeamMembers = async ({
   classroomId,
@@ -931,8 +1592,41 @@ export const addTeamMembers = async ({
 }): Promise<AddTeamMembersResult> => {
   const { gitOrganization, orgLogin } = await loadClassroomOrg(classroomId);
   const team = await resolveTeam(classroomId, slugOrId);
-  // Made on the first login that reaches the provider.
-  let gitProvider: ReturnType<typeof getGitProvider> | null = null;
+  // The provider is made, and the team's provider team checked, on the first
+  // login that reaches the provider; checked again once if an add answers 404
+  // (the team renamed or deleted on Github mid-batch).
+  const github: {
+    provider: ReturnType<typeof getGitProvider> | null;
+    check: ProviderTeamCheck | null;
+    rechecked: boolean;
+  } = { provider: null, check: null, rechecked: false };
+  const providerTeam = async (): Promise<ProviderTeamCheck> => {
+    github.provider ??= getGitProvider(gitOrganization);
+    github.check = await checkProviderTeam(github.provider, gitOrganization, team);
+    return github.check;
+  };
+  /**
+   * Add the login on the team's own provider team; nothing when it has none.
+   * Answers whether the login reached Github.
+   */
+  const addOnProvider = async (canonicalLogin: string): Promise<boolean> => {
+    const check = github.check ?? (await providerTeam());
+    if (check.state !== 'own') return false;
+    const provider = github.provider ?? getGitProvider(gitOrganization);
+    try {
+      await provider.addTeamMember(orgLogin, check.slug, canonicalLogin);
+    } catch (error: unknown) {
+      if (providerStatus(error) !== 404 || github.rechecked) throw error;
+      github.rechecked = true;
+      const now = await providerTeam();
+      // Deleted on Github: this login and the rest are added in Classmoji only.
+      if (now.state !== 'own') return false;
+      // Still there under the same slug: the 404 was about the login.
+      if (now.slug === check.slug) throw error;
+      await provider.addTeamMember(orgLogin, now.slug, canonicalLogin);
+    }
+    return true;
+  };
 
   // Only members of this classroom (any role, any invite state) join its
   // teams; anyone else is reported `invalid` before any provider call.
@@ -948,6 +1642,9 @@ export const addTeamMembers = async ({
   const succeeded: { login: string }[] = [];
   const failed: MemberFailure[] = [];
   const addedUserIds: string[] = [];
+  const providerAdded: string[] = [];
+  const providerSkippedLogins: string[] = [];
+  const providerSkippedUserIds: string[] = [];
 
   const membersQueue = queue<string>(async login => {
     try {
@@ -965,12 +1662,17 @@ export const addTeamMembers = async ({
         failed.push({ login, error: 'not_found' });
         return;
       }
-      gitProvider ??= getGitProvider(gitOrganization);
-      await gitProvider.addTeamMember(orgLogin, team.slug, canonicalLogin);
+      const reached = await addOnProvider(canonicalLogin);
+      if (reached) providerAdded.push(canonicalLogin);
       // This call's own row below records the added members.
       const { added } = await teamMembershipService.addMemberToTeam(team, user.id, null);
       if (added) addedUserIds.push(user.id);
       succeeded.push({ login: canonicalLogin });
+      // Only a member this call put on the team was "added in Classmoji only".
+      if (added && !reached) {
+        providerSkippedLogins.push(canonicalLogin);
+        providerSkippedUserIds.push(user.id);
+      }
     } catch (error: unknown) {
       failed.push({
         login,
@@ -984,6 +1686,7 @@ export const addTeamMembers = async ({
     membersQueue.push(logins);
     await membersQueue.drain();
   }
+  const providerSkipped = github.check && github.check.state !== 'own' ? github.check.state : null;
 
   const audit =
     addedUserIds.length > 0
@@ -998,11 +1701,15 @@ export const addTeamMembers = async ({
             succeeded: succeeded.map(s => s.login),
             failed: failed.map(f => f.login),
             user_ids: addedUserIds,
+            ...(providerSkipped ? { provider_skipped: providerSkipped } : {}),
+            ...(providerSkipped && providerAdded.length > 0
+              ? { provider_skipped_user_ids: providerSkippedUserIds }
+              : {}),
           },
         })
       : NO_SERVICE_AUDIT;
 
-  return { succeeded, failed, audit };
+  return { succeeded, failed, providerSkipped, providerAdded, providerSkippedLogins, audit };
 };
 
 /**
@@ -1013,10 +1720,15 @@ export const addTeamMembers = async ({
  * nobody. The local removal is a deleteMany, so a membership row that is already
  * gone is not an error.
  *
+ * The member leaves the team's own provider team (`checkProviderTeam`, by the
+ * id on its row). A team with none (not linked, or deleted on Github) loses
+ * the member in Classmoji only, and `providerSkipped` says why.
+ *
  * Recorded for `actor` when a membership was removed, or when the provider
  * removal ran: TEAMS / UPDATE on the team, with `team_id`, `login`, `removed`
- * (whether a local membership row went) and the member's `user_id`. No
- * provider call and no membership row to remove: no row.
+ * (whether a local membership row went), the member's `user_id` and, when
+ * Github was left alone, `provider_skipped`. No provider removal and no
+ * membership row to remove: no row.
  */
 export const removeTeamMember = async ({
   classroomId,
@@ -1039,9 +1751,17 @@ export const removeTeamMember = async ({
   const canonicalLogin = await providerUsername(gitOrganization, user, login);
 
   // Github no longer has the account: nothing to remove there, only here.
+  let providerRemoved = false;
+  let providerSkipped: ProviderSkip | null = null;
   if (canonicalLogin) {
     const gitProvider = getGitProvider(gitOrganization);
-    await gitProvider.removeTeamMember(orgLogin, team.slug, canonicalLogin);
+    const own = await checkProviderTeam(gitProvider, gitOrganization, team);
+    if (own.state === 'own') {
+      await gitProvider.removeTeamMember(orgLogin, own.slug, canonicalLogin);
+      providerRemoved = true;
+    } else {
+      providerSkipped = own.state;
+    }
   }
 
   // This call's own row below records the removal.
@@ -1050,17 +1770,29 @@ export const removeTeamMember = async ({
 
   // The provider removal is a change of its own, whether or not a local row went.
   const audit =
-    count > 0 || canonicalLogin
+    count > 0 || providerRemoved
       ? await recordForActor(actor, {
           classroomId,
           resourceType: 'TEAMS',
           resourceId: team.id,
           action: 'UPDATE',
-          data: { team_id: team.id, login: recordedLogin, removed: count > 0, user_id: user.id },
+          data: {
+            team_id: team.id,
+            login: recordedLogin,
+            removed: count > 0,
+            user_id: user.id,
+            ...(providerSkipped ? { provider_skipped: providerSkipped } : {}),
+          },
         })
       : NO_SERVICE_AUDIT;
 
-  return { teamId: team.id, login: recordedLogin, removed: count > 0, audit };
+  return {
+    teamId: team.id,
+    login: recordedLogin,
+    removed: count > 0,
+    providerSkipped,
+    audit,
+  };
 };
 
 /**

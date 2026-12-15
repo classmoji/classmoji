@@ -216,6 +216,94 @@ describe('gh-create_git_repo_assignment adopting an issue by title', () => {
   });
 });
 
+/**
+ * Two runs for one repo (Sync, or a join, while the repo was being made) can
+ * both miss the issue by title and both open one. One row per repo and
+ * assignment decides: the second run's insert is refused.
+ */
+describe('gh-create_git_repo_assignment beside a concurrent run for the same repo', () => {
+  const uniqueRefusal = () =>
+    Object.assign(
+      new Error('Unique constraint failed on the fields: (`git_repo_id`,`assignment_id`)'),
+      {
+        code: 'P2002',
+      }
+    );
+  const payload = (assignment: Record<string, unknown>) => ({
+    repoName: 'lab-1-alice',
+    assignment: { id: 'a-1', title: 'Lab 1', ...assignment },
+    studentRepo: STUDENT_REPO,
+    organization: ORG,
+  });
+
+  it('closes the issue it opened when the other run recorded its own first', async () => {
+    const provider = {
+      findIssueByTitle: vi.fn().mockResolvedValue(null),
+      createIssue: vi.fn().mockResolvedValue({ id: 'issue-10', number: 10 }),
+      getIssueNodeId: vi.fn().mockResolvedValue('node'),
+      addIssueToProject: vi.fn(),
+      closeIssue: vi.fn(),
+    };
+    mocks.getGitProvider.mockReturnValue(provider);
+    mocks.createGitRepoAssignment.mockRejectedValueOnce(uniqueRefusal());
+    const theirs = { id: 'issue-11', git_repo_id: 'gitrepo-1', assignment_id: 'a-1' };
+    // The guard sees nothing; after the refusal the other run's row is there.
+    mocks.findFirstGitRepoAssignment.mockResolvedValueOnce(null).mockResolvedValue(theirs);
+
+    await expect(
+      runTask(workflows.createGithubRepositoryAssignmentTask, payload({}))
+    ).resolves.toBeUndefined();
+
+    expect(provider.closeIssue).toHaveBeenCalledExactlyOnceWith('acme', 'lab-1-alice', 10);
+  });
+
+  it('closes nothing when the issue was adopted, not opened here', async () => {
+    const provider = {
+      findIssueByTitle: vi.fn().mockResolvedValue({ id: 'issue-9', number: 9 }),
+      createIssue: vi.fn(),
+      getIssueNodeId: vi.fn().mockResolvedValue('node'),
+      addIssueToProject: vi.fn(),
+      closeIssue: vi.fn(),
+    };
+    mocks.getGitProvider.mockReturnValue(provider);
+    mocks.createGitRepoAssignment.mockRejectedValueOnce(uniqueRefusal());
+    // Guard, then the issue's claim (none), then the other run's row.
+    mocks.findFirstGitRepoAssignment
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ id: 'issue-12', git_repo_id: 'gitrepo-1', assignment_id: 'a-1' });
+
+    await runTask(workflows.createGithubRepositoryAssignmentTask, payload({}));
+
+    expect(provider.createIssue).not.toHaveBeenCalled();
+    expect(provider.closeIssue).not.toHaveBeenCalled();
+  });
+
+  it('in REPO mode, leaves the row and the old-push stamp to the run that wrote it', async () => {
+    mocks.createGitRepoAssignment.mockRejectedValueOnce(uniqueRefusal());
+    mocks.findFirstGitRepoAssignment
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue({ id: 'ra-theirs' });
+
+    await expect(
+      runTask(workflows.createGithubRepositoryAssignmentTask, payload({ submission_mode: 'REPO' }))
+    ).resolves.toBeUndefined();
+
+    expect(mocks.recordExistingPush).not.toHaveBeenCalled();
+  });
+
+  it('still fails on a unique refusal when no row for the pair is there', async () => {
+    mocks.createGitRepoAssignment.mockRejectedValueOnce(uniqueRefusal());
+
+    await expect(
+      createRow({
+        assignment: { id: 'a-1', title: 'Lab 1', submission_mode: 'REPO' },
+        studentRepo: STUDENT_REPO,
+      })
+    ).rejects.toMatchObject({ code: 'P2002' });
+  });
+});
+
 describe('retry on database blips', () => {
   type RetryingTask = {
     retry?: { maxAttempts: number };

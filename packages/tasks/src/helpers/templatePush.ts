@@ -85,10 +85,15 @@ const bytesBetween = async (git: SimpleGit, commit: string, base: string | null)
   );
 
 /**
- * Force-push `branch` to `remote`, in several pushes when one would be too big.
+ * Push `branch` to `remote`, in several pushes when one would be too big.
  *
- * A template under `budgetBytes` goes up in one `git push --force`, as it
- * always has. A bigger one is pushed along its first-parent history: each push
+ * Never forced: the remote is empty, or holds an earlier part of this same
+ * history (each push is then a fast-forward). Anything else there (another
+ * run for the same repository got further, or student work) refuses the push
+ * rather than being overwritten.
+ *
+ * A template under `budgetBytes` goes up in one push. A bigger one is pushed
+ * along its first-parent history: each push
  * moves the remote branch to the furthest commit whose new objects fit the
  * budget, so every push stays under Github's per-push limit (the template's
  * own history was pushed to Github within that limit, so commits fit). A
@@ -117,7 +122,7 @@ export const pushBranchInChunks = async (
   }
 ): Promise<number> => {
   if ((await localObjectBytes(git)) <= budgetBytes) {
-    await git.push(remote, branch, ['--force', ...pushOptions]);
+    await git.push(remote, branch, pushOptions);
     return 1;
   }
 
@@ -149,9 +154,9 @@ export const pushBranchInChunks = async (
     }
 
     if (best === commits.length - 1) {
-      await git.push(remote, branch, ['--force', ...pushOptions]);
+      await git.push(remote, branch, pushOptions);
     } else {
-      await git.push(remote, `+${commits[best]}:refs/heads/${branch}`, pushOptions);
+      await git.push(remote, `${commits[best]}:refs/heads/${branch}`, pushOptions);
     }
     pushes += 1;
     logger.info(`Pushed ${branch} up to commit ${best + 1} of ${commits.length}`);

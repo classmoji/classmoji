@@ -15,6 +15,8 @@ import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { SUBMISSION_FEEDBACK_MAX_LABEL } from '~/utils/submissionFeedback';
+import { isGitLabClassroom } from '~/utils/gitlabGuard.server';
+import { repoDeleteMessage } from '~/utils/gitWeb';
 
 /**
  * Load a GitRepoAssignment by id and confirm it belongs to `classroomId`.
@@ -598,7 +600,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       // cascades to every assignment's submission on it, not just this one.
       if (data.delete_repository) {
         const full = await ClassmojiService.classroom.findById(classroom.id);
-        await HelperService.deleteSubmission({
+        const { providerSkipped } = await HelperService.deleteSubmission({
           classroomId: classroom.id,
           submission: gitRepoAssignment,
           repository: { gitOrganization: full!.git_organization },
@@ -606,7 +608,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         });
         return {
           action: ActionTypes.DELETE_GIT_REPO_ASSIGNMENT,
-          success: `Submission and repository deleted`,
+          ...repoDeleteMessage(
+            providerSkipped,
+            isGitLabClassroom(full!),
+            'Submission and repository deleted'
+          ),
+          providerSkipped,
         };
       }
 

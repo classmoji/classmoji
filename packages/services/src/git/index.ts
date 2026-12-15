@@ -139,8 +139,20 @@ export async function ensureClassroomTeam(
   try {
     return await gitProvider.getTeam(orgLogin, teamName);
   } catch (error) {
-    if ((error as { status?: number }).status === 404) {
-      return await gitProvider.createTeam(orgLogin, teamName);
+    if ((error as { status?: number }).status !== 404) throw error;
+  }
+  try {
+    return await gitProvider.createTeam(orgLogin, teamName);
+  } catch (error) {
+    // Another call made it between the lookup and the create (Github answers
+    // 422, a taken Gitlab path is adopted by the provider itself): the team on
+    // this name is the classroom's own, since classroom slugs are unique in
+    // their organization and no other team may end in `-students` or
+    // `-assistants` (isReservedSlug). Only this caller takes an existing team.
+    // The name is its own slug (a classroom slug is lowercase, no spaces), as
+    // in the lookup above.
+    if ((error as { status?: number }).status === 422) {
+      return await gitProvider.getTeam(orgLogin, teamName);
     }
     throw error;
   }

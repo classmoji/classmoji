@@ -53,6 +53,8 @@ vi.mock('@classmoji/services', () => ({
     classroom: { findBySlug: (...a: unknown[]) => mocks.findClassroomBySlug(...a) },
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
     team: { findByClassroomId: (...a: unknown[]) => mocks.findTeamsByClassroomId(...a) },
+    // No repo made yet: each run is handed the usual name.
+    gitRepo: { storedNames: async () => [] },
     assignment: {
       findReadyForRelease: (...a: unknown[]) => mocks.findReadyForRelease(...a),
       findPublishedReleasedSince: (...a: unknown[]) => mocks.findPublishedReleasedSince(...a),
@@ -74,7 +76,10 @@ vi.mock('@classmoji/utils', async importOriginal => ({
   },
 }));
 
-vi.mock('../../helpers/createRepository.ts', () => ({ createRepository: vi.fn() }));
+vi.mock('../../helpers/createRepository.ts', () => ({
+  createOrFindRepository: vi.fn(),
+  setUpRepository: vi.fn(),
+}));
 vi.mock('../../helpers/updateRepository.ts', () => ({ updateRepository: vi.fn() }));
 vi.mock('../autograde.ts', () => ({ provisionAutogradeWorkflowForRepo: vi.fn() }));
 

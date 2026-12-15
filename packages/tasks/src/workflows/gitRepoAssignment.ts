@@ -11,6 +11,7 @@ import { parseAuditActor } from '@classmoji/services/audit';
 import {
   GITLAB_PROJECTS_SUBGROUP,
   gitTerms,
+  isRepoSetUp,
   repoNamespace,
   scopeGitlabId,
   titleToIdentifier,
@@ -213,6 +214,7 @@ interface ExistingGitRepoRecord extends StudentRepositoryRecord {
   name: string;
   student_id?: string | null;
   team?: { slug: string } | null;
+  setup_finished_at: Date | string | null;
 }
 
 const getErrorMessage = (error: unknown): string =>
@@ -269,11 +271,18 @@ const repoNamerFor = async (
 
 /**
  * login (a student's, or a team slug) -> their existing repo for this
- * repository. Matched by owner first: a repo keeps the name it was made with,
- * and a student who renames on Github gets a new login, so matching by name
- * would miss their repo and make them a second one. The name is the fallback.
+ * repository. Matched by owner first: a repo keeps the name it was made with
+ * (the class-specific one when the usual name was another class's repo), and
+ * a student who renames on Github gets a new login, so matching by name would
+ * miss their repo and make them a second one. The name is the fallback, among
+ * this classroom's rows only (`repos`), and never a row of another owner.
+ *
+ * Only a set-up repo is found (`isRepoSetUp`). A row that only claims the
+ * name (its create stopped part way) counts as missing, so the release runs
+ * the create again, which reuses the row and finishes the setup, and no
+ * assignment is opened in a repo the student cannot use yet.
  */
-const repoFinderFor = async (
+export const repoFinderFor = async (
   classroom: ClassroomRecord,
   repositorySlug: string,
   repos: ExistingGitRepoRecord[]
@@ -290,11 +299,15 @@ const repoFinderFor = async (
 
   return login => {
     const studentId = studentIdByLogin.get(login);
-    return (
-      (studentId ? byStudent.get(studentId) : undefined) ??
-      byTeam.get(login) ??
-      byName.get(nameFor(login))
-    );
+    const byOwner = (studentId ? byStudent.get(studentId) : undefined) ?? byTeam.get(login);
+    if (byOwner) return isRepoSetUp(byOwner) ? byOwner : undefined;
+    const named = byName.get(nameFor(login));
+    // A row of another student or team that merely has this name (a login
+    // that reads like someone's class-specific name) is theirs, not this one's.
+    const ownedByOther = studentId
+      ? Boolean(named?.student_id && named.student_id !== studentId) || Boolean(named?.team)
+      : Boolean(named?.student_id) || Boolean(named?.team && named.team.slug !== login);
+    return ownedByOther || !named || !isRepoSetUp(named) ? undefined : named;
   };
 };
 
@@ -450,6 +463,7 @@ export const addAssignmentToRepo = async (
   }
 
   let issue: { id: string; number: number };
+  let openedHere = false;
 
   try {
     const existingIssue = await gitProvider.findIssueByTitle(owner, repoName, assignment.title);
@@ -504,6 +518,7 @@ export const addAssignmentToRepo = async (
         body: assignment.body ?? undefined,
         description: assignment.description ?? undefined,
       });
+      openedHere = true;
     }
   } catch (error: unknown) {
     const status = getErrorStatus(error);
@@ -558,9 +573,30 @@ export const addAssignmentToRepo = async (
   // Without the row the issue exists but Classmoji never sees it submitted,
   // so a failed write fails this run rather than passing. A database blip is
   // retried here.
-  await withDatabaseRetry(() =>
+  const created = await withDatabaseRetry(() =>
     createDatabaseRepositoryAssignment({ ...payload, id, issueNumber, provider })
   );
+  if (created !== null || !openedHere) return;
+
+  // A concurrent run for this repo (Sync, or a join, while the repo was being
+  // made) recorded its own issue for this assignment first. The one opened
+  // here would be a second, untracked copy the student might close instead:
+  // closed, so only the recorded one is open. Closing an issue with no row
+  // submits nothing.
+  const recorded = await ClassmojiService.gitRepoAssignment.findFirst({
+    assignment_id: assignment.id,
+    git_repo_id: studentRepo.id,
+  });
+  if (!recorded || recorded.id === id) return;
+  try {
+    await gitProvider.closeIssue(owner, repoName, issueNumber);
+  } catch (error: unknown) {
+    logger.warn(`Could not close the second issue #${issueNumber} for this assignment`, {
+      repoName,
+      assignmentId: assignment.id,
+      error: getErrorMessage(error),
+    });
+  }
 };
 
 /** The task's id, and the source of the submission rows it writes. */
@@ -597,6 +633,21 @@ export const createDatabaseRepositoryAssignment = async (
   try {
     return await ClassmojiService.gitRepoAssignment.create(data);
   } catch (error: unknown) {
+    // A concurrent run for the same repo and assignment wrote its row first
+    // (one row per pair): this one is recorded, nothing to add.
+    if (isUniqueViolation(error)) {
+      const recorded = await ClassmojiService.gitRepoAssignment.findFirst({
+        assignment_id: assignment.id,
+        git_repo_id: studentRepo.id,
+      });
+      if (recorded) {
+        logger.info('Submission row was written by a concurrent run; skipping', {
+          assignmentId: assignment.id,
+          gitRepoId: studentRepo.id,
+        });
+        return null;
+      }
+    }
     // A foreign-key refusal on the assignment means it was deleted while this
     // run was queued (a teacher deleting it right after publishing, to redo
     // it). The repo and the student's access are done; there is nothing left
@@ -611,6 +662,10 @@ export const createDatabaseRepositoryAssignment = async (
     throw error;
   }
 };
+
+/** Prisma's unique-constraint refusal (P2002). */
+const isUniqueViolation = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002';
 
 /** Prisma's foreign-key refusal (P2003) on the submission row's assignment. */
 const isAssignmentGone = (error: unknown): boolean => {

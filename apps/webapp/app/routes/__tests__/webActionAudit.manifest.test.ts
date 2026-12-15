@@ -169,7 +169,7 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.teams.$slug.edit#addTeamTags': 'service:teamAdmin.addTeamTags',
   'admin.$class.teams.$slug.edit#removeTeamTag': 'service:teamAdmin.removeTeamTag',
   'admin.$class.teams.$slug.edit#renameTeam': 'service:teamAdmin.renameTeam',
-  'student.$class.repos_.$repo.team#create': 'service:team.createWithMembershipAndTag',
+  'student.$class.repos_.$repo.team#create': 'service:teamAdmin.createStudentTeam',
   'student.$class.repos_.$repo.team#join': 'service:teamMembership.addMemberToTeam',
   'student.$class.repos_.$repo.team#leave': 'service:teamMembership.removeMemberFromTeam',
   'admin.$class.calendar#create': 'route:web:calendar.create_event',

@@ -32,14 +32,43 @@ export type FailureReason =
   | 'github_unreachable'
   | 'repository_deleted'
   | 'github_account_gone'
-  | 'github_account_suspended';
+  | 'github_account_suspended'
+  | 'repo_name_taken'
+  | 'repo_name_too_long'
+  | 'repo_missing'
+  | 'team_not_own';
 
-export const reportFailureReason = async (reason: FailureReason) => {
+/**
+ * `detail` is what the panel shows beside the student or team in that group
+ * (the names a repo could not take); a reason without one clears an earlier
+ * attempt's.
+ */
+export const reportFailureReason = async (reason: FailureReason, detail?: string) => {
   try {
     metadata.set('reason', reason);
+    metadata.set('detail', detail ?? null);
     await metadata.flush();
   } catch (error: unknown) {
     logger.warn('Could not report failure reason', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+};
+
+/**
+ * Why a unit of work ended without doing anything, though nothing failed, in a
+ * word the instructor's panel can group by: a repo whose set-up has not
+ * finished, skipped by an update; a repo another run is setting up, left to
+ * it. The panel reads it only from completed runs.
+ */
+export type SkipReason = 'setup_not_finished' | 'set_up_elsewhere';
+
+export const reportSkipped = async (reason: SkipReason) => {
+  try {
+    metadata.set('skipped', reason);
+    await metadata.flush();
+  } catch (error: unknown) {
+    logger.warn('Could not report a skip', {
       error: error instanceof Error ? error.message : String(error),
     });
   }
