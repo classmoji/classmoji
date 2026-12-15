@@ -479,10 +479,12 @@ describe.skipIf(!RUN)('LTI launch against a fake platform (real database)', asyn
     expect(await db.account.count({ where: { provider_id: 'lti', account_id: key } })).toBe(0);
   });
 
-  it('a staff launch sends a signed-out browser to sign in, returning to the class', async () => {
+  it('a staff launch sends a signed-out browser to sign in, returning to its landing', async () => {
     const done = await launch(new Jar(), { sub: 'staff-person', roles: [ROLE('Instructor')] });
-    expect(done.headers.get('location')).toBe(
-      `/?redirect=${encodeURIComponent(`/student/${ids.slug}`)}`
+    const location = done.headers.get('location') ?? '';
+    expect(location.startsWith('/?redirect=')).toBe(true);
+    expect(decodeURIComponent(location.slice('/?redirect='.length))).toMatch(
+      /^\/api\/auth\/lti\/staff-landing\?state=[\w-]+$/
     );
   });
 

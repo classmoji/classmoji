@@ -1178,9 +1178,46 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(where(await staff(await member('STUDENT'), { page: 'draft-week' }))).toBe(
         `/student/${slug}`
       );
-      // Signed out, the item's student address; its staff redirect finishes the job.
-      expect(where(await staff(new Jar(), { page: 'draft-week' }))).toBe(
-        `/?redirect=${encodeURIComponent(`/student/${slug}/pages/${page.id}`)}`
+      // Signed out: sign-in, coming back to the landing endpoint with an
+      // opaque state; no item id in any address before the role is known.
+      const landing = async (jar: Jar, custom: Record<string, string>) => {
+        const to = where(await staff(jar, custom));
+        expect(to).toMatch(/^\/\?redirect=/);
+        expect(to).not.toContain(page.id);
+        expect(to).not.toContain(quiz.id);
+        const back = decodeURIComponent(to.slice('/?redirect='.length));
+        expect(back).toMatch(/^\/api\/auth\/lti\/staff-landing\?state=[\w-]+$/);
+        return back;
+      };
+      const ownerLater = new Jar();
+      const ownerBack = await landing(ownerLater, { page: 'draft-week' });
+      await h.signIn(ownerLater, owner.id);
+      expect(where(await h.follow(ownerLater, ownerBack))).toBe(`/admin/${slug}/pages/${page.id}`);
+      // The state is used once.
+      expect(where(await h.follow(ownerLater, ownerBack))).toBe('/lti/notice?reason=expired');
+      // A student who signs in gets the learner's landing: no draft.
+      const studentLater = new Jar();
+      const studentBack = await landing(studentLater, { page: 'draft-week' });
+      const student = await h.createUser('STUDENT');
+      await db.classroomMembership.create({
+        data: {
+          classroom_id: classroom.id,
+          user_id: student.id,
+          role: 'STUDENT',
+          has_accepted_invite: true,
+        },
+      });
+      await h.signIn(studentLater, student.id);
+      expect(where(await h.follow(studentLater, studentBack))).toBe(`/student/${slug}`);
+      // Still signed out at the landing, or in another browser: nothing named.
+      const nobody = new Jar();
+      expect(where(await h.follow(nobody, await landing(nobody, { quiz_id: quiz.id })))).toBe(
+        `/student/${slug}`
+      );
+      const thief = new Jar();
+      await h.signIn(thief, owner.id);
+      expect(where(await h.follow(thief, await landing(new Jar(), { page: 'draft-week' })))).toBe(
+        '/lti/notice?reason=expired'
       );
       // Another classroom's item, or none: the section's dashboard.
       const elsewhere = await h.createClassroom(owner.id);
@@ -1191,9 +1228,58 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         `/admin/${slug}/dashboard`
       );
       expect(where(await staff(ownerJar, {}))).toBe(`/admin/${slug}/dashboard`);
-      expect(where(await staff(new Jar(), { quiz_id: foreign.id }))).toBe(
-        `/?redirect=${encodeURIComponent(`/student/${slug}`)}`
-      );
+      const foreignLater = new Jar();
+      const foreignBack = await landing(foreignLater, { quiz_id: foreign.id });
+      await h.signIn(foreignLater, owner.id);
+      expect(where(await h.follow(foreignLater, foreignBack))).toBe(`/admin/${slug}/dashboard`);
+    });
+
+    it('lands a user who is staff and STUDENT by their highest accepted role, every time', async () => {
+      const { i, classroom } = await course();
+      const slug = classroom.slug;
+      const page = await db.page.create({
+        data: {
+          classroom_id: classroom.id,
+          title: 'Week 2',
+          slug: 'week-2',
+          content_path: 'pages/week-2',
+          created_by: owner.id,
+          is_draft: true,
+        },
+      });
+      const both = await h.createUser('Teacher and student');
+      await db.classroomMembership.createMany({
+        data: [
+          {
+            classroom_id: classroom.id,
+            user_id: both.id,
+            role: 'STUDENT',
+            has_accepted_invite: true,
+          },
+          {
+            classroom_id: classroom.id,
+            user_id: both.id,
+            role: 'TEACHER',
+            has_accepted_invite: true,
+          },
+          // A pending invite counts for nothing.
+          {
+            classroom_id: classroom.id,
+            user_id: both.id,
+            role: 'OWNER',
+            has_accepted_invite: false,
+          },
+        ],
+      });
+      const staff = (jar: Jar) =>
+        h.launch(jar, i, { sub: 'both-sub', roles: instructor, custom: { page: 'week-2' } });
+      const signedIn = new Jar();
+      await h.signIn(signedIn, both.id);
+      expect(where(await staff(signedIn))).toBe(`/teacher/${slug}/pages/${page.id}`);
+      const later = new Jar();
+      const back = decodeURIComponent(where(await staff(later)).slice('/?redirect='.length));
+      await h.signIn(later, both.id);
+      expect(where(await h.follow(later, back))).toBe(`/teacher/${slug}/pages/${page.id}`);
     });
   });
 

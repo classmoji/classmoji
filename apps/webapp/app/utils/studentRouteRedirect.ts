@@ -27,10 +27,9 @@ export const STAFF_HOME = 'dashboard';
 /**
  * Student subpath (after /student/:class/) → the same screen's subpath in each
  * staff section. A role missing from an entry has no twin and goes to
- * STAFF_HOME; so does any subpath not listed here or in STAFF_ITEM_TWINS,
- * including every other dynamic one (quizzes/:quizId/attempt/:attemptId,
- * repos/:repo/team, regrade-requests/new) — a student's record or form is not
- * a staff screen.
+ * STAFF_HOME; so does any subpath not listed here, including every dynamic
+ * one (pages/:pageId, quizzes/:quizId/attempt/:attemptId, repos/:repo/team,
+ * regrade-requests/new) — a student's record or form is not a staff screen.
  *
  * Every target is pinned to an existing route module by
  * utils/__tests__/studentRouteRedirect.test.ts, and every static student
@@ -61,20 +60,6 @@ export const STAFF_TWINS: Readonly<Record<string, Partial<Record<StaffRole, stri
 };
 
 /**
- * Student item screens (`<subpath>/:id`) whose twin in every staff section
- * takes the same id: a page, a quiz, an assignment. An LMS launch and a shared
- * link name these. The id is copied into the target only when it is a UUID,
- * the shape of every such row's id, so nothing else of the request reaches it.
- */
-export const STAFF_ITEM_TWINS: Readonly<Record<string, string>> = {
-  pages: 'pages',
-  quizzes: 'quizzes',
-  assignments: 'assignments',
-};
-
-const ROW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
  * The section a caller holding `roles` in a classroom is redirected to, or
  * null for no redirect. Anyone holding STUDENT is admitted by the student
  * gate, so they are never redirected (if that gate refused them anyway — an
@@ -89,10 +74,9 @@ export function staffRoleForStudentRoute(roles: readonly string[]): StaffRole | 
 /**
  * The same-origin path to send `role` to from the student URL `pathname`.
  *
- * Built only from constants, the classroom slug and, for an item screen, a
- * UUID: the student subpath is used as a lookup KEY, never copied into the
- * result, so no request input can steer the redirect off-site or into another
- * section. The query string is
+ * Built only from constants and the classroom slug: the student subpath is
+ * used as a lookup KEY, never copied into the result, so no request input can
+ * steer the redirect off-site or into another section. The query string is
  * kept only when landing on the same screen (where it may still mean
  * something); `search` is URL.search, so it is empty or starts with "?" and
  * cannot change the path or origin.
@@ -114,17 +98,9 @@ export function staffRedirectPath({
   const subpath =
     segments[0]?.toLowerCase() === 'student' ? segments.slice(2).join('/').toLowerCase() : '';
 
-  const query = search.startsWith('?') && search.length > 1 ? search : '';
-
-  const [screen, id] = segments[0]?.toLowerCase() === 'student' ? segments.slice(2) : [];
-  if (segments.length === 4 && screen && id && ROW_ID.test(id)) {
-    const item = screen.toLowerCase();
-    if (Object.hasOwn(STAFF_ITEM_TWINS, item)) {
-      return `${base}${STAFF_ITEM_TWINS[item]}/${id.toLowerCase()}${query}`;
-    }
-  }
-
   const twin = Object.hasOwn(STAFF_TWINS, subpath) ? STAFF_TWINS[subpath][role] : undefined;
   if (!twin) return base + STAFF_HOME;
+
+  const query = search.startsWith('?') && search.length > 1 ? search : '';
   return base + twin + query;
 }

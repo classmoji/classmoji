@@ -38,6 +38,8 @@ import { ticketCookieName, readCookie, LTI_BINDING_RE } from './cookies.ts';
 export const LTI_CONTINUE_PATH = '/lti/continue';
 export const LTI_CONTINUE_AS_PATH = '/lti/continue-as';
 export const LTI_BIND_PATH = '/lti/bind';
+/** Where a signed-out staff launch comes back to after sign-in. */
+export const LTI_STAFF_LANDING_PATH = '/lti/staff-landing';
 /** The LTI endpoints: a confined session may reach them (BEFORE_HOOK_RULES). */
 export const LTI_ENDPOINT_PATHS: ReadonlySet<string> = new Set([
   LTI_CONTINUE_PATH,
@@ -215,6 +217,29 @@ async function openForBrowser(
   return isSafeRelativePath(opened.path, 2048) ? opened.path : '/';
 }
 
+/** The staff landing state: what the launch named, read again once the role is known. */
+interface StaffLandingState extends Record<string, unknown> {
+  classroomId: string;
+  classroomSlug: string;
+  custom: LaunchClaims['custom'];
+}
+
+/**
+ * Where a staff launch sends `userId` (signed in, full session): the one rule,
+ * `staffLaunchPath`, over their highest accepted role in the classroom.
+ */
+async function staffLanding(
+  link: { classroomId: string; classroomSlug: string },
+  claims: Pick<LaunchClaims, 'custom'>,
+  userId: string | null
+): Promise<string> {
+  const role = userId
+    ? await findClassroomRole({ userId, classroomId: link.classroomId, acceptedOnly: true })
+    : null;
+  const path = await ltiLaunch.staffLaunchPath(link, claims, { role });
+  return isSafeRelativePath(path) ? path : `/student/${encodeURIComponent(link.classroomSlug)}`;
+}
+
 export const lti = () =>
   ({
     id: 'classmoji-lti',
@@ -258,23 +283,25 @@ export const lti = () =>
             case 'staff': {
               // Student View leaves the test student's confined session: a staff launch ends it.
               if (current?.confined) await endBrowserSession(ctx, current, { clearCookies: true });
-              const signedIn = current !== null && !current.confined;
-              // The launch lands on the item it names, in the caller's own
-              // section when signed in. Signed out, the role is not known
-              // until sign-in: the item's student address sends staff on to
-              // their section's twin of it (staffRedirectFromStudentRoute).
-              const role = signedIn
-                ? await findClassroomRole({
-                    userId: current.userId,
-                    classroomId: outcome.classroomId,
-                  })
-                : null;
-              const path = await ltiLaunch.staffLaunchPath(outcome, claims, { signedIn, role });
-              const target = isSafeRelativePath(path)
-                ? path
-                : `/student/${encodeURIComponent(outcome.classroomSlug)}`;
-              if (signedIn) throw ctx.redirect(target);
-              throw ctx.redirect(`/?redirect=${encodeURIComponent(target)}`);
+              if (current && !current.confined) {
+                throw ctx.redirect(await staffLanding(outcome, claims, current.userId));
+              }
+              // Signed out, the role is known only after sign-in: the browser
+              // signs in and comes back to the landing endpoint, which applies
+              // the same rule. Its address carries an opaque state, never an
+              // item's id.
+              const state = await ltiLaunch.storeState(
+                'staff-landing',
+                {
+                  classroomId: outcome.classroomId,
+                  classroomSlug: outcome.classroomSlug,
+                  custom: claims.custom,
+                } satisfies StaffLandingState,
+                binding,
+                ltiLaunch.STATE_TTL_MS
+              );
+              const back = `/api/auth${LTI_STAFF_LANDING_PATH}?state=${encodeURIComponent(state)}`;
+              throw ctx.redirect(`/?redirect=${encodeURIComponent(back)}`);
             }
             case 'continue_as': {
               // The screen and the open need no LMS address: it is not kept.
@@ -291,6 +318,30 @@ export const lti = () =>
             case 'open':
               throw ctx.redirect(await openForBrowser(ctx, claims, outcome, current));
           }
+        }
+      ),
+
+      ltiStaffLanding: createAuthEndpoint(
+        LTI_STAFF_LANDING_PATH,
+        { method: 'GET', query: z.object({ state: z.string().max(100).optional() }) },
+        async ctx => {
+          ctx.setHeader('cache-control', 'no-store');
+          const data = await ltiLaunch.readState<StaffLandingState>(
+            'staff-landing',
+            ctx.query.state,
+            bindingOf(ctx),
+            { consume: true }
+          );
+          if (!data) throw ctx.redirect(notice('expired'));
+          const current = await browserSession(ctx);
+          const userId = current && !current.confined ? current.userId : null;
+          throw ctx.redirect(
+            await staffLanding(
+              { classroomId: data.classroomId, classroomSlug: data.classroomSlug },
+              { custom: data.custom },
+              userId
+            )
+          );
         }
       ),
 

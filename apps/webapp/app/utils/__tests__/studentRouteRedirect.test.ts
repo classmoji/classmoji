@@ -34,12 +34,10 @@ vi.mock('~/utils/helpers', () => ({
 
 vi.mock('~/store', () => ({ default: () => ({ setTokenBalance: () => {} }) }));
 
-const { STAFF_TWINS, STAFF_ITEM_TWINS, STAFF_HOME, staffRedirectPath, staffRoleForStudentRoute } =
+const { STAFF_TWINS, STAFF_HOME, staffRedirectPath, staffRoleForStudentRoute } =
   await import('../studentRouteRedirect.ts');
 const { staffRedirectFromStudentRoute } = await import('../studentRouteRedirect.server.ts');
 const { loader: studentLayoutLoader } = await import('../../routes/student.$class/route.tsx');
-
-const ID = '0b8e3f9a-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
 
 const forbidden = () => new Response('Required role: STUDENT', { status: 403 });
 
@@ -87,29 +85,9 @@ describe('staffRedirectPath', () => {
     expect(to('OWNER', '/student/cs52/')).toBe('/admin/cs52/dashboard');
     expect(to('TEACHER', '/student/cs52/no-such-screen')).toBe('/teacher/cs52/dashboard');
     expect(to('OWNER', '/student/cs52/pages/abc123')).toBe('/admin/cs52/dashboard');
-    expect(to('OWNER', `/student/cs52/pages/${ID}/x`)).toBe('/admin/cs52/dashboard');
-    expect(to('OWNER', `/student/cs52/repos/${ID}`)).toBe('/admin/cs52/dashboard');
     expect(to('TEACHER', '/student/cs52/repos/hw1/team')).toBe('/teacher/cs52/dashboard');
     expect(to('OWNER', '/student/cs52/quizzes/q1/attempt/a1')).toBe('/admin/cs52/dashboard');
     expect(to('ASSISTANT', '/student/cs52/regrade-requests/new')).toBe('/assistant/cs52/dashboard');
-  });
-
-  it('sends a page, quiz or assignment to the same item in the section', () => {
-    expect(to('OWNER', `/student/cs52/pages/${ID}`)).toBe(`/admin/cs52/pages/${ID}`);
-    expect(to('TEACHER', `/student/cs52/quizzes/${ID}`)).toBe(`/teacher/cs52/quizzes/${ID}`);
-    expect(to('ASSISTANT', `/student/cs52/assignments/${ID}`)).toBe(
-      `/assistant/cs52/assignments/${ID}`
-    );
-    expect(to('OWNER', `/Student/cs52/Pages/${ID.toUpperCase()}`, '?x=1')).toBe(
-      `/admin/cs52/pages/${ID}?x=1`
-    );
-  });
-
-  it('copies an item id only when it is a UUID', () => {
-    for (const id of ['..', '%2F%2Fevil.example.com', 'constructor', `${ID}x`, `x${ID}`]) {
-      expect(to('OWNER', `/student/cs52/pages/${id}`)).toBe('/admin/cs52/dashboard');
-    }
-    expect(to('OWNER', `/student/cs52/__proto__/${ID}`)).toBe('/admin/cs52/dashboard');
   });
 
   it('does not treat inherited object keys as screens', () => {
@@ -167,20 +145,6 @@ describe('STAFF_TWINS stays in step with the route modules', () => {
     }
     for (const prefix of Object.values(sectionFilePrefix)) {
       expect(routeFiles).toContain(prefix + STAFF_HOME);
-    }
-  });
-
-  it('every item twin is a real :id route in every section, and in the student one', () => {
-    const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const itemRoute = (prefix: string, screen: string) => {
-      const re = new RegExp(`^${escape(prefix + screen)}_?\\.\\$[A-Za-z]+(\\.tsx)?$`);
-      return routeFiles.find(f => re.test(f));
-    };
-    for (const [studentScreen, target] of Object.entries(STAFF_ITEM_TWINS)) {
-      expect(itemRoute('student.$class.', studentScreen), studentScreen).toBeDefined();
-      for (const prefix of Object.values(sectionFilePrefix)) {
-        expect(itemRoute(prefix, target), `${prefix}${target}`).toBeDefined();
-      }
     }
   });
 

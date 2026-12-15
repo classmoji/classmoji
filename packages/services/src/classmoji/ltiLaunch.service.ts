@@ -119,7 +119,7 @@ export async function useNonce(nonce: string, expiresAt: Date, db: Db = getPrism
 export const TICKET_TTL_MS = 2 * 60 * 1000;
 export const STATE_TTL_MS = 10 * 60 * 1000;
 
-type StateKind = 'ticket' | 'bind' | 'continue-as';
+type StateKind = 'ticket' | 'bind' | 'continue-as' | 'staff-landing';
 
 const identifierFor = (kind: StateKind, id: string) => `lti:${kind}:${ltiHmac(kind, id)}`;
 
@@ -1229,35 +1229,34 @@ async function staffItemSubpath(
 }
 
 /**
- * Where a staff launch lands. `viewer.role` is a signed-in caller's highest
- * role in the course link's classroom (null when they hold none).
+ * Where a staff launch lands: the one rule for every staff landing, signed in
+ * at the launch or after the sign-in it sends a signed-out browser through.
+ * `viewer.role` is the caller's highest ACCEPTED role in the course link's
+ * classroom (null when they hold none), so a user who is staff and STUDENT
+ * there lands the same way every time.
  *
  * - A staff role: the item in that role's own section, else its dashboard.
  * - STUDENT: the learner's landing (`itemPath`), under the learner's rules.
- * - Signed in with no role: the class's student home, whose gate refuses
- *   them; nothing is looked up for them.
- * - Signed out: the item's student address, else the class's student home.
- *   After sign-in the student screens send staff on to their own section's
- *   twin of it (`staffRedirectPath` in the webapp) and refuse everyone else.
+ * - No role: the class's student home, whose gate refuses them; nothing is
+ *   looked up for them, so no draft or hidden item's id reaches them.
  */
 export async function staffLaunchPath(
   link: { classroomId: string; classroomSlug: string },
   claims: Pick<LaunchClaims, 'custom'>,
-  viewer: { signedIn: boolean; role: string | null },
+  viewer: { role: string | null },
   db: Db = getPrisma()
 ): Promise<string> {
   const slug = encodeURIComponent(link.classroomSlug);
   const { role } = viewer;
-  if (viewer.signedIn && role === null) return `/student/${slug}`;
   if (role === 'STUDENT') {
     const learnerLink = { classroom_id: link.classroomId, classroom: { slug: link.classroomSlug } };
     return itemPath(learnerLink, claims, db);
   }
-  const sub = await staffItemSubpath(link.classroomId, claims, db);
   if (role === 'OWNER' || role === 'TEACHER' || role === 'ASSISTANT') {
+    const sub = await staffItemSubpath(link.classroomId, claims, db);
     return `/${STAFF_SECTIONS[role]}/${slug}/${sub ?? 'dashboard'}`;
   }
-  return sub ? `/student/${slug}/${sub}` : `/student/${slug}`;
+  return `/student/${slug}`;
 }
 
 // ─── The confined session, as readers see it ──────────────────────────────────

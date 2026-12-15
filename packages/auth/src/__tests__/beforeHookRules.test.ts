@@ -163,6 +163,7 @@ const EXPECTED_DECLARED_PATHS = [
   '/lti/bind',
   '/lti/continue',
   '/lti/continue-as',
+  '/lti/staff-landing',
   '/oauth2/authorize',
   '/oauth2/client/rotate-keys',
   '/oauth2/client/rotate-secret',
