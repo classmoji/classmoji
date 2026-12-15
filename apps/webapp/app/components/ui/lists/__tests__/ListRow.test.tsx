@@ -74,6 +74,6 @@ describe('ListRow', () => {
     const el = render(<ListRow title="Lab 1" />);
     const cls = el.querySelector('li')!.className;
     expect(cls).toContain('rounded-lg');
-    expect(cls).toContain('hover:bg-panel-hover');
+    expect(cls).toContain('row-hover');
   });
 });

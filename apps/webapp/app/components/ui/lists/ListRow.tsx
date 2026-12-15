@@ -11,7 +11,7 @@ import type { ReactNode } from 'react';
  */
 export const LIST_ROW_SHELL_CLASS = 'py-2.5 px-2 -mx-2 rounded-lg transition-colors';
 /** The row's hover fill, same reasoning as `LIST_ROW_SHELL_CLASS`. */
-export const LIST_ROW_HOVER_CLASS = 'hover:bg-panel-hover';
+export const LIST_ROW_HOVER_CLASS = 'row-hover';
 
 export interface ListRowProps {
   /** A type icon or an avatar/avatar stack, already sized and colored by the caller. Omit for a
