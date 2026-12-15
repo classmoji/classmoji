@@ -49,12 +49,17 @@ type KeyDb = Pick<ReturnType<typeof getPrisma>, 'ltiToolKey'>;
 /**
  * The key Classmoji signs with now: one whose `signs_from` has come, that has
  * not retired, and whose private half opens under the current secret (the
- * newest such). Null when there is none.
+ * newest such). Null when there is none. A retired key's private half is
+ * dropped first, as every other read of the tool keys does.
  */
 export async function signingKey(
   now = new Date(),
   db: KeyDb = getPrisma()
 ): Promise<{ kid: string; jwk: ToolKeyJwk } | null> {
+  await db.ltiToolKey.updateMany({
+    where: { retired_at: { lte: now }, private_key: { not: null } },
+    data: { private_key: null },
+  });
   const rows = await db.ltiToolKey.findMany({
     where: {
       private_key: { not: null },
@@ -109,8 +114,15 @@ export function signClientAssertion({
 
 // ─── The access token ─────────────────────────────────────────────────────────
 
-/** Tokens per install and scope, kept in this process until shortly before they expire. */
-const tokenCache = new Map<string, { token: string; expiresAt: number }>();
+/**
+ * Tokens per install and scope, kept in this process until shortly before they
+ * expire. Each is good only for the platform stamp, client ID and token URL it
+ * was asked with: a platform edit moves the stamp, so every process asks again.
+ */
+const tokenCache = new Map<
+  string,
+  { token: string; expiresAt: number; stamp: number; clientId: string; tokenUrl: string }
+>();
 
 /** Forgets every cached token (tests; and a platform answering 401 to one). */
 export function clearTokenCache(installId?: string) {
@@ -129,6 +141,17 @@ const retryable = (error: LtiFetchError): boolean => {
 };
 
 /**
+ * The install a grade service call is made for: its client ID and token URL,
+ * and its platform's stamp (`platformStamp`).
+ */
+export interface AgsInstall {
+  id: string;
+  client_id: string;
+  token_url: string;
+  stamp: number;
+}
+
+/**
  * An access token for the install's grade service: from the cache, else asked
  * of its token URL with a fresh client assertion. Throws `AgsError`:
  * `no_tool_key` (no key can sign, not retried), or the token request's
@@ -136,12 +159,20 @@ const retryable = (error: LtiFetchError): boolean => {
  * fetched a new key, a 429, a 5xx, a timeout).
  */
 export async function serviceToken(
-  install: { id: string; client_id: string; token_url: string },
+  install: AgsInstall,
   { now = new Date(), db, __testOnly }: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
 ): Promise<string> {
   const cacheKey = `${install.id}|${AGS_SCORE_SCOPE}`;
   const cached = tokenCache.get(cacheKey);
-  if (cached && cached.expiresAt > now.getTime()) return cached.token;
+  if (
+    cached &&
+    cached.expiresAt > now.getTime() &&
+    cached.stamp === install.stamp &&
+    cached.clientId === install.client_id &&
+    cached.tokenUrl === install.token_url
+  ) {
+    return cached.token;
+  }
 
   const key = await signingKey(now, db);
   if (!key) throw new AgsError('no_tool_key', { retry: false });
@@ -184,6 +215,9 @@ export async function serviceToken(
   tokenCache.set(cacheKey, {
     token,
     expiresAt: now.getTime() + Math.max(seconds * 1000 - TOKEN_EARLY_EXPIRY_MS, 0),
+    stamp: install.stamp,
+    clientId: install.client_id,
+    tokenUrl: install.token_url,
   });
   return token;
 }
@@ -242,7 +276,7 @@ export async function postScore(
     score,
     timestamp,
   }: {
-    install: { id: string; client_id: string; token_url: string };
+    install: AgsInstall;
     apiOrigin: string;
     lineitemUrl: string;
     lmsUserId: string;

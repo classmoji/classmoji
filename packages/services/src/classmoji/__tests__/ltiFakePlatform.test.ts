@@ -40,6 +40,7 @@ function toolKey() {
         findMany: vi.fn(async () => [
           { kid, private_key: sealPrivateJwk(privateKey.export({ format: 'jwk' }) as ToolKeyJwk) },
         ]),
+        updateMany: vi.fn(async () => ({ count: 0 })),
       },
     } as never,
   };
@@ -87,7 +88,12 @@ async function startPlatform(
   return { scores, seams };
 }
 
-const install = { id: `install-${randomUUID()}`, client_id: CLIENT, token_url: `${ISSUER}/token` };
+const install = {
+  id: `install-${randomUUID()}`,
+  client_id: CLIENT,
+  token_url: `${ISSUER}/token`,
+  stamp: 1,
+};
 const post = (score: number | null, lmsUserId: string, seams: AgsFetchSeams, db: never) =>
   postScore(
     { install, apiOrigin: ISSUER, lineitemUrl: LINEITEM, lmsUserId, score, timestamp: new Date() },

@@ -366,12 +366,21 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       const outcomes = await run({ assignmentId: lab.assignmentId, userId: a });
       expect(outcomes).toEqual([{ targetId: t.id, result: 'posted' }]);
       expect(post).toHaveBeenCalledTimes(1);
+      const platform = await db.ltiPlatform.findUniqueOrThrow({
+        where: { id: base.platformId },
+        select: { updated_at: true },
+      });
       expect(posted()[0]).toMatchObject({
         score: 86.7,
         lmsUserId: t.lms_user_id,
         lineitemUrl: t.lineitem_url,
         apiOrigin: base.issuer,
-        install: { id: base.installId, token_url: `${base.issuer}/token` },
+        // The token cache is kept under the platform's stamp.
+        install: {
+          id: base.installId,
+          token_url: `${base.issuer}/token`,
+          stamp: platform.updated_at.getTime(),
+        },
       });
       expect((await stored(t.id)).last_score_sent).toBe(86.7);
     });

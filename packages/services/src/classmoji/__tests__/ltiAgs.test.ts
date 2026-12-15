@@ -34,7 +34,7 @@ import { sealPrivateJwk, type ToolKeyJwk } from '../ltiToolKeySeal.ts';
 
 const LMS = 'https://lms.example.com';
 const TOKEN_URL = `${LMS}/login/oauth2/token`;
-const INSTALL = { id: 'install-1', client_id: 'client-123', token_url: TOKEN_URL };
+const INSTALL = { id: 'install-1', client_id: 'client-123', token_url: TOKEN_URL, stamp: 1 };
 
 function rsaKey(kid: string) {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -45,7 +45,8 @@ const KEY = rsaKey('kid-current');
 /** A fake `ltiToolKey` answering `rows` and recording the query. */
 function keyDb(rows: { kid: string; private_key: string | null }[]) {
   const findMany = vi.fn(async (_args: unknown) => rows);
-  return { db: { ltiToolKey: { findMany } } as never, findMany };
+  const updateMany = vi.fn(async (_args: unknown) => ({ count: 0 }));
+  return { db: { ltiToolKey: { findMany, updateMany } } as never, findMany, updateMany };
 }
 const goodDb = () => keyDb([{ kid: KEY.kid, private_key: sealPrivateJwk(KEY.jwk) }]);
 
@@ -157,6 +158,19 @@ describe('signingKey', () => {
     });
   });
 
+  it("drops a retired key's private half before it reads the keys", async () => {
+    const { db, findMany, updateMany } = goodDb();
+    const now = new Date('2026-12-14T00:00:00Z');
+    await signingKey(now, db);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { retired_at: { lte: now }, private_key: { not: null } },
+      data: { private_key: null },
+    });
+    expect(updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+      findMany.mock.invocationCallOrder[0]!
+    );
+  });
+
   it('skips a key sealed under another secret and signs with the next', async () => {
     const newer = rsaKey('kid-other-secret');
     const { db } = keyDb([
@@ -226,6 +240,38 @@ describe('serviceToken', () => {
     const renewed = await serviceToken(INSTALL, { now: at(60), db, __testOnly: seams });
     expect(renewed).not.toBe(first);
     expect(requests).toHaveLength(3);
+  });
+
+  it('a token cached under another platform stamp, client ID or token URL is asked for again', async () => {
+    const { seams, requests } = lmsWith(() => ({ status: 500 }), 3600);
+    const db = goodDb().db;
+    const now = new Date('2026-12-14T12:00:00Z');
+    const first = await serviceToken(INSTALL, { now, db, __testOnly: seams });
+    expect(await serviceToken(INSTALL, { now, db, __testOnly: seams })).toBe(first);
+    expect(requests).toHaveLength(1);
+    // A platform edit moves the stamp.
+    const afterEdit = await serviceToken({ ...INSTALL, stamp: 2 }, { now, db, __testOnly: seams });
+    expect(afterEdit).not.toBe(first);
+    expect(requests).toHaveLength(2);
+    // The token asked under the new stamp is the one kept.
+    expect(await serviceToken({ ...INSTALL, stamp: 2 }, { now, db, __testOnly: seams })).toBe(
+      afterEdit
+    );
+    expect(requests).toHaveLength(2);
+    await serviceToken(
+      { ...INSTALL, stamp: 2, client_id: 'client-456' },
+      { now, db, __testOnly: seams }
+    );
+    expect(requests).toHaveLength(3);
+    // The fake LMS answers only TOKEN_URL with a token: the new URL is asked, and refuses.
+    await expect(
+      serviceToken(
+        { ...INSTALL, stamp: 2, client_id: 'client-456', token_url: `${LMS}/other/token` },
+        { now, db, __testOnly: seams }
+      )
+    ).rejects.toMatchObject({ code: 'token_http_error' });
+    expect(requests).toHaveLength(4);
+    expect(requests[3]!.url).toBe(`${LMS}/other/token`);
   });
 
   it('no key that can sign → no_tool_key, not retried, nothing sent', async () => {

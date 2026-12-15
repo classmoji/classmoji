@@ -49,6 +49,7 @@ import {
   type GradeSyncScope,
 } from './ltiGradeQueue.ts';
 import { lmsApiOrigin, onLmsApiOrigin } from './ltiLaunch.service.ts';
+import { platformStamp } from './lti.service.ts';
 import { loadPageContent, type PageWithContentRepo } from './pageContent.service.ts';
 import { loadQuizGradeItems } from './quizGradeItems.service.ts';
 
@@ -289,6 +290,7 @@ export async function syncGradePair(
             id: link.install.id,
             client_id: link.install.client_id,
             token_url: link.install.token_url ?? link.platform.token_url,
+            stamp: platformStamp(link.platform),
           },
           apiOrigin: origin!,
           lineitemUrl: target.lineitem_url,
