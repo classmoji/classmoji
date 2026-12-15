@@ -287,6 +287,20 @@ backlog is sized for several independent future branches, not one:
    stays a documented literal exception — it's the one deliberate,
    house-style literal this audit found, not drift, so it needs its own
    call rather than being swept in by default.
+   **Resolved, 2026-12-15**: stone (185 occurrences, 71 files) is NOT a
+   deliberate warm/cool split against gray (3,583 occurrences, 287 files)
+   — confirmed incidental drift: 36 of 51 webapp files using `stone` also
+   use `gray`, often on different utility types of the *same* component
+   (`SegmentedControl.tsx`: `bg-stone-100` for the track, `text-gray-500`
+   for the label) with no semantic logic separating them. Separately,
+   `tokens.css`'s own `--ink`/`-line`/`-paper`/`-panel` scale is explicitly
+   cool/blue-toned by design ("Light-blue sky neutrals"), and admin's
+   override is achromatic, not warm either — so neither existing system
+   is warm. Asked live: **keep the shared scale cool, converge every
+   literal gray/stone/neutral/slate family onto the existing tokens as
+   they are.** A warm/stone-toned brand shift is a separate, bigger,
+   deliberate redesign (every surface, not just these 334 files) — not
+   bundled into this convergence.
 3. `chore/ui-color-categorical-palette` — consolidate the 6 hash-to-color
    implementations (Section D) into one shared, token-driven utility.
 4. `chore/ui-color-quiz-chat` — the quiz-chat subsystem's inline-hex,
