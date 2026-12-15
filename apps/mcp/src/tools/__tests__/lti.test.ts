@@ -466,7 +466,7 @@ describe('the tools', () => {
     expect(json).toEqual({ withdrawn: true, install_id: 'i1' });
   });
 
-  it('answers a withdraw of a launched install as invalid_params, and another owner’s as missing', async () => {
+  it('answers a withdraw of a launched or switched-off install as invalid_params, and another owner’s as missing', async () => {
     mocks.withdrawInstall.mockRejectedValueOnce(new LtiRefusal('install_proven'));
     const proven = await call(viewer(ADMIN_OWNER), 'lti_install_withdraw', {
       classroom: 'org/x',
@@ -479,6 +479,12 @@ describe('the tools', () => {
       install_id: 'someone-elses',
     });
     expect(missing.json).toMatchObject({ error: 'not_found' });
+    mocks.withdrawInstall.mockRejectedValueOnce(new LtiRefusal('install_disabled'));
+    const off = await call(viewer(ADMIN_OWNER), 'lti_install_withdraw', {
+      classroom: 'org/x',
+      install_id: 'i1',
+    });
+    expect(off.json).toMatchObject({ error: 'invalid_params', code: 'INSTALL_DISABLED' });
     expect(refusals()).toEqual([]);
   });
 

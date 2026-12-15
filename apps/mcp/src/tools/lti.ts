@@ -203,7 +203,8 @@ export const ltiInstallWithdrawTool: ToolDefinition<{ classroom: string; install
   description:
     'Withdraws an install you registered that is still waiting for its first launch ' +
     '(state awaiting_first_launch in lti_connections_list), so it no longer counts toward ' +
-    'the installs you may have waiting. Refused once the LMS has launched it. Owner only.',
+    'the installs you may have waiting. Refused once the LMS has launched it, and while it is ' +
+    'switched off (state disabled). Owner only.',
   scope: 'write',
   roles: OWNER_ONLY,
   annotations: { destructive: true, idempotent: false, openWorld: false },

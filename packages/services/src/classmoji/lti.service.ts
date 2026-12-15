@@ -677,8 +677,10 @@ export async function registerInstall(
  * first launch (so it no longer counts toward their pending installs). One
  * conditional delete, so a proof launch that locks the row first wins and the
  * withdrawal is refused. Another owner's install, or none, answers as missing;
- * a proven one is refused (`install_proven`). Writes the audit row for `actor`
- * in `classroomId` (the classroom whose settings it was withdrawn from).
+ * a proven one is refused (`install_proven`), and so is one a platform admin
+ * switched off (`install_disabled`: the switch-off stands until they change
+ * it). Writes the audit row for `actor` in `classroomId` (the classroom whose
+ * settings it was withdrawn from).
  */
 export async function withdrawInstall(
   {
@@ -691,19 +693,27 @@ export async function withdrawInstall(
 ) {
   const install = await db.ltiInstall.findUnique({
     where: { id: installId },
-    select: { id: true, platform_id: true, registered_by: true, proven_at: true },
+    select: {
+      id: true,
+      platform_id: true,
+      registered_by: true,
+      proven_at: true,
+      disabled_at: true,
+    },
   });
   if (!install || install.registered_by !== userId) return refuse('not_found');
   if (install.proven_at) refuse('install_proven');
+  if (install.disabled_at) refuse('install_disabled');
   const { count } = await db.ltiInstall.deleteMany({
-    where: { id: installId, registered_by: userId, proven_at: null },
+    where: { id: installId, registered_by: userId, proven_at: null, disabled_at: null },
   });
   if (count === 0) {
     const still = await db.ltiInstall.findUnique({
       where: { id: installId },
-      select: { id: true },
+      select: { proven_at: true, disabled_at: true },
     });
-    return refuse(still ? 'install_proven' : 'not_found');
+    if (!still) return refuse('not_found');
+    return refuse(still.proven_at ? 'install_proven' : 'install_disabled');
   }
   const audit = await recordForActor(actor, {
     classroomId,

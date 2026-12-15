@@ -605,6 +605,21 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         })
       ).rejects.toMatchObject({ code: 'install_proven' });
       expect(await db.ltiInstall.findUnique({ where: { id: proven.id } })).not.toBeNull();
+      // One a platform admin switched off stays, with its switch-off, and no row.
+      await lti.setInstallDisabled(mine.install.id, true);
+      await expect(
+        lti.withdrawInstall({
+          installId: mine.install.id,
+          userId: ids.ownerB,
+          classroomId: ids.classY,
+          actor,
+        })
+      ).rejects.toMatchObject({ code: 'install_disabled' });
+      expect(
+        (await db.ltiInstall.findUniqueOrThrow({ where: { id: mine.install.id } })).disabled_at
+      ).not.toBeNull();
+      expect(await db.auditLog.count({ where: { resource_id: mine.install.id } })).toBe(0);
+      await lti.setInstallDisabled(mine.install.id, false);
 
       const result = await lti.withdrawInstall({
         installId: mine.install.id,

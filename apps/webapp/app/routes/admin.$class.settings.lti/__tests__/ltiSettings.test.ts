@@ -369,14 +369,18 @@ describe('the actions', () => {
     });
   });
 
-  it('answers a withdraw of a launched install with its sentence, and one without an id with 400', async () => {
+  it('answers a withdraw of a launched or switched-off install with its sentence, and one without an id with 400', async () => {
     mocks.withdrawInstall.mockRejectedValueOnce(new LtiRefusal('install_proven'));
     const proven = await post('withdraw', { install_id: 'i1' });
     expect(proven.status).toBe(400);
     expect(proven.body.error).toBe(new LtiRefusal('install_proven').message);
+    mocks.withdrawInstall.mockRejectedValueOnce(new LtiRefusal('install_disabled'));
+    const off = await post('withdraw', { install_id: 'i1' });
+    expect(off.status).toBe(400);
+    expect(off.body.error).toBe(new LtiRefusal('install_disabled').message);
     const none = await post('withdraw', {});
     expect(none.status).toBe(400);
-    expect(mocks.withdrawInstall).toHaveBeenCalledTimes(1);
+    expect(mocks.withdrawInstall).toHaveBeenCalledTimes(2);
   });
 
   it('unbinds a link of the gated classroom, for the actor', async () => {
