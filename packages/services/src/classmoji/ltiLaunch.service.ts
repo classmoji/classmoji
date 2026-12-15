@@ -18,7 +18,7 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import getPrisma from '@classmoji/database';
 import type { LtiPlatformKind, Prisma } from '@classmoji/database/client';
 import { openToStudents } from '@classmoji/utils';
-import { recordForActor, recordPlatformAudit } from './audit.service.ts';
+import { recordForActor, recordPlatformAudit, recordSystem } from './audit.service.ts';
 import { authSecret } from './authSecret.ts';
 import { quizzesVisible } from './entitlement.service.ts';
 import { isLearnerLaunch, isPrincipalInstructor, type LaunchClaims } from './ltiClaims.ts';
@@ -389,7 +389,7 @@ export async function decideLaunch(
   }
 
   if (!isLearnerLaunch(claims.roles)) {
-    await refreshEndpoints(link.id, claims, proven, platform, db);
+    await refreshEndpoints(link, claims, proven, platform, db);
     return {
       kind: 'staff',
       classroomId: link.classroom_id,
@@ -562,10 +562,17 @@ async function proveInstall(
 
 /**
  * A staff launch refreshes the course link's grade and roster endpoints, kept
- * only on the install's API origin.
+ * only on the install's API origin. A change is written only over the values
+ * it read, and recorded as a system row (the launch proves an LMS user, not a
+ * Classmoji person), with what changed and never the addresses.
  */
 async function refreshEndpoints(
-  linkId: string,
+  link: {
+    id: string;
+    classroom_id: string;
+    ags_lineitems_url: string | null;
+    nrps_memberships_url: string | null;
+  },
   claims: LaunchClaims,
   install: { api_origin: string | null },
   platform: LaunchPlatform,
@@ -581,11 +588,30 @@ async function refreshEndpoints(
       return null;
     }
   };
-  await db.ltiCourseLink.update({
-    where: { id: linkId },
+  const lineitems = onOrigin(claims.agsLineitems);
+  const memberships = onOrigin(claims.nrpsMemberships);
+  if (lineitems === link.ags_lineitems_url && memberships === link.nrps_memberships_url) return;
+  const changed = await db.ltiCourseLink.updateMany({
+    where: {
+      id: link.id,
+      ags_lineitems_url: link.ags_lineitems_url,
+      nrps_memberships_url: link.nrps_memberships_url,
+    },
+    data: { ags_lineitems_url: lineitems, nrps_memberships_url: memberships },
+  });
+  if (changed.count === 0) return;
+  const change = (before: string | null, after: string | null) =>
+    before === after ? 'unchanged' : after === null ? 'cleared' : 'set';
+  await recordSystem({
+    classroomId: link.classroom_id,
+    action: 'UPDATE',
+    resourceType: 'LTI_CONNECTION',
+    resourceId: link.id,
+    source: 'lti:launch',
     data: {
-      ags_lineitems_url: onOrigin(claims.agsLineitems),
-      nrps_memberships_url: onOrigin(claims.nrpsMemberships),
+      kind: 'course_link_endpoints',
+      lineitems: change(link.ags_lineitems_url, lineitems),
+      memberships: change(link.nrps_memberships_url, memberships),
     },
   });
 }
@@ -939,6 +965,7 @@ async function enrolOnce(
         select: { id: true, has_accepted_invite: true },
       });
       let membershipId: string | null = null;
+      let acceptedNow = false;
       if (!existing) {
         const created = await tx.classroomMembership.create({
           data: {
@@ -956,6 +983,7 @@ async function enrolOnce(
           where: { id: existing.id },
           data: { has_accepted_invite: true },
         });
+        acceptedNow = true;
       }
 
       const sessionId = randomUUID();
@@ -980,6 +1008,7 @@ async function enrolOnce(
         expiresAt,
         classroomId,
         membershipId,
+        acceptedNow,
         createdUser,
         link,
       };
@@ -989,21 +1018,35 @@ async function enrolOnce(
   if (outcome.retry) return 'retry';
   if (outcome.refused) return { refused: outcome.refused };
 
+  // The learner is their own actor. A membership made, or turned accepted,
+  // is a row; so is every Student View launch, so each staffer behind the
+  // test student is named by the platform's act-as field.
+  const actor = { userId: outcome.userId, role: 'STUDENT' as const, tool: 'lti:launch' };
+  const testData = test ? { test_student: true, acting_id: claims.actingId } : {};
   if (outcome.membershipId) {
-    await recordForActor(
-      { userId: outcome.userId, role: 'STUDENT', tool: 'lti:launch' },
-      {
-        classroomId: outcome.classroomId,
-        resourceType: 'CLASSROOM_MEMBERSHIP',
-        resourceId: outcome.userId,
-        action: 'CREATE',
-        data: {
-          course_link_id: outcome.link.id,
-          new_account: outcome.createdUser,
-          ...(test ? { test_student: true, acting_id: claims.actingId } : {}),
-        },
-      }
-    );
+    await recordForActor(actor, {
+      classroomId: outcome.classroomId,
+      resourceType: 'CLASSROOM_MEMBERSHIP',
+      resourceId: outcome.userId,
+      action: 'CREATE',
+      data: { course_link_id: outcome.link.id, new_account: outcome.createdUser, ...testData },
+    });
+  } else if (outcome.acceptedNow) {
+    await recordForActor(actor, {
+      classroomId: outcome.classroomId,
+      resourceType: 'CLASSROOM_MEMBERSHIP',
+      resourceId: outcome.userId,
+      action: 'UPDATE',
+      data: { course_link_id: outcome.link.id, has_accepted_invite: true, ...testData },
+    });
+  } else if (test) {
+    await recordForActor(actor, {
+      classroomId: outcome.classroomId,
+      resourceType: 'CLASSROOM_MEMBERSHIP',
+      resourceId: outcome.userId,
+      action: 'VIEW',
+      data: { course_link_id: outcome.link.id, ...testData },
+    });
   }
   const path = await itemPath(outcome.link, claims, db);
   return {

@@ -994,6 +994,84 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
           where: { classroom_id: classroom.id, user_id: testStudent },
         })
       ).toBe(1);
+      // MUTATION: write the act-as row only when the membership is made → no
+      // row names the second staffer.
+      const rows = await db.auditLog.findMany({
+        where: {
+          classroom_id: classroom.id,
+          user_id: testStudent,
+          resource_type: 'CLASSROOM_MEMBERSHIP',
+        },
+        orderBy: { timestamp: 'asc' },
+      });
+      expect(rows.map(r => [r.action, (r.data as { acting_id?: string }).acting_id])).toEqual([
+        ['CREATE', '777'],
+        ['VIEW', '888'],
+      ]);
+    });
+
+    it('a launch that accepts a pending membership records it', async () => {
+      const { i, classroom, listed } = await canvasCourse();
+      // The learner's account and a pending STUDENT row exist before the launch.
+      const learner = await db.user.create({
+        data: { name: 'Pending learner', lti_created_at: new Date() },
+      });
+      h.track('users', learner.id);
+      await db.account.create({
+        data: { user_id: learner.id, provider_id: 'lti', account_id: listed },
+      });
+      await db.classroomMembership.create({
+        data: {
+          classroom_id: classroom.id,
+          user_id: learner.id,
+          role: 'STUDENT',
+          has_accepted_invite: false,
+        },
+      });
+      expect(where(await h.launch(new Jar(), i, { sub: 'canvas-learner', contextId: 'canvas-1' })))
+        .toBe(`/student/${classroom.slug}`);
+      const row = await db.auditLog.findFirstOrThrow({
+        where: { classroom_id: classroom.id, user_id: learner.id, action: 'UPDATE' },
+      });
+      expect(row).toMatchObject({ resource_type: 'CLASSROOM_MEMBERSHIP', resource_id: learner.id });
+      expect(row.data).toMatchObject({ tool: 'lti:launch', has_accepted_invite: true });
+    });
+
+    it('a staff launch records a change of the course’s endpoints as the system, and no repeat', async () => {
+      const { i, link } = await canvasCourse();
+      // The install's API origin, as its proof launch pins it.
+      await db.ltiInstall.update({
+        where: { id: i.id },
+        data: { api_origin: 'https://school.instructure.com' },
+      });
+      const lineitems = 'https://school.instructure.com/api/lti/courses/1/line_items';
+      const staffLaunch = (agsUrl: string | null) =>
+        h.launch(new Jar(), i, {
+          sub: 'canvas-teacher',
+          contextId: 'canvas-1',
+          roles: [ROLE('Instructor')],
+          ...(agsUrl ? { ags: { lineitems: agsUrl } } : {}),
+        });
+      const endpointRows = () =>
+        db.auditLog.findMany({
+          where: { resource_type: 'LTI_CONNECTION', resource_id: link.id, action: 'UPDATE' },
+        });
+      await staffLaunch(lineitems);
+      expect((await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } }))
+        .ags_lineitems_url).toBe(lineitems);
+      const rows = await endpointRows();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.user_id).toBeNull();
+      expect(rows[0]!.data).toMatchObject({
+        tool: 'lti:launch',
+        actor: 'system',
+        lineitems: 'set',
+        memberships: 'unchanged',
+      });
+      expect(JSON.stringify(rows[0]!.data)).not.toContain('instructure');
+      // The same endpoints again: nothing written, nothing recorded.
+      await staffLaunch(lineitems);
+      expect(await endpointRows()).toHaveLength(1);
     });
 
     it('refuses a launch from another Canvas host than the pinned one', async () => {

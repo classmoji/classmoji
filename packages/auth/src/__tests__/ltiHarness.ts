@@ -101,6 +101,8 @@ export interface LaunchOptions {
   iat?: number;
   exp?: number;
   nonce?: string;
+  /** The grade service claim (AGS), when the launch carries one. */
+  ags?: { lineitems?: string };
   /** Claims to drop from the payload. */
   omit?: string[];
 }
@@ -331,6 +333,7 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
       },
     };
     if (o.azp !== undefined) claims.azp = o.azp;
+    if (o.ags) claims['https://purl.imsglobal.org/spec/lti-ags/claim/endpoint'] = o.ags;
     for (const name of o.omit ?? []) delete claims[name];
     return claims;
   }
