@@ -14,18 +14,19 @@ import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
 } from '~/components/features/plan/ActiveClassLimitNotice';
 import { IconAlertCircle } from '@tabler/icons-react';
-import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
-import { resourcesForEvent } from '~/components/features/calendar/ResourceLink';
 import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
 import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
 import {
   buildCourseworkRows,
+  buildWeekAndDaybookEvents,
+  hasPastDueAssignment as computeHasPastDueAssignment,
   type DaybookCourseworkRow,
   type DaybookEvent,
   type DaybookUnpublishedItem,
 } from '~/components/features/dashboard/daybook/daybook';
 import { dayOf, eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
+import { fetchStaffRegradeRequests } from '~/components/features/dashboard/daybook/staffRegradeRequests.server';
 import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
 import type { RecentlyEditedItem, RecentlyViewedItem } from '@classmoji/services';
 import RecentlyViewedCard from '~/components/features/dashboard/RecentlyViewedCard';
@@ -186,22 +187,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       });
     }
 
-    const weekEvents: WeekEvent[] = weekEventsRaw.map(e => ({
-      id: String(e.id),
-      title: String(e.title),
-      start_time: e.start_time,
-      event_type: e.event_type ?? null,
-      is_deadline: 'is_deadline' in e ? Boolean(e.is_deadline) : false,
-    }));
-    const daybookEvents: DaybookEvent[] = weekEventsRaw.map(e => ({
-      id: String(e.id),
-      title: String(e.title),
-      start_time: e.start_time,
-      end_time: e.end_time ?? null,
-      event_type: e.event_type ?? '',
-      location: 'location' in e ? (e.location ?? null) : null,
-      resources: resourcesForEvent(e as CalendarEventWithLinks),
-    }));
+    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw);
 
     // Every assignment, published or not — every teaching-team role needs
     // the published ones for the daybook's regular 'due'/'out' cards; only
@@ -258,13 +244,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       })
     ).length;
 
-    // Whether the "all caught up" clause can claim anything — a published
-    // assignment's deadline has already passed, so there was something to
-    // grade at all (an empty queue before any deadline has nothing to be
-    // "caught up" on).
-    const hasPastDueAssignment = allAssignments.some(
-      a => a.is_published && a.student_deadline && dayjs(a.student_deadline).isBefore(serverNow)
-    );
+    const hasPastDueAssignment = computeHasPastDueAssignment(allAssignments, serverNow);
 
     const gradingProgress: GradingProgressItem[] = gradingProgressRaw.map(a => ({
       assignmentId: a.id,
@@ -272,26 +252,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       progress: a.progress,
     }));
 
-    // Classroom-wide open regrade requests.
-    const allRequests = await ClassmojiService.regradeRequest.findManyForDisplay(classroom.id, {
-      status: 'IN_REVIEW',
-    });
-    await recordView(request, gate, {
-      resourceType: 'REGRADE_REQUEST',
-      tool: 'web:dashboard.regrade_requests',
-      data: { count: allRequests.length },
-    });
-    const regradeRequests: StaffRegradeRequestItem[] = allRequests.map(r => ({
-      id: r.id,
-      kind: r.quiz_attempt ? 'QUIZ' : 'REPO',
-      assignmentTitle: r.quiz_attempt
-        ? (r.quiz_attempt.quiz.name ?? 'Quiz')
-        : (r.git_repo_assignment?.assignment?.title ?? 'Assignment'),
-      attemptNumber: r.quiz_attempt?.attempt_number ?? null,
-      status: r.status,
-      createdAt: r.created_at,
-      studentName: r.student?.name ?? null,
-    }));
+    const { regradeRequests } = await fetchStaffRegradeRequests(request, gate, classroom.id);
 
     return {
       serverToday: serverNow.format('YYYY-MM-DD'),

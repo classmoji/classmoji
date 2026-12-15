@@ -10,17 +10,18 @@ import { recordView } from '~/utils/viewAudit.server';
 import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import PageTitle from '~/components/ui/display/PageTitle';
 import { needsAttention } from '~/utils/gradingNeedsAttention';
-import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
-import { resourcesForEvent } from '~/components/features/calendar/ResourceLink';
 import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
 import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
 import {
   buildCourseworkRows,
+  buildWeekAndDaybookEvents,
+  hasPastDueAssignment as computeHasPastDueAssignment,
   type DaybookCourseworkRow,
   type DaybookEvent,
 } from '~/components/features/dashboard/daybook/daybook';
 import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
+import { fetchStaffRegradeRequests } from '~/components/features/dashboard/daybook/staffRegradeRequests.server';
 import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
 import type { RecentlyViewedItem } from '@classmoji/services';
 import RecentlyViewedCard from '~/components/features/dashboard/RecentlyViewedCard';
@@ -93,22 +94,7 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
       data: { count: assignedGraderItems.length },
     });
 
-    const weekEvents: WeekEvent[] = weekEventsRaw.map(e => ({
-      id: String(e.id),
-      title: String(e.title),
-      start_time: e.start_time,
-      event_type: e.event_type ?? null,
-      is_deadline: 'is_deadline' in e ? Boolean(e.is_deadline) : false,
-    }));
-    const daybookEvents: DaybookEvent[] = weekEventsRaw.map(e => ({
-      id: String(e.id),
-      title: String(e.title),
-      start_time: e.start_time,
-      end_time: e.end_time ?? null,
-      event_type: e.event_type ?? '',
-      location: 'location' in e ? (e.location ?? null) : null,
-      resources: resourcesForEvent(e as CalendarEventWithLinks),
-    }));
+    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw);
 
     const coursework: DaybookCourseworkRow[] = buildCourseworkRows(allAssignments, {
       rolePrefix,
@@ -170,25 +156,11 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
 
     // Classroom-wide open regrade requests — the same scope every teaching-
     // team role already sees on the dedicated regrade-requests page.
-    const allRequests = await ClassmojiService.regradeRequest.findManyForDisplay(classroom.id, {
-      status: 'IN_REVIEW',
-    });
-    await recordView(request, gate, {
-      resourceType: 'REGRADE_REQUEST',
-      tool: 'web:dashboard.regrade_requests',
-      data: { count: allRequests.length },
-    });
-    const regradeRequests: StaffRegradeRequestItem[] = allRequests.map(r => ({
-      id: r.id,
-      kind: r.quiz_attempt ? 'QUIZ' : 'REPO',
-      assignmentTitle: r.quiz_attempt
-        ? (r.quiz_attempt.quiz.name ?? 'Quiz')
-        : (r.git_repo_assignment?.assignment?.title ?? 'Assignment'),
-      attemptNumber: r.quiz_attempt?.attempt_number ?? null,
-      status: r.status,
-      createdAt: r.created_at,
-      studentName: r.student?.name ?? null,
-    }));
+    const { regradeRequests, raw: allRequests } = await fetchStaffRegradeRequests(
+      request,
+      gate,
+      classroom.id
+    );
 
     // This grader's own open regrade requests — a REPO request on an
     // assignment they're an assigned grader for. A quiz request has no
@@ -205,13 +177,7 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
       .filter(r => r.git_repo_assignment_id && assignedRepoAssignmentIds.has(r.git_repo_assignment_id))
       .map(r => ({ id: r.id, createdAt: r.created_at }));
 
-    // Whether the "all caught up" clause can claim anything — a published
-    // assignment's deadline has already passed, so there was something to
-    // grade at all (an empty queue before any deadline has nothing to be
-    // "caught up" on).
-    const hasPastDueAssignment = allAssignments.some(
-      a => a.is_published && a.student_deadline && dayjs(a.student_deadline).isBefore(serverNow)
-    );
+    const hasPastDueAssignment = computeHasPastDueAssignment(allAssignments, serverNow);
 
     return {
       serverToday: serverNow.format('YYYY-MM-DD'),

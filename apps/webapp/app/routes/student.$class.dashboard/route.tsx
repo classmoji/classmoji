@@ -18,11 +18,7 @@ import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import PageTitle from '~/components/ui/display/PageTitle';
 import { retagNavFrom } from '~/utils/navFrom';
 import { retagPagesBackLink } from '~/utils/pagesBackLink';
-import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
-import {
-  resourcesForEvent,
-  type ResourceLinkContext,
-} from '~/components/features/calendar/ResourceLink';
+import type { ResourceLinkContext } from '~/components/features/calendar/ResourceLink';
 import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
 import { generateWeekSummary } from '~/components/features/dashboard/daybook/weekSummary';
@@ -31,7 +27,7 @@ import type {
   RecentlyGradedItem,
 } from '~/components/features/dashboard/daybook/weekSummary';
 import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
-import type { DaybookEvent } from '~/components/features/dashboard/daybook/daybook';
+import { buildWeekAndDaybookEvents, type DaybookEvent } from '~/components/features/dashboard/daybook/daybook';
 import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import FeedbackResubmitCard, { type FeedbackItem, type ResubmitItem } from './FeedbackResubmitCard';
 import { teamHref, type DashboardRepoRow, type SelfFormedNeedsTeam } from './ReposTeamCard';
@@ -259,27 +255,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       repoAssignmentsByAssignmentId,
     };
 
-    // The service answers a union (a real CalendarEvent occurrence, or a
-    // synthesized assignment/form deadline); only a real occurrence carries
-    // `location`, and only a deadline carries `is_deadline`.
-    const weekEvents: WeekEvent[] = weekEventsRaw.map(e => ({
-      id: String(e.id),
-      title: String(e.title),
-      start_time: e.start_time,
-      event_type: e.event_type ?? null,
-      is_deadline: 'is_deadline' in e ? Boolean(e.is_deadline) : false,
-    }));
-    // Forward-looking only (buildDaybook drops anything before today); the
-    // fetch window already reaches past the daybook's row cap.
-    const daybookEvents: DaybookEvent[] = weekEventsRaw.map(e => ({
-      id: String(e.id),
-      title: String(e.title),
-      start_time: e.start_time,
-      end_time: e.end_time ?? null,
-      event_type: e.event_type ?? '',
-      location: 'location' in e ? (e.location ?? null) : null,
-      resources: resourcesForEvent(e as CalendarEventWithLinks),
-    }));
+    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw);
     // Recent grades: released repo grades (emoji, as on the Assignments page)
     // and quiz grades (the counting attempt's grade as the classroom's emoji,
     // shown as soon as it completes; never the number, E1), newest first. Both come from the coursework rows, so a grade

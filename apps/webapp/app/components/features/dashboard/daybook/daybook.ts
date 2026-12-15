@@ -1,6 +1,8 @@
 import dayjs, { type Dayjs } from 'dayjs';
 import type { ClassmojiService } from '@classmoji/services';
-import type { CalendarResource } from '~/components/features/calendar/ResourceLink';
+import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
+import { resourcesForEvent, type CalendarResource } from '~/components/features/calendar/ResourceLink';
+import type { WeekEvent } from './WeeklyCalendarCard';
 import { dayOf, MEETING_TYPES, relativeDayPhrase } from './week';
 
 /**
@@ -47,6 +49,49 @@ export const buildCourseworkRows = (
       status: a.release_at && dayjs(a.release_at).isAfter(serverNow) ? 'SCHEDULED' : null,
       opensAt: a.release_at,
     }));
+
+/**
+ * A published assignment's deadline has already passed, so there was
+ * something to grade at all — an empty queue before any deadline has
+ * nothing to be "all caught up" on. Shared by the staff week-summary
+ * generators' "all caught up" suppression (admin.$class.dashboard and
+ * assistant.$class_.dashboard built this identically from their own loaders).
+ */
+export const hasPastDueAssignment = (allAssignments: ClassroomAssignments, serverNow: Dayjs): boolean =>
+  allAssignments.some(a => a.is_published && a.student_deadline && dayjs(a.student_deadline).isBefore(serverNow));
+
+/**
+ * The calendar service answers one occurrence shape for two needs: the
+ * week-strip's flat `WeekEvent` and the daybook's richer `DaybookEvent` (with
+ * linked resources resolved). All three dashboard loaders built both from the
+ * same raw rows identically — shared here per `weekSummaryShared.ts`'s "stop
+ * at a third copy" precedent.
+ */
+export const buildWeekAndDaybookEvents = (
+  weekEventsRaw: Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>>
+): { weekEvents: WeekEvent[]; daybookEvents: DaybookEvent[] } => ({
+  // The service answers a union (a real CalendarEvent occurrence, or a
+  // synthesized assignment/form deadline); only a real occurrence carries
+  // `location`, and only a deadline carries `is_deadline`.
+  weekEvents: weekEventsRaw.map(e => ({
+    id: String(e.id),
+    title: String(e.title),
+    start_time: e.start_time,
+    event_type: e.event_type ?? null,
+    is_deadline: 'is_deadline' in e ? Boolean(e.is_deadline) : false,
+  })),
+  // Forward-looking only (buildDaybook drops anything before today); the
+  // fetch window already reaches past the daybook's row cap.
+  daybookEvents: weekEventsRaw.map(e => ({
+    id: String(e.id),
+    title: String(e.title),
+    start_time: e.start_time,
+    end_time: e.end_time ?? null,
+    event_type: e.event_type ?? '',
+    location: 'location' in e ? (e.location ?? null) : null,
+    resources: resourcesForEvent(e as CalendarEventWithLinks),
+  })),
+});
 
 /**
  * The daybook spine: a continuous dated agenda replacing UpNextCard's flat
