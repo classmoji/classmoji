@@ -106,20 +106,6 @@ describe('DaybookSpine — rendering', () => {
     expect(html).toContain('cs31-ps4');
   });
 
-  it("renders a Drafts card on today's row with a ResourceLink per draft, marked as drafts", () => {
-    const html = render({
-      draftResources: [{ kind: 'page', id: 'p1', title: 'Week 3 notes', is_draft: true }],
-    });
-    expect(html).toContain('Drafts');
-    expect(html).toContain('Week 3 notes');
-    expect(html).toContain('draft');
-  });
-
-  it('renders no Drafts card when draftResources is empty', () => {
-    const html = render();
-    expect(html).not.toContain('Drafts');
-  });
-
   it('renders a "Not published" pill and title on the unpublished item\'s own due-date row', () => {
     const html = render({
       unpublishedSoon: [

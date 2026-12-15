@@ -13,10 +13,10 @@ export interface UnpublishedSoonItem {
 /**
  * OWNER/TEACHER: a draft page/slide linked to the nearest class meeting
  * (today, else tomorrow — never further out, same window the student lead
- * sentence used to use) that no student can see yet. No chip: the drafts
- * card already below links it (daybook.ts's 'drafts' card), the same
- * no-chip rule `assessmentClause` and `weekMeetingClause` follow for a fact
- * with nowhere better to send the click.
+ * sentence used to use) that no student can see yet. No chip: the meeting's
+ * own card already below links it (its `resources` list), the same no-chip
+ * rule `assessmentClause` and `weekMeetingClause` follow for a fact with
+ * nowhere better to send the click.
  */
 const draftLinkedToMeetingClause = (
   daybookEvents: DaybookEvent[],

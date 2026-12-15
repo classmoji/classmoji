@@ -15,16 +15,12 @@ import ActiveClassLimitNotice, {
 } from '~/components/features/plan/ActiveClassLimitNotice';
 import { IconAlertCircle } from '@tabler/icons-react';
 import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
-import {
-  resourcesForEvent,
-  type CalendarResource,
-} from '~/components/features/calendar/ResourceLink';
+import { resourcesForEvent } from '~/components/features/calendar/ResourceLink';
 import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
 import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
 import {
   buildCourseworkRows,
-  buildDraftResources,
   type DaybookCourseworkRow,
   type DaybookEvent,
   type DaybookUnpublishedItem,
@@ -42,7 +38,6 @@ interface DashboardData {
   weekEvents: WeekEvent[];
   weekOpenings: WeekOpening[];
   daybookEvents: DaybookEvent[];
-  draftResources: CalendarResource[];
   /** Every published assignment's due/opens dates, classroom-wide — the daybook's regular 'due'/'out' cards, for every teaching-team role. */
   coursework: DaybookCourseworkRow[];
   /** OWNER only; empty (not null, for the client's simpler prop shape) for TEACHER. */
@@ -119,7 +114,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   );
 
   const dataPromise = (async (): Promise<DashboardData> => {
-    const [weekEventsRaw, submissions, gradingProgressRaw, modules, recentlyViewed] =
+    const [weekEventsRaw, submissions, gradingProgressRaw, recentlyViewed] =
       await Promise.all([
         ClassmojiService.calendar
           .getClassroomCalendar(
@@ -137,7 +132,6 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
           ),
         ClassmojiService.gitRepoAssignment.findByClassroomId(classroom.id),
         ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
-        ClassmojiService.module.listModuleContentsForClassroom(classroom.id),
         // This viewer's own browsing history — not other people's data
         // outside View as, so no audit row there (Ship Runbook: "A user
         // reading their own state on a normal page load is not logged").
@@ -192,12 +186,6 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       location: 'location' in e ? (e.location ?? null) : null,
       resources: resourcesForEvent(e as CalendarEventWithLinks),
     }));
-
-    // Draft pages/slides not tied to any calendar event — every
-    // teaching-team role gets this (editable for OWNER/TEACHER here, but the
-    // same read regardless of role; ResourceLink itself draws the view/edit
-    // line).
-    const draftResources: CalendarResource[] = buildDraftResources(modules);
 
     // Every assignment, published or not — every teaching-team role needs
     // the published ones for the daybook's regular 'due'/'out' cards; only
@@ -295,7 +283,6 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       weekEvents,
       weekOpenings: [],
       daybookEvents,
-      draftResources,
       coursework,
       unpublishedSoon,
       gradingProgress,
@@ -399,7 +386,6 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                 repositories={[]}
                 isRepoOnly={false}
                 serverToday={d.serverToday}
-                draftResources={d.draftResources}
                 unpublishedSoon={isOwner ? d.unpublishedSoon : []}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">

@@ -5,7 +5,6 @@ import {
   IconCircleCheck,
   IconClipboardCheck,
   IconEyeOff,
-  IconFileText,
   IconFolder,
   IconLockOpen,
 } from '@tabler/icons-react';
@@ -37,8 +36,6 @@ interface DaybookSpineProps {
   /** The server's "today" as `YYYY-MM-DD`; only the first-render frame. */
   serverToday: string;
   resourceContext?: ResourceLinkContext;
-  /** Draft pages/slides not tied to any calendar event — see `DaybookContentCard`'s `drafts` kind. */
-  draftResources?: CalendarResource[];
   /** OWNER only — see `DaybookAssignmentCard`'s `unpublished` kind. */
   unpublishedSoon?: DaybookUnpublishedItem[];
 }
@@ -118,45 +115,19 @@ const ContentCardView = ({
     );
   }
 
-  if (card.kind === 'assessment') {
-    return (
-      <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
-        <span className={cardLabelClass('honey')}>
-          <IconClipboardCheck size={14} strokeWidth={2.5} />
-          Assessment
-        </span>
-        <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
-        <p className="text-xs text-ink-3">
-          {compactTime(card.startTime)}
-          {card.endTime ? `–${compactTime(card.endTime)}` : ''}
-          {card.location ? `, ${card.location}` : ''}
-        </p>
-      </Panel>
-    );
-  }
-
-  // 'drafts' — a persistent, un-dated card on today's row for every
-  // teaching-team member (view-only for ASSISTANT, editable for OWNER/TEACHER
-  // — ResourceLink itself already draws that line, same as for an event's
-  // own linked drafts).
+  // 'assessment' — the union's only other member.
   return (
     <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
-      <div className="flex items-center gap-1.5">
-        <IconFileText size={14} className="text-ink-3" strokeWidth={2} />
-        <h3 className="text-[0.8125rem] font-semibold text-ink-2">Drafts</h3>
-      </div>
-      <ul className="flex flex-col gap-[0.35rem]">
-        {card.items.map(resource => (
-          <li key={`${resource.kind}-${resource.id}`}>
-            <ResourceLink
-              resource={resource}
-              context={resourceContext}
-              variant="row"
-              textClassName="text-[0.76rem]"
-            />
-          </li>
-        ))}
-      </ul>
+      <span className={cardLabelClass('honey')}>
+        <IconClipboardCheck size={14} strokeWidth={2.5} />
+        Assessment
+      </span>
+      <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
+      <p className="text-xs text-ink-3">
+        {compactTime(card.startTime)}
+        {card.endTime ? `–${compactTime(card.endTime)}` : ''}
+        {card.location ? `, ${card.location}` : ''}
+      </p>
     </Panel>
   );
 };
@@ -366,7 +337,7 @@ const DaybookRowView = ({
                 ) : (
                   row.content.map(card => (
                     <ContentCardView
-                      key={card.kind === 'drafts' ? 'drafts' : `${card.kind}-${card.id}`}
+                      key={`${card.kind}-${card.id}`}
                       card={card}
                       resourceContext={resourceContext}
                     />
@@ -404,7 +375,6 @@ const DaybookSpine = ({
   isRepoOnly,
   serverToday,
   resourceContext = {},
-  draftResources = [],
   unpublishedSoon = [],
 }: DaybookSpineProps) => {
   // Same hydration-safety reasoning as WeeklyCalendarCard: "today" and every
@@ -422,7 +392,6 @@ const DaybookSpine = ({
     repositories,
     isRepoOnly,
     now,
-    draftResources,
     unpublishedSoon
   );
 

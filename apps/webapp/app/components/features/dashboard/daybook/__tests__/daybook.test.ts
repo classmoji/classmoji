@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import dayjs from 'dayjs';
 import type { StudentCourseworkRow } from '@classmoji/services';
-import type { CalendarResource } from '~/components/features/calendar/ResourceLink';
 import {
   buildDaybook,
   type DaybookEvent,
@@ -304,33 +303,6 @@ describe('buildDaybook — repo-only classes', () => {
   });
 });
 
-describe('buildDaybook — drafts card', () => {
-  const draftPage: CalendarResource = {
-    kind: 'page',
-    id: 'p1',
-    title: 'Week 3 notes',
-    is_draft: true,
-  };
-
-  it("puts a single drafts card on today's content column when draftResources is non-empty", () => {
-    const result = buildDaybook([], [], [], false, NOW, [draftPage]);
-    expect(findRow(result.rows, '2026-12-01').content).toEqual([
-      { kind: 'drafts', items: [draftPage] },
-    ]);
-  });
-
-  it('adds no drafts card when draftResources is empty (the default)', () => {
-    const result = buildDaybook([], [], [], false, NOW);
-    expect(result.rows[0].content).toEqual([]);
-  });
-
-  it("gives the drafts card's row a real row even with nothing else, since today always has one", () => {
-    const result = buildDaybook([], [], [], false, NOW, [draftPage]);
-    expect(result.rows).toHaveLength(1);
-    expect(result.rows[0].isToday).toBe(true);
-  });
-});
-
 describe('buildDaybook — unpublished card', () => {
   const item = (overrides: Partial<DaybookUnpublishedItem> = {}): DaybookUnpublishedItem => ({
     assignmentId: 'a1',
@@ -342,7 +314,7 @@ describe('buildDaybook — unpublished card', () => {
   });
 
   it('places an unpublished item on its own deadline row in the assignments column', () => {
-    const result = buildDaybook([], [], [], false, NOW, [], [item()]);
+    const result = buildDaybook([], [], [], false, NOW, [item()]);
     expect(findRow(result.rows, '2026-12-03').assignments).toEqual([
       {
         kind: 'unpublished',
@@ -363,7 +335,6 @@ describe('buildDaybook — unpublished card', () => {
       [],
       false,
       NOW,
-      [],
       [item({ deadline: '2026-12-04T09:00:00', reason: 'opening' })]
     );
     expect(findRow(result.rows, '2026-12-04').assignments).toEqual([
@@ -380,7 +351,7 @@ describe('buildDaybook — unpublished card', () => {
   });
 
   it('drops an unpublished item whose deadline has already passed', () => {
-    const result = buildDaybook([], [], [], false, NOW, [], [item({ deadline: '2026-11-30T23:59:00' })]);
+    const result = buildDaybook([], [], [], false, NOW, [item({ deadline: '2026-11-30T23:59:00' })]);
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0].assignments).toEqual([]);
   });
@@ -397,7 +368,6 @@ describe('buildDaybook — unpublished card', () => {
       [],
       false,
       NOW,
-      [],
       [item()]
     );
     const kinds = findRow(result.rows, '2026-12-03').assignments.map(a => a.kind);

@@ -22,31 +22,6 @@ export interface DaybookCourseworkRow {
   done?: boolean;
 }
 
-type ModuleContents = Awaited<
-  ReturnType<typeof ClassmojiService.module.listModuleContentsForClassroom>
->;
-
-/**
- * Draft pages/slides not tied to any calendar event — every teaching-team
- * role gets the same read (editable for OWNER/TEACHER, view-only for
- * ASSISTANT; ResourceLink itself draws the view/edit line), capped at 8.
- * Shared by admin.$class.dashboard and assistant.$class_.dashboard, which
- * otherwise built this identically from their own loaders.
- */
-export const buildDraftResources = (modules: ModuleContents): CalendarResource[] =>
-  modules
-    .flatMap(m => m.items)
-    .flatMap((item): CalendarResource[] => {
-      if (item.item_type === 'PAGE' && item.page?.is_draft) {
-        return [{ kind: 'page', id: item.page.id, title: item.page.title, is_draft: true }];
-      }
-      if (item.item_type === 'SLIDE' && item.slide?.is_draft) {
-        return [{ kind: 'slide', id: item.slide.id, title: item.slide.title, is_draft: true }];
-      }
-      return [];
-    })
-    .slice(0, 8);
-
 type ClassroomAssignments = Awaited<ReturnType<typeof ClassmojiService.assignment.listForClassroom>>;
 
 /**
@@ -117,18 +92,6 @@ export type DaybookContentCard =
       startTime: string | Date;
       endTime: string | Date | null;
       location: string | null;
-    }
-  | {
-      /**
-       * Draft pages/slides not tied to any calendar event — a staff-only
-       * persistent card on today's row, so every teaching-team member has one
-       * place to find a draft worth finishing. `items` reuses
-       * `CalendarResource` (`is_draft: true`) so `ResourceLink` can render each
-       * one exactly as it already does for an event's linked drafts — editable
-       * for OWNER/TEACHER, view-only for ASSISTANT, with no change to either.
-       */
-      kind: 'drafts';
-      items: CalendarResource[];
     };
 
 export type DaybookAssignmentCard =
@@ -215,8 +178,6 @@ export const buildDaybook = (
   /** No published assignment exists at all — the class runs on repositories alone. */
   isRepoOnly: boolean,
   now: Dayjs = dayjs(),
-  /** Draft pages/slides not tied to any calendar event — see `DaybookContentCard`'s `drafts` kind. Empty for a viewer with no draft-content card (a student, or a staff viewer with none to show). */
-  draftResources: CalendarResource[] = [],
   /** OWNER only — see `DaybookAssignmentCard`'s `unpublished` kind. */
   unpublishedSoon: DaybookUnpublishedItem[] = []
 ): DaybookResult => {
@@ -303,12 +264,6 @@ export const buildDaybook = (
         href: repo.url,
       }))
     );
-  }
-
-  // Not tied to any date of their own — always on today's row, for whichever
-  // teaching-team roles get a non-empty list (see each field's own doc above).
-  if (draftResources.length > 0) {
-    rowFor(today).content.push({ kind: 'drafts', items: draftResources });
   }
 
   unpublishedSoon.forEach(item => {

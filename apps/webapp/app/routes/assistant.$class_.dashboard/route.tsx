@@ -11,16 +11,12 @@ import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import PageTitle from '~/components/ui/display/PageTitle';
 import { needsAttention } from '~/utils/gradingNeedsAttention';
 import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
-import {
-  resourcesForEvent,
-  type CalendarResource,
-} from '~/components/features/calendar/ResourceLink';
+import { resourcesForEvent } from '~/components/features/calendar/ResourceLink';
 import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
 import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
 import {
   buildCourseworkRows,
-  buildDraftResources,
   type DaybookCourseworkRow,
   type DaybookEvent,
 } from '~/components/features/dashboard/daybook/daybook';
@@ -37,7 +33,6 @@ interface DashboardData {
   weekEvents: WeekEvent[];
   weekOpenings: WeekOpening[];
   daybookEvents: DaybookEvent[];
-  draftResources: CalendarResource[];
   /** Every published assignment's due/opens dates, classroom-wide — the daybook's regular 'due'/'out' cards. */
   coursework: DaybookCourseworkRow[];
   queue: GradingQueueItem[];
@@ -114,12 +109,6 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
       location: 'location' in e ? (e.location ?? null) : null,
       resources: resourcesForEvent(e as CalendarEventWithLinks),
     }));
-
-    // Draft pages/slides not tied to any calendar event — every
-    // teaching-team role gets this (view-only here; editable for OWNER/
-    // TEACHER), since it's pure discovery, not a new capability.
-    const modules = await ClassmojiService.module.listModuleContentsForClassroom(classroom.id);
-    const draftResources: CalendarResource[] = buildDraftResources(modules);
 
     const coursework: DaybookCourseworkRow[] = buildCourseworkRows(allAssignments, {
       rolePrefix,
@@ -230,7 +219,6 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
       weekEvents,
       weekOpenings: [],
       daybookEvents,
-      draftResources,
       coursework,
       queue,
       recentlyViewed,
@@ -286,7 +274,6 @@ const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {
                 repositories={[]}
                 isRepoOnly={false}
                 serverToday={d.serverToday}
-                draftResources={d.draftResources}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
                 <RecentlyViewedCard items={d.recentlyViewed} />
