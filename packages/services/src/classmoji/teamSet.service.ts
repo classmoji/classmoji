@@ -505,9 +505,9 @@ export type CreateFailureReason =
  * longer exists. `not_in_classroom`: they are no longer a member of the
  * classroom. `github_user_not_found`: GitHub has no such user (or refused them
  * as unknown). `provider_error` / `db_error`: the GitHub call or the
- * membership write failed. `no_login` (the account had no GitHub login) is no
- * longer written, since a member with none is put on the team in Classmoji
- * only; creates stored before still carry it.
+ * membership write failed. `no_login` (the account had no GitHub login) is
+ * read, never written: a member with no GitHub login is put on the team in
+ * Classmoji only.
  */
 export type CreateMemberFailureReason =
   | 'no_login'
