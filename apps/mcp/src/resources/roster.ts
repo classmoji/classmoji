@@ -30,6 +30,13 @@
  *   (`ltiBlock`), each with whether they are still enrolled (a removal not
  *   finished). roster_block_lift lets one back in.
  *
+ *   Paged, since an LMS course can enrol thousands: at most `limit` students
+ *   (ROSTER_PAGE_DEFAULT, at most ROSTER_PAGE_MAX) in user id order, after
+ *   the `cursor` (the previous page's `next_cursor`, a user id), read with a
+ *   keyset in the query. `count` is the classroom's total; `next_cursor` is
+ *   null on the last page; `removed_students` comes with the first page only.
+ *   The resource reads the first page; get_roster takes `cursor` and `limit`.
+ *
  * teams (any member):
  *   Web reality: admin.$class.teams (OWNER) returns members in the staff
  *   view of a user (id, name, avatar, email, school id); the student team view (student.$class.repos_.$repo.team) narrows to
@@ -62,30 +69,58 @@ interface RosterRow {
   comment?: string | null;
 }
 
+/** Students per roster page, unless the caller asks for fewer or more. */
+export const ROSTER_PAGE_DEFAULT = 200;
+/** The most students one roster page holds. */
+export const ROSTER_PAGE_MAX = 500;
+
+/** The page size a `limit` variable asks for, within 1…ROSTER_PAGE_MAX. */
+const pageSize = (limit: string | undefined): number => {
+  const n = Number(limit);
+  return Number.isInteger(n) && n > 0 ? Math.min(n, ROSTER_PAGE_MAX) : ROSTER_PAGE_DEFAULT;
+};
+
 export const rosterResource: ResourceDefinition = {
   name: 'roster',
   uriTemplate: 'classmoji://{org}/{slug}/roster',
   title: 'Student roster',
   description:
-    'Students enrolled in the classroom (teaching team only). OWNER additionally sees contact ' +
-    'fields and removed_students; OWNER and TEACHER see each letter_grade override and private ' +
-    'staff comment.',
+    'Students enrolled in the classroom (teaching team only), the first page of ' +
+    `${ROSTER_PAGE_DEFAULT} in user id order (get_roster pages on with next_cursor); count is ` +
+    'the total. OWNER additionally sees contact fields and removed_students; OWNER and TEACHER ' +
+    'see each letter_grade override and private staff comment.',
   scope: 'read',
   roles: TEACHING_TEAM,
   auditRead: { resourceType: 'STUDENT_ROSTER' },
-  handler: async (_vars, ctx) => {
+  handler: async (vars, ctx) => {
     const { classroomId, role } = classroomCtx(ctx);
-    const students = (await ClassmojiService.classroomMembership.findUsersByRole(
-      classroomId,
-      'STUDENT'
-    )) as RosterRow[];
+    const cursor = vars.cursor || null;
+    const limit = pageSize(vars.limit);
+    // One row past the page says whether another follows.
+    const [rows, total] = await Promise.all([
+      ClassmojiService.classroomMembership.findUsersByRole(
+        classroomId,
+        'STUDENT',
+        {},
+        {
+          take: limit + 1,
+          after: cursor,
+        }
+      ) as Promise<RosterRow[]>,
+      ClassmojiService.classroomMembership.countByRole(classroomId, 'STUDENT'),
+    ]);
+    const students = rows.slice(0, limit);
+    const nextCursor = rows.length > limit ? (students.at(-1)?.id ?? null) : null;
 
     const isOwner = role === 'OWNER';
     // The gradebook's tier (requireClassroomStaff): OWNER and TEACHER.
     const seesGradeFields = role === 'OWNER' || role === 'TEACHER';
-    const removed = isOwner ? await ClassmojiService.ltiBlock.listBlockedForOwner(classroomId) : [];
+    // With the first page only: one list for the whole roster.
+    const removed =
+      isOwner && !cursor ? await ClassmojiService.ltiBlock.listBlockedForOwner(classroomId) : [];
     return {
-      count: students.length,
+      count: total,
+      next_cursor: nextCursor,
       students: students.map(s => ({
         ...publicUser(s),
         is_grader: s.is_grader,
@@ -102,7 +137,7 @@ export const rosterResource: ResourceDefinition = {
             }
           : {}),
       })),
-      ...(isOwner
+      ...(isOwner && !cursor
         ? {
             removed_students: removed.map(r => ({
               user_id: r.userId,

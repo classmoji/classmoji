@@ -24,11 +24,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ResourceDefinition, ToolContext } from '../../mcp/registry.ts';
 
 const findUsersByRole = vi.fn();
+const countByRole = vi.fn();
 const teamFindByClassroomId = vi.fn();
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => findUsersByRole(...a) },
+    classroomMembership: {
+      findUsersByRole: (...a: unknown[]) => findUsersByRole(...a),
+      countByRole: (...a: unknown[]) => countByRole(...a),
+    },
     team: { findByClassroomId: (...a: unknown[]) => teamFindByClassroomId(...a) },
     // The OWNER's removed students (pinned by tools/__tests__/rosterBlockLift.test.ts).
     ltiBlock: { listBlockedForOwner: async () => [] },
@@ -115,6 +119,8 @@ beforeEach(() => {
   findUsersByRole.mockReset();
   teamFindByClassroomId.mockReset();
   findUsersByRole.mockResolvedValue([STUDENT_ROW]);
+  countByRole.mockReset();
+  countByRole.mockResolvedValue(1);
 });
 
 // ─── roster: teaching-team read, OWNER-only fields ───────────────────────────
@@ -138,6 +144,25 @@ describe('roster resource', () => {
       letter_grade: 'A-',
       comment: 'strong on recursion',
     });
+  });
+
+  it('reads the first page by keyset, with the total and no next page', async () => {
+    countByRole.mockResolvedValue(1);
+    const payload = await read<{ count: number; next_cursor: string | null }>(
+      rosterResource,
+      ctxFor('ASSISTANT', 'assistant-1')
+    );
+    expect(findUsersByRole).toHaveBeenCalledWith(
+      'class-1',
+      'STUDENT',
+      {},
+      {
+        take: 201,
+        after: null,
+      }
+    );
+    expect(countByRole).toHaveBeenCalledWith('class-1', 'STUDENT');
+    expect(payload).toMatchObject({ count: 1, next_cursor: null });
   });
 
   it('gives a TEACHER the grade fields but not the contact fields (absent, not null)', async () => {

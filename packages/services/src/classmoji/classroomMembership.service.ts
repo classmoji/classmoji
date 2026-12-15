@@ -873,23 +873,30 @@ export const shouldRemoveFromGitOrg = async (
 export const findUsersByRole = async (
   classroomId: string,
   role: Role,
-  filters: Prisma.ClassroomMembershipWhereInput = {}
+  filters: Prisma.ClassroomMembershipWhereInput = {},
+  /**
+   * One page instead of everyone: at most `take` rows in user id order,
+   * after the user id `after` when given (keyset paging, so a page costs the
+   * same however deep it is). Without it, every row in name order.
+   */
+  page?: { take: number; after?: string | null }
 ) => {
   const provider = await findClassroomGitProvider(classroomId);
+  const orderBy: Prisma.ClassroomMembershipOrderByWithRelationInput = page
+    ? { user_id: 'asc' }
+    : { user: { name: 'asc' } };
   const memberships = await getPrisma().classroomMembership.findMany({
     where: {
       classroom_id: classroomId,
       role,
       ...filters,
+      ...(page?.after ? { user_id: { gt: page.after } } : {}),
     },
     include: {
       user: { select: USER_STAFF_VIEW_SELECT },
     },
-    orderBy: {
-      user: {
-        name: 'asc',
-      },
-    },
+    orderBy,
+    take: page?.take,
   });
 
   return memberships.map(
@@ -905,6 +912,10 @@ export const findUsersByRole = async (
     })
   );
 };
+
+/** How many members of a classroom hold `role`: one count, whatever their number. */
+export const countByRole = async (classroomId: string, role: Role): Promise<number> =>
+  getPrisma().classroomMembership.count({ where: { classroom_id: classroomId, role } });
 
 /**
  * Get users holding ANY of several roles in a classroom.

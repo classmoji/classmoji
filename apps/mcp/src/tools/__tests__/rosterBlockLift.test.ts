@@ -6,7 +6,9 @@
  *   - the OWNER's lift goes through the service with the resolved classroom
  *     and their actor; a user with no block here answers as not found;
  *   - `get_roster` lists the blocked students to the OWNER only, never to a
- *     TEACHER (who never has the service read).
+ *     TEACHER (who never has the service read), and with the first page only;
+ *   - `get_roster` pages: `limit` and `cursor` reach the keyset read, the
+ *     answer carries `next_cursor` and the classroom's total.
  */
 
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
@@ -44,6 +46,7 @@ vi.mock('@classmoji/services', () => ({
       findByClassroomAndUser: (...a: unknown[]) => mocks.findByClassroomAndUser(...a),
       rolesInClassroom: (...a: unknown[]) => mocks.rolesInClassroom(...a),
       findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a),
+      countByRole: async () => 5,
     },
     ltiBlock: {
       liftBlock: (...a: unknown[]) => mocks.liftBlock(...a),
@@ -140,7 +143,10 @@ async function call(v: Viewer, name: string, args: Record<string, unknown>) {
       isError?: boolean;
       content: Array<{ text: string }>;
     };
-    return { isError: result.isError, json: JSON.parse(result.content[0].text) };
+    const text = result.content[0].text;
+    // An argument refused before the tool ran answers in plain text.
+    const json = text.startsWith('{') ? JSON.parse(text) : text;
+    return { isError: result.isError, json };
   } finally {
     await client.close();
   }
@@ -264,5 +270,72 @@ describe('get_roster: removed students', () => {
     expect(isError).toBeFalsy();
     expect(json).not.toHaveProperty('removed_students');
     expect(mocks.listBlockedForOwner).not.toHaveBeenCalled();
+  });
+
+  it('lists them with the first page only', async () => {
+    const { json } = await call(viewer(OWNER), 'get_roster', {
+      classroom: 'org/x',
+      cursor: 'student-2',
+    });
+    expect(json).not.toHaveProperty('removed_students');
+    expect(mocks.listBlockedForOwner).not.toHaveBeenCalled();
+  });
+});
+
+describe('get_roster: pages', () => {
+  const ROWS = ['s-1', 's-2', 's-3', 's-4', 's-5'].map(id => ({
+    id,
+    name: id,
+    login: null,
+    is_grader: false,
+    has_accepted_invite: true,
+  }));
+  beforeEach(() => {
+    mocks.findUsersByRole.mockImplementation(
+      async (_c: string, _r: string, _f: unknown, page: { take: number; after: string | null }) =>
+        ROWS.filter(r => !page.after || r.id > page.after).slice(0, page.take)
+    );
+  });
+
+  it('reads one page by keyset and says where the next starts', async () => {
+    const first = await call(viewer('teacher-x'), 'get_roster', { classroom: 'org/x', limit: 2 });
+    expect(mocks.findUsersByRole).toHaveBeenCalledWith(
+      'class-x',
+      'STUDENT',
+      {},
+      { take: 3, after: null }
+    );
+    expect(first.json.students.map((s: { id: string }) => s.id)).toEqual(['s-1', 's-2']);
+    expect(first.json.next_cursor).toBe('s-2');
+    // The classroom's total, not the page's.
+    expect(first.json.count).toBe(5);
+
+    const last = await call(viewer('teacher-x'), 'get_roster', {
+      classroom: 'org/x',
+      limit: 2,
+      cursor: 's-4',
+    });
+    expect(last.json.students.map((s: { id: string }) => s.id)).toEqual(['s-5']);
+    expect(last.json.next_cursor).toBe(null);
+  });
+
+  it('reads the default page size without a limit, and refuses one past the most', async () => {
+    await call(viewer('teacher-x'), 'get_roster', { classroom: 'org/x' });
+    expect(mocks.findUsersByRole).toHaveBeenCalledWith(
+      'class-x',
+      'STUDENT',
+      {},
+      { take: 201, after: null }
+    );
+    const { isError, json } = await call(viewer('teacher-x'), 'get_roster', {
+      classroom: 'org/x',
+      limit: 501,
+    });
+    expect(isError).toBe(true);
+    expect(json).toMatch(/limit/);
+  });
+
+  it('keeps its description under the client limit', () => {
+    expect(Buffer.byteLength(getRosterTool.description, 'utf8')).toBeLessThan(1500);
   });
 });

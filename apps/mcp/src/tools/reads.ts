@@ -50,7 +50,12 @@ import {
 import { orgGit, orgProvider, type SubmissionLike } from '../resources/shape.ts';
 import { meResource } from '../resources/me.ts';
 import { classroomInfoResource } from '../resources/classroomInfo.ts';
-import { rosterResource, teamsResource } from '../resources/roster.ts';
+import {
+  ROSTER_PAGE_DEFAULT,
+  ROSTER_PAGE_MAX,
+  rosterResource,
+  teamsResource,
+} from '../resources/roster.ts';
 import { reposResource, gradesMineResource, GRADES_MINE_DESCRIPTION } from '../resources/repos.ts';
 import {
   feedbackSetIds,
@@ -177,12 +182,34 @@ export const getRosterTool = mirrorResourceTool({
   name: 'get_roster',
   title: 'Get student roster',
   description:
-    'Students enrolled in the classroom (teaching team only). OWNER additionally sees contact ' +
-    'fields (email, school_id) and removed_students (user_id, name, removed_at, still_enrolled: ' +
-    'students whose removal blocks their LMS launches here; roster_block_lift lets one back in). ' +
+    'Students enrolled in the classroom (teaching team only), one page at a time in user id ' +
+    `order: up to \`limit\` (default ${ROSTER_PAGE_DEFAULT}, at most ${ROSTER_PAGE_MAX}); pass ` +
+    "the answer's next_cursor as `cursor` for the next page (null on the last). count is the " +
+    'total. OWNER additionally sees contact ' +
+    'fields (email, school_id) and, on the first page, removed_students (user_id, name, ' +
+    'removed_at, still_enrolled: students whose removal blocks their LMS launches here; ' +
+    'roster_block_lift lets one back in). ' +
     'OWNER and TEACHER also see each letter_grade override and ' +
     'comment, the private staff note (set with student_grade_update); assistants see identity + ' +
     'grader/invite flags only.',
+  extraInput: {
+    cursor: z
+      .string()
+      .max(64)
+      .optional()
+      .describe("The previous page's next_cursor; omit for the first page"),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(ROSTER_PAGE_MAX)
+      .optional()
+      .describe(`Students per page (default ${ROSTER_PAGE_DEFAULT})`),
+  },
+  buildVars: args => ({
+    ...(typeof args.cursor === 'string' && args.cursor ? { cursor: args.cursor } : {}),
+    ...(typeof args.limit === 'number' ? { limit: String(args.limit) } : {}),
+  }),
 });
 
 export const listTeamsTool = mirrorResourceTool({

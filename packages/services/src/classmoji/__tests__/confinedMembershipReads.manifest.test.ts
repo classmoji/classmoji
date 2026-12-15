@@ -82,6 +82,7 @@ const READERS = [
   'shouldRemoveFromGitOrg',
   'findUsersByRole',
   'findUsersByRoles',
+  'countByRole',
   'isMember',
   'rolesInClassroom',
   'studentsInClassroomByIds',

@@ -18,6 +18,8 @@
  * - `repository.setPublished` with `notify: 'students_with_git_login'` (the
  *   release job) notifies the accepted student with a git login only; by
  *   default every accepted student, learners included.
+ * - `findUsersByRole` with a page reads the roster by keyset, every student
+ *   once and none of classroom Y's; `countByRole` is the total.
  * - `countStudentsWithoutGitLogin` counts a Gitlab classroom's students with a
  *   git account but none on its server; learners are not counted.
  */
@@ -265,6 +267,31 @@ describe.skipIf(!RUN_DB_SUITES)('students with no git login (integration)', () =
     } finally {
       await prisma.notification.deleteMany({ where: { resource_id: fx.X.repositoryId } });
     }
+  });
+
+  it('findUsersByRole pages the roster by keyset, in this classroom only', async () => {
+    const total = await classroomMembership.countByRole(fx.X.id, 'STUDENT');
+    expect(total).toBe(LEARNERS + 2);
+    const seen: string[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const rows = await classroomMembership.findUsersByRole(
+        fx.X.id,
+        'STUDENT',
+        {},
+        {
+          take: 101,
+          after,
+        }
+      );
+      const page = rows.slice(0, 100);
+      seen.push(...page.map(row => row.id));
+      if (rows.length <= 100) break;
+      after = page.at(-1)!.id;
+    }
+    expect(seen).toHaveLength(total);
+    expect(new Set(seen).size).toBe(total);
+    expect(seen).not.toContain(fx.Y.studentId);
   });
 
   it('countStudentsWithoutGitLogin counts no learner on a Github classroom', async () => {
