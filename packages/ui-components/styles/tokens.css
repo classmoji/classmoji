@@ -88,6 +88,11 @@
 
   /* Flat page background (no gradients). */
   --bg-page: #fafaf9;
+  /* A sunken/nested step of --bg-page, for a recessed surface that should
+     echo the page's own warmth rather than read as plain gray (e.g.
+     SegmentedControl's track). Light: exactly today's bg-stone-100 look.
+     Dark: see .dark below — eyeballed live against two other candidates. */
+  --bg-page-over: #f5f5f4;
 
   /* 2026-12-08: matched exactly to antd's own green Tag preset (outlined
      variant — green-1/green-3/green-6 from @ant-design/colors), per the
@@ -218,6 +223,11 @@ html[data-theme='dark'] {
   --chip-neutral-ink: #a4a9b8;
   /* Flat page background (no gradients). */
   --bg-page: #0a0d17;
+  /* Same value as --panel-tint dark — eyeballed live against the other two
+     candidates (--sidebar dark #121521, --panel-hover dark #1e2232) and
+     picked on purpose, reusing an already-vetted dark value rather than
+     inventing one. */
+  --bg-page-over: #1c2030;
   --accent-soft: #23204a;
   --accent-soft-2: #2e2a5e;
   --accent-ink: #b7b0ff;

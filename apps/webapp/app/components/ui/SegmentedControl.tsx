@@ -37,8 +37,8 @@ export interface SegmentedControlProps<K extends string = string> {
 }
 
 const WRAPPER_BASE: Record<'tabs' | 'toggle', string> = {
-  tabs: 'flex gap-1 p-1 rounded-lg bg-stone-100 dark:bg-neutral-800',
-  toggle: 'inline-flex gap-1 p-1 rounded-lg bg-stone-100 dark:bg-neutral-900',
+  tabs: 'flex gap-1 p-1 rounded-lg bg-page-over',
+  toggle: 'inline-flex gap-1 p-1 rounded-lg bg-page-over',
 };
 
 const SEGMENT_BASE: Record<'tabs' | 'toggle', string> = {
@@ -49,12 +49,12 @@ const SEGMENT_BASE: Record<'tabs' | 'toggle', string> = {
 
 const SEGMENT_ACTIVE: Record<'tabs' | 'toggle', string> = {
   tabs: 'bg-white dark:bg-neutral-900 text-ink-1 ring-1 ring-line',
-  toggle: 'bg-white dark:bg-neutral-800 text-gray-900 dark:text-gray-100 shadow-sm',
+  toggle: 'bg-white dark:bg-neutral-800 text-ink-0 shadow-sm',
 };
 
 const SEGMENT_INACTIVE: Record<'tabs' | 'toggle', string> = {
   tabs: 'text-ink-2 hover:text-ink-1',
-  toggle: 'text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100',
+  toggle: 'text-ink-3 hover:text-ink-1',
 };
 
 const SegmentedControl = <K extends string = string>({

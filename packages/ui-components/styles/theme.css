@@ -68,6 +68,9 @@
   --color-danger: var(--danger);
   --color-danger-hover: var(--danger-hover);
 
+  /* A sunken/nested step of --bg-page (tokens.css) — bg-page-over */
+  --color-page-over: var(--bg-page-over);
+
   /* Accent palettes — exposed as Tailwind utilities (bg-mint, text-amber-ink, etc.) */
   --color-mint: var(--mint);
   --color-mint-soft: var(--mint-soft);
