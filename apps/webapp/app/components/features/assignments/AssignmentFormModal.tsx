@@ -288,7 +288,7 @@ const AssignmentFormModal = ({
   // which plays no part in it.
   const showsRepoName = isRepoCreate && repoSource === 'new';
   const repoNamePreview = showsRepoName ? (
-    <div className="mt-2 flex w-fit flex-wrap items-center gap-2 rounded-lg bg-stone-100 dark:bg-neutral-800 px-3 py-2">
+    <div className="mt-2 flex w-fit flex-wrap items-center gap-2 rounded-lg bg-page-over px-3 py-2">
       <IconArrowRight size={14} className="text-ink-3" aria-hidden />
       <span className="text-sm text-ink-3">{isTeam ? 'Each team gets' : 'Each student gets'}</span>
       <code className="rounded-md bg-stone-200/70 dark:bg-neutral-700 px-2 py-0.5 text-sm text-ink-1">

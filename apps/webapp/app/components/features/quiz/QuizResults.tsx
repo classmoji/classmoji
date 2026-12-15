@@ -218,7 +218,7 @@ function QuizResults({
               <Space
                 size="small"
                 wrap
-                className="cursor-help rounded-md border border-stone-100 bg-stone-50 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-800"
+                className="cursor-help rounded-md border border-line bg-page-over px-3 py-2"
               >
                 <Text type="secondary" style={{ fontSize: 13, marginRight: 4 }}>
                   <ClockCircleOutlined style={{ marginRight: 4 }} />

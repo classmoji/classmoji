@@ -121,7 +121,7 @@ const UsageTable = ({ usage }: { usage: UsageView }) => {
               <td className="px-3 py-2 whitespace-nowrap text-ink-1">{week.label}</td>
               <td className="px-3 py-2 min-w-40">
                 <div className="flex items-center gap-2">
-                  <div className="h-2 flex-1 rounded-full bg-stone-100 dark:bg-neutral-800">
+                  <div className="h-2 flex-1 rounded-full bg-bar-track">
                     <div
                       className="h-2 rounded-full"
                       style={{
@@ -166,7 +166,7 @@ const MaterialList = ({
     );
   }
   return (
-    <ul className="divide-y divide-stone-100 dark:divide-neutral-800">
+    <ul className="divide-y divide-line">
       {rows.map(row => (
         <li key={row.key} className="flex items-baseline justify-between gap-3 py-2 text-sm">
           <span className="min-w-0 truncate text-ink-1">
@@ -212,13 +212,13 @@ const ReviewList = ({ rows, rating }: { rows: ReviewRowView[]; rating: 'UP' | 'D
     return <EmptyState title={rating === 'DOWN' ? 'No 👎 answers' : 'No 👍 answers'} />;
   }
   return (
-    <ul className="divide-y divide-stone-100 dark:divide-neutral-800" data-testid="ask-moji-review">
+    <ul className="divide-y divide-line" data-testid="ask-moji-review">
       {rows.map(row => (
         <li key={row.feedbackId}>
           <Link
             to={{ pathname: row.feedbackId, search }}
             preventScrollReset
-            className="block rounded-lg px-2 py-3 -mx-2 hover:bg-stone-50 dark:hover:bg-neutral-800/60"
+            className="block rounded-lg px-2 py-3 -mx-2 row-hover"
           >
             <div className="line-clamp-2 text-sm text-ink-1">{row.question}</div>
             {row.answerPreview && (

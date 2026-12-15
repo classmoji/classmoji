@@ -281,7 +281,7 @@ const StepBasicInfo = ({
                 />
               ) : (
                 <>
-                  <code className="bg-stone-100 dark:bg-neutral-800 px-2 py-1 rounded">
+                  <code className="bg-page-over px-2 py-1 rounded">
                     <span className="text-ink-3">{selectedOrgLogin}/</span>
                     <span className="font-semibold text-ink-0">{effectiveContentRepo}</span>
                   </code>

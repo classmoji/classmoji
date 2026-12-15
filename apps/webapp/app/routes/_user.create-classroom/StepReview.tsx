@@ -196,7 +196,7 @@ const StepReview = ({
           {contentRepoName && (
             <div className="flex justify-between">
               <span className="text-gray-500">Content repo</span>
-              <code className="bg-stone-100 dark:bg-neutral-800 text-ink-1 px-2 py-0.5 rounded text-sm">
+              <code className="bg-page-over text-ink-1 px-2 py-0.5 rounded text-sm">
                 {contentRepoName}
               </code>
             </div>

@@ -131,7 +131,7 @@ const AdminTokensNew = ({ loaderData }: Route.ComponentProps) => {
         requiredMark={false}
       >
         {/* Gmail-style header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3 bg-stone-50 dark:bg-neutral-800/60 border-b border-line">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 bg-page-over border-b border-line">
           <span className="text-sm font-semibold text-ink-0">Assign Extension Tokens</span>
           <ModalCloseButton onClick={close} />
         </div>
@@ -225,7 +225,7 @@ const AdminTokensNew = ({ loaderData }: Route.ComponentProps) => {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-stone-50/60 dark:bg-neutral-800/40">
+        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-page-over">
           <Button onClick={close} type="text" disabled={isLoading}>
             Discard
           </Button>

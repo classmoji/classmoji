@@ -744,7 +744,7 @@ const FormModule = ({
             container: { padding: 0, borderRadius: 16, overflow: 'hidden', maxWidth: '90vw' },
           }}
         >
-          <div className="flex items-center justify-between gap-3 px-5 py-3 bg-stone-50 dark:bg-neutral-800/60 border-b border-line">
+          <div className="flex items-center justify-between gap-3 px-5 py-3 bg-page-over border-b border-line">
             <span className="text-sm font-semibold text-ink-0">
               {editingTestIndex === null ? 'Add autograding test' : 'Edit autograding test'}
             </span>
@@ -755,7 +755,7 @@ const FormModule = ({
             <FormAutogradingTest value={editingTest} onChange={setEditingTest} />
           </div>
 
-          <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-stone-50/60 dark:bg-neutral-800/40">
+          <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-page-over">
             <AntButton type="text" onClick={closeAgModal}>
               Discard
             </AntButton>

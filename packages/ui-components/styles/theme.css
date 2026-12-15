@@ -71,6 +71,21 @@
   /* A sunken/nested step of --bg-page (tokens.css) — bg-page-over */
   --color-page-over: var(--bg-page-over);
 
+  /* Progress-bar track (tokens.css) — previously used only via raw CSS/
+     var(--bar-track); exposed as a utility for the two real progress bars
+     that were hand-rolling a literal gray track instead. */
+  --color-bar-track: var(--bar-track);
+
+  /* Neutral chip hue (tokens.css) — previously only reachable via the raw
+     .chip-neutral/.pill-neutral CSS classes; exposed for the first real
+     call site that wants it as a plain utility rather than through Chip/
+     Pill (TeamThumbnailView's initials-fallback circle — "not active /
+     default", the same meaning DESIGN.md's hue table already gives this
+     family). */
+  --color-chip-neutral-bg: var(--chip-neutral-bg);
+  --color-chip-neutral-border: var(--chip-neutral-border);
+  --color-chip-neutral-ink: var(--chip-neutral-ink);
+
   /* Accent palettes — exposed as Tailwind utilities (bg-mint, text-amber-ink, etc.) */
   --color-mint: var(--mint);
   --color-mint-soft: var(--mint-soft);
