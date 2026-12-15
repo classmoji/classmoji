@@ -2081,6 +2081,38 @@ describe.skipIf(!DATABASE_URL)(
         where: { action: 'sign_up.unverified_reset', target_id: userId },
       });
 
+    it('answers with a user of the same shape as a new address gets', async () => {
+      const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+      const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+      const PER_ACCOUNT = ['id', 'name', 'email', 'createdAt', 'updatedAt'];
+      const bodies = [{}, { image: 'https://pictures.example.org/c.png', school_id: 'F00003' }];
+      for (const [i, extra] of bodies.entries()) {
+        const taken = `a2-shape-taken-${i}@example.org`;
+        expect((await signUp(taken, 'first-password-1', extra)).status).toBe(200);
+
+        const fresh = await signUp(`a2-shape-new-${i}@example.org`, 'some-password-1', extra);
+        const repeat = await signUp(taken, 'some-password-1', extra);
+        expect(repeat.status).toBe(fresh.status);
+        const [a, b] = [await fresh.json(), await repeat.json()];
+
+        expect(Object.keys(b)).toEqual(Object.keys(a));
+        expect(b.token).toBe(a.token);
+        // Same fields in the same order, the same values but for the account's own.
+        expect(Object.keys(b.user)).toEqual(Object.keys(a.user));
+        const shared = (u: Record<string, unknown>) =>
+          Object.fromEntries(Object.entries(u).filter(([k]) => !PER_ACCOUNT.includes(k)));
+        expect(shared(b.user)).toEqual(shared(a.user));
+        for (const user of [a.user, b.user]) {
+          expect(user.id).toMatch(UUID);
+          expect(user.name).toBe('Someone');
+          expect(user.createdAt).toMatch(ISO);
+          expect(user.updatedAt).toMatch(ISO);
+        }
+        expect(a.user.email).toBe(`a2-shape-new-${i}@example.org`);
+        expect(b.user.email).toBe(taken);
+      }
+    });
+
     it('a repeated sign-up removes the first password', async () => {
       const email = 'a2-first@example.org';
       expect((await signUp(email, 'first-password-1')).status).toBe(200);

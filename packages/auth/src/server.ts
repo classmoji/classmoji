@@ -1567,6 +1567,20 @@ export const auth = betterAuth({
     onExistingUserSignUp: async ({ user }) => {
       await resetUnverifiedPasswordAccount(user);
     },
+    // The sign-up answer has the same shape for every address: for one that
+    // already has an account, better-auth builds the user it returns from
+    // schema defaults, which leave out the admin plugin's role (set by its
+    // create hook). These are the values and the field order a new account
+    // gets: core fields, the admin plugin's, `user.additionalFields`, then id.
+    customSyntheticUser: ({ coreFields, additionalFields, id }) => ({
+      ...coreFields,
+      role: "user",
+      banned: false,
+      banReason: null,
+      banExpires: null,
+      ...additionalFields,
+      id,
+    }),
   },
   emailVerification: {
     // Codes go through the emailOTP plugin (it overrides the default link
