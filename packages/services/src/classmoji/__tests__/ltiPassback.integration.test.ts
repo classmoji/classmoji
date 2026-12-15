@@ -254,7 +254,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
     lab: { assignmentId: string; repositoryId: string },
     owner: { studentId?: string; teamId?: string },
     emojis: string[],
-    over: { closedAt?: Date; classroomId?: string } = {}
+    over: { closedAt?: Date; classroomId?: string; id?: string; createdAt?: Date } = {}
   ) {
     const tag = next();
     const gitRepo = await db.gitRepo.create({
@@ -275,6 +275,8 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
         assignment_id: lab.assignmentId,
         closed_at: over.closedAt ?? null,
         status: over.closedAt ? 'CLOSED' : 'OPEN',
+        ...(over.id ? { id: over.id } : {}),
+        ...(over.createdAt ? { created_at: over.createdAt } : {}),
       },
     });
     for (const emoji of emojis) {
@@ -797,7 +799,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect((await stored(ta.id)).last_score_sent).toBeNull();
     });
 
-    it('a page whose body cannot be read posts nothing, never complete', async () => {
+    it('a page with no body posts nothing, never complete; a failed read throws for a retry', async () => {
       const p = await page();
       const a = await student('page-unreadable');
       const t = await target(a, { pageId: p });
@@ -806,13 +808,14 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(await run({ pageId: p, userId: a }, { loadBlocks: none })).toEqual([
         { targetId: t.id, result: 'skipped', reason: 'unreadable' },
       ]);
-      // A read that fails (a 5xx, a body that is not JSON).
+      // A read that fails (a 5xx, a body that is not JSON) throws, so the
+      // task's retry reads it again.
       const failing = vi.fn(async () => {
         throw new Error('GitHub answered 502');
       });
-      expect(await run({ pageId: p, userId: a }, { loadBlocks: failing })).toEqual([
-        { targetId: t.id, result: 'skipped', reason: 'unreadable' },
-      ]);
+      await expect(run({ pageId: p, userId: a }, { loadBlocks: failing })).rejects.toBeInstanceOf(
+        passback.PageReadError
+      );
       expect(post).not.toHaveBeenCalled();
       expect((await stored(t.id)).last_score_sent).toBeNull();
     });
@@ -1857,6 +1860,37 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(mine()).toEqual(new Set([`${repo.assignmentId}:${m1}`, `${repo.assignmentId}:${m2}`]));
     });
 
+    it('two submissions made at the same moment: the deadline run reads the one the sync scores (lowest id)', async () => {
+      const repo = await lab(z, { deadline: ago(2) });
+      const a = await student('dl-tie', [z.classroomId]);
+      const team = await db.team.create({
+        data: {
+          classroom_id: z.classroomId,
+          name: `DTT ${next()}`,
+          slug: `dtt-${next()}`,
+          memberships: { create: [{ user_id: a }] },
+        },
+      });
+      const hex = () => randomBytes(6).toString('hex');
+      const at = ago(5);
+      // Written first, highest id: the team's open one. Then the student's own,
+      // submitted, with the lowest id: the one `itemScores` reads.
+      await submission(repo, { teamId: team.id }, [], {
+        classroomId: z.classroomId,
+        id: `ffffffff-ffff-4fff-bfff-${hex()}`,
+        createdAt: at,
+      });
+      await submission(repo, { studentId: a }, [], {
+        classroomId: z.classroomId,
+        id: `00000000-0000-4000-8000-${hex()}`,
+        createdAt: at,
+        closedAt: ago(3),
+      });
+      const t = await target(a, repo, { linkId: z.linkId });
+      expect(await deadlineRun()).toEqual({ handled: 1, queued: 0 });
+      expect(await marked(t.id)).not.toBeNull();
+    });
+
     it('a student with no submission row (no repo made) gets nothing, as the gradebook shows "–"; once a row appears, the next run queues its 0', async () => {
       const repo = await lab(z, { deadline: ago(2) });
       const a = await student('dl-norow', [z.classroomId]);
@@ -2264,6 +2298,18 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
         (await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).refused_score
       ).toBe(80);
       expect(await sweep()).toMatchObject({ queued: 0, skipped: { refused_before: 1 } });
+
+      // A refusal is kept for a week: six days on it still holds, past seven
+      // the same score is tried again.
+      const refusedAt = (await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } }))
+        .refused_at!;
+      const DAY = 24 * H;
+      expect(await sweep({ now: () => new Date(refusedAt.getTime() + 6 * DAY) })).toMatchObject({
+        queued: 0,
+        skipped: { refused_before: 1 },
+      });
+      expect((await sweep({ now: () => new Date(refusedAt.getTime() + 8 * DAY) })).queued).toBe(1);
+      batches = [];
 
       // The scale changes, so the score does: that one is tried.
       await db.emojiMapping.updateMany({

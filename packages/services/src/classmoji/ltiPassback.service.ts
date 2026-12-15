@@ -107,6 +107,20 @@ export async function pageBlocks(page: PageWithContentRepo): Promise<unknown[] |
   return content.format === 'json' && Array.isArray(content.blocks) ? content.blocks : null;
 }
 
+/**
+ * A page body read that failed (a 5xx, a body that is not JSON): thrown, so the
+ * sync task's retry reads it again. A page with no body is a skip instead.
+ */
+export class PageReadError extends Error {
+  constructor(
+    readonly pageId: string,
+    cause: unknown
+  ) {
+    super('The page body could not be read', { cause });
+    this.name = 'PageReadError';
+  }
+}
+
 /** The item of a pair: an assignment or a page. */
 type Item = { assignmentId: string } | { pageId: string };
 
@@ -257,11 +271,13 @@ async function pageScores(
   // Read from the whole body (locked sections included): a check target
   // inside a locked section counts once the student has unlocked and ticked it.
   // Only a body read can be complete: none, or a read that fails, posts nothing.
+  // A read that fails throws `PageReadError`: the sync task is retried, and the
+  // reconcile run counts it as `unreadable`.
   let blocks: unknown;
   try {
     blocks = await (deps.loadBlocks ?? pageBlocks)(page as unknown as PageWithContentRepo);
-  } catch {
-    return all({ skip: 'unreadable' });
+  } catch (error) {
+    throw new PageReadError(page.id, error);
   }
   if (!Array.isArray(blocks)) return all({ skip: 'unreadable' });
   const targets = [...new Set(checkTargetIds(blocks))];
@@ -372,7 +388,8 @@ export interface TargetOutcome {
  * refusal (an auditor who cannot be graded, a gone line item) is answered as
  * `refused` and not retried. A refusal of the score itself (`refusesScore`) is
  * stored on the target (`refused_score`), so the reconcile run does not send
- * it the same score again.
+ * it the same score again for a week. A page body read that fails throws
+ * `PageReadError`, so the task is retried.
  */
 export async function syncGradePair(
   pair: GradePair,
@@ -653,7 +670,7 @@ export async function queueDeadlineSyncs({
   // Every target whose deadline (plus the hours its student bought) has
   // passed, through open gates, with no mark for that deadline yet. The
   // submission is the one `pairScore` reads (the student's own repo, or a
-  // team's they are in, in this classroom; the oldest); its bought hours are
+  // team's they are in, in this classroom; the oldest, then the lowest id); its bought hours are
   // on it. A quiz's bought hours are the student's on that assignment.
   const unhandled = Prisma.sql`
     WITH candidates AS (
@@ -687,7 +704,7 @@ export async function queueDeadlineSyncs({
                    SELECT 1 FROM team_memberships tm JOIN teams tt ON tt.id = tm.team_id
                     WHERE tm.team_id = r.team_id AND tm.user_id = t.user_id
                       AND tt.classroom_id = m.classroom_id))
-           ORDER BY gra.created_at ASC
+           ORDER BY gra.created_at ASC, gra.id ASC
            LIMIT 1
         ) g ON true
         LEFT JOIN LATERAL (
@@ -788,6 +805,11 @@ export const LTI_GRADE_RECONCILE_TASK_ID = 'lti-grade-reconcile';
 const RECONCILE_PAGE = 500;
 /** How long one reconcile batch waits on Trigger.dev before the run stops. */
 const RECONCILE_BATCH_LIMIT_MS = 10_000;
+/**
+ * How long a refused score is not sent again: after a week the same score is
+ * tried once more (an auditor who upgraded, a refusal whose cause was fixed).
+ */
+const REFUSAL_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** What one reconcile run did: targets read, pairs queued, and why the rest were not. */
 export interface ReconcileReport {
@@ -812,8 +834,9 @@ export interface ReconcileReport {
  *
  * It reads each target through the sync's own rules (`targetGate`, the
  * accepted-STUDENT check, `itemScores`, `targetScore`), so it queues what the
- * sync would post, except a score the LMS already refused for that target
- * (`refused_score`): a relaunch or a changed score tries again. It writes
+ * sync would post, except a score the LMS refused for that target in the last
+ * week (`refused_score`): a relaunch, a changed score or a week passed tries
+ * again. A page body that cannot be read counts as `unreadable`. It writes
  * nothing: queueing twice is harmless (the sync skips a score the LMS has),
  * so a run cut short or failed is done again the next day. An item it cannot
  * score (a read that fails) is counted as `score_failed`, handed to
@@ -975,6 +998,11 @@ async function reconcilePage(
         deps
       );
     } catch (error) {
+      // A page body that could not be read is a skip; the next run reads it again.
+      if (error instanceof PageReadError) {
+        open.forEach(() => skip('unreadable'));
+        continue;
+      }
       // One item that cannot be scored never stops the rest of the run.
       open.forEach(() => skip('score_failed'));
       onScoreError?.(error, { classroomId: group.classroomId, ...group.item });
@@ -986,7 +1014,11 @@ async function reconcilePage(
         skip(decided.skip);
         continue;
       }
-      if (target.refused_at && target.refused_score === decided.score) {
+      if (
+        target.refused_at &&
+        at.getTime() - target.refused_at.getTime() < REFUSAL_KEPT_MS &&
+        target.refused_score === decided.score
+      ) {
         skip('refused_before');
         continue;
       }
