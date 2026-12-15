@@ -208,6 +208,54 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
     expect(await confinedRead(jar)).not.toBeNull();
   });
 
+  describe('the classroom’s status, by the app’s entry rule', () => {
+    // MUTATION: refuse a LOCKED class at launch, or end its sessions → this fails.
+    it('a LOCKED class opens, read-only: the gate admits the session and the mutation rule refuses its writes', async () => {
+      const { install, key, classroom } = await setup();
+      await db.classroom.update({ where: { id: classroom.id }, data: { status: 'LOCKED' } });
+      const { jar } = await launched(install, key);
+      expect((await confinedRead(jar))?.confined?.classroomId).toBe(classroom.id);
+      const access = await server.assertClassroomAccess({
+        request: new Request(`${WEBAPP}/student/${classroom.slug}`, {
+          headers: { cookie: jar.header() },
+        }),
+        classroomSlug: classroom.slug,
+        allowedRoles: ['STUDENT'],
+      });
+      expect(access.membership.role).toBe('STUDENT');
+      let refusal: unknown = null;
+      try {
+        server.assertClassroomMutationAllowed({
+          status: access.classroom.status as 'LOCKED',
+          role: 'STUDENT',
+        });
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal).toBeInstanceOf(Response);
+      expect(await (refusal as Response).json()).toMatchObject({ error: 'CLASSROOM_LOCKED' });
+    });
+
+    it('an archived class opens as any other', async () => {
+      const { install, key, classroom } = await setup();
+      await db.classroom.update({ where: { id: classroom.id }, data: { is_archived: true } });
+      const { jar } = await launched(install, key);
+      expect((await confinedRead(jar))?.confined?.classroomId).toBe(classroom.id);
+    });
+
+    // MUTATION: drop the UNPUBLISHED check from liveConfinedSession → the session stands.
+    it('an UNPUBLISHED class refuses the launch and ends a session already open', async () => {
+      const { install, key, classroom } = await setup();
+      const { jar, userId, session } = await launched(install, key);
+      const before = await h.epoch(userId);
+      await db.classroom.update({ where: { id: classroom.id }, data: { status: 'UNPUBLISHED' } });
+      expect(await confinedRead(jar)).toBeNull();
+      await ended(jar, session.id, userId, before);
+      const again = await h.launch(new Jar(), install, { sub: 'learner-1' });
+      expect(again.headers.get('location')).toBe('/lti/notice?reason=class_not_open');
+    });
+  });
+
   it('a staff launch after Student View ends the test student’s session', async () => {
     const { install, link } = await setup();
     const jar = new Jar();

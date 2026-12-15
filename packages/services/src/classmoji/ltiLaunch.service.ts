@@ -321,7 +321,7 @@ export type LaunchOutcome =
 /** The ids a resolved, approved launch reaches (the course link's, never `custom`'s). */
 interface ResolvedLink {
   id: string;
-  classroom: { id: string; slug: string; status: string; is_archived: boolean };
+  classroom: { id: string; slug: string; status: string };
   install: { id: string; prerollout_user_keys: string[] };
   embedded: boolean;
   test_student_id: string | null;
@@ -380,7 +380,10 @@ export async function decideLaunch(
   if (!proven.approved_at || link.disabled_at || link.install_id !== proven.id) {
     return { kind: 'notice', reason: 'not_set_up' };
   }
-  if (link.classroom.status !== 'ACTIVE' || link.classroom.is_archived) {
+  // The app's entry rule: only an UNPUBLISHED class is closed to its students.
+  // A LOCKED one opens read-only (the mutation gates refuse writes there), an
+  // archived one as any other.
+  if (!classroomOpensToLaunches(link.classroom)) {
     return { kind: 'notice', reason: 'class_not_open' };
   }
 
@@ -440,6 +443,14 @@ export async function decideLaunch(
   }
   return { kind: 'open', userId, test: claims.roles.testUser, linkId: link.id };
 }
+
+/**
+ * Whether a launch opens the classroom, by the app's entry rule: every status
+ * but UNPUBLISHED (a LOCKED class is read-only for its students, which the
+ * mutation gates enforce; archiving does not close a class).
+ */
+export const classroomOpensToLaunches = (classroom: { status: string }) =>
+  classroom.status !== 'UNPUBLISHED';
 
 /** The test student's name (one per course link). */
 export const TEST_STUDENT_NAME = 'Test student';
@@ -826,7 +837,7 @@ async function enrolOnce(
       ) {
         return { refused: 'not_set_up' as const };
       }
-      if (link.classroom.status !== 'ACTIVE' || link.classroom.is_archived) {
+      if (!classroomOpensToLaunches(link.classroom)) {
         return { refused: 'class_not_open' as const };
       }
       const platform = link.platform as unknown as LaunchPlatform;
@@ -1078,7 +1089,7 @@ export interface ConfinedSessionInfo {
 /**
  * A confined session's live state, or null when it no longer stands: its row
  * gone or expired, its course link, install or platform switched off or
- * unapproved, the classroom closed, its user no longer an accepted STUDENT
+ * unapproved, the classroom unpublished, its user no longer an accepted STUDENT
  * there or named by a removal's block, or its user holding staff powers
  * anywhere (a staff role granted ends it).
  */
@@ -1105,7 +1116,7 @@ export async function liveConfinedSession(
           platform: { select: { disabled_at: true } },
         },
       },
-      lti_classroom: { select: { slug: true, status: true, is_archived: true } },
+      lti_classroom: { select: { slug: true, status: true } },
       user: { select: { lti_created_at: true } },
     },
   });
@@ -1147,8 +1158,7 @@ export async function liveConfinedSession(
     !link.install.approved_at ||
     link.install.disabled_at ||
     link.platform.disabled_at ||
-    row.lti_classroom.status !== 'ACTIVE' ||
-    row.lti_classroom.is_archived ||
+    !classroomOpensToLaunches(row.lti_classroom) ||
     !row.user.lti_created_at
   ) {
     return null;
