@@ -44,6 +44,19 @@ vi.mock('@trigger.dev/sdk', async importOriginal => {
   return { ...real, tasks: { ...real.tasks, trigger } };
 });
 
+// The per-install ceiling alerts through the error report: watch it.
+const reported = vi.hoisted(() => vi.fn());
+vi.mock('@classmoji/utils/error-report', async importOriginal => {
+  const real = await importOriginal<typeof import('@classmoji/utils/error-report')>();
+  return {
+    ...real,
+    reportError: (...args: Parameters<typeof real.reportError>) => {
+      reported(...args);
+      return real.reportError(...args);
+    },
+  };
+});
+
 const PASSWORD = 'correct horse battery staple 42';
 
 describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
@@ -1664,6 +1677,89 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         sessionId: session.id,
       });
       expect(where(await h.launch(new Jar(), install, { sub }))).toMatch(/^\/lti\/link\?state=/);
+    });
+  });
+
+  describe('the caps', () => {
+    /** Fills `kind`'s window for `key` to its limit. */
+    async function fill(kind: keyof typeof ltiLaunch.LTI_LIMITS, key: string) {
+      const { max } = ltiLaunch.LTI_LIMITS[kind];
+      for (let i = 0; i < max; i += 1) await ltiLaunch.hitLimit(kind, key);
+    }
+    /** A sign-in on a fresh link screen: the jar, its state, the sub and the account. */
+    async function signedIn() {
+      const sub = await learner();
+      const user = await account();
+      const screen = await toLinkScreen(sub);
+      await signInFromLink(screen.jar, user.email!, screen.stateId);
+      return { ...screen, sub, user };
+    }
+    const noticesTo = (to: string) =>
+      trigger.mock.calls.filter(
+        c =>
+          c[0] === 'send_email' &&
+          (c[1] as { to: string }).to === to &&
+          String((c[1] as { subject: string }).subject).startsWith('A Classmoji account was linked')
+      ).length;
+    async function linkWithNotices(
+      over: (sub: string, user: { email: string | null }) => Promise<void>
+    ) {
+      const { jar, stateId, sub, user } = await signedIn();
+      await over(sub, user);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      await h.postJson(jar, '/lti/link/code/verify', {
+        state: stateId,
+        code: lastCodeTo(user.email!)!,
+      });
+      const confirmed = await json(await h.postJson(jar, '/lti/link/confirm', { state: stateId }));
+      expect(typeof confirmed.redirect).toBe('string');
+      return { sub, user };
+    }
+
+    it('codes per LMS user key: past the cap the send is refused, and nothing goes out', async () => {
+      const { jar, stateId, sub, user } = await signedIn();
+      await fill(
+        'link_send_key',
+        ltiLaunch.ltiHmac('link-send', await h.userKey(install.platform, sub))
+      );
+      const sent = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
+      expect(sent).toMatchObject({ refused: 'send_limit', final: true });
+      expect(lastCodeTo(user.email!)).toBeNull();
+    });
+
+    it('codes per install: past the ceiling the admins are alerted, and the code still goes out', async () => {
+      const { jar, stateId, user } = await signedIn();
+      await fill('link_send_install', install.id);
+      reported.mockClear();
+      const sent = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
+      expect(sent.sent).toBe(true);
+      expect(lastCodeTo(user.email!)).toMatch(/^\d{8}$/);
+      expect(reported).toHaveBeenCalledWith(expect.any(Error), {
+        surface: 'lti.link_send_install',
+        tags: { install_id: install.id },
+      });
+    });
+
+    it('notices per key: past the cap, the link goes through and no notice goes out', async () => {
+      const { sub, user } = await linkWithNotices(async sub =>
+        fill(
+          'link_notice_key',
+          ltiLaunch.ltiHmac('link-notice', await h.userKey(install.platform, sub))
+        )
+      );
+      expect(noticesTo(user.email!)).toBe(0);
+      expect(noticesTo(`${sub}@lms.example`)).toBe(0);
+    });
+
+    it('notices per address: past the cap that address gets none, the other still does', async () => {
+      const { sub, user } = await linkWithNotices(async (_sub, user) =>
+        fill(
+          'link_notice_address',
+          ltiLaunch.ltiHmac('link-notice-address', user.email!.toLowerCase())
+        )
+      );
+      expect(noticesTo(user.email!)).toBe(0);
+      expect(noticesTo(`${sub}@lms.example`)).toBe(1);
     });
   });
 });
