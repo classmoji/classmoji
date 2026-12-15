@@ -362,8 +362,8 @@ export async function decideLaunch(
         ? pending.find(p => p.registered_by === viewer.userId && !p.disabled_at)
         : undefined;
     if (!mine) return { kind: 'notice', reason: 'not_set_up' };
-    const proved = await proveInstall(mine.id, claims, viewer.userId!, db);
-    return { kind: 'notice', reason: proved ? 'proven' : 'not_set_up' };
+    const proof = await proveInstall(mine.id, claims, viewer.userId!, db);
+    return { kind: 'notice', reason: proof };
   }
   if (proven.disabled_at) return { kind: 'notice', reason: 'not_set_up' };
   if (platform.multi_tenant && proven.tenant !== claims.tenant) {
@@ -566,15 +566,16 @@ const proofRecord = (claims: LaunchClaims) => ({
  * Inside its transaction it reads the platform row FOR SHARE before locking
  * the installs (the order a platform edit takes them), and pins from that
  * row: an edit in progress is waited for, and one that switched the platform
- * off or cleared its replay check proves nothing. The install must still be
- * switched on.
+ * off or cleared its replay check proves nothing. A launch verified under
+ * another platform stamp (the platform edited since) proves nothing either
+ * (`expired`). The install must still be switched on.
  */
 async function proveInstall(
   installId: string,
   claims: LaunchClaims,
   userId: string,
   db: Db
-): Promise<boolean> {
+): Promise<'proven' | 'not_set_up' | 'expired'> {
   const removed = await db.$transaction(async tx => {
     const [platform] = await tx.$queryRaw<
       {
@@ -583,11 +584,14 @@ async function proveInstall(
         token_url: string;
         disabled_at: Date | null;
         replay_checked_at: Date | null;
+        updated_at: Date;
       }[]
     >`
-      SELECT multi_tenant, api_origin, token_url, disabled_at, replay_checked_at
+      SELECT multi_tenant, api_origin, token_url, disabled_at, replay_checked_at, updated_at
       FROM lti_platforms WHERE id = ${claims.platformId} FOR SHARE`;
     if (!platform || platform.disabled_at || !platform.replay_checked_at) return null;
+    // Verified under another stamp: the platform was edited since.
+    if (platformStamp(platform) !== claims.platformStamp) return 'expired' as const;
     // Every registration of this client and deployment, locked in one order,
     // so two owners' proof launches at once queue rather than deadlock; the
     // second finds its row deleted or another proven, and proves nothing.
@@ -621,7 +625,8 @@ async function proveInstall(
     });
     return others.count;
   });
-  if (removed === null) return false;
+  if (removed === null) return 'not_set_up';
+  if (removed === 'expired') return 'expired';
   await recordPlatformAudit({
     actor_id: userId,
     action: 'lti.install.prove',
@@ -630,13 +635,15 @@ async function proveInstall(
     classroom_id: null,
     data: { platform_id: claims.platformId, removed_pending: removed },
   });
-  return true;
+  return 'proven';
 }
 
 /**
  * A staff launch refreshes the course link's grade and roster endpoints, kept
  * only on the install's API origin. A change is written only over the values
- * it read, and recorded as a system row (the launch proves an LMS user, not a
+ * it read, and only while the platform still has the stamp the launch was
+ * verified under (a launch verified before a platform edit writes nothing),
+ * and recorded as a system row (the launch proves an LMS user, not a
  * Classmoji person), with what changed and never the addresses.
  */
 async function refreshEndpoints(
@@ -661,6 +668,7 @@ async function refreshEndpoints(
       return null;
     }
   };
+  if (platformStamp(platform) !== claims.platformStamp) return;
   const lineitems = onOrigin(claims.agsLineitems);
   const memberships = onOrigin(claims.nrpsMemberships);
   if (lineitems === link.ags_lineitems_url && memberships === link.nrps_memberships_url) return;
@@ -669,6 +677,8 @@ async function refreshEndpoints(
       id: link.id,
       ags_lineitems_url: link.ags_lineitems_url,
       nrps_memberships_url: link.nrps_memberships_url,
+      // The platform as the launch was verified under (an edit moves it).
+      platform: { is: { updated_at: new Date(claims.platformStamp) } },
     },
     data: { ags_lineitems_url: lineitems, nrps_memberships_url: memberships },
   });

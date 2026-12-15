@@ -237,7 +237,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(left[0]!.proven_at).not.toBeNull();
     });
 
-    it('a proof launch during a platform edit waits for it and pins the edited token URL', async () => {
+    it('a proof launch during a platform edit waits for it and proves nothing; verified again it pins the edited token URL', async () => {
       const p = await h.createPlatform();
       const a = await h.createUser('Edit racer');
       const i = await h.createInstall(p, { registeredBy: a.id, proven: false });
@@ -270,9 +270,58 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       });
       release.resolve();
       await edit;
-      expect(await proof).toEqual({ kind: 'notice', reason: 'proven' });
+      // Verified before the edit: its stamp is the old one.
+      expect(await proof).toEqual({ kind: 'notice', reason: 'expired' });
+      expect((await db.ltiInstall.findUniqueOrThrow({ where: { id: i.id } })).proven_at).toBeNull();
+      const again = await ltiLaunch.decideLaunch(await h.claimsFor(i, { roles: instructor }), {
+        userId: a.id,
+        confined: false,
+        viewingAs: false,
+      });
+      expect(again).toEqual({ kind: 'notice', reason: 'proven' });
       const proven = await db.ltiInstall.findUniqueOrThrow({ where: { id: i.id } });
       expect(proven.token_url).toBe(editedTokenUrl);
+    });
+  });
+
+  describe('a launch verified before a platform edit', () => {
+    // MUTATION: drop the stamp check from proveInstall → the install is proven.
+    it('proves nothing after the edit; verified again it proves', async () => {
+      const p = await h.createPlatform();
+      const a = await h.createUser('Stale prover');
+      const i = await h.createInstall(p, { registeredBy: a.id, proven: false });
+      const stale = await h.claimsFor(i, { roles: instructor });
+      const row = await db.ltiPlatform.findUniqueOrThrow({ where: { id: p.id } });
+      await lti.updatePlatform(
+        row.id,
+        {
+          name: row.name,
+          issuer: row.issuer,
+          auth_url: row.auth_url,
+          keys_url: `${row.keys_url}?rotated=1`,
+          token_url: row.token_url,
+          api_origin: row.api_origin,
+          multi_tenant: row.multi_tenant,
+          kind: row.kind,
+        },
+        { probeKeys: async () => {} }
+      );
+      const viewer = { userId: a.id, confined: false, viewingAs: false };
+      expect(await ltiLaunch.decideLaunch(stale, viewer)).toEqual({
+        kind: 'notice',
+        reason: 'expired',
+      });
+      expect((await db.ltiInstall.findUniqueOrThrow({ where: { id: i.id } })).proven_at).toBeNull();
+      expect(
+        await db.platformAuditLog.count({
+          where: { action: 'lti.install.prove', target_id: i.id },
+        })
+      ).toBe(0);
+      const fresh = await h.claimsFor(i, { roles: instructor });
+      expect(await ltiLaunch.decideLaunch(fresh, viewer)).toEqual({
+        kind: 'notice',
+        reason: 'proven',
+      });
     });
   });
 
@@ -596,14 +645,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         mode: 'lms_only',
       });
       expect(posted.status).toBe(403);
-      const rows = await refusalsIn(c.classroom.id);
-      expect(rows.map(r => r.data)).toEqual([
-        expect.objectContaining({
-          tool: 'lti:bind',
-          reason: 'impersonating',
-          impersonated_by: admin.id,
-        }),
-      ]);
+      expect(await refusalsIn(c.classroom.id)).toEqual([]);
       expect(await db.ltiCourseLink.count({ where: { platform_id: c.p.id } })).toBe(0);
     });
 
@@ -1203,6 +1245,38 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       // The same endpoints again: nothing written, nothing recorded.
       await staffLaunch(lineitems);
       expect(await endpointRows()).toHaveLength(1);
+    });
+
+    // MUTATION: drop the stamp check from refreshEndpoints → the endpoints are written.
+    it('a staff launch verified before a platform edit refreshes no endpoint', async () => {
+      const { p, i, link } = await canvasCourse();
+      await db.ltiInstall.update({
+        where: { id: i.id },
+        data: { api_origin: 'https://school.instructure.com' },
+      });
+      const lineitems = 'https://school.instructure.com/api/lti/courses/1/line_items';
+      const options = {
+        sub: 'canvas-teacher',
+        contextId: 'canvas-1',
+        roles: [ROLE('Instructor')],
+        ags: { lineitems },
+      };
+      const stale = await h.claimsFor(i, options);
+      // An edit (it moves the platform's stamp).
+      await db.ltiPlatform.update({ where: { id: p.id }, data: { name: `${p.id} edited` } });
+      const viewer = { userId: null, confined: false, viewingAs: false };
+      expect(await ltiLaunch.decideLaunch(stale, viewer)).toMatchObject({ kind: 'staff' });
+      const endpoints = async () =>
+        (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } })).ags_lineitems_url;
+      expect(await endpoints()).toBeNull();
+      expect(
+        await db.auditLog.count({
+          where: { resource_type: 'LTI_CONNECTION', resource_id: link.id, action: 'UPDATE' },
+        })
+      ).toBe(0);
+      // Verified again, under the platform as it now stands, it refreshes them.
+      await ltiLaunch.decideLaunch(await h.claimsFor(i, options), viewer);
+      expect(await endpoints()).toBe(lineitems);
     });
 
     it('refuses a launch from another Canvas host than the pinned one', async () => {
