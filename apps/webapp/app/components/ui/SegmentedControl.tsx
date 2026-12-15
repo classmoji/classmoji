@@ -21,6 +21,8 @@ export interface SegmentedControlItem<K extends string = string> {
   label: React.ReactNode;
   /** A trailing count badge (tabular-nums). Only rendered for the 'tabs' variant. */
   count?: number;
+  /** A test hook on this segment's own button (e.g. an E2E spec's own `getByTestId`). */
+  dataTestId?: string;
 }
 
 export interface SegmentedControlProps<K extends string = string> {
@@ -83,6 +85,7 @@ const SegmentedControl = <K extends string = string>({
             role={isTabs ? 'tab' : undefined}
             aria-selected={isTabs ? isActive : undefined}
             aria-pressed={isTabs ? undefined : isActive}
+            data-testid={item.dataTestId}
             onClick={() => onChange(item.key)}
             className={`${SEGMENT_BASE[variant]} ${isActive ? SEGMENT_ACTIVE[variant] : SEGMENT_INACTIVE[variant]}`}
           >
