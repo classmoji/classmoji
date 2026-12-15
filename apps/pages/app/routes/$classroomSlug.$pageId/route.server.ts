@@ -222,10 +222,8 @@ export const loader = async ({
   // Check user auth and membership. An LMS learner's confined session reads
   // this page as a STUDENT of its own classroom, and as no session at all on
   // another classroom's page (`~/utils/confined.ts`).
-  const authData = sessionInClassroom(
-    await getAuthSession(request, { allowConfined: true }).catch(sessionReadFailed),
-    page.classroom.id
-  );
+  const session = await getAuthSession(request, { allowConfined: true }).catch(sessionReadFailed);
+  const authData = sessionInClassroom(session, page.classroom.id);
   const confined = confinementOf(authData);
 
   // ── Who this reader is (page sections included) ──────────────────────────
@@ -270,10 +268,12 @@ export const loader = async ({
 
   // For non-public pages, check if user is enrolled in the classroom
   if (!page.is_public && !userRole) {
-    // A signed-in caller with no role here: the day's non-member row.
+    // A signed-in caller with no role here: the day's non-member row. A
+    // confined session of another classroom reads this page as signed out,
+    // and is recorded as the person it is.
     await recordMemberOrNonMemberRefusal(
       request,
-      { userId: authData?.userId ?? null, classroom: { id: page.classroom.id }, role: null },
+      { userId: session?.userId ?? null, classroom: { id: page.classroom.id }, role: null },
       { tool: 'pages.view', reason: 'role' }
     );
     throw new Response('Page is not public', { status: 403 });

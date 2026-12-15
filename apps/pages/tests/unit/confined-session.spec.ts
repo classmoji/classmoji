@@ -449,11 +449,15 @@ test.describe('the classroom layout and the page route', () => {
       ['page', PAGE, 'page.classroom.id'],
     ] as const) {
       const { loader } = split(source);
-      expect(loader, name).toMatch(
-        new RegExp(
-          `sessionInClassroom\\(\\s*await getAuthSession\\(request, \\{ allowConfined: true \\}\\)\\.catch\\(sessionReadFailed\\),\\s*${classroomId.replace('.', '\\.')}\\s*\\)`
-        )
+      // Read directly into sessionInClassroom, or read once (the page keeps
+      // the session as read for its refusal row) and held to it at once.
+      const direct = new RegExp(
+        `sessionInClassroom\\(\\s*await getAuthSession\\(request, \\{ allowConfined: true \\}\\)\\.catch\\(sessionReadFailed\\),\\s*${classroomId.replace('.', '\\.')}\\s*\\)`
       );
+      const viaSession = new RegExp(
+        `const session = await getAuthSession\\(request, \\{ allowConfined: true \\}\\)\\.catch\\(sessionReadFailed\\);\\s*const authData = sessionInClassroom\\(session, ${classroomId.replace('.', '\\.')}\\);`
+      );
+      expect(direct.test(loader) || viaSession.test(loader), name).toBe(true);
     }
   });
 

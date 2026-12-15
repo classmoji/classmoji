@@ -208,6 +208,34 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
     expect(await confinedRead(jar)).not.toBeNull();
   });
 
+  it('is refused by another classroom’s gate, which records the day’s non-member row', async () => {
+    const { install, key } = await setup();
+    const { jar, userId } = await launched(install, key);
+    // A classroom the learner's account is a STUDENT of all the same.
+    const other = await h.createClassroom(owner.id);
+    await db.classroomMembership.create({
+      data: { classroom_id: other.id, user_id: userId, role: 'STUDENT', has_accepted_invite: true },
+    });
+    let refusal: unknown = null;
+    try {
+      await server.assertClassroomAccess({
+        request: new Request(`${WEBAPP}/student/${other.slug}`, {
+          headers: { cookie: jar.header() },
+        }),
+        classroomSlug: other.slug,
+        allowedRoles: ['STUDENT'],
+      });
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(Response);
+    expect((refusal as Response).status).toBe(403);
+    const rows = await db.auditLog.findMany({
+      where: { classroom_id: other.id, user_id: userId, action: 'ACCESS_DENIED' },
+    });
+    expect(rows).toHaveLength(1);
+  });
+
   describe('the classroom’s status, by the app’s entry rule', () => {
     // MUTATION: refuse a LOCKED class at launch, or end its sessions → this fails.
     it('a LOCKED class opens, read-only: the gate admits the session and the mutation rule refuses its writes', async () => {
