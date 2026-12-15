@@ -493,6 +493,25 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       expect(rows[0]!.data).toMatchObject({ tool: 'lti:launch', reason: 'class_not_open' });
     });
 
+    // MUTATION: name no classroom on the closed class's notice → no row is found.
+    it('a paired user with no STUDENT row, signed in as themselves, refused by a LOCKED class gets the non-member row', async () => {
+      const { install, classroom, key } = await setup();
+      const carol = await h.createUser('Locked-out learner');
+      await db.ltiClassroomIdentity.create({
+        data: { classroom_id: classroom.id, user_id: carol.id, user_key: key },
+      });
+      await db.classroom.update({ where: { id: classroom.id }, data: { status: 'LOCKED' } });
+      const jar = new Jar();
+      await h.signIn(jar, carol.id);
+      const own = await h.launch(jar, install, { sub: 'learner-1' });
+      expect(own.headers.get('location')).toBe('/lti/notice?reason=class_not_open');
+      const rows = await db.auditLog.findMany({
+        where: { classroom_id: classroom.id, action: 'ACCESS_DENIED' },
+      });
+      // No role there: the classroom's per-day non-member row.
+      expect(rows.map(r => [r.user_id, r.role, r.count])).toEqual([[carol.id, null, 1]]);
+    });
+
     // MUTATION: record the class_not_open row for whoever is signed in → this fails.
     it('an owner’s Student View into an archived class records nothing for the owner', async () => {
       const { install, classroom } = await setup();
