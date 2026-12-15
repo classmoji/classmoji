@@ -21,6 +21,13 @@
 html {
   font-size: 17px;
   overflow-x: hidden;
+  /* overflow-x: hidden only stops CSS-level scrolling. A trackpad swipe with
+     any horizontal component still reaches the browser as unclaimed
+     horizontal overscroll, which Chrome/Safari read as a swipe-navigate
+     gesture and slide the whole viewport — fixed elements included — to
+     show it. This is the backstop; CommonLayout's own scrolling container
+     sets the same thing, since it's what actually receives the scroll. */
+  overscroll-behavior-x: none;
   /* Default contrast; overridden inline by useDarkMode on hydration. */
   --ui-contrast: 50;
 }

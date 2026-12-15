@@ -368,7 +368,7 @@ const AssignmentsTabsCard = ({
                     <tr
                       key={row.assignmentId}
                       ref={isFocused ? focusedRow : undefined}
-                      className={`border-b last:border-b-0 border-stone-100 dark:border-neutral-800/70 hover:bg-stone-50/70 dark:hover:bg-neutral-800/40 transition-colors align-middle ${
+                      className={`border-b last:border-b-0 border-stone-100 dark:border-neutral-800/70 row-hover align-middle ${
                         isFocused ? 'bg-indigo-50/70 dark:bg-indigo-500/10' : ''
                       }`}
                     >

@@ -62,12 +62,29 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     const { userId, classroom } = await requireClassroomAdmin(request, classSlug);
 
     const importBanner = await loadImportBanner(classroom.id);
+    // Moved here from admin.$class.dashboard's own render (see CommonLayout's
+    // `installBanner` prop doc) so it shows above the avatar row on every
+    // /admin page, not just the dashboard.
+    const installBanner =
+      !classroom.git_organization?.github_installation_id &&
+      !classroom.is_example &&
+      classroom.git_organization?.login &&
+      classroom.git_organization?.provider === 'GITHUB'
+        ? {
+            orgLogin: classroom.git_organization.login,
+            githubAppName: process.env.GITHUB_APP_NAME,
+          }
+        : null;
 
-    // Check if recent viewers feature is enabled (settings included from findBySlug)
-    const recentViewersEnabled = classroom.settings?.recent_viewers_enabled ?? true;
+    // recentViewers gates the "who else is viewing this" presence read below;
+    // recentlyViewed gates only the dashboard's own "what did I open
+    // recently" read elsewhere. The write fires whenever either is on, so
+    // turning one off never starves the other.
+    const { recentViewers: recentViewersEnabled, recentlyViewed: recentlyViewedEnabled } =
+      ClassmojiService.resourceView.resourceViewFlags(classroom.settings);
 
-    if (!recentViewersEnabled) {
-      return { recentViewers: [], importBanner };
+    if (!recentViewersEnabled && !recentlyViewedEnabled) {
+      return { recentViewers: [], importBanner, installBanner };
     }
 
     // Normalize the current path
@@ -85,16 +102,19 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     });
 
     // Fetch recent viewers for this resource (including current user and roles for admin view)
-    const recentViewers = await ClassmojiService.resourceView.getRecentViewers({
-      resourcePath,
-      classroomId: classroom.id,
-      includeRoles: true,
-    });
+    const recentViewers = recentViewersEnabled
+      ? await ClassmojiService.resourceView.getRecentViewers({
+          resourcePath,
+          classroomId: classroom.id,
+          includeRoles: true,
+        })
+      : [];
 
     return {
       recentViewers,
       isAdmin: true,
       importBanner,
+      installBanner,
       pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
       navVisibility: navVisibilityFromSettings(classroom.settings),
     };
@@ -111,6 +131,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
 const Admin = ({ loaderData }: Route.ComponentProps) => {
   const { recentViewers, isAdmin, pagesUrl, navVisibility } = loaderData;
   const importBanner = 'importBanner' in loaderData ? loaderData.importBanner : null;
+  const installBanner = 'installBanner' in loaderData ? loaderData.installBanner : null;
 
   return (
     <CommonLayout
@@ -119,6 +140,7 @@ const Admin = ({ loaderData }: Route.ComponentProps) => {
       pagesUrl={pagesUrl}
       navVisibility={navVisibility}
       importBanner={importBanner}
+      installBanner={installBanner}
     >
       <RequireRole roles={['OWNER']}>
         <Outlet />

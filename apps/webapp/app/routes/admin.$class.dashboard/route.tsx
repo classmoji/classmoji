@@ -1,49 +1,90 @@
-import dayjs from 'dayjs';
 import { Suspense, useState } from 'react';
-import { Await, Link, useParams } from 'react-router';
+import { Await, Link } from 'react-router';
 import { Skeleton } from 'antd';
-import { IconAlertCircle } from '@tabler/icons-react';
-import getPrisma from '@classmoji/database';
-import { Panel } from '@classmoji/ui-components';
+import dayjs from 'dayjs';
 
+import type { Route } from './+types/route';
 import { ClassmojiService, getGitProvider } from '@classmoji/services';
-import { requireClassroomAdmin } from '~/utils/routeAuth.server';
+import { requireClassroomStaff } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
+import { requestImpersonator } from '@classmoji/auth/request-impersonator';
+import { needsAttention } from '~/utils/gradingNeedsAttention';
 import { BannerDismissButton, PageTitle } from '~/components';
-import InstallAppBanner from '~/components/features/InstallAppBanner';
 import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
 } from '~/components/features/plan/ActiveClassLimitNotice';
-import SubmissionChart from './SubmissionChart';
-import Leaderboard from './Leaderboard';
-import GradingTabsCard from './GradingTabsCard';
+import { IconAlertCircle } from '@tabler/icons-react';
+import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
+import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
+import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
+import type { ResourceLinkContext } from '~/components/features/calendar/ResourceLink';
 import {
-  AssignmentHeatmap,
-  TAOpsTable,
-  AtRiskStudents,
-  StatItem,
-  RingChart,
-} from '~/components/features/dashboard';
-import type { Route } from './+types/route';
+  buildCourseworkRows,
+  buildWeekAndDaybookEvents,
+  hasPastDueAssignment as computeHasPastDueAssignment,
+  type DaybookCourseworkRow,
+  type DaybookEvent,
+  type DaybookUnpublishedItem,
+} from '~/components/features/dashboard/daybook/daybook';
+import { dayOf, eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
+import { fetchStaffRegradeRequests } from '~/components/features/dashboard/daybook/staffRegradeRequests.server';
+import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
+import type { RecentlyEditedItem, RecentlyViewedItem } from '@classmoji/services';
+import RecentlyViewedCard from '~/components/features/dashboard/RecentlyViewedCard';
+import { generateStaffWeekSummary, type UnpublishedSoonItem } from './staffWeekSummary';
+import GradingOverviewCard, { type GradingProgressItem } from './GradingOverviewCard';
+import RecentContentCard from './RecentContentCard';
 
-export const loader = async ({ params, request }: Route.LoaderArgs) => {
+interface DashboardData {
+  serverToday: string;
+  weekStart: string;
+  weekEvents: WeekEvent[];
+  daybookEvents: DaybookEvent[];
+  /** Threaded to `DaybookSpine`'s content cards for their linked-materials row: staff have no personal repo context, so unlike the student route's this carries no `repoAssignmentsByAssignmentId`/`gitOrgLogin`/`git`. */
+  resourceContext: ResourceLinkContext;
+  /** Every published assignment's due/opens dates, classroom-wide — the daybook's regular 'due'/'out' cards, for every teaching-team role. */
+  coursework: DaybookCourseworkRow[];
+  /** OWNER only; empty (not null, for the client's simpler prop shape) for TEACHER. */
+  unpublishedSoon: DaybookUnpublishedItem[];
+  gradingProgress: GradingProgressItem[];
+  regradeRequests: StaffRegradeRequestItem[];
+  recentlyViewed: RecentlyViewedItem[];
+  /** OWNER only (the "Recently edited" tab); empty for TEACHER. */
+  recentlyEdited: RecentlyEditedItem[];
+  needsAttentionCount: number;
+  hasPastDueAssignment: boolean;
+  regradeRequestsHref: string;
+}
+
+export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
 
-  const gate = await requireClassroomAdmin(request, classSlug!, {
+  // Staff-only (OWNER or TEACHER), not the wider teaching team: this loader's
+  // data (classroom-wide at-risk students, every assistant's grading
+  // progress) is exactly what the assistant's own dedicated
+  // assistant.$class_.dashboard loader deliberately withholds from them, so
+  // ASSISTANT must not reach it through either prefix. requireClassroomStaff
+  // is the same gate teacher.$class_.staff, teacher.$class_.students_.$login
+  // and teacher.$class_.grades already use for re-exporting similarly
+  // sensitive admin data under /teacher — matched here for the same reason,
+  // not requireClassroomTeachingTeam (which admits ASSISTANT and would let
+  // them reach this data via /teacher/:class/dashboard; the /admin namespace
+  // layout's OWNER-only browsing gate has no bearing on that URL).
+  const gate = await requireClassroomStaff(request, classSlug!, {
     resourceType: 'DASHBOARD',
     action: 'view_dashboard',
   });
-  const { userId, classroom } = gate;
+  const { userId, classroom, membership } = gate;
+  const isOwner = membership?.role === 'OWNER';
 
   if (!classroom) {
     throw new Response('Classroom not found', { status: 404 });
   }
 
-  // The over-limit notice: only for the class's plan owner, and only on a class
-  // that counts against them. Co-owners never see it (it is about someone
-  // else's plan).
+  // The over-limit notice: only for the class's plan owner, and only on a
+  // class that counts against them. Co-owners never see it.
   let activeClassAllowance = null;
-  if ((await ClassmojiService.planOwner.effectivePlanOwnerId(classroom.id)) === userId) {
+  if (isOwner && (await ClassmojiService.planOwner.effectivePlanOwnerId(classroom.id)) === userId) {
     const allowance = await ClassmojiService.classroomLifecycle.allowanceFor(userId);
     if (isOverActiveClassLimit(allowance) && allowance.active.some(c => c.id === classroom.id)) {
       activeClassAllowance = { limit: allowance.limit, active: allowance.active };
@@ -52,7 +93,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
   const gitOrgLogin = classroom.git_organization?.login;
   let githubOrganization = null;
-  if (gitOrgLogin && classroom.git_organization?.github_installation_id) {
+  if (isOwner && gitOrgLogin && classroom.git_organization?.github_installation_id) {
     try {
       const gitProvider = getGitProvider(classroom.git_organization);
       githubOrganization = await gitProvider.getOrganization(gitOrgLogin);
@@ -61,123 +102,221 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     }
   }
 
-  const prisma = getPrisma();
-  const submittedRepoAssignmentsPromise = prisma.gitRepoAssignment.count({
-    where: {
-      git_repo: { classroom: { slug: classSlug! } },
-      status: 'CLOSED',
-    },
-  });
-  // One read for the late tile, the late percentage and the total: late is
-  // after the deadline plus any extension hours the student bought.
-  const lateCountPromise = ClassmojiService.gitRepoAssignment.getLateCount(classSlug!);
+  const serverNow = dayjs();
+  const weekStart = startOfWeek(serverNow);
+  const endOfWeek = weekStart.add(6, 'day').endOf('day');
+  const fetchWindow = eventFetchWindow(serverNow);
+  const rolePrefix = url.pathname.split('/')[1] || 'admin';
+  const gradingHref = `/${rolePrefix}/${classSlug}/grading`;
+  const regradeRequestsHref = `/${rolePrefix}/${classSlug}/regrade-requests`;
+  const assignmentsHref = `/${rolePrefix}/${classSlug}/assignments`;
+  const pagesUrl = process.env.PAGES_URL || 'http://localhost:7100';
+  const slidesUrl = process.env.SLIDES_URL || 'http://localhost:6500';
+  const resourceContext: ResourceLinkContext = { classSlug, rolePrefix, pagesUrl, slidesUrl };
+  // Independent of recent_viewers_enabled (the "who else is viewing this"
+  // presence feature, read by the /admin layout loader): this dashboard card
+  // has its own flag, so turning one off never silences the other.
+  const { recentlyViewed: recentlyViewedEnabled } = ClassmojiService.resourceView.resourceViewFlags(
+    classroom.settings
+  );
 
-  const dataPromise = Promise.all([
-    // Real students only: the test student is not counted.
-    ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT', {
-      is_test_student: false,
-    }),
-    ClassmojiService.helper.calculateClassLeaderboard(classSlug!),
-    ClassmojiService.gitRepoAssignment.getGradingProgress(classSlug!),
-    ClassmojiService.gitRepoAssignment.getCompletionProgress(classSlug!),
-    lateCountPromise.then(ClassmojiService.gitRepoAssignment.latePercentage),
-    ClassmojiService.gitRepoAssignment.findRecentlyClosed(
-      classSlug!,
-      dayjs().subtract(10, 'day').toDate(),
-      dayjs().toDate()
-    ),
-    ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
-    ClassmojiService.gitRepoAssignmentGrader.findGradersProgress(classroom.id),
-    lateCountPromise.then(({ total }) => total),
-    submittedRepoAssignmentsPromise,
-    lateCountPromise.then(({ late }) => late),
-  ] as const).then(async data => {
-    // Every student's grade (the leaderboard, the MCP's get_leaderboard row),
-    // the students, recent submissions and the graders' progress: recorded
-    // once the data is read, before it is streamed.
-    const [students, leaderboard, , , , recent, , graders] = data;
+  const dataPromise = (async (): Promise<DashboardData> => {
+    const [weekEventsRaw, submissions, gradingProgressRaw, recentlyViewed, recentlyEdited] =
+      await Promise.all([
+        ClassmojiService.calendar
+          .getClassroomCalendar(
+            classroom.id,
+            fetchWindow.from.toDate(),
+            fetchWindow.to.toDate(),
+            userId,
+            false,
+            false,
+            // Matches admin.$class.calendar's own convention.
+            { canManageForms: isOwner, canSeeDrafts: true }
+          )
+          .catch(
+            (): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []
+          ),
+        ClassmojiService.gitRepoAssignment.findByClassroomId(classroom.id),
+        ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
+        // This viewer's own browsing history — not other people's data
+        // outside View as, so no audit row there (Ship Runbook: "A user
+        // reading their own state on a normal page load is not logged").
+        // Under View as it genuinely is someone else's browsing history, and
+        // is audited below, same as the page reader's own ticks/unlocks are.
+        recentlyViewedEnabled
+          ? ClassmojiService.resourceView.getRecentlyViewedByUser({
+              userId,
+              classroomId: classroom.id,
+              rolePrefix,
+              classSlug: classSlug!,
+              pagesUrl,
+              slidesUrl,
+              // Owner/teacher: same canSeeDrafts precedent the calendar fetch above uses.
+              includeDrafts: true,
+            })
+          : Promise.resolve([]),
+        // Owner only: the "Recently edited" tab beside the same list above.
+        // Shares the one recentlyViewedEnabled flag — one Recently
+        // Viewed/Edited setting, not a second toggle for the second tab.
+        isOwner && recentlyViewedEnabled
+          ? ClassmojiService.resourceView.getRecentlyEditedByUser({
+              userId,
+              classroomId: classroom.id,
+              rolePrefix,
+              classSlug: classSlug!,
+              pagesUrl,
+              slidesUrl,
+            })
+          : Promise.resolve([]),
+      ]);
+
+    // Every submission (other people's data): recorded once read, before it
+    // is streamed.
     await recordView(request, gate, {
       resourceType: 'GRADES',
       tool: 'web:dashboard.view',
-      data: {
-        students: students.length,
-        leaderboard: leaderboard.length,
-        recent_submissions: recent.length,
-        graders: graders.length,
-      },
+      data: { submissions: submissions.length },
     });
-    return data;
-  });
 
-  const analyticsPromise = Promise.all([
-    ClassmojiService.dashboard.assignmentHealth(classroom.id),
-    ClassmojiService.dashboard.taOps(classroom.id),
-    ClassmojiService.dashboard.cohortOverview(classroom.id),
-  ]).catch(() => null);
+    // Recently viewed/edited is the signed-in user's own state, so it is
+    // audited only under View as — there, it is a staff read of someone
+    // else's real browsing and editing history.
+    if (await requestImpersonator(request)) {
+      await recordView(request, gate, {
+        resourceType: 'DASHBOARD',
+        tool: 'web:dashboard.recently_viewed',
+        data: { count: recentlyViewed.length, edited_count: recentlyEdited.length },
+      });
+    }
+
+    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw);
+
+    // Every assignment, published or not — every teaching-team role needs
+    // the published ones for the daybook's regular 'due'/'out' cards; only
+    // OWNER needs the unpublished-and-due-soon ones below (teacher.$class
+    // _.modules never re-exports the admin action, so only OWNER can publish
+    // one).
+    const allAssignments = await ClassmojiService.assignment.listForClassroom(classroom.id);
+
+    const coursework: DaybookCourseworkRow[] = buildCourseworkRows(allAssignments, {
+      rolePrefix,
+      classSlug: classSlug!,
+      serverNow,
+    });
+
+    // OWNER only: assignments still unpublished that are either due this
+    // week, or (with no due date due this week) scheduled to open this week
+    // — a class that's supposed to be live for students by a day that's
+    // already arrived, in either sense, but isn't published yet.
+    let unpublishedSoon: DaybookUnpublishedItem[] = [];
+    if (isOwner) {
+      const inWeek = (d: Date) =>
+        !dayOf(d).isBefore(serverNow.startOf('day'), 'day') && !dayOf(d).isAfter(endOfWeek, 'day');
+      unpublishedSoon = allAssignments
+        .filter(a => !a.is_published)
+        .map((a): DaybookUnpublishedItem | null => {
+          if (a.student_deadline && inWeek(a.student_deadline)) {
+            return {
+              assignmentId: a.id,
+              title: a.title,
+              href: assignmentsHref,
+              deadline: a.student_deadline,
+              reason: 'due',
+            };
+          }
+          if (a.release_at && inWeek(a.release_at)) {
+            return {
+              assignmentId: a.id,
+              title: a.title,
+              href: assignmentsHref,
+              deadline: a.release_at,
+              reason: 'opening',
+            };
+          }
+          return null;
+        })
+        .filter((item): item is DaybookUnpublishedItem => item !== null);
+    }
+
+    const needsAttentionCount = submissions.filter(s =>
+      needsAttention({
+        status: s.status,
+        grades: s.grades,
+        assignment: { grader_deadline: s.assignment.grader_deadline },
+      })
+    ).length;
+
+    const hasPastDueAssignment = computeHasPastDueAssignment(allAssignments, serverNow);
+
+    const gradingProgress: GradingProgressItem[] = gradingProgressRaw.map(a => ({
+      assignmentId: a.id,
+      title: a.title,
+      progress: a.progress,
+    }));
+
+    const { regradeRequests } = await fetchStaffRegradeRequests(request, gate, classroom.id);
+
+    return {
+      serverToday: serverNow.format('YYYY-MM-DD'),
+      weekStart: weekStart.format('YYYY-MM-DD'),
+      weekEvents,
+      daybookEvents,
+      resourceContext,
+      coursework,
+      unpublishedSoon,
+      gradingProgress,
+      regradeRequests,
+      recentlyViewed,
+      recentlyEdited,
+      needsAttentionCount,
+      hasPastDueAssignment,
+      regradeRequestsHref,
+    };
+  })();
 
   return {
+    classroomName: classroom.name,
     data: dataPromise,
-    analytics: analyticsPromise,
-    githubOrganization,
-    // Just-in-time install prompt: imported classrooms have no app installation
-    // (github_installation_id is null) and aren't the example sandbox.
-    appInstalled: Boolean(classroom.git_organization?.github_installation_id),
-    isExample: classroom.is_example,
-    gitOrgLogin: classroom.git_organization?.login ?? null,
-    // Only GitHub orgs have an App to install; a GitLab/Gitea classroom must
-    // never be told to install one.
-    gitProvider: classroom.git_organization?.provider ?? null,
-    githubAppName: process.env.GITHUB_APP_NAME,
     activeClassAllowance,
+    githubOrganization,
+    isOwner,
+    gradingHref,
+    regradeRequestsHref,
+    assignmentsHref,
   };
 };
-// Larger classes count up a touch faster; clamped so it never snaps instantly.
-const STATS_DURATION_BASE = 1.9;
-const STATS_DURATION_MIN = 1.3;
-const statsDurationFor = (studentCount: number) =>
-  Math.max(STATS_DURATION_MIN, STATS_DURATION_BASE - studentCount * 0.01);
 
-const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
+const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
   const {
+    classroomName,
     data,
-    analytics,
-    githubOrganization,
-    appInstalled,
-    isExample,
-    gitOrgLogin,
-    gitProvider,
-    githubAppName,
     activeClassAllowance,
+    githubOrganization,
+    isOwner,
+    gradingHref,
+    regradeRequestsHref,
+    assignmentsHref,
   } = loaderData;
-  const { class: classSlug } = useParams();
+  const classSlug = params.class ?? '';
   const [bannerDismissed, setBannerDismissed] = useState(false);
 
-  // `githubOrganization` is fetched ONLY when the app is installed, so with no
-  // installation it is null and `undefined !== 'none'` used to be true — the
-  // page then asserted "students can see each other's repositories" about an org
-  // whose settings it had never read, on a classroom where GitHub is not
-  // connected at all. Nothing here may speak about the org's live state unless
-  // that state was actually fetched.
-  const showBanner =
+  // `githubOrganization` is fetched ONLY when the app is installed, so with
+  // no installation it is null and `undefined !== 'none'` used to be true —
+  // never speak about the org's live state unless that state was actually
+  // fetched (same reasoning the old loader's own comment gave for this check).
+  const showReposBanner =
     !bannerDismissed &&
     Boolean(githubOrganization) &&
     githubOrganization?.default_repository_permission !== 'none';
 
   return (
-    <div className="min-h-full flex flex-col gap-4">
-      <PageTitle className="mt-2 mb-1">Dashboard</PageTitle>
+    <div className="min-h-full">
+      <PageTitle className="mt-2 mb-4">This Week in {classroomName}</PageTitle>
 
       {activeClassAllowance && <ActiveClassLimitNotice allowance={activeClassAllowance} />}
 
-      {!appInstalled && !isExample && gitOrgLogin && gitProvider === 'GITHUB' && (
-        <InstallAppBanner
-          orgLogin={gitOrgLogin}
-          githubAppName={githubAppName}
-          classSlug={classSlug!}
-        />
-      )}
-
-      {showBanner && (
+      {showReposBanner && (
         <div className="flex items-start gap-3 rounded-xl bg-[#FEF3EC] dark:bg-amber-900/20 border border-[#F4D8C5] dark:border-amber-800/40 px-4 py-3 text-sm text-[#8a5b3a] dark:text-amber-200">
           <IconAlertCircle size={18} className="shrink-0 mt-0.5" />
           <div className="flex-1">
@@ -190,134 +329,60 @@ const AdminDashboard = ({ loaderData }: Route.ComponentProps) => {
             </Link>{' '}
             to disable.
           </div>
-          <BannerDismissButton
-            onClick={() => setBannerDismissed(true)}
-            className="hover:bg-black/5 dark:hover:bg-white/10"
-          />
+          <BannerDismissButton onClick={() => setBannerDismissed(true)} className="hover:bg-black/5 dark:hover:bg-white/10" />
         </div>
       )}
 
-      {/* One boundary for both, so the dashboard appears in its final layout:
-          analytics usually resolves first, and in a boundary of its own it
-          rendered under the short stats skeleton, then got shoved down when
-          the much taller stats section arrived. */}
-      <Suspense
-        fallback={
-          <>
-            <Skeleton active />
-            <Skeleton active paragraph={{ rows: 6 }} />
-          </>
-        }
-      >
+      <Suspense fallback={<Skeleton active paragraph={{ rows: 8 }} />}>
         <Await resolve={data} errorElement={null}>
-          {([
-            students,
-            leaderbord,
-            gradingProgress,
-            completedAssignmentsProgress,
-            lateSubmissionsPercent,
-            recentRepositoryAssignments,
-            gradingProgressPerAssignment,
-            assistantsProgress,
-            totalRepoAssignments,
-            submittedRepoAssignments,
-            lateRepoAssignments,
-          ]) => {
-            const submittedSubtitle = totalRepoAssignments
-              ? `${submittedRepoAssignments} of ${totalRepoAssignments} assignments`
-              : 'no assignments yet';
-            const lateSubtitle = lateRepoAssignments
-              ? `${lateRepoAssignments} late submission${lateRepoAssignments === 1 ? '' : 's'}`
-              : 'no late submissions';
-
-            const statsDuration = statsDurationFor(students?.length || 0);
-
-            return (
-              <>
-                <div data-tour="dashboard-stats" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                  <StatItem
-                    statKey="students"
-                    label="Students"
-                    value={students?.length || 0}
-                    subtitle="enrolled"
-                    duration={statsDuration}
-                  />
-                  <StatItem
-                    statKey="submitted"
-                    label="Submitted"
-                    value={completedAssignmentsProgress || 0}
-                    suffix="%"
-                    valueColor="#619462"
-                    subtitle={submittedSubtitle}
-                    duration={statsDuration}
-                  />
-                  <StatItem
-                    statKey="late"
-                    label="Late"
-                    value={lateSubmissionsPercent || 0}
-                    suffix="%"
-                    subtitle={lateSubtitle}
-                    duration={statsDuration}
-                  />
-                  <StatItem
-                    statKey="grading"
-                    label="Grading"
-                    value={gradingProgress || 0}
-                    suffix="%"
-                    valueColor="#D4A289"
-                    accent={
-                      <RingChart
-                        pct={gradingProgress || 0}
-                        color="#D4A289"
-                        duration={statsDuration}
-                      />
-                    }
-                    duration={statsDuration}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <Panel as="section" className="p-4 sm:p-5">
-                    <div className="flex items-center justify-between mb-2">
-                      <h3 className="text-sm font-semibold text-ink-0">Submissions</h3>
-                      <span className="text-xs text-ink-3">Last 10 days</span>
-                    </div>
-                    <div className="h-[340px] sm:h-[380px]">
-                      <SubmissionChart
-                        recentRepositoryAssignments={recentRepositoryAssignments || []}
-                      />
-                    </div>
-                  </Panel>
-                  <Leaderboard students={leaderbord} />
-                </div>
-
-                <GradingTabsCard
-                  gradingProgress={gradingProgressPerAssignment}
-                  assistantsProgress={assistantsProgress}
+          {(d: DashboardData) => (
+            <div className="flex flex-col gap-6 lg:gap-7">
+              <WeekSummaryCard
+                calendarEvents={d.weekEvents}
+                weekStart={d.weekStart}
+                serverToday={d.serverToday}
+                generateSummary={now =>
+                  generateStaffWeekSummary(
+                    d.needsAttentionCount,
+                    d.regradeRequests.length,
+                    isOwner
+                      ? d.unpublishedSoon.map(
+                          (u): UnpublishedSoonItem => ({ assignmentId: u.assignmentId, title: u.title })
+                        )
+                      : null,
+                    d.weekEvents,
+                    d.daybookEvents,
+                    gradingHref,
+                    regradeRequestsHref,
+                    assignmentsHref,
+                    d.hasPastDueAssignment,
+                    now
+                  )
+                }
+              />
+              <DaybookSpine
+                coursework={d.coursework}
+                events={d.daybookEvents}
+                repositories={[]}
+                isRepoOnly={false}
+                serverToday={d.serverToday}
+                resourceContext={d.resourceContext}
+                unpublishedSoon={isOwner ? d.unpublishedSoon : []}
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
+                {isOwner ? (
+                  <RecentContentCard edited={d.recentlyEdited} viewed={d.recentlyViewed} />
+                ) : (
+                  <RecentlyViewedCard items={d.recentlyViewed} />
+                )}
+                <GradingOverviewCard
+                  gradingProgress={d.gradingProgress}
+                  regradeRequests={d.regradeRequests}
+                  gradingHref={gradingHref}
                 />
-              </>
-            );
-          }}
-        </Await>
-
-        <Await resolve={analytics} errorElement={null}>
-          {result => {
-            if (!result) return null;
-            const [assignments, taOps, cohort] = result;
-            return (
-              <>
-                <AssignmentHeatmap rows={assignments} />
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <TAOpsTable rows={taOps} />
-                  <AtRiskStudents
-                    atRiskCount={cohort.atRiskCount}
-                    students={cohort.atRiskStudents}
-                  />
-                </div>
-              </>
-            );
-          }}
+              </div>
+            </div>
+          )}
         </Await>
       </Suspense>
     </div>

@@ -24,6 +24,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   assertClassroomAccess: vi.fn(),
   requireClassroomTeachingTeam: vi.fn(),
+  requireClassroomStaff: vi.fn(),
 }));
 
 vi.mock('~/utils/helpers', () => ({
@@ -36,6 +37,7 @@ vi.mock('~/utils/helpers', () => ({
 
 vi.mock('~/utils/routeAuth.server', () => ({
   requireClassroomTeachingTeam: (...a: unknown[]) => mocks.requireClassroomTeachingTeam(...a),
+  requireClassroomStaff: (...a: unknown[]) => mocks.requireClassroomStaff(...a),
   assertClassroomMutationAllowed: vi.fn(),
 }));
 
@@ -52,17 +54,34 @@ vi.mock('@classmoji/services/subscription', () => fromServicesFake('subscription
 vi.mock('@classmoji/services/gitlab-instance', () => fromServicesFake('gitlabInstance'));
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
-    gitRepoAssignmentGrader: { findAssignedByGrader: vi.fn(async () => []) },
-    regradeRequest: { findMany: vi.fn(async () => []) },
+    gitRepoAssignmentGrader: {
+      findAssignedByGrader: vi.fn(async () => []),
+      findGradersProgress: vi.fn(async () => []),
+    },
+    gitRepoAssignment: { findByClassroomId: vi.fn(async () => []) },
+    helper: { findClassroomGradingProgressPerAssignment: vi.fn(async () => []) },
+    dashboard: { cohortOverview: vi.fn(async () => null) },
+    assignment: { listForClassroom: vi.fn(async () => []) },
+    regradeRequest: {
+      findMany: vi.fn(async () => []),
+      findManyForDisplay: vi.fn(async () => []),
+    },
+    calendar: { getClassroomCalendar: vi.fn(async () => []) },
     module: {
       findByClassroomSlug: vi.fn(async () => []),
       hasModulesForClassroom: vi.fn(async () => false),
+      listModuleContentsForClassroom: vi.fn(async () => []),
     },
     resourceView: {
       getRecentViewersForPaths: vi.fn(async () => new Map()),
       getRecentViewers: vi.fn(async () => []),
+      getRecentlyViewedByUser: vi.fn(async () => []),
       normalizePath: vi.fn(() => '/x'),
       recordView: vi.fn(),
+      resourceViewFlags: (settings: { recent_viewers_enabled?: boolean | null; recently_viewed_enabled?: boolean | null } | null | undefined) => ({
+        recentViewers: settings?.recent_viewers_enabled ?? true,
+        recentlyViewed: settings?.recently_viewed_enabled ?? true,
+      }),
     },
   },
 }));
@@ -89,7 +108,6 @@ vi.mock('~/components/features/modules/ReadOnlyModulesTree', () => ({ default: (
 vi.mock('../assistant.$class_.grading/RepositoryAssignmentsTable', () => ({
   default: () => null,
 }));
-vi.mock('../admin.$class.dashboard/GradingTabsCard', () => ({ default: () => null }));
 vi.mock('~/utils/navVisibility', () => ({
   DEFAULT_NAV_VISIBILITY: {},
   navVisibilityFromSettings: () => ({}),
@@ -138,6 +156,11 @@ const accessOptions = () => {
   expect(mocks.assertClassroomAccess).toHaveBeenCalledTimes(1);
   return mocks.assertClassroomAccess.mock.calls[0][0];
 };
+const staffOptions = () => {
+  expect(mocks.requireClassroomStaff).toHaveBeenCalledTimes(1);
+  expect(mocks.requireClassroomTeachingTeam).not.toHaveBeenCalled();
+  return mocks.requireClassroomStaff.mock.calls[0][2];
+};
 
 // The first import of a route module transforms its whole tree, which under a
 // full parallel run can take longer than one test's timeout. Load them all up
@@ -150,6 +173,7 @@ beforeAll(async () => {
       'assistant.$class_.regrade-requests',
       'assistant.$class_.repos',
       'teacher',
+      'admin.$class.dashboard',
       'admin.$class.pages_.$pageId',
       'student.$class.modules',
     ].map(route => import(`../${route}/route.tsx`))
@@ -164,6 +188,11 @@ beforeEach(() => {
     membership: { role: 'ASSISTANT' },
   });
   mocks.assertClassroomAccess.mockResolvedValue({
+    userId: 'teacher-1',
+    classroom: CLASSROOM,
+    membership: { role: 'TEACHER' },
+  });
+  mocks.requireClassroomStaff.mockResolvedValue({
     userId: 'teacher-1',
     classroom: CLASSROOM,
     membership: { role: 'TEACHER' },
@@ -189,6 +218,19 @@ describe('teaching-team gates name the resource they guard', () => {
       resourceType: 'TEACHER_LAYOUT',
       action: 'enter_teacher_prefix',
     });
+  });
+});
+
+describe('the owner/teacher dashboard gates on staff, not the wider teaching team', () => {
+  // teacher.$class_.dashboard re-exports this loader unmodified, so pinning
+  // the gate HERE is pinning it for both prefixes. Regression guard for the
+  // /teacher ASSISTANT data leak this replaced requireClassroomTeachingTeam
+  // (which admits ASSISTANT) to close: staffOptions() itself asserts
+  // requireClassroomTeachingTeam was never called.
+  it('calls requireClassroomStaff naming DASHBOARD/view_dashboard', async () => {
+    await runLoader('admin.$class.dashboard', `/teacher/${CLASS_SLUG}/dashboard`);
+
+    expect(staffOptions()).toEqual({ resourceType: 'DASHBOARD', action: 'view_dashboard' });
   });
 });
 

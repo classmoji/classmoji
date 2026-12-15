@@ -147,6 +147,18 @@ export default defineConfig({
         storageState: './tests/.auth/student.json',
       },
     },
+
+    // Dashboard redesign scenario stress test — dev-only, not run by CI or
+    // `npm run web:test:unit` (see tests/visual/dashboard-scenarios.spec.ts's
+    // own doc). Self-contained: logs in per test via /test-login?as=, no
+    // dependency on auth-setup's storageState files.
+    {
+      name: 'dashboard-scenarios',
+      testDir: './tests/visual',
+      use: {
+        ...devices['Desktop Chrome'],
+      },
+    },
   ],
 
   // Output directory for test artifacts

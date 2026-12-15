@@ -296,6 +296,19 @@ export const loader = async ({
   });
 
   if (loaded.view === 'classroom-fill') {
+    // Fire-and-forget: record the view for this member's own "recently
+    // viewed" list (@classmoji/services' resourceView), same idiom the
+    // slides app uses for an individual deck. Not for a public/anonymous
+    // fill (loaded.server doesn't exist there) and not for the admin
+    // builder/responses/list screens — those are "high-level" and excluded
+    // on purpose.
+    Promise.resolve().then(() => {
+      ClassmojiService.resourceView.recordView({
+        resourcePath: `forms/${params.formSlug}`,
+        userId: loaded.server.userId,
+        classroomId: loaded.server.classroomId,
+      });
+    });
     const { server: _server, ...clientSafe } = loaded;
     return data(clientSafe satisfies ClientFormLoad, { headers: NO_STORE });
   }

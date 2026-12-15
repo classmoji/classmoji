@@ -58,6 +58,13 @@ const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
     );
   };
 
+  const handleRecentlyViewedToggle = (checked: boolean) => {
+    fetcher!.submit(
+      { recently_viewed_enabled: checked },
+      { action: '?/saveRecentlyViewed', method: 'POST', encType: 'application/json' }
+    );
+  };
+
   return (
     <div className="w-2/3 space-y-6">
       <ProfileSection
@@ -91,6 +98,17 @@ const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
               />
             </span>
           </Form.Item>
+          <Form.Item
+            label="Recently Viewed"
+            extra="Show each member their own 'Recently Viewed' list on the dashboard"
+          >
+            <span data-tour="settings-recently-viewed">
+              <Switch
+                checked={classroom.settings?.recently_viewed_enabled ?? true}
+                onChange={handleRecentlyViewedToggle}
+              />
+            </span>
+          </Form.Item>
         </Form>
       </SettingSection>
     </div>
@@ -115,6 +133,9 @@ const pickProfileFields = (data: Record<string, unknown>) =>
 
 /** The only settings the "Recent Viewers" switch sends; see pickSettings. */
 const RECENT_VIEWERS_FIELDS = ['recent_viewers_enabled'] as const;
+
+/** The only settings the "Recently Viewed" switch sends; see pickSettings. */
+const RECENTLY_VIEWED_FIELDS = ['recently_viewed_enabled'] as const;
 
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const classSlug = params.class!;
@@ -164,6 +185,18 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       return {
         success: 'Recent viewers updated',
         action: ActionTypes.SAVE_RECENT_VIEWERS,
+      };
+    },
+
+    async saveRecentlyViewed() {
+      await ClassmojiService.classroom.updateSettings(
+        classroom.id,
+        pickSettings(data, RECENTLY_VIEWED_FIELDS),
+        await auditActor(request, gate, 'web:settings.general.recently_viewed')
+      );
+      return {
+        success: 'Recently viewed updated',
+        action: ActionTypes.SAVE_RECENTLY_VIEWED,
       };
     },
 

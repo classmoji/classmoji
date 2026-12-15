@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useFetcher, useLocation, useNavigate } from 'react-router';
 import { Pill } from '@classmoji/ui-components';
+import { LIST_ROW_HOVER_CLASS, LIST_ROW_SHELL_CLASS } from '~/components/ui/lists/ListRow';
 import {
   useOrphanedRepositoryPrompt,
   type OrphanedRepository,
@@ -215,7 +216,7 @@ const ItemRow = ({
 }) => (
   <li
     {...dragProps}
-    className={`group/row flex items-center gap-2 py-2.5 px-2 -mx-2 rounded-lg transition-colors hover:bg-stone-50 dark:hover:bg-neutral-800 ${dragClassName}`}
+    className={`group/row flex items-center gap-2 ${LIST_ROW_SHELL_CLASS} ${LIST_ROW_HOVER_CLASS} ${dragClassName}`}
   >
     {canEdit && <DragHandle props={dragHandleProps} label={`Drag to reorder: ${title}`} />}
     {/* A real button, so the row opens from the keyboard too. It spans the

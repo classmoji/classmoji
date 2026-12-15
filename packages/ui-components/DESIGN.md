@@ -32,10 +32,27 @@ new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
    new status): pick the nearest existing semantic family (Colors below) before inventing one. A
    new token is a bigger, deliberate change — propose it, don't improvise a hex value.
 
+This order applies to moved code too, not only new code: when porting, extracting or refactoring
+existing code into a new file or component, run it through this order rather than carrying its
+look forward unexamined. Code written before a shared component existed, or that simply missed it,
+does not become correct by being moved.
+
+The reverse direction matters too: if writing or touching a third (or second, for something
+costly to get wrong — a hover/focus/dark-mode treatment, say) near-identical hand-rolled instance
+of the same visual pattern across files, stop and extract a real shared component instead of
+adding a fourth copy. Don't wait to be asked, and don't rely on being caught — duplicated styling
+drifts silently (one copy gets fixed, the others don't) until someone happens to compare them side
+by side.
+
 Everything **not** covered below (modals, drawers, dropdowns, selects, tables) is antd, themed from
 the same brand values — intentional, not a gap. AGENTS.md's **Standard Page Layout** recipe (list
 page header + floating-card) is the other written UI convention in this codebase, built on
 `PageTitle` and `Panel` directly (Components below).
+
+Pick a component by what it's documented to be *for*, never by what it merely looks like. Two
+components can render near-identically (a pill-shaped link vs. a pill-shaped button) while being
+scoped to unrelated uses — read the Components entry's stated scope before reusing it somewhere
+that only matches its appearance.
 
 ## Colors
 
@@ -74,13 +91,13 @@ token/class/utility, never the literal hex, so dark mode comes free.
 
 ### The pill color system
 
-Every status, role and content-type badge reads one of a 7-hue token set (Neutral, Honey, Mint,
-Amber, Rose, Indigo, Orchid), each a light/dark `bg`/`ink` pair in `tokens.css` as a literal
+Every status, role and content-type badge reads one of an 8-hue token set (Neutral, Honey, Mint,
+Amber, Rose, Indigo, Orchid, Teal), each a light/dark `bg`/`ink` pair in `tokens.css` as a literal
 `oklch()`. Reference the named variable (`var(--mint-bg)`) or its Tailwind utility
-(`bg-mint-bg`/`text-mint-ink`) — never copy the raw `oklch()` value into component code. Teal is an
-8th hue scoped to
-`EventChip`'s month view (Lab/Section) and never offered elsewhere. A hue says **what kind of thing
-or state** something is, never how urgent it is; a new status or kind with no fit here is a real
+(`bg-mint-bg`/`text-mint-ink`) — never copy the raw `oklch()` value into component code. Teal is
+scoped to Lab/Section wherever that kind is badged (`EventChip`'s month view, the dashboard
+daybook's meeting cards) and never offered for anything else. A hue says **what kind of thing or
+state** something is, never how urgent it is; a new status or kind with no fit here is a real
 gap — extend the token file, don't borrow an unrelated hue or a raw hex.
 
 Every badge is `Pill` (Components below) — one shape: borderless, fully rounded, content's own
@@ -99,7 +116,7 @@ tailwind.css`) — change both together.
 | Rose | `--rose-bg/-bord/-ink` | danger / error / denied; Owner role; (EventChip) Deadline; (TokensLog) Removal |
 | Indigo | `--indigo-bg/-bord/-ink` | informational / scheduled / preparing / in-progress / in-review; Assistant role; (EventChip) Lecture; (TokensLog) Refund |
 | Orchid | `--orchid-bg/-bord/-ink` | special / Pro / adjusted / late-waived; Form content; Teacher role; (EventChip) Office Hours |
-| Teal | `--teal-bg/-bord/-ink` | `EventChip`'s month view only — Lab, Section. Never offered elsewhere. |
+| Teal | `--teal-bg/-bord/-ink` | Lab, Section wherever that kind is badged (`EventChip`'s month view, the daybook's meeting cards). Never offered elsewhere. |
 
 Content-type coursework tags (`CourseworkTypeTag`/`CourseworkStatusPill`, Components below) read
 only three of these hues — `REPO`/`QUIZ`/`FORM` are the only real assignment types. The EventChip
@@ -147,8 +164,11 @@ case of its own.
 
 ## Components
 
-Each entry names what it's for and where to find it — read the component itself for exact props,
-classes and styling detail.
+Each entry names what it's for and where to find it: one or two sentences, purpose and scope
+only. Never a prop list, a literal class name or utility string, or any other styling detail, not
+even as an illustrative example — that belongs only in the component's own code, which is where an
+entry should send a reader who needs it. An entry this long, or that quotes a class name, is wrong
+regardless of how accurate its content is; shorten it instead of fixing it in place.
 
 - **`Panel`** (`packages/ui-components/src/Panel`) — the base resting content surface; reach for it
   for any new panel/card-like area, including in `apps/slides`. A cluster of dashboard/analytics
@@ -186,6 +206,10 @@ classes and styling detail.
   is the View action wherever nothing else already claims a click there.
 - **`RowActionAnchor`** (`apps/webapp/app/components/ui/buttons/RowActionAnchor.tsx`) — a row
   action that must be a real `<a>` (a download, or another app's own origin).
+- **`ListRow`** (`apps/webapp/app/components/ui/lists/ListRow.tsx`) — a compact list row (leading
+  icon/avatar, title/caption, one trailing action) for a plain list, not a data table row; `ItemRow`
+  (modules editor) and `StudentModuleCard`'s own row are their own, more specialized versions for
+  what this doesn't cover (drag handles, a status pill, table-like columns).
 - **Toggle switch** — always antd's own `Switch`, themed to the app accent. Never hand-roll one.
 - **`SearchInput`** (`apps/webapp/app/components/ui/inputs/SearchInput.tsx`) — the one search box,
   wrapping antd `Input`.

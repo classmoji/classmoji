@@ -34,7 +34,8 @@ export interface ConfigImportSelections {
   tokens?: boolean;
   /**
    * quizzes_enabled, slides_enabled, syllabus_bot_enabled, recent_viewers_enabled,
-   * show_modules, show_pages, show_repos, default_student_page, theme.
+   * recently_viewed_enabled, show_modules, show_pages, show_repos,
+   * default_student_page, theme.
    * Copied as stored whatever the target's plan (see importClassroomConfig),
    * except a start page naming a page: written as the dashboard.
    */
@@ -118,6 +119,7 @@ export const SETTINGS_FIELD_GROUPS: Record<
     // Moji stays off until the class is on Pro.
     'syllabus_bot_enabled',
     'recent_viewers_enabled',
+    'recently_viewed_enabled',
     'show_modules',
     'show_pages',
     'show_repos',
