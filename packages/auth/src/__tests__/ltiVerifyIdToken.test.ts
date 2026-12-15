@@ -188,6 +188,12 @@ describe('verifyIdToken: each check failing on its own', () => {
     });
     expect(await refusal(failing)).toBe('keys_unreachable');
     expect(await refusal(verify(idToken, []).promise)).toBe('keys_unreachable');
+    // The key-set check the platform save runs too (`ltiSigningKeys`): no
+    // signing key in the set is no keys.
+    const encOnly = { ...keyA.jwk, use: 'enc' } as JWK;
+    expect(await refusal(verify(idToken, [encOnly], { keysUrl: freshKeysUrl() }).promise)).toBe(
+      'keys_unreachable'
+    );
   });
 });
 
@@ -208,7 +214,7 @@ describe('the keys cache', () => {
     expect(fetchKeys).toHaveBeenCalledTimes(1);
   });
 
-  it('keys cached before a platform edit (another stamp) are fetched again at once', async () => {
+  it('keys fetched before a platform edit (a later stamp) are fetched again at once', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-14T11:00:00Z'));
     const keysUrl = freshKeysUrl();
@@ -217,7 +223,7 @@ describe('the keys cache', () => {
     const input = {
       issuer: ISS,
       keysUrl,
-      stamp: STAMP,
+      stamp: Date.now() - 60 * 60 * 1000,
       clientId: CLIENT_ID,
       nonce: NONCE,
       fetchKeys,
@@ -225,16 +231,44 @@ describe('the keys cache', () => {
     await verifyIdToken({ ...input, idToken: await token() });
     expect(fetchKeys).toHaveBeenCalledTimes(1);
 
-    // The edit moves the stamp within the minute: the old keys are not used.
+    // The edit, within the minute, moves the stamp past that fetch: the old
+    // keys are not used, and the keys are fetched again once.
+    vi.setSystemTime(Date.now() + 5_000);
+    const edited = Date.now();
+    vi.setSystemTime(Date.now() + 5_000);
     served = [keyB.jwk];
-    expect(
-      await refusal(verifyIdToken({ ...input, stamp: STAMP + 1, idToken: await token() }))
-    ).toBe('no_key');
+    expect(await refusal(verifyIdToken({ ...input, stamp: edited, idToken: await token() }))).toBe(
+      'no_key'
+    );
     expect(fetchKeys).toHaveBeenCalledTimes(2);
     const signedB = await token({ kid: 'kid-b', key: keyB.privateKey });
     await expect(
-      verifyIdToken({ ...input, stamp: STAMP + 1, idToken: signedB })
+      verifyIdToken({ ...input, stamp: edited, idToken: signedB })
     ).resolves.toBeDefined();
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+  });
+
+  it('platforms sharing a keys URL share its fetch: alternating stamps fetch once', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T11:30:00Z'));
+    const keysUrl = freshKeysUrl();
+    const fetchKeys = vi.fn(async () => ({ keys: [keyA.jwk] }));
+    const base = { issuer: ISS, keysUrl, clientId: CLIENT_ID, nonce: NONCE, fetchKeys };
+    const stampA = Date.now() - 2 * 60 * 1000;
+    const stampB = Date.now() - 60 * 1000;
+    for (let i = 0; i < 6; i++) {
+      await verifyIdToken({ ...base, stamp: i % 2 ? stampB : stampA, idToken: await token() });
+    }
+    expect(fetchKeys).toHaveBeenCalledTimes(1);
+
+    // One of them edited after that fetch: one fetch for the edit, then the
+    // other platform's launches use the new keys too.
+    vi.setSystemTime(Date.now() + 1_000);
+    const editedA = Date.now();
+    vi.setSystemTime(Date.now() + 1_000);
+    for (let i = 0; i < 6; i++) {
+      await verifyIdToken({ ...base, stamp: i % 2 ? stampB : editedA, idToken: await token() });
+    }
     expect(fetchKeys).toHaveBeenCalledTimes(2);
   });
 

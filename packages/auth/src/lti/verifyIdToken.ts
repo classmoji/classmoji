@@ -1,12 +1,14 @@
 /**
  * The launch's id_token check: RS256 over the platform's public keys, fetched
  * through `ltiFetch` (https on 443, a public address pinned at connect, no
- * redirects, 64 KB) and cached per keys URL under the platform's stamp
- * (`platformStamp`: its `updated_at`, which every edit moves), so keys cached
- * before an edit are fetched again after it, in every process. An unknown
- * `kid` or a signature that fails refetches the keys once, then not again for
- * a minute, so a platform's key rotation is picked up while a forged token
- * cannot make us fetch on every request.
+ * redirects, 64 KB, the key set read by `ltiSigningKeys`) and cached per keys
+ * URL. A platform uses cached keys only if they were fetched after its last
+ * edit (`platformStamp`: its `updated_at`, which every edit moves), so keys
+ * fetched before an edit are fetched again after it, in every process, once;
+ * platforms sharing a keys URL share its fetch. An unknown `kid` or a
+ * signature that fails refetches the keys once, then not again for a minute
+ * (per keys URL, whatever the stamp), so a platform's key rotation is picked
+ * up while a forged token cannot make us fetch on every request.
  *
  * Checks here: the signature, `iss`, `aud` holding the client ID, `azp` (equal
  * to it when present; required when `aud` names several), `exp`, `iat` within
@@ -24,7 +26,12 @@ import {
   type JSONWebKeySet,
   type JWTPayload,
 } from 'jose';
-import { LTI_KEYS_MAX_BYTES, ltiFetchJson, LtiFetchError } from '@classmoji/services/lti-fetch';
+import {
+  LTI_KEYS_MAX_BYTES,
+  ltiFetchJson,
+  LtiFetchError,
+  ltiSigningKeys,
+} from '@classmoji/services/lti-fetch';
 
 export type IdTokenRefusal =
   | 'malformed'
@@ -58,21 +65,26 @@ const CLOCK_SKEW_S = 60;
 interface KeysEntry {
   keys: ReturnType<typeof createLocalJWKSet>;
   fetchedAt: number;
-  /** The platform stamp the keys were fetched under. */
-  stamp: number;
+  /**
+   * The latest platform edit these keys were fetched after: the fetch's
+   * start, or the stamp of the platform it was fetched for when that is
+   * later (the database's clock may run ahead of this process's).
+   */
+  freshFor: number;
 }
 
 const keysCache = new Map<string, KeysEntry>();
-const lastFetchAt = new Map<string, number>();
+/** Each keys URL's last fetch: when it started, and the latest edit it came after. */
+const lastFetch = new Map<string, { at: number; freshFor: number }>();
 
-/** Drops cached keys (tests; a platform edit is seen through its stamp). */
+/** Drops cached keys and the refetch clock (tests; a platform edit is seen through its stamp). */
 export function forgetPlatformKeys(keysUrl?: string): void {
   if (keysUrl) {
     keysCache.delete(keysUrl);
-    lastFetchAt.delete(keysUrl);
+    lastFetch.delete(keysUrl);
   } else {
     keysCache.clear();
-    lastFetchAt.clear();
+    lastFetch.clear();
   }
 }
 
@@ -80,7 +92,9 @@ type FetchKeys = (url: string) => Promise<unknown>;
 const defaultFetchKeys: FetchKeys = url => ltiFetchJson(url, { maxBytes: LTI_KEYS_MAX_BYTES });
 
 async function fetchKeys(keysUrl: string, stamp: number, fetcher: FetchKeys): Promise<KeysEntry> {
-  lastFetchAt.set(keysUrl, Date.now());
+  const startedAt = Date.now();
+  const freshFor = Math.max(startedAt, stamp);
+  lastFetch.set(keysUrl, { at: startedAt, freshFor });
   let body: unknown;
   try {
     body = await fetcher(keysUrl);
@@ -89,27 +103,32 @@ async function fetchKeys(keysUrl: string, stamp: number, fetcher: FetchKeys): Pr
       throw new IdTokenError('keys_unreachable');
     throw error;
   }
-  const keys = (body as { keys?: unknown } | null)?.keys;
-  if (!Array.isArray(keys) || keys.length === 0 || keys.length > 50) {
-    throw new IdTokenError('keys_unreachable');
-  }
+  const keys = ltiSigningKeys(body);
+  if (!keys) throw new IdTokenError('keys_unreachable');
   const entry: KeysEntry = {
-    keys: createLocalJWKSet(body as JSONWebKeySet),
+    keys: createLocalJWKSet({ keys } as JSONWebKeySet),
     fetchedAt: Date.now(),
-    stamp,
+    freshFor,
   };
   keysCache.set(keysUrl, entry);
   return entry;
 }
 
-const mayRefetch = (keysUrl: string) =>
-  Date.now() - (lastFetchAt.get(keysUrl) ?? 0) >= KEYS_REFETCH_MIN_MS;
+/**
+ * Whether the keys may be fetched now: a minute since this URL's last fetch,
+ * or no fetch of it since the platform's last edit (the one fetch an edit
+ * needs; edits are a platform admin's, never a launch's).
+ */
+const mayFetch = (keysUrl: string, stamp: number) => {
+  const last = lastFetch.get(keysUrl);
+  return !last || Date.now() - last.at >= KEYS_REFETCH_MIN_MS || last.freshFor < stamp;
+};
 
 export interface VerifyIdTokenInput {
   idToken: string;
   issuer: string;
   keysUrl: string;
-  /** The platform's stamp (`platformStamp`); keys cached under another are not used. */
+  /** The platform's stamp (`platformStamp`); keys fetched before it are not used. */
   stamp: number;
   clientId: string;
   nonce: string;
@@ -151,13 +170,10 @@ export async function verifyIdToken(input: VerifyIdTokenInput): Promise<JWTPaylo
     });
 
   let entry = keysCache.get(keysUrl);
-  // Fetched before the platform's last edit: never used, and fetched again at once.
-  if (entry && entry.stamp !== stamp) {
-    forgetPlatformKeys(keysUrl);
-    entry = undefined;
-  }
+  // Fetched before the platform's last edit: never used.
+  if (entry && entry.freshFor < stamp) entry = undefined;
   if (!entry || Date.now() - entry.fetchedAt > KEYS_TTL_MS) {
-    if (mayRefetch(keysUrl)) entry = await fetchKeys(keysUrl, stamp, fetcher);
+    if (mayFetch(keysUrl, stamp)) entry = await fetchKeys(keysUrl, stamp, fetcher);
     // A fetch failed less than a minute ago: wait it out rather than fetch per launch.
     else if (!entry) throw new IdTokenError('keys_unreachable');
   }
@@ -171,7 +187,7 @@ export async function verifyIdToken(input: VerifyIdTokenInput): Promise<JWTPaylo
       error instanceof errors.JWSSignatureVerificationFailed ||
       error instanceof errors.JWKSMultipleMatchingKeys;
     if (!keyProblem) throw refusalFor(error);
-    if (!mayRefetch(keysUrl)) {
+    if (!mayFetch(keysUrl, stamp)) {
       throw new IdTokenError(
         error instanceof errors.JWKSNoMatchingKey ? 'no_key' : 'bad_signature'
       );
