@@ -786,15 +786,28 @@ const SET_PUBLISHED_TX = {
 };
 
 /**
+ * Who a publish or unpublish notifies: every accepted student (Publish on the
+ * web and the MCP), or only those with a git account on the classroom's
+ * provider (the hourly release job, whose publish brings a repository only to
+ * them; a learner an LMS launch enrolled gets no notice from it).
+ */
+export type PublishNotify = 'students' | 'students_with_git_login';
+
+/**
  * Publish or unpublish a repository of the classroom, and notify its students
- * when the flag flipped. Answers the repository row with `changed`: whether
- * this write flipped the flag, from the value it replaced, read under the
- * row's lock in the write's own transaction. A repository not in this
- * classroom throws.
+ * when the flag flipped (`notify`, every student by default). Answers the
+ * repository row with `changed`: whether this write flipped the flag, from the
+ * value it replaced, read under the row's lock in the write's own transaction.
+ * A repository not in this classroom throws.
  *
  * `classroomId` is REQUIRED and scopes the write — see `deleteById` above.
  */
-export const setPublished = async (id: string, isPublished: boolean, classroomId: string) => {
+export const setPublished = async (
+  id: string,
+  isPublished: boolean,
+  classroomId: string,
+  { notify = 'students' }: { notify?: PublishNotify } = {}
+) => {
   // Before the writes: an unusable id must never reach a filter that could
   // match an arbitrary repository in the classroom.
   assertScopedIds(id, classroomId);
@@ -821,7 +834,10 @@ export const setPublished = async (id: string, isPublished: boolean, classroomId
 
   if (changed) {
     await notificationService.runSafely('repository publish notification', async () => {
-      const studentIds = await notificationService.getStudentsInClassroom(mod.classroom_id);
+      const studentIds =
+        notify === 'students_with_git_login'
+          ? await notificationService.getStudentsWithGitLoginInClassroom(mod.classroom_id)
+          : await notificationService.getStudentsInClassroom(mod.classroom_id);
       // "Project" on Gitlab, "Repository" on Github (also the email subject).
       const org = await getPrisma().gitOrganization.findFirst({
         where: { classrooms: { some: { id: mod.classroom_id } } },

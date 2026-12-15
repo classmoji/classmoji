@@ -1,5 +1,6 @@
-import getPrisma from '@classmoji/database';
+import getPrisma, { gitAccountFilter } from '@classmoji/database';
 import { realStudentMembership } from './classroomStudents.ts';
+import { findClassroomGitScope } from './classroomGitProvider.ts';
 import { Prisma } from '@classmoji/database/client';
 import type {
   Notification,
@@ -337,6 +338,26 @@ export const getStudentsInClassroom = async (classroomId: string): Promise<strin
   const rows = await getPrisma().classroomMembership.findMany({
     // Real students only: the test student gets no student notices or emails.
     where: { ...realStudentMembership(classroomId), has_accepted_invite: true },
+    select: { user_id: true },
+  });
+  return [...new Set(rows.map(r => r.user_id))];
+};
+
+/**
+ * `getStudentsInClassroom`, kept to students with a git account on the
+ * classroom's provider (on a self-managed Gitlab, on its server), read in the
+ * query: a learner an LMS launch enrolled is no row, however many there are.
+ */
+export const getStudentsWithGitLoginInClassroom = async (
+  classroomId: string
+): Promise<string[]> => {
+  const scope = await findClassroomGitScope(classroomId);
+  const rows = await getPrisma().classroomMembership.findMany({
+    where: {
+      ...realStudentMembership(classroomId),
+      has_accepted_invite: true,
+      user: { accounts: { some: { ...gitAccountFilter(scope), username: { not: null } } } },
+    },
     select: { user_id: true },
   });
   return [...new Set(rows.map(r => r.user_id))];

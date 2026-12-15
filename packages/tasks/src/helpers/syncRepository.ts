@@ -131,8 +131,17 @@ const missingOwners = async (
     teams = await ClassmojiService.team.findByTagId(repository.classroom_id, repository.tag_id);
   }
 
+  // A team of learners only (members, none with a git account on the
+  // classroom's provider) can own no repository: passed over, as repo creation
+  // and the release job do. An empty team still gets one.
+  const withoutGitMember =
+    teams.length > 0
+      ? await ClassmojiService.team.findTeamIdsWithoutGitMember(classroom.id)
+      : new Set<string>();
   const teamOwners = new Set(readyRepos.map(repo => repo.team_id));
-  return teams.filter(team => !teamOwners.has(team.id)).map(team => team.slug);
+  return teams
+    .filter(team => !teamOwners.has(team.id) && !withoutGitMember.has(team.id))
+    .map(team => team.slug);
 };
 
 export const syncRepository = async ({

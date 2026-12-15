@@ -50,7 +50,10 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: {
       findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
     },
-    team: { findByTagId: (...a: unknown[]) => mocks.findByTagId(...a) },
+    team: {
+      findByTagId: (...a: unknown[]) => mocks.findByTagId(...a),
+      findTeamIdsWithoutGitMember: vi.fn(async () => new Set<string>()),
+    },
   },
   HelperService: {},
   getGitProvider: vi.fn(),

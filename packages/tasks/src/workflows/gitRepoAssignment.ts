@@ -206,6 +206,7 @@ interface ReleaseAssignmentRecord extends IssueAssignmentRecord {
 }
 
 interface TeamRecord {
+  id: string;
   slug: string;
 }
 
@@ -1047,7 +1048,16 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
               classroom.id,
               repository.tag_id
             );
-            logins = teams.map((team: TeamRecord) => team.slug);
+            // A team of learners only can own no repository (none of them has
+            // a git account to share it with): passed over, as Sync and repo
+            // creation do. While every team is such a team, an unpublished
+            // repository stays parked below, as with no teams.
+            const withoutGitMember = await ClassmojiService.team.findTeamIdsWithoutGitMember(
+              classroom.id
+            );
+            logins = teams
+              .filter((team: TeamRecord) => !withoutGitMember.has(team.id))
+              .map((team: TeamRecord) => team.slug);
           }
 
           if (
@@ -1064,12 +1074,15 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
             // they open for the class instead of waiting for a repo that no
             // one can get (and this run selecting them again every hour).
             // Only in an active classroom: a locked or archived one keeps its
-            // drafts parked, and its students get no notice.
+            // drafts parked, and its students get no notice. The "published"
+            // notice goes to students with a git login only: a learner has no
+            // repository coming.
             // Listed on the row only when this write is the one that published it.
             const { changed } = await ClassmojiService.repository.setPublished(
               repository.id,
               true,
-              classroom.id
+              classroom.id,
+              { notify: 'students_with_git_login' }
             );
             if (changed) release.repository(classroom.id, repository.id, []);
           } else if (!repository.is_published) {
@@ -1086,6 +1099,7 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
                 assignmentTitle: repository.title,
                 org: classroom.slug,
                 sessionId: nanoid(),
+                notify: 'students_with_git_login',
               });
               if (result && !result.ok) {
                 failures.push(`${classroom.slug}/${repository.title}: repository creation failed`);

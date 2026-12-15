@@ -9,11 +9,14 @@
  *  - an unpublished INDIVIDUAL repository with no student able to own a repo
  *    is published (as the web's Publish does with no students), its due
  *    drafts are released, and the system row lists both, whatever the number
- *    of learners;
+ *    of learners; the "published" notice goes to students with a git login
+ *    only (here: none), so the learners get none;
  *  - a repository another write published meanwhile is not listed as this
  *    run's;
  *  - an already published repository's due drafts open with no repo read;
- *  - one Github student among the learners still gets the usual creation run.
+ *  - one Github student among the learners still gets the usual creation run,
+ *    which publishes with the same notice rule;
+ *  - a team of learners only gets no repository; an empty team still does.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +34,8 @@ const mocks = vi.hoisted(() => ({
   createRepositoriesTriggerAndWait: vi.fn(),
   getGitProvider: vi.fn(),
   recordSystem: vi.fn(),
+  findTeamsByTagId: vi.fn(),
+  findTeamIdsWithoutGitMember: vi.fn(),
 }));
 
 vi.mock('@trigger.dev/sdk', () => ({
@@ -53,7 +58,10 @@ vi.mock('@classmoji/services', () => ({
       findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a),
     },
     repository: { setPublished: (...a: unknown[]) => mocks.setPublished(...a) },
-    team: { findByTagId: vi.fn() },
+    team: {
+      findByTagId: (...a: unknown[]) => mocks.findTeamsByTagId(...a),
+      findTeamIdsWithoutGitMember: (...a: unknown[]) => mocks.findTeamIdsWithoutGitMember(...a),
+    },
     gitRepo: { findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a) },
     gitRepoAssignment: { findFirst: vi.fn() },
   },
@@ -151,6 +159,8 @@ beforeEach(() => {
   mocks.ensureGitInstallation.mockImplementation(async (gitOrg: unknown) => gitOrg);
   mocks.createRepositoriesTriggerAndWait.mockResolvedValue({ ok: true, output: {} });
   mocks.recordSystem.mockResolvedValue(undefined);
+  mocks.findTeamsByTagId.mockResolvedValue([]);
+  mocks.findTeamIdsWithoutGitMember.mockResolvedValue(new Set());
 });
 
 describe('release job, a class of learners with no git login', () => {
@@ -162,7 +172,9 @@ describe('release job, a class of learners with no git login', () => {
     expect(mocks.findStudentsWithGitLogin).toHaveBeenCalledTimes(1);
     expect(mocks.findStudentsWithGitLogin).toHaveBeenCalledWith(CLASSROOM.id);
     expect(mocks.findUsersByRole).not.toHaveBeenCalled();
-    expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, CLASSROOM.id);
+    expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, CLASSROOM.id, {
+      notify: 'students_with_git_login',
+    });
     expect(mocks.updateWithPrevious.mock.calls.map(([id]) => id)).toEqual(['a-1', 'a-2']);
 
     // Nothing reached the provider or looked for a repo.
@@ -222,7 +234,47 @@ describe('release job, a class of learners with no git login', () => {
 
     expect(mocks.setPublished).not.toHaveBeenCalled();
     expect(mocks.createRepositoriesTriggerAndWait).toHaveBeenCalledWith(
-      expect.objectContaining({ logins: ['gh-student'], org: 'mooc' })
+      expect.objectContaining({
+        logins: ['gh-student'],
+        org: 'mooc',
+        notify: 'students_with_git_login',
+      })
     );
+  });
+
+  it('gives a team of learners only no repository, and an empty team one', async () => {
+    const group = (id: string) => {
+      const row = draft(id);
+      return { ...row, repository: { ...row.repository, type: 'GROUP', tag_id: 'tag-1' } };
+    };
+    mocks.findReadyForRelease.mockResolvedValue([group('a-1')]);
+    mocks.findTeamsByTagId.mockResolvedValue([
+      { id: 'team-learners', slug: 'learners' },
+      { id: 'team-empty', slug: 'empty' },
+      { id: 'team-mixed', slug: 'mixed' },
+    ]);
+    mocks.findTeamIdsWithoutGitMember.mockResolvedValue(new Set(['team-learners']));
+
+    await runCron();
+
+    expect(mocks.findTeamIdsWithoutGitMember).toHaveBeenCalledWith(CLASSROOM.id);
+    expect(mocks.createRepositoriesTriggerAndWait).toHaveBeenCalledWith(
+      expect.objectContaining({ logins: ['empty', 'mixed'] })
+    );
+  });
+
+  it('parks a group repository whose teams are all learners only', async () => {
+    const row = draft('a-1');
+    mocks.findReadyForRelease.mockResolvedValue([
+      { ...row, repository: { ...row.repository, type: 'GROUP', tag_id: 'tag-1' } },
+    ]);
+    mocks.findTeamsByTagId.mockResolvedValue([{ id: 'team-learners', slug: 'learners' }]);
+    mocks.findTeamIdsWithoutGitMember.mockResolvedValue(new Set(['team-learners']));
+
+    await runCron();
+
+    expect(mocks.createRepositoriesTriggerAndWait).not.toHaveBeenCalled();
+    expect(mocks.setPublished).not.toHaveBeenCalled();
+    expect(mocks.updateWithPrevious).not.toHaveBeenCalled();
   });
 });

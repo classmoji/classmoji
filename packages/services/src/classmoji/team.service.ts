@@ -1,8 +1,13 @@
-import getPrisma, { GIT_IDENTITY, USER_STAFF_VIEW_SELECT } from '@classmoji/database';
+import getPrisma, {
+  GIT_IDENTITY,
+  USER_STAFF_VIEW_SELECT,
+  gitAccountFilter,
+} from '@classmoji/database';
 import { sortNaturallyBy, withLogins } from '@classmoji/utils';
 import type { GitProvider, Prisma } from '@classmoji/database/client';
 import { recordForActor, type AuditActor } from './audit.service.ts';
 import { SET_UP_REPO_WHERE } from './gitRepo.service.ts';
+import { findClassroomGitScope } from './classroomGitProvider.ts';
 import { queueScopes, repoScopes } from './ltiGradeQueue.ts';
 
 interface TeamCreatePayload {
@@ -98,6 +103,28 @@ export const findByClassroomId = async (classroomId: string) => {
   // Same human order as the repository tables, so a team sits in the same place
   // on both screens.
   return withLogins(teams.sort(sortNaturallyBy(team => team.name)));
+};
+
+/**
+ * The ids of a classroom's teams that cannot own a repository: teams with
+ * members, none of whom has a git account on the classroom's provider (on a
+ * self-managed Gitlab, on its server). Such a team is made only of learners an
+ * LMS launch enrolled: its repository would be shared with nobody, so the
+ * repository tasks (repo creation, the release job, Sync) pass it over. A team
+ * with no members still gets its repository, made ready for the members to
+ * come, as before. One query, whatever the size of the class.
+ */
+export const findTeamIdsWithoutGitMember = async (classroomId: string): Promise<Set<string>> => {
+  const scope = await findClassroomGitScope(classroomId);
+  const account = { ...gitAccountFilter(scope), username: { not: null } };
+  const teams = await getPrisma().team.findMany({
+    where: {
+      classroom_id: classroomId,
+      memberships: { some: {}, none: { user: { accounts: { some: account } } } },
+    },
+    select: { id: true },
+  });
+  return new Set(teams.map(team => team.id));
 };
 
 /**

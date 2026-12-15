@@ -12,12 +12,22 @@
  *   learner on a team and take them off it with no provider call (the fixture
  *   organization has no installation, so any provider call would fail), and
  *   refuse an id of another classroom.
+ * - `findTeamIdsWithoutGitMember` names a team of learners only (the
+ *   repository tasks pass it over), never an empty team or one with a student
+ *   who has a git login, nor a team of another classroom.
+ * - `repository.setPublished` with `notify: 'students_with_git_login'` (the
+ *   release job) notifies the accepted student with a git login only; by
+ *   default every accepted student, learners included.
+ * - `countStudentsWithoutGitLogin` counts a Gitlab classroom's students with a
+ *   git account but none on its server; learners are not counted.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import getPrisma from '@classmoji/database';
 import * as classroomMembership from '../classroomMembership.service.ts';
 import * as userService from '../user.service.ts';
 import * as teamAdmin from '../teamAdmin.service.ts';
+import * as teamService from '../team.service.ts';
+import * as repositoryService from '../repository.service.ts';
 import { RUN_DB_SUITES, createTwoClassrooms, type TwoClassrooms } from './helpers/twoClassrooms.ts';
 
 const LEARNERS = 250;
@@ -168,6 +178,99 @@ describe.skipIf(!RUN_DB_SUITES)('students with no git login (integration)', () =
     ).rejects.toMatchObject({ code: 'user_not_found' });
   });
 
+  it('findStudentsWithGitLogin reads one student by id, in this classroom', async () => {
+    expect(
+      await classroomMembership.findStudentsWithGitLogin(fx.X.id, { userId: fx.X.studentId })
+    ).toEqual([{ id: fx.X.studentId, login: fx.X.studentLogin, has_accepted_invite: true }]);
+    // A learner has no git login; classroom Y's student is not X's.
+    expect(
+      await classroomMembership.findStudentsWithGitLogin(fx.X.id, { userId: learnerIds[2] })
+    ).toEqual([]);
+    expect(
+      await classroomMembership.findStudentsWithGitLogin(fx.X.id, { userId: fx.Y.studentId })
+    ).toEqual([]);
+  });
+
+  it('findTeamIdsWithoutGitMember names teams of learners only', async () => {
+    const prisma = getPrisma();
+    const made = async (name: string, members: string[]) => {
+      const team = await prisma.team.create({
+        data: { classroom_id: fx.X.id, name, slug: `${fx.suite}-${name}` },
+      });
+      if (members.length) {
+        await prisma.teamMembership.createMany({
+          data: members.map(user_id => ({ team_id: team.id, user_id })),
+        });
+      }
+      return team.id;
+    };
+    const learnersOnly = await made('learners', [learnerIds[3], learnerIds[4]]);
+    const mixed = await made('mixed', [learnerIds[5], fx.X.studentId]);
+    const pendingOnly = await made('pending', [pendingId]);
+    const empty = await made('empty', []);
+    try {
+      const ids = await teamService.findTeamIdsWithoutGitMember(fx.X.id);
+      expect(ids.has(learnersOnly)).toBe(true);
+      expect(ids.has(mixed)).toBe(false);
+      expect(ids.has(pendingOnly)).toBe(false);
+      expect(ids.has(empty)).toBe(false);
+      expect(ids.has(fx.X.teamId)).toBe(false);
+      // Classroom Y's teams are never in X's answer.
+      expect(ids.has(fx.Y.teamId)).toBe(false);
+      expect([...(await teamService.findTeamIdsWithoutGitMember(fx.Y.id))]).not.toContain(
+        learnersOnly
+      );
+    } finally {
+      await prisma.team.deleteMany({
+        where: { id: { in: [learnersOnly, mixed, pendingOnly, empty] } },
+      });
+    }
+  });
+
+  it('setPublished notifies students with a git login only, when asked', async () => {
+    const prisma = getPrisma();
+    const noticed = async () =>
+      (
+        await prisma.notification.findMany({
+          where: {
+            classroom_id: fx.X.id,
+            resource_id: fx.X.repositoryId,
+            type: 'REPOSITORY_PUBLISHED',
+          },
+          select: { user_id: true },
+        })
+      ).map(row => row.user_id);
+    const reset = async () => {
+      await prisma.notification.deleteMany({ where: { resource_id: fx.X.repositoryId } });
+      await prisma.repository.update({
+        where: { id: fx.X.repositoryId },
+        data: { is_published: false },
+      });
+    };
+    try {
+      await reset();
+      const result = await repositoryService.setPublished(fx.X.repositoryId, true, fx.X.id, {
+        notify: 'students_with_git_login',
+      });
+      expect(result.changed).toBe(true);
+      // The pending student has a login but no accepted invite.
+      expect(await noticed()).toEqual([fx.X.studentId]);
+
+      await reset();
+      await repositoryService.setPublished(fx.X.repositoryId, true, fx.X.id);
+      const everyone = new Set(await noticed());
+      expect(everyone.has(fx.X.studentId)).toBe(true);
+      expect(everyone.has(learnerIds[0])).toBe(true);
+      expect(everyone.has(pendingId)).toBe(false);
+    } finally {
+      await prisma.notification.deleteMany({ where: { resource_id: fx.X.repositoryId } });
+    }
+  });
+
+  it('countStudentsWithoutGitLogin counts no learner on a Github classroom', async () => {
+    expect(await classroomMembership.countStudentsWithoutGitLogin(fx.X.id)).toBe(0);
+  });
+
   describe('a classroom on a self-managed Gitlab server', () => {
     const prisma = () => getPrisma();
     let instanceId = '';
@@ -270,6 +373,10 @@ describe.skipIf(!RUN_DB_SUITES)('students with no git login (integration)', () =
       expect(students).toEqual([
         { id: hereId, login: `${fx.suite}-here`, has_accepted_invite: true },
       ]);
+    });
+
+    it('counts the student whose Gitlab account is on another server', async () => {
+      expect(await classroomMembership.countStudentsWithoutGitLogin(classroomId)).toBe(1);
     });
 
     it('never sends a username from another server to the team (by id)', async () => {

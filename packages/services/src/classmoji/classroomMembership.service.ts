@@ -242,11 +242,12 @@ export const findStudentByIdInClassroom = async (classroomId: string, userId: st
  * student with no Gitlab account yet, is no row, so the repository tasks (repo
  * creation, the hourly release, Sync) do no work for them, however many there
  * are. `login` is the username on that provider. `acceptedOnly` keeps students
- * who accepted their invite.
+ * who accepted their invite; `userId` reads that one student (a student
+ * joining the git organization), so a join reads no roster.
  */
 export const findStudentsWithGitLogin = async (
   classroomId: string,
-  { acceptedOnly = false }: { acceptedOnly?: boolean } = {}
+  { acceptedOnly = false, userId }: { acceptedOnly?: boolean; userId?: string } = {}
 ): Promise<Array<{ id: string; login: string; has_accepted_invite: boolean }>> => {
   const scope = await findClassroomGitScope(classroomId);
   const account = { ...gitAccountFilter(scope), username: { not: null } };
@@ -255,6 +256,7 @@ export const findStudentsWithGitLogin = async (
       classroom_id: classroomId,
       role: 'STUDENT',
       ...(acceptedOnly ? { has_accepted_invite: true } : {}),
+      ...(userId !== undefined ? { user_id: userId } : {}),
       user: { accounts: { some: account } },
     },
     select: {
@@ -270,6 +272,28 @@ export const findStudentsWithGitLogin = async (
   return memberships.flatMap(({ has_accepted_invite, user }) => {
     const login = user.accounts[0]?.username;
     return login ? [{ id: user.id, login, has_accepted_invite }] : [];
+  });
+};
+
+/**
+ * How many students of a classroom have a git sign-in account (Github or
+ * Gitlab) but none on the classroom's provider: on a Gitlab classroom, those
+ * who have yet to connect Gitlab there. A learner with no git account at all
+ * (an LMS launch enrolled them) is not counted. One count, whatever their
+ * number.
+ */
+export const countStudentsWithoutGitLogin = async (classroomId: string): Promise<number> => {
+  const scope = await findClassroomGitScope(classroomId);
+  const account = { ...gitAccountFilter(scope), username: { not: null } };
+  return getPrisma().classroomMembership.count({
+    where: {
+      classroom_id: classroomId,
+      role: 'STUDENT',
+      user: {
+        accounts: { some: { provider_id: { in: ['github', 'gitlab'] }, username: { not: null } } },
+        NOT: { accounts: { some: account } },
+      },
+    },
   });
 };
 

@@ -145,6 +145,12 @@ interface CreateRepositoriesTaskPayload {
    * side effects (the daily release cron publishes the repository this way).
    */
   provisionOnly?: boolean;
+  /**
+   * Who the trailing publish notifies (`repository.setPublished`): every
+   * student when omitted (Publish, Sync); only students with a git login when
+   * the release job publishes.
+   */
+  notify?: 'students' | 'students_with_git_login';
 }
 
 interface StandardCreateRepositoryTaskPayload extends Omit<CreateRepositoryPayload, 'classroom'> {
@@ -234,7 +240,7 @@ export const createRepositoriesTask = task({
   // gh-create_git_repo for what a stop between create and claim leaves).
   ...retryOnGitBlip,
   run: async (payload: CreateRepositoriesTaskPayload) => {
-    const { logins, assignmentTitle, org, sessionId, provisionOnly } = payload;
+    const { logins, assignmentTitle, org, sessionId, provisionOnly, notify } = payload;
     const uniqueLogins = [...new Set(logins.map(login => login.trim()).filter(Boolean))];
 
     const repository = await ClassmojiService.repository.findBySlugAndTitle(org, assignmentTitle);
@@ -266,7 +272,9 @@ export const createRepositoriesTask = task({
         requested: uniqueLogins.length,
       });
       if (!provisionOnly) {
-        await ClassmojiService.repository.setPublished(repository.id, true, loadedClassroom.id);
+        await ClassmojiService.repository.setPublished(repository.id, true, loadedClassroom.id, {
+          notify: notify ?? 'students',
+        });
       }
       return { created: 0, deferred: true };
     }
@@ -313,7 +321,21 @@ export const createRepositoriesTask = task({
     const students: StudentRecord[] =
       await ClassmojiService.classroomMembership.findStudentsWithGitLogin(classroom.id);
     const studentByLogin = new Map(students.map(student => [student.login, student]));
-    const teams: TeamRecord[] = await ClassmojiService.team.findByClassroomId(classroom.id);
+    // By slug, for the team recipients: one lookup each, whatever the class
+    // size. A team of learners only (members, none with a git account on the
+    // classroom's provider) can own no repository and is passed over; an
+    // empty team still gets one, ready for its members.
+    const teams: TeamRecord[] =
+      repository.type === 'INDIVIDUAL'
+        ? []
+        : await ClassmojiService.team.findByClassroomId(classroom.id);
+    const withoutGitMember =
+      repository.type === 'INDIVIDUAL'
+        ? new Set<string>()
+        : await ClassmojiService.team.findTeamIdsWithoutGitMember(classroom.id);
+    const teamBySlug = new Map(
+      teams.filter(team => !withoutGitMember.has(team.id)).map(team => [team.slug, team])
+    );
 
     // GitLab: projects are named after, and shared with, each student's GitLab
     // username on the classroom's server, which is their `login` here.
@@ -395,9 +417,9 @@ export const createRepositoriesTask = task({
           return [];
         }
       } else {
-        data.team = teams.find(team => team.slug === login);
+        data.team = teamBySlug.get(login);
         if (!data.team) {
-          logger.warn('Skipping repo creation for unknown team slug', {
+          logger.warn('Skipping repo creation for unknown team slug, or a team of learners only', {
             classroomSlug: org,
             repositoryId: repository.id,
             repoName,
@@ -445,7 +467,9 @@ export const createRepositoriesTask = task({
 
     // Join-time provisioning never writes publish state — see provisionOnly.
     if (!provisionOnly) {
-      await ClassmojiService.repository.setPublished(repository.id, true, classroom.id);
+      await ClassmojiService.repository.setPublished(repository.id, true, classroom.id, {
+        notify: notify ?? 'students',
+      });
     }
   },
 });

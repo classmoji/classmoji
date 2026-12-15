@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   gitRepoFindByRepository: vi.fn(),
   findTagByClassroomIdAndName: vi.fn(),
   teamFindByTagId: vi.fn(),
+  teamIdsWithoutGitMember: vi.fn(),
   assignmentUpdate: vi.fn(),
   reposTrigger: vi.fn(),
   batchTrigger: vi.fn(),
@@ -60,7 +61,10 @@ vi.mock('@classmoji/services', () => ({
     organizationTag: {
       findByClassroomIdAndName: (...a: unknown[]) => mocks.findTagByClassroomIdAndName(...a),
     },
-    team: { findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a) },
+    team: {
+      findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a),
+      findTeamIdsWithoutGitMember: (...a: unknown[]) => mocks.teamIdsWithoutGitMember(...a),
+    },
     assignment: { update: (...a: unknown[]) => mocks.assignmentUpdate(...a) },
   },
 }));
@@ -141,6 +145,7 @@ beforeEach(() => {
   mocks.reposTrigger.mockResolvedValue({ id: 'run-1' });
   mocks.batchTrigger.mockResolvedValue({ batchId: 'batch-1' });
   mocks.assignmentUpdate.mockResolvedValue({});
+  mocks.teamIdsWithoutGitMember.mockResolvedValue(new Set());
 });
 
 describe('syncRepository — individual', () => {
@@ -388,6 +393,17 @@ describe('syncRepository — instructor-assigned teams', () => {
       ['lab-1-gr-1', 'asg-2'],
     ]);
     expect(result).toEqual({ sessionId: 'sess-1', reposToCreate: 1, assignmentsToAdd: 2 });
+  });
+
+  it('makes no repo for a team of learners only', async () => {
+    // team-green's members have no git account on the classroom's provider.
+    mocks.teamIdsWithoutGitMember.mockResolvedValue(new Set(['t-3']));
+
+    const result = await sync();
+
+    expect(mocks.teamIdsWithoutGitMember).toHaveBeenCalledWith(CLASSROOM_ID);
+    expect(mocks.reposTrigger).not.toHaveBeenCalled();
+    expect(result).toEqual({ sessionId: 'sess-1', reposToCreate: 0, assignmentsToAdd: 2 });
   });
 
   it('with no tag, makes no new team repos and still adds missing assignments to existing ones', async () => {
