@@ -160,11 +160,15 @@ follow-on branches (Section F), not one sweep this doc finishes.
   `-danger-hover` in `theme.css` (mirroring how `--accent` is exposed) and
   migrated all 11 onto `text-danger` (single class — `--danger` is the same
   value in both modes, so no `dark:` pair is needed). Commit `1b0fa375c`.
-- **Real gap, flagged not fixed**: `_shell.ops.gitlab`'s own
-  `text-amber-400`/`text-amber-700` warning state has no admin-reachable
-  warning token today (admin's gray override doesn't touch the hue system).
-  A new semantic token is a bigger, deliberate decision (DESIGN.md's own
-  rule #5) — not improvised here.
+- **Correction, 2026-12-15**: `_shell.ops.gitlab`'s own
+  `text-amber-400`/`text-amber-700` warning state was first classified here
+  as a REAL_GAP ("no admin-reachable warning token today"). That was wrong —
+  admin's gray override only touches `--bg-page`/`--paper`/`--nav-hover`/
+  `--line`/`--line-cool`/`--line-strong`; the hue system itself (including
+  `--amber-ink`, DESIGN.md's own "warning" hue) is untouched and already
+  available to admin via `theme.css`. **Done**: migrated both occurrences
+  onto `text-amber-ink` — a real existing-token adoption, not a new token.
+  Commit `96c6b83e1`.
 - **Already known, re-confirmed still open**: `apps/pages`' own literal-blue
   link family (`forms/admin/list.tsx`, `forms/admin/teams/list.tsx`,
   `forms/fill/fill.tsx`) and its comments subsystem (`LinkedText.tsx`/
@@ -248,6 +252,17 @@ component-unification plan's own "Decisions needed before code" table:
   `theme.css` (an existing token, not a new color) and migrated admin's
   6-file, 11-occurrence `text-red-600 dark:text-red-400` reinvention onto
   `text-danger`. Commit `1b0fa375c`.
+- **Follow-up, 2026-12-15**: re-swept `apps/admin` after the above and found
+  only 2 files left with any literal color: `ui.tsx`'s one `text-gray-500`
+  (confirmed to be AGENTS.md's own documented, intentional, app-wide
+  empty-state convention — already matching 25+ other files on purpose per
+  the Tracker — not admin-specific drift, left alone) and
+  `_shell.ops.gitlab`'s 2-occurrence amber warning (corrected above from
+  REAL_GAP to an existing-token adoption, `text-amber-ink`, commit
+  `96c6b83e1`). **This retires `chore/ui-color-admin-neutral` from Section
+  G's sequencing below** — there was no admin-specific neutral-gray cleanup
+  left to do once the danger-token fix landed; what looked like "admin's
+  smallest surface" was actually two already-resolved findings.
 
 Everything else in Sections C and D is **logged, not executed** — the
 volume (334 files, thousands of occurrences; 6 separate hash-palette
@@ -262,11 +277,16 @@ warns against ("classify before touching code").
 Mirroring the proven chip → button → component lineage, this audit's
 backlog is sized for several independent future branches, not one:
 
-1. `chore/ui-color-admin-neutral` — admin's remaining literal-gray usage
-   (smallest surface, 7 files, already mostly classified above).
+1. ~~`chore/ui-color-admin-neutral`~~ — **retired, 2026-12-15** (see Section
+   F): nothing admin-specific was left once the danger-token fix landed.
 2. `chore/ui-color-neutral-sweep` — the dominant `gray-*`/`neutral-*`/
    `stone-*` → `ink-*`/`line-*` migration across webapp/slides/pages (the
-   bulk of the 334-file, thousands-of-occurrences volume).
+   bulk of the 334-file, thousands-of-occurrences volume). Decide first
+   whether AGENTS.md's own `text-center py-12 text-gray-500` empty-state
+   convention (25+ intentional call sites) becomes a real token here, or
+   stays a documented literal exception — it's the one deliberate,
+   house-style literal this audit found, not drift, so it needs its own
+   call rather than being swept in by default.
 3. `chore/ui-color-categorical-palette` — consolidate the 6 hash-to-color
    implementations (Section D) into one shared, token-driven utility.
 4. `chore/ui-color-quiz-chat` — the quiz-chat subsystem's inline-hex,
