@@ -91,6 +91,44 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
     expect((await confinedRead(jar))?.confined?.classroomId).toBe(classroom.id);
   });
 
+  it.each([
+    ['a rename', 'stands', () => ({})],
+    [
+      'a token URL edit',
+      'ends at its next read',
+      (row: { token_url: string }) => ({ token_url: `${row.token_url}/2` }),
+    ],
+  ] as const)('after %s of its platform, a launch session %s', async (_label, outcome, change) => {
+    const { p, install, key, classroom } = await setup();
+    const { jar, userId, session } = await launched(install, key);
+    const before = await h.epoch(userId);
+    const row = await db.ltiPlatform.findUniqueOrThrow({ where: { id: p.id } });
+    await lti.updatePlatform(
+      row.id,
+      {
+        name: `${row.name} renamed`,
+        issuer: row.issuer,
+        auth_url: row.auth_url,
+        keys_url: row.keys_url,
+        token_url: row.token_url,
+        api_origin: row.api_origin,
+        multi_tenant: row.multi_tenant,
+        kind: row.kind,
+        ...change(row),
+      },
+      { probeKeys: async () => {} }
+    );
+    if (outcome === 'stands') {
+      expect((await confinedRead(jar))?.confined?.classroomId).toBe(classroom.id);
+      return;
+    }
+    // The edit deletes no session, but clears its install's approval, so
+    // the session's next read finds it no longer standing and ends it.
+    expect(await db.session.findUnique({ where: { id: session.id } })).not.toBeNull();
+    expect(await confinedRead(jar)).toBeNull();
+    await ended(jar, session.id, userId, before);
+  });
+
   it('ends when its course link is switched off', async () => {
     const { install, key, link } = await setup();
     const { jar, userId, session } = await launched(install, key);
