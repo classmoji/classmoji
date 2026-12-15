@@ -35,6 +35,7 @@ import {
   readSessionEpoch,
 } from "@classmoji/services/session-epoch";
 import { clientIpHeader } from "@classmoji/utils";
+import { reportError } from "@classmoji/utils/error-report";
 import { noteSeen } from "./lastSeen.ts";
 import { onAuthApiError } from "./apiErrorHook.ts";
 import {
@@ -1936,7 +1937,8 @@ export const auth = betterAuth({
         // row: its user's session epoch moves, so the browser's cookie cache
         // of it is read again and finds no row. (The revokes bump in
         // `hooks.after`; better-auth's /sign-out reads no session into its
-        // context, so the deleted row is where its user is known.)
+        // context, so the deleted row is where its user is known.) A failed
+        // bump is reported and the sign-out stands: the row is already gone.
         //
         // "View as" ended: stopped, signed out, ended by the viewed user, or
         // its expired row cleaned up (better-auth passes the deleted row; who
@@ -1947,7 +1949,12 @@ export const auth = betterAuth({
         after: async (session, ctx) => {
           const row = session as ViewAsSessionRow | undefined;
           if (row?.userId && ctx?.path && ENDS_OWN_SESSION_PATHS.has(ctx.path)) {
-            await bumpSessionEpoch(String(row.userId));
+            try {
+              await bumpSessionEpoch(String(row.userId));
+            } catch (error) {
+              console.error("[auth] session epoch not bumped", error);
+              reportError(error, { surface: "auth.session_epoch_bump" });
+            }
           }
           if (!row?.impersonatedBy) return;
           try {

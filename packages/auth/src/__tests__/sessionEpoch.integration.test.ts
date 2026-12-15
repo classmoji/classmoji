@@ -13,7 +13,8 @@
  *     ends its sessions and their cached copies;
  *   - each revoke endpoint (/revoke-session, /revoke-sessions,
  *     /revoke-other-sessions), a sign-out, a View as stopped, a password
- *     reset and a ban sign out the cached copies they end;
+ *     reset and a ban sign out the cached copies they end; a sign-out whose
+ *     bump fails still ends its row, and the failure is reported;
  *   - an LTI event (a course link switched off or rejected, a pending link
  *     deleted by another classroom's approval, or a classroom deleted) signs
  *     out the cached copy of a session under it.
@@ -24,8 +25,27 @@
  * Runs only against a local database that is not the shared dev one.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { hashPassword } from 'better-auth/crypto';
+
+// The epoch bump fails while `failing` is set; otherwise it is the real one.
+const bump = vi.hoisted(() => ({ failing: false, reported: [] as unknown[] }));
+vi.mock('@classmoji/services/session-epoch', async importOriginal => {
+  const real = await importOriginal<typeof import('@classmoji/services/session-epoch')>();
+  return {
+    ...real,
+    bumpSessionEpoch: (...args: Parameters<typeof real.bumpSessionEpoch>) =>
+      bump.failing
+        ? Promise.reject(new Error('epoch write failed'))
+        : real.bumpSessionEpoch(...args),
+  };
+});
+vi.mock('@classmoji/utils/error-report', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  reportError: (...args: unknown[]) => {
+    bump.reported.push(args[1]);
+  },
+}));
 
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
@@ -170,6 +190,21 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
     expect((await sessionFor(cookie))?.user.id).toBe(userId);
     await auth.api.signOut({ headers: asBrowser(cookie) });
     expect(await sessionFor(cookie)).toBeNull();
+  });
+
+  it('a sign-out whose epoch bump fails still ends its row, and reports the failure', async () => {
+    const cookie = await signIn();
+    const before = await db.session.count({ where: { user_id: userId } });
+    bump.failing = true;
+    bump.reported.length = 0;
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+    try {
+      await auth.api.signOut({ headers: asBrowser(cookie) });
+    } finally {
+      bump.failing = false;
+    }
+    expect(await db.session.count({ where: { user_id: userId } })).toBe(before - 1);
+    expect(bump.reported).toEqual([{ surface: 'auth.session_epoch_bump' }]);
   });
 
   it('a View as stopped signs out the cached copy of the viewing session', async () => {
