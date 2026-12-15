@@ -112,7 +112,7 @@ const ResolveQuizRegradeModal = ({
 
           <div>
             <div className="text-[13px] text-ink-3 mb-1">Student comment</div>
-            <div className="rounded-md px-3 py-2 bg-stone-50 dark:bg-neutral-800/60 ring-1 ring-line text-ink-1 whitespace-pre-wrap break-words">
+            <div className="rounded-md px-3 py-2 bg-stone-50 dark:bg-neutral-800/60 ring-1 ring-stone-200 dark:ring-neutral-700 text-ink-1 whitespace-pre-wrap break-words">
               {request.student_comment || <span className="italic text-ink-3">No comment</span>}
             </div>
           </div>
