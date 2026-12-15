@@ -102,7 +102,7 @@ export interface LaunchOptions {
   exp?: number;
   nonce?: string;
   /** The grade service claim (AGS), when the launch carries one. */
-  ags?: { lineitems?: string };
+  ags?: { lineitems?: string; lineitem?: string; scope?: string[] };
   /** Claims to drop from the payload. */
   omit?: string[];
 }
