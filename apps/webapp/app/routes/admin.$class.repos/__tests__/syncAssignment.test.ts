@@ -66,7 +66,11 @@ vi.mock('@classmoji/services', () => ({
     organizationTag: {
       findByClassroomIdAndName: (...a: unknown[]) => mocks.findTagByClassroomIdAndName(...a),
     },
-    team: { findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a) },
+    team: {
+      findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a),
+      // No team of learners only here.
+      findTeamIdsWithoutGitMember: async () => new Set<string>(),
+    },
     assignment: { update: (...a: unknown[]) => mocks.assignmentUpdate(...a) },
   },
 }));

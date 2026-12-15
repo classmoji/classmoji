@@ -152,9 +152,20 @@ async function activateMembership(
     // Only students get assignment repos. The class creator's test student
     // ("Student view") gets its repos from the normal create/release flow; joining
     // the git organization is not what admits it.
-    if (membership.role !== 'STUDENT' || membership.is_test_student || !username) {
+    if (membership.role !== 'STUDENT' || membership.is_test_student) {
       continue;
     }
+
+    // The login a repo is made and shared under: the student's username on
+    // the classroom's provider (on a self-managed Gitlab, on its server), read
+    // for this one student, as repo creation reads it. With none there (a
+    // Gitlab account on another server only), nothing is provisioned.
+    const [student] = await ClassmojiService.classroomMembership.findStudentsWithGitLogin(
+      membership.classroom_id,
+      { userId: user.id }
+    );
+    const studentLogin = student?.login;
+    if (!studentLogin) continue;
 
     // Published INDIVIDUAL repositories are what a joining student owes work on.
     // `type` is a field on Repository and never on Assignment, so the previous
@@ -229,7 +240,7 @@ async function activateMembership(
               project_template_id: repository.project_template_id,
               assignments: [],
             },
-            student: { id: user.id, login: username },
+            student: { id: user.id, login: studentLogin },
           })
         )
       );
@@ -245,7 +256,7 @@ async function activateMembership(
       missingRepositories.map(repository =>
         createRepositoriesTask.trigger(
           {
-            logins: [username],
+            logins: [studentLogin],
             assignmentTitle: repository.title,
             org: membership.classroom.slug,
             sessionId: nanoid(),

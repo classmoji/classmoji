@@ -143,31 +143,28 @@ export const publishAssignment = async (
     let _numStudents = 0;
 
     if (repository?.type == 'INDIVIDUAL') {
-      const students = await ClassmojiService.classroomMembership.findUsersByRole(
-        classroom!.id,
-        'STUDENT'
-      );
-
-      let studentList = students.map(user => user.login || '').filter(login => login !== '');
+      // Students who can own a repo here: a git account on the classroom's
+      // provider (on a self-managed Gitlab, on its server), read in the query,
+      // so a class of thousands of LMS learners costs one read, not a roster.
+      const studentList = (
+        await ClassmojiService.classroomMembership.findStudentsWithGitLogin(classroom!.id)
+      ).map(student => student.login);
 
       // GitLab: a project is named after, and shared with, the student's GitLab
       // username, so students without GitLab connected can't get one yet. Say
-      // so instead of letting the task skip them silently.
+      // so instead of letting the task skip them silently. (A learner with no
+      // git account at all is not counted: there is nothing for them to
+      // connect.)
       if (classroom?.git_organization?.provider === 'GITLAB') {
-        const gitlabUsernames = await ClassmojiService.user.findProviderUsernames(
-          students.map(user => user.id),
-          'GITLAB'
+        skippedNoGitLab = await ClassmojiService.classroomMembership.countStudentsWithoutGitLogin(
+          classroom.id
         );
-        const withGitLab = new Set(
-          students.filter(user => gitlabUsernames.has(user.id)).map(user => user.login)
-        );
-        skippedNoGitLab = studentList.filter(login => !withGitLab.has(login)).length;
-        studentList = studentList.filter(login => withGitLab.has(login));
       }
 
-      // Nobody to provision for yet — an empty roster (pre-term staging) or a
-      // roster whose invites are all still pending, so no GitHub login to create
-      // a repo under. Publish is "make available to students", so it must still
+      // Nobody to provision for yet — an empty roster (pre-term staging) or
+      // students none of whom has a git account on the classroom's provider
+      // (learners an LMS launch enrolled), so no login to create a repo under.
+      // Publish is "make available to students", so it must still
       // succeed: students who join later are provisioned on join, and Sync
       // backfills anyone the join path missed. Returning early also avoids
       // handing the UI a progress session with nothing to report.
@@ -229,12 +226,16 @@ export const publishAssignment = async (
       if (await needsTeamTag(repository, () => existingRepos.length)) {
         return teamTagRefusal(terms.repo);
       }
-      const teams = await ClassmojiService.team.findByTagId(
-        repository.classroom_id,
-        repository.tag_id
+      // A team of learners only can own no repository (create_git_repos
+      // passes it over), so it is neither sent nor counted.
+      const withoutGitMember = await ClassmojiService.team.findTeamIdsWithoutGitMember(
+        repository.classroom_id
       );
+      const teams = (
+        await ClassmojiService.team.findByTagId(repository.classroom_id, repository.tag_id)
+      ).filter(team => !withoutGitMember.has(team.id));
 
-      // No teams tagged yet — same pre-term staging case as the INDIVIDUAL
+      // No teams tagged yet (or only teams of learners) — same pre-term staging case as the INDIVIDUAL
       // branch above. Publish the container; team repos are created by Sync once
       // the teams exist.
       if (teams.length === 0) {

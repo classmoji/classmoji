@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   repositoryFindById: vi.fn(),
   setPublished: vi.fn(),
   findUsersByRole: vi.fn(),
+  findStudentsWithGitLogin: vi.fn(),
+  teamIdsWithoutGitMember: vi.fn(),
   teamFindByTagId: vi.fn(),
   findGitReposByRepository: vi.fn(),
   moduleFindById: vi.fn(),
@@ -44,8 +46,15 @@ vi.mock('@classmoji/services', () => ({
     organizationTag: {
       isClassroomTag: (...a: unknown[]) => mocks.isClassroomTag(...a),
     },
-    team: { findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a) },
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
+    team: {
+      findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a),
+      findTeamIdsWithoutGitMember: (...a: unknown[]) => mocks.teamIdsWithoutGitMember(...a),
+    },
+    classroomMembership: {
+      // The whole roster, learners included: repo_publish must not read it.
+      findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a),
+      findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
+    },
     gitRepo: { findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a) },
     module: { findById: (...a: unknown[]) => mocks.moduleFindById(...a) },
     classroom: { findById: (...a: unknown[]) => mocks.classroomFindById(...a) },
@@ -127,6 +136,7 @@ function parse(result: { content: Array<{ text: string }> }) {
 
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
+  mocks.teamIdsWithoutGitMember.mockResolvedValue(new Set());
   mocks.saveManifest.mockResolvedValue(undefined);
   mocks.auditCreate.mockResolvedValue(undefined);
   mocks.checkTemplate.mockResolvedValue({ ok: true });
@@ -301,7 +311,7 @@ describe('repo_publish — publishing before students enrol', () => {
   beforeEach(() => {
     mocks.repositoryFindById.mockResolvedValue(repositoryRow());
     mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: true });
-    mocks.findUsersByRole.mockResolvedValue([]);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([]);
     mocks.teamFindByTagId.mockResolvedValue([]);
     mocks.findGitReposByRepository.mockResolvedValue([]);
     // Provisioning is fire-and-forget with a `.catch` attached, so the handle
@@ -326,16 +336,40 @@ describe('repo_publish — publishing before students enrol', () => {
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });
 
-  it('publishes when every enrolled student is still missing a GitHub login', async () => {
-    // Roster is non-empty but nobody has accepted their org invite yet, so there
-    // is no login to create a repo under. The old length check passed here and
-    // then silently provisioned nothing.
-    mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: null }]);
-
+  it('publishes a class of learners with no git login, reading no roster', async () => {
+    // Enrolled students, none with a git account on the classroom's provider
+    // (learners an LMS launch enrolled): no login to create a repo under.
     await repoPublishTool.handler(PUBLISH_ARGS, CTX);
 
+    expect(mocks.findStudentsWithGitLogin).toHaveBeenCalledWith('class-1');
+    expect(mocks.findUsersByRole).not.toHaveBeenCalled();
     expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, 'class-1');
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+  });
+
+  it('neither sends nor counts a team of learners only', async () => {
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({
+        type: 'GROUP',
+        team_formation_mode: 'INSTRUCTOR',
+        tag_id: 'tag-1',
+        assignments: [{ id: 'a-1', release_at: null, is_published: true }],
+      })
+    );
+    mocks.teamFindByTagId.mockResolvedValue([
+      { id: 't-1', slug: 'learners' },
+      { id: 't-2', slug: 'team-b' },
+    ]);
+    mocks.teamIdsWithoutGitMember.mockResolvedValue(new Set(['t-1']));
+
+    const result = await repoPublishTool.handler(PUBLISH_ARGS, CTX);
+
+    expect(mocks.createRepositoriesTrigger.mock.calls[0][0]).toMatchObject({
+      logins: ['team-b'],
+    });
+    expect(parse(result as { content: Array<{ text: string }> })).toMatchObject({
+      provisioning: { repos_to_create: 1 },
+    });
   });
 
   it('audits the empty-roster publish as a flip with no provisioning', async () => {
@@ -417,7 +451,7 @@ describe('repo_publish — publishing before students enrol', () => {
     mocks.repositoryFindById.mockResolvedValue(
       repositoryRow({ assignments: [{ id: 'a-1', is_published: true, release_at: LATER }] })
     );
-    mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
 
     const result = await repoPublishTool.handler(PUBLISH_ARGS, CTX);
 
@@ -445,7 +479,7 @@ describe('repo_publish — publishing before students enrol', () => {
     mocks.repositoryFindById.mockResolvedValue(
       repositoryRow({ assignments: [{ id: 'a-1', is_published: true, release_at: null }] })
     );
-    mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
 
     await repoPublishTool.handler(PUBLISH_ARGS, CTX);
 
@@ -453,7 +487,7 @@ describe('repo_publish — publishing before students enrol', () => {
   });
 
   it('still fans out normally when students are enrolled (no regression)', async () => {
-    mocks.findUsersByRole.mockResolvedValue([
+    mocks.findStudentsWithGitLogin.mockResolvedValue([
       { id: 'u-1', login: 'student-a' },
       { id: 'u-2', login: 'student-b' },
     ]);
@@ -516,7 +550,7 @@ describe('repo_publish — publishing before students enrol', () => {
       'a repo waiting for its first release',
       { assignments: [{ id: 'a-1', is_published: true, release_at: new Date('2999-01-01') }] },
       (): void => {
-        mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
+        mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
       },
     ],
   ])(
@@ -540,7 +574,7 @@ describe('repo_publish — publishing before students enrol', () => {
   );
 
   it('a publish that queues provisioning writes its row even when the flag was already set', async () => {
-    mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
     mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: false });
 
     await repoPublishTool.handler(PUBLISH_ARGS, CTX);
@@ -1011,7 +1045,7 @@ describe('template check', () => {
     mocks.repositoryFindById.mockResolvedValue(storedRepo({ id: 'repo-1', type: 'INDIVIDUAL' }));
     mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: true });
     mocks.findGitReposByRepository.mockResolvedValue([]);
-    mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
     mocks.createRepositoriesTrigger.mockResolvedValue({ id: 'run-1' });
     mocks.findDependents.mockResolvedValue(dependents());
     echoUpdate();

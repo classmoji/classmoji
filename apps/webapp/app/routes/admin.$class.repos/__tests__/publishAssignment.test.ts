@@ -25,7 +25,10 @@ const mocks = vi.hoisted(() => ({
   setPublished: vi.fn(),
   checkTemplate: vi.fn(),
   findUsersByRole: vi.fn(),
+  findStudentsWithGitLogin: vi.fn(),
+  countStudentsWithoutGitLogin: vi.fn(),
   teamFindByTagId: vi.fn(),
+  teamIdsWithoutGitMember: vi.fn(),
   findGitReposByRepository: vi.fn(),
   createRepositoriesTrigger: vi.fn(),
   createPublicToken: vi.fn(),
@@ -52,8 +55,16 @@ vi.mock('@classmoji/services', () => ({
       setPublished: (...a: unknown[]) => mocks.setPublished(...a),
       checkTemplate: (...a: unknown[]) => mocks.checkTemplate(...a),
     },
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
-    team: { findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a) },
+    classroomMembership: {
+      // The whole roster, learners included: Publish must not read it.
+      findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a),
+      findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
+      countStudentsWithoutGitLogin: (...a: unknown[]) => mocks.countStudentsWithoutGitLogin(...a),
+    },
+    team: {
+      findByTagId: (...a: unknown[]) => mocks.teamFindByTagId(...a),
+      findTeamIdsWithoutGitMember: (...a: unknown[]) => mocks.teamIdsWithoutGitMember(...a),
+    },
     gitRepo: { findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a) },
   },
 }));
@@ -111,8 +122,10 @@ beforeEach(() => {
   mocks.repositoryFindById.mockResolvedValue(repositoryRow());
   mocks.setPublished.mockResolvedValue({ changed: true });
   mocks.checkTemplate.mockResolvedValue({ ok: true });
-  mocks.findUsersByRole.mockResolvedValue([]);
+  mocks.findStudentsWithGitLogin.mockResolvedValue([]);
+  mocks.countStudentsWithoutGitLogin.mockResolvedValue(0);
   mocks.teamFindByTagId.mockResolvedValue([]);
+  mocks.teamIdsWithoutGitMember.mockResolvedValue(new Set());
   mocks.findGitReposByRepository.mockResolvedValue([]);
   mocks.createRepositoriesTrigger.mockResolvedValue({ id: 'run-1' });
   mocks.createPublicToken.mockResolvedValue('token-1');
@@ -139,20 +152,30 @@ describe('publishAssignment — empty roster (pre-term staging)', () => {
     expect(result.triggerSession).toBeUndefined();
   });
 
-  it('publishes when enrolled students have no GitHub login yet', async () => {
-    // Roster is non-empty but every invite is still pending, so there is no
-    // login to create a repo under. The old `students.length` check passed here
-    // and then provisioned nothing, silently.
-    mocks.findUsersByRole.mockResolvedValue([
-      { id: 'u-1', login: null },
-      { id: 'u-2', login: '' },
-    ]);
-
+  it('publishes a class of learners with no git login, reading no roster', async () => {
+    // Enrolled students, none with a git account on the classroom's provider
+    // (learners an LMS launch enrolled): no login to create a repo under.
     const result = await publish();
 
+    expect(mocks.findStudentsWithGitLogin).toHaveBeenCalledWith(CLASSROOM_ID);
+    expect(mocks.findUsersByRole).not.toHaveBeenCalled();
     expect(mocks.setPublished).toHaveBeenCalledWith(REPOSITORY_ID, true, CLASSROOM_ID);
     expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
     expect(result.success).toBeDefined();
+  });
+
+  it('on Gitlab, says how many students have yet to connect Gitlab', async () => {
+    mocks.classroomFindById.mockResolvedValue({
+      id: CLASSROOM_ID,
+      slug: CLASSROOM_SLUG,
+      git_organization: { provider: 'GITLAB' },
+    });
+    mocks.countStudentsWithoutGitLogin.mockResolvedValue(2);
+
+    const result = await publish();
+
+    expect(mocks.countStudentsWithoutGitLogin).toHaveBeenCalledWith(CLASSROOM_ID);
+    expect(result.info).toContain('2 students skipped: no Gitlab account connected yet.');
   });
 
   it('says students only find a repository no assignment uses under Repositories', async () => {
@@ -164,6 +187,30 @@ describe('publishAssignment — empty roster (pre-term staging)', () => {
 
     expect(result.success).toBeDefined();
     expect(result.info).toMatch(/only see it under Repositories/);
+  });
+
+  it('neither sends nor counts a team of learners only', async () => {
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({
+        type: 'GROUP',
+        team_formation_mode: 'INSTRUCTOR',
+        tag_id: 'tag-1',
+        assignments: [{ id: 'a-1', release_at: null, is_published: true }],
+      })
+    );
+    mocks.teamFindByTagId.mockResolvedValue([
+      { id: 't-1', slug: 'learners' },
+      { id: 't-2', slug: 'team-b' },
+    ]);
+    mocks.teamIdsWithoutGitMember.mockResolvedValue(new Set(['t-1']));
+
+    const result = await publish();
+
+    expect(mocks.teamIdsWithoutGitMember).toHaveBeenCalledWith(CLASSROOM_ID);
+    expect(mocks.createRepositoriesTrigger.mock.calls[0][0]).toMatchObject({
+      logins: ['team-b'],
+    });
+    expect(result.triggerSession).toMatchObject({ numReposToCreate: 2 });
   });
 
   it('publishes an instructor-assigned GROUP repo with no teams yet', async () => {
@@ -223,7 +270,7 @@ describe('publishAssignment — empty roster (pre-term staging)', () => {
 
 describe('publishAssignment — populated roster (no regression)', () => {
   it('provisions every enrolled student and publishes', async () => {
-    mocks.findUsersByRole.mockResolvedValue([
+    mocks.findStudentsWithGitLogin.mockResolvedValue([
       { id: 'u-1', login: 'student-a' },
       { id: 'u-2', login: 'student-b' },
     ]);
@@ -285,7 +332,7 @@ describe('publishAssignment — populated roster (no regression)', () => {
 describe('publishAssignment: template check', () => {
   beforeEach(() => {
     mocks.repositoryFindById.mockResolvedValue(repositoryRow({ template: 'boids-starter' }));
-    mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
   });
 
   it('refuses an empty template and publishes nothing', async () => {

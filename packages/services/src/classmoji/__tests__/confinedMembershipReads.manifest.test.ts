@@ -70,6 +70,7 @@ const READERS = [
   'findStudentByLoginInClassroom',
   'findStudentByIdInClassroom',
   'findStudentsWithGitLogin',
+  'countStudentsWithoutGitLogin',
   'findByUserId',
   'findByClassroomId',
   'findStudents',

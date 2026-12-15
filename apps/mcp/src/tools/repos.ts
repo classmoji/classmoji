@@ -70,7 +70,7 @@
 import { gitTermsFor } from '../resources/shape.ts';
 import { randomUUID } from 'node:crypto';
 import { ClassmojiService } from '@classmoji/services';
-import { gitUsername, needsTeamTag, studentReposDue } from '@classmoji/utils';
+import { needsTeamTag, studentReposDue } from '@classmoji/utils';
 import Tasks from '@classmoji/tasks';
 import {
   RepositorySyncNotFoundError,
@@ -82,7 +82,6 @@ import { isoDateTime, uuidString } from '@classmoji/utils/zod-formats';
 import { reportError } from '@classmoji/utils/error-report';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolDefinition, ToolContext } from '../mcp/registry.ts';
-import { orgProvider } from '../resources/shape.ts';
 import {
   loadRepositoryInClassroom,
   noteServiceAudit,
@@ -275,17 +274,16 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
     };
 
     if (repository.type === 'INDIVIDUAL') {
-      const students = await ClassmojiService.classroomMembership.findUsersByRole(
-        classroom.classroomId,
-        'STUDENT'
-      );
-      const provider = orgProvider(ctx);
-      const logins = students
-        .map(user => gitUsername(user, provider))
-        .filter((login): login is string => Boolean(login));
+      // Students who can own a repo here: a git account on the classroom's
+      // provider (on a self-managed Gitlab, on its server), read in the query,
+      // so a class of LMS learners costs one read, not a roster (route parity).
+      const logins = (
+        await ClassmojiService.classroomMembership.findStudentsWithGitLogin(classroom.classroomId)
+      ).map(student => student.login);
 
-      // Nobody to provision for yet — empty roster (pre-term staging) or every
-      // invite still pending, so there is no GitHub login to create a repo under.
+      // Nobody to provision for yet — empty roster (pre-term staging) or no
+      // student with a git account on the classroom's provider (learners an LMS
+      // launch enrolled), so there is no login to create a repo under.
       // Publish still succeeds (route parity): joining students are provisioned
       // on join, and Sync backfills anyone the join path missed.
       if (logins.length === 0) {
@@ -340,12 +338,17 @@ export const repoPublishTool: ToolDefinition<RepoPublishArgs> = {
         teamTagAdvice(gitTermsFor(ctx).repo, repository.is_published)
       );
     }
-    const teams = await ClassmojiService.team.findByTagId(
-      repository.classroom_id,
-      repository.tag_id
+    // A team of learners only can own no repository (create_git_repos passes
+    // it over), so it is neither sent nor counted (route parity).
+    const withoutGitMember = await ClassmojiService.team.findTeamIdsWithoutGitMember(
+      repository.classroom_id
     );
+    const teams = (
+      await ClassmojiService.team.findByTagId(repository.classroom_id, repository.tag_id)
+    ).filter(team => !withoutGitMember.has(team.id));
 
-    // No teams tagged yet — same pre-term staging case as INDIVIDUAL above.
+    // No teams tagged yet (or only teams of learners) — same pre-term staging
+    // case as INDIVIDUAL above.
     if (teams.length === 0) {
       await publishWithoutProvisioning({ repos_to_create: 0 });
       return ok({
