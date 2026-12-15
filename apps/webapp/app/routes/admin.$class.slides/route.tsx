@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { useFetcher } from 'react-router';
 import { Table, Select, Switch, Tooltip } from 'antd';
+import dayjs from 'dayjs';
+import { useProportionalTable } from '~/hooks';
 import {
   IconPresentation,
   IconEyeOff,
@@ -28,6 +30,7 @@ import {
   RecentViewers,
   ButtonNew,
   PageTitle,
+  RowTitleLink,
 } from '~/components';
 import { SlideKindPill } from '~/components/features/slides';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
@@ -253,10 +256,70 @@ function getSlideStatus(slide: { is_draft: boolean; is_public: boolean }) {
   return 'private';
 }
 
+type SlidesColumnKey =
+  | 'title'
+  | 'viewers'
+  | 'status'
+  | 'allow_team_edit'
+  | 'show_speaker_notes'
+  | 'updated_at'
+  | 'actions';
+
+/** Each column's rough weight — bigger content need, bigger share; see
+ * `proportionalColumnWidths`. Every column here is weighted proportional to
+ * its own min (below) at the same ~1:100 scale, not just "roughly bigger for
+ * bigger content": with every column's min/weight ratio equal, the table's
+ * floor comes out to exactly the sum of the mins — the lowest it can
+ * possibly be, so every column gets exactly its own min at the floor without
+ * a `collapsedWeights` override (below) — rather than being set by whichever
+ * one column happens to have the worst ratio (Notes did, forcing a floor
+ * that tipped into a scrollbar right at the common 1440px/10rem-sidebar
+ * width this was checked against; confirmed live, 1029px against a 1028.5px
+ * container, now 950px). */
+const SLIDES_COLUMN_WEIGHTS: Record<SlidesColumnKey, number> = {
+  title: 1.8,
+  viewers: 1.0,
+  status: 1.2,
+  // 1.1, not 0.9: its min had to grow (below) to fit "Team Edit" on one
+  // line, and the 100-scale this table's weights otherwise keep still
+  // applies once it does.
+  allow_team_edit: 1.1,
+  show_speaker_notes: 0.8,
+  // 1.8, not 1.5: same reason — the full date-and-time string (below) needs
+  // more room than 150 gave it.
+  updated_at: 1.8,
+  actions: 1.8,
+};
+/** Each column's realistic minimum pixel width, below which the table
+ * switches to a real horizontal scroll with Title pinned in view. */
+const SLIDES_COLUMN_MINS: Record<SlidesColumnKey, number> = {
+  title: 180,
+  viewers: 100,
+  status: 120,
+  // 110, not 90: "Team Edit" plus its icon (measured live, ~85px) needs more
+  // than 90 once the cell's own padding is added — it wrapped onto two lines.
+  allow_team_edit: 110,
+  show_speaker_notes: 80,
+  // 180, not 150: "12/12/2026, 8:20:45 AM" (measured live) is ~149px at this
+  // table's font, which left only sub-pixel margin at 150 — it wrapped in
+  // practice once anything shaved even a pixel off.
+  updated_at: 180,
+  actions: 180,
+};
+
 export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
   const { slides, org, slidesUrl, slideViewers } = loaderData;
   const fetcher = useFetcher();
   const callout = useCallout();
+
+  // No `collapsedWeights` override: every weight above is already set so
+  // Title's share at the floor comes out to exactly its own min (see the
+  // weights' own comment) — an override here would only undercut it, the
+  // repo page's SubmissionsTable lesson.
+  const { columnWidths, containerProps, overlayProps } = useProportionalTable({
+    weights: SLIDES_COLUMN_WEIGHTS,
+    mins: SLIDES_COLUMN_MINS,
+  });
 
   // The action RETURNS its refusals rather than throwing them, so they have to
   // be shown here or they are invisible: the control simply springs back on the
@@ -305,7 +368,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
       title: 'Title',
       dataIndex: 'title',
       key: 'title',
-      width: 250,
+      width: columnWidths.title,
       // The chip says what the row IS, because the title's link no longer does
       // one thing: it opens a deck, downloads a file, or leaves for another
       // site. A link's destination host rides underneath for the same reason —
@@ -314,14 +377,15 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
             <SlideKindPill label={record.kindLabel} />
-            <a
+            <RowTitleLink
               href={`${slidesUrl}/${record.id}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="font-medium !text-ink-1 hover:!underline underline-offset-2"
+              important
+              className="truncate"
             >
               {title}
-            </a>
+            </RowTitleLink>
           </div>
           {record.linkHost && (
             <span className="text-xs text-ink-3 truncate" title={record.linkHost}>
@@ -334,7 +398,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
     {
       title: 'Viewers',
       key: 'viewers',
-      width: 120,
+      width: columnWidths.viewers,
       render: (_: unknown, record: Slide) => {
         const rawData = slideViewers[`slides/${record.id}`] || { viewers: [], totalCount: 0 };
         const viewerData =
@@ -351,7 +415,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
     {
       title: 'Status',
       key: 'status',
-      width: 130,
+      width: columnWidths.status,
       render: (_: unknown, record: Slide) => {
         const status = getSlideStatus(record);
         return (
@@ -400,7 +464,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         </Tooltip>
       ),
       key: 'allow_team_edit',
-      width: 100,
+      width: columnWidths.allow_team_edit,
       align: 'center',
       render: (_: unknown, record: Slide) => deckOnlySwitch(record, 'allow_team_edit'),
     },
@@ -414,7 +478,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         </Tooltip>
       ),
       key: 'show_speaker_notes',
-      width: 80,
+      width: columnWidths.show_speaker_notes,
       align: 'center',
       render: (_: unknown, record: Slide) => deckOnlySwitch(record, 'show_speaker_notes'),
     },
@@ -422,19 +486,19 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
       title: 'Updated',
       dataIndex: 'updated_at',
       key: 'updated_at',
-      width: 180,
+      width: columnWidths.updated_at,
       // Most recent first by default, as on the pages list. The third entry in
       // `sortDirections` keeps a click from clearing the sort back to none.
       sorter: (a: Slide, b: Slide) =>
         new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime(),
       defaultSortOrder: 'descend',
       sortDirections: ['descend', 'ascend', 'descend'],
-      render: (date: string | Date) => new Date(date).toLocaleString(),
+      render: (date: string | Date) => dayjs(date).format('ddd MMM D, h:mm A'),
     },
     {
       title: 'Actions',
       key: 'actions',
-      width: 220,
+      width: columnWidths.actions,
       /**
        * What you can DO with a row depends on what the row is.
        *
@@ -495,16 +559,13 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
         }
 
         return (
-          // No onView: the Title column's own link already opens this exact
-          // address (view mode) — unlike Download/Open above, a deck's View
-          // isn't self-describing a different destination, so it's the
-          // redundant button the View-unification rule removes, not a third
-          // action needing an overflow menu.
-          <TableActionButtons
-            onEdit={() => window.open(`${slidesUrl}/${record.id}?mode=edit`, '_blank')}
-            onDelete={deleteSlide}
-            skipDeleteConfirm
-          >
+          // No onView and no onEdit: the Title column's own link already
+          // opens this exact address, which lands an editor on the editor
+          // same as `?mode=edit` would — unlike Download/Open above, a
+          // deck's View isn't self-describing a different destination, so
+          // both are the redundant buttons the View-unification rule
+          // removes, not a third/fourth action needing an overflow menu.
+          <TableActionButtons onDelete={deleteSlide} skipDeleteConfirm>
             <RowActionAnchor
               newTab
               href={`${slidesUrl}/${record.id}/present`}
@@ -533,27 +594,30 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
       </div>
 
       <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
-        <Table
-          columns={columns as Parameters<typeof Table>[0]['columns']}
-          dataSource={slides}
-          rowKey="id"
-          rowHoverable={false}
-          size="middle"
-          scroll={{ x: 'max-content' }}
-          pagination={{
-            pageSize: 25,
-            showSizeChanger: true,
-            showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} slides`,
-          }}
-          locale={{
-            emptyText: (
-              <div className="text-center py-12 text-gray-500">
-                <div className="font-medium">No slides created yet</div>
-                <div className="text-sm">Start a deck, upload a file, or add a link.</div>
-              </div>
-            ),
-          }}
-        />
+        <div {...containerProps}>
+          <Table
+            columns={columns as Parameters<typeof Table>[0]['columns']}
+            dataSource={slides}
+            rowKey="id"
+            rowHoverable={false}
+            size="middle"
+            tableLayout="fixed"
+            pagination={{
+              pageSize: 25,
+              showSizeChanger: true,
+              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} slides`,
+            }}
+            locale={{
+              emptyText: (
+                <div className="text-center py-12 text-gray-500">
+                  <div className="font-medium">No slides created yet</div>
+                  <div className="text-sm">Start a deck, upload a file, or add a link.</div>
+                </div>
+              ),
+            }}
+          />
+          <div {...overlayProps} />
+        </div>
       </Panel>
     </div>
   );

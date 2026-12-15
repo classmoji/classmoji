@@ -2,7 +2,8 @@ import { useLocation, useNavigate } from 'react-router';
 import { Table, Tooltip } from 'antd';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
-import { useGlobalFetcher } from '~/hooks';
+import { useGlobalFetcher, useProportionalTable } from '~/hooks';
+import { pickActiveColumns } from '~/utils/proportionalColumns';
 import { useCallout, Panel, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 
@@ -41,6 +42,36 @@ interface StudentsTableProps {
   canManage: boolean;
 }
 
+type StudentsColumnKey = 'name' | 'school_id' | 'email' | 'has_accepted_invite' | 'actions';
+
+/** Weighted proportional to each column's own min (below), at a consistent
+ * ~1:100 scale, so every column's min/weight ratio is equal and the table's
+ * floor (`proportionalTableMinWidth`) comes out to exactly the sum of the
+ * mins — the lowest it can possibly be. Email is the one exception to the
+ * usual "identity column gets the most weight" rule: a real email address
+ * can run as long as a name, so it earns a weight as large as the Student
+ * column's own. */
+const STUDENTS_COLUMN_WEIGHTS: Record<StudentsColumnKey, number> = {
+  name: 2.0,
+  school_id: 1.1,
+  email: 2.0,
+  has_accepted_invite: 1.5,
+  actions: 1.1,
+};
+/** Each column's realistic minimum pixel width, below which the table
+ * switches to a real horizontal scroll with Student (the sticky column)
+ * pinned in view. */
+const STUDENTS_COLUMN_MINS: Record<StudentsColumnKey, number> = {
+  name: 200,
+  school_id: 110,
+  email: 200,
+  // The longest real status, "No account · 12d" (a tooltip-pill combo), not
+  // just "Pending" or "Active".
+  has_accepted_invite: 150,
+  // Remove, the one action here — just an icon and a word.
+  actions: 110,
+};
+
 const StudentsTable = ({ students, query, classroom, isOwner, canManage }: StudentsTableProps) => {
   // Gitlab has no invite to accept, so enrollment status says nothing there.
   const isGitLab =
@@ -50,6 +81,21 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
   const navigate = useNavigate();
   const { fetcher, notify } = useGlobalFetcher();
   const callout = useCallout();
+
+  // The one place that decides which columns actually render (pickActiveColumns,
+  // below, reads this) — a column left out goes away cleanly (its width goes
+  // back to the rest) instead of rendering empty.
+  const activeStudentsColumnKeys: StudentsColumnKey[] = [
+    'name',
+    ...(isOwner ? (['school_id', 'email'] as const) : []),
+    ...(isGitLab ? [] : (['has_accepted_invite'] as const)),
+    ...(canManage ? (['actions'] as const) : []),
+  ];
+  const { columnWidths, containerProps, overlayProps } = useProportionalTable({
+    weights: STUDENTS_COLUMN_WEIGHTS,
+    mins: STUDENTS_COLUMN_MINS,
+    activeKeys: activeStudentsColumnKeys,
+  });
 
   const removeStudent = async (student: Student) => {
     if (student._isInvite) {
@@ -87,34 +133,33 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
     }
   };
 
-  // Contact columns are OWNER-only and are simply not built for anyone else —
-  // the underlying values are absent from the loader payload as well.
-  const contactColumns = isOwner
-    ? [
-        {
-          title: 'School ID',
-          dataIndex: 'school_id',
-          key: 'school_id',
-          width: 130,
-          render: (id: string | null) => (
-            <span className="font-mono text-sm text-gray-700">{id}</span>
-          ),
-        },
-        {
-          title: 'Email',
-          dataIndex: 'email',
-          key: 'email',
-          width: 240,
-          render: (email: string | null) => <span className="text-gray-700">{email}</span>,
-        },
-      ]
-    : [];
+  // Contact columns are OWNER-only (see `activeStudentsColumnKeys` above,
+  // which pickActiveColumns reads below) — the underlying values are absent
+  // from the loader payload for anyone else as well.
+  const contactColumns = [
+    {
+      title: 'School ID',
+      dataIndex: 'school_id',
+      key: 'school_id',
+      width: columnWidths.school_id,
+      render: (id: string | null) => <span className="font-mono text-sm text-gray-700">{id}</span>,
+    },
+    {
+      title: 'Email',
+      dataIndex: 'email',
+      key: 'email',
+      width: columnWidths.email,
+      render: (email: string | null) => (
+        <span className="text-gray-700 truncate block">{email}</span>
+      ),
+    },
+  ];
 
   const statusColumn = {
     title: 'Status',
     dataIndex: 'has_accepted_invite',
     key: 'has_accepted_invite',
-    width: 110,
+    width: columnWidths.has_accepted_invite,
     render: (_: unknown, student: Student) => {
       if (student.has_accepted_invite) {
         return <Pill hue="mint">Active</Pill>;
@@ -150,7 +195,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
       title: 'Student',
       dataIndex: 'name',
       key: 'name',
-      width: 240,
+      width: columnWidths.name,
       render: (_: unknown, student: Student) => {
         // The report the name opens is staff-only (canManage, not isOwner —
         // see the Actions column) and doesn't exist for a pending invite.
@@ -173,19 +218,18 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
       },
     },
     ...contactColumns,
-    ...(isGitLab ? [] : [statusColumn]),
+    statusColumn,
+    // Every action here is OWNER-only AND admin-prefix-only: remove/revoke
+    // post to the OWNER-gated action with a relative action path. Under the
+    // assistant prefix none of those targets exist, so `canManage` — not
+    // `isOwner` — decides (see `activeStudentsColumnKeys` above), and the
+    // column is left out entirely rather than rendered empty (its width
+    // goes back to the rest).
     {
       title: 'Actions',
       key: 'actions',
-      width: 180,
+      width: columnWidths.actions,
       render: (_: unknown, student: Student) => {
-        // Every action in this column is OWNER-only AND admin-prefix-only:
-        // remove/revoke post to the OWNER-gated action with a relative action
-        // path, and the report the View button opens is staff-only. Under the
-        // assistant prefix none of those targets exist, so `canManage` — not
-        // `isOwner` — decides. Anyone else gets a read-only row.
-        if (!canManage) return null;
-
         // For invites, only show Remove action
         if (student._isInvite) {
           return (
@@ -212,35 +256,38 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
 
   return (
     <Panel className="shadow-sm p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
-      <Table
-        columns={columns}
-        dataSource={students}
-        rowKey={student => student.id}
-        rowHoverable={false}
-        size="middle"
-        scroll={{ x: 'max-content' }}
-        pagination={{
-          pageSize: 25,
-          showSizeChanger: true,
-          showQuickJumper: true,
-          showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} students`,
-        }}
-        locale={{
-          emptyText: query ? (
-            <div className="text-center py-8">
-              <div className="font-medium text-ink-3">
-                No students found matching &apos;{query}&apos;
+      <div {...containerProps}>
+        <Table
+          columns={pickActiveColumns(columns, activeStudentsColumnKeys)}
+          dataSource={students}
+          rowKey={student => student.id}
+          rowHoverable={false}
+          size="middle"
+          tableLayout="fixed"
+          pagination={{
+            pageSize: 25,
+            showSizeChanger: true,
+            showQuickJumper: true,
+            showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} students`,
+          }}
+          locale={{
+            emptyText: query ? (
+              <div className="text-center py-8">
+                <div className="font-medium text-ink-3">
+                  No students found matching &apos;{query}&apos;
+                </div>
+                <div className="text-sm text-ink-4">Try adjusting your search terms.</div>
               </div>
-              <div className="text-sm text-ink-4">Try adjusting your search terms.</div>
-            </div>
-          ) : (
-            <div className="text-center py-8">
-              <div className="font-medium text-ink-3">No students enrolled yet</div>
-              <div className="text-sm text-ink-4">Add your first student to get started.</div>
-            </div>
-          ),
-        }}
-      />
+            ) : (
+              <div className="text-center py-8">
+                <div className="font-medium text-ink-3">No students enrolled yet</div>
+                <div className="text-sm text-ink-4">Add your first student to get started.</div>
+              </div>
+            ),
+          }}
+        />
+        <div {...overlayProps} />
+      </div>
     </Panel>
   );
 };

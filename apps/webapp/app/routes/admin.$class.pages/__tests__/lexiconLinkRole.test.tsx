@@ -25,7 +25,15 @@ vi.mock('~/components', async () => ({
   PageTitle: ({ children }: { children?: React.ReactNode }) => <h1>{children}</h1>,
   RowTitleLink: (await import('~/components/ui/links/RowTitleLink')).default,
 }));
-vi.mock('~/hooks', () => ({ useGitWeb: () => null, useDarkMode: () => ({ isDarkMode: false }) }));
+vi.mock('~/hooks', () => ({
+  useGitWeb: () => null,
+  useDarkMode: () => ({ isDarkMode: false }),
+  useProportionalTable: ({ weights }: { weights: Record<string, number> }) => ({
+    columnWidths: Object.fromEntries(Object.keys(weights).map(key => [key, '10%'])),
+    containerProps: { ref: { current: null }, className: '', style: {} },
+    overlayProps: { className: '', 'aria-hidden': true },
+  }),
+}));
 vi.mock('@classmoji/ui-components', async importOriginal => ({
   ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
   useCallout: () => ({ show: () => {} }),

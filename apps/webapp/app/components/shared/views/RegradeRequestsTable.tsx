@@ -5,7 +5,8 @@ import dayjs from 'dayjs';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { IconCheck, IconEye } from '@tabler/icons-react';
 import { useGitContext } from '~/hooks/useGitWeb';
-import { useGlobalFetcher, useRole } from '~/hooks';
+import { useGlobalFetcher, useRole, useProportionalTable } from '~/hooks';
+import { pickActiveColumns } from '~/utils/proportionalColumns';
 import Emoji from '~/components/ui/display/Emoji';
 import EmojiGrader from '~/components/features/grading/EmojiGrader';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
@@ -57,7 +58,52 @@ const STATUS_PILL_HUE: Record<string, PillHue> = {
 const viewLinkClass = `flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR_CLASSES.default}`;
 
 const fmtDate = (value: string | Date | null | undefined) =>
-  value ? dayjs(value).format('MMM D') : null;
+  value ? dayjs(value).format('ddd MMM D') : null;
+
+type RegradeColumnKey =
+  | 'student'
+  | 'student_count'
+  | 'assignment'
+  | 'status'
+  | 'new_grade'
+  | 'previous_grade'
+  | 'student_comment'
+  | 'actions';
+
+/** Weighted proportional to each column's own min (below), at a consistent
+ * ~1:100 scale, so every column's min/weight ratio is equal and the table's
+ * floor (`proportionalTableMinWidth`) comes out to exactly the sum of the
+ * mins — the lowest it can possibly be. Student Comment is the one exception
+ * to the usual "identity column gets the most weight" rule: free-form text a
+ * student wrote can run as long as the Assignment column's own, so it earns
+ * as large a weight. */
+const REGRADE_COLUMN_WEIGHTS: Record<RegradeColumnKey, number> = {
+  student: 2.0,
+  student_count: 0.8,
+  assignment: 2.2,
+  status: 1.3,
+  new_grade: 1.1,
+  previous_grade: 1.4,
+  student_comment: 2.2,
+  actions: 1.8,
+};
+/** Each column's realistic minimum pixel width, below which the table
+ * switches to a real horizontal scroll with Student (the sticky column)
+ * pinned in view. */
+const REGRADE_COLUMN_MINS: Record<RegradeColumnKey, number> = {
+  student: 200,
+  student_count: 80,
+  assignment: 220,
+  // The pill, plus a resolved quiz's remedy line ("Score adjusted 🙂 → 😀")
+  // underneath it.
+  status: 130,
+  new_grade: 110,
+  // A repo row can show more than one grade badge side by side.
+  previous_grade: 140,
+  student_comment: 220,
+  // View/Resolve, or the emoji grade picker plus Resolve.
+  actions: 180,
+};
 
 const RegradeRequestsTable = ({
   requests,
@@ -83,6 +129,25 @@ const RegradeRequestsTable = ({
 
   const isStudent = role === 'STUDENT';
   const staffCanResolve = !isStudent && canResolve;
+
+  // Student and Requests are a staff-only view of who else is asking —
+  // left out entirely for a student's own list (pickActiveColumns drops
+  // them below), so their width goes back to the rest instead of a column
+  // rendering as 0px.
+  const activeRegradeColumnKeys: RegradeColumnKey[] = [
+    ...(isStudent ? [] : (['student', 'student_count'] as const)),
+    'assignment',
+    'status',
+    'new_grade',
+    'previous_grade',
+    'student_comment',
+    'actions',
+  ];
+  const { columnWidths, containerProps, overlayProps } = useProportionalTable({
+    weights: REGRADE_COLUMN_WEIGHTS,
+    mins: REGRADE_COLUMN_MINS,
+    activeKeys: activeRegradeColumnKeys,
+  });
 
   // `?resolve=<requestId>` (the attempt drawer's link) opens that open quiz
   // request's resolve modal on load; the param goes once it has been read.
@@ -122,9 +187,7 @@ const RegradeRequestsTable = ({
       title: 'Student',
       dataIndex: 'student',
       key: 'student',
-      width: 220,
-      fixed: 'left' as const,
-      hidden: isStudent,
+      width: columnWidths.student,
       render: (student: RegradeRequestRowData['student']) => (
         <UserThumbnailView user={{ ...student, avatar_url: student.image ?? null }} />
       ),
@@ -133,9 +196,8 @@ const RegradeRequestsTable = ({
       title: 'Requests',
       dataIndex: 'student',
       key: 'student_count',
-      width: 90,
+      width: columnWidths.student_count,
       align: 'center' as const,
-      hidden: isStudent,
       render: (student: RegradeRequestRowData['student']) => (
         <span className="font-semibold text-gray-700 dark:text-gray-300">
           {student._count.regrade_requests}
@@ -145,7 +207,7 @@ const RegradeRequestsTable = ({
     {
       title: 'Assignment',
       key: 'assignment',
-      width: 260,
+      width: columnWidths.assignment,
       render: (_: unknown, request: RegradeRequestRowData) => {
         const meta = ASSIGNMENT_TYPE_META[request.quiz ? 'QUIZ' : 'REPO'];
         const TypeIcon = meta.icon;
@@ -165,7 +227,7 @@ const RegradeRequestsTable = ({
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      width: 120,
+      width: columnWidths.status,
       render: (status: RegradeRequestRowData['status'], request: RegradeRequestRowData) => {
         const labels = request.quiz ? QUIZ_STATUS_LABEL : STATUS_LABEL;
         return (
@@ -187,7 +249,7 @@ const RegradeRequestsTable = ({
     {
       title: 'New Grade',
       key: 'new_grade',
-      width: 120,
+      width: columnWidths.new_grade,
       align: 'center' as const,
       render: (_: unknown, request: RegradeRequestRowData) =>
         request.quiz ? (
@@ -214,7 +276,7 @@ const RegradeRequestsTable = ({
       title: 'Previous Grade',
       dataIndex: 'previous_grade',
       key: 'previous_grade',
-      width: 130,
+      width: columnWidths.previous_grade,
       align: 'center' as const,
       render: (previousGrade: string[], request: RegradeRequestRowData) =>
         request.quiz ? (
@@ -238,6 +300,7 @@ const RegradeRequestsTable = ({
       title: 'Student Comment',
       dataIndex: 'student_comment',
       key: 'student_comment',
+      width: columnWidths.student_comment,
       render: (comment: string | null, request: RegradeRequestRowData) => {
         // Who resolved it and when, from the request itself. Rows resolved
         // before that was recorded name no one.
@@ -272,7 +335,7 @@ const RegradeRequestsTable = ({
     {
       title: 'Actions',
       key: 'actions',
-      width: 200,
+      width: columnWidths.actions,
       render: (_: unknown, request: RegradeRequestRowData) => {
         if (request.quiz) {
           const quiz = request.quiz;
@@ -378,32 +441,35 @@ const RegradeRequestsTable = ({
       </div>
 
       <Panel className="overflow-hidden min-h-[calc(100vh-10rem)] p-5 sm:p-6">
-        <Table
-          rowKey="id"
-          dataSource={requests}
-          columns={columns.filter(col => !col.hidden)}
-          size="middle"
-          rowHoverable={false}
-          scroll={{ x: 'max-content' }}
-          pagination={{
-            pageSize: 20,
-            showSizeChanger: true,
-            showQuickJumper: true,
-            showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} requests`,
-          }}
-          locale={{
-            emptyText: (
-              <div className="text-center py-12 text-gray-500">
-                <div className="font-medium">No regrade/resubmit requests yet</div>
-                <div className="text-sm">
-                  {isStudent
-                    ? 'Submit your first request to get started.'
-                    : "Students haven't submitted any requests yet."}
+        <div {...containerProps}>
+          <Table
+            rowKey="id"
+            dataSource={requests}
+            columns={pickActiveColumns(columns, activeRegradeColumnKeys)}
+            size="middle"
+            rowHoverable={false}
+            tableLayout="fixed"
+            pagination={{
+              pageSize: 20,
+              showSizeChanger: true,
+              showQuickJumper: true,
+              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} requests`,
+            }}
+            locale={{
+              emptyText: (
+                <div className="text-center py-12 text-gray-500">
+                  <div className="font-medium">No regrade/resubmit requests yet</div>
+                  <div className="text-sm">
+                    {isStudent
+                      ? 'Submit your first request to get started.'
+                      : "Students haven't submitted any requests yet."}
+                  </div>
                 </div>
-              </div>
-            ),
-          }}
-        />
+              ),
+            }}
+          />
+          <div {...overlayProps} />
+        </div>
       </Panel>
 
       {staffCanResolve && (

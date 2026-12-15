@@ -3,7 +3,13 @@ import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
 import { App, Table, Tooltip, Badge, Space, Modal, Select, Spin, Button as AntButton } from 'antd';
 import { useCallout, Button, Panel, Pill } from '@classmoji/ui-components';
-import { IconEye, IconClock, IconTrophy } from '@tabler/icons-react';
+import {
+  IconEye,
+  IconClock,
+  IconTrophy,
+  IconChevronDown,
+  IconChevronRight,
+} from '@tabler/icons-react';
 import { IconChartBar } from '~/components/ui/display/tablerIcons';
 import { TrophyOutlined, PlayCircleOutlined, ClearOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -39,6 +45,8 @@ import { namedAction } from '~/utils/namedAction.server';
 import { assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { navFromItem } from '~/utils/navFrom';
+import { useProportionalTable } from '~/hooks';
+import { proportionalColumnWidths } from '~/utils/proportionalColumns';
 
 dayjs.extend(relativeTime);
 
@@ -112,6 +120,69 @@ const CurrentScoreCell = ({ student }: { student: QuizStudent }) => {
 /** A grade-shaped stat as the classroom's emoji, or a dash when nothing is scored. */
 const statEmoji = (emoji: string | null) =>
   emoji ? <Emoji emoji={emoji} fontSize={26} /> : <span className="opacity-60">—</span>;
+
+type QuizStudentColumnKey =
+  | 'student'
+  | 'attempts'
+  | 'currentScore'
+  | 'late'
+  | 'firstAttempt'
+  | 'bestScore'
+  | 'latestAttempt';
+
+/** Each column's rough weight — bigger content need, bigger share. Student
+ * gets the biggest (avatar + name), Current Score the next (grade chip +
+ * counted emoji + a possible "Regrade requested" pill); see
+ * `proportionalColumnWidths`. */
+const QUIZ_STUDENT_COLUMN_WEIGHTS: Record<QuizStudentColumnKey, number> = {
+  student: 2.2,
+  attempts: 0.9,
+  currentScore: 1.8,
+  late: 1.3,
+  firstAttempt: 0.9,
+  bestScore: 0.9,
+  latestAttempt: 1.3,
+};
+/** Each column's realistic minimum, in px. */
+const QUIZ_STUDENT_COLUMN_MINS: Partial<Record<QuizStudentColumnKey, number>> = {
+  student: 200,
+  attempts: 90,
+  currentScore: 170,
+  late: 120,
+  firstAttempt: 80,
+  bestScore: 80,
+  latestAttempt: 130,
+};
+
+type QuizAttemptColumnKey =
+  | 'number'
+  | 'status'
+  | 'score'
+  | 'late'
+  | 'firstAttempt'
+  | 'timeSpent'
+  | 'completed'
+  | 'actions';
+
+/** The nested per-attempt table's columns, as plain percentages of its own
+ * width (no sticky column — there's nothing here worth pinning in view, so
+ * this skips `useProportionalTable`'s floor/scroll machinery and just keeps
+ * the table filling its container instead of sitting at a fixed px total
+ * narrower than the space available). Same relative proportions as this
+ * table's previous fixed px widths. */
+const QUIZ_ATTEMPT_COLUMN_WEIGHTS: Record<QuizAttemptColumnKey, number> = {
+  number: 0.8,
+  status: 1.2,
+  score: 1.6,
+  late: 1.1,
+  firstAttempt: 1.0,
+  timeSpent: 1.4,
+  completed: 1.8,
+  actions: 1.2,
+};
+const QUIZ_ATTEMPT_COLUMN_WIDTHS = proportionalColumnWidths<QuizAttemptColumnKey>(
+  QUIZ_ATTEMPT_COLUMN_WEIGHTS
+);
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { ClassmojiService } = await import('@classmoji/services');
@@ -364,6 +435,22 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
   const [loadingRepos, setLoadingRepos] = useState(false);
   const [_pendingPreviewAction, setPendingPreviewAction] = useState<string | null>(null); // 'new' or 'resume'
 
+  // A custom toggle in the Student cell, not antd's own expand-icon column:
+  // that column would otherwise be the table's real first child, ahead of
+  // Student, breaking the sticky-column CSS's and this table's own width
+  // math's assumption that Student is the first column — confirmed live
+  // (the pinned strip showed blank where Student's name should be, since
+  // antd's icon column was what actually got pinned).
+  const [expandedStudentIds, setExpandedStudentIds] = useState<Set<string>>(new Set());
+  const toggleStudentExpanded = (userId: string) => {
+    setExpandedStudentIds(prev => {
+      const next = new Set(prev);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
+  };
+
   // Show success message when clearing attempts
   useEffect(() => {
     if (fetcher.state === 'idle' && fetcher.data?.success) {
@@ -584,7 +671,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
   const attemptColumns = (waived: boolean) => [
     {
       title: '#',
-      width: 80,
+      width: QUIZ_ATTEMPT_COLUMN_WIDTHS.number,
       render: (_: unknown, record: QuizAttempt, index: number) => (
         <Space>
           <span>{students.flatMap((s: QuizStudent) => s.attempts).length - index}</span>
@@ -598,7 +685,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
     },
     {
       title: 'Status',
-      width: 120,
+      width: QUIZ_ATTEMPT_COLUMN_WIDTHS.status,
       render: (_: unknown, record: QuizAttempt) => {
         if (record.completed_at) {
           return <Pill hue="mint">Completed</Pill>;
@@ -613,7 +700,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
     },
     {
       title: () => <Tooltip title="Formative score (with partial credit)">Score</Tooltip>,
-      width: 160,
+      width: QUIZ_ATTEMPT_COLUMN_WIDTHS.score,
       dataIndex: 'grade',
       render: (_: unknown, record: QuizAttempt) => {
         if (!record.completed_at || !record.grade.effective.emoji) {
@@ -634,7 +721,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
     },
     {
       title: 'Late',
-      width: 110,
+      width: QUIZ_ATTEMPT_COLUMN_WIDTHS.late,
       dataIndex: 'lateHours',
       render: (lateHours: number | null) => (
         <LateCell hours={lateHours} waived={waived && lateHours !== null} />
@@ -642,11 +729,9 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
     },
     {
       title: () => (
-        <Tooltip title="Summative score (first attempts only)">
-          <span style={{ fontSize: 11 }}>First-Attempt</span>
-        </Tooltip>
+        <Tooltip title="Summative score (first attempts only)">First Attempt</Tooltip>
       ),
-      width: 100,
+      width: QUIZ_ATTEMPT_COLUMN_WIDTHS.firstAttempt,
       dataIndex: 'firstAttemptEmoji',
       render: (emoji: string | null, record: QuizAttempt) => {
         if (record.completed_at === null) {
@@ -660,7 +745,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
     },
     {
       title: 'Time Spent',
-      width: 140,
+      width: QUIZ_ATTEMPT_COLUMN_WIDTHS.timeSpent,
       dataIndex: 'focusMetrics',
       render: (focusMetrics: FocusMetrics | null, record: QuizAttempt) => {
         if (!record.completed_at) {
@@ -684,7 +769,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
     },
     {
       title: 'Completed',
-      width: 180,
+      width: QUIZ_ATTEMPT_COLUMN_WIDTHS.completed,
       dataIndex: 'completed_at',
       render: (completed_at: string | null) => {
         if (!completed_at) {
@@ -701,7 +786,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
     },
     {
       title: 'Actions',
-      width: 120,
+      width: QUIZ_ATTEMPT_COLUMN_WIDTHS.actions,
       render: (_: unknown, record: QuizAttempt) => (
         <RowActionButton icon={IconEye} label="View" onClick={() => handleViewAttempt(record.id)} />
       ),
@@ -717,23 +802,54 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
         rowKey="id"
         pagination={false}
         size="small"
-        scroll={{ x: 'max-content' }}
+        tableLayout="fixed"
         style={{ marginLeft: 48 }}
       />
     );
   };
 
+  const { columnWidths, containerProps, overlayProps } = useProportionalTable({
+    weights: QUIZ_STUDENT_COLUMN_WEIGHTS,
+    mins: QUIZ_STUDENT_COLUMN_MINS,
+    // Student's share once the table's at its floor: close to its own real
+    // minimum, not its usual generous share — see the quiz list's identical
+    // `collapsedWeights` for why.
+    collapsedWeights: { student: 1.3 },
+  });
+
   // Main table columns (students)
   const columns = [
     {
       title: 'Student',
-      width: 250,
-      fixed: 'left' as const,
-      render: (_: unknown, record: QuizStudent) => <UserThumbnailView user={record.user} />,
+      key: 'student',
+      width: columnWidths.student,
+      render: (_: unknown, record: QuizStudent) => {
+        const expandable = record.attemptCount > 0;
+        const isExpanded = expandedStudentIds.has(record.userId);
+        return (
+          <div className="flex items-center gap-1.5 min-w-0">
+            {expandable ? (
+              <button
+                type="button"
+                aria-expanded={isExpanded}
+                aria-label={isExpanded ? 'Hide attempts' : 'Show attempts'}
+                onClick={() => toggleStudentExpanded(record.userId)}
+                className="shrink-0 text-ink-3 hover:text-ink-1"
+              >
+                {isExpanded ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
+              </button>
+            ) : (
+              <span className="inline-block w-4 shrink-0" />
+            )}
+            <UserThumbnailView user={record.user} />
+          </div>
+        );
+      },
     },
     {
       title: 'Attempts',
-      width: 120,
+      key: 'attempts',
+      width: columnWidths.attempts,
       dataIndex: 'attemptCount',
       render: (count: number) => (
         <Tooltip
@@ -754,7 +870,8 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
           </Space>
         </Tooltip>
       ),
-      width: 220,
+      key: 'currentScore',
+      width: columnWidths.currentScore,
       dataIndex: 'currentScore',
       render: (_: number | null, record: QuizStudent) => <CurrentScoreCell student={record} />,
       // By what counts, as the gradebook does: a counted 0 is 0, no score last.
@@ -766,7 +883,8 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
           Late
         </Tooltip>
       ),
-      width: 150,
+      key: 'late',
+      width: columnWidths.late,
       dataIndex: 'lateHours',
       render: (lateHours: number | null, record: QuizStudent) => (
         <span className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -792,10 +910,11 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
     {
       title: () => (
         <Tooltip title="Summative score (first attempts only) - analytics">
-          <Space style={{ fontSize: 12 }}>First-Attempt</Space>
+          <Space>First Attempt</Space>
         </Tooltip>
       ),
-      width: 120,
+      key: 'firstAttempt',
+      width: columnWidths.firstAttempt,
       dataIndex: 'firstAttemptEmoji',
       render: (emoji: string | null) => {
         if (!emoji) {
@@ -808,7 +927,8 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
     },
     {
       title: 'Best Score',
-      width: 120,
+      key: 'bestScore',
+      width: columnWidths.bestScore,
       dataIndex: 'bestEmoji',
       render: (emoji: string | null) => {
         if (!emoji) {
@@ -820,7 +940,8 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
     },
     {
       title: 'Latest Attempt',
-      width: 180,
+      key: 'latestAttempt',
+      width: columnWidths.latestAttempt,
       dataIndex: 'latestAttempt',
       render: (latestAttempt: string | null) =>
         latestAttempt ? (
@@ -958,21 +1079,26 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             className="mb-4"
           />
 
-          <Table
-            columns={columns}
-            dataSource={students}
-            rowKey="userId"
-            expandable={{
-              expandedRowRender,
-              rowExpandable: record => record.attemptCount > 0,
-            }}
-            pagination={{
-              pageSize: 20,
-              showSizeChanger: true,
-              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} students`,
-            }}
-            scroll={{ x: 1200 }}
-          />
+          <div {...containerProps}>
+            <Table
+              columns={columns}
+              dataSource={students}
+              rowKey="userId"
+              tableLayout="fixed"
+              expandable={{
+                expandedRowRender,
+                rowExpandable: record => record.attemptCount > 0,
+                showExpandColumn: false,
+                expandedRowKeys: [...expandedStudentIds],
+              }}
+              pagination={{
+                pageSize: 20,
+                showSizeChanger: true,
+                showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} students`,
+              }}
+            />
+            <div {...overlayProps} />
+          </div>
         </Panel>
       </div>
     </div>

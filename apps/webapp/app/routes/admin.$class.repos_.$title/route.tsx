@@ -30,6 +30,8 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
     assignments,
     assistants,
     emojiMappings,
+    latePenaltyPointsPerHour,
+    canWriteFeedback,
     classroom,
     linkedPages,
     autogradingTestCount,
@@ -241,6 +243,8 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
             assistants={assistants as Parameters<typeof SubmissionsTable>[0]['assistants']}
             canEdit={canEdit}
             emojiMappings={emojiMappings as Record<string, unknown>}
+            latePenaltyPointsPerHour={latePenaltyPointsPerHour}
+            canWriteFeedback={canWriteFeedback}
             org={gitOrgLogin ?? ''}
             contributors={contributors}
           />
