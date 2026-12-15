@@ -5,8 +5,10 @@
  *     signs only after TOOL_KEY_CACHE_WAIT_MS;
  *   - /lti/jwks.json's set carries public members only, and a retired key's
  *     public half stays published for TOOL_KEY_CACHE_WAIT_MS after it retired;
- *   - a rotation retires the older keys at its key's signs_from; the first
- *     read or write of the keys after a key retired deletes its private half;
+ *   - a rotation retires the older keys at its key's signs_from; the next key
+ *     made after a key retired deletes its private half, and listing or
+ *     publishing the keys writes nothing (a retired key never counts as able
+ *     to sign);
  *   - a platform row passed with a create is written with it;
  *   - a tool key is never in `auth.api.getJwks()` (the jwt plugin's `jwks`
  *     table), and an access token it signs is refused by the check the MCP
@@ -91,7 +93,7 @@ describe.skipIf(!RUN)('LTI tool keys (real database)', async () => {
     expect(older.private_key).not.toBeNull();
   });
 
-  it("a retired key's public half stays published a day after it retired; its private half goes at once", async () => {
+  it("a retired key's public half stays published a day after it retired; listing and publishing write nothing", async () => {
     const retiredAt = second.signsFrom;
     const justBefore = new Date(retiredAt.getTime() - 1000);
     expect(
@@ -100,8 +102,12 @@ describe.skipIf(!RUN)('LTI tool keys (real database)', async () => {
     const justAfter = new Date(retiredAt.getTime() + 1000);
     expect((await keys.publishedJwks(justAfter)).keys.map(k => k.kid)).toContain(first.kid);
     expect(
+      (await keys.listToolKeys({ now: justAfter })).find(k => k.kid === first.kid)
+    ).toMatchObject({ canSign: false });
+    // Neither read deleted the private half; the next key made does.
+    expect(
       (await db.ltiToolKey.findUniqueOrThrow({ where: { kid: first.kid } })).private_key
-    ).toBeNull();
+    ).not.toBeNull();
     const dayLater = new Date(retiredAt.getTime() + keys.TOOL_KEY_CACHE_WAIT_MS - 1000);
     expect((await keys.publishedJwks(dayLater)).keys.map(k => k.kid)).toContain(first.kid);
     const pastIt = new Date(retiredAt.getTime() + keys.TOOL_KEY_CACHE_WAIT_MS + 1000);

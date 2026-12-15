@@ -59,6 +59,7 @@
     "./address-code": "./src/classmoji/addressCode.service.ts",
     "./lti": "./src/classmoji/lti.service.ts",
     "./lti-fetch": "./src/classmoji/ltiFetch.ts",
+    "./lti-tool-key-retire": "./src/classmoji/ltiToolKeyRetire.ts",
     "./public-address": "./src/net/publicAddress.ts"
   },
   "dependencies": {

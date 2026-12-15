@@ -16,14 +16,16 @@
  * set has it by then; the older keys retire at that moment (`retired_at`).
  * A key may sign from its `signs_from` until its `retired_at`. A retired key's
  * public half stays published for TOOL_KEY_CACHE_WAIT_MS after `retired_at`;
- * its private half is deleted by the first read or write of the keys after
- * `retired_at` (`dropRetiredPrivateHalves`).
+ * its private half is deleted by the next key made, or the next pick of a key
+ * to sign, after `retired_at` (`dropRetiredPrivateHalves`, from
+ * `@classmoji/services/lti-tool-key-retire`), never by listing or publishing.
  */
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import type { PlatformAuditRow } from '@classmoji/services/audit';
 import { authSecret } from '@classmoji/services/auth-secret';
+import { dropRetiredPrivateHalves } from '@classmoji/services/lti-tool-key-retire';
 import { exportJWK, generateKeyPair, type JWK } from 'jose';
 
 /** How long LMS key caches get to fetch a new key before it signs. */
@@ -95,40 +97,39 @@ export interface ToolKeyView {
   createdAt: Date;
   signsFrom: Date;
   retiredAt: Date | null;
-  /** Whether its private half is stored and opens under the current secret. */
+  /**
+   * Whether it can sign: not retired, and its private half stored and opening
+   * under the current secret.
+   */
   canSign: boolean;
 }
 
-const toView = (row: {
-  id: string;
-  kid: string;
-  created_at: Date;
-  signs_from: Date;
-  retired_at: Date | null;
-  private_key: string | null;
-}): ToolKeyView => ({
+const toView = (
+  row: {
+    id: string;
+    kid: string;
+    created_at: Date;
+    signs_from: Date;
+    retired_at: Date | null;
+    private_key: string | null;
+  },
+  now: Date
+): ToolKeyView => ({
   id: row.id,
   kid: row.kid,
   createdAt: row.created_at,
   signsFrom: row.signs_from,
   retiredAt: row.retired_at,
-  canSign: opens(row.private_key),
+  canSign: (row.retired_at === null || row.retired_at > now) && opens(row.private_key),
 });
 
-/** Deletes the private half of every key retired by `now`. */
-export const dropRetiredPrivateHalves = (now: Date, db: Pick<ToolKeyDb, 'ltiToolKey'>) =>
-  db.ltiToolKey.updateMany({
-    where: { retired_at: { lte: now }, private_key: { not: null } },
-    data: { private_key: null },
-  });
-
+/** The keys as apps/admin lists them. A read only: it deletes no private half. */
 export async function listToolKeys(
   { now = new Date() }: { now?: Date } = {},
   db: ToolKeyDb = getPrisma()
 ): Promise<ToolKeyView[]> {
-  await dropRetiredPrivateHalves(now, db);
   const rows = await db.ltiToolKey.findMany({ orderBy: { created_at: 'desc' } });
-  return rows.map(toView);
+  return rows.map(row => toView(row, now));
 }
 
 /**
@@ -174,15 +175,14 @@ export async function createToolKey(
     dropRetiredPrivateHalves(now, db),
     ...(audit ? [db.platformAuditLog.create({ data: audit })] : []),
   ]);
-  return toView(row as Parameters<typeof toView>[0]);
+  return toView(row as Parameters<typeof toView>[0], now);
 }
 
-/** The key set published at /lti/jwks.json: public members only. */
+/** The key set published at /lti/jwks.json: public members only. A read only: it writes nothing. */
 export async function publishedJwks(
   now = new Date(),
   db: ToolKeyDb = getPrisma()
 ): Promise<{ keys: JWK[] }> {
-  await dropRetiredPrivateHalves(now, db);
   const rows = await db.ltiToolKey.findMany({
     where: {
       OR: [
