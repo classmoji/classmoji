@@ -530,9 +530,25 @@ backlog is sized for several independent future branches, not one:
    implementations (Section D) into one shared, token-driven utility.
 5. `chore/ui-color-quiz-chat` — the quiz-chat subsystem's inline-hex,
    manual dark-mode branching (Section C, 55 of 69 inline-style usages).
-6. `chore/ui-color-antd-sync` — decide and build the antd-config
-   duplication fix (generate from tokens vs. keep hand-synced), and settle
-   `colorWarning`/`colorError`/`colorInfo`'s scope.
+6. `chore/ui-color-antd-sync` — **done, PR #1229, open, 2026-12-15**.
+   Decided live: point every genuine duplicate at its real token
+   (`--btn-bg`/`-border`/`-text` covers the bulk), name antd's own two
+   independent gray scales (light and dark) instead of retheming them, and
+   map `colorWarning`/`colorError`/`colorInfo` onto the hue system's
+   documented roles — not a build-time generator from `tokens.css`
+   (considered, rejected for this scope: real tooling exists for parts of
+   it, but it's a lot of new machinery for 5 values that rarely change).
+   **Real finding along the way**: antd always runs `colorLink` and its
+   five status/seed colors through internal color-ramp derivation, which
+   fails silently on a `var(--token)` string (renders near-black, no
+   error) — confirmed both live and in antd's own RFC. Those fields stay
+   literal hex, guarded by a new test against `tokens.css` drift instead.
+   antd's own `cssVar` ConfigProvider mode (emit antd's variables, override
+   their values per theme in CSS) and a Style-Dictionary-style rework (one
+   token source generating both `tokens.css` and a resolved-JS output) were
+   both discussed as the architecturally "correct" longer-term directions
+   — neither pursued here; noted in the PR for a future look, not this
+   backlog's problem to solve.
 7. `chore/ui-color-pages-remaining-links` — `apps/pages`' *other* two
    literal-blue-link families (the comments subsystem — `LinkedText.tsx`/
    `CommentsPanel.tsx`/`CommentItem.tsx` — and the Forms feature), both
