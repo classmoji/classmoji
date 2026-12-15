@@ -1089,16 +1089,21 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         ).map(row => row.id.replace(`s-scope-${suite}-`, ''));
       try {
         await session('mine-x', mine.id, lx);
+        await session('mine-x2', mine.id, lx);
         await session('mine-y', mine.id, ly);
         await session('theirs-x', theirs.id, lx);
         await session('mine-plain', mine.id, null);
 
         // One user in one classroom: not their other class, not another user there.
-        expect(await endLaunchSessions({ classroomId: ids.classX, userId: mine.id })).toBe(1);
+        // It counts the sessions it ended and the users it bumped.
+        expect(await endLaunchSessions({ classroomId: ids.classX, userId: mine.id })).toEqual([
+          { sessions: 2, users: 1 },
+        ]);
         expect(await left()).toEqual(['mine-plain', 'mine-y', 'theirs-x']);
         // One session, by id or by token.
-        expect(await endLaunchSessions({ sessionId: `s-scope-${suite}-theirs-x` })).toBe(1);
-        expect(await endLaunchSessions({ token: `t-scope-${suite}-mine-y` })).toBe(1);
+        const one = [{ sessions: 1, users: 1 }];
+        expect(await endLaunchSessions({ sessionId: `s-scope-${suite}-theirs-x` })).toEqual(one);
+        expect(await endLaunchSessions({ token: `t-scope-${suite}-mine-y` })).toEqual(one);
         expect(await left()).toEqual(['mine-plain']);
         expect((await db.user.findUniqueOrThrow({ where: { id: mine.id } })).session_epoch).toBe(2);
         expect((await db.user.findUniqueOrThrow({ where: { id: theirs.id } })).session_epoch).toBe(

@@ -97,16 +97,20 @@ function classroomSessions(classroomId: string): Prisma.Sql {
  * statement. A session made meanwhile is either deleted with its user bumped
  * or left alone, and the statement can sit in an interactive transaction or a
  * batch one (a classroom's delete puts it before the delete, whose cascade
- * would otherwise remove the rows with no bump). Resolves to how many users
- * were bumped.
+ * would otherwise remove the rows with no bump). Resolves to one row: how
+ * many sessions ended, and how many users were bumped.
  */
 export const endLaunchSessions = (
   scope: LaunchSessionScope,
-  db: Pick<ReturnType<typeof getPrisma>, '$executeRaw'> = getPrisma()
-) => db.$executeRaw`
+  db: Pick<ReturnType<typeof getPrisma>, '$queryRaw'> = getPrisma()
+) => db.$queryRaw<[{ sessions: number; users: number }]>`
   WITH ended AS (
     DELETE FROM sessions WHERE ${launchSessionWhere(scope)}
     RETURNING user_id
+  ), bumped AS (
+    UPDATE users SET session_epoch = session_epoch + 1
+    WHERE id IN (SELECT user_id FROM ended)
+    RETURNING id
   )
-  UPDATE users SET session_epoch = session_epoch + 1
-  WHERE id IN (SELECT user_id FROM ended)`;
+  SELECT (SELECT count(*) FROM ended)::int AS sessions,
+    (SELECT count(*) FROM bumped)::int AS users`;

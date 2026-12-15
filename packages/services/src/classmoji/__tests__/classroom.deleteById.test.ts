@@ -38,9 +38,9 @@ vi.mock('@classmoji/database', () => ({
     },
     assignment: { count: async () => 2 },
     // Its launch sessions (and their users' epochs) go before the cascade.
-    $executeRaw: async () => {
+    $queryRaw: async () => {
       order.push('sessions');
-      return 0;
+      return [{ sessions: 0, users: 0 }];
     },
     platformAuditLog: {
       create: (...a: unknown[]) => {

@@ -554,7 +554,9 @@ export async function updatePlatform(
           data: { approved_at: null, approved_by: null },
         });
       }
-      const endedSessionUsers = endsSessions ? await endLaunchSessions({ platformId: id }, tx) : 0;
+      const endedSessionUsers = endsSessions
+        ? (await endLaunchSessions({ platformId: id }, tx))[0].users
+        : 0;
       const result: PlatformEditResult = {
         replayReset,
         unapprovedCount: unapproved.length,
@@ -1102,9 +1104,9 @@ export async function unbindCourseLink(
 ) {
   const link = await linkInClassroom(linkId, classroomId, db);
   const endedSessions = await db.$transaction(async tx => {
-    const ended = await endLaunchSessions({ linkIds: [link.id] }, tx);
+    const [ended] = await endLaunchSessions({ linkIds: [link.id] }, tx);
     await tx.ltiCourseLink.delete({ where: { id: link.id } });
-    return ended;
+    return ended.sessions;
   });
   const audit = await recordForActor(actor, {
     classroomId,
