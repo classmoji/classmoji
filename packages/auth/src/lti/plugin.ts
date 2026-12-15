@@ -31,7 +31,7 @@ import { bumpSessionEpoch } from '@classmoji/services/session-epoch';
 import type { LaunchClaims } from '@classmoji/services/lti-claims';
 import { findClassroomRole } from '../classroomRole.ts';
 import { clientIp } from '../clientIp.ts';
-import { recordMemberOrNonMemberRefusal } from '../refusalAudit.ts';
+import { recordMemberOrNonMemberRefusal, type WebRefusalReason } from '../refusalAudit.ts';
 import { isSafeRelativePath } from '../siteReturnToken.ts';
 import { ticketCookieName, readCookie, LTI_BINDING_RE } from './cookies.ts';
 
@@ -67,6 +67,8 @@ interface BrowserSession {
   userId: string;
   confined: boolean;
   viewingAs: boolean;
+  /** The platform admin viewing as the user, or null. */
+  impersonatedBy: string | null;
 }
 
 /** The session row the browser's token cookie names (live, unexpired), read from the database. */
@@ -93,6 +95,7 @@ async function browserSession(ctx: Ctx): Promise<BrowserSession | null> {
     userId: row.user_id,
     confined: row.lti_classroom_id !== null,
     viewingAs: Boolean(row.impersonatedBy),
+    impersonatedBy: row.impersonatedBy ?? null,
   };
 }
 
@@ -133,6 +136,47 @@ async function endBrowserSession(
     expireCookie(ctx, sessionData);
     expireCookie(ctx, dontRememberToken);
   }
+}
+
+/**
+ * Records a bind the screen offered for `classroomId` and then refused, for
+ * the signed-in caller: their highest accepted role there (the bind's own
+ * owner check reads it), or the day's non-member row when they hold none.
+ * Only a classroom the bind's state listed: a client-sent id never decides
+ * where a row lands.
+ */
+async function recordBindRefusal(
+  ctx: Ctx,
+  current: BrowserSession,
+  state: ltiLaunch.BindState,
+  classroomId: string,
+  reason: Extract<
+    WebRefusalReason,
+    | 'not_owner'
+    | 'impersonating'
+    | 'class_not_open'
+    | 'course_bound'
+    | 'mode_changed'
+    | 'mode_not_offered'
+    | 'not_set_up'
+  >
+) {
+  if (!ctx.request || state.offered[classroomId] === undefined) return;
+  const role = await findClassroomRole({
+    userId: current.userId,
+    classroomId,
+    acceptedOnly: true,
+  });
+  await recordMemberOrNonMemberRefusal(
+    ctx.request,
+    {
+      userId: current.userId,
+      classroom: { id: classroomId },
+      role,
+      impersonatedBy: current.impersonatedBy,
+    },
+    { tool: 'lti:bind', reason }
+  );
 }
 
 /**
@@ -287,17 +331,20 @@ export const lti = () =>
           if (!current || current.confined) {
             throw new APIError('UNAUTHORIZED', { message: 'Sign in to Classmoji first.' });
           }
-          if (current.viewingAs) {
-            throw new APIError('FORBIDDEN', {
-              message: "This can't be done while viewing as someone.",
-            });
-          }
           const state = await ltiLaunch.readState<ltiLaunch.BindState>(
             'bind',
             ctx.body.state,
             binding,
             { consume: false }
           );
+          if (current.viewingAs) {
+            if (state) {
+              await recordBindRefusal(ctx, current, state, ctx.body.classroomId, 'impersonating');
+            }
+            throw new APIError('FORBIDDEN', {
+              message: "This can't be done while viewing as someone.",
+            });
+          }
           if (!state || !binding) return ctx.json({ refused: 'expired' as const });
           const result = await ltiLaunch.bindCourse({
             state,
@@ -306,28 +353,11 @@ export const lti = () =>
             userId: current.userId,
           });
           if ('refused' in result) {
-            if (
-              result.refused === 'not_owner' &&
-              state.offered[ctx.body.classroomId] !== undefined
-            ) {
-              // The highest accepted role, as the bind's own owner check reads it.
-              const role = await findClassroomRole({
-                userId: current.userId,
-                classroomId: ctx.body.classroomId,
-                acceptedOnly: true,
-              });
-              if (ctx.request) {
-                await recordMemberOrNonMemberRefusal(
-                  ctx.request,
-                  {
-                    userId: current.userId,
-                    classroom: { id: ctx.body.classroomId },
-                    role,
-                    impersonatedBy: null,
-                  },
-                  { tool: 'lti:bind', reason: 'not_owner' }
-                );
-              }
+            // Every refusal of a classroom the screen listed is recorded; a
+            // mode value that is no mode at all is invalid input, and not.
+            const isMode = ctx.body.mode === 'lms_only' || ctx.body.mode === 'classmoji';
+            if (result.refused !== 'mode_not_offered' || isMode) {
+              await recordBindRefusal(ctx, current, state, ctx.body.classroomId, result.refused);
             }
             if (result.refused === 'mode_changed') {
               // The screen is shown again with the mode now in force.

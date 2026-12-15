@@ -222,7 +222,7 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
         classroomSlug: classroom.slug,
         allowedRoles: ['STUDENT'],
       });
-      expect(access.membership.role).toBe('STUDENT');
+      expect(access.membership?.role).toBe('STUDENT');
       let refusal: unknown = null;
       try {
         server.assertClassroomMutationAllowed({

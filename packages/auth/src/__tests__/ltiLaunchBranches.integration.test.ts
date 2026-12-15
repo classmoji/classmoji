@@ -444,6 +444,246 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
     });
   });
 
+  describe('bind refusals and races', () => {
+    /** A bind screen for a fresh classroom the owner holds; answers its state and the browser. */
+    async function screenFor(contextId: string) {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const classroom = await h.createClassroom(owner.id, { mode: null });
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+      const screen = await h.launch(jar, i, { roles: instructor, contextId });
+      return { p, i, classroom, jar, state: stateOf(where(screen)) };
+    }
+    const refusalsIn = (classroomId: string) =>
+      db.auditLog.findMany({
+        where: { classroom_id: classroomId, user_id: owner.id, action: 'ACCESS_DENIED' },
+      });
+
+    // MUTATION: record only `not_owner` → every case but that one finds no row.
+    it.each([
+      [
+        'class_not_open',
+        async (c: { classroom: { id: string } }) =>
+          db.classroom.update({ where: { id: c.classroom.id }, data: { status: 'LOCKED' } }),
+        'lms_only',
+      ],
+      [
+        'not_set_up',
+        async (c: { i: FakeInstall }) =>
+          db.ltiInstall.update({ where: { id: c.i.id }, data: { disabled_at: new Date() } }),
+        'lms_only',
+      ],
+      [
+        'mode_changed',
+        async (c: { classroom: { id: string } }) =>
+          db.classroom.update({
+            where: { id: c.classroom.id },
+            data: { lti_learner_accounts: 'classmoji' },
+          }),
+        'lms_only',
+      ],
+      ['mode_not_offered', async () => undefined, 'classmoji'],
+    ] as const)('a %s refusal is recorded for the owner', async (reason, change, mode) => {
+      const c = await screenFor(`refused-${reason}`);
+      await change(c as never);
+      const posted = await h.postJson(c.jar, '/lti/bind', {
+        state: c.state,
+        classroomId: c.classroom.id,
+        mode,
+      });
+      expect(((await posted.json()) as { refused: string }).refused).toBe(reason);
+      const rows = await refusalsIn(c.classroom.id);
+      expect(rows.map(r => r.data)).toEqual([
+        expect.objectContaining({ tool: 'lti:bind', reason }),
+      ]);
+      expect(rows[0]!.role).toBe('OWNER');
+    });
+
+    it('a course_bound refusal is recorded for the owner', async () => {
+      const c = await screenFor('bound-course');
+      // Another classroom's link for the same course is approved meanwhile.
+      const other = await h.createClassroom(owner.id);
+      await h.createLink(c.i, other.id, { courseKey: 'bound-course', boundBy: owner.id });
+      const posted = await h.postJson(c.jar, '/lti/bind', {
+        state: c.state,
+        classroomId: c.classroom.id,
+        mode: 'lms_only',
+      });
+      expect(await posted.json()).toEqual({ refused: 'course_bound' });
+      expect((await refusalsIn(c.classroom.id)).map(r => r.data)).toEqual([
+        expect.objectContaining({ tool: 'lti:bind', reason: 'course_bound' }),
+      ]);
+    });
+
+    it('records nothing for a mode that is no mode, or a classroom the screen never listed', async () => {
+      const c = await screenFor('no-mode');
+      const bad = await h.postJson(c.jar, '/lti/bind', {
+        state: c.state,
+        classroomId: c.classroom.id,
+        mode: 'everything',
+      });
+      expect(await bad.json()).toEqual({ refused: 'mode_not_offered' });
+      const elsewhere = await h.createClassroom(null);
+      const unlisted = await h.postJson(c.jar, '/lti/bind', {
+        state: c.state,
+        classroomId: elsewhere.id,
+        mode: 'lms_only',
+      });
+      expect(await unlisted.json()).toEqual({ refused: 'not_owner' });
+      expect(await refusalsIn(c.classroom.id)).toEqual([]);
+      expect(
+        await db.auditLog.count({ where: { classroom_id: elsewhere.id, action: 'ACCESS_DENIED' } })
+      ).toBe(0);
+    });
+
+    it('a bind under View as is refused and recorded with the admin', async () => {
+      const c = await screenFor('view-as-course');
+      const admin = await h.createUser('Viewing admin');
+      await db.session.updateMany({
+        where: { token: c.jar.sessionToken()! },
+        data: { impersonatedBy: admin.id },
+      });
+      const posted = await h.postJson(c.jar, '/lti/bind', {
+        state: c.state,
+        classroomId: c.classroom.id,
+        mode: 'lms_only',
+      });
+      expect(posted.status).toBe(403);
+      const rows = await refusalsIn(c.classroom.id);
+      expect(rows.map(r => r.data)).toEqual([
+        expect.objectContaining({
+          tool: 'lti:bind',
+          reason: 'impersonating',
+          impersonated_by: admin.id,
+        }),
+      ]);
+      expect(await db.ltiCourseLink.count({ where: { platform_id: c.p.id } })).toBe(0);
+    });
+
+    // plan-tests: two binds into one classroom at once write one mode; the
+    // second writes nothing and is shown its screen again with that mode.
+    it('two binds into one classroom at once write one mode', async () => {
+      const coOwner = await h.createUser('Co-owner');
+      const classroom = await h.createClassroom(owner.id, { mode: null });
+      await db.classroomMembership.create({
+        data: {
+          classroom_id: classroom.id,
+          user_id: coOwner.id,
+          role: 'OWNER',
+          has_accepted_invite: true,
+        },
+      });
+      const canvas = await h.createPlatform({ kind: 'canvas' });
+      const other = await h.createPlatform();
+      const ic = await h.createInstall(canvas, { registeredBy: owner.id });
+      const io = await h.createInstall(other, { registeredBy: coOwner.id });
+      // Each screen offered its own mode while the classroom had none.
+      const stateA: BindState = {
+        claims: await h.claimsFor(ic, { roles: instructor, contextId: 'race-a' }),
+        installId: ic.id,
+        tenant: '',
+        offered: { [classroom.id]: ['classmoji'] },
+      };
+      const stateB: BindState = {
+        claims: await h.claimsFor(io, { roles: instructor, contextId: 'race-b' }),
+        installId: io.id,
+        tenant: '',
+        offered: { [classroom.id]: ['lms_only'] },
+      };
+      // Both wait on the classroom's row, then run one after the other.
+      const held = deferred();
+      const release = deferred();
+      const holder = db.$transaction(
+        async tx => {
+          await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${classroom.id} FOR UPDATE`;
+          held.resolve();
+          await release.promise;
+        },
+        { timeout: 15_000 }
+      );
+      await held.promise;
+      const binds = Promise.all([
+        ltiLaunch.bindCourse({
+          state: stateA,
+          classroomId: classroom.id,
+          mode: 'classmoji',
+          userId: owner.id,
+        }),
+        ltiLaunch.bindCourse({
+          state: stateB,
+          classroomId: classroom.id,
+          mode: 'lms_only',
+          userId: coOwner.id,
+        }),
+      ]);
+      await until(async () => {
+        const rows = await db.$queryRaw<{ n: bigint }[]>`
+          SELECT count(*) AS n FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND query ILIKE '%FROM classrooms WHERE id%FOR UPDATE%'`;
+        return Number(rows[0]!.n) >= 2;
+      });
+      release.resolve();
+      await holder;
+      const results = await binds;
+      const won = results.filter(r => 'linkId' in r);
+      const lost = results.filter(r => 'refused' in r);
+      expect(won).toHaveLength(1);
+      expect(lost).toEqual([{ refused: 'mode_changed' }]);
+      const links = await db.ltiCourseLink.findMany({ where: { classroom_id: classroom.id } });
+      expect(links).toHaveLength(1);
+      // The mode the loser's screen is shown again with is the winner's.
+      const modes = await ltiLaunch.bindModes([classroom.id]);
+      expect(modes[classroom.id]).toBe(links[0]!.learner_accounts);
+    });
+
+    // plan-tests: with every pending link gone, the next bind chooses again.
+    it.each(['rejected', 'unbound', 'deleted by another classroom’s approval'] as const)(
+      'with the pending link %s, the next bind chooses the mode again',
+      async how => {
+        const classroom = await h.createClassroom(owner.id, { mode: null });
+        const canvas = await h.createPlatform({ kind: 'canvas' });
+        const ic = await h.createInstall(canvas, { registeredBy: owner.id });
+        const pending = await h.createLink(ic, classroom.id, {
+          courseKey: `pending-${how}`,
+          approved: false,
+          boundBy: owner.id,
+          mode: 'classmoji',
+        });
+        expect((await ltiLaunch.bindModes([classroom.id]))[classroom.id]).toBe('classmoji');
+        if (how === 'rejected') await lti.rejectCourseLink(pending.id);
+        else if (how === 'unbound') {
+          await lti.unbindCourseLink({ linkId: pending.id, classroomId: classroom.id, actor: null });
+        } else {
+          // The same course's link into another classroom is approved.
+          const other = await h.createClassroom(owner.id, { mode: null });
+          const rival = await h.createLink(ic, other.id, {
+            courseKey: `pending-${how}`,
+            approved: false,
+            boundBy: owner.id,
+          });
+          await lti.approveCourseLink(rival.id, owner.id);
+        }
+        expect(await db.ltiCourseLink.count({ where: { classroom_id: classroom.id } })).toBe(0);
+        expect((await ltiLaunch.bindModes([classroom.id]))[classroom.id]).toBe('lms_only');
+        // And a bind screen for it offers that again.
+        const p = await h.createPlatform();
+        const i = await h.createInstall(p, { registeredBy: owner.id });
+        const jar = new Jar();
+        await h.signIn(jar, owner.id);
+        const screen = await h.launch(jar, i, { roles: instructor, contextId: `again-${how}` });
+        const binding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+        const stored = await ltiLaunch.readState<BindState>(
+          'bind',
+          stateOf(where(screen)),
+          binding,
+          { consume: false }
+        );
+        expect(stored!.offered[classroom.id]).toEqual(['lms_only']);
+      }
+    );
+  });
+
   /** A platform, an approved install and link into a fresh classroom, with these keys listed. */
   async function course(
     options: { kind?: 'other' | 'coursera'; subs?: string[]; courseKey?: string } = {}
