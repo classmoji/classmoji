@@ -6,9 +6,7 @@
    `@import 'tailwindcss'` in the consuming file. */
 
 @theme {
-  --color-mist: #656d76;
   --color-white: #ffffff;
-  --color-lightGray: #f9f9f9;
 
   /*
    * Primary Color — mapped to accent token (set by Tweaks panel).

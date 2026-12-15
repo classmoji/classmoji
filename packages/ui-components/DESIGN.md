@@ -74,14 +74,9 @@ token/class/utility, never the literal hex, so dark mode comes free.
   `apps/admin`'s own `tailwind.css` deliberately re-overrides `--bg-page`/`--paper`/`--nav-hover`/
   `--line`/`--line-cool`/`--line-strong` to read neutral gray instead of the shared palette's blue
   tint — same tokens, intentionally different values there, not drift.
-- **Other literal (non-token) colors still in real use**, exposed as Tailwind utilities in
-  `theme.css` but not derived from any token: `bg-lightGray` (`#f9f9f9`) backs three standalone
-  auth-adjacent page backgrounds (`join.$code`, `oauth.consent`, `site-return`) — flat gray outside
-  the `--paper`/`--bg-page` system entirely, and near-identical to (but not sourced from) `--bg-page`
-  itself (confirmed live, light and dark with real `prefers-color-scheme` emulation: `body`'s
-  computed background reliably tracks `--bg-page`, `#fafaf9`/`#0a0d17`, so migrating is a safe,
-  if not yet done, token swap). `text-mist` (`#656d76`) has exactly one real call site
-  (`UserThumbnailView.tsx`).
+- No more untokenized literal colors remain in `theme.css`'s `@theme` block — the three
+  standalone auth-adjacent page backgrounds (`join.$code`, `oauth.consent`, `site-return`) use
+  `bg-[var(--bg-page)]` directly, and `UserThumbnailView.tsx`'s one muted caption uses `text-ink-3`.
 - **Progress bars**: no shared class — `OperationPanel.tsx` and admin's `Chart.tsx` each hand-roll
   their own fill with `bg-accent`/`var(--bar-track)` directly. `--bar-track` is still a real token
   (the track color); nothing else is. Same look inside a callout: `.cm-callout-track`/

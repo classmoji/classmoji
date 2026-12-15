@@ -100,7 +100,7 @@ type LoaderData = Awaited<ReturnType<typeof loader>>;
 type ReadyData = Extract<LoaderData, { state: 'ready' }>;
 
 const Card = ({ children }: { children: ReactNode }) => (
-  <div className="flex min-h-screen items-center justify-center bg-lightGray dark:bg-neutral-900 p-4">
+  <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] p-4">
     <div className="w-full max-w-md rounded-2xl bg-white dark:bg-neutral-800 ring-1 ring-stone-200 dark:ring-neutral-700 p-6 sm:p-8">
       {children}
     </div>
