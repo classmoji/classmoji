@@ -3,7 +3,11 @@
  * docs/plans/2026-11-30-dashboard-redesign-port-spec.md and the dashboard
  * scenario stress-test plan for why this exists.
  *
- * DEV-ONLY, intentionally NOT part of `npm run web:test:unit` or CI:
+ * DEV-ONLY, intentionally NOT part of `npm run web:test:unit`. Its Playwright
+ * project (`dashboard-scenarios`, playwright.config.ts) has no env-gate of
+ * its own, so `.github/workflows/e2e.yml`'s "Run webapp E2E" step names
+ * every OTHER project explicitly rather than a bare `playwright test` —
+ * that is what actually keeps this out of CI; keep the two in sync.
  * - Requires `ENABLE_TEST_LOGIN=true` (the /test-login?as= route 404s
  *   otherwise) and a running dev stack with a seeded database — same
  *   requirement as every other dev-seed-*.js script.
