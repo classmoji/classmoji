@@ -772,6 +772,45 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         expect(stored!.offered[classroom.id]).toEqual(['lms_only']);
       }
     );
+
+    it('with the pending link deleted by the winning proof of two at once, the next bind chooses the mode again', async () => {
+      const canvas = await h.createPlatform({ kind: 'canvas' });
+      const a = await h.createUser('Proof racer A');
+      const b = await h.createUser('Proof racer B');
+      const classroomA = await h.createClassroom(a.id, { mode: null });
+      const classroomB = await h.createClassroom(b.id, { mode: null });
+      const shared = { clientId: 'mode-race-client', deploymentId: 'mode-race-dep' };
+      const ia = await h.createInstall(canvas, { registeredBy: a.id, proven: false, ...shared });
+      const ib = await h.createInstall(canvas, { registeredBy: b.id, proven: false, ...shared });
+      await h.createLink(ia, classroomA.id, {
+        courseKey: 'mode-race-a',
+        approved: false,
+        boundBy: a.id,
+        mode: 'classmoji',
+      });
+      await h.createLink(ib, classroomB.id, {
+        courseKey: 'mode-race-b',
+        approved: false,
+        boundBy: b.id,
+        mode: 'classmoji',
+      });
+      const claims = await h.claimsFor(ia, { roles: instructor });
+      const results = await Promise.all([
+        ltiLaunch.decideLaunch(claims, { userId: a.id, confined: false, viewingAs: false }),
+        ltiLaunch.decideLaunch(claims, { userId: b.id, confined: false, viewingAs: false }),
+      ]);
+      expect(results.map(r => (r as { reason?: string }).reason).sort()).toEqual([
+        'not_set_up',
+        'proven',
+      ]);
+      const [winner] = await db.ltiInstall.findMany({ where: { id: { in: [ia.id, ib.id] } } });
+      const [won, lost] =
+        winner!.id === ia.id ? [classroomA, classroomB] : [classroomB, classroomA];
+      expect(await db.ltiCourseLink.count({ where: { classroom_id: lost.id } })).toBe(0);
+      const modes = await ltiLaunch.bindModes([won.id, lost.id]);
+      expect(modes[won.id]).toBe('classmoji');
+      expect(modes[lost.id]).toBe('lms_only');
+    });
   });
 
   /** A platform, an approved install and link into a fresh classroom, with these keys listed. */
