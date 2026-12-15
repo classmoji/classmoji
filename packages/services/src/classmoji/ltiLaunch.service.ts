@@ -870,7 +870,12 @@ export const CONFINED_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 export type OpenRefusal =
   /** The platform was edited after the launch's id_token was verified. */
-  'expired' | 'not_set_up' | 'class_not_open' | 'ask_instructor' | 'refused' | 'staff_account';
+  | 'expired'
+  | 'not_set_up'
+  | 'class_not_open'
+  | 'ask_instructor'
+  | 'refused'
+  | 'staff_account';
 
 export interface OpenedSession {
   userId: string;
