@@ -145,12 +145,6 @@ interface CreateRepositoriesTaskPayload {
    * side effects (the daily release cron publishes the repository this way).
    */
   provisionOnly?: boolean;
-  /**
-   * Who the trailing publish notifies (`repository.setPublished`): every
-   * student when omitted (Publish, Sync); only students with a git login when
-   * the release job publishes.
-   */
-  notify?: 'students' | 'students_with_git_login';
 }
 
 interface StandardCreateRepositoryTaskPayload extends Omit<CreateRepositoryPayload, 'classroom'> {
@@ -240,7 +234,7 @@ export const createRepositoriesTask = task({
   // gh-create_git_repo for what a stop between create and claim leaves).
   ...retryOnGitBlip,
   run: async (payload: CreateRepositoriesTaskPayload) => {
-    const { logins, assignmentTitle, org, sessionId, provisionOnly, notify } = payload;
+    const { logins, assignmentTitle, org, sessionId, provisionOnly } = payload;
     const uniqueLogins = [...new Set(logins.map(login => login.trim()).filter(Boolean))];
 
     const repository = await ClassmojiService.repository.findBySlugAndTitle(org, assignmentTitle);
@@ -272,9 +266,7 @@ export const createRepositoriesTask = task({
         requested: uniqueLogins.length,
       });
       if (!provisionOnly) {
-        await ClassmojiService.repository.setPublished(repository.id, true, loadedClassroom.id, {
-          notify: notify ?? 'students',
-        });
+        await ClassmojiService.repository.setPublished(repository.id, true, loadedClassroom.id);
       }
       return { created: 0, deferred: true };
     }
@@ -467,9 +459,7 @@ export const createRepositoriesTask = task({
 
     // Join-time provisioning never writes publish state — see provisionOnly.
     if (!provisionOnly) {
-      await ClassmojiService.repository.setPublished(repository.id, true, classroom.id, {
-        notify: notify ?? 'students',
-      });
+      await ClassmojiService.repository.setPublished(repository.id, true, classroom.id);
     }
   },
 });

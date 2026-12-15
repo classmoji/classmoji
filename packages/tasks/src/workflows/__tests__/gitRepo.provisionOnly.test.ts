@@ -315,27 +315,8 @@ describe('create_git_repos — repository publish side effect', () => {
   it('publishes the repository on an instructor-driven run (no regression)', async () => {
     await runCreateRepositories();
 
-    expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, 'class-1', {
-      notify: 'students',
-    });
-  });
-
-  it("passes the release job's notice rule to the publish", async () => {
-    await (
-      createRepositoriesTask as unknown as {
-        run: (p: Record<string, unknown>) => Promise<unknown>;
-      }
-    ).run({
-      logins: ['student-a'],
-      assignmentTitle: 'Lab 1',
-      org: 'cs52-26f',
-      sessionId: 'session-1',
-      notify: 'students_with_git_login',
-    });
-
-    expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, 'class-1', {
-      notify: 'students_with_git_login',
-    });
+    // Who it notifies is the service's one rule, the same for every surface.
+    expect(mocks.setPublished.mock.calls).toEqual([['repo-1', true, 'class-1']]);
   });
 
   it('forwards provisionOnly to each per-repo payload', async () => {
@@ -468,9 +449,7 @@ describe('create_git_repos: repos wait for the first released assignment', () =>
     expect(mocks.batchTriggerCreateRepo).not.toHaveBeenCalled();
     // Nothing on Github is touched for a deferred run.
     expect(mocks.getOrganization).not.toHaveBeenCalled();
-    expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, 'class-1', {
-      notify: 'students',
-    });
+    expect(mocks.setPublished.mock.calls).toEqual([['repo-1', true, 'class-1']]);
   });
 
   it('creates nothing for undated drafts', async () => {

@@ -2,6 +2,7 @@ import getPrisma, {
   GIT_IDENTITY,
   USER_STAFF_VIEW_SELECT,
   gitAccountFilter,
+  HAS_GIT_ACCOUNT,
   gitScopeProvider,
   whereGitUsername,
 } from '@classmoji/database';
@@ -289,10 +290,7 @@ export const countStudentsWithoutGitLogin = async (classroomId: string): Promise
     where: {
       classroom_id: classroomId,
       role: 'STUDENT',
-      user: {
-        accounts: { some: { provider_id: { in: ['github', 'gitlab'] }, username: { not: null } } },
-        NOT: { accounts: { some: account } },
-      },
+      user: { ...HAS_GIT_ACCOUNT, NOT: { accounts: { some: account } } },
     },
   });
 };

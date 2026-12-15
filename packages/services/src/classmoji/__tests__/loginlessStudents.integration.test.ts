@@ -15,9 +15,10 @@
  * - `findTeamIdsWithoutGitMember` names a team of learners only (the
  *   repository tasks pass it over), never an empty team or one with a student
  *   who has a git login, nor a team of another classroom.
- * - `repository.setPublished` with `notify: 'students_with_git_login'` (the
- *   release job) notifies the accepted student with a git login only; by
- *   default every accepted student, learners included.
+ * - `repository.setPublished` (every surface's publish and unpublish)
+ *   notifies the accepted students with a git account at all, never a learner
+ *   with none; on a Gitlab classroom, a student whose account is on another
+ *   server too (the notice that prompts them to connect).
  * - `findUsersByRole` with a page reads the roster by keyset, every student
  *   once and none of classroom Y's; `countByRole` is the total.
  * - `countStudentsWithoutGitLogin` counts a Gitlab classroom's students with a
@@ -229,41 +230,28 @@ describe.skipIf(!RUN_DB_SUITES)('students with no git login (integration)', () =
     }
   });
 
-  it('setPublished notifies students with a git login only, when asked', async () => {
+  it('setPublished notifies students with a git account, never a learner with none', async () => {
     const prisma = getPrisma();
-    const noticed = async () =>
+    const noticed = async (type: 'REPOSITORY_PUBLISHED' | 'REPOSITORY_UNPUBLISHED') =>
       (
         await prisma.notification.findMany({
-          where: {
-            classroom_id: fx.X.id,
-            resource_id: fx.X.repositoryId,
-            type: 'REPOSITORY_PUBLISHED',
-          },
+          where: { classroom_id: fx.X.id, resource_id: fx.X.repositoryId, type },
           select: { user_id: true },
         })
       ).map(row => row.user_id);
-    const reset = async () => {
+    try {
       await prisma.notification.deleteMany({ where: { resource_id: fx.X.repositoryId } });
       await prisma.repository.update({
         where: { id: fx.X.repositoryId },
         data: { is_published: false },
       });
-    };
-    try {
-      await reset();
-      const result = await repositoryService.setPublished(fx.X.repositoryId, true, fx.X.id, {
-        notify: 'students_with_git_login',
-      });
+      const result = await repositoryService.setPublished(fx.X.repositoryId, true, fx.X.id);
       expect(result.changed).toBe(true);
-      // The pending student has a login but no accepted invite.
-      expect(await noticed()).toEqual([fx.X.studentId]);
+      // The pending student has a login but no accepted invite; the learners have none.
+      expect(await noticed('REPOSITORY_PUBLISHED')).toEqual([fx.X.studentId]);
 
-      await reset();
-      await repositoryService.setPublished(fx.X.repositoryId, true, fx.X.id);
-      const everyone = new Set(await noticed());
-      expect(everyone.has(fx.X.studentId)).toBe(true);
-      expect(everyone.has(learnerIds[0])).toBe(true);
-      expect(everyone.has(pendingId)).toBe(false);
+      await repositoryService.setPublished(fx.X.repositoryId, false, fx.X.id);
+      expect(await noticed('REPOSITORY_UNPUBLISHED')).toEqual([fx.X.studentId]);
     } finally {
       await prisma.notification.deleteMany({ where: { resource_id: fx.X.repositoryId } });
     }
@@ -404,6 +392,29 @@ describe.skipIf(!RUN_DB_SUITES)('students with no git login (integration)', () =
 
     it('counts the student whose Gitlab account is on another server', async () => {
       expect(await classroomMembership.countStudentsWithoutGitLogin(classroomId)).toBe(1);
+    });
+
+    it("notifies of a publish the student whose account is on another server, as Publish's note counts them", async () => {
+      const repository = await prisma().repository.create({
+        data: {
+          classroom_id: classroomId,
+          title: 'GL Labs',
+          slug: `gl-labs-${fx.suite}`,
+          template: 'template',
+          type: 'INDIVIDUAL',
+        },
+      });
+      try {
+        await repositoryService.setPublished(repository.id, true, classroomId);
+        const noticed = await prisma().notification.findMany({
+          where: { resource_id: repository.id, type: 'REPOSITORY_PUBLISHED' },
+          select: { user_id: true },
+        });
+        expect(noticed.map(row => row.user_id).sort()).toEqual([elsewhereId, hereId].sort());
+      } finally {
+        await prisma().notification.deleteMany({ where: { resource_id: repository.id } });
+        await prisma().repository.deleteMany({ where: { id: repository.id } });
+      }
     });
 
     it('never sends a username from another server to the team (by id)', async () => {

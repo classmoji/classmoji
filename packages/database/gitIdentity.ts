@@ -104,6 +104,16 @@ export const gitAccountFilter = (scope: GitUsernameScope = 'GITHUB') => {
   return { provider_id, gitlab_instance_id: scope.gitlab_instance_id ?? '' };
 };
 
+/**
+ * `where` filter: users with a git account at all (Github or Gitlab, on any
+ * server) that has a username. A learner an LMS launch enrolled, with none,
+ * never matches; a student whose account is on another Gitlab server than
+ * their classroom's does.
+ */
+export const HAS_GIT_ACCOUNT = {
+  accounts: { some: { provider_id: { in: ['github', 'gitlab'] }, username: { not: null } } },
+} satisfies Prisma.UserWhereInput;
+
 /** `where` filter: users whose username in `scope` is exactly `username`, ignoring case. */
 export const whereGitUsername = (
   username: string,

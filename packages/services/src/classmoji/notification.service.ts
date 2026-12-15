@@ -1,6 +1,5 @@
-import getPrisma, { gitAccountFilter } from '@classmoji/database';
+import getPrisma, { HAS_GIT_ACCOUNT } from '@classmoji/database';
 import { realStudentMembership } from './classroomStudents.ts';
-import { findClassroomGitScope } from './classroomGitProvider.ts';
 import { Prisma } from '@classmoji/database/client';
 import type {
   Notification,
@@ -344,19 +343,20 @@ export const getStudentsInClassroom = async (classroomId: string): Promise<strin
 };
 
 /**
- * `getStudentsInClassroom`, kept to students with a git account on the
- * classroom's provider (on a self-managed Gitlab, on its server), read in the
- * query: a learner an LMS launch enrolled is no row, however many there are.
+ * The students a repository's publish or unpublish notifies, on every surface
+ * (Publish on the web and the MCP, the release job): `getStudentsInClassroom`,
+ * kept to students with a git account at all (`HAS_GIT_ACCOUNT`, the filter
+ * `countStudentsWithoutGitLogin` counts by), read in the query. A learner an
+ * LMS launch enrolled, with none, gets no notice, however many there are; a
+ * student whose account is on another Gitlab server than the classroom's gets
+ * it, the notice that prompts them to connect.
  */
-export const getStudentsWithGitLoginInClassroom = async (
-  classroomId: string
-): Promise<string[]> => {
-  const scope = await findClassroomGitScope(classroomId);
+export const getRepositoryNoticeRecipients = async (classroomId: string): Promise<string[]> => {
   const rows = await getPrisma().classroomMembership.findMany({
     where: {
       ...realStudentMembership(classroomId),
       has_accepted_invite: true,
-      user: { accounts: { some: { ...gitAccountFilter(scope), username: { not: null } } } },
+      user: HAS_GIT_ACCOUNT,
     },
     select: { user_id: true },
   });
