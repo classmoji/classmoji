@@ -30,7 +30,7 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { authSecret } from './authSecret.ts';
-import { LTI_KEYS_MAX_BYTES, LtiFetchError, ltiFetchJson } from './ltiFetch.ts';
+import { LTI_KEYS_MAX_BYTES, LtiFetchError, ltiFetchJson, ltiSigningKeys } from './ltiFetch.ts';
 import { endLaunchSessions } from './sessionEpoch.ts';
 import { isPlatformAdminId } from './staffPowers.ts';
 
@@ -311,23 +311,11 @@ export function installApiOrigin(
   return `https://${tenantHost}`;
 }
 
-/** An RSA public key a launch could be signed with (no private members). */
-const isSigningJwk = (key: unknown): boolean => {
-  if (!key || typeof key !== 'object') return false;
-  const k = key as Record<string, unknown>;
-  return (
-    k.kty === 'RSA' &&
-    typeof k.n === 'string' &&
-    typeof k.e === 'string' &&
-    (k.use === undefined || k.use === 'sig') &&
-    k.d === undefined
-  );
-};
-
 /**
  * Reads a platform's keys URL as a launch does (`ltiFetch`, the key set's byte
- * cap) and refuses (`keys_unreadable`) unless it answers a key set holding an
- * RSA signing key. Run when a platform is saved, before anything is written.
+ * cap, the same key-set check, `ltiSigningKeys`) and refuses
+ * (`keys_unreadable`) unless it answers a key set holding an RSA signing key.
+ * Run when a platform is saved, before anything is written.
  */
 export async function probePlatformKeys(keysUrl: string): Promise<void> {
   let body: unknown;
@@ -337,8 +325,7 @@ export async function probePlatformKeys(keysUrl: string): Promise<void> {
     if (error instanceof LtiFetchError) refuse('keys_unreadable');
     throw error;
   }
-  const keys = (body as { keys?: unknown } | null)?.keys;
-  if (!Array.isArray(keys) || !keys.some(isSigningJwk)) refuse('keys_unreadable');
+  if (!ltiSigningKeys(body)) refuse('keys_unreadable');
 }
 
 /** How a platform save reads its keys (a test passes its own). */

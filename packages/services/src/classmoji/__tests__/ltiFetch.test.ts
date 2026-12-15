@@ -6,9 +6,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   LTI_KEYS_MAX_BYTES,
+  LTI_KEYS_MAX_COUNT,
   LtiFetchError,
   ltiFetch,
   ltiFetchJson,
+  ltiSigningKeys,
   type RawResponse,
 } from '../ltiFetch.ts';
 
@@ -191,5 +193,40 @@ describe('on Workers', () => {
     await expect(ltiFetch('https://lms.example.edu/keys', KEYS)).rejects.toMatchObject({
       code: 'TOO_LARGE',
     });
+  });
+});
+
+describe('ltiSigningKeys: the one key-set check (save probe and launch)', () => {
+  const rsa = (kid: string, over: Record<string, unknown> = {}) => ({
+    kty: 'RSA',
+    n: 'n',
+    e: 'AQAB',
+    kid,
+    ...over,
+  });
+
+  it('answers the RSA signing keys, leaving out other kinds, encryption and private keys', () => {
+    const keys = ltiSigningKeys({
+      keys: [
+        rsa('sig', { use: 'sig' }),
+        rsa('bare'),
+        rsa('enc', { use: 'enc' }),
+        rsa('private', { d: 'secret' }),
+        { kty: 'EC', crv: 'P-256', x: 'x', y: 'y', kid: 'ec' },
+      ],
+    });
+    expect(keys?.map(k => k.kid)).toEqual(['sig', 'bare']);
+  });
+
+  it('refuses no key set, an empty one, one with no RSA signing key, and one over the cap', () => {
+    expect(ltiSigningKeys(null)).toBeNull();
+    expect(ltiSigningKeys({ nokeys: true })).toBeNull();
+    expect(ltiSigningKeys({ keys: [] })).toBeNull();
+    expect(ltiSigningKeys({ keys: [rsa('enc', { use: 'enc' })] })).toBeNull();
+    const many = Array.from({ length: LTI_KEYS_MAX_COUNT + 1 }, (_, i) => rsa(`k${i}`));
+    expect(ltiSigningKeys({ keys: many })).toBeNull();
+    expect(ltiSigningKeys({ keys: many.slice(0, LTI_KEYS_MAX_COUNT) })).toHaveLength(
+      LTI_KEYS_MAX_COUNT
+    );
   });
 });

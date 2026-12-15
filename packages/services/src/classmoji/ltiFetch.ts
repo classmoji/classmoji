@@ -37,6 +37,38 @@ import {
 
 /** The largest key set Classmoji reads from a platform. */
 export const LTI_KEYS_MAX_BYTES = 64 * 1024;
+/** The most keys a platform's key set may hold. */
+export const LTI_KEYS_MAX_COUNT = 50;
+
+/** A public JSON Web Key, as a platform's key set publishes it. */
+export type LtiPublicJwk = { kty: 'RSA'; n: string; e: string; [member: string]: unknown };
+
+/** An RSA public key a launch could be signed with (no private members, not an encryption key). */
+const isSigningJwk = (key: unknown): key is LtiPublicJwk => {
+  if (!key || typeof key !== 'object') return false;
+  const k = key as Record<string, unknown>;
+  return (
+    k.kty === 'RSA' &&
+    typeof k.n === 'string' &&
+    typeof k.e === 'string' &&
+    (k.use === undefined || k.use === 'sig') &&
+    k.d === undefined
+  );
+};
+
+/**
+ * The one check of a platform's key set, read by a platform save's probe and
+ * by a launch's key fetch alike: the RSA signing keys of a JWKS answer, or
+ * null when it is not a key set Classmoji accepts (no `keys` array, none, more
+ * than LTI_KEYS_MAX_COUNT keys, or no RSA signing key among them). Keys of
+ * other kinds, encryption keys and keys with private members are left out.
+ */
+export function ltiSigningKeys(body: unknown): LtiPublicJwk[] | null {
+  const keys = (body as { keys?: unknown } | null)?.keys;
+  if (!Array.isArray(keys) || keys.length === 0 || keys.length > LTI_KEYS_MAX_COUNT) return null;
+  const signing = keys.filter(isSigningJwk);
+  return signing.length > 0 ? signing : null;
+}
 /** The largest page of a roster or line-item list. */
 export const LTI_PAGE_MAX_BYTES = 1024 * 1024;
 /** How many pages a paged read follows. */

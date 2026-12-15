@@ -189,6 +189,17 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       [{ keys: [{ kty: 'EC', crv: 'P-256', x: 'x', y: 'y' }] }, false],
       [{ keys: [{ kty: 'RSA', n: 'n', e: 'AQAB', use: 'enc' }] }, false],
       [{ keys: [{ kty: 'RSA', n: 'n', e: 'AQAB', d: 'private' }] }, false],
+      [
+        {
+          keys: Array.from({ length: 51 }, (_, i) => ({
+            kty: 'RSA',
+            n: 'n',
+            e: 'AQAB',
+            kid: `k${i}`,
+          })),
+        },
+        false,
+      ],
       [null, true],
     ];
     try {
