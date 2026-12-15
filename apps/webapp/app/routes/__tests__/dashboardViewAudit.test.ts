@@ -125,6 +125,7 @@ vi.mock('@classmoji/services', () => ({
 }));
 
 const { rememberSessionImpersonator } = await import('@classmoji/auth/request-impersonator');
+const { ClassmojiService } = await import('@classmoji/services');
 const ownerDashboard = await import('../admin.$class.dashboard/route.tsx');
 const staffDashboard = await import('../assistant.$class_.dashboard/route.tsx');
 const teacherDashboard = await import('../teacher.$class_.dashboard/route.tsx');
@@ -165,6 +166,7 @@ beforeEach(() => {
   mocks.gate.mockReset();
   mocks.auditCreate.mockReset();
   mocks.auditCreate.mockResolvedValue({ id: 'audit-1' });
+  vi.mocked(ClassmojiService.resourceView.getRecentlyEditedByUser).mockClear();
 });
 
 const gradesRow = (userId: string, role: string, classroomId = 'class-x') => ({
@@ -210,6 +212,11 @@ describe("the owner's dashboard", () => {
     expect(data.needsAttentionCount).toBe(1);
     expect(data.regradeRequests).toEqual([]);
     expect(rows()).toEqual([gradesRow('owner-1', 'OWNER'), regradeRow('owner-1', 'OWNER')]);
+    // The owner-only "Recently edited" tab's own data fetch: pinned here so a
+    // regression dropping the loader's `isOwner &&` guard (making it fire for
+    // every role, or never for OWNER) is caught at the data-fetch level, not
+    // just in the UI.
+    expect(ClassmojiService.resourceView.getRecentlyEditedByUser).toHaveBeenCalledTimes(1);
   });
 
   it('under View as, carries the admin; in classroom Y, is written in Y', async () => {
@@ -274,5 +281,11 @@ describe("the teacher's dashboard (re-exports the owner's loader)", () => {
     signedInAs('teacher-1', 'TEACHER');
     await load(teacherDashboard.loader as AnyLoader, '/teacher/x/dashboard');
     expect(rows()).toEqual([gradesRow('teacher-1', 'TEACHER'), regradeRow('teacher-1', 'TEACHER')]);
+  });
+
+  it('never fetches the owner-only "Recently edited" data for TEACHER', async () => {
+    signedInAs('teacher-1', 'TEACHER');
+    await load(teacherDashboard.loader as AnyLoader, '/teacher/x/dashboard');
+    expect(ClassmojiService.resourceView.getRecentlyEditedByUser).not.toHaveBeenCalled();
   });
 });
