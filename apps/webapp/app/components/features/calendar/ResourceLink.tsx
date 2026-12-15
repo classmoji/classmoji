@@ -462,6 +462,7 @@ const ResourceLink = ({
           href={destination.href}
           className={className}
           ariaLabel={label}
+          from="calendar"
         >
           {body(!peek)}
         </PageLink>
