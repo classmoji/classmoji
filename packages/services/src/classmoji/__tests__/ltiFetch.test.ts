@@ -140,6 +140,37 @@ describe('on Node', () => {
     expect(init.headers.authorization).toBe('Bearer tok');
   });
 
+  it('cuts off a lookup or a body that outlasts its deadline', async () => {
+    const stalledLookup = {
+      __testOnly: {
+        send: vi.fn(async () => answer(200)),
+        resolveAll: vi.fn(() => new Promise<never>(() => {})),
+      },
+    };
+    await expect(
+      ltiFetch('https://lms.example.edu/keys', { ...KEYS, ...stalledLookup, timeoutMs: 20 })
+    ).rejects.toMatchObject({ code: 'TIMEOUT' });
+    expect(stalledLookup.__testOnly.send).not.toHaveBeenCalled();
+
+    // A server that sends a first chunk, then nothing: the socket closes at the deadline.
+    const stalledBody = seams(answer(200));
+    stalledBody.send.mockImplementation(async (...args: unknown[]) => {
+      const { signal } = args[2] as { signal: AbortSignal };
+      return {
+        ...answer(200),
+        chunks: (async function* () {
+          yield '{';
+          await new Promise((_, reject) =>
+            signal.addEventListener('abort', () => reject(new Error('closed')), { once: true })
+          );
+        })(),
+      };
+    });
+    await expect(
+      ltiFetch('https://lms.example.edu/keys', { ...KEYS, ...stalledBody.opts, timeoutMs: 20 })
+    ).rejects.toMatchObject({ code: 'TIMEOUT' });
+  });
+
   it('never takes an authorization or cookie header', async () => {
     const s = seams(answer(200));
     await expect(
