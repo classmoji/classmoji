@@ -371,6 +371,70 @@ component-unification plan's own "Decisions needed before code" table:
   Webapp's literal gray/stone footprint: ~897 occurrences at the start of
   this branch → 553 now.
 
+- **"Bare literal, no `dark:` pair" sweep, 2026-12-15**: the other half of
+  batch 1's original flag — files using a literal gray/stone class with
+  *zero* `dark:` variant anywhere in the file, meaning dark mode silently
+  fell back to the light-mode literal rather than just being an unmigrated
+  pair. Grepped fresh (39 files matched); excluded 14 already covered by
+  AGENTS.md's own documented `text-center py-12 text-gray-500` empty-state
+  convention (resolved above, a deliberate literal, not drift) and
+  `ChatEditor.tsx` (quiz-chat subsystem, already out of scope — item 5 in
+  Section G). **One more exclusion found along the way**: `GradeLabel.tsx`
+  turned out to have zero real call sites anywhere in the app (only
+  barrel-exported, nothing imports it) — dead code, not worth recoloring;
+  flagged, not deleted (deletion is a separate decision from this sweep).
+  Remaining 24 files migrated with the exact same mapping as batch 1
+  (`text-gray-400/500` → `text-ink-3`, `text-gray-600` → `text-ink-2`,
+  `text-gray-700/800` → `text-ink-1`, `border-gray-300`/
+  `hover:border-gray-400` → `border-line`/`hover:border-line-strong`,
+  one `bg-gray-50 hover:bg-gray-100` → `bg-panel hover:bg-panel-hover`, one
+  `hover:text-red-600` → `hover:text-danger`). `BatchImportTab.tsx` and
+  `ImportTab.tsx`'s dropzone blue/green/red active/success/error states left
+  untouched — a different, semantic category, not plain gray drift.
+  `quizImportVisibility.test.tsx`'s literal HTML-string assertion updated to
+  match. Commit `f2f840773`.
+
+  Verification: `oxlint --disable-nested-config` clean (only pre-existing
+  warnings — non-null assertions, exhaustive-deps, a duplicate import — none
+  at a touched line); `oxfmt --check` clean after one auto-fix pass; `tsc
+  --noEmit -p apps/webapp/tsconfig.json` clean; full `vitest run` showed the
+  same 3 known pre-existing failures (`pagesAudit.test.ts`,
+  `quizVisibility.test.ts`, the student-dashboard loader's date-boundary
+  assertion) plus one new-looking failure in `QuizChat.begin.test.tsx` that
+  turned out to be a timing-sensitive flake under full-suite parallelism,
+  not a regression — confirmed by running that file alone, which passed
+  both before and after this change.
+
+  Webapp's literal gray/stone footprint: 553 → 495 now.
+
+- **"Inverted pairings" category, resolved, 2026-12-15**: 5 files flagged by
+  the original audit as `text-gray-300 dark:text-gray-600`-shaped (a lighter
+  shade in light mode, a darker one in dark — the opposite of the dominant
+  pattern, worth individual review rather than blind migration). All 5
+  turned out to share one deliberate pattern, not drift: a "ghost" treatment
+  for decorative/barely-visible icons — `EmojiGrader.tsx`'s `IconGhost`
+  trigger, `ModuleCard.tsx`'s drag handle, two tables' "no grader assigned"
+  placeholder icon, and a decorative dot separator in
+  `ClassroomsLandingScreen.tsx`. Confirmed via direct OKLCH lightness math
+  (not guessed): `gray-300` is ~87% lightness, far paler than even `ink-4`
+  (~55–60% in both modes) — migrating onto the ink scale would have made
+  every one of these elements much more visible, a real regression, not a
+  cleanup. `tokens.css`'s own comment confirms this is deliberate: `ink-3`/
+  `ink-4` were already darkened/lightened once, specifically because their
+  original, paler values fell below readable-text contrast — this "ghost"
+  tier sits intentionally below that floor, valid only for decoration, never
+  real text.
+
+  **New token, `--ink-ghost`/`--ink-ghost-hover`**: asked live rather than
+  silently left as a literal exception or silently migrated — the call was
+  to give it a real token. Light/dark values are Tailwind's own `gray-300`/
+  `-400`/`-500`/`-600` OKLCH values converted to hex directly (no new color
+  invented), matching 4 of the 5 call sites exactly; the 5th
+  (`ModuleCard.tsx`'s `dark:text-neutral-600`) was a one-off naming slip —
+  same lightness as `gray-600`, now reads the identical token instead of a
+  near-but-not-quite-matching literal. Exposed as `text-ink-ghost`/
+  `hover:text-ink-ghost-hover` in `theme.css`. Commit `5557b097e`.
+
 Everything else in Sections C and D is **logged, not executed** — the
 volume (334 files, thousands of occurrences; 6 separate hash-palette
 systems; a 497-line antd duplication surface) is well past what "bundle
