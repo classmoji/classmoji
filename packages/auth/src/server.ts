@@ -3387,10 +3387,13 @@ export async function assertSlideAccess({
   }
 
   // Get auth data (may be null for public access). A confined launch session
-  // counts only in its own classroom, as STUDENT; elsewhere it is anonymous.
+  // counts only in its own classroom, as STUDENT. In another classroom it
+  // holds no role and no user (a public deck opens to it as to anyone), and a
+  // refusal is recorded as that person's non-member refusal.
   const read = await getAuthSession(request, { allowConfined: true });
   const confinedLookup = confinedRoles(read?.confined, slide.classroom_id, []);
   const authData = confinedLookup === "none" ? null : read;
+  const refusedUserId = read?.userId || null;
   let membership: SlideAccessMembership | null = null;
   const userId = authData?.userId || null;
 
@@ -3509,11 +3512,11 @@ export async function assertSlideAccess({
           sessionImpersonator(authData),
         ),
       });
-    } else if (recordRefusal && userId && recordNonMemberRefusal) {
-      const impersonatedBy = sessionImpersonator(authData);
+    } else if (recordRefusal && refusedUserId && recordNonMemberRefusal) {
+      const impersonatedBy = sessionImpersonator(read);
       try {
         await auditService.recordNonMemberRefusal({
-          userId,
+          userId: refusedUserId,
           classroomId: slide.classroom_id,
           ...(impersonatedBy ? { impersonatedBy } : {}),
         });

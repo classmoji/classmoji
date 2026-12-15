@@ -29,6 +29,14 @@ const mocks = vi.hoisted(() => ({
   auditCreate: vi.fn(),
   recordNonMemberRefusal: vi.fn(),
   getGitHubTokenForUser: vi.fn(),
+  liveConfinedSession: vi.fn(),
+  endSessionRow: vi.fn(),
+}));
+
+vi.mock('@classmoji/services/lti-launch', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  liveConfinedSession: (...a: unknown[]) => mocks.liveConfinedSession(...a),
+  endSessionRow: (...a: unknown[]) => mocks.endSessionRow(...a),
 }));
 
 vi.mock('better-auth', () => ({
@@ -545,5 +553,92 @@ describe('a user holding several roles in the classroom', () => {
     signedInHolding(['STUDENT', 'ASSISTANT'], 'ta-1');
 
     expect((await accessTo(DRAFT, 'view')).membership).toMatchObject({ role: 'ASSISTANT' });
+  });
+});
+
+// ─── An LMS learner's launch session ─────────────────────────────────────────
+
+describe('an LMS launch session', () => {
+  const PUBLISHED = { ...DRAFT, is_draft: false };
+
+  /** A launch session of `classroomId` for learner-1, live, holding STUDENT there. */
+  function launchedInto(classroomId: string) {
+    mocks.getSession.mockResolvedValue({
+      user: { id: 'learner-1', name: 'learner-1' },
+      session: { id: 'conf-1', lti_classroom_id: classroomId },
+    });
+    mocks.liveConfinedSession.mockResolvedValue({
+      sessionId: 'conf-1',
+      userId: 'learner-1',
+      classroomId,
+      classroomSlug: 'slug',
+      courseLinkId: 'link-1',
+      userKey: 'key-1',
+      embedded: true,
+    });
+    mocks.findByClassroomAndUser.mockResolvedValue({ id: 'm-1', role: 'STUDENT' });
+  }
+
+  it('views a private deck of its own class as a STUDENT', async () => {
+    launchedInto('class-1');
+
+    await expect(accessTo(PUBLISHED, 'view')).resolves.toMatchObject({
+      canView: true,
+      userId: 'learner-1',
+      membership: { role: 'STUDENT' },
+    });
+  });
+
+  it("is refused another class's private deck, recorded as a non-member refusal", async () => {
+    launchedInto('class-2');
+
+    const error = await accessTo(PUBLISHED, 'view').then(
+      () => {
+        throw new Error('expected the gate to refuse');
+      },
+      (e: unknown) => e as Response
+    );
+    expect(error.status).toBe(403);
+    await expect(error.text()).resolves.toBe('Not a member of this classroom');
+    expect(mocks.recordNonMemberRefusal.mock.calls).toEqual([
+      [{ userId: 'learner-1', classroomId: 'class-1' }],
+    ]);
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+    expect(mocks.findByClassroomAndUser).not.toHaveBeenCalled();
+  });
+
+  it("is refused another class's draft, recorded as a non-member refusal", async () => {
+    launchedInto('class-2');
+
+    await expect(accessTo(DRAFT, 'view')).rejects.toMatchObject({ status: 403 });
+    expect(mocks.recordNonMemberRefusal.mock.calls).toEqual([
+      [{ userId: 'learner-1', classroomId: 'class-1' }],
+    ]);
+  });
+
+  it('records nothing for it when the caller turns non-member recording off', async () => {
+    launchedInto('class-2');
+
+    await expect(
+      assertSlideAccess({
+        request: request(),
+        slideId: SLIDE_ID,
+        slide: PUBLISHED,
+        accessType: 'view',
+        recordNonMemberRefusal: false,
+      })
+    ).rejects.toMatchObject({ status: 403 });
+    expect(mocks.recordNonMemberRefusal).not.toHaveBeenCalled();
+  });
+
+  it("reads another class's public deck as anyone does, with no user", async () => {
+    launchedInto('class-2');
+
+    await expect(accessTo({ ...PUBLISHED, is_public: true }, 'view')).resolves.toMatchObject({
+      canView: true,
+      accessGrantedVia: 'public',
+      userId: null,
+      membership: null,
+    });
   });
 });
