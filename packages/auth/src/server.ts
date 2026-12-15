@@ -1892,6 +1892,21 @@ export const auth = betterAuth({
       // cookie cache, and /get-session hands out the classroom id only.
       lti_classroom_id: { type: "string", required: false, input: false },
       lti_course_link_id: { type: "string", required: false, input: false },
+      // The confined session's LMS user key and, for the test student, the
+      // platform's act-as field: kept on the row for the live check and
+      // its audit rows, never handed out.
+      lti_user_key: {
+        type: "string",
+        required: false,
+        input: false,
+        returned: false,
+      },
+      lti_acting_id: {
+        type: "string",
+        required: false,
+        input: false,
+        returned: false,
+      },
     },
   },
   advanced: {
