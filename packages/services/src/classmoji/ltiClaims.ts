@@ -126,6 +126,12 @@ const record = (value: unknown): Record<string, unknown> =>
 /** What a verified launch carries forward, every field capped. */
 export interface LaunchClaims {
   platformId: string;
+  /**
+   * The platform's stamp (`platformStamp`) its id_token was verified under. A
+   * launch opens a session only while the platform still has it: an edit
+   * after the verification (its keys URL or issuer among others) refuses it.
+   */
+  platformStamp: number;
   clientId: string;
   deploymentId: string;
   sub: string;
@@ -194,7 +200,11 @@ const hostOf = (value: string | null): string | null => {
 export function readLaunchClaims(
   payload: Record<string, unknown>,
   platform: { id: string; kind: LtiPlatformKind; multi_tenant: boolean },
-  { clientId, launchUrl }: { clientId: string; launchUrl: string }
+  {
+    clientId,
+    launchUrl,
+    platformStamp,
+  }: { clientId: string; launchUrl: string; platformStamp: number }
 ): LaunchClaims | { refused: ClaimRefusal } {
   if (payload[CLAIM.messageType] !== 'LtiResourceLinkRequest') return { refused: 'bad_message' };
   if (payload[CLAIM.version] !== '1.3.0') return { refused: 'bad_version' };
@@ -248,6 +258,7 @@ export function readLaunchClaims(
   const customText = (key: string) => text(custom[key], 255);
   return {
     platformId: platform.id,
+    platformStamp,
     clientId,
     deploymentId,
     sub,

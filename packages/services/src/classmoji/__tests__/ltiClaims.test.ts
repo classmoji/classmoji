@@ -53,10 +53,13 @@ function payload(kind: Kind, override: Record<string, unknown> = {}) {
   return base;
 }
 
+const STAMP = 1_765_000_000_000;
+
 const read = (kind: Kind, override?: Record<string, unknown>, multiTenant = false) =>
   readLaunchClaims(payload(kind, override), platform(kind, multiTenant), {
     clientId: CLIENT_ID,
     launchUrl: LAUNCH_URL,
+    platformStamp: STAMP,
   });
 
 describe('readLaunchClaims: each check failing on its own', () => {

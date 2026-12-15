@@ -353,7 +353,9 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
 
   /** The verified claims a launch would carry (for the services, without HTTP). */
   async function claimsFor(install: FakeInstall, o: LaunchOptions = {}) {
-    const { claims } = await m();
+    const { claims, db, lti } = await m();
+    // Verified now: under the platform's stamp as it stands.
+    const row = await db.ltiPlatform.findUniqueOrThrow({ where: { id: install.platform.id } });
     const read = claims.readLaunchClaims(
       { ...payload(install, 'n', o), sub: o.sub ?? 'learner-1' },
       {
@@ -361,7 +363,11 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
         kind: install.platform.kind,
         multi_tenant: install.platform.multiTenant,
       },
-      { clientId: install.clientId, launchUrl: `${WEBAPP}/lti/launch` }
+      {
+        clientId: install.clientId,
+        launchUrl: `${WEBAPP}/lti/launch`,
+        platformStamp: lti.platformStamp(row),
+      }
     );
     if ('refused' in read) throw new Error(`claims refused: ${read.refused}`);
     return read;

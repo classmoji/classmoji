@@ -24,7 +24,7 @@ import { authSecret } from './authSecret.ts';
 import { quizzesVisible } from './entitlement.service.ts';
 import { isLearnerLaunch, isPrincipalInstructor, type LaunchClaims } from './ltiClaims.ts';
 import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
-import { installApiOrigin, LTI_ADMINS_ONLY, ltiUserKey } from './lti.service.ts';
+import { installApiOrigin, LTI_ADMINS_ONLY, ltiUserKey, platformStamp } from './lti.service.ts';
 import { endLaunchSessions } from './sessionEpoch.ts';
 import { userHoldsStaffPowers } from './staffPowers.ts';
 
@@ -813,6 +813,8 @@ export async function bindCourse(
 export const CONFINED_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 export type OpenRefusal =
+  /** The platform was edited after the launch's id_token was verified. */
+  | 'expired'
   | 'not_set_up'
   | 'class_not_open'
   | 'ask_instructor'
@@ -934,6 +936,10 @@ async function enrolOnce(
         !link.platform.replay_checked_at
       ) {
         return { refused: 'not_set_up' as const };
+      }
+      // Verified under another stamp: the platform was edited since.
+      if (platformStamp(link.platform) !== claims.platformStamp) {
+        return { refused: 'expired' as const };
       }
       // The entry rule for the learner (or test student) it enrols.
       if (!canEnterClassroom({ status: link.classroom.status, role: 'STUDENT' })) {

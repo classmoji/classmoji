@@ -625,6 +625,55 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       expect(await db.session.findUnique({ where: { id: session.sessionId } })).not.toBeNull();
     });
 
+    // MUTATION: drop the stamp check from enrolOnce → the session opens.
+    it('a launch verified before a platform edit opens nothing after it', async () => {
+      const ctx = await setup('stale');
+      const claims = await h.claimsFor(ctx.install, { sub: 'stale' });
+      const row = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ctx.p.id } });
+      await lti.updatePlatform(
+        row.id,
+        {
+          name: row.name,
+          issuer: row.issuer,
+          auth_url: row.auth_url,
+          keys_url: `${row.keys_url}?rotated=1`,
+          token_url: row.token_url,
+          api_origin: row.api_origin,
+          multi_tenant: row.multi_tenant,
+          kind: row.kind,
+        },
+        { probeKeys: async () => {} }
+      );
+      // Approved again, with its replay check: only the stamp refuses it.
+      await db.ltiInstall.update({
+        where: { id: ctx.install.id },
+        data: { approved_at: new Date() },
+      });
+      await db.ltiPlatform.update({
+        where: { id: ctx.p.id },
+        data: { replay_checked_at: new Date() },
+      });
+      const opened = await ltiLaunch.openLaunch(claims, {
+        linkId: ctx.link.id,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+      });
+      expect(opened).toEqual({ refused: 'expired' });
+      expect(await h.userOfKey(ctx.key)).toBeNull();
+      // Verified again, under the platform as it now stands, it opens.
+      const fresh = await h.claimsFor(ctx.install, { sub: 'stale' });
+      const again = await ltiLaunch.openLaunch(fresh, {
+        linkId: ctx.link.id,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+      });
+      expect(again).toHaveProperty('sessionId');
+    });
+
     it('a launch arriving while a switch-off holds the install is refused and makes nothing', async () => {
       const ctx = await setup('late');
       const held = deferred();

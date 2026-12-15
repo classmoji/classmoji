@@ -199,13 +199,15 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   const platform = await ltiLaunch.findPlatformById(state.p);
   if (!platform || platform.disabled_at) return refuse('not_set_up', expire);
 
+  // The stamp the token is verified under travels with its claims.
+  const stamp = platformStamp(platform);
   let payload: Record<string, unknown>;
   try {
     payload = (await verifyIdToken({
       idToken,
       issuer: platform.issuer,
       keysUrl: platform.keys_url,
-      stamp: platformStamp(platform),
+      stamp,
       clientId: state.c,
       nonce: state.n,
     })) as Record<string, unknown>;
@@ -219,6 +221,7 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   const claims = readLaunchClaims(payload, platform, {
     clientId: state.c,
     launchUrl: urls.targetLinkUrl,
+    platformStamp: stamp,
   });
   if ('refused' in claims) return refuse(claims.refused, expire);
 

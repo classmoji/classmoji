@@ -222,13 +222,15 @@ async function openForBrowser(
   });
   if ('refused' in opened) {
     const reason: ltiLaunch.NoticeReason =
-      opened.refused === 'ask_instructor'
-        ? 'ask_instructor'
-        : opened.refused === 'class_not_open'
-          ? 'class_not_open'
-          : opened.refused === 'not_set_up'
-            ? 'not_set_up'
-            : 'refused';
+      opened.refused === 'expired'
+        ? 'expired'
+        : opened.refused === 'ask_instructor'
+          ? 'ask_instructor'
+          : opened.refused === 'class_not_open'
+            ? 'class_not_open'
+            : opened.refused === 'not_set_up'
+              ? 'not_set_up'
+              : 'refused';
     console.info(`[lti] open refused: ${opened.refused}`);
     return notice(reason);
   }
