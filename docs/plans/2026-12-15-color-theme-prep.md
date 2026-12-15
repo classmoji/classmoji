@@ -305,12 +305,71 @@ component-unification plan's own "Decisions needed before code" table:
   one track color, previously inconsistent between them); its one other
   stray literal (`hover:text-gray-900 dark:hover:text-gray-100`, never
   updated when the sibling `tabs` variant's hover already moved to
-  `hover:text-ink-1`) fixed in the same commit. **Open question this
-  surfaced**: is the "nested box echoing the page's own warmth" idiom real
-  in the other ~35 files flagged with the same `bg-stone-50/100 dark:
-  bg-neutral-800/900` pattern, or was `SegmentedControl` the one place it
-  actually reads that way? Not yet answered — needs the same
-  file-by-file, live-eyeballed treatment, not a blanket token swap.
+  `hover:text-ink-1`) fixed in the same commit.
+
+- **The "~35 other files" question, answered, 2026-12-15**: went through
+  every file sharing `SegmentedControl`'s pattern individually rather than
+  assuming they all share its idiom. They didn't — six distinct roles:
+  - **Modal header/footer bars** (6 files, byte-identical markup) and
+    **nested content/info boxes** (4 files) really are the same
+    "echoes page warmth" idiom → `bg-page-over`. 17 occurrences, 10 files.
+  - **Progress-bar tracks** (`ContributionsCell`, admin's `ask-moji`
+    route) are a different thing — migrated onto the already-existing
+    `--bar-track` token instead (now exposed as `bg-bar-track`; also
+    unified `OperationPanel`'s own `bg-[var(--bar-track)]` onto the same
+    utility, so all three real progress bars share one mechanism).
+  - **Inline code/badge backgrounds** (`StepReview`, `StepBasicInfo`,
+    one spot in `SubmissionFeedback`) → `bg-page-over` too, reusing what's
+    established rather than inventing a third neutral token.
+  - **Icon-button hovers** (`SubmissionFeedback` ×3) → `hover:bg-nav-hover`,
+    matching `NavIconButton`'s existing convention. A row-link hover and
+    its sibling `divide-stone-100` (admin's `ask-moji` route) turned out
+    to already have a real home neither had adopted: the existing
+    `.row-hover` CSS class (itself documented as "stone-50/80"/
+    "neutral-800/40" — the exact values being hand-duplicated) and
+    `border-line`.
+  - **`TeamThumbnailView`'s initials-fallback circle**: flagged rather
+    than silently decided — adopting the shared `Avatar` component would
+    visibly change every team's circle from neutral to hash-colored
+    (`Avatar`'s "no image" state picks from 8 rotating colors). Kept as a
+    plain neutral circle per instruction; recolored onto
+    `--chip-neutral-bg/-border/-ink` (DESIGN.md's own "not active/
+    default" meaning) rather than `bg-page-over`, which doesn't fit an
+    avatar badge's role — exposed as Tailwind utilities for the first
+    time, since nothing used them outside the raw `.chip-neutral` CSS
+    class before.
+  - **A likely-missed component adoption, found along the way**:
+    `RepositoryAssignmentsTable.tsx`'s own filter tabs hand-rolled the
+    *exact* markup shape of `SegmentedControl`'s `tabs` variant — same
+    `role="tablist"`/`"tab"`, same count-badge layout, same literal track
+    color. Migrated onto the shared component instead of color-matching
+    the duplicate; extended `SegmentedControlItem` with an optional
+    `dataTestId` (same precedent as `FolderTabBar`'s per-tab `dataTour`)
+    since the Playwright specs (`tests/assistant/grading*.spec.ts`)
+    depend on it. **Not verified against those E2E specs themselves** —
+    this worktree's dev server was started directly rather than through
+    `npm run dev`, so its OAuth redirect lands on the wrong port; verified
+    instead by comparing the rendered output against the original markup
+    line-by-line (`vitest`/`tsc` both clean).
+  - **One real mistake caught and reverted mid-pass**: batch 1's
+    `ring-stone-200 dark:ring-neutral-700/800 → ring-line` swap (7 files)
+    hadn't checked whether each ring was paired with a stone fill in the
+    same element. 6 of 7 were fine; `ResolveQuizRegradeModal.tsx` wasn't —
+    its ring was the border of its own `bg-stone-50` box, left unmigrated.
+    Reverted that one file's ring back to literal stone, restoring
+    consistency; it stays whole on this review, not half-done.
+  - **Left alone, flagged for later**: `AssignmentFormModal`'s nested
+    `<code>` chip (`bg-stone-200/70`), deliberately a shade darker than
+    the box it now sits inside (`bg-page-over`) — needs its own contrast
+    decision, not a blind extension of this fix. `Avatar.tsx`'s own
+    default `ringClassName` (`'ring-1 ring-gray-200 dark:ring-gray-700'`)
+    is itself a literal, affecting every image-avatar app-wide — flagged,
+    not fixed: `gray-700`'s dark-mode lightness doesn't track `--line`'s
+    dark value cleanly, so this needs a live visual check before any
+    swap, the same lesson as `--bg-page`/`--paper`.
+
+  Webapp's literal gray/stone footprint: ~897 occurrences at the start of
+  this branch → 553 now.
 
 Everything else in Sections C and D is **logged, not executed** — the
 volume (334 files, thousands of occurrences; 6 separate hash-palette
