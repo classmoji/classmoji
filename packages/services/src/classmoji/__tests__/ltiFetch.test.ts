@@ -1,0 +1,195 @@
+/**
+ * ltiFetch: the one way Classmoji calls an LMS server. On Node through the
+ * test seams (a resolver and a sender standing in for DNS and the socket); on
+ * Cloudflare Workers through a stubbed fetch().
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  LTI_KEYS_MAX_BYTES,
+  LtiFetchError,
+  ltiFetch,
+  ltiFetchJson,
+  type RawResponse,
+} from '../ltiFetch.ts';
+
+const PUBLIC = [{ address: '93.184.216.34', family: 4 as const }];
+
+function answer(
+  status: number,
+  body: string | string[] = '',
+  headers: Record<string, string> = {}
+): RawResponse {
+  const parts = Array.isArray(body) ? body : [body];
+  return {
+    status,
+    headers,
+    chunks: (async function* () {
+      for (const part of parts) yield part;
+    })(),
+    destroy: () => {},
+  };
+}
+
+function seams(response: RawResponse | (() => RawResponse), records = PUBLIC) {
+  const send = vi.fn(async () => (typeof response === 'function' ? response() : response));
+  const resolveAll = vi.fn(async () => records);
+  return { send, resolveAll, opts: { __testOnly: { send, resolveAll } } };
+}
+
+const KEYS = { maxBytes: LTI_KEYS_MAX_BYTES };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('on Node', () => {
+  it('answers the body of a 2xx over the address it checked', async () => {
+    const s = seams(answer(200, '{"keys":[]}'));
+    await expect(
+      ltiFetchJson('https://lms.example.edu/keys', { ...KEYS, ...s.opts })
+    ).resolves.toEqual({ keys: [] });
+    expect(s.resolveAll).toHaveBeenCalledWith('lms.example.edu');
+    const [url, pinned] = s.send.mock.calls[0] as unknown as [URL, { address: string }];
+    expect(String(url)).toBe('https://lms.example.edu/keys');
+    expect(pinned.address).toBe('93.184.216.34');
+  });
+
+  it.each([
+    'http://lms.example.edu/keys',
+    'https://lms.example.edu:8443/keys',
+    'https://user:pass@lms.example.edu/keys',
+    'not a url',
+  ])('refuses %s before any lookup', async url => {
+    const s = seams(answer(200));
+    await expect(ltiFetch(url, { ...KEYS, ...s.opts })).rejects.toMatchObject({ code: 'BAD_URL' });
+    expect(s.resolveAll).not.toHaveBeenCalled();
+    expect(s.send).not.toHaveBeenCalled();
+  });
+
+  it.each(['https://10.0.0.5/keys', 'https://[::1]/keys', 'https://169.254.169.254/keys'])(
+    'refuses the private literal %s',
+    async url => {
+      const s = seams(answer(200));
+      await expect(ltiFetch(url, { ...KEYS, ...s.opts })).rejects.toMatchObject({
+        code: 'BLOCKED_ADDRESS',
+      });
+      expect(s.send).not.toHaveBeenCalled();
+    }
+  );
+
+  it('refuses a name with any private address among its records', async () => {
+    const s = seams(answer(200), [
+      { address: '93.184.216.34', family: 4 },
+      { address: '10.1.2.3', family: 4 },
+    ]);
+    await expect(
+      ltiFetch('https://lms.example.edu/keys', { ...KEYS, ...s.opts })
+    ).rejects.toMatchObject({ code: 'BLOCKED_ADDRESS' });
+    expect(s.send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a redirect instead of following it', async () => {
+    const s = seams(answer(302, '', { location: 'https://10.0.0.5/keys' }));
+    await expect(
+      ltiFetch('https://lms.example.edu/keys', { ...KEYS, ...s.opts })
+    ).rejects.toMatchObject({ code: 'REDIRECT_REFUSED', status: 302 });
+    expect(s.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a non-2xx status', async () => {
+    const s = seams(answer(500, 'secret body'));
+    const error = await ltiFetch('https://lms.example.edu/keys', { ...KEYS, ...s.opts }).catch(
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(LtiFetchError);
+    expect(error).toMatchObject({ code: 'HTTP_ERROR', status: 500 });
+    expect(String((error as Error).message)).not.toContain('secret body');
+  });
+
+  it('refuses a body over its cap, declared or streamed', async () => {
+    const declared = seams(answer(200, 'x', { 'content-length': String(LTI_KEYS_MAX_BYTES + 1) }));
+    await expect(
+      ltiFetch('https://lms.example.edu/keys', { ...KEYS, ...declared.opts })
+    ).rejects.toMatchObject({ code: 'TOO_LARGE' });
+    const chunk = 'x'.repeat(16 * 1024);
+    const streamed = seams(answer(200, [chunk, chunk, chunk, chunk, 'y']));
+    await expect(
+      ltiFetch('https://lms.example.edu/keys', { ...KEYS, ...streamed.opts })
+    ).rejects.toMatchObject({ code: 'TOO_LARGE' });
+  });
+
+  it('sends a bearer to its own origin only', async () => {
+    const s = seams(answer(200, '{}'));
+    await expect(
+      ltiFetch('https://other.example.org/scores', {
+        ...KEYS,
+        ...s.opts,
+        bearer: { token: 'tok', origin: 'https://lms.example.edu' },
+      })
+    ).rejects.toMatchObject({ code: 'BEARER_ORIGIN_REFUSED' });
+    expect(s.send).not.toHaveBeenCalled();
+
+    await ltiFetch('https://lms.example.edu/scores', {
+      ...KEYS,
+      ...s.opts,
+      bearer: { token: 'tok', origin: 'https://lms.example.edu' },
+    });
+    const init = (s.send.mock.calls[0] as unknown[])[2] as { headers: Record<string, string> };
+    expect(init.headers.authorization).toBe('Bearer tok');
+  });
+
+  it('never takes an authorization or cookie header', async () => {
+    const s = seams(answer(200));
+    await expect(
+      ltiFetch('https://lms.example.edu/keys', {
+        ...KEYS,
+        ...s.opts,
+        headers: { Authorization: 'Bearer x' },
+      })
+    ).rejects.toThrow(TypeError);
+  });
+});
+
+describe('on Workers', () => {
+  const workers = (response: Response) => {
+    vi.stubGlobal('navigator', { userAgent: 'Cloudflare-Workers' });
+    const fetchMock = vi.fn(async () => response);
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  it('makes one fetch() with redirects returned, not followed', async () => {
+    const fetchMock = workers(new Response('{"keys":[]}', { status: 200 }));
+    await expect(ltiFetchJson('https://lms.example.edu/keys', KEYS)).resolves.toEqual({
+      keys: [],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(String(url)).toBe('https://lms.example.edu/keys');
+    expect(init.redirect).toBe('manual');
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('refuses the redirect it is answered with', async () => {
+    workers(new Response(null, { status: 301, headers: { location: 'https://x.example/' } }));
+    await expect(ltiFetch('https://lms.example.edu/keys', KEYS)).rejects.toMatchObject({
+      code: 'REDIRECT_REFUSED',
+    });
+  });
+
+  it.each(['https://10.0.0.5/keys', 'https://[::1]/keys', 'http://lms.example.edu/keys'])(
+    'refuses %s without fetching',
+    async url => {
+      const fetchMock = workers(new Response('{}'));
+      await expect(ltiFetch(url, KEYS)).rejects.toBeInstanceOf(LtiFetchError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it('counts the bytes it receives against the cap', async () => {
+    workers(new Response('x'.repeat(LTI_KEYS_MAX_BYTES + 1), { status: 200 }));
+    await expect(ltiFetch('https://lms.example.edu/keys', KEYS)).rejects.toMatchObject({
+      code: 'TOO_LARGE',
+    });
+  });
+});

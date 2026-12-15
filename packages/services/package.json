@@ -57,7 +57,9 @@
     "./auth-secret": "./src/classmoji/authSecret.ts",
     "./session-epoch": "./src/classmoji/sessionEpoch.ts",
     "./address-code": "./src/classmoji/addressCode.service.ts",
-    "./lti": "./src/classmoji/lti.service.ts"
+    "./lti": "./src/classmoji/lti.service.ts",
+    "./lti-fetch": "./src/classmoji/ltiFetch.ts",
+    "./public-address": "./src/net/publicAddress.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1136.0",
