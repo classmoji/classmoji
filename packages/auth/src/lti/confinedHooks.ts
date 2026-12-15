@@ -105,8 +105,9 @@ export function requestSessionTokens(headers: Headers | undefined, secret: strin
 }
 
 /**
- * Whether any session a request's cookies carry is View as (a platform admin
- * viewing as someone): the LTI link flow refuses such a browser at every step.
+ * Whether any live session a request's cookies carry is View as (a platform
+ * admin viewing as someone): the LTI link flow refuses such a browser at every
+ * step. An expired row is no session, as better-auth reads it.
  */
 export async function requestViewingAs(
   headers: Headers | undefined,
@@ -115,7 +116,7 @@ export async function requestViewingAs(
   const tokens = requestSessionTokens(headers, secret);
   if (tokens.length === 0) return false;
   const viewing = await getPrisma().session.count({
-    where: { token: { in: tokens }, impersonatedBy: { not: null } },
+    where: { token: { in: tokens }, impersonatedBy: { not: null }, expires_at: { gt: new Date() } },
   });
   return viewing > 0;
 }
