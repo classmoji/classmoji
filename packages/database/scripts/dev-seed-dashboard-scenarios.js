@@ -301,12 +301,6 @@ async function createDraftPage(classroomId, creatorId, title, slug) {
   });
 }
 
-async function createDraftSlide(classroomId, creatorId, title, slug) {
-  return prisma.slide.create({
-    data: { classroom_id: classroomId, title, slug, content_path: `slides/${slug}`, kind: 'DECK', created_by: creatorId, is_draft: true, is_public: false },
-  });
-}
-
 async function createPublishedQuiz(classroomId, name, dueDate) {
   return prisma.quiz.create({
     data: { classroom: { connect: { id: classroomId } }, name, rubric_prompt: 'Dashboard scenario seed quiz.', status: 'PUBLISHED', due_date: dueDate },
@@ -601,17 +595,13 @@ async function scenarioManyClauses(classroom, users) {
 }
 
 /**
- * 9. Assignment due today, with linked drafts also present today (staff
- * roles: two today-row cards), and the draft page also linked to today's
- * lecture (staff weekly summary: the "is linked to today's class but is
- * still a draft" clause).
+ * 9. Assignment due today, with a draft page linked to today's lecture
+ * (shown on the lecture's own card; staff weekly summary: the "is linked to
+ * today's class but is still a draft" clause).
  */
 async function scenarioTodayDraftsAndDue(classroom, users) {
   await resetScenarioClassroom(classroom.id);
   await createDraftPage(classroom.id, users.teacher.id, 'Binary Search Trees Notes', 'scenario-9-draft-page');
-  await createDraftSlide(classroom.id, users.teacher.id, 'Binary Search Trees Slides', 'scenario-9-draft-slides');
-  // Not wired into any module item deliberately — buildDraftResources reads
-  // module items; add one so it is actually discoverable there too.
   const mod = await createModule(classroom.id, 'Scenario 9 Module');
   const draftPage = await prisma.page.findFirstOrThrow({ where: { classroom_id: classroom.id, title: 'Binary Search Trees Notes' } });
   await prisma.moduleItem.create({ data: { module_id: mod.id, item_type: 'PAGE', page_id: draftPage.id, position: 0 } });
