@@ -54,8 +54,13 @@ export async function readSessionEpoch(
 
 /** Which launch sessions `endLaunchSessions` ends. */
 export type LaunchSessionScope =
+  /** One user's launch sessions in the classroom (a removal, a pairing undone). */
+  | { classroomId: string; userId: string }
   /** Every launch session in the classroom (by the classroom or one of its course links). */
   | { classroomId: string }
+  /** One session, by its id or its token (one a launch, a sign-in or a read found ended). */
+  | { sessionId: string }
+  | { token: string }
   /** The sessions under these course links. */
   | { linkIds: readonly string[] }
   /** The sessions under every course link of an install. */
@@ -64,10 +69,12 @@ export type LaunchSessionScope =
   | { platformId: string };
 
 function launchSessionWhere(scope: LaunchSessionScope): Prisma.Sql {
-  if ('classroomId' in scope) {
-    return Prisma.sql`lti_classroom_id = ${scope.classroomId}
-      OR lti_course_link_id IN (SELECT id FROM lti_course_links WHERE classroom_id = ${scope.classroomId})`;
+  if ('userId' in scope) {
+    return Prisma.sql`user_id = ${scope.userId} AND (${classroomSessions(scope.classroomId)})`;
   }
+  if ('classroomId' in scope) return classroomSessions(scope.classroomId);
+  if ('sessionId' in scope) return Prisma.sql`id = ${scope.sessionId}`;
+  if ('token' in scope) return Prisma.sql`token = ${scope.token}`;
   if ('linkIds' in scope) {
     return Prisma.sql`lti_course_link_id = ANY(${[...scope.linkIds]}::text[])`;
   }
@@ -77,6 +84,11 @@ function launchSessionWhere(scope: LaunchSessionScope): Prisma.Sql {
   }
   return Prisma.sql`lti_course_link_id IN
     (SELECT id FROM lti_course_links WHERE platform_id = ${scope.platformId})`;
+}
+
+function classroomSessions(classroomId: string): Prisma.Sql {
+  return Prisma.sql`lti_classroom_id = ${classroomId}
+    OR lti_course_link_id IN (SELECT id FROM lti_course_links WHERE classroom_id = ${classroomId})`;
 }
 
 /**

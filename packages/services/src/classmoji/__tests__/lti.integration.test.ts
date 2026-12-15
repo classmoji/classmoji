@@ -1055,6 +1055,61 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       }
     });
 
+    it('endLaunchSessions ends what its scope names and nothing else', async () => {
+      const { endLaunchSessions } = await import('../sessionEpoch.ts');
+      const lx = await link(ids.classX, 'scope-x');
+      const ly = await link(ids.classY, 'scope-y');
+      const [mine, theirs] = await Promise.all(
+        ['scope-mine', 'scope-theirs'].map(name =>
+          db.user.create({ data: { name, email: `${name}-${suite}@example.test` } })
+        )
+      );
+      const session = (
+        key: string,
+        userId: string,
+        l: { id: string; classroom_id: string } | null
+      ) =>
+        db.session.create({
+          data: {
+            id: `s-scope-${suite}-${key}`,
+            token: `t-scope-${suite}-${key}`,
+            user_id: userId,
+            expires_at: new Date(Date.now() + 3600_000),
+            lti_course_link_id: l?.id ?? null,
+            lti_classroom_id: l?.classroom_id ?? null,
+          },
+        });
+      const left = async () =>
+        (
+          await db.session.findMany({
+            where: { user_id: { in: [mine.id, theirs.id] } },
+            select: { id: true },
+            orderBy: { id: 'asc' },
+          })
+        ).map(row => row.id.replace(`s-scope-${suite}-`, ''));
+      try {
+        await session('mine-x', mine.id, lx);
+        await session('mine-y', mine.id, ly);
+        await session('theirs-x', theirs.id, lx);
+        await session('mine-plain', mine.id, null);
+
+        // One user in one classroom: not their other class, not another user there.
+        expect(await endLaunchSessions({ classroomId: ids.classX, userId: mine.id })).toBe(1);
+        expect(await left()).toEqual(['mine-plain', 'mine-y', 'theirs-x']);
+        // One session, by id or by token.
+        expect(await endLaunchSessions({ sessionId: `s-scope-${suite}-theirs-x` })).toBe(1);
+        expect(await endLaunchSessions({ token: `t-scope-${suite}-mine-y` })).toBe(1);
+        expect(await left()).toEqual(['mine-plain']);
+        expect((await db.user.findUniqueOrThrow({ where: { id: mine.id } })).session_epoch).toBe(2);
+        expect((await db.user.findUniqueOrThrow({ where: { id: theirs.id } })).session_epoch).toBe(
+          1
+        );
+      } finally {
+        await db.user.deleteMany({ where: { id: { in: [mine.id, theirs.id] } } });
+        await db.ltiCourseLink.deleteMany({ where: { id: { in: [lx.id, ly.id] } } });
+      }
+    });
+
     it('deletes an install only without course links, with its row; never cascades', async () => {
       const l = await link(ids.classX, 'course-del');
       await expect(
