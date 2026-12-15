@@ -96,7 +96,7 @@ const ContentCardView = ({
           <span className="text-xs text-ink-3">•</span>
           <span className="text-xs text-ink-3">{compactTime(card.startTime)}</span>
         </div>
-        <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
+        <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
         {card.resources.length > 0 && (
           <ul className="flex flex-col gap-[0.35rem] pt-[0.4rem] border-t border-dashed border-line">
             {orderDaybookResources(card.resources).map(resource => (
@@ -122,7 +122,7 @@ const ContentCardView = ({
         <IconClipboardCheck size={14} strokeWidth={2.5} />
         Assessment
       </span>
-      <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
+      <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
       <p className="text-xs text-ink-3">
         {compactTime(card.startTime)}
         {card.endTime ? `–${compactTime(card.endTime)}` : ''}
@@ -141,19 +141,19 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
           Due
         </span>
         {card.href ? (
-          // `!text-ink-2`: a real Link renders an <a>, and antd's own
+          // `!text-ink-0`: a real Link renders an <a>, and antd's own
           // unlayered `a { color }` beats a plain Tailwind utility
           // regardless of source order or specificity (RowActionAnchor's
           // own comment) — every color on a Link/anchor in this file needs
           // the `!` important modifier for the same reason.
           <Link
             to={card.href}
-            className="text-[0.8125rem] font-semibold !text-ink-2 hover:underline truncate"
+            className="text-[0.8125rem] font-semibold !text-ink-0 hover:underline truncate"
           >
             {card.title}
           </Link>
         ) : (
-          <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
+          <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
         )}
         <p className="flex items-center gap-1.5 text-xs text-ink-3">
           {cap(card.relativeDay)} at {compactTime(card.deadline)}
@@ -177,12 +177,12 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
         {card.href ? (
           <Link
             to={card.href}
-            className="text-[0.8125rem] font-semibold !text-ink-2 hover:underline truncate"
+            className="text-[0.8125rem] font-semibold !text-ink-0 hover:underline truncate"
           >
             {card.title}
           </Link>
         ) : (
-          <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
+          <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
         )}
         <p className="text-xs text-ink-3">
           Opens {card.opensRelativeDay} at {compactTime(card.opensAt)}
@@ -224,12 +224,12 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
       {card.href ? (
         <Link
           to={card.href}
-          className="text-[0.8125rem] font-semibold !text-ink-2 hover:underline truncate"
+          className="text-[0.8125rem] font-semibold !text-ink-0 hover:underline truncate"
         >
           {card.title}
         </Link>
       ) : (
-        <h3 className="text-[0.8125rem] font-semibold text-ink-2 truncate">{card.title}</h3>
+        <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
       )}
       <p className="text-xs text-ink-3">
         {card.reason === 'opening' ? 'Opens' : 'Due'} {card.relativeDay}
