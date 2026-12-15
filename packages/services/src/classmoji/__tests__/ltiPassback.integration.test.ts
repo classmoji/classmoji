@@ -11,7 +11,8 @@
  *     page posts nothing;
  *   - an equal score is not posted again; a newer stored send makes a run
  *     stale, and the conditional write never lets an older computation win;
- *   - a removed grade after a post clears it;
+ *   - a removed grade after a post clears it; a student with no submission
+ *     row gets nothing, and a deleted team or repo clears what was sent;
  *   - the per-target gates: link, install and platform approved and on; the
  *     line item on the API origin; the user an accepted STUDENT of the link's
  *     classroom; the item in the link's classroom (X vs Y);
@@ -20,9 +21,9 @@
  *     a retryable failure throws after the other targets were tried;
  *   - one system audit row per posted score, none otherwise;
  *   - the queue's reads on the same rows (distinct pairs, team expansion);
- *   - the hourly deadline run: missing work (no submission row included)
- *     queued once its deadline (plus bought hours) passed, never before,
- *     never twice, at most `limit` a run, a REPO pair left to its release,
+ *   - the hourly deadline run: missing work (an open submission, a quiz
+ *     with no completed attempt) queued once its deadline (plus bought hours)
+ *     passed, never before, never twice, at most `limit` a run, a REPO pair left to its release,
  *     a target behind a closed gate left unmarked until it opens, marks put
  *     back when queueing fails, A vs B and X vs Y;
  *   - a refused score stored on its target, cleared by the next stored one;
@@ -1767,16 +1768,71 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(mine()).toEqual(new Set([`${repo.assignmentId}:${m1}`, `${repo.assignmentId}:${m2}`]));
     });
 
-    it('a student with no submission row (no repo made) is missing: queued, and the sync posts the 0', async () => {
+    it('a student with no submission row (no repo made) gets nothing, as the gradebook shows "–"; once a row appears, the next run queues its 0', async () => {
       const repo = await lab(z, { deadline: ago(2) });
       const a = await student('dl-norow', [z.classroomId]);
       const t = await target(a, repo, { linkId: z.linkId });
+      expect(await deadlineRun()).toEqual({ handled: 0, queued: 0 });
+      expect(await marked(t.id)).toBeNull();
+      expect(await run({ assignmentId: repo.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'same_score' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+
+      // A repo made for them after the deadline: its open submission is missing work.
+      await openSub(z, repo, a);
       expect(await deadlineRun()).toEqual({ handled: 1, queued: 1 });
       expect(queuedPairs()).toEqual([`${repo.assignmentId}:${a}`]);
-      expect(await marked(t.id)).not.toBeNull();
       await run({ assignmentId: repo.assignmentId, userId: a });
       expect(posted().map(p => p.score)).toEqual([0]);
       expect((await stored(t.id)).last_score_sent).toBe(0);
+    });
+
+    it('a team repo’s student on no team gets nothing past the deadline: not queued, nothing posted', async () => {
+      const repo = await lab(z, { deadline: ago(2), group: true });
+      const loner = await student('dl-noteam', [z.classroomId]);
+      const t = await target(loner, repo, { linkId: z.linkId });
+      await deadlineRun();
+      expect(queuedPairs().filter(k => k.endsWith(`:${loner}`))).toEqual([]);
+      expect(await run({ assignmentId: repo.assignmentId, userId: loner })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'same_score' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('a deleted team or repo past the deadline clears the 0 it was sent', async () => {
+      const teamLab = await lab(z, { deadline: ago(2), group: true });
+      const soloLab = await lab(z, { deadline: ago(2) });
+      const m = await student('dl-del-team', [z.classroomId]);
+      const solo = await student('dl-del-repo', [z.classroomId]);
+      const team = await db.team.create({
+        data: {
+          classroom_id: z.classroomId,
+          name: `DD ${next()}`,
+          slug: `dd-${next()}`,
+          memberships: { create: [{ user_id: m }] },
+        },
+      });
+      await submission(teamLab, { teamId: team.id }, [], { classroomId: z.classroomId });
+      const soloSub = await openSub(z, soloLab, solo);
+      const tTeam = await target(m, teamLab, { linkId: z.linkId });
+      const tSolo = await target(solo, soloLab, { linkId: z.linkId });
+      await run({ assignmentId: teamLab.assignmentId, userId: m });
+      await run({ assignmentId: soloLab.assignmentId, userId: solo });
+      expect(posted().map(p => p.score)).toEqual([0, 0]);
+
+      await db.team.delete({ where: { id: team.id } });
+      const soloRepo = await db.gitRepoAssignment.findUniqueOrThrow({
+        where: { id: soloSub },
+        select: { git_repo_id: true },
+      });
+      await db.gitRepo.delete({ where: { id: soloRepo.git_repo_id } });
+      post.mockClear();
+      await run({ assignmentId: teamLab.assignmentId, userId: m });
+      await run({ assignmentId: soloLab.assignmentId, userId: solo });
+      expect(posted().map(p => p.score)).toEqual([null, null]);
+      expect((await stored(tTeam.id)).last_score_sent).toBeNull();
+      expect((await stored(tSolo.id)).last_score_sent).toBeNull();
     });
 
     it('with no submission row, nothing posts before the deadline or before release', async () => {
@@ -1829,6 +1885,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
         const c = await course(z.classroomId, over);
         const repo = await lab(z, { deadline: ago(2) });
         const a = await student('dl-gate', [z.classroomId]);
+        await openSub(z, repo, a);
         const t = await target(a, repo, {
           linkId: c.linkId,
           lineitem: `${c.issuer}/lineitems/1`,
@@ -2073,6 +2130,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
         classroomId: r.classroomId,
         deadline: new Date(Date.now() - 2 * H),
       });
+      await submission(lab, { studentId: a }, [], { classroomId: r.classroomId });
       const t = await target(a, lab, { linkId: c.linkId, lineitem: `${c.issuer}/lineitems/1` });
       expect((await sweep()).queued).toBe(0);
       await db.ltiInstall.update({ where: { id: c.installId }, data: { disabled_at: null } });

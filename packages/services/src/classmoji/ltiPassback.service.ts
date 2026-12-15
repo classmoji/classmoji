@@ -6,9 +6,10 @@
  * The score is the gradebook's own number (`gradebookCellValue`), out of 100,
  * rounded to one decimal as the gradebook export rounds:
  * - a REPO assignment, once its grades are released; unreleasing posts
- *   nothing, so the LMS keeps what it had; a student with no submission row
- *   at all (no repo was made for them) gets 0 once the deadline has passed,
- *   as an open submission does;
+ *   nothing, so the LMS keeps what it had. An open submission past its
+ *   deadline is the gradebook's "Missing" 0; a student with no submission row
+ *   (no repo made for them, a team repo's student on no team) gets nothing,
+ *   as the gradebook shows that cell empty and the course grade leaves it out;
  * - a QUIZ assignment, as soon as an attempt counts (a quiz shows its score at
  *   completion; there is no release), while quizzes are visible in the class;
  * - a FORM assignment: nothing (forms carry no grade);
@@ -200,12 +201,6 @@ export async function itemScores(
   const settings = {
     late_penalty_points_per_hour: Number(settingsRow?.late_penalty_points_per_hour ?? 0),
   } as OrganizationSettings;
-  const now = (deps.now ?? (() => new Date()))();
-  // No submission at all (no repo was made for them) once the deadline has
-  // passed is missing work, as an open submission past it is: a 0.
-  const missing =
-    assignment.student_deadline !== null && assignment.student_deadline.getTime() <= now.getTime();
-
   const scores = new Map<string, PairScore>();
   for (const id of users) {
     const submission = submissions.find(
@@ -214,6 +209,8 @@ export async function itemScores(
         (s.git_repo.team?.classroom_id === classroomId &&
           s.git_repo.team.memberships.some(m => m.user_id === id))
     );
+    // No submission row: the gradebook's "–", so nothing (a clear where a
+    // score was sent, as when a team or repo is deleted).
     scores.set(id, {
       score: submission
         ? cell({
@@ -222,9 +219,7 @@ export async function itemScores(
             emojiMappings,
             settings,
           })
-        : missing
-          ? 0
-          : null,
+        : null,
     });
   }
   return scores;
@@ -587,10 +582,9 @@ async function markDeadlines(
 /**
  * The hourly deadline run (`lti-grade-deadline-sync`): a score that changes
  * with no write reaches the LMS. Once a REPO or QUIZ assignment's deadline,
- * plus the hours that student bought, has passed, a student with no
- * submission (a REPO submission still open, a quiz with no completed attempt)
- * gets their pair's sync queued, and the sync posts what the gradebook shows:
- * its 0, under the same gates as every score (a REPO once its grades are
+ * plus the hours that student bought, has passed, a student with missing work
+ * (a REPO submission still open, a quiz with no completed attempt) gets their
+ * pair's sync queued, and the sync posts what the gradebook shows: its 0, under the same gates as every score (a REPO once its grades are
  * released, a quiz while quizzes are visible). A later submission, grade or
  * extension queues the pair itself and replaces it.
  *
@@ -603,8 +597,9 @@ async function markDeadlines(
  * install or platform not approved or switched off, the student not an
  * accepted STUDENT of the class, a quiz while quizzes are hidden there) is
  * left unmarked, so the first run after the gate opens again queues its 0.
- * A student with no submission row at all is missing work like an open
- * submission (`itemScores` posts its 0). At most `limit` targets per run, oldest
+ * A REPO student with no submission row is not picked (the gradebook shows
+ * nothing there) and stays unmarked, so a repo made for them after the
+ * deadline has its 0 queued by the next run. At most `limit` targets per run, oldest
  * deadline first. Pairs to queue are marked and queued in batches, each in
  * one transaction: a batch that fails, or a run that stops part way, leaves
  * that batch and the ones after it unmarked, so the next run queues them; the
@@ -666,8 +661,7 @@ export async function queueDeadlineSyncs({
                  SELECT 1 FROM quiz_attempts qa
                   WHERE qa.quiz_id = a.quiz_id AND qa.user_id = t.user_id
                     AND qa.completed_at IS NOT NULL)
-               -- No submission row (no repo was made for them) is missing too.
-               ELSE a.grades_released AND (g.id IS NULL OR g.status = 'OPEN')
+               ELSE a.grades_released AND g.status = 'OPEN'
              END AS missing
         FROM lti_grade_targets t
         JOIN assignments a ON a.id = t.assignment_id
@@ -699,6 +693,8 @@ export async function queueDeadlineSyncs({
                   AND x.classroom_id = m.classroom_id)
         ) h ON true
        WHERE a.type IN ('REPO', 'QUIZ')
+         -- A REPO student with no submission row has no score to post.
+         AND (a.type = 'QUIZ' OR g.id IS NOT NULL)
          AND a.is_published
          AND a.student_deadline IS NOT NULL
          AND a.student_deadline <= ${at}
