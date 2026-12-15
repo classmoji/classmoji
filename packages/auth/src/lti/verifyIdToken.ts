@@ -1,10 +1,12 @@
 /**
  * The launch's id_token check: RS256 over the platform's public keys, fetched
  * through `ltiFetch` (https on 443, a public address pinned at connect, no
- * redirects, 64 KB) and cached per keys URL. An unknown `kid` or a signature
- * that fails refetches the keys once, then not again for a minute, so a
- * platform's key rotation is picked up while a forged token cannot make us
- * fetch on every request.
+ * redirects, 64 KB) and cached per keys URL under the platform's stamp
+ * (`platformStamp`: its `updated_at`, which every edit moves), so keys cached
+ * before an edit are fetched again after it, in every process. An unknown
+ * `kid` or a signature that fails refetches the keys once, then not again for
+ * a minute, so a platform's key rotation is picked up while a forged token
+ * cannot make us fetch on every request.
  *
  * Checks here: the signature, `iss`, `aud` holding the client ID, `azp` (equal
  * to it when present; required when `aud` names several), `exp`, `iat` within
@@ -56,12 +58,14 @@ const CLOCK_SKEW_S = 60;
 interface KeysEntry {
   keys: ReturnType<typeof createLocalJWKSet>;
   fetchedAt: number;
+  /** The platform stamp the keys were fetched under. */
+  stamp: number;
 }
 
 const keysCache = new Map<string, KeysEntry>();
 const lastFetchAt = new Map<string, number>();
 
-/** Drops cached keys (a platform edit, tests). */
+/** Drops cached keys (tests; a platform edit is seen through its stamp). */
 export function forgetPlatformKeys(keysUrl?: string): void {
   if (keysUrl) {
     keysCache.delete(keysUrl);
@@ -75,7 +79,7 @@ export function forgetPlatformKeys(keysUrl?: string): void {
 type FetchKeys = (url: string) => Promise<unknown>;
 const defaultFetchKeys: FetchKeys = url => ltiFetchJson(url, { maxBytes: LTI_KEYS_MAX_BYTES });
 
-async function fetchKeys(keysUrl: string, fetcher: FetchKeys): Promise<KeysEntry> {
+async function fetchKeys(keysUrl: string, stamp: number, fetcher: FetchKeys): Promise<KeysEntry> {
   lastFetchAt.set(keysUrl, Date.now());
   let body: unknown;
   try {
@@ -92,6 +96,7 @@ async function fetchKeys(keysUrl: string, fetcher: FetchKeys): Promise<KeysEntry
   const entry: KeysEntry = {
     keys: createLocalJWKSet(body as JSONWebKeySet),
     fetchedAt: Date.now(),
+    stamp,
   };
   keysCache.set(keysUrl, entry);
   return entry;
@@ -104,6 +109,8 @@ export interface VerifyIdTokenInput {
   idToken: string;
   issuer: string;
   keysUrl: string;
+  /** The platform's stamp (`platformStamp`); keys cached under another are not used. */
+  stamp: number;
   clientId: string;
   nonce: string;
   /** Tests only: the keys fetch. */
@@ -117,7 +124,7 @@ export interface VerifyIdTokenInput {
  * with a reason code.
  */
 export async function verifyIdToken(input: VerifyIdTokenInput): Promise<JWTPayload> {
-  const { idToken, issuer, keysUrl, clientId, nonce } = input;
+  const { idToken, issuer, keysUrl, stamp, clientId, nonce } = input;
   if (typeof input.fetchKeys === 'function' && !process.env.VITEST) {
     throw new Error('verifyIdToken test seams are for tests only');
   }
@@ -144,8 +151,13 @@ export async function verifyIdToken(input: VerifyIdTokenInput): Promise<JWTPaylo
     });
 
   let entry = keysCache.get(keysUrl);
+  // Fetched before the platform's last edit: never used, and fetched again at once.
+  if (entry && entry.stamp !== stamp) {
+    forgetPlatformKeys(keysUrl);
+    entry = undefined;
+  }
   if (!entry || Date.now() - entry.fetchedAt > KEYS_TTL_MS) {
-    if (mayRefetch(keysUrl)) entry = await fetchKeys(keysUrl, fetcher);
+    if (mayRefetch(keysUrl)) entry = await fetchKeys(keysUrl, stamp, fetcher);
     // A fetch failed less than a minute ago: wait it out rather than fetch per launch.
     else if (!entry) throw new IdTokenError('keys_unreachable');
   }
@@ -164,7 +176,7 @@ export async function verifyIdToken(input: VerifyIdTokenInput): Promise<JWTPaylo
         error instanceof errors.JWKSNoMatchingKey ? 'no_key' : 'bad_signature'
       );
     }
-    entry = await fetchKeys(keysUrl, fetcher);
+    entry = await fetchKeys(keysUrl, stamp, fetcher);
     try {
       ({ payload } = await verifyWith(entry));
     } catch (retryError) {

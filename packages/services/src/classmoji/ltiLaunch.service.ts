@@ -23,7 +23,7 @@ import { authSecret } from './authSecret.ts';
 import { quizzesVisible } from './entitlement.service.ts';
 import { isLearnerLaunch, isPrincipalInstructor, type LaunchClaims } from './ltiClaims.ts';
 import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
-import { LTI_ADMINS_ONLY, ltiUserKey } from './lti.service.ts';
+import { installApiOrigin, LTI_ADMINS_ONLY, ltiUserKey } from './lti.service.ts';
 import { bumpSessionEpoch } from './sessionEpoch.ts';
 import { userHoldsStaffPowers } from './staffPowers.ts';
 
@@ -488,15 +488,6 @@ const proofRecord = (claims: LaunchClaims) => ({
   host: claims.returnHost,
   at: new Date().toISOString(),
 });
-
-/** API origin for an install: the platform's, or its pattern completed by the pinned host. */
-export function installApiOrigin(platform: LaunchPlatform, tenantHost: string | null) {
-  if (!platform.api_origin.startsWith('https://*.')) return platform.api_origin;
-  const suffix = platform.api_origin.slice('https://*'.length);
-  if (!tenantHost || !tenantHost.endsWith(suffix) || tenantHost.length <= suffix.length)
-    return null;
-  return `https://${tenantHost}`;
-}
 
 /**
  * An install's proof launch: marks it proven, pins its tenant, its API origin

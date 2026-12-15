@@ -17,6 +17,7 @@ import {
 const ISS = 'https://lms.example';
 const CLIENT_ID = 'client-1';
 const NONCE = 'nonce-1';
+const STAMP = 1_765_000_000_000;
 let keysUrlSeq = 0;
 const freshKeysUrl = () => `https://lms.example/jwks-${++keysUrlSeq}`;
 
@@ -74,6 +75,7 @@ function verify(idToken: string, keys: JWK[] = [keyA.jwk], extra: { keysUrl?: st
     idToken,
     issuer: ISS,
     keysUrl: extra.keysUrl ?? freshKeysUrl(),
+    stamp: STAMP,
     clientId: CLIENT_ID,
     nonce: NONCE,
     fetchKeys,
@@ -177,6 +179,7 @@ describe('verifyIdToken: each check failing on its own', () => {
       idToken,
       issuer: ISS,
       keysUrl: freshKeysUrl(),
+      stamp: STAMP,
       clientId: CLIENT_ID,
       nonce: NONCE,
       fetchKeys: async () => {
@@ -192,10 +195,47 @@ describe('the keys cache', () => {
   it('reuses fetched keys for later launches', async () => {
     const keysUrl = freshKeysUrl();
     const fetchKeys = vi.fn(async () => ({ keys: [keyA.jwk] }));
-    const input = { issuer: ISS, keysUrl, clientId: CLIENT_ID, nonce: NONCE, fetchKeys };
+    const input = {
+      issuer: ISS,
+      keysUrl,
+      stamp: STAMP,
+      clientId: CLIENT_ID,
+      nonce: NONCE,
+      fetchKeys,
+    };
     await verifyIdToken({ ...input, idToken: await token() });
     await verifyIdToken({ ...input, idToken: await token() });
     expect(fetchKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it('keys cached before a platform edit (another stamp) are fetched again at once', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T11:00:00Z'));
+    const keysUrl = freshKeysUrl();
+    let served: JWK[] = [keyA.jwk];
+    const fetchKeys = vi.fn(async () => ({ keys: served }));
+    const input = {
+      issuer: ISS,
+      keysUrl,
+      stamp: STAMP,
+      clientId: CLIENT_ID,
+      nonce: NONCE,
+      fetchKeys,
+    };
+    await verifyIdToken({ ...input, idToken: await token() });
+    expect(fetchKeys).toHaveBeenCalledTimes(1);
+
+    // The edit moves the stamp within the minute: the old keys are not used.
+    served = [keyB.jwk];
+    expect(
+      await refusal(verifyIdToken({ ...input, stamp: STAMP + 1, idToken: await token() }))
+    ).toBe('no_key');
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+    const signedB = await token({ kid: 'kid-b', key: keyB.privateKey });
+    await expect(
+      verifyIdToken({ ...input, stamp: STAMP + 1, idToken: signedB })
+    ).resolves.toBeDefined();
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
   });
 
   it('an unknown kid refetches once (a rotation is picked up), then waits out the minute', async () => {
@@ -204,7 +244,14 @@ describe('the keys cache', () => {
     const keysUrl = freshKeysUrl();
     let served: JWK[] = [keyA.jwk];
     const fetchKeys = vi.fn(async () => ({ keys: served }));
-    const input = { issuer: ISS, keysUrl, clientId: CLIENT_ID, nonce: NONCE, fetchKeys };
+    const input = {
+      issuer: ISS,
+      keysUrl,
+      stamp: STAMP,
+      clientId: CLIENT_ID,
+      nonce: NONCE,
+      fetchKeys,
+    };
 
     await verifyIdToken({ ...input, idToken: await token() });
     expect(fetchKeys).toHaveBeenCalledTimes(1);
@@ -234,7 +281,14 @@ describe('the keys cache', () => {
     vi.setSystemTime(new Date('2026-12-14T13:00:00Z'));
     const keysUrl = freshKeysUrl();
     const fetchKeys = vi.fn(async () => ({ keys: [keyA.jwk] }));
-    const input = { issuer: ISS, keysUrl, clientId: CLIENT_ID, nonce: NONCE, fetchKeys };
+    const input = {
+      issuer: ISS,
+      keysUrl,
+      stamp: STAMP,
+      clientId: CLIENT_ID,
+      nonce: NONCE,
+      fetchKeys,
+    };
     await verifyIdToken({ ...input, idToken: await token() });
 
     vi.setSystemTime(Date.now() + KEYS_REFETCH_MIN_MS);
@@ -256,7 +310,14 @@ describe('the keys cache', () => {
     const fetchKeys = vi.fn(async () => {
       throw new Error('down');
     });
-    const input = { issuer: ISS, keysUrl, clientId: CLIENT_ID, nonce: NONCE, fetchKeys };
+    const input = {
+      issuer: ISS,
+      keysUrl,
+      stamp: STAMP,
+      clientId: CLIENT_ID,
+      nonce: NONCE,
+      fetchKeys,
+    };
     expect(await refusal(verifyIdToken({ ...input, idToken: await token() }))).toBe(
       'keys_unreachable'
     );

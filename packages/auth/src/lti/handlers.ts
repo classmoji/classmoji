@@ -18,7 +18,7 @@
 
 import * as ltiLaunch from '@classmoji/services/lti-launch';
 import { readLaunchClaims } from '@classmoji/services/lti-claims';
-import { ltiToolUrls } from '@classmoji/services/lti';
+import { ltiToolUrls, platformStamp } from '@classmoji/services/lti';
 import { clientIp } from '../clientIp.ts';
 import {
   expiredStateCookie,
@@ -202,6 +202,7 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
       idToken,
       issuer: platform.issuer,
       keysUrl: platform.keys_url,
+      stamp: platformStamp(platform),
       clientId: state.c,
       nonce: state.n,
     })) as Record<string, unknown>;
