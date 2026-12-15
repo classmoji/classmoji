@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   membershipsByClassroom: vi.fn(), // classroomMembership.findByClassroomId
   tagsWithCounts: vi.fn(), // organizationTag.findByClassroomIdWithCounts
   getRecentlyViewedByUser: vi.fn(), // resourceView.getRecentlyViewedByUser
+  getRecentlyEditedByUser: vi.fn(), // resourceView.getRecentlyEditedByUser
 }));
 
 // `@classmoji/auth/server` imports these services from their own subpaths:
@@ -64,6 +65,7 @@ vi.mock('@classmoji/services', () => ({
     },
     resourceView: {
       getRecentlyViewedByUser: (...a: unknown[]) => mocks.getRecentlyViewedByUser(...a),
+      getRecentlyEditedByUser: (...a: unknown[]) => mocks.getRecentlyEditedByUser(...a),
     },
   },
 }));
@@ -76,6 +78,7 @@ const {
   listTeamsTool,
   listTagsTool,
   myRecentlyViewedTool,
+  myRecentlyEditedTool,
 } = await import('../reads.ts');
 const { gradingQueueResource, leaderboardResource } = await import('../../resources/grading.ts');
 const { teamsResource } = await import('../../resources/roster.ts');
@@ -646,5 +649,101 @@ describe('my_recently_viewed', () => {
   it('is open to every classroom role and is not audited — only ever the caller\'s own history', () => {
     expect(myRecentlyViewedTool.roles).toEqual(['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT']);
     expect(myRecentlyViewedTool.scope).toBe('read');
+  });
+});
+
+describe('my_recently_edited', () => {
+  function seededItems() {
+    return [
+      {
+        kind: 'page' as const,
+        id: 'page-1',
+        title: 'Syllabus',
+        href: '/admin/winter-2025/pages/syllabus',
+        external: false,
+        editedAt: '2026-12-01T00:00:00.000Z',
+        assignmentType: null,
+      },
+      {
+        kind: 'assignment' as const,
+        id: 'a-1',
+        title: 'HW1',
+        href: '/admin/winter-2025/assignments/a-1',
+        external: false,
+        editedAt: '2026-11-30T00:00:00.000Z',
+        assignmentType: 'REPO' as const,
+      },
+    ];
+  }
+
+  beforeEach(() => {
+    mocks.getRecentlyEditedByUser.mockReset();
+    mocks.getRecentlyEditedByUser.mockResolvedValue(seededItems());
+  });
+
+  it('derives rolePrefix from ctx, and defaults the limit — no includeDrafts argument at all', async () => {
+    await myRecentlyEditedTool.handler({ classroom: CLASSROOM }, memberCtx('OWNER'));
+
+    expect(mocks.getRecentlyEditedByUser).toHaveBeenCalledWith({
+      userId: 'user-1',
+      classroomId: 'class-1',
+      rolePrefix: 'admin',
+      classSlug: 'winter-2025',
+      pagesUrl: expect.any(String),
+      slidesUrl: expect.any(String),
+      limit: 6,
+    });
+  });
+
+  it('passes an explicit limit through, capped by the schema at 20', async () => {
+    await myRecentlyEditedTool.handler({ classroom: CLASSROOM, limit: 3 }, memberCtx('OWNER'));
+
+    expect(mocks.getRecentlyEditedByUser).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 3 })
+    );
+  });
+
+  it('shapes each row from the service item, dropping no field and adding none', async () => {
+    const payload = parse(
+      await myRecentlyEditedTool.handler({ classroom: CLASSROOM }, memberCtx('OWNER'))
+    );
+
+    expect(payload).toEqual({
+      count: 2,
+      items: [
+        {
+          kind: 'page',
+          id: 'page-1',
+          title: 'Syllabus',
+          href: '/admin/winter-2025/pages/syllabus',
+          external: false,
+          edited_at: '2026-12-01T00:00:00.000Z',
+          assignment_type: null,
+        },
+        {
+          kind: 'assignment',
+          id: 'a-1',
+          title: 'HW1',
+          href: '/admin/winter-2025/assignments/a-1',
+          external: false,
+          edited_at: '2026-11-30T00:00:00.000Z',
+          assignment_type: 'REPO',
+        },
+      ],
+    });
+  });
+
+  it('returns an empty list (not an error) when the caller has no edit history', async () => {
+    mocks.getRecentlyEditedByUser.mockResolvedValue([]);
+
+    const payload = parse(
+      await myRecentlyEditedTool.handler({ classroom: CLASSROOM }, memberCtx('OWNER'))
+    );
+    expect(payload).toEqual({ count: 0, items: [] });
+  });
+
+  it('is owner only, matching the dashboard card, and is not audited', () => {
+    expect(myRecentlyEditedTool.roles).toEqual(['OWNER']);
+    expect(myRecentlyEditedTool.scope).toBe('read');
   });
 });

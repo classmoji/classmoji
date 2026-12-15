@@ -38,6 +38,7 @@ const READS: Record<string, Kind> = {
   list_repos: 'none', // staff: definitions only; a student: their own submissions
   my_grades: 'none', // the caller's own grades
   my_recently_viewed: 'none', // the caller's own browsing history
+  my_recently_edited: 'none', // the caller's own edit history (owner only)
   repo_contributions: 'audited', // who wrote what in every team's repository
   repo_contributions_commits: 'audited', // every student commit in every team's repository
   list_submissions: 'audited', // every student's submissions and grades

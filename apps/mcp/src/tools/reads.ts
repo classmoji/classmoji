@@ -471,6 +471,64 @@ export const myRecentlyViewedTool: ToolDefinition<MyRecentlyViewedArgs> = {
   },
 };
 
+// ─── my_recently_edited ──────────────────────────────────────────────────────
+
+interface MyRecentlyEditedArgs {
+  classroom: string;
+  limit?: number;
+}
+
+export const myRecentlyEditedTool: ToolDefinition<MyRecentlyEditedArgs> = {
+  name: 'my_recently_edited',
+  title: 'My recently edited content',
+  description:
+    "Your own recently-edited content in this classroom: individual pages, slide decks, " +
+    'assignment pages, quizzes and forms, newest first, sourced from your own create/update ' +
+    'audit history — the same list the dashboard\'s "Recently edited" tab shows you. Same row ' +
+    'shape and exclusions as my_recently_viewed (no high-level list page; kind, id, title, ' +
+    'href, edited_at, and assignment_type for an assignment row). Owner only, matching the ' +
+    'dashboard card. Not audited: this is only ever your own history, never anyone else\'s.',
+  scope: 'read',
+  roles: ['OWNER'],
+  inputSchema: {
+    classroom: z.string().describe("Classroom reference as 'org/slug'"),
+    limit: z
+      .number()
+      .int()
+      .positive()
+      .max(RECENTLY_VIEWED_LIMIT_MAX)
+      .optional()
+      .describe(`Max items to return (default ${RECENTLY_VIEWED_LIMIT_DEFAULT})`),
+  },
+  handler: async (args, ctx) => {
+    const classroom = requireClassroomCtx(ctx);
+    if (!classroom.classroom) {
+      throw new ToolError('internal', 'Classroom context missing (tool misregistered?)');
+    }
+    const items = await ClassmojiService.resourceView.getRecentlyEditedByUser({
+      userId: ctx.viewer.userId,
+      classroomId: classroom.classroomId,
+      rolePrefix: webappRolePrefix(classroom.role),
+      classSlug: classroom.classroom.slug as string,
+      pagesUrl: pagesOrigin(),
+      slidesUrl: slidesOrigin(),
+      limit: args.limit ?? RECENTLY_VIEWED_LIMIT_DEFAULT,
+    });
+    return ok({
+      count: items.length,
+      items: items.map(item => ({
+        kind: item.kind,
+        id: item.id,
+        title: item.title,
+        href: item.href,
+        external: item.external,
+        edited_at: item.editedAt,
+        assignment_type: item.assignmentType,
+      })),
+    });
+  },
+};
+
 // ─── list_submissions (grading-queue data + server-side filters) ────────────
 
 const LIST_SUBMISSIONS_LIMIT_DEFAULT = 100;
@@ -759,4 +817,5 @@ export const readTools: ToolDefinition<never>[] = [
   listCalendarRangeTool,
   myTokensTool,
   myRecentlyViewedTool,
+  myRecentlyEditedTool,
 ];
