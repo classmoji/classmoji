@@ -25,7 +25,7 @@ import { quizzesVisible } from './entitlement.service.ts';
 import { isLearnerLaunch, isPrincipalInstructor, type LaunchClaims } from './ltiClaims.ts';
 import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
 import { installApiOrigin, LTI_ADMINS_ONLY, ltiUserKey } from './lti.service.ts';
-import { bumpSessionEpoch } from './sessionEpoch.ts';
+import { endLaunchSessions } from './sessionEpoch.ts';
 import { userHoldsStaffPowers } from './staffPowers.ts';
 
 type Db = ReturnType<typeof getPrisma>;
@@ -1364,28 +1364,14 @@ export async function liveConfinedSession(
 
 /**
  * Ends one session (a confined session that no longer stands, or one
- * replaced): deletes its row and bumps its user's session epoch, in one
- * transaction.
+ * replaced) through `endLaunchSessions`: its row deleted and its user's
+ * session epoch bumped, in one statement.
  */
 export async function endSessionRow(sessionId: string, db: Db = getPrisma()) {
-  await db.$transaction(async tx => {
-    const ended = await tx.$queryRaw<{ user_id: string }[]>`
-      DELETE FROM sessions WHERE id = ${sessionId} RETURNING user_id`;
-    await bumpSessionEpoch(
-      ended.map(row => row.user_id),
-      tx
-    );
-  });
+  await endLaunchSessions({ sessionId }, db);
 }
 
 /** Ends a session by its token (a confined session a sign-in or a staff launch replaces). */
 export async function endSessionByToken(token: string, db: Db = getPrisma()) {
-  await db.$transaction(async tx => {
-    const ended = await tx.$queryRaw<{ user_id: string }[]>`
-      DELETE FROM sessions WHERE token = ${token} RETURNING user_id`;
-    await bumpSessionEpoch(
-      ended.map(row => row.user_id),
-      tx
-    );
-  });
+  await endLaunchSessions({ token }, db);
 }

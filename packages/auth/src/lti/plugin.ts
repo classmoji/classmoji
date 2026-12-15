@@ -27,7 +27,6 @@ import { generateId } from 'better-auth';
 import * as z from 'zod';
 import getPrisma from '@classmoji/database';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
-import { bumpSessionEpoch } from '@classmoji/services/session-epoch';
 import type { LaunchClaims } from '@classmoji/services/lti-claims';
 import { findClassroomRole } from '../classroomRole.ts';
 import { clientIp } from '../clientIp.ts';
@@ -129,9 +128,11 @@ async function endBrowserSession(
   session: BrowserSession,
   { clearCookies }: { clearCookies: boolean }
 ) {
-  await ctx.context.internalAdapter.deleteSession(session.token);
-  // A confined session that ends moves its user's session epoch too.
-  if (session.confined) await bumpSessionEpoch(session.userId);
+  // A confined session ends as every launch session does (`endLaunchSessions`:
+  // its row deleted and its user's session epoch moved); any other through
+  // better-auth, so its hooks run.
+  if (session.confined) await ltiLaunch.endSessionByToken(session.token);
+  else await ctx.context.internalAdapter.deleteSession(session.token);
   if (clearCookies) {
     const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
     expireCookie(ctx, sessionToken);

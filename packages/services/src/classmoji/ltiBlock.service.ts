@@ -26,7 +26,7 @@
 import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
 import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
-import { bumpSessionEpoch } from './sessionEpoch.ts';
+import { endLaunchSessions } from './sessionEpoch.ts';
 import {
   NO_SERVICE_AUDIT,
   recordForActor,
@@ -100,13 +100,10 @@ export async function writeBlockForRemoval(
       });
     }
     if (rows.length > 0) await tx.ltiLaunchBlock.createMany({ data: rows });
-    // The removal ends the user's launch sessions in this classroom at once:
-    // their rows go and the user's session epoch moves, under the same locks,
-    // so no launch inserts one after this delete.
-    const ended = await tx.$queryRaw<{ user_id: string }[]>`
-      DELETE FROM sessions WHERE lti_classroom_id = ${classroomId} AND user_id = ${userId}
-      RETURNING user_id`;
-    if (ended.length > 0) await bumpSessionEpoch(userId, tx);
+    // The removal ends the user's launch sessions in this classroom at once
+    // (`endLaunchSessions`: their rows go and the user's session epoch moves),
+    // under the same locks, so no launch inserts one after this delete.
+    await endLaunchSessions({ classroomId, userId }, tx);
     return { written: rows.length, keys: keys.length };
   });
 }
