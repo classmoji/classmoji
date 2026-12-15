@@ -239,9 +239,9 @@ export function ClassroomsLandingScreen({
           </h1>
           <div className="mt-1.5 text-base text-ink-4">
             Your classrooms
-            <span className="text-gray-300 dark:text-gray-600 mx-1.5">·</span>
+            <span className="text-ink-ghost mx-1.5">·</span>
             {counts.all} active
-            <span className="text-gray-300 dark:text-gray-600 mx-1.5">·</span>
+            <span className="text-ink-ghost mx-1.5">·</span>
             {counts.archived} archived
           </div>
         </div>

@@ -43,6 +43,8 @@
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
   --color-ink-4: var(--ink-4);
+  --color-ink-ghost: var(--ink-ghost);
+  --color-ink-ghost-hover: var(--ink-ghost-hover);
 
   --color-line: var(--line);
   --color-line-2: var(--line-2);

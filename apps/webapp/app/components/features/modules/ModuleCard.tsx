@@ -155,7 +155,7 @@ const DragHandle = ({
     {...props}
     role="presentation"
     title={props ? label : undefined}
-    className={`shrink-0 text-gray-300 dark:text-neutral-600 transition-opacity opacity-0 ${
+    className={`shrink-0 text-ink-ghost transition-opacity opacity-0 ${
       props ? `cursor-grab active:cursor-grabbing ${reveal}` : ''
     }`}
   >

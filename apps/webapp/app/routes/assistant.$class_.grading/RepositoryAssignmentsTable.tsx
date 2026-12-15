@@ -844,11 +844,7 @@ const RepositoryAssignmentsTable = ({
         const names =
           assigned.length === 0 ? (
             <div className="flex items-center gap-2 min-w-0">
-              <IconUserCircle
-                size={24}
-                stroke={1.75}
-                className="text-gray-300 dark:text-gray-600 shrink-0"
-              />
+              <IconUserCircle size={24} stroke={1.75} className="text-ink-ghost shrink-0" />
               <span className="text-xs text-ink-3 truncate">None assigned</span>
             </div>
           ) : (

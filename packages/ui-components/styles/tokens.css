@@ -76,6 +76,12 @@
   --ink-3: #6d707b;
   --ink-4: #8a8d97;
 
+  /* Below the ink scale's accessible-text floor on purpose: for a decorative
+     or ghost-state icon (a drag handle, a placeholder, a barely-visible
+     toggle), never for real text content. */
+  --ink-ghost: #d1d5dc;
+  --ink-ghost-hover: #99a1af;
+
   --nav-hover: #eef1f8;
   /* Sidebar item hover. --nav-hover is ~3% off the white sidebar and reads as
      no hover at all. A translucent ink wash instead sits on whatever --sidebar
@@ -215,6 +221,8 @@ html[data-theme='dark'] {
   /* ink-3/4 lightened for legibility on dark panels (were ~4.0:1 and ~2.0:1). */
   --ink-3: #9398a6;
   --ink-4: #767c8c;
+  --ink-ghost: #4a5565;
+  --ink-ghost-hover: #6a7282;
   --nav-hover: #1f2333;
   --sidebar-hover: rgba(241, 242, 246, 0.08);
   --bar-track: #252a3b;
