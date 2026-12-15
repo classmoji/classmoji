@@ -12,6 +12,7 @@
  */
 
 import type { ClassroomStatus, Role } from '@classmoji/database/client';
+import { canEnterClassroom as entryRule } from '@classmoji/utils/classroom-entry';
 
 export type ClassroomStatusError = 'CLASSROOM_LOCKED' | 'CLASSROOM_UNPUBLISHED';
 
@@ -28,9 +29,11 @@ export interface ClassroomStatusInput {
 
 /**
  * Entry gate: UNPUBLISHED blocks non-owner entry; LOCKED does NOT block entry.
+ * The rule itself is `@classmoji/utils`' (`classroomEntry.ts`), which the
+ * services and an LMS launch read too.
  */
-export function canEnterClassroom({ status, role }: ClassroomStatusInput): boolean {
-  return !(status === 'UNPUBLISHED' && role !== 'OWNER');
+export function canEnterClassroom(input: ClassroomStatusInput): boolean {
+  return entryRule(input);
 }
 
 /**

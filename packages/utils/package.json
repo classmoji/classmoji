@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./themes": "./src/themes.ts",
+    "./classroom-entry": "./src/classroomEntry.ts",
     "./import-project-template": "./src/importProjectTemplate.ts",
     "./import-templates": "./src/importTemplates.ts",
     "./import-quizzes": "./src/importQuizzes.ts",

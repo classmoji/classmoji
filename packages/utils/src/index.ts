@@ -16,6 +16,7 @@ export const titleToIdentifier = (title: string): string => {
     .replace(/^-|-$/g, '');
 };
 
+export * from './classroomEntry.ts';
 export * from './csv.ts';
 export * from './grades.ts';
 export * from './graders.ts';

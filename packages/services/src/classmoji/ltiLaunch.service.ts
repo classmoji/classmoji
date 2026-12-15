@@ -18,6 +18,7 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import getPrisma from '@classmoji/database';
 import type { LtiPlatformKind, Prisma } from '@classmoji/database/client';
 import { openToStudents } from '@classmoji/utils';
+import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
 import { recordForActor, recordPlatformAudit, recordSystem } from './audit.service.ts';
 import { authSecret } from './authSecret.ts';
 import { quizzesVisible } from './entitlement.service.ts';
@@ -381,16 +382,19 @@ export async function decideLaunch(
   if (!proven.approved_at || link.disabled_at || link.install_id !== proven.id) {
     return { kind: 'notice', reason: 'not_set_up' };
   }
-  // The app's entry rule: an UNPUBLISHED class is closed to all but its
-  // owners, so only an accepted OWNER's staff launch opens it.
+  // The app's entry rule (`canEnterClassroom`): a class closed to all but its
+  // owners opens only to an accepted OWNER's staff launch, the role it enters as.
   const learner = isLearnerLaunch(claims.roles);
-  if (!classroomOpensToLaunches(link.classroom)) {
+  const status = link.classroom.status;
+  if (!canEnterClassroom({ status, role: null })) {
     const ownerLaunch =
       !learner &&
       viewer.userId !== null &&
       !viewer.confined &&
       (await holdsAcceptedOwner(viewer.userId, link.classroom_id, db));
-    if (!ownerLaunch) return { kind: 'notice', reason: 'class_not_open' };
+    if (!canEnterClassroom({ status, role: ownerLaunch ? 'OWNER' : null })) {
+      return { kind: 'notice', reason: 'class_not_open' };
+    }
   }
 
   if (!learner) {
@@ -458,15 +462,6 @@ export async function decideLaunch(
   }
   return { kind: 'open', userId, test: claims.roles.testUser, linkId: link.id };
 }
-
-/**
- * Whether a launch opens the classroom to its members, by the app's entry
- * rule: every status but UNPUBLISHED (a LOCKED class is read-only for its
- * students, which the mutation gates enforce; archiving does not close a
- * class to its members).
- */
-export const classroomOpensToLaunches = (classroom: { status: string }) =>
-  classroom.status !== 'UNPUBLISHED';
 
 /**
  * Whether a launch may enrol someone new: an ACTIVE class that is not
@@ -925,7 +920,8 @@ async function enrolOnce(
       ) {
         return { refused: 'not_set_up' as const };
       }
-      if (!classroomOpensToLaunches(link.classroom)) {
+      // The entry rule for the learner (or test student) it enrols.
+      if (!canEnterClassroom({ status: link.classroom.status, role: 'STUDENT' })) {
         return { refused: 'class_not_open' as const };
       }
       const platform = link.platform as unknown as LaunchPlatform;
@@ -1348,7 +1344,7 @@ export async function liveConfinedSession(
     !link.install.approved_at ||
     link.install.disabled_at ||
     link.platform.disabled_at ||
-    !classroomOpensToLaunches(row.lti_classroom) ||
+    !canEnterClassroom({ status: row.lti_classroom.status, role: 'STUDENT' }) ||
     !row.user.lti_created_at
   ) {
     return null;

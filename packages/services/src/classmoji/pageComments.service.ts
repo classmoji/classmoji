@@ -41,6 +41,7 @@ import {
   redactLockedSections,
 } from '@classmoji/page-schema/sections';
 import type { AuditLogAction, ClassroomStatus, Prisma, Role } from '@classmoji/database/client';
+import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
 import { learnerNamerFor } from './learnerName.ts';
 
 import {
@@ -123,9 +124,9 @@ function requireId(value: unknown, label: string): asserts value is string {
 const CLASSROOM_STATUSES: ReadonlySet<string> = new Set(['ACTIVE', 'LOCKED', 'UNPUBLISHED']);
 
 /**
- * `canEnterClassroom` from `@classmoji/auth/predicates`, mirrored (that
- * package depends on this one). UNPUBLISHED admits only its owner; LOCKED
- * admits everyone. A unit test pins the two together.
+ * The classroom entry rule (`canEnterClassroom`, `@classmoji/utils`, the one
+ * `@classmoji/auth/predicates` reads): UNPUBLISHED admits only its owner;
+ * LOCKED admits everyone.
  */
 export function canEnterClassroomStatus({
   status,
@@ -134,7 +135,7 @@ export function canEnterClassroomStatus({
   status: ClassroomStatus;
   role: Role;
 }): boolean {
-  return !(status === 'UNPUBLISHED' && role !== 'OWNER');
+  return canEnterClassroom({ status, role });
 }
 
 /**
