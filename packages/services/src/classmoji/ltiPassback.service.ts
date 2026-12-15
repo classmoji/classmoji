@@ -630,30 +630,15 @@ export async function queueDeadlineSyncs({
     ? Prisma.sql`AND m.classroom_id IN (${Prisma.join(classroomIds)})`
     : Prisma.empty;
   const at = sqlTime(now);
-  // A quiz's 0 waits while quizzes are hidden in its class: its targets stay
-  // unmarked, and the first run after they show again queues them.
-  const quizClassrooms = await db.$queryRaw<{ classroom_id: string }[]>`
-    SELECT DISTINCT m.classroom_id
-      FROM lti_grade_targets t
-      JOIN assignments a ON a.id = t.assignment_id
-      JOIN modules m ON m.id = a.module_id
-     WHERE a.type = 'QUIZ' AND a.is_published
-       AND a.student_deadline IS NOT NULL AND a.student_deadline <= ${at}
-       ${inClassrooms}`;
-  const hidden: string[] = [];
-  for (const { classroom_id } of quizClassrooms) {
-    if (!(await quizzesVisible(classroom_id))) hidden.push(classroom_id);
-  }
-  const quizzesShown =
-    hidden.length > 0
-      ? Prisma.sql`AND NOT (a.type = 'QUIZ' AND m.classroom_id IN (${Prisma.join(hidden)}))`
-      : Prisma.empty;
-  // The submission is the one `pairScore` reads (the student's own repo, or a
+  // Every target whose deadline (plus the hours its student bought) has
+  // passed, through open gates, with no mark for that deadline yet. The
+  // submission is the one `pairScore` reads (the student's own repo, or a
   // team's they are in, in this classroom; the oldest); its bought hours are
   // on it. A quiz's bought hours are the student's on that assignment.
-  const due = await db.$queryRaw<DueTarget[]>`
+  const unhandled = Prisma.sql`
     WITH candidates AS (
-      SELECT t.id, t.user_id, t.assignment_id, t.deadline_handled_for AS previous,
+      SELECT t.id, t.user_id, t.assignment_id, a.type, m.classroom_id,
+             t.deadline_handled_for AS previous,
              a.student_deadline
                + make_interval(hours => GREATEST(COALESCE(h.hours, 0), 0)::int) AS effective,
              CASE
@@ -703,12 +688,28 @@ export async function queueDeadlineSyncs({
                 WHERE cm.classroom_id = m.classroom_id AND cm.user_id = t.user_id
                   AND cm.role = 'STUDENT' AND cm.has_accepted_invite)
          ${inClassrooms}
-         ${quizzesShown}
     )
-    SELECT c.id, c.user_id AS "userId", c.assignment_id AS "assignmentId", c.effective, c.missing
-      FROM candidates c
-     WHERE c.effective <= ${at} AND c.previous IS DISTINCT FROM c.effective
-     ORDER BY c.effective, c.id
+    SELECT * FROM candidates c
+     WHERE c.effective <= ${at} AND c.previous IS DISTINCT FROM c.effective`;
+
+  // A quiz's 0 waits while quizzes are hidden in its class: its targets stay
+  // unmarked, and the first run after they show again queues them. Only the
+  // classes with a quiz target still to handle are asked.
+  const quizClassrooms = await db.$queryRaw<{ classroom_id: string }[]>`
+    SELECT DISTINCT u.classroom_id FROM (${unhandled}) u WHERE u.type = 'QUIZ'`;
+  const hidden: string[] = [];
+  for (const { classroom_id } of quizClassrooms) {
+    if (!(await quizzesVisible(classroom_id))) hidden.push(classroom_id);
+  }
+  const quizzesShown =
+    hidden.length > 0
+      ? Prisma.sql`AND NOT (u.type = 'QUIZ' AND u.classroom_id IN (${Prisma.join(hidden)}))`
+      : Prisma.empty;
+  const due = await db.$queryRaw<DueTarget[]>`
+    SELECT u.id, u.user_id AS "userId", u.assignment_id AS "assignmentId", u.effective, u.missing
+      FROM (${unhandled}) u
+     WHERE true ${quizzesShown}
+     ORDER BY u.effective, u.id
      LIMIT ${limit}`;
 
   // A submitted student's target needs nothing queued: only marked.

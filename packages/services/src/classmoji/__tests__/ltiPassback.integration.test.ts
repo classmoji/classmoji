@@ -45,6 +45,19 @@ const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
 
 const H = 60 * 60 * 1000;
 
+/** The classrooms `quizzesVisible` was asked about (the real answer is kept). */
+const visibilityAsked = vi.hoisted(() => [] as string[]);
+vi.mock('../entitlement.service.ts', async importOriginal => {
+  const real = await importOriginal<typeof import('../entitlement.service.ts')>();
+  return {
+    ...real,
+    quizzesVisible: async (classroomId: string) => {
+      visibilityAsked.push(classroomId);
+      return real.quizzesVisible(classroomId);
+    },
+  };
+});
+
 describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
   const { default: getPrisma } = await import('@classmoji/database');
   const passback = await import('../ltiPassback.service.ts');
@@ -1932,6 +1945,19 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(queuedPairs()).toEqual([`${quiz.assignmentId}:${a}`]);
       await run({ assignmentId: quiz.assignmentId, userId: a });
       expect((await stored(t.id)).last_score_sent).toBe(0);
+    });
+
+    it('asks whether quizzes show only for a class with a quiz target still to handle', async () => {
+      const quiz = await quizLab(z, ago(2));
+      const a = await student('dl-quiz-ask', [z.classroomId]);
+      await target(a, quiz, { linkId: z.linkId });
+      visibilityAsked.length = 0;
+      await deadlineRun();
+      expect(visibilityAsked).toContain(z.classroomId);
+      // Handled: the next run has no quiz target of Z to decide, so it does not ask.
+      visibilityAsked.length = 0;
+      await deadlineRun();
+      expect(visibilityAsked).not.toContain(z.classroomId);
     });
 
     it('A vs B: only the student with no submission is queued; one’s hours never move the other’s deadline', async () => {
