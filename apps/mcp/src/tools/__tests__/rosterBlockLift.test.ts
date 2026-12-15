@@ -159,6 +159,8 @@ const refusals = () =>
     )
     .filter(r => r.action === 'ACCESS_DENIED');
 
+/** A user id in uuid form, in keyset order by `n`. */
+const ROSTER_ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 describe('roster_block_lift', () => {
   it('lifts for the OWNER, in the resolved classroom, with their actor', async () => {
     const { isError, json } = await call(viewer(OWNER), 'roster_block_lift', LIFT_ARGS);
@@ -275,7 +277,7 @@ describe('get_roster: removed students', () => {
   it('lists them with the first page only', async () => {
     const { json } = await call(viewer(OWNER), 'get_roster', {
       classroom: 'org/x',
-      cursor: 'student-2',
+      cursor: ROSTER_ID(2),
     });
     expect(json).not.toHaveProperty('removed_students');
     expect(mocks.listBlockedForOwner).not.toHaveBeenCalled();
@@ -283,7 +285,7 @@ describe('get_roster: removed students', () => {
 });
 
 describe('get_roster: pages', () => {
-  const ROWS = ['s-1', 's-2', 's-3', 's-4', 's-5'].map(id => ({
+  const ROWS = [1, 2, 3, 4, 5].map(ROSTER_ID).map(id => ({
     id,
     name: id,
     login: null,
@@ -305,18 +307,33 @@ describe('get_roster: pages', () => {
       {},
       { take: 3, after: null }
     );
-    expect(first.json.students.map((s: { id: string }) => s.id)).toEqual(['s-1', 's-2']);
-    expect(first.json.next_cursor).toBe('s-2');
+    expect(first.json.students.map((s: { id: string }) => s.id)).toEqual([
+      ROSTER_ID(1),
+      ROSTER_ID(2),
+    ]);
+    expect(first.json.next_cursor).toBe(ROSTER_ID(2));
     // The classroom's total, not the page's.
     expect(first.json.count).toBe(5);
 
     const last = await call(viewer('teacher-x'), 'get_roster', {
       classroom: 'org/x',
       limit: 2,
-      cursor: 's-4',
+      cursor: ROSTER_ID(4),
     });
-    expect(last.json.students.map((s: { id: string }) => s.id)).toEqual(['s-5']);
+    expect(last.json.students.map((s: { id: string }) => s.id)).toEqual([ROSTER_ID(5)]);
     expect(last.json.next_cursor).toBe(null);
+  });
+
+  it('refuses a cursor that is not a user id, reading nothing', async () => {
+    for (const cursor of ['s-4', "' OR 1=1 --", ROSTER_ID(4).slice(0, -1)]) {
+      const { isError, json } = await call(viewer('teacher-x'), 'get_roster', {
+        classroom: 'org/x',
+        cursor,
+      });
+      expect(isError).toBe(true);
+      expect(json).toMatch(/cursor/);
+    }
+    expect(mocks.findUsersByRole).not.toHaveBeenCalled();
   });
 
   it('reads the default page size without a limit, and refuses one past the most', async () => {

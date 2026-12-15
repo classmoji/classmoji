@@ -193,11 +193,9 @@ export const getRosterTool = mirrorResourceTool({
     'comment, the private staff note (set with student_grade_update); assistants see identity + ' +
     'grader/invite flags only.',
   extraInput: {
-    cursor: z
-      .string()
-      .max(64)
+    cursor: uuidString()
       .optional()
-      .describe("The previous page's next_cursor; omit for the first page"),
+      .describe("The previous page's next_cursor (a user id); omit for the first page"),
     limit: z
       .number()
       .int()
