@@ -433,38 +433,20 @@ function pinnedHost(install: { api_origin: string | null; proof_launch: Prisma.J
   return hostOf(install.api_origin ?? undefined);
 }
 
+/** The fields whose edit clears the platform's installs' approval. */
+const APPROVAL_FIELDS = ['issuer', 'auth_url', 'keys_url', 'token_url', 'api_origin'] as const;
+
 /**
- * Edits a platform, once its keys URL answers a key set (`probePlatformKeys`).
- * In one transaction with its platform row, which it locks first (an install's
- * proof launch reads the row under a share lock, so it proves under the
- * platform before the edit or after it, never between):
- *   - its installs are locked, by id; every proven one's API origin and token
- *     URL follow the platform's (a host pattern completed by the install's
- *     pinned host; null when that host no longer fits it), in one statement,
- *     so a launch and a grade post read the new ones;
- *   - every install's approval is cleared (an admin approves them again);
- *   - the replay check is cleared when the issuer or auth URL changes;
- *   - a change of the issuer, auth URL or keys URL ends the platform's launch
- *     sessions (`endLaunchSessions`): they were opened under what it replaces;
- *     a change of the API origin or token URL alone ends none;
- *   - the platform's `updated_at` moves, which is the stamp every process
- *     compares its cached keys and access tokens against (`platformStamp`):
- *     what was cached before the edit is not used after it.
- * The audit row gets counts and at most PLATFORM_EDIT_AUDIT_IDS ids of each.
- * The kind is frozen once an install of the platform is proven.
+ * The edit's refusals against the platform as `current` holds it: the kind is
+ * frozen once an install of the platform is proven, and a new issuer must be
+ * free.
  */
-export async function updatePlatform(
+async function refuseEdit(
   id: string,
-  input: PlatformInput,
-  {
-    audit,
-    probeKeys = probePlatformKeys,
-  }: { audit?: (result: PlatformEditResult) => PlatformAuditRow; probeKeys?: KeysProbe } = {},
-  db: Db = getPrisma()
-): Promise<PlatformEditResult> {
-  const data = checkPlatformInput(input);
-  const current = await db.ltiPlatform.findUnique({ where: { id } });
-  if (!current) return refuse('not_found');
+  current: { kind: string; issuer: string },
+  data: PlatformInput,
+  db: Db | Prisma.TransactionClient
+) {
   if (data.kind !== current.kind) {
     const proven = await db.ltiInstall.count({
       where: { platform_id: id, proven_at: { not: null } },
@@ -478,11 +460,59 @@ export async function updatePlatform(
     });
     if (taken) refuse('issuer_taken');
   }
+}
+
+/**
+ * Edits a platform, once its keys URL answers a key set (`probePlatformKeys`).
+ * The probe runs first, outside the transaction. In one transaction with its
+ * audit row, the edit locks the platform row first (an install's proof launch
+ * reads the row under a share lock, so it proves under the platform before
+ * the edit or after it, never between), reads it again under that lock, and
+ * decides everything below from that read (the refusals included), never from
+ * a read taken before the probe:
+ *   - its installs are locked, by id; every proven one's API origin and token
+ *     URL follow the platform's (a host pattern completed by the install's
+ *     pinned host; null when that host no longer fits it), in one statement,
+ *     so a launch and a grade post read the new ones;
+ *   - a change of the issuer, auth URL, keys URL, token URL or API origin
+ *     clears every install's approval (an admin approves them again); a
+ *     change of the name, the kind or `multi_tenant` alone clears none;
+ *   - the replay check is cleared when the issuer or auth URL changes;
+ *   - a change of the issuer, auth URL or keys URL ends the platform's launch
+ *     sessions (`endLaunchSessions`): they were opened under what it replaces.
+ *     A change of the API origin or token URL alone deletes no session, but
+ *     its cleared approval ends each one at its next read (a session stands
+ *     only under an approved install) and refuses launches until an admin
+ *     approves the install again;
+ *   - the platform's `updated_at` moves, which is the stamp every process
+ *     compares its cached keys and access tokens against (`platformStamp`):
+ *     what was cached before the edit is not used after it.
+ * The audit row gets counts and at most PLATFORM_EDIT_AUDIT_IDS ids of each.
+ */
+export async function updatePlatform(
+  id: string,
+  input: PlatformInput,
+  {
+    audit,
+    probeKeys = probePlatformKeys,
+  }: { audit?: (result: PlatformEditResult) => PlatformAuditRow; probeKeys?: KeysProbe } = {},
+  db: Db = getPrisma()
+): Promise<PlatformEditResult> {
+  const data = checkPlatformInput(input);
+  // Refused early, before the probe; decided again under the lock.
+  const seen = await db.ltiPlatform.findUnique({ where: { id } });
+  if (!seen) return refuse('not_found');
+  await refuseEdit(id, seen, data, db);
   await probeKeys(data.keys_url);
-  const replayReset = data.issuer !== current.issuer || data.auth_url !== current.auth_url;
-  const endsSessions = replayReset || data.keys_url !== current.keys_url;
   return db.$transaction(
     async tx => {
+      await tx.$queryRaw`SELECT id FROM lti_platforms WHERE id = ${id} FOR UPDATE`;
+      const current = await tx.ltiPlatform.findUnique({ where: { id } });
+      if (!current) return refuse('not_found');
+      await refuseEdit(id, current, data, tx);
+      const replayReset = data.issuer !== current.issuer || data.auth_url !== current.auth_url;
+      const endsSessions = replayReset || data.keys_url !== current.keys_url;
+      const clearsApprovals = APPROVAL_FIELDS.some(field => data[field] !== current[field]);
       await tx.ltiPlatform.update({
         where: { id },
         data: {
@@ -517,7 +547,7 @@ export async function updatePlatform(
             AS m(id, api_origin)
           WHERE i.id = m.id`;
       }
-      const unapproved = installs.filter(i => i.approved_at).map(i => i.id);
+      const unapproved = clearsApprovals ? installs.filter(i => i.approved_at).map(i => i.id) : [];
       if (unapproved.length > 0) {
         await tx.ltiInstall.updateMany({
           where: { platform_id: id, approved_at: { not: null } },

@@ -10,8 +10,9 @@ import { ltiActionError, notFound, userNames } from '~/utils/lti.server';
  * entered here), edits it, records or clears its login-replay check, and
  * turns it off or on. Adding or editing one first reads its keys URL
  * (`probePlatformKeys`): a platform whose keys cannot be read is not saved.
- * An edit moves its proven installs' API origin and token URL with it and
- * clears every install's approval. Each change is saved with its
+ * An edit moves its proven installs' API origin and token URL with it, and
+ * an edit of a URL (issuer, auth, keys, token or API origin) clears every
+ * install's approval. Each change is saved with its
  * `platform_audit_logs` row in ONE transaction (the service runs it): a
  * change that cannot be recorded does not happen. The row holds the
  * platform's id, its kind and which fields changed (an edit also names the

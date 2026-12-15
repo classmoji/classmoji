@@ -305,19 +305,20 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       ).not.toBeNull();
     });
 
-    it('an edit clears install approval; the replay check only for issuer or auth URL', async () => {
-      await lti.updatePlatform(ids.platform, platformInput({ name: 'Renamed' }));
+    it('a URL edit clears install approval, a rename none; the replay check only for issuer or auth URL', async () => {
+      const approved = () =>
+        db.ltiInstall.count({ where: { platform_id: ids.platform, approved_at: { not: null } } });
+      expect(await approved()).toBe(1);
+      const renamed = await lti.updatePlatform(ids.platform, platformInput({ name: 'Renamed' }));
+      expect(renamed.unapprovedCount).toBe(0);
+      expect(await approved()).toBe(1);
       let platform = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
       expect(platform.replay_checked_at).not.toBeNull();
-      expect(
-        await db.ltiInstall.count({
-          where: { platform_id: ids.platform, approved_at: { not: null } },
-        })
-      ).toBe(0);
       await lti.updatePlatform(
         ids.platform,
         platformInput({ auth_url: `https://${suite}.lms.example.com/auth2` })
       );
+      expect(await approved()).toBe(0);
       platform = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
       expect(platform.replay_checked_at).toBeNull();
     });
@@ -342,16 +343,14 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       });
       await lti.approveInstall(proven.id, ids.admin);
       const before = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
-      // An unchanged origin and token URL move nothing.
+      // An unchanged origin and token URL move nothing, and a rename unapproves nothing.
       const same = await lti.updatePlatform(
         ids.platform,
         platformInput({ auth_url: `https://${suite}.lms.example.com/auth2`, name: 'Same URLs' })
       );
       expect(same.movedInstalls).toEqual([]);
-      expect(same.unapprovedInstalls).toEqual([proven.id]);
+      expect(same.unapprovedInstalls).toEqual([]);
 
-      await lti.setPlatformReplayCheck(ids.platform, ids.admin, true);
-      await lti.approveInstall(proven.id, ids.admin);
       const stampBefore = lti.platformStamp(
         await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } })
       );
@@ -513,6 +512,137 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       } finally {
         await db.session.deleteMany({ where: { token } });
         await db.ltiCourseLink.delete({ where: { id: link.id } });
+      }
+    });
+
+    /**
+     * A platform of its own with a proven, approved install, a course link into
+     * class X and one launch session under it (owner B's). `drop` removes them.
+     */
+    async function platformWithSession(label: string) {
+      const host = `${label}-${suite}.lms.example.com`;
+      const input = platformInput({
+        name: `${label} ${suite}`,
+        issuer: `https://${host}`,
+        auth_url: `https://${host}/auth`,
+        keys_url: `https://${host}/jwks`,
+        token_url: `https://${host}/token`,
+        api_origin: `https://${host}`,
+      });
+      const platform = await lti.createPlatform(input);
+      await lti.setPlatformReplayCheck(platform.id, ids.admin, true);
+      const install = await db.ltiInstall.create({
+        data: {
+          platform_id: platform.id,
+          client_id: `${label}-client`,
+          deployment_id: 'dep',
+          registered_by: ids.ownerA,
+          proven_at: new Date(),
+          approved_at: new Date(),
+          api_origin: input.api_origin,
+          token_url: input.token_url,
+        },
+      });
+      const link = await db.ltiCourseLink.create({
+        data: {
+          install_id: install.id,
+          platform_id: platform.id,
+          course_key: `${label}-${suite}`,
+          classroom_id: ids.classX,
+          learner_accounts: 'lms_only',
+          bound_by: ids.ownerA,
+        },
+      });
+      const token = `${label}-session-${suite}`;
+      await db.session.create({
+        data: {
+          id: token,
+          user_id: ids.ownerB,
+          token,
+          expires_at: new Date(Date.now() + 60 * 60 * 1000),
+          lti_classroom_id: ids.classX,
+          lti_course_link_id: link.id,
+        },
+      });
+      const drop = async () => {
+        await db.session.deleteMany({ where: { token } });
+        await db.ltiCourseLink.deleteMany({ where: { platform_id: platform.id } });
+        await db.ltiInstall.deleteMany({ where: { platform_id: platform.id } });
+        await db.ltiPlatform.deleteMany({ where: { id: platform.id } });
+      };
+      return { platform, install, input, host, token, drop };
+    }
+
+    it.each([
+      ['issuer', (host: string) => ({ issuer: `https://${host}/v2` })],
+      ['auth URL', (host: string) => ({ auth_url: `https://${host}/auth2` })],
+    ] as const)('an edit of the %s ends the platform’s launch sessions', async (label, edit) => {
+      const p = await platformWithSession(label === 'issuer' ? 'iss' : 'authurl');
+      try {
+        const before = (await db.user.findUniqueOrThrow({ where: { id: ids.ownerB } }))
+          .session_epoch;
+        const result = await lti.updatePlatform(p.platform.id, { ...p.input, ...edit(p.host) });
+        expect(result).toMatchObject({ endedSessionUsers: 1, replayReset: true });
+        expect(await db.session.count({ where: { token: p.token } })).toBe(0);
+        expect((await db.user.findUniqueOrThrow({ where: { id: ids.ownerB } })).session_epoch).toBe(
+          before + 1
+        );
+      } finally {
+        await p.drop();
+      }
+    });
+
+    it('decides from the platform as it stands under the lock, not as read before the probe', async () => {
+      const p = await platformWithSession('relock');
+      try {
+        // An edit lands while this one probes the keys URL: it moves the keys
+        // URL elsewhere. This edit puts back the one it first read, so it ends
+        // the sessions opened under the other.
+        const result = await lti.updatePlatform(
+          p.platform.id,
+          { ...p.input, name: `relocked ${suite}` },
+          {
+            probeKeys: async () => {
+              await db.ltiPlatform.update({
+                where: { id: p.platform.id },
+                data: { keys_url: `https://${p.host}/elsewhere` },
+              });
+            },
+          }
+        );
+        expect(result).toMatchObject({ endedSessionUsers: 1, unapprovedCount: 1 });
+        expect(await db.session.count({ where: { token: p.token } })).toBe(0);
+        // An install proven while the edit probes freezes the kind it changes.
+        const pending = await db.ltiInstall.create({
+          data: {
+            platform_id: p.platform.id,
+            client_id: 'relock-pending',
+            deployment_id: 'dep',
+            registered_by: ids.ownerA,
+          },
+        });
+        await db.ltiInstall.deleteMany({
+          where: { platform_id: p.platform.id, id: { not: pending.id } },
+        });
+        await expect(
+          lti.updatePlatform(
+            p.platform.id,
+            { ...p.input, kind: 'other' },
+            {
+              probeKeys: async () => {
+                await db.ltiInstall.update({
+                  where: { id: pending.id },
+                  data: { proven_at: new Date() },
+                });
+              },
+            }
+          )
+        ).rejects.toMatchObject({ code: 'kind_frozen' });
+        expect(
+          (await db.ltiPlatform.findUniqueOrThrow({ where: { id: p.platform.id } })).kind
+        ).toBe('coursera');
+      } finally {
+        await p.drop();
       }
     });
 
