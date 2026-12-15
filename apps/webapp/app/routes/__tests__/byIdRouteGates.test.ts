@@ -12,7 +12,8 @@
  *   rule, recorded, before the body is read;
  * - the team edit action's `userIds` / `userId` paths (requireClassroomAdmin):
  *   only the OWNER reaches teamAdmin, in the gate's classroom (never one from
- *   the body), and a View as actor names the admin.
+ *   the body), a LOCKED classroom included (read-only for non-owners only),
+ *   and a View as actor names the admin.
  */
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -274,6 +275,22 @@ describe('the team edit action, by user id', () => {
     expect(mocks.removeTeamMember).toHaveBeenCalledWith(
       expect.objectContaining({ classroomId: X.id, userId: LEARNER })
     );
+  });
+
+  it('lets the OWNER change a team in a LOCKED classroom, with no refusal recorded', async () => {
+    // LOCKED is read-only for everyone but its owners (the mutation rule);
+    // every other role is refused by the OWNER gate before it, as above.
+    mocks.findBySlug.mockResolvedValue({ ...X, status: 'LOCKED' });
+    signedIn(['OWNER'], 'owner-x');
+    await post('addMembersToTeam', { userIds: [LEARNER] });
+    await post('removeMemberFromTeam', { userId: LEARNER });
+    expect(mocks.addTeamMembers).toHaveBeenCalledWith(
+      expect.objectContaining({ classroomId: X.id, userIds: [LEARNER] })
+    );
+    expect(mocks.removeTeamMember).toHaveBeenCalledWith(
+      expect.objectContaining({ classroomId: X.id, userId: LEARNER })
+    );
+    expect(refusals()).toHaveLength(0);
   });
 
   it('hands teamAdmin an actor naming the admin under View as', async () => {
