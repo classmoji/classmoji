@@ -363,8 +363,8 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       }
     });
 
-    it.each(['classroom identity', 'lti account', 'launch block'] as const)(
-      'freezes the kind and multi_tenant while the platform holds an LMS user row (%s), with no install',
+    it.each(['classroom identity', 'course identity', 'lti account', 'launch block'] as const)(
+      'freezes the kind and multi_tenant while the platform holds an LMS user row (%s), with no proven install',
       async row => {
         const host = `rows-${row.replace(/ /g, '')}-${suite}.lms.example.com`;
         const input = platformInput({
@@ -382,6 +382,28 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
             await db.ltiClassroomIdentity.create({
               data: { classroom_id: ids.classX, user_key: userKey },
             });
+          } else if (row === 'course identity') {
+            // A course of an install never proven: the identity alone freezes it.
+            const install = await db.ltiInstall.create({
+              data: {
+                platform_id: platform.id,
+                client_id: `rows-client-${suite}`,
+                deployment_id: `rows-dep-${suite}`,
+              },
+            });
+            const link = await db.ltiCourseLink.create({
+              data: {
+                install_id: install.id,
+                platform_id: platform.id,
+                course_key: `rows-${suite}`,
+                classroom_id: ids.classY,
+                learner_accounts: 'lms_only',
+                bound_by: ids.ownerB,
+              },
+            });
+            await db.ltiCourseIdentity.create({
+              data: { course_link_id: link.id, user_id: ids.ownerB, user_key: userKey },
+            });
           } else if (row === 'lti account') {
             await db.account.create({
               data: { user_id: ids.ownerB, provider_id: 'lti', account_id: userKey },
@@ -391,6 +413,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
               data: { classroom_id: ids.classX, user_key: userKey },
             });
           }
+          expect(await lti.isPlatformFrozen(platform)).toBe(true);
           await expect(
             lti.updatePlatform(platform.id, { ...input, kind: 'other' })
           ).rejects.toMatchObject({ code: 'kind_frozen' });
@@ -399,6 +422,9 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
           ).rejects.toMatchObject({ code: 'multi_tenant_frozen' });
         } finally {
           await db.ltiClassroomIdentity.deleteMany({ where: { user_key: userKey } });
+          await db.ltiCourseIdentity.deleteMany({ where: { user_key: userKey } });
+          await db.ltiCourseLink.deleteMany({ where: { platform_id: platform.id } });
+          await db.ltiInstall.deleteMany({ where: { platform_id: platform.id } });
           await db.account.deleteMany({ where: { provider_id: 'lti', account_id: userKey } });
           await db.ltiLaunchBlock.deleteMany({ where: { user_key: userKey } });
           await db.ltiPlatform.deleteMany({ where: { id: platform.id } });
@@ -418,6 +444,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       });
       const platform = await lti.createPlatform(input);
       try {
+        expect(await lti.isPlatformFrozen(platform)).toBe(false);
         await lti.updatePlatform(platform.id, { ...input, kind: 'other', multi_tenant: true });
         expect(
           await db.ltiPlatform.findUniqueOrThrow({ where: { id: platform.id } })
