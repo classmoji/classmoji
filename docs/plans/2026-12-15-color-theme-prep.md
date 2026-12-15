@@ -264,6 +264,39 @@ component-unification plan's own "Decisions needed before code" table:
   left to do once the danger-token fix landed; what looked like "admin's
   smallest surface" was actually two already-resolved findings.
 
+- **`chore/ui-color-neutral-sweep`, batch 1 (webapp), 2026-12-15**: a
+  mapping table (Tailwind's real OKLCH lightness values against
+  `tokens.css`'s own ink/line ladder), shared for sign-off before applying.
+  9 dominant literal gray/stone text and border pairings migrated onto
+  `ink-0…3`/`border-line`/`ring-line` — a single token class, not a
+  literal+`dark:` pair, since the CSS variable already switches per mode.
+  74 files, pure class swaps. One real test regression (`UngradedChoice`'s
+  test asserted the literal `dark:` class by name) fixed in the same pass.
+  Three other pre-existing, unrelated test failures confirmed present on
+  the clean base commit too (`pagesAudit.test.ts`, `quizVisibility.test.ts`,
+  the student-dashboard `loader.test.ts`'s date-boundary assertion) — not
+  caused by this work.
+- **New token, `--bg-page-over`, 2026-12-15**: `SegmentedControl`'s track
+  (`bg-stone-100 dark:bg-neutral-800/900`) turned out, live, to be a real,
+  liked effect — a recessed surface echoing `--bg-page`'s own established
+  warmth (light mode) — not incidental stone/gray drift like the rest of
+  Section C. Rather than erase it into the cool `ink`/`line` scale or leave
+  it an unlinked literal, gave it a token explicitly tied to the `--bg-page`
+  family: light value pixel-identical to today's `stone-100` look; dark
+  value (`#1c2030`) eyeballed live against two other already-vetted
+  candidates (`--sidebar` dark, `--panel-hover` dark) before picking
+  `--panel-tint`'s dark value — not invented math. Exposed as `bg-page-over`
+  in `theme.css`. `SegmentedControl.tsx` migrated (both variants now share
+  one track color, previously inconsistent between them); its one other
+  stray literal (`hover:text-gray-900 dark:hover:text-gray-100`, never
+  updated when the sibling `tabs` variant's hover already moved to
+  `hover:text-ink-1`) fixed in the same commit. **Open question this
+  surfaced**: is the "nested box echoing the page's own warmth" idiom real
+  in the other ~35 files flagged with the same `bg-stone-50/100 dark:
+  bg-neutral-800/900` pattern, or was `SegmentedControl` the one place it
+  actually reads that way? Not yet answered — needs the same
+  file-by-file, live-eyeballed treatment, not a blanket token swap.
+
 Everything else in Sections C and D is **logged, not executed** — the
 volume (334 files, thousands of occurrences; 6 separate hash-palette
 systems; a 497-line antd duplication surface) is well past what "bundle
