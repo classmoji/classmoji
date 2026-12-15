@@ -1653,15 +1653,20 @@ export const addTeamMembers = async ({
   };
 
   // Only members of this classroom (any role, any invite state) join its
-  // teams; anyone else is reported `invalid` before any provider call.
-  const memberIds = new Set(
-    (
-      await getPrisma().classroomMembership.findMany({
-        where: { classroom_id: classroomId },
-        select: { user_id: true },
-      })
-    ).map(m => m.user_id)
-  );
+  // teams; anyone else is reported `invalid` before any provider call. Only
+  // the memberships of the users asked are read (the ids named, in one read;
+  // a login's user once it is found), never the whole classroom's: a team
+  // set's run adds team after team.
+  const memberIds = new Set<string>();
+  const readMemberships = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const rows = await getPrisma().classroomMembership.findMany({
+      where: { classroom_id: classroomId, user_id: { in: ids } },
+      select: { user_id: true },
+    });
+    for (const row of rows) if (ids.includes(row.user_id)) memberIds.add(row.user_id);
+  };
+  await readMemberships([...new Set(userIds)]);
 
   const succeeded: { login: string | null; user_id: string }[] = [];
   const failed: MemberFailure[] = [];
@@ -1690,6 +1695,7 @@ export const addTeamMembers = async ({
         failed.push({ login, ...(byId ? { user_id: requested.userId } : {}), error: 'not_found' });
         return;
       }
+      if (!byId && !memberIds.has(user.id)) await readMemberships([user.id]);
       if (!memberIds.has(user.id)) {
         failed.push({ login, error: 'invalid' });
         return;
