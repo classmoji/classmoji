@@ -675,6 +675,8 @@ export type BindRefusal =
 
 /** What a bind screen's state holds (signed into a state row, bound to the browser). */
 export interface BindState extends Record<string, unknown> {
+  /** The user the screen was issued to: only they may post it. */
+  issuedTo: string;
   claims: LaunchClaims;
   installId: string;
   tenant: string;

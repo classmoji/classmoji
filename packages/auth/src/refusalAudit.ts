@@ -31,9 +31,7 @@ import { requestImpersonator } from './requestImpersonator.ts';
 /**
  * Why a member was refused: the same codes the MCP records
  * (apps/mcp/src/mcp/errors.ts), then the course bind's own (`lti:bind`, web
- * only): the class can't take a link, the course already has one, the mode
- * shown is no longer the one in force or was never offered, the connection
- * is switched off.
+ * only): the class can't take a link.
  */
 export const WEB_REFUSAL_REASONS = [
   'role',
@@ -46,10 +44,6 @@ export const WEB_REFUSAL_REASONS = [
   'self',
   'impersonating',
   'class_not_open',
-  'course_bound',
-  'mode_changed',
-  'mode_not_offered',
-  'not_set_up',
 ] as const;
 
 export type WebRefusalReason = (typeof WEB_REFUSAL_REASONS)[number];

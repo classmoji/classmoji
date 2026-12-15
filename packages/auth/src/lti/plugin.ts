@@ -141,29 +141,33 @@ async function endBrowserSession(
 }
 
 /**
+ * The bind refusals that are refusals of a person: not an owner of the
+ * classroom, viewing as someone, or a class that is not open. A state conflict
+ * (the course bound or the mode set meanwhile, the connection switched off)
+ * and crafted input (a mode the screen did not offer) record nothing.
+ */
+const BIND_REFUSALS_RECORDED = ['not_owner', 'impersonating', 'class_not_open'] as const;
+type BindRefusalRecorded = Extract<WebRefusalReason, (typeof BIND_REFUSALS_RECORDED)[number]>;
+const isRecordedBindRefusal = (reason: string): reason is BindRefusalRecorded =>
+  (BIND_REFUSALS_RECORDED as readonly string[]).includes(reason);
+
+/**
  * Records a bind the screen offered for `classroomId` and then refused, for
  * the signed-in caller: their highest accepted role there (the bind's own
  * owner check reads it), or the day's non-member row when they hold none.
- * Only a classroom the bind's state listed: a client-sent id never decides
- * where a row lands.
+ * Only a classroom the bind's state listed, and only for the user the state
+ * was issued to: a client-sent id never decides where a row lands, and a
+ * browser now signed in (or viewing) as someone else writes none.
  */
 async function recordBindRefusal(
   ctx: Ctx,
   current: BrowserSession,
   state: ltiLaunch.BindState,
   classroomId: string,
-  reason: Extract<
-    WebRefusalReason,
-    | 'not_owner'
-    | 'impersonating'
-    | 'class_not_open'
-    | 'course_bound'
-    | 'mode_changed'
-    | 'mode_not_offered'
-    | 'not_set_up'
-  >
+  reason: BindRefusalRecorded
 ) {
   if (!ctx.request || state.offered[classroomId] === undefined) return;
+  if (state.issuedTo !== current.userId) return;
   const role = await findClassroomRole({
     userId: current.userId,
     classroomId,
@@ -274,7 +278,13 @@ export const lti = () =>
               );
               const state = await ltiLaunch.storeState(
                 'bind',
-                { claims, installId: outcome.installId, tenant: outcome.tenant, offered },
+                {
+                  issuedTo: current?.userId ?? '',
+                  claims,
+                  installId: outcome.installId,
+                  tenant: outcome.tenant,
+                  offered,
+                } satisfies ltiLaunch.BindState,
                 binding,
                 ltiLaunch.STATE_TTL_MS
               );
@@ -407,7 +417,10 @@ export const lti = () =>
               message: "This can't be done while viewing as someone.",
             });
           }
-          if (!state || !binding) return ctx.json({ refused: 'expired' as const });
+          // A screen is its issuer's: anyone else gets it as expired.
+          if (!state || !binding || state.issuedTo !== current.userId) {
+            return ctx.json({ refused: 'expired' as const });
+          }
           const result = await ltiLaunch.bindCourse({
             state,
             classroomId: ctx.body.classroomId,
@@ -415,10 +428,7 @@ export const lti = () =>
             userId: current.userId,
           });
           if ('refused' in result) {
-            // Every refusal of a classroom the screen listed is recorded; a
-            // mode value that is no mode at all is invalid input, and not.
-            const isMode = ctx.body.mode === 'lms_only' || ctx.body.mode === 'classmoji';
-            if (result.refused !== 'mode_not_offered' || isMode) {
+            if (isRecordedBindRefusal(result.refused)) {
               await recordBindRefusal(ctx, current, state, ctx.body.classroomId, result.refused);
             }
             if (result.refused === 'mode_changed') {
