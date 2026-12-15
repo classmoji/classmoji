@@ -110,7 +110,7 @@ const text = (value: unknown, max: number): string | null =>
 
 /**
  * A key the launch is looked up by (`sub`, `context.id`, the deployment id,
- * the tenant guid): the value whole, or `'too_long'` past `max`. Never cut,
+ * the tenant guid) or stored under (the resource link's id): the value whole, or `'too_long'` past `max`. Never cut,
  * since two values sharing their first `max` characters would name one key.
  */
 const keyText = (value: unknown, max: number): string | null | 'too_long' => {
@@ -241,7 +241,10 @@ export function readLaunchClaims(
 
   const ags = record(payload[CLAIM.ags]);
   const nrps = record(payload[CLAIM.nrps]);
+  // The resource link's id keys a grade target: never cut either.
   const resourceLink = record(payload[CLAIM.resourceLink]);
+  const resourceLinkId = keyText(resourceLink.id, 255);
+  if (resourceLinkId === 'too_long') return { refused: 'key_too_long' };
   const customText = (key: string) => text(custom[key], 255);
   return {
     platformId: platform.id,
@@ -256,7 +259,7 @@ export function readLaunchClaims(
     contextId,
     courseKey: courseKeyFor(platform.kind, contextId),
     contextTitle: text(context.title, 200),
-    resourceLinkId: text(resourceLink.id, 255),
+    resourceLinkId,
     custom: {
       page: customText('page'),
       assignment: customText('assignment'),

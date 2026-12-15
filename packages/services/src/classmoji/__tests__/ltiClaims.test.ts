@@ -126,7 +126,13 @@ describe('readLaunchClaims: each check failing on its own', () => {
       expect(read(kind, { sub: long })).toEqual({ refused: 'key_too_long' });
       expect(read(kind, { [CLAIM.context]: { id: long } })).toEqual({ refused: 'key_too_long' });
       expect(read(kind, { [CLAIM.deploymentId]: long })).toEqual({ refused: 'key_too_long' });
+      expect(read(kind, { [CLAIM.resourceLink]: { id: long } })).toEqual({
+        refused: 'key_too_long',
+      });
       expect(read(kind, { sub: exact })).toMatchObject({ sub: exact });
+      expect(read(kind, { [CLAIM.resourceLink]: { id: exact } })).toMatchObject({
+        resourceLinkId: exact,
+      });
     }
     expect(read('other', { [CLAIM.toolPlatform]: { guid: long } }, true)).toEqual({
       refused: 'key_too_long',
