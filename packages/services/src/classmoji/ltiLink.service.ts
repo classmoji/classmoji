@@ -228,8 +228,9 @@ export async function linkSessionUser(
  * Whether the launch still leads to this state's link screen: its branches
  * run again, signed out (the platform's kind, the platform, install or link
  * switched off, unapproved or unbound, the replay check, the rollout list,
- * the classroom closed, the mode, a block on the key), and the key pairs with
- * no one there yet.
+ * the classroom unpublished, the mode, a block on the key), and the key pairs
+ * with no one there yet. A LOCKED or archived class still leads here: its
+ * confirm links only a member.
  */
 export async function linkStillLeads(state: LinkState, db: Db = getPrisma()): Promise<boolean> {
   const outcome = await decideLaunch(

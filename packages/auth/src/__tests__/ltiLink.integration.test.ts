@@ -945,6 +945,148 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
   });
 
+  describe('a LOCKED or archived class takes its members only', () => {
+    const closings = [
+      ['LOCKED', { status: 'LOCKED' as const }],
+      ['archived', { is_archived: true }],
+    ] as const;
+    const reopen = () =>
+      db.classroom.update({
+        where: { id: classroom.id },
+        data: { status: 'ACTIVE', is_archived: false },
+      });
+
+    /** The link screen, signed in as `user`, its code verified. */
+    async function verifiedLink(user: { email: string | null }) {
+      const sub = await learner();
+      const { jar, stateId } = await toLinkScreen(sub);
+      await signInFromLink(jar, user.email!, stateId);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const code = lastCodeTo(user.email!)!;
+      await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code });
+      return { sub, jar, stateId };
+    }
+
+    // MUTATION: drop the confirm's membership check (enrolOnce, pairWith) → it links.
+    it.each(closings)(
+      'the confirm links a member of a class that is %s, and refuses anyone else',
+      async (_label, change) => {
+        const member = await account();
+        await db.classroomMembership.create({
+          data: {
+            classroom_id: classroom.id,
+            user_id: member.id,
+            role: 'STUDENT',
+            has_accepted_invite: true,
+          },
+        });
+        const stranger = await account();
+        const forMember = await verifiedLink(member);
+        const forStranger = await verifiedLink(stranger);
+        await db.classroom.update({ where: { id: classroom.id }, data: change });
+        try {
+          const linked = await json(
+            await h.postJson(forMember.jar, '/lti/link/confirm', { state: forMember.stateId })
+          );
+          expect(typeof linked.redirect).toBe('string');
+
+          const refused = await json(
+            await h.postJson(forStranger.jar, '/lti/link/confirm', {
+              state: forStranger.stateId,
+            })
+          );
+          expect(refused).toMatchObject({ refused: 'class_not_open', final: true });
+          const key = await h.userKey(install.platform, forStranger.sub);
+          expect(
+            await db.ltiClassroomIdentity.count({
+              where: { classroom_id: classroom.id, user_key: key },
+            })
+          ).toBe(0);
+          expect(
+            await db.account.count({ where: { provider_id: 'lti-linked', account_id: key } })
+          ).toBe(0);
+          expect(
+            await db.classroomMembership.count({
+              where: { classroom_id: classroom.id, user_id: stranger.id },
+            })
+          ).toBe(0);
+        } finally {
+          await reopen();
+        }
+      }
+    );
+
+    // MUTATION: drop the newcomer check from decideLaunch or enrolOnce → Join enrols.
+    it.each(closings)(
+      'Join enrols no one into a class that is %s, and its launch shows no Join screen',
+      async (_label, change) => {
+        const user = await account();
+        const sub = await learner();
+        const key = await h.userKey(install.platform, sub);
+        await db.account.create({
+          data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+        });
+        const jar = new Jar();
+        const screen = await h.launch(jar, install, { sub });
+        expect(where(screen)).toMatch(/^\/lti\/join\?state=/);
+        await db.classroom.update({ where: { id: classroom.id }, data: change });
+        try {
+          const joined = await json(
+            await h.postJson(jar, '/lti/join', { state: stateOf(where(screen)), choice: 'join' })
+          );
+          expect(joined.redirect).toBe('/lti/notice?reason=class_not_open');
+          expect(where(await h.launch(new Jar(), install, { sub }))).toBe(
+            '/lti/notice?reason=class_not_open'
+          );
+          expect(
+            await db.classroomMembership.count({
+              where: { classroom_id: classroom.id, user_id: user.id },
+            })
+          ).toBe(0);
+          expect(
+            await db.ltiClassroomIdentity.count({
+              where: { classroom_id: classroom.id, user_key: key },
+            })
+          ).toBe(0);
+        } finally {
+          await reopen();
+        }
+      }
+    );
+  });
+
+  describe('a closed class and its linked staff', () => {
+    // MUTATION: run the closed-class check before the staff check → class_not_open.
+    it('a TEACHER of a LOCKED class, linked to the key, goes on as staff', async () => {
+      const user = await account();
+      await db.classroomMembership.create({
+        data: {
+          classroom_id: classroom.id,
+          user_id: user.id,
+          role: 'TEACHER',
+          has_accepted_invite: true,
+        },
+      });
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+      });
+      await db.ltiClassroomIdentity.create({
+        data: { classroom_id: classroom.id, user_id: user.id, user_key: key },
+      });
+      await db.classroom.update({ where: { id: classroom.id }, data: { status: 'LOCKED' } });
+      try {
+        const home = `/student/${encodeURIComponent(classroom.slug)}`;
+        expect(where(await h.launch(new Jar(), install, { sub }))).toBe(
+          `/?redirect=${encodeURIComponent(home)}`
+        );
+      } finally {
+        await db.classroom.update({ where: { id: classroom.id }, data: { status: 'ACTIVE' } });
+      }
+    });
+  });
+
   describe('staff and launches never meet', () => {
     it('a linked user with staff powers gets no launch session', async () => {
       const user = await account();

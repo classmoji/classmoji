@@ -538,15 +538,19 @@ export async function decideLaunch(
   }
   // A LOCKED or archived class opens to its members only (read-only when
   // LOCKED, which the mutation gates enforce), as the join link takes no one
-  // into it: a learner with no STUDENT row there is not enrolled.
-  if (
-    !classroomTakesNewcomers(resolved.classroom) &&
-    !(userId && (await holdsStudentRow(userId, link.classroom_id, db)))
-  ) {
+  // into it: a learner with no STUDENT row there is not enrolled. In a
+  // Classmoji-accounts class it is decided once the account is known: a key
+  // that pairs with no one still gets the link screen (its confirm applies
+  // the rule), and a linked staff user goes on as staff, never enrolled.
+  const takesLearner = async () =>
+    classroomTakesNewcomers(resolved.classroom) ||
+    (userId !== null && (await holdsStudentRow(userId, link.classroom_id, db)));
+  const classmojiLearner = mode === 'classmoji' && !claims.roles.testUser;
+  if (!classmojiLearner && !(await takesLearner())) {
     return classNotOpen(userId);
   }
 
-  if (mode === 'classmoji' && !claims.roles.testUser) {
+  if (classmojiLearner) {
     // No account pairs with this LMS user here: the link screen.
     if (!userId) {
       return { kind: 'link', linkId: link.id, classroomId: link.classroom_id, userKey };
@@ -561,6 +565,7 @@ export async function decideLaunch(
     if (await userHoldsStaffPowers(userId, db)) {
       return { kind: 'staff_powers', userId, classroomSlug: link.classroom.slug };
     }
+    if (!(await takesLearner())) return classNotOpen(userId);
     // The key's linked account, not in this classroom yet: the Join screen
     // (it names the account before any staff of this class sees it).
     if (!pairedHere && !(await isAcceptedStudent(link.classroom_id, userId, db))) {
