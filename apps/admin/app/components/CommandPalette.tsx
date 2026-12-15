@@ -262,7 +262,7 @@ export const CommandPalette = ({ open, onClose }: { open: boolean; onClose: () =
           ) : null}
         </div>
         {failed ? (
-          <p role="alert" className="px-4 py-3 text-sm text-center text-red-600 dark:text-red-400">
+          <p role="alert" className="px-4 py-3 text-sm text-center text-danger">
             Search is unavailable. Try again.
           </p>
         ) : null}

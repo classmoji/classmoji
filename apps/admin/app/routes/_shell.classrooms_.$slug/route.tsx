@@ -79,7 +79,7 @@ const DeliveryToggle = ({ enabled }: { enabled: boolean }) => {
         {on ? 'Turn off' : 'Turn on'}
       </button>
       {fetcher.data?.error ? (
-        <span role="alert" className="block text-red-600 dark:text-red-400">
+        <span role="alert" className="block text-danger">
           {fetcher.data.error}
         </span>
       ) : null}

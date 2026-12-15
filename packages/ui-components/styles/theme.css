@@ -64,6 +64,10 @@
   --color-accent-soft-2: var(--accent-soft-2);
   --color-accent-ink: var(--accent-ink);
 
+  /* Danger — same value in both modes, like --accent (tokens.css) */
+  --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
+
   /* Accent palettes — exposed as Tailwind utilities (bg-mint, text-amber-ink, etc.) */
   --color-mint: var(--mint);
   --color-mint-soft: var(--mint-soft);
