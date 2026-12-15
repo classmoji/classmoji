@@ -10,7 +10,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
-import type { CourseworkMaterial } from '~/components/features/assignments/CourseworkMaterials';
 
 const popover = vi.hoisted(() => vi.fn());
 vi.mock('~/components/features/TokenExtensionPopover', () => ({
@@ -51,7 +50,6 @@ const base = {
   missing: false,
   suggestedExtensionHours: 0,
   extend: null,
-  materials: [] as CourseworkMaterial[],
 } as const;
 
 const REPO_LATE: AssignmentRow = {
@@ -298,32 +296,6 @@ describe('AssignmentsTabsCard', () => {
       );
       expect(html).toContain('+5h applied · no longer late');
     });
-  });
-
-  it('never shows a row’s linked pages or decks, even when it carries them', () => {
-    // Deliberately moved off the table: a row's linked pages/decks now show
-    // on the assignment's own instructions page (student.$class.assignments_.$id's
-    // "other pages" dropdown and slide-deck link), not repeated here, whatever
-    // `row.materials` carries.
-    const html = render([
-      {
-        ...REPO_LATE,
-        materials: [
-          {
-            kind: 'PAGE',
-            id: 'p-1',
-            title: 'Lab 1 spec',
-            href: 'https://pages.test/intro-101/p-1',
-          },
-          { kind: 'SLIDE', id: 's-1', title: 'Week 1 deck', href: 'https://slides.test/s-1' },
-        ],
-      },
-    ]);
-
-    expect(html).not.toContain('Lab 1 spec');
-    expect(html).not.toContain('pages.test');
-    expect(html).not.toContain('Week 1 deck');
-    expect(html).not.toContain('slides.test');
   });
 
   it('shows a quiz row with its attempts and its own link', () => {
