@@ -161,49 +161,6 @@ html.dark .pill-button:hover {
   background-color: var(--orchid-bg);
 }
 
-/* Pastel filled event chip (calendar/dashboard week strip) */
-.evt {
-  display: flex;
-  flex-direction: column;
-  padding: 7px 9px;
-  border-radius: 8px;
-  border: 1px solid;
-  font-size: 0.8125rem;
-  line-height: 1.35;
-  cursor: pointer;
-  transition:
-    filter 100ms,
-    transform 100ms;
-  position: relative;
-  z-index: 2;
-}
-.evt:hover {
-  filter: brightness(1.04);
-}
-html.dark .evt:hover,
-html[data-theme='dark'] .evt:hover {
-  filter: brightness(1.15);
-}
-.evt .evt-title {
-  font-weight: 500;
-  color: inherit;
-}
-.evt .evt-time {
-  font-size: 0.8125rem;
-  opacity: 0.8;
-  margin-top: 1px;
-}
-
-.evt-lect,
-.evt-quiz,
-.evt-asgn,
-.evt-proj,
-.evt-oh {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border-color: var(--accent-soft-2);
-}
-
 /* Buttons — padding/font-size/line-height/radius matched to antd's real
    rendered Button (see the Button & Link Catalog), so the two systems read
    as one component when mixed in a view. Font-weight and fill deliberately
