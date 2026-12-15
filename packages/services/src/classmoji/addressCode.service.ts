@@ -29,7 +29,9 @@
  * The support confirmation link (`support-change`, apps/admin's Change
  * address): a 32-byte random token, stored the same way, for one user and one
  * new address, 24 hours, used once, bound to no browser. Only the newest one
- * per user is kept.
+ * per user is kept. Its check counts no wrong try on the row: the link's user
+ * id is no secret, so a count there would let anyone who knows it spend the
+ * link. A 32-byte token needs no count; the per-IP ceiling still applies.
  *
  * Limits, in `address_code_counters` (fixed windows; keys are HMACs, never an
  * address or an IP): three sends per address and purpose per 10 minutes; ten
@@ -48,7 +50,6 @@ import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { isValidEmail } from '@classmoji/utils/email';
 import { reportError } from '@classmoji/utils/error-report';
 import { clientIpHeader } from '@classmoji/utils/runtime';
-import { recordPlatformAudit } from './audit.service.ts';
 import { authSecret } from './authSecret.ts';
 import {
   addressChangedNoticeEmail,
@@ -271,6 +272,30 @@ async function tryRow(
       AND attempts < ${ADDRESS_CODE_MAX_TRIES}
     RETURNING (value = ${expected}) AS matched`;
   return rows.some(row => row.matched === true);
+}
+
+/**
+ * The support link's check: like `tryRow`, but a wrong token changes nothing
+ * on the row. `consume` marks a match used; `peek` reads it.
+ */
+async function matchLink(
+  db: Pick<ReturnType<typeof getPrisma>, '$queryRaw'>,
+  id: string,
+  expected: string,
+  mode: 'consume' | 'peek'
+): Promise<boolean> {
+  const now = new Date();
+  const live = Prisma.sql`id = ${id}
+      AND value = ${expected}
+      AND expires_at > ${sqlTime(now)}
+      AND attempts < ${ADDRESS_CODE_MAX_TRIES}`;
+  const rows =
+    mode === 'consume'
+      ? await db.$queryRaw<{ id: string }[]>`
+          UPDATE verifications SET attempts = ${USED}, updated_at = ${sqlTime(now)}
+          WHERE ${live} RETURNING id`
+      : await db.$queryRaw<{ id: string }[]>`SELECT id FROM verifications WHERE ${live}`;
+  return rows.length > 0;
 }
 
 // ─── Codes ────────────────────────────────────────────────────────────────
@@ -568,9 +593,8 @@ const wellFormedLink = (userId: unknown, token: unknown): userId is string =>
 
 /**
  * What the confirmation page shows: the link's new address, if `token` is
- * that user's live link. A wrong token counts a try on the link; the right
- * one changes nothing (opening the link is not using it). Counted toward
- * `ip`'s tries either way.
+ * that user's live link. Neither a wrong token nor the right one changes the
+ * link (opening it is not using it). Counted toward `ip`'s tries either way.
  */
 export async function describeSupportChange({
   userId,
@@ -586,9 +610,9 @@ export async function describeSupportChange({
   const prisma = getPrisma();
   const row = await findSupportRow(prisma, userId);
   if (!row) return { ok: false, reason: 'invalid' };
-  const matched = await tryRow(
+  const matched = await matchLink(
     prisma,
-    { id: row.id },
+    row.id,
     supportValue(userId, row.newAddress, token as string),
     'peek'
   );
@@ -600,16 +624,16 @@ class AddressTakenDuringConfirm extends Error {}
 
 /**
  * Confirms the link: in ONE transaction, uses the link (a wrong or dead one
- * answers `invalid`, its try counted), checks every refusal again (staff
+ * answers `invalid` and changes nothing), checks every refusal again (staff
  * powers gained, a launch-only account, the address taken by another account
  * since the send: answered, the link spent, the account unchanged), stores
- * the new address verified, and deletes the user's other pending address
- * codes and links.
+ * the new address verified, deletes the user's other pending address codes
+ * and links, and writes the user's own `platform_audit_logs` row
+ * (`address.support_change.confirm`, ids only): no row, no change.
  *
- * After the commit: the user's own `platform_audit_logs` row
- * (`address.support_change.confirm`, ids only), the notice to the old address,
- * and the claim of pending invites for the new one. It ends no session and
- * leaves the password as it is.
+ * After the commit: the notice to the old address and the claim of pending
+ * invites for the new one. It ends no session and leaves the password as it
+ * is.
  */
 export async function confirmSupportChange({
   userId,
@@ -630,9 +654,9 @@ export async function confirmSupportChange({
     outcome = await getPrisma().$transaction(async tx => {
       const row = await findSupportRow(tx, userId);
       if (!row) return { ok: false, reason: 'invalid' } as const;
-      const matched = await tryRow(
+      const matched = await matchLink(
         tx,
-        { id: row.id },
+        row.id,
         supportValue(userId, row.newAddress, token as string),
         'consume'
       );
@@ -660,6 +684,16 @@ export async function confirmSupportChange({
         }
       }
       await burnPendingAddressCodes(userId, tx);
+      await tx.platformAuditLog.create({
+        data: {
+          actor_id: userId,
+          action: 'address.support_change.confirm',
+          target_type: 'user',
+          target_id: userId,
+          classroom_id: null,
+          data: { tool: 'web:address.support_change_confirm' },
+        },
+      });
       return { ok: true, newAddress: row.newAddress, oldAddress: before?.email ?? null } as const;
     });
   } catch (error) {
@@ -668,14 +702,6 @@ export async function confirmSupportChange({
   }
   if (!outcome.ok) return outcome;
 
-  await recordPlatformAudit({
-    actor_id: userId,
-    action: 'address.support_change.confirm',
-    target_type: 'user',
-    target_id: userId,
-    classroom_id: null,
-    data: { tool: 'web:address.support_change_confirm' },
-  });
   const { oldAddress, newAddress } = outcome;
   if (oldAddress && normalize(oldAddress) !== newAddress) {
     try {

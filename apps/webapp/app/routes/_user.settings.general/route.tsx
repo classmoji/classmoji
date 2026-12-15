@@ -23,6 +23,7 @@ import {
   sendAddressChangedNotice,
   sendAddressCode,
 } from '@classmoji/services/address-code';
+import { recordPlatformAudit } from '@classmoji/services/audit';
 import { reportError } from '@classmoji/utils/error-report';
 import { allowEmailChangeStep, EMAIL_CHANGE_LIMIT_MESSAGE } from '~/utils/emailChangeRate.server';
 import { normalizeSchoolId, SCHOOL_ID_MAX_LENGTH } from '~/utils/schoolId';
@@ -66,8 +67,9 @@ const heldByAnotherAccount = async (email: string, userId: string): Promise<bool
  *  - change-email: takes both codes (only the new address's when there is no
  *    verified address yet), uses them up and writes the address;
  *    ClassmojiService.user.update then claims any classroom invite sent to it
- *    (#307). The user's other pending address codes are deleted, and the old
- *    address is told of the change.
+ *    (#307). The user's other pending address codes are deleted, the user's
+ *    own `address.change` platform row is written, and the old address is
+ *    told of the change.
  *  - set-password: add an email+password sign-in to an account that has none
  *    (a Github sign-up). Changing an existing password happens client-side
  *    through better-auth, which checks the current one.
@@ -221,6 +223,15 @@ export const action = async ({ request }: Route.ActionArgs) => {
       }
     );
     await burnPendingAddressCodes(userId);
+    // The person's own row, ids only (never an address).
+    await recordPlatformAudit({
+      actor_id: userId,
+      action: 'address.change',
+      target_type: 'user',
+      target_id: userId,
+      classroom_id: null,
+      data: { tool: 'web:settings.address_change', first_address: !current },
+    });
     if (current) {
       try {
         await sendAddressChangedNotice(current, email);

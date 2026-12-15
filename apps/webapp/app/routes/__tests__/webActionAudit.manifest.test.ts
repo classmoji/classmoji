@@ -17,7 +17,8 @@
  *                         intent calls the service and writes no row itself.
  *   route:<tool>        — the route writes the row itself, through the funnel
  *                         (`addClassroomAuditLog` / `addAuditLog`, or
- *                         `ClassmojiService.audit.record`).
+ *                         `ClassmojiService.audit.record`; `recordPlatformAudit`
+ *                         for a person's own row that names no classroom).
  *   task:<task id>      — a background run writes it, for the actor its
  *                         payload carries (`auditActor(…)`).
  *   exempt:<reason>     — writes no row, for the reason given.
@@ -87,7 +88,7 @@ const ACTIONS: Record<string, Entry> = {
   '_user.settings.general#set-password': OWN_ACCOUNT,
   '_user.settings.general#update-school-id': OWN_ACCOUNT,
   '_user.settings.general#send-code': OWN_ACCOUNT,
-  '_user.settings.general#change-email': OWN_ACCOUNT,
+  '_user.settings.general#change-email': 'route:web:settings.address_change',
   '_user.settings.general#*': REFUSES,
   '_user.settings.notifications#*': 'exempt:own notification preferences',
   'registration#send-code': OWN_ACCOUNT,
@@ -419,7 +420,8 @@ const helperText = (key: string) =>
   WRITER_IN[key] ? stripComments(readFileSync(resolve(REPO_ROOT, WRITER_IN[key]), 'utf8')) : '';
 
 /** The audit funnels a route writes its own row through. */
-const FUNNEL = /(?<![\w$])(?:addClassroomAuditLog|addAuditLog)\s*\(|\baudit\.record\s*\(/;
+const FUNNEL =
+  /(?<![\w$])(?:addClassroomAuditLog|addAuditLog|recordPlatformAudit)\s*\(|\baudit\.record\s*\(/;
 const ACTOR = AUDIT_ACTOR;
 
 const { problemsFor } = createActionAuditChecker({

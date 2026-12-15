@@ -782,7 +782,7 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
       });
     });
 
-    it('opening the link any number of times uses none of its tries; wrong tokens do', async () => {
+    it('neither opening the link nor wrong tokens for its user use it up', async () => {
       const u = await makeUser('sc-opens');
       const link = await issue(u, addr('sc-opens-new'));
       for (let i = 0; i <= svc.ADDRESS_CODE_MAX_TRIES; i++) {
@@ -797,15 +797,54 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
 
       const v = await makeUser('sc-guessed');
       const guessed = await issue(v, addr('sc-guessed-new'));
-      for (let i = 0; i < svc.ADDRESS_CODE_MAX_TRIES; i++) {
-        expect(await svc.describeSupportChange({ userId: v, token: 'x'.repeat(43) })).toMatchObject(
-          { ok: false }
-        );
+      // Someone who knows only the user id, trying tokens on both checks.
+      for (let i = 0; i < svc.ADDRESS_CODE_MAX_TRIES * 2; i++) {
+        expect(await svc.describeSupportChange({ userId: v, token: 'x'.repeat(43) })).toEqual({
+          ok: false,
+          reason: 'invalid',
+        });
+        expect(await svc.confirmSupportChange({ userId: v, token: 'z'.repeat(43) })).toEqual({
+          ok: false,
+          reason: 'invalid',
+        });
       }
+      const [row] = await rowsOf(v);
+      expect(row.attempts).toBe(0);
       expect(await svc.describeSupportChange({ userId: v, token: guessed.token })).toEqual({
-        ok: false,
-        reason: 'invalid',
+        ok: true,
+        newAddress: addr('sc-guessed-new'),
       });
+      expect(await svc.confirmSupportChange({ userId: v, token: guessed.token })).toEqual({
+        ok: true,
+        newAddress: addr('sc-guessed-new'),
+      });
+    });
+
+    it('writes its audit row in the change: a refused row leaves the account and the link as they were', async () => {
+      const u = await makeUser('sc-audit-fail');
+      const link = await issue(u, addr('sc-audit-fail-new'));
+      const name = `it_refuse_confirm_${suite}`.replace(/[^a-z0-9_]/gi, '_');
+      await prisma.$executeRawUnsafe(`
+        CREATE OR REPLACE FUNCTION ${name}() RETURNS trigger AS $$
+        BEGIN RAISE EXCEPTION 'audit write refused'; END $$ LANGUAGE plpgsql`);
+      await prisma.$executeRawUnsafe(`
+        CREATE TRIGGER ${name} BEFORE INSERT ON platform_audit_logs
+        FOR EACH ROW WHEN (NEW.target_id = '${u}')
+        EXECUTE FUNCTION ${name}()`);
+      try {
+        await expect(svc.confirmSupportChange({ userId: u, token: link.token })).rejects.toThrow();
+      } finally {
+        await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON platform_audit_logs`);
+        await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`);
+      }
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: u } })).email).toBe(
+        addr('sc-audit-fail')
+      );
+      expect(await svc.confirmSupportChange({ userId: u, token: link.token })).toEqual({
+        ok: true,
+        newAddress: addr('sc-audit-fail-new'),
+      });
+      expect(await prisma.platformAuditLog.count({ where: { target_id: u } })).toBe(1);
     });
 
     it('is sent only to the new address, with its wording, the token stored only as the HMAC', async () => {

@@ -10,7 +10,8 @@
  *   - an account with no verified address sets its first with the new
  *     address's code only;
  *   - both codes are bound to the asking browser (the send sets the cookie);
- *   - a change deletes the user's other pending codes and mails the old address;
+ *   - a change deletes the user's other pending codes, writes the user's own
+ *     `address.change` platform row (ids only) and mails the old address;
  *   - nothing of it runs while viewing as the user.
  */
 
@@ -30,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   burn: vi.fn(),
   notice: vi.fn(),
   allowEmailChangeStep: vi.fn(),
+  platformAudit: vi.fn(),
 }));
 
 vi.mock('@classmoji/auth/server', () => ({
@@ -47,6 +49,9 @@ vi.mock('@classmoji/database', () => ({
 }));
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: { user: { update: (...a: unknown[]) => mocks.userUpdate(...a) } },
+}));
+vi.mock('@classmoji/services/audit', () => ({
+  recordPlatformAudit: (...a: unknown[]) => mocks.platformAudit(...a),
 }));
 vi.mock('@classmoji/services/address-code', () => ({
   sendAddressCode: (...a: unknown[]) => mocks.sendCode(...a),
@@ -118,6 +123,7 @@ beforeEach(() => {
   mocks.burn.mockResolvedValue(0);
   mocks.notice.mockResolvedValue(undefined);
   mocks.allowEmailChangeStep.mockResolvedValue(true);
+  mocks.platformAudit.mockResolvedValue({ written: true });
 });
 
 describe('settings.general action: send-code', () => {
@@ -209,6 +215,15 @@ describe('settings.general action: change-email with a verified address', () => 
     );
     expect(mocks.burn).toHaveBeenCalledExactlyOnceWith('me');
     expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('old@school.edu', 'new@school.edu');
+    expect(mocks.platformAudit).toHaveBeenCalledExactlyOnceWith({
+      actor_id: 'me',
+      action: 'address.change',
+      target_type: 'user',
+      target_id: 'me',
+      classroom_id: null,
+      data: { tool: 'web:settings.address_change', first_address: false },
+    });
+    expect(JSON.stringify(mocks.platformAudit.mock.calls)).not.toContain('school.edu');
   });
 
   it('is refused without the current address’s code', async () => {
@@ -216,6 +231,7 @@ describe('settings.general action: change-email with a verified address', () => 
     expect(result.error).toMatch(/current address/);
     expect(mocks.userUpdate).not.toHaveBeenCalled();
     expect(mocks.notice).not.toHaveBeenCalled();
+    expect(mocks.platformAudit).not.toHaveBeenCalled();
   });
 
   it('is refused without the new address’s code', async () => {
@@ -273,6 +289,10 @@ describe('settings.general action: change-email without a verified address', () 
     ]);
     expect(mocks.userUpdate).toHaveBeenCalledTimes(1);
     expect(mocks.notice).not.toHaveBeenCalled();
+    expect(mocks.platformAudit.mock.calls[0][0]).toMatchObject({
+      action: 'address.change',
+      data: { tool: 'web:settings.address_change', first_address: true },
+    });
   });
 
   it('is refused with a wrong code', async () => {
