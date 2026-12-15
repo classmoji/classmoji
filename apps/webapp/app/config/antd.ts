@@ -41,17 +41,32 @@ const theme = {
     // body ink (--ink-0). The previous gray-700 (#374151) made the main section
     // read washed-out/gray. antd derives colorText at ~88% opacity, so rendered
     // body text lands around ink-1 rather than pure black.
-    colorTextBase: '#14151a',
+    colorTextBase: 'var(--ink-0)',
     colorBgSolidActive: BRAND,
     // Links read as ink, not as the brand green. antd derives colorLink from
     // colorPrimary, which paints every <a>, Typography.Link and
     // `Button type="link"` green — including plain text that only happens to be
     // a link. Green stays for what it means: primary actions.
+    // colorLink and colorWarning/-Error/-Info stay literal, not var(--token):
+    // confirmed live (getComputedStyle on --ant-color-link/-warning/-error/
+    // -info) that antd always runs these five through its own color-ramp
+    // derivation, even with no `algorithm` flag set — a var() string fails
+    // that math silently and renders near-black (#030303). Every other
+    // token/component override in this file passed the same live check fine.
     colorLink: '#2b2d35', // --ink-1
     colorLinkHover: '#14151a', // --ink-0
     colorLinkActive: '#14151a',
     fontFamily: FONT_SANS,
     boxShadowTertiary: ANTD_V5_BOX_SHADOW_TERTIARY,
+    // Mapped onto the hue system's own documented roles (DESIGN.md: Amber =
+    // warning, Rose/--danger = danger/error, Indigo = informational), not
+    // antd's stock defaults, so Badge/Alert/Result/etc. read consistently
+    // with the rest of the app. Literal hex, not var(--amber-ink) etc. (see
+    // comment above colorLink) — resolved live from each token's current
+    // value; --danger is already the same literal in both modes.
+    colorWarning: '#ca3500', // --amber-ink, light
+    colorError: '#ff4d4f', // --danger
+    colorInfo: '#432dd7', // --indigo-ink, light
   },
   components: {
     Button: {
@@ -60,8 +75,8 @@ const theme = {
       // overrides below, so Button's link colour comes from its own
       // colorPrimary — green — and ignores the global colorLink. Set it here
       // too, or `type="link"` stays green whatever the token says.
-      colorLink: '#2b2d35',
-      colorLinkHover: '#14151a',
+      colorLink: '#2b2d35', // --ink-1 (literal: see token.colorLink above)
+      colorLinkHover: '#14151a', // --ink-0
       colorLinkActive: '#14151a',
       // Primary button styling (green background, white text)
       colorPrimary: PRIMARY,
@@ -75,16 +90,16 @@ const theme = {
       // Default button styling. White rather than a gray tint — clashed
       // with the page's own background (see .btn's --btn-bg in
       // packages/ui-components/styles/tokens.css, kept in sync with this).
-      defaultBg: '#ffffff',
-      defaultColor: '#000000',
-      defaultBorderColor: '#D2D9E0',
+      defaultBg: 'var(--btn-bg)',
+      defaultColor: 'var(--btn-text)',
+      defaultBorderColor: 'var(--btn-border)',
       // Remove box shadow
       primaryShadow: 'none',
       defaultShadow: 'none',
       dangerShadow: 'none',
     },
     Table: {
-      headerBg: '#ffffff',
+      headerBg: 'var(--panel)',
       rowSelectedBg: BRAND_BG,
       rowSelectedHoverBg: BRAND_LIGHT,
       rowHoverBg: '#fafafa',
@@ -130,8 +145,8 @@ const theme = {
     FloatButton: {
       colorPrimary: BRAND,
       colorBgElevated: BRAND,
-      colorText: '#000000',
-      colorTextLightSolid: '#000000',
+      colorText: 'var(--btn-text)',
+      colorTextLightSolid: 'var(--btn-text)',
     },
   },
 };
