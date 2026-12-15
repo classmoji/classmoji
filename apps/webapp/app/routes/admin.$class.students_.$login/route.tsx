@@ -472,7 +472,6 @@ const SchoolIdField = ({ value, editable }: { value: string | null; editable: bo
               setDraft(value ?? '');
               setEditing(true);
             }}
-            important
           >
             Edit
           </TextLink>

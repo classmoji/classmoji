@@ -20,7 +20,7 @@ interface BreadcrumbTrailProps {
   onBack: () => void;
   /** An icon between the Back chevron and the first crumb — the repository/
    * module-detail routes' own convention, pre-dating this component. Omit
-   * for a trail with no leading icon (the original 6 call sites). */
+   * for a trail with no leading icon (the original 5 call sites). */
   icon?: React.ReactNode;
   /** The crumb chain after Back. */
   items: BreadcrumbCrumb[];
@@ -45,7 +45,7 @@ interface BreadcrumbTrailProps {
  * never split into two colors. `admin.$class.repos_.$title`, `admin.$class.
  * modules_.$module` and `admin.$class.repos_.form` later turned out to be a
  * second, near-identical reinvention of this same trail, with a leading
- * icon the original 6 never had — the `icon` prop covers that shape too,
+ * icon the original 5 never had — the `icon` prop covers that shape too,
  * rather than a second component.
  */
 const BreadcrumbTrail = ({

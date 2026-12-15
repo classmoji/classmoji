@@ -3,6 +3,7 @@ import { GITLAB_ANTD_BUTTON } from '~/components/ui/gitlabButton';
 import { useSearchParams } from 'react-router';
 import { Alert, Button, Input } from 'antd';
 import { Button as AppButton } from '@classmoji/ui-components';
+import TextLink from '~/components/ui/links/TextLink';
 import { GithubOutlined } from '@ant-design/icons';
 
 import { requireAuth } from '@classmoji/auth/server';
@@ -172,12 +173,13 @@ const GitLabConnectChooser = ({
       {unknownHost && (
         <p className="text-xs text-ink-3">
           {new URL(unknownHost).host} isn&apos;t connected to Classmoji yet.{' '}
-          <a
+          <TextLink
             href={`/gitlab/setup?host=${encodeURIComponent(unknownHost)}`}
-            className="font-medium text-accent hover:underline"
+            className="font-medium"
+            important
           >
             Set it up
-          </a>
+          </TextLink>
         </p>
       )}
     </div>

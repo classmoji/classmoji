@@ -62,8 +62,11 @@ token/class/utility, never the literal hex, so dark mode comes free.
 - **`--accent`** (and `-hover`) — the brand green, user-configurable per classroom (Tweaks panel).
   Solid accent is for primary actions, active/positive states, and plain text links (`TextLink`,
   Components below); it's never reused as decoration. A row's own name/title (`RowTitleLink`) and
-  nav chrome (`BackButton`, `BackNavLink`, `BreadcrumbTrail`) stay on ink tokens instead — only a
-  genuine stand-alone link uses accent. **Soft variant** (`--accent-soft`/`-soft-2`/`-ink`) has its own
+  nav chrome (`BackButton`, `BackNavLink`) stay on ink tokens instead — only a genuine stand-alone
+  link uses accent. `BreadcrumbTrail`'s own crumbs are the one nav-chrome exception: they render via
+  `TextLink` (accent, underline on hover), the same look as any other in-prose link; its `BackButton`
+  chevron still defaults to ink, overridden to `hover:text-accent` so it matches the crumb beside it.
+  **Soft variant** (`--accent-soft`/`-soft-2`/`-ink`) has its own
   real usage beyond buttons/callouts: `.cm-banner-accent` — it doesn't belong to a content-type
   family below.
 - **Neutral surfaces & text**: `--paper`/`-panel`/`-sidebar`, `--line`/`-2`/`-strong`/`-cool`,

@@ -70,7 +70,7 @@ const TimeZoneSection = ({ current, zones }: TimeZoneSectionProps) => {
             ? 'Students still see dates in their own browser zone on course pages.'
             : 'Not set: Ask Moji uses each student’s browser time zone, and the public schedule uses UTC.'}
           {browserIsOffered && (
-            <TextLink className="block mt-2" onClick={() => setZone(browserOption)} important>
+            <TextLink className="block mt-2" onClick={() => setZone(browserOption)}>
               Use my time zone ({browserOption!.replace(/_/g, ' ')})
             </TextLink>
           )}

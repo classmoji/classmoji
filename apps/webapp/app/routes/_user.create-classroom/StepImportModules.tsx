@@ -235,7 +235,7 @@ const StepImportModules = ({
                     <>
                       <div className="text-gray-500 text-sm">
                         No repositories selected.{' '}
-                        <TextLink onClick={() => setDrawerOpen(true)} important>
+                        <TextLink onClick={() => setDrawerOpen(true)}>
                           Select repositories
                         </TextLink>
                       </div>
