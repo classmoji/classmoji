@@ -45,6 +45,14 @@ const REPO_ROOT = join(__dirname, '../../../..');
 const SEED_SCRIPT = join(REPO_ROOT, 'packages/database/scripts/dev-seed-dashboard-scenarios.js');
 const RESULTS_DIR = join(__dirname, '../../test-results/dashboard-scenarios');
 
+/**
+ * A Vite dev-server HMR artifact from this capture run itself ("Failed to
+ * fetch manifest patches..."), unrelated to the app and not a real error —
+ * excluded here so it never shows up as a flagged console error in the
+ * manifest or the review gallery built from it.
+ */
+const isKnownBenignConsoleError = (text: string) => text.includes('Failed to fetch manifest patches');
+
 type Role = 'owner' | 'teacher' | 'assistant' | 'student';
 
 const ROLE_LOGIN: Record<Role, string> = {
@@ -211,9 +219,13 @@ for (const scenario of SCENARIOS) {
 
       const consoleErrors: string[] = [];
       page.on('console', msg => {
-        if (msg.type() === 'error') consoleErrors.push(msg.text());
+        if (msg.type() === 'error' && !isKnownBenignConsoleError(msg.text())) {
+          consoleErrors.push(msg.text());
+        }
       });
-      page.on('pageerror', err => consoleErrors.push(err.message));
+      page.on('pageerror', err => {
+        if (!isKnownBenignConsoleError(err.message)) consoleErrors.push(err.message);
+      });
 
       await page.goto(
         `/test-login?as=${ROLE_LOGIN[role]}&redirect=${encodeURIComponent(dashboardPath)}`
