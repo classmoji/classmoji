@@ -450,6 +450,24 @@ component-unification plan's own "Decisions needed before code" table:
   (a different idiom — an inset box within the body, not chrome). Verified
   live in both modes against the running dev server. Commit `988da6be1`.
 
+- **Correction, caught by an adversarial review fan-out, 2026-12-15**: the
+  admin danger-token dedupe above was wrong about what `--danger` is for.
+  Kate's actual standing call: `--danger` is `Button`'s danger-variant
+  color alone (a solid-fill button), never a general error/alert color —
+  that role is `rose`/`rose-ink`, already documented (DESIGN.md) and
+  already used for inline `role="alert"` text elsewhere in the app. The
+  dedupe above wrongly pointed all 11 admin occurrences, plus 3 more in
+  `apps/webapp`'s page-import tabs (not mentioned in the original count),
+  at `text-danger` instead. Net effect before this correction: two
+  different reds for the same "error" meaning in one file
+  (`_shell.classrooms_.$slug/route.tsx`'s `rose-*` critical banner next to
+  a `text-danger` alert span). Reverted all 14 call sites to `rose-ink`;
+  dropped the now-unused `--color-danger`/`-danger-hover` Tailwind
+  exposure in `theme.css` (`.btn-danger` itself reads `--danger` directly,
+  never through that utility, so nothing legitimate used it). `--danger`/
+  `--danger-hover` and `.btn-danger` itself are untouched. Commit
+  `b324cbf22`.
+
 Everything else in Sections C and D is **logged, not executed** — the
 volume (334 files, thousands of occurrences; 6 separate hash-palette
 systems; a 497-line antd duplication surface) is well past what "bundle
@@ -526,8 +544,16 @@ backlog is sized for several independent future branches, not one:
    *not* the page-comments subsystem's or the Forms feature's own
    literal-blue-link families, both already flagged separately and left
    alone here, still open from button-unification's scope boundary.
-4. `chore/ui-color-categorical-palette` — consolidate the 6 hash-to-color
-   implementations (Section D) into one shared, token-driven utility.
+4. ~~`chore/ui-color-categorical-palette`~~ — **done, 2026-12-15**: PR
+   [#1227](https://github.com/classmoji/classmoji/pull/1227), stacked on
+   this PR. Consolidated the 6 hash-to-color implementations (Section D)
+   onto one shared hue list/hash in `@classmoji/utils` plus new `--cat-*`
+   tokens; `apps/slides`/`apps/pages` share only the hash function (Service
+   Isolation keeps their own literal values); `packages/collab`'s palette
+   now sources from the same 6 hues (10 → 6 colors). Known blocker before
+   merge: `packages/collab`'s new `@classmoji/utils` dependency needs a
+   maintainer to regenerate `package-lock.json` (no `ai-agent` submodule
+   access in that session).
 5. `chore/ui-color-quiz-chat` — the quiz-chat subsystem's inline-hex,
    manual dark-mode branching (Section C, 55 of 69 inline-style usages).
 6. `chore/ui-color-antd-sync` — decide and build the antd-config
