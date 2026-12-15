@@ -37,6 +37,11 @@ vi.mock('@classmoji/database', () => ({
       },
     },
     assignment: { count: async () => 2 },
+    // Its launch sessions (and their users' epochs) go before the cascade.
+    $executeRaw: async () => {
+      order.push('sessions');
+      return 0;
+    },
     platformAuditLog: {
       create: (...a: unknown[]) => {
         order.push('record');
@@ -79,13 +84,13 @@ describe('classroom deleteById', () => {
   it('purges the media prefix before the row cascade', async () => {
     await deleteById(CLASSROOM_ID, BY);
     expect(purgeClassroomMedia).toHaveBeenCalledWith(CLASSROOM_ID);
-    expect(order).toEqual(['purge', 'count', 'delete', 'record']);
+    expect(order).toEqual(['purge', 'count', 'sessions', 'delete', 'record']);
   });
 
   it('records the deletion once, with it in one transaction, with counts taken before it', async () => {
     await expect(deleteById(CLASSROOM_ID, BY)).resolves.toMatchObject({ id: CLASSROOM_ID });
     // With a limit long enough for a large classroom's cascade, not Prisma's 5 s.
-    expect(transaction).toHaveBeenCalledExactlyOnceWith(2, { maxWait: 10_000, timeout: 600_000 });
+    expect(transaction).toHaveBeenCalledExactlyOnceWith(3, { maxWait: 10_000, timeout: 600_000 });
     expect(platformAuditCreate).toHaveBeenCalledTimes(1);
     expect(platformAuditCreate).toHaveBeenCalledWith({
       data: {

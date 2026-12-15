@@ -10,7 +10,12 @@
  *   - changing a password with "sign out other sessions" signs out the other
  *     browser's cached session, and the browser that changed it stays in;
  *   - an unverified account's reset (sign-up over an unconfirmed address)
- *     ends its sessions and their cached copies.
+ *     ends its sessions and their cached copies;
+ *   - each revoke endpoint (/revoke-session, /revoke-sessions,
+ *     /revoke-other-sessions), a password reset and a ban sign out the
+ *     cached copies they end;
+ *   - an LTI event (a course link switched off, rejected, or a classroom
+ *     deleted) signs out the cached copy of a session under it.
  *
  * Every app reads sessions through `auth.api.getSession` (webapp, pages,
  * slides, admin, collab), so this covers them all.
@@ -117,6 +122,156 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
     await db.account.updateMany({
       where: { user_id: userId, provider_id: 'credential' },
       data: { password: await hashPassword(PASSWORD) },
+    });
+  });
+  const restorePassword = async () =>
+    db.account.updateMany({
+      where: { user_id: userId, provider_id: 'credential' },
+      data: { password: await hashPassword(PASSWORD) },
+    });
+
+  const asBrowser = (cookie: string) => new Headers({ cookie, origin: process.env.WEBAPP_URL! });
+
+  it('/revoke-other-sessions signs out the other browser; the asking one stays in', async () => {
+    const other = await signIn();
+    const mine = await signIn();
+    await auth.api.revokeOtherSessions({ headers: asBrowser(mine) });
+    expect(await sessionFor(other)).toBeNull();
+    expect((await sessionFor(mine))?.user.id).toBe(userId);
+  });
+
+  it('/revoke-sessions signs out every cached copy', async () => {
+    const other = await signIn();
+    const mine = await signIn();
+    await auth.api.revokeSessions({ headers: asBrowser(mine) });
+    expect(await sessionFor(other)).toBeNull();
+    expect(await sessionFor(mine)).toBeNull();
+  });
+
+  it('/revoke-session signs out the one it names', async () => {
+    const other = await signIn();
+    const mine = await signIn();
+    const token = (await sessionFor(other))!.session.token;
+    await auth.api.revokeSession({ body: { token }, headers: asBrowser(mine) });
+    expect(await sessionFor(other)).toBeNull();
+    expect((await sessionFor(mine))?.user.id).toBe(userId);
+  });
+
+  it('a password reset signs out every cached copy', async () => {
+    const other = await signIn();
+    const ctx = await auth.$context;
+    const token = `epoch-reset-${Date.now()}`;
+    await ctx.internalAdapter.createVerificationValue({
+      identifier: `reset-password:${token}`,
+      value: userId,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await auth.api.resetPassword({ body: { token, newPassword: 'epoch-password-789' } });
+    expect(await sessionFor(other)).toBeNull();
+    await restorePassword();
+  });
+
+  it('a ban signs out every cached copy once its sessions are deleted', async () => {
+    const other = await signIn();
+    const ctx = await auth.$context;
+    await ctx.internalAdapter.updateUser(userId, { banned: true });
+    await db.session.deleteMany({ where: { user_id: userId } });
+    expect(await sessionFor(other)).toBeNull();
+    await db.user.update({ where: { id: userId }, data: { banned: false } });
+  });
+
+  describe('LTI events', async () => {
+    const lti = await import('@classmoji/services/lti');
+    const suite = `epoch${Date.now().toString(36)}`;
+    const ids = { org: '', classroom: '', platform: '', install: '' };
+
+    beforeAll(async () => {
+      ids.org = (
+        await db.gitOrganization.create({
+          data: { provider: 'GITHUB', provider_id: suite, login: `org-${suite}` },
+        })
+      ).id;
+      ids.platform = (
+        await db.ltiPlatform.create({
+          data: {
+            name: suite,
+            issuer: `https://${suite}.lms.example.com`,
+            auth_url: `https://${suite}.lms.example.com/auth`,
+            keys_url: `https://${suite}.lms.example.com/jwks`,
+            token_url: `https://${suite}.lms.example.com/token`,
+            api_origin: `https://${suite}.lms.example.com`,
+            kind: 'other',
+          },
+        })
+      ).id;
+      ids.install = (
+        await db.ltiInstall.create({
+          data: {
+            platform_id: ids.platform,
+            client_id: suite,
+            deployment_id: 'dep',
+            registered_by: userId,
+          },
+        })
+      ).id;
+    });
+
+    afterAll(async () => {
+      await db.ltiInstall.deleteMany({ where: { platform_id: ids.platform } });
+      await db.ltiPlatform.deleteMany({ where: { id: ids.platform } });
+      await db.classroom.deleteMany({ where: { git_org_id: ids.org } });
+      await db.gitOrganization.deleteMany({ where: { id: ids.org } });
+      await db.platformAuditLog.deleteMany({ where: { actor_id: userId } });
+    });
+
+    /** A classroom with a pending course link, and a cached session under it. */
+    async function sessionUnderLink(tag: string) {
+      const classroom = await db.classroom.create({
+        data: {
+          slug: `${tag}-${suite}`,
+          git_org_id: ids.org,
+          name: tag,
+          content_namespace: `${tag}-${suite}`,
+          content_repo: `content-${tag}-${suite}`,
+        },
+      });
+      const link = await db.ltiCourseLink.create({
+        data: {
+          install_id: ids.install,
+          platform_id: ids.platform,
+          course_key: `${tag}-${suite}`,
+          classroom_id: classroom.id,
+          learner_accounts: 'lms_only',
+          bound_by: userId,
+        },
+      });
+      const cookie = await signIn();
+      const token = (await sessionFor(cookie))!.session.token;
+      await db.session.update({
+        where: { token },
+        data: { lti_classroom_id: classroom.id, lti_course_link_id: link.id },
+      });
+      return { cookie, classroom, link };
+    }
+
+    it('a course link switched off', async () => {
+      const { cookie, link } = await sessionUnderLink('off');
+      expect((await sessionFor(cookie))?.user.id).toBe(userId);
+      await lti.setCourseLinkDisabled(link.id, true);
+      expect(await sessionFor(cookie)).toBeNull();
+    });
+
+    it('a course link rejected', async () => {
+      const { cookie, link } = await sessionUnderLink('reject');
+      await lti.rejectCourseLink(link.id);
+      expect(await sessionFor(cookie)).toBeNull();
+    });
+
+    it('a classroom deleted', async () => {
+      const { cookie, classroom } = await sessionUnderLink('gone');
+      const { deleteById } = await import('@classmoji/services/classroom');
+      await deleteById(classroom.id, { actorId: userId });
+      expect(await sessionFor(cookie)).toBeNull();
     });
   });
 });

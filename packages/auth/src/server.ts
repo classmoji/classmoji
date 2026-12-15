@@ -1341,13 +1341,39 @@ interface AfterHookContext {
  * `hooks.after`, once an endpoint has answered:
  *   - a password change that signs out the user's other sessions also ends
  *     their app connections (revokeOAuthGrants);
+ *   - a revoke of one, several or the other sessions bumps the user's session
+ *     epoch (bumpEpochAfterRevoke);
  *   - an approved app connection writes its audit row (recordConsentGrant).
  * A before-hook refusal ends the request before either runs (better-auth
  * 1.7.18 api/dispatch.mjs, `dispatchAuthEndpoint`).
  */
 async function applyAfterHookRules(ctx: AfterHookContext): Promise<void> {
   if (ctx.path === "/change-password") return endGrantsAfterPasswordChange(ctx);
+  if (ctx.path && SESSION_REVOKE_PATHS.has(ctx.path))
+    return bumpEpochAfterRevoke(ctx);
   if (ctx.path === OAUTH_CONSENT_PATH) return recordConsentGrant(ctx);
+}
+
+/** better-auth's endpoints that delete some of the signed-in user's sessions. */
+export const SESSION_REVOKE_PATHS: ReadonlySet<string> = new Set([
+  "/revoke-session",
+  "/revoke-sessions",
+  "/revoke-other-sessions",
+]);
+
+/**
+ * A revoke that succeeded deleted session rows of the signed-in user: their
+ * epoch moves, so no cookie cache of an ended session is read again. The
+ * session that asked reads its row once and is cached again.
+ */
+async function bumpEpochAfterRevoke(ctx: AfterHookContext): Promise<void> {
+  if (ctx.context.returned === undefined || isAPIError(ctx.context.returned))
+    return;
+  const userId = (
+    ctx.context.session as { user?: { id?: unknown } } | null | undefined
+  )?.user?.id;
+  if (!userId) return;
+  await bumpSessionEpoch(String(userId));
 }
 
 /** A password change with `revokeOtherSessions` that succeeded ends the user's app connections. */
@@ -1980,9 +2006,9 @@ export const auth = betterAuth({
    *
    * One part: BEFORE_HOOK_RULES, in order, each rule on the paths it lists.
    *
-   * `after` (applyAfterHookRules) acts on two paths only: /change-password
-   * (ending app connections) and /oauth2/consent (the audit row of an
-   * approved connection).
+   * `after` (applyAfterHookRules) acts on a few paths only: /change-password
+   * (ending app connections), the three session revokes (the session epoch)
+   * and /oauth2/consent (the audit row of an approved connection).
    */
   hooks: {
     before: createAuthMiddleware(async (ctx) =>

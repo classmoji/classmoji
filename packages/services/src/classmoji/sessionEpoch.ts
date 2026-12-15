@@ -8,9 +8,11 @@
  * cache is read from the database on its next request, and finds no row.
  *
  * The events: a password reset, a password change that signs out the other
- * sessions, a ban, an unconfirmed sign-up's reset of an unverified account,
- * and each LTI change that ends launch sessions (a course link unbound or
- * switched off, an install or platform switched off).
+ * sessions, a revoke of one, several or the other sessions, a ban, an
+ * unconfirmed sign-up's reset of an unverified account, and each change that
+ * ends launch sessions (a course link unbound, rejected, deleted by another
+ * link's approval or switched off, an install or platform switched off, a
+ * classroom deleted).
  */
 
 import getPrisma from '@classmoji/database';
@@ -47,3 +49,22 @@ export async function readSessionEpoch(
   // A user with no row has no live session: a version no cookie carries.
   return row ? `e${row.session_epoch}` : 'none';
 }
+
+/**
+ * Ends every launch session in a classroom (by its classroom or one of its
+ * course links) and bumps those users' epochs, in ONE statement, so it can sit
+ * in a batch transaction before the classroom's delete (whose cascade would
+ * otherwise remove the rows with no bump).
+ */
+export const endClassroomLaunchSessions = (
+  classroomId: string,
+  db: Pick<ReturnType<typeof getPrisma>, '$executeRaw'> = getPrisma()
+) => db.$executeRaw`
+  WITH ended AS (
+    DELETE FROM sessions
+    WHERE lti_classroom_id = ${classroomId}
+       OR lti_course_link_id IN (SELECT id FROM lti_course_links WHERE classroom_id = ${classroomId})
+    RETURNING user_id
+  )
+  UPDATE users SET session_epoch = session_epoch + 1
+  WHERE id IN (SELECT user_id FROM ended)`;
