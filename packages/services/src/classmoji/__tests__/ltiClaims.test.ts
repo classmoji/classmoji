@@ -102,21 +102,35 @@ describe('readLaunchClaims: each check failing on its own', () => {
     });
   });
 
-  it('caps every carried field', () => {
+  it('caps every carried field that is not a key', () => {
     const long = 'x'.repeat(5000);
     const claims = read('other', {
-      sub: long,
       name: long,
       email: long,
-      [CLAIM.context]: { id: long, title: long },
+      [CLAIM.context]: { id: 'course-1', title: long },
       [CLAIM.custom]: { page: long },
     });
     if ('refused' in claims) throw new Error('refused');
-    expect(claims.sub).toHaveLength(255);
     expect(claims.name).toHaveLength(200);
     expect(claims.email).toHaveLength(320);
-    expect(claims.contextId).toHaveLength(255);
+    expect(claims.contextTitle).toHaveLength(200);
     expect(claims.custom.page).toHaveLength(255);
+  });
+
+  // MUTATION: cut a key to 255 characters instead of refusing it → two LMS
+  // users (or courses) sharing their first 255 characters become one.
+  it('refuses a key past 255 characters rather than cutting it', () => {
+    const long = 'x'.repeat(256);
+    const exact = 'x'.repeat(255);
+    for (const kind of ['canvas', 'coursera', 'other'] as const) {
+      expect(read(kind, { sub: long })).toEqual({ refused: 'key_too_long' });
+      expect(read(kind, { [CLAIM.context]: { id: long } })).toEqual({ refused: 'key_too_long' });
+      expect(read(kind, { [CLAIM.deploymentId]: long })).toEqual({ refused: 'key_too_long' });
+      expect(read(kind, { sub: exact })).toMatchObject({ sub: exact });
+    }
+    expect(read('other', { [CLAIM.toolPlatform]: { guid: long } }, true)).toEqual({
+      refused: 'key_too_long',
+    });
   });
 });
 
@@ -173,7 +187,12 @@ describe('roles', () => {
       'http://purl.imsglobal.org/vocab/lis/v2/system/person#User',
       'http://purl.imsglobal.org/vocab/lis/v2/system/person#Administrator',
     ]);
-    expect(roles).toEqual({ context: [], teachingAssistant: false, testUser: false });
+    expect(roles).toEqual({
+      context: [],
+      teachingAssistant: false,
+      instructorSubRole: false,
+      testUser: false,
+    });
   });
 
   it('fail a suffix match', () => {
@@ -186,8 +205,16 @@ describe('roles', () => {
       'Instructor#Learner',
       'evil#TestUser',
       'https://evil.example/membership/Instructor#TeachingAssistant',
+      'https://evil.example/vocab/lis/v2/membership/Instructor#Grader',
+      'http://purl.imsglobal.org/vocab/lis/v2/membership/Instructor#',
+      'Instructor#Grader',
     ]);
-    expect(roles).toEqual({ context: [], teachingAssistant: false, testUser: false });
+    expect(roles).toEqual({
+      context: [],
+      teachingAssistant: false,
+      instructorSubRole: false,
+      testUser: false,
+    });
   });
 
   it('a Learner launch has #Learner and no other context role or the TA sub-role', () => {
@@ -207,10 +234,19 @@ describe('roles', () => {
     expect(isLearnerLaunch(readRoles([]))).toBe(false);
   });
 
-  it('a principal instructor has Instructor or Administrator and not the TA sub-role', () => {
+  // MUTATION: exclude only the TeachingAssistant sub-role → a Grader proves an install.
+  it('a principal instructor has Instructor or Administrator and no Instructor sub-role', () => {
     expect(isPrincipalInstructor(readRoles([`${MEMBERSHIP}Instructor`]))).toBe(true);
     expect(isPrincipalInstructor(readRoles([`${MEMBERSHIP}Administrator`]))).toBe(true);
     expect(isPrincipalInstructor(readRoles([`${MEMBERSHIP}Instructor`, TA]))).toBe(false);
+    for (const sub of ['Grader', 'Guest', 'Lecturer', 'PrimaryInstructor', 'ExternalInstructor']) {
+      const role = `http://purl.imsglobal.org/vocab/lis/v2/membership/Instructor#${sub}`;
+      expect(readRoles([role])).toMatchObject({ instructorSubRole: true, teachingAssistant: false });
+      expect(isPrincipalInstructor(readRoles([`${MEMBERSHIP}Instructor`, role]))).toBe(false);
+      expect(isPrincipalInstructor(readRoles([`${MEMBERSHIP}Administrator`, role]))).toBe(false);
+      // A Learner holding an Instructor sub-role is no Learner launch.
+      expect(isLearnerLaunch(readRoles([`${MEMBERSHIP}Learner`, role]))).toBe(false);
+    }
     expect(isPrincipalInstructor(readRoles([`${MEMBERSHIP}ContentDeveloper`]))).toBe(false);
     expect(
       isPrincipalInstructor(

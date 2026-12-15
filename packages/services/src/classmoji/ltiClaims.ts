@@ -24,8 +24,9 @@ export const CLAIM = {
 } as const;
 
 const MEMBERSHIP = 'http://purl.imsglobal.org/vocab/lis/v2/membership#';
-const TA_SUB_ROLE =
-  'http://purl.imsglobal.org/vocab/lis/v2/membership/Instructor#TeachingAssistant';
+/** Every Instructor sub-role's URI starts with this (TeachingAssistant, Grader, Lecturer…). */
+const INSTRUCTOR_SUB_ROLE = 'http://purl.imsglobal.org/vocab/lis/v2/membership/Instructor#';
+const TA_SUB_ROLE = `${INSTRUCTOR_SUB_ROLE}TeachingAssistant`;
 const TEST_USER = 'http://purl.imsglobal.org/vocab/lti/system/person#TestUser';
 
 /** The context roles that count, by their short name. */
@@ -43,6 +44,8 @@ export interface LaunchRoles {
   context: ContextRole[];
   /** The Instructor sub-role TeachingAssistant. */
   teachingAssistant: boolean;
+  /** Any Instructor sub-role (`…/membership/Instructor#<name>`), TeachingAssistant included. */
+  instructorSubRole: boolean;
   /** The system role TestUser (only a course's fake student has it). */
   testUser: boolean;
 }
@@ -56,27 +59,30 @@ export function readRoles(value: unknown): LaunchRoles {
   const roles = Array.isArray(value) ? value.filter((r): r is string => typeof r === 'string') : [];
   const context = new Set<ContextRole>();
   let teachingAssistant = false;
+  let instructorSubRole = false;
   let testUser = false;
   for (const role of roles.slice(0, 100)) {
-    if (role === TA_SUB_ROLE) teachingAssistant = true;
-    else if (role === TEST_USER) testUser = true;
+    if (role.startsWith(INSTRUCTOR_SUB_ROLE) && role.length > INSTRUCTOR_SUB_ROLE.length) {
+      instructorSubRole = true;
+      if (role === TA_SUB_ROLE) teachingAssistant = true;
+    } else if (role === TEST_USER) testUser = true;
     else {
       for (const name of CONTEXT_ROLES) {
         if (role === `${MEMBERSHIP}${name}` || role === name) context.add(name);
       }
     }
   }
-  return { context: [...context], teachingAssistant, testUser };
+  return { context: [...context], teachingAssistant, instructorSubRole, testUser };
 }
 
-/** A Learner launch: `#Learner` and no other context role (no TA sub-role either). */
+/** A Learner launch: `#Learner` and no other context role (no Instructor sub-role either). */
 export const isLearnerLaunch = (roles: LaunchRoles) =>
-  roles.context.length === 1 && roles.context[0] === 'Learner' && !roles.teachingAssistant;
+  roles.context.length === 1 && roles.context[0] === 'Learner' && !roles.instructorSubRole;
 
-/** A principal Instructor or Administrator, without the Instructor sub-role TA. */
+/** A principal Instructor or Administrator: with no Instructor sub-role. */
 export const isPrincipalInstructor = (roles: LaunchRoles) =>
   (roles.context.includes('Instructor') || roles.context.includes('Administrator')) &&
-  !roles.teachingAssistant;
+  !roles.instructorSubRole;
 
 /** What a Canvas launch's act-as field is when no one is acting as anyone. */
 export const CANVAS_MASQUERADING_UNEXPANDED = '$Canvas.masqueradingUser.userId';
@@ -101,6 +107,16 @@ export function productFamilyMatches(kind: LtiPlatformKind, code: unknown): bool
 
 const text = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.length > 0 ? value.slice(0, max) : null;
+
+/**
+ * A key the launch is looked up by (`sub`, `context.id`, the deployment id,
+ * the tenant guid): the value whole, or `'too_long'` past `max`. Never cut,
+ * since two values sharing their first `max` characters would name one key.
+ */
+const keyText = (value: unknown, max: number): string | null | 'too_long' => {
+  if (typeof value !== 'string' || value.length === 0) return null;
+  return value.length > max ? 'too_long' : value;
+};
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -145,7 +161,8 @@ export type ClaimRefusal =
   | 'no_deployment'
   | 'product_family'
   | 'act_as'
-  | 'no_tenant';
+  | 'no_tenant'
+  | 'key_too_long';
 
 /**
  * The course key: `context.id`, except on a `coursera` platform, whose
@@ -182,13 +199,16 @@ export function readLaunchClaims(
   if (payload[CLAIM.messageType] !== 'LtiResourceLinkRequest') return { refused: 'bad_message' };
   if (payload[CLAIM.version] !== '1.3.0') return { refused: 'bad_version' };
   if (payload[CLAIM.targetLinkUri] !== launchUrl) return { refused: 'bad_target' };
-  const sub = text(payload.sub, 255);
+  const sub = keyText(payload.sub, 255);
   if (!sub) return { refused: 'no_sub' };
   const context = record(payload[CLAIM.context]);
-  const contextId = text(context.id, 255);
+  const contextId = keyText(context.id, 255);
   if (!contextId) return { refused: 'no_context' };
-  const deploymentId = text(payload[CLAIM.deploymentId], 255);
+  const deploymentId = keyText(payload[CLAIM.deploymentId], 255);
   if (!deploymentId) return { refused: 'no_deployment' };
+  if (sub === 'too_long' || contextId === 'too_long' || deploymentId === 'too_long') {
+    return { refused: 'key_too_long' };
+  }
 
   const toolPlatform = record(payload[CLAIM.toolPlatform]);
   if (!productFamilyMatches(platform.kind, toolPlatform.product_family_code)) {
@@ -213,7 +233,9 @@ export function readLaunchClaims(
   let tenant: string | null = null;
   if (platform.multi_tenant) {
     // Canvas: the host of the signed return URL, never Origin or Referer.
-    tenant = platform.kind === 'canvas' ? returnHost : text(toolPlatform.guid, 255);
+    const guid = platform.kind === 'canvas' ? returnHost : keyText(toolPlatform.guid, 255);
+    if (guid === 'too_long') return { refused: 'key_too_long' };
+    tenant = guid;
     if (!tenant) return { refused: 'no_tenant' };
   }
 
