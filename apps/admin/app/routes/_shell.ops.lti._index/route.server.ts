@@ -101,7 +101,7 @@ export async function ltiPlatformsAction({ request }: ActionFunctionArgs) {
   const row = (
     action: PlatformAuditEntry['action'],
     targetId: string,
-    data: Record<string, string | boolean | string[]>
+    data: Record<string, string | number | boolean | string[]>
   ) => platformAuditRow({ actorId: admin.id, action, targetType: 'lti_platform', targetId, data });
 
   try {
@@ -133,8 +133,11 @@ export async function ltiPlatformsAction({ request }: ActionFunctionArgs) {
             kind: next.kind,
             multi_tenant: next.multi_tenant,
             changed: [...changed],
+            unapproved_count: result.unapprovedCount,
             unapproved_installs: result.unapprovedInstalls,
+            moved_count: result.movedCount,
             moved_installs: result.movedInstalls,
+            ended_session_users: result.endedSessionUsers,
           }),
       });
       return { ok: true, intent, replayReset };

@@ -109,7 +109,14 @@ const call = (fn: Handler, path: string, fields?: Record<string, string>, method
 const rowFor = (fn: ReturnType<typeof vi.fn>) => {
   const audit = fn.mock.calls[0].at(-1).audit;
   return typeof audit === 'function'
-    ? audit({ replayReset: false, unapprovedInstalls: ['inst-1'], movedInstalls: [] })
+    ? audit({
+        replayReset: false,
+        unapprovedCount: 1,
+        unapprovedInstalls: ['inst-1'],
+        movedCount: 0,
+        movedInstalls: [],
+        endedSessionUsers: 0,
+      })
     : audit;
 };
 
@@ -326,8 +333,11 @@ describe('platforms', () => {
         kind: 'other',
         multi_tenant: false,
         changed: ['auth_url'],
+        unapproved_count: 1,
         unapproved_installs: ['inst-1'],
+        moved_count: 0,
         moved_installs: [],
+        ended_session_users: 0,
       },
     });
   });

@@ -4,15 +4,17 @@
  *     reads the keys URL first and writes nothing unless it answers a key set
  *     with an RSA signing key; an edit clears its installs' approval, moves
  *     proven installs' API origin and token URL (a host pattern completed by
- *     the pinned host, none when it no longer fits) and the stamp caches are
- *     kept under, and clears the replay check only for the issuer or auth
- *     URL; the kind is frozen once an install is proven;
+ *     the pinned host, none when it no longer fits) in one statement, naming
+ *     a bounded number of them, and the stamp caches are kept under, clears
+ *     the replay check only for the issuer or auth URL, and ends the
+ *     platform's launch sessions only for the issuer, auth URL or keys URL;
+ *     the kind is frozen once an install is proven;
  *   - installs: several owners may register one; one owner's repeat is the
  *     same row; refused once proven; the pending caps per owner and per
  *     address; the address stored only as a keyed hash; approval needs the
  *     proof launch, the replay check, and the install and platform switched
- *     on; an owner withdraws only their own install, and only before its
- *     proof launch, with their row;
+ *     on; an owner withdraws only their own install, only before its proof
+ *     launch and while it is switched on, with their row;
  *   - course links: approval under the mode rules (classroom mode set once,
  *     a pending sibling with the other mode refuses, `classmoji` refused
  *     while `LTI_CLASSMOJI_ACCOUNTS_READY` is off; refused while the link,
@@ -369,8 +371,11 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       );
       expect(result).toEqual({
         replayReset: false,
+        movedCount: 1,
         movedInstalls: [proven.id],
+        unapprovedCount: 1,
         unapprovedInstalls: [proven.id],
+        endedSessionUsers: 0,
       });
       const after = await db.ltiInstall.findUniqueOrThrow({ where: { id: proven.id } });
       expect(after).toMatchObject({
@@ -443,6 +448,116 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       expect(
         (await db.ltiInstall.findUniqueOrThrow({ where: { id: tenant.id } })).api_origin
       ).toBeNull();
+    });
+
+    it('ends the platform’s launch sessions for an issuer, auth URL or keys URL edit only', async () => {
+      const proven = await db.ltiInstall.findFirstOrThrow({
+        where: { platform_id: ids.platform, proven_at: { not: null } },
+      });
+      const link = await db.ltiCourseLink.create({
+        data: {
+          install_id: proven.id,
+          platform_id: ids.platform,
+          course_key: `edit-${suite}`,
+          classroom_id: ids.classX,
+          learner_accounts: 'lms_only',
+          bound_by: ids.ownerA,
+        },
+      });
+      const token = `edit-session-${suite}`;
+      await db.session.create({
+        data: {
+          id: `edit-session-${suite}`,
+          user_id: ids.ownerB,
+          token,
+          expires_at: new Date(Date.now() + 60 * 60 * 1000),
+          lti_classroom_id: ids.classX,
+          lti_course_link_id: link.id,
+        },
+      });
+      const epoch = async () =>
+        (await db.user.findUniqueOrThrow({ where: { id: ids.ownerB } })).session_epoch;
+      const asInput = async (over: Partial<Parameters<typeof lti.createPlatform>[0]>) => {
+        const row = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
+        return {
+          name: row.name,
+          issuer: row.issuer,
+          auth_url: row.auth_url,
+          keys_url: row.keys_url,
+          token_url: row.token_url,
+          api_origin: row.api_origin,
+          multi_tenant: row.multi_tenant,
+          kind: row.kind,
+          ...over,
+        };
+      };
+      try {
+        const before = await epoch();
+        const kept = await lti.updatePlatform(
+          ids.platform,
+          await asInput({
+            token_url: `https://${suite}.lms.example.com/token3`,
+            api_origin: `https://${suite}.lms.example.com`,
+          })
+        );
+        expect(kept.endedSessionUsers).toBe(0);
+        expect(await db.session.count({ where: { token } })).toBe(1);
+        expect(await epoch()).toBe(before);
+        const ended = await lti.updatePlatform(
+          ids.platform,
+          await asInput({ keys_url: `https://${suite}.lms.example.com/jwks2` })
+        );
+        expect(ended.endedSessionUsers).toBe(1);
+        expect(await db.session.count({ where: { token } })).toBe(0);
+        expect(await epoch()).toBe(before + 1);
+      } finally {
+        await db.session.deleteMany({ where: { token } });
+        await db.ltiCourseLink.delete({ where: { id: link.id } });
+      }
+    });
+
+    it('moves many installs in one edit and names a bounded number of them', async () => {
+      const many = await lti.createPlatform(
+        platformInput({ name: `Many ${suite}`, issuer: `https://many-${suite}.example.com` })
+      );
+      const count = lti.PLATFORM_EDIT_AUDIT_IDS + 2;
+      await db.ltiInstall.createMany({
+        data: Array.from({ length: count }, (_, i) => ({
+          platform_id: many.id,
+          client_id: `many-${i}`,
+          deployment_id: 'dep',
+          registered_by: ids.ownerA,
+          proven_at: new Date(),
+          approved_at: new Date(),
+          api_origin: `https://${suite}.lms.example.com`,
+          token_url: platformInput().token_url,
+        })),
+      });
+      try {
+        const result = await lti.updatePlatform(
+          many.id,
+          platformInput({
+            name: `Many ${suite}`,
+            issuer: `https://many-${suite}.example.com`,
+            token_url: `https://${suite}.lms.example.com/token-many`,
+          })
+        );
+        expect(result).toMatchObject({ movedCount: count, unapprovedCount: count });
+        expect(result.movedInstalls).toHaveLength(lti.PLATFORM_EDIT_AUDIT_IDS);
+        expect(result.unapprovedInstalls).toHaveLength(lti.PLATFORM_EDIT_AUDIT_IDS);
+        expect(
+          await db.ltiInstall.count({
+            where: {
+              platform_id: many.id,
+              token_url: `https://${suite}.lms.example.com/token-many`,
+              approved_at: null,
+            },
+          })
+        ).toBe(count);
+      } finally {
+        await db.ltiInstall.deleteMany({ where: { platform_id: many.id } });
+        await db.ltiPlatform.delete({ where: { id: many.id } });
+      }
     });
 
     it('approval refuses an install or platform that is switched off', async () => {

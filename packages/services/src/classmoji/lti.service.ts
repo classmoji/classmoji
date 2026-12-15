@@ -408,13 +408,22 @@ export async function createPlatform(
   return withPlatformAudit(db.ltiPlatform.create({ data: { id, ...data } }), audit?.(id), db);
 }
 
+/** The most install ids a platform edit names in its audit row (counts are always whole). */
+export const PLATFORM_EDIT_AUDIT_IDS = 20;
+
 /** What a platform edit changed beyond the platform row. */
 export interface PlatformEditResult {
   replayReset: boolean;
-  /** Installs whose approval it cleared (an admin approves them again). */
+  /** How many installs' approval it cleared (an admin approves them again). */
+  unapprovedCount: number;
+  /** The first PLATFORM_EDIT_AUDIT_IDS of them, by id. */
   unapprovedInstalls: string[];
-  /** Proven installs whose API origin or token URL it moved. */
+  /** How many proven installs' API origin or token URL it moved. */
+  movedCount: number;
+  /** The first PLATFORM_EDIT_AUDIT_IDS of them, by id. */
   movedInstalls: string[];
+  /** How many users' launch sessions it ended (an issuer, auth URL or keys URL change). */
+  endedSessionUsers: number;
 }
 
 /** The host an install was pinned to at its proof launch (the signed return URL's host). */
@@ -426,15 +435,22 @@ function pinnedHost(install: { api_origin: string | null; proof_launch: Prisma.J
 
 /**
  * Edits a platform, once its keys URL answers a key set (`probePlatformKeys`).
- * In one transaction with its platform row:
- *   - every proven install's API origin and token URL follow the platform's
- *     (a host pattern completed by the install's pinned host; null when that
- *     host no longer fits it), so a launch and a grade post read the new ones;
+ * In one transaction with its platform row, which it locks first (an install's
+ * proof launch reads the row under a share lock, so it proves under the
+ * platform before the edit or after it, never between):
+ *   - its installs are locked, by id; every proven one's API origin and token
+ *     URL follow the platform's (a host pattern completed by the install's
+ *     pinned host; null when that host no longer fits it), in one statement,
+ *     so a launch and a grade post read the new ones;
  *   - every install's approval is cleared (an admin approves them again);
  *   - the replay check is cleared when the issuer or auth URL changes;
+ *   - a change of the issuer, auth URL or keys URL ends the platform's launch
+ *     sessions (`endLaunchSessions`): they were opened under what it replaces;
+ *     a change of the API origin or token URL alone ends none;
  *   - the platform's `updated_at` moves, which is the stamp every process
  *     compares its cached keys and access tokens against (`platformStamp`):
  *     what was cached before the edit is not used after it.
+ * The audit row gets counts and at most PLATFORM_EDIT_AUDIT_IDS ids of each.
  * The kind is frozen once an install of the platform is proven.
  */
 export async function updatePlatform(
@@ -464,48 +480,64 @@ export async function updatePlatform(
   }
   await probeKeys(data.keys_url);
   const replayReset = data.issuer !== current.issuer || data.auth_url !== current.auth_url;
-  return db.$transaction(async tx => {
-    await tx.ltiPlatform.update({
-      where: { id },
-      data: {
-        ...data,
-        ...(replayReset ? { replay_checked_at: null, replay_checked_by: null } : {}),
-      },
-    });
-    const installs = await tx.ltiInstall.findMany({
-      where: { platform_id: id },
-      select: {
-        id: true,
-        proven_at: true,
-        approved_at: true,
-        api_origin: true,
-        token_url: true,
-        proof_launch: true,
-      },
-      orderBy: { id: 'asc' },
-    });
-    const movedInstalls: string[] = [];
-    for (const install of installs) {
-      if (!install.proven_at) continue;
-      const api_origin = installApiOrigin(data, pinnedHost(install));
-      if (api_origin === install.api_origin && data.token_url === install.token_url) continue;
-      await tx.ltiInstall.update({
-        where: { id: install.id },
-        data: { api_origin, token_url: data.token_url },
+  const endsSessions = replayReset || data.keys_url !== current.keys_url;
+  return db.$transaction(
+    async tx => {
+      await tx.ltiPlatform.update({
+        where: { id },
+        data: {
+          ...data,
+          ...(replayReset ? { replay_checked_at: null, replay_checked_by: null } : {}),
+        },
       });
-      movedInstalls.push(install.id);
-    }
-    const unapprovedInstalls = installs.filter(i => i.approved_at).map(i => i.id);
-    if (unapprovedInstalls.length > 0) {
-      await tx.ltiInstall.updateMany({
-        where: { id: { in: unapprovedInstalls } },
-        data: { approved_at: null, approved_by: null },
+      const installs = await tx.$queryRaw<
+        {
+          id: string;
+          proven_at: Date | null;
+          approved_at: Date | null;
+          api_origin: string | null;
+          token_url: string | null;
+          proof_launch: Prisma.JsonValue;
+        }[]
+      >`
+        SELECT id, proven_at, approved_at, api_origin, token_url, proof_launch
+        FROM lti_installs WHERE platform_id = ${id}
+        ORDER BY id FOR UPDATE`;
+      const moves = installs.flatMap(install => {
+        if (!install.proven_at) return [];
+        const api_origin = installApiOrigin(data, pinnedHost(install));
+        if (api_origin === install.api_origin && data.token_url === install.token_url) return [];
+        return [{ id: install.id, api_origin }];
       });
-    }
-    const result = { replayReset, unapprovedInstalls, movedInstalls };
-    if (audit) await tx.platformAuditLog.create({ data: audit(result) });
-    return result;
-  });
+      if (moves.length > 0) {
+        await tx.$executeRaw`
+          UPDATE lti_installs AS i
+          SET api_origin = m.api_origin, token_url = ${data.token_url}, updated_at = now()
+          FROM unnest(${moves.map(m => m.id)}::text[], ${moves.map(m => m.api_origin)}::text[])
+            AS m(id, api_origin)
+          WHERE i.id = m.id`;
+      }
+      const unapproved = installs.filter(i => i.approved_at).map(i => i.id);
+      if (unapproved.length > 0) {
+        await tx.ltiInstall.updateMany({
+          where: { platform_id: id, approved_at: { not: null } },
+          data: { approved_at: null, approved_by: null },
+        });
+      }
+      const endedSessionUsers = endsSessions ? await endLaunchSessions({ platformId: id }, tx) : 0;
+      const result: PlatformEditResult = {
+        replayReset,
+        unapprovedCount: unapproved.length,
+        unapprovedInstalls: unapproved.slice(0, PLATFORM_EDIT_AUDIT_IDS),
+        movedCount: moves.length,
+        movedInstalls: moves.slice(0, PLATFORM_EDIT_AUDIT_IDS).map(m => m.id),
+        endedSessionUsers,
+      };
+      if (audit) await tx.platformAuditLog.create({ data: audit(result) });
+      return result;
+    },
+    { timeout: 15_000 }
+  );
 }
 
 /**
