@@ -14,7 +14,9 @@ import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGra
 import TokenExtensionPopover from '~/components/features/TokenExtensionPopover';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
-import type { CourseworkMaterial } from '~/components/features/assignments/CourseworkMaterials';
+import CourseworkMaterials, {
+  type CourseworkMaterial,
+} from '~/components/features/assignments/CourseworkMaterials';
 import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
 import { POP_SPRING } from '~/utils/motion';
 import { formatDeadline } from './formatDeadline';
@@ -390,7 +392,12 @@ const AssignmentsTabsCard = ({
                             // title text, not the icon.
                             <div className="flex items-start gap-3 min-w-0">
                               <span aria-hidden="true" className="w-[18px] shrink-0" />
-                              <span className="text-xs text-ink-3 min-w-0">{meta.join(' · ')}</span>
+                              <div className="min-w-0">
+                                <span className="text-xs text-ink-3 min-w-0">
+                                  {meta.join(' · ')}
+                                </span>
+                                <CourseworkMaterials materials={row.materials} from="assignments" />
+                              </div>
                             </div>
                           }
                         />

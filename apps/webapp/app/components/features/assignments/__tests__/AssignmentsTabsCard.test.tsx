@@ -300,10 +300,7 @@ describe('AssignmentsTabsCard', () => {
     });
   });
 
-  it('never shows a row’s linked pages or decks, even when it carries them', () => {
-    // The table stays assignment-only: a linked page or deck's own title
-    // (e.g. a page from a different assignment entirely) never leaks in here,
-    // whatever `row.materials` carries.
+  it('shows a row’s linked pages and decks under its module caption', () => {
     const html = render([
       {
         ...REPO_LATE,
@@ -319,10 +316,16 @@ describe('AssignmentsTabsCard', () => {
       },
     ]);
 
-    expect(html).not.toContain('Lab 1 spec');
-    expect(html).not.toContain('pages.test');
-    expect(html).not.toContain('Week 1 deck');
-    expect(html).not.toContain('slides.test');
+    expect(html).toContain('Lab 1 spec');
+    expect(html).toContain('pages.test');
+    expect(html).toContain('Week 1 deck');
+    expect(html).toContain('slides.test');
+  });
+
+  it('shows nothing for a row with no linked materials', () => {
+    const html = render([{ ...REPO_LATE, materials: [] }]);
+    expect(html).not.toContain('tabler-icon-file-text');
+    expect(html).not.toContain('tabler-icon-presentation');
   });
 
   it('shows a quiz row with its attempts and its own link', () => {
