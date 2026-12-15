@@ -49,9 +49,7 @@ const HealthCheck = ({ row }: { row: InstanceRow }) => {
           ) : (
             <span
               className={
-                health.missingHooks + health.failingHooks > 0
-                  ? 'text-amber-700 dark:text-amber-400'
-                  : 'text-ink-3'
+                health.missingHooks + health.failingHooks > 0 ? 'text-amber-ink' : 'text-ink-3'
               }
             >
               Reachable · {health.projectsChecked} repositories checked · {health.missingHooks}{' '}
@@ -142,7 +140,7 @@ const InstanceActions = ({ row }: { row: InstanceRow }) => {
 };
 
 const Signal = ({ ok, children }: { ok: boolean; children: React.ReactNode }) => (
-  <li className={ok ? 'text-ink-2' : 'text-amber-700 dark:text-amber-400'}>
+  <li className={ok ? 'text-ink-2' : 'text-amber-ink'}>
     {ok ? '✓' : '!'} {children}
   </li>
 );
