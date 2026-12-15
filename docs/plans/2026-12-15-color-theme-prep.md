@@ -435,6 +435,21 @@ component-unification plan's own "Decisions needed before code" table:
   near-but-not-quite-matching literal. Exposed as `text-ink-ghost`/
   `hover:text-ink-ghost-hover` in `theme.css`. Commit `5557b097e`.
 
+- **Correction, caught live during PR prep, 2026-12-15**: the "Modal
+  header/footer bars" line item above (6 files) carried the pre-existing
+  stone coloring forward onto `bg-page-over` without questioning whether a
+  header/footer should have its own background color at all. A live check
+  against every other modal in the app (antd's own `Modal`/`Drawer`,
+  `NewPostDialog`'s hand-rolled one) found none of them do — one flat
+  background throughout, a `border-b`/`border-t` the only separator.
+  Flattened all 6 (`EditEventModal`, `AddEventModal`,
+  `admin.$class.tokens.new`, `admin.$class.students.add`,
+  `admin.$class.pages.new`, `admin.$class.repos_.form/FormModule`): removed
+  `bg-page-over` from the 6 header and 6 footer bars, keeping it only on
+  the 2 nested "preview" info boxes inside `EditEventModal`/`AddEventModal`
+  (a different idiom — an inset box within the body, not chrome). Verified
+  live in both modes against the running dev server. Commit `988da6be1`.
+
 Everything else in Sections C and D is **logged, not executed** — the
 volume (334 files, thousands of occurrences; 6 separate hash-palette
 systems; a 497-line antd duplication surface) is well past what "bundle
