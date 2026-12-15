@@ -3855,6 +3855,11 @@ model LtiGradeTarget {
   /// The passed deadline (the assignment's, plus the student's bought hours) the
   /// hourly deadline run last handled for this target: it never queues the same one twice.
   deadline_handled_for DateTime?
+  /// The score (null: a clear) the LMS last refused for this target, and when
+  /// it was computed. The daily reconcile run does not send that score again;
+  /// a stored score, or a move to another line item, clears both.
+  refused_score        Float?
+  refused_at           DateTime?
   created_at           DateTime  @default(now())
   updated_at           DateTime  @default(now()) @updatedAt
 

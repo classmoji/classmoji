@@ -20,10 +20,15 @@
  *     a retryable failure throws after the other targets were tried;
  *   - one system audit row per posted score, none otherwise;
  *   - the queue's reads on the same rows (distinct pairs, team expansion);
- *   - the hourly deadline run: missing work queued once its deadline (plus
- *     bought hours) passed, never before, never twice, at most `limit` a run,
- *     a REPO pair left to its release, marks put back when queueing fails, A
- *     vs B and X vs Y.
+ *   - the hourly deadline run: missing work (no submission row included)
+ *     queued once its deadline (plus bought hours) passed, never before,
+ *     never twice, at most `limit` a run, a REPO pair left to its release,
+ *     a target behind a closed gate left unmarked until it opens, marks put
+ *     back when queueing fails, A vs B and X vs Y;
+ *   - a refused score stored on its target, cleared by the next stored one;
+ *   - the daily reconcile run: queues what the sync would post (a score that
+ *     moved with nothing queued), never a gated target or a refused score,
+ *     each pair once, from any start id, within its budget, A vs B, X vs Y.
  *
  * Runs only against a local database that is not the shared dev one. Every
  * row carries the suite's suffix and is deleted in afterAll.
@@ -354,6 +359,32 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
     if (made.org) await db.gitOrganization.deleteMany({ where: { id: made.org } });
     await db.user.deleteMany({ where: { id: { in: made.users } } });
   });
+
+  type OwnClassroom = Awaited<ReturnType<typeof classroomWithLink>>;
+  /** A classroom of its own (Pro, no late penalty, 👍 = 80) with a course link on the shared install. */
+  async function classroomWithLink(tag: string) {
+    const classroomId = (
+      await db.classroom.create({
+        data: {
+          slug: `${tag}-${suite}`,
+          git_org_id: made.org,
+          name: `${tag} ${suite}`,
+          content_namespace: `${tag}-${suite}`,
+          content_repo: `content-${tag}-${suite}`,
+        },
+      })
+    ).id;
+    const owner = await user(`owner-${tag}`);
+    await enrol(classroomId, owner, 'OWNER');
+    await db.subscription.create({ data: { user_id: owner, tier: 'PRO' } });
+    await db.classroomSettings.create({
+      data: { classroom_id: classroomId, late_penalty_points_per_hour: 0 },
+    });
+    await db.emojiMapping.create({ data: { classroom_id: classroomId, emoji: '👍', grade: 80 } });
+    const moduleId = (await db.module.create({ data: { classroom_id: classroomId, title: tag } }))
+      .id;
+    return { classroomId, moduleId, linkId: await linkTo(classroomId) };
+  }
 
   // ─── REPO ──────────────────────────────────────────────────────────────────
 
@@ -942,7 +973,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
   // ─── LMS refusals and retries ──────────────────────────────────────────────
 
   describe('LMS answers', () => {
-    it('a refusal (an auditor the LMS will not grade) is refused, not thrown; nothing stored or audited', async () => {
+    it('a refusal (an auditor the LMS will not grade) is refused, not thrown; no score stored or audited, the refused score kept', async () => {
       const lab = await repoAssignment();
       const a = await student('refused');
       await submission(lab, { studentId: a }, ['🔥']);
@@ -957,6 +988,39 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       ]);
       expect(await stored(t.id)).toEqual({ last_score_sent: 50, last_sent_at: null });
       expect(await auditRows(t.id)).toHaveLength(0);
+      const row = await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } });
+      expect(row.refused_score).toBe(100);
+      expect(row.refused_at).not.toBeNull();
+
+      // Accepted later: the score is stored and the refusal forgotten.
+      post = vi.fn(async (_args: PostArgs) => ({ posted: true as const })) as never;
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'posted' },
+      ]);
+      expect(await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).toMatchObject({
+        last_score_sent: 100,
+        refused_score: null,
+        refused_at: null,
+      });
+    });
+
+    it('a token refusal is not remembered as the target’s refusal', async () => {
+      const lab = await repoAssignment();
+      const a = await student('token-refused');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab);
+      post = vi.fn(async () => {
+        throw new ags.AgsError('token_refused', { status: 400, retry: false });
+      }) as never;
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'refused', reason: 'token_refused', status: 400 },
+      ]);
+      expect(
+        await db.ltiGradeTarget.findUniqueOrThrow({
+          where: { id: t.id },
+          select: { refused_score: true, refused_at: true },
+        })
+      ).toEqual({ refused_score: null, refused_at: null });
     });
 
     it('a retryable failure throws after the other targets were tried; nothing stored for it', async () => {
@@ -1284,33 +1348,9 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
     const savedKey = process.env.TRIGGER_SECRET_KEY;
     const savedToken = process.env.TRIGGER_ACCESS_TOKEN;
     /** Classrooms of their own, so other cases' targets never reach these runs. */
-    let z: { classroomId: string; moduleId: string; linkId: string };
-    let w: { classroomId: string; moduleId: string; linkId: string };
+    let z: OwnClassroom;
+    let w: OwnClassroom;
     const ago = (hours: number) => new Date(Date.now() - hours * H);
-
-    async function classroomWithLink(tag: string) {
-      const classroomId = (
-        await db.classroom.create({
-          data: {
-            slug: `${tag}-${suite}`,
-            git_org_id: made.org,
-            name: `${tag} ${suite}`,
-            content_namespace: `${tag}-${suite}`,
-            content_repo: `content-${tag}-${suite}`,
-          },
-        })
-      ).id;
-      const owner = await user(`owner-${tag}`);
-      await enrol(classroomId, owner, 'OWNER');
-      await db.subscription.create({ data: { user_id: owner, tier: 'PRO' } });
-      await db.classroomSettings.create({
-        data: { classroom_id: classroomId, late_penalty_points_per_hour: 0 },
-      });
-      await db.emojiMapping.create({ data: { classroom_id: classroomId, emoji: '👍', grade: 80 } });
-      const moduleId = (await db.module.create({ data: { classroom_id: classroomId, title: tag } }))
-        .id;
-      return { classroomId, moduleId, linkId: await linkTo(classroomId) };
-    }
 
     const lab = (c: typeof z, over: Parameters<typeof repoAssignment>[0] = {}) =>
       repoAssignment({ moduleId: c.moduleId, classroomId: c.classroomId, ...over });
@@ -1727,7 +1767,37 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(mine()).toEqual(new Set([`${repo.assignmentId}:${m1}`, `${repo.assignmentId}:${m2}`]));
     });
 
-    it('a student no longer enrolled is queued, and the sync posts nothing for them', async () => {
+    it('a student with no submission row (no repo made) is missing: queued, and the sync posts the 0', async () => {
+      const repo = await lab(z, { deadline: ago(2) });
+      const a = await student('dl-norow', [z.classroomId]);
+      const t = await target(a, repo, { linkId: z.linkId });
+      expect(await deadlineRun()).toEqual({ handled: 1, queued: 1 });
+      expect(queuedPairs()).toEqual([`${repo.assignmentId}:${a}`]);
+      expect(await marked(t.id)).not.toBeNull();
+      await run({ assignmentId: repo.assignmentId, userId: a });
+      expect(posted().map(p => p.score)).toEqual([0]);
+      expect((await stored(t.id)).last_score_sent).toBe(0);
+    });
+
+    it('with no submission row, nothing posts before the deadline or before release', async () => {
+      const ahead = await lab(z, { deadline: new Date(Date.now() + H) });
+      const unreleased = await lab(z, { deadline: ago(2), released: false });
+      const a = await student('dl-norow-wait', [z.classroomId]);
+      const t1 = await target(a, ahead, { linkId: z.linkId });
+      const t2 = await target(a, unreleased, { linkId: z.linkId });
+      await deadlineRun();
+      expect(queuedPairs().filter(k => k.endsWith(`:${a}`))).toEqual([]);
+      expect(await marked(t1.id)).toBeNull();
+      expect(await run({ assignmentId: ahead.assignmentId, userId: a })).toEqual([
+        { targetId: t1.id, result: 'skipped', reason: 'same_score' },
+      ]);
+      expect(await run({ assignmentId: unreleased.assignmentId, userId: a })).toEqual([
+        { targetId: t2.id, result: 'skipped', reason: 'unreleased' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('a student no longer enrolled is neither queued nor marked; enrolled again, the next run queues the 0', async () => {
       const repo = await lab(z, { deadline: ago(2) });
       const gone = await student('dl-gone', [z.classroomId]);
       const t = await target(gone, repo, { linkId: z.linkId });
@@ -1736,11 +1806,75 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
         where: { classroom_id: z.classroomId, user_id: gone },
       });
       await deadlineRun();
+      expect(queuedPairs()).not.toContain(`${repo.assignmentId}:${gone}`);
+      expect(await marked(t.id)).toBeNull();
+
+      await enrol(z.classroomId, gone);
+      batches = [];
+      await deadlineRun();
       expect(queuedPairs()).toContain(`${repo.assignmentId}:${gone}`);
-      post.mockClear();
       await run({ assignmentId: repo.assignmentId, userId: gone });
-      expect(posted()).toEqual([]);
-      expect((await stored(t.id)).last_score_sent).toBeNull();
+      expect((await stored(t.id)).last_score_sent).toBe(0);
+    });
+
+    it.each([
+      ['the course link switched off', { link: { disabled_at: new Date() } }, 'link'],
+      ['the course link not approved', { link: { approved_at: null } }, 'link'],
+      ['the install switched off', { install: { disabled_at: new Date() } }, 'install'],
+      ['the install not approved', { install: { approved_at: null } }, 'install'],
+      ['the platform switched off', { platform: { disabled_at: new Date() } }, 'platform'],
+    ] as const)(
+      '%s at the deadline: not marked; switched back on, the next run queues the 0',
+      async (_label, over, row) => {
+        const c = await course(z.classroomId, over);
+        const repo = await lab(z, { deadline: ago(2) });
+        const a = await student('dl-gate', [z.classroomId]);
+        const t = await target(a, repo, {
+          linkId: c.linkId,
+          lineitem: `${c.issuer}/lineitems/1`,
+        });
+        await deadlineRun();
+        expect(queuedPairs().filter(k => k.endsWith(`:${a}`))).toEqual([]);
+        expect(await marked(t.id)).toBeNull();
+
+        const on = { disabled_at: null, approved_at: new Date() };
+        if (row === 'link') await db.ltiCourseLink.update({ where: { id: c.linkId }, data: on });
+        if (row === 'install') await db.ltiInstall.update({ where: { id: c.installId }, data: on });
+        if (row === 'platform')
+          await db.ltiPlatform.update({
+            where: { id: c.platformId },
+            data: { disabled_at: null },
+          });
+        batches = [];
+        await deadlineRun();
+        expect(queuedPairs()).toEqual([`${repo.assignmentId}:${a}`]);
+        expect(await marked(t.id)).not.toBeNull();
+      }
+    );
+
+    it('quizzes hidden in the class at the deadline: not marked; shown again, the next run queues the 0', async () => {
+      const quiz = await quizLab(z, ago(2));
+      const a = await student('dl-quiz-off', [z.classroomId]);
+      const t = await target(a, quiz, { linkId: z.linkId });
+      await db.classroomSettings.update({
+        where: { classroom_id: z.classroomId },
+        data: { quizzes_enabled: false },
+      });
+      try {
+        await deadlineRun();
+        expect(queuedPairs().filter(k => k.endsWith(`:${a}`))).toEqual([]);
+        expect(await marked(t.id)).toBeNull();
+      } finally {
+        await db.classroomSettings.update({
+          where: { classroom_id: z.classroomId },
+          data: { quizzes_enabled: true },
+        });
+      }
+      batches = [];
+      await deadlineRun();
+      expect(queuedPairs()).toEqual([`${quiz.assignmentId}:${a}`]);
+      await run({ assignmentId: quiz.assignmentId, userId: a });
+      expect((await stored(t.id)).last_score_sent).toBe(0);
     });
 
     it('A vs B: only the student with no submission is queued; one’s hours never move the other’s deadline', async () => {
@@ -1804,6 +1938,266 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       await deadlineRun({ classroomIds: [w.classroomId] });
       expect(queuedPairs()).toEqual([`${repoW.assignmentId}:${a}`]);
       expect(await marked(stray.id)).toBeNull();
+    });
+  });
+
+  // ─── The daily reconcile run ───────────────────────────────────────────────
+
+  describe('the daily reconcile run', () => {
+    const savedKey = process.env.TRIGGER_SECRET_KEY;
+    const savedToken = process.env.TRIGGER_ACCESS_TOKEN;
+    /** Classrooms of their own, so other cases' targets never reach these runs. */
+    let r: OwnClassroom;
+    let q: OwnClassroom;
+    let batches: { id: string; items: { payload: Record<string, string> }[] }[];
+    const batchTrigger = vi.fn(async (id: string, items: unknown[]) => {
+      batches.push({ id, items: items as (typeof batches)[number]['items'] });
+    });
+    const sweep = (over: Partial<Parameters<typeof passback.reconcileGradeTargets>[0]> = {}) =>
+      passback.reconcileGradeTargets({
+        batchTrigger,
+        classroomIds: [r.classroomId, q.classroomId],
+        loadBlocks: loadBlocks as never,
+        ...over,
+      });
+    const queuedPairs = () =>
+      batches.flatMap(b =>
+        b.items.map(i => `${i.payload.assignmentId ?? i.payload.pageId}:${i.payload.userId}`)
+      );
+    /** A graded, released REPO assignment in `c` with A's submission graded 👍 (80). */
+    async function gradedLab(c: OwnClassroom, studentId: string) {
+      const lab = await repoAssignment({ moduleId: c.moduleId, classroomId: c.classroomId });
+      await submission(lab, { studentId }, ['👍'], { classroomId: c.classroomId });
+      return lab;
+    }
+
+    beforeAll(async () => {
+      process.env.TRIGGER_SECRET_KEY = 'tr_dev_passback_test';
+      delete process.env.TRIGGER_ACCESS_TOKEN;
+      r = await classroomWithLink('rr');
+      q = await classroomWithLink('rq');
+    });
+
+    beforeEach(async () => {
+      batches = [];
+      batchTrigger.mockClear();
+      // Each case starts from no targets in these classrooms.
+      await db.ltiGradeTarget.deleteMany({
+        where: { course_link: { classroom_id: { in: [r.classroomId, q.classroomId] } } },
+      });
+    });
+
+    afterAll(async () => {
+      await db.classroom.deleteMany({
+        where: { id: { in: [r?.classroomId, q?.classroomId].filter(Boolean) as string[] } },
+      });
+      if (savedKey === undefined) delete process.env.TRIGGER_SECRET_KEY;
+      else process.env.TRIGGER_SECRET_KEY = savedKey;
+      if (savedToken !== undefined) process.env.TRIGGER_ACCESS_TOKEN = savedToken;
+    });
+
+    it('queues a target whose score differs from the last one sent, and the sync posts it; an equal one is left', async () => {
+      const a = await student('rc-a', [r.classroomId]);
+      const b = await student('rc-b', [r.classroomId]);
+      const lab = await gradedLab(r, a);
+      await submission(lab, { studentId: b }, ['👍'], { classroomId: r.classroomId });
+      const ta = await target(a, lab, { linkId: r.linkId });
+      await target(b, lab, { linkId: r.linkId, last_score_sent: 80 });
+
+      expect(await sweep()).toEqual({
+        checked: 2,
+        queued: 1,
+        skipped: { same_score: 1 },
+        complete: true,
+      });
+      expect(batches.map(x => x.id)).toEqual([queue.LTI_GRADE_SYNC_TASK_ID]);
+      expect(queuedPairs()).toEqual([`${lab.assignmentId}:${a}`]);
+      expect(batches[0]!.items[0]).toMatchObject({
+        options: { concurrencyKey: expect.any(String), debounce: expect.any(Object) },
+      });
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect((await stored(ta.id)).last_score_sent).toBe(80);
+      batches = [];
+      expect((await sweep()).queued).toBe(0);
+    });
+
+    it('a score that went away after a send queues its clear', async () => {
+      const a = await student('rc-clear', [r.classroomId]);
+      const lab = await repoAssignment({ moduleId: r.moduleId, classroomId: r.classroomId });
+      await submission(lab, { studentId: a }, [], { classroomId: r.classroomId });
+      await target(a, lab, { linkId: r.linkId, last_score_sent: 80 });
+      expect((await sweep()).queued).toBe(1);
+      expect(queuedPairs()).toEqual([`${lab.assignmentId}:${a}`]);
+    });
+
+    it('catches what moved with nothing queued: a page published, a link switched back on, a student added back', async () => {
+      const a = await student('rc-moved', [r.classroomId]);
+      const p = await page({ draft: true, classroomId: r.classroomId });
+      blocksByPage.set(p, []);
+      const tp = await target(a, { pageId: p }, { linkId: r.linkId });
+      const c = await course(r.classroomId, { link: { disabled_at: new Date() } });
+      const lab = await gradedLab(r, a);
+      const tl = await target(a, lab, { linkId: c.linkId, lineitem: `${c.issuer}/lineitems/1` });
+      const gone = await student('rc-gone', [r.classroomId]);
+      const labGone = await gradedLab(r, gone);
+      await target(gone, labGone, { linkId: r.linkId });
+      await db.classroomMembership.deleteMany({
+        where: { classroom_id: r.classroomId, user_id: gone },
+      });
+
+      expect(await sweep()).toMatchObject({
+        checked: 3,
+        queued: 0,
+        skipped: { unpublished: 1, not_set_up: 1, not_student: 1 },
+      });
+
+      await db.page.update({ where: { id: p }, data: { is_draft: false } });
+      await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { disabled_at: null } });
+      await enrol(r.classroomId, gone);
+      batches = [];
+      expect((await sweep()).queued).toBe(3);
+      expect(new Set(queuedPairs())).toEqual(
+        new Set([`${p}:${a}`, `${lab.assignmentId}:${a}`, `${labGone.assignmentId}:${gone}`])
+      );
+      await run({ pageId: p, userId: a });
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect((await stored(tp.id)).last_score_sent).toBe(100);
+      expect((await stored(tl.id)).last_score_sent).toBe(80);
+    });
+
+    it('a deadline 0 whose gate was closed is queued once the gate opens', async () => {
+      const a = await student('rc-deadline', [r.classroomId]);
+      const c = await course(r.classroomId, { install: { disabled_at: new Date() } });
+      const lab = await repoAssignment({
+        moduleId: r.moduleId,
+        classroomId: r.classroomId,
+        deadline: new Date(Date.now() - 2 * H),
+      });
+      const t = await target(a, lab, { linkId: c.linkId, lineitem: `${c.issuer}/lineitems/1` });
+      expect((await sweep()).queued).toBe(0);
+      await db.ltiInstall.update({ where: { id: c.installId }, data: { disabled_at: null } });
+      expect((await sweep()).queued).toBe(1);
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect((await stored(t.id)).last_score_sent).toBe(0);
+    });
+
+    it('a score the LMS refused for that target is not queued again; a new score is', async () => {
+      const a = await student('rc-refused', [r.classroomId]);
+      const lab = await gradedLab(r, a);
+      const t = await target(a, lab, { linkId: r.linkId });
+      post = vi.fn(async (_args: PostArgs) => ({
+        posted: false as const,
+        refused: 'http_error',
+        status: 403,
+      })) as never;
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(
+        (await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).refused_score
+      ).toBe(80);
+      expect(await sweep()).toMatchObject({ queued: 0, skipped: { refused_before: 1 } });
+
+      // The scale changes, so the score does: that one is tried.
+      await db.emojiMapping.updateMany({
+        where: { classroom_id: r.classroomId, emoji: '👍' },
+        data: { grade: 70 },
+      });
+      try {
+        expect((await sweep()).queued).toBe(1);
+      } finally {
+        await db.emojiMapping.updateMany({
+          where: { classroom_id: r.classroomId, emoji: '👍' },
+          data: { grade: 80 },
+        });
+      }
+    });
+
+    it('never queues a target behind a gate: off origin, another classroom’s item', async () => {
+      const a = await student('rc-gates', [r.classroomId, q.classroomId]);
+      const lab = await gradedLab(r, a);
+      await target(a, lab, { linkId: r.linkId, lineitem: 'https://elsewhere.example.net/li/1' });
+      // R's assignment through Q's link: the link's classroom is not the item's.
+      await target(a, lab, { linkId: q.linkId });
+      expect(await sweep()).toMatchObject({
+        checked: 2,
+        queued: 0,
+        skipped: { off_origin: 1, other_classroom: 1 },
+      });
+    });
+
+    it('A vs B: each target is scored for its own student', async () => {
+      const a = await student('rc-ab-a', [r.classroomId]);
+      const b = await student('rc-ab-b', [r.classroomId]);
+      const lab = await gradedLab(r, a);
+      await target(a, lab, { linkId: r.linkId, last_score_sent: 80 });
+      // B has no submission and the deadline is ahead: nothing to send.
+      await target(b, lab, { linkId: r.linkId });
+      expect(await sweep()).toMatchObject({ queued: 0, skipped: { same_score: 2 } });
+    });
+
+    it('two targets of one pair queue one sync; a page body is read once per run', async () => {
+      const a = await student('rc-once-a', [r.classroomId]);
+      const b = await student('rc-once-b', [r.classroomId]);
+      const p = await page({ classroomId: r.classroomId });
+      blocksByPage.set(p, []);
+      await target(a, { pageId: p }, { linkId: r.linkId });
+      await target(a, { pageId: p }, { linkId: r.linkId });
+      await target(b, { pageId: p }, { linkId: r.linkId });
+      loadBlocks.mockClear();
+      expect(await sweep({ pageSize: 1 })).toMatchObject({ checked: 3, queued: 2 });
+      expect(new Set(queuedPairs())).toEqual(new Set([`${p}:${a}`, `${p}:${b}`]));
+      expect(loadBlocks).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads every target from any start id, a page at a time, and stops at its budget', async () => {
+      const a = await student('rc-pages', [r.classroomId]);
+      const labs = [await gradedLab(r, a), await gradedLab(r, a), await gradedLab(r, a)];
+      const targets = [];
+      for (const lab of labs) targets.push(await target(a, lab, { linkId: r.linkId }));
+      const ids = targets.map(t => t.id).sort();
+      for (const startAfter of ['', ids[0]!, ids[1]!, ids[2]!]) {
+        batches = [];
+        expect(await sweep({ pageSize: 2, startAfter })).toMatchObject({
+          checked: 3,
+          queued: 3,
+          complete: true,
+        });
+        expect(new Set(queuedPairs())).toEqual(new Set(labs.map(l => `${l.assignmentId}:${a}`)));
+      }
+      batches = [];
+      expect(await sweep({ budgetMs: -1 })).toEqual({
+        checked: 0,
+        queued: 0,
+        skipped: {},
+        complete: false,
+      });
+    });
+
+    it('a failed queue fails the run, and writes nothing', async () => {
+      const a = await student('rc-fail', [r.classroomId]);
+      const lab = await gradedLab(r, a);
+      const t = await target(a, lab, { linkId: r.linkId });
+      const before = await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } });
+      await expect(
+        sweep({
+          batchTrigger: async () => {
+            throw new Error('Trigger.dev is down');
+          },
+        })
+      ).rejects.toThrow('Trigger.dev is down');
+      expect(await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).toEqual(before);
+    });
+
+    it('X vs Y: one run is scoped to its classrooms', async () => {
+      const a = await student('rc-xy', [r.classroomId, q.classroomId]);
+      const labR = await gradedLab(r, a);
+      const labQ = await gradedLab(q, a);
+      await target(a, labR, { linkId: r.linkId });
+      await target(a, labQ, { linkId: q.linkId });
+      expect(await sweep({ classroomIds: [q.classroomId] })).toMatchObject({
+        checked: 1,
+        queued: 1,
+      });
+      expect(queuedPairs()).toEqual([`${labQ.assignmentId}:${a}`]);
     });
   });
 

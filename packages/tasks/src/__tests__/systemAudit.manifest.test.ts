@@ -244,6 +244,9 @@ const TASKS: Record<string, TaskEntry> = {
   'lti-grade-deadline-sync': exempt(
     'records nothing itself: it marks the deadline it handled on each grade target (bookkeeping, like the target) and queues lti-grade-sync runs, each of which writes the row of a score it posts'
   ),
+  'lti-grade-reconcile': exempt(
+    'changes nothing: it queues lti-grade-sync runs where a grade target’s score differs from the last one sent, and each writes the row of a score it posts'
+  ),
   send_email: exempt('sends email; marks its own delivery state'),
   send_batch_email: exempt('sends email; marks its own delivery state'),
   quiz_regrade_resolved: exempt('sends the resolution email; the resolution is recorded'),

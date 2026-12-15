@@ -870,12 +870,7 @@ export const CONFINED_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 export type OpenRefusal =
   /** The platform was edited after the launch's id_token was verified. */
-  | 'expired'
-  | 'not_set_up'
-  | 'class_not_open'
-  | 'ask_instructor'
-  | 'refused'
-  | 'staff_account';
+  'expired' | 'not_set_up' | 'class_not_open' | 'ask_instructor' | 'refused' | 'staff_account';
 
 export interface OpenedSession {
   userId: string;
@@ -1211,7 +1206,8 @@ async function enrolOnce(
  * resource link and line item (only when the launch granted the AGS score
  * scope and the line item is on the install's API origin), for an item the
  * launch resolved in the classroom. A target that moved (another user, line
- * item, item or course link) forgets what was last sent to it. Answers the
+ * item, item or course link) forgets what was last sent to it, refused and
+ * handled at a deadline. Answers the
  * pair to queue, or null. A failure here never fails the launch.
  */
 async function recordGradeTarget(
@@ -1253,7 +1249,14 @@ async function recordGradeTarget(
     ) {
       await db.ltiGradeTarget.update({
         where,
-        data: { ...fields, last_score_sent: null, last_sent_at: null },
+        data: {
+          ...fields,
+          last_score_sent: null,
+          last_sent_at: null,
+          refused_score: null,
+          refused_at: null,
+          deadline_handled_for: null,
+        },
       });
     }
   } catch (error) {

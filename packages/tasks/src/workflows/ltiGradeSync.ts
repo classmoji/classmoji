@@ -19,10 +19,16 @@
  * submission once an assignment's deadline (plus the hours they bought) has
  * passed, so the LMS gets the gradebook's 0 (`queueDeadlineSyncs`). One run at
  * a time; each target is marked with the deadline it handled, so no deadline
- * is queued twice.
+ * is queued twice. A target behind a closed gate stays unmarked until it opens.
+ *
+ * lti-grade-reconcile — daily: score every grade target again and queue the
+ * sync where it differs from the last score sent (`reconcileGradeTargets`),
+ * so a score that moved with nothing queued (a page published, a link switched
+ * back on, Pro regained, a student added back, a sync that failed every retry)
+ * still reaches the LMS. It writes nothing; one run at a time.
  *
  * NOT in `src/index.ts`: the services trigger the first two by id, and the
- * third runs on its schedule.
+ * last two run on their schedules.
  */
 
 import { AbortTaskRunError, logger, schedules, task, tasks } from '@trigger.dev/sdk';
@@ -37,7 +43,9 @@ import {
 import {
   fanOutGradeSync,
   LTI_GRADE_DEADLINE_TASK_ID,
+  LTI_GRADE_RECONCILE_TASK_ID,
   queueDeadlineSyncs,
+  reconcileGradeTargets,
   syncGradePair,
 } from '@classmoji/services/lti-passback';
 
@@ -65,6 +73,14 @@ export const ltiGradeSync = task({
             target: outcome.targetId,
             reason: outcome.reason,
             status: outcome.status,
+          });
+        }
+        // A line item off the install's API origin: no bearer goes there.
+        if (outcome.reason === 'off_origin') {
+          logger.warn('Grade target off the API origin: not posted', {
+            source: LTI_GRADE_SYNC_TASK_ID,
+            target: outcome.targetId,
+            reason: outcome.reason,
           });
         }
       }
@@ -107,5 +123,31 @@ export const ltiGradeDeadlineSync = schedules.task({
       ...result,
     });
     return result;
+  },
+});
+
+/** The reconcile run stops reading new targets after this, inside its `maxDuration`. */
+const RECONCILE_BUDGET_MS = 25 * 60_000;
+
+export const ltiGradeReconcile = schedules.task({
+  id: LTI_GRADE_RECONCILE_TASK_ID,
+  // Runs again on its schedule, and that next run is the retry: it writes
+  // nothing, and queueing a pair twice posts once.
+  retry: { maxAttempts: 1 },
+  queue: { concurrencyLimit: 1 },
+  maxDuration: 30 * 60,
+  // Daily at 02:50 UTC, clear of the hourly runs (:01, :17, :35) and the
+  // other daily jobs.
+  cron: '50 2 * * *',
+  run: async () => {
+    const report = await reconcileGradeTargets({
+      batchTrigger: (id, items) => tasks.batchTrigger(id, items as never),
+      budgetMs: RECONCILE_BUDGET_MS,
+    });
+    logger.info('Reconciled LMS grade targets', {
+      source: LTI_GRADE_RECONCILE_TASK_ID,
+      ...report,
+    });
+    return report;
   },
 });

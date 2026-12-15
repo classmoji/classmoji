@@ -265,7 +265,7 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
     expect(trigger).not.toHaveBeenCalled();
   });
 
-  it('a later launch with another line item forgets what was sent; the same line item keeps it', async () => {
+  it('a later launch with another line item forgets what was sent, refused and handled; the same line item keeps it', async () => {
     const first = await open(
       claimsWith(
         { sub: 'hal', custom: { page_id: pageId } },
@@ -276,7 +276,13 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
     const sentAt = new Date('2026-12-14T12:00:00Z');
     await db.ltiGradeTarget.update({
       where: { id: t!.id },
-      data: { last_score_sent: 100, last_sent_at: sentAt },
+      data: {
+        last_score_sent: 100,
+        last_sent_at: sentAt,
+        refused_score: 90,
+        refused_at: sentAt,
+        deadline_handled_for: sentAt,
+      },
     });
 
     // The same launch again: unchanged, what was sent stays.
@@ -287,7 +293,13 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
       )
     );
     expect(await targetsOf(first.userId)).toEqual([
-      expect.objectContaining({ id: t!.id, last_score_sent: 100, last_sent_at: sentAt }),
+      expect.objectContaining({
+        id: t!.id,
+        last_score_sent: 100,
+        last_sent_at: sentAt,
+        refused_score: 90,
+        deadline_handled_for: sentAt,
+      }),
     ]);
 
     // The LMS moved the resource link to another line item.
@@ -303,6 +315,9 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
         lineitem_url: lineitem(11),
         last_score_sent: null,
         last_sent_at: null,
+        refused_score: null,
+        refused_at: null,
+        deadline_handled_for: null,
       }),
     ]);
   });

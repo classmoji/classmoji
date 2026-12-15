@@ -6,7 +6,9 @@
  * The score is the gradebook's own number (`gradebookCellValue`), out of 100,
  * rounded to one decimal as the gradebook export rounds:
  * - a REPO assignment, once its grades are released; unreleasing posts
- *   nothing, so the LMS keeps what it had;
+ *   nothing, so the LMS keeps what it had; a student with no submission row
+ *   at all (no repo was made for them) gets 0 once the deadline has passed,
+ *   as an open submission does;
  * - a QUIZ assignment, as soon as an attempt counts (a quiz shows its score at
  *   completion; there is no release), while quizzes are visible in the class;
  * - a FORM assignment: nothing (forms carry no grade);
@@ -21,9 +23,11 @@
  * origin. A score equal to the last one sent to that target is not posted
  * again. A posted score is stored with its computation time under a
  * conditional write (an older computation never overwrites a newer one) and
- * recorded as a system audit row.
+ * recorded as a system audit row. A score the LMS refused is stored on the
+ * target, so the daily reconcile run does not send it again.
  */
 
+import { randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import { Prisma } from '@classmoji/database/client';
 import { checkTargetIds } from '@classmoji/page-schema/sections';
@@ -92,6 +96,12 @@ async function defaultLoadBlocks(page: PageWithContentRepo): Promise<unknown> {
   return content.format === 'json' ? content.blocks : null;
 }
 
+/** The item of a pair: an assignment or a page. */
+type Item = { assignmentId: string } | { pageId: string };
+
+const itemOf = (pair: GradePair): Item =>
+  'assignmentId' in pair ? { assignmentId: pair.assignmentId } : { pageId: pair.pageId };
+
 /**
  * The score one pair posts now, read in `classroomId` only: the item must be
  * that classroom's. `{ skip }` when nothing is to be posted (the LMS keeps
@@ -102,48 +112,87 @@ export async function pairScore(
   classroomId: string,
   deps: PassbackDeps = {}
 ): Promise<PairScore> {
+  const scores = await itemScores(itemOf(pair), classroomId, [pair.userId], deps);
+  return scores.get(pair.userId)!;
+}
+
+/**
+ * `pairScore` for several students of one item at once (the reconcile run
+ * reads a whole item's targets in one go): one answer per user id.
+ */
+export async function itemScores(
+  item: Item,
+  classroomId: string,
+  userIds: readonly string[],
+  deps: PassbackDeps = {}
+): Promise<Map<string, PairScore>> {
   const db = deps.db ?? getPrisma();
-  if ('pageId' in pair) return pageScore(pair, classroomId, db, deps);
+  const users = [...new Set(userIds)];
+  const all = (value: PairScore) => new Map(users.map(id => [id, value]));
+  if (users.length === 0) return new Map();
+  if ('pageId' in item) return pageScores(item.pageId, classroomId, users, db, deps);
 
   const assignment = await db.assignment.findFirst({
-    where: { id: pair.assignmentId, module: { classroom_id: classroomId } },
-    select: { id: true, type: true, is_published: true, grades_released: true },
+    where: { id: item.assignmentId, module: { classroom_id: classroomId } },
+    select: {
+      id: true,
+      type: true,
+      is_published: true,
+      grades_released: true,
+      student_deadline: true,
+    },
   });
-  if (!assignment) return { skip: 'item_gone' };
-  if (!assignment.is_published) return { skip: 'unpublished' };
+  if (!assignment) return all({ skip: 'item_gone' });
+  if (!assignment.is_published) return all({ skip: 'unpublished' });
 
   if (assignment.type === 'QUIZ') {
-    if (!(await quizzesVisible(classroomId))) return { skip: 'quizzes_hidden' };
-    const items = await loadQuizGradeItems({
-      classroomId,
-      quizzesVisible: true,
-      userIds: [pair.userId],
-    });
-    const item = (items.get(pair.userId) ?? []).find(i => i.assignment_id === assignment.id);
-    return { score: cell({ type: 'QUIZ', item, emojiMappings: {}, settings: {} as never }) };
+    if (!(await quizzesVisible(classroomId))) return all({ skip: 'quizzes_hidden' });
+    const items = await loadQuizGradeItems({ classroomId, quizzesVisible: true, userIds: users });
+    return new Map(
+      users.map(id => {
+        const graded = (items.get(id) ?? []).find(i => i.assignment_id === assignment.id);
+        return [
+          id,
+          { score: cell({ type: 'QUIZ', item: graded, emojiMappings: {}, settings: {} as never }) },
+        ];
+      })
+    );
   }
-  if (assignment.type !== 'REPO') return { skip: 'no_grade' };
-  if (!assignment.grades_released) return { skip: 'unreleased' };
+  if (assignment.type !== 'REPO') return all({ skip: 'no_grade' });
+  if (!assignment.grades_released) return all({ skip: 'unreleased' });
 
-  // The student's submission: their own repo's, or a team's they are in, in
-  // this classroom. The includes are the ones the gradebook reads, so the
-  // database client adds the same late and zero fields.
-  const [submission, emojiMappings, settingsRow] = await Promise.all([
-    db.gitRepoAssignment.findFirst({
+  // Each student's submission: their own repo's, or a team's they are in, in
+  // this classroom, the oldest. The includes are the ones the gradebook reads,
+  // so the database client adds the same late and zero fields.
+  const [submissions, emojiMappings, settingsRow] = await Promise.all([
+    db.gitRepoAssignment.findMany({
       where: {
         assignment_id: assignment.id,
         git_repo: {
           classroom_id: classroomId,
           OR: [
-            { student_id: pair.userId },
+            { student_id: { in: users } },
             {
-              team: { classroom_id: classroomId, memberships: { some: { user_id: pair.userId } } },
+              team: {
+                classroom_id: classroomId,
+                memberships: { some: { user_id: { in: users } } },
+              },
             },
           ],
         },
       },
-      include: { assignment: true, grades: true, token_transactions: true },
-      orderBy: { created_at: 'asc' },
+      include: {
+        assignment: true,
+        grades: true,
+        token_transactions: true,
+        git_repo: {
+          select: {
+            student_id: true,
+            team: { select: { classroom_id: true, memberships: { select: { user_id: true } } } },
+          },
+        },
+      },
+      orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
     }),
     findEmojiMappingsByClassroomId(classroomId) as Promise<Record<string, number>>,
     getClassroomSettingsForServer(classroomId),
@@ -151,14 +200,34 @@ export async function pairScore(
   const settings = {
     late_penalty_points_per_hour: Number(settingsRow?.late_penalty_points_per_hour ?? 0),
   } as OrganizationSettings;
-  return {
-    score: cell({
-      type: 'REPO',
-      submission: submission as unknown as GitRepoAssignment | null,
-      emojiMappings,
-      settings,
-    }),
-  };
+  const now = (deps.now ?? (() => new Date()))();
+  // No submission at all (no repo was made for them) once the deadline has
+  // passed is missing work, as an open submission past it is: a 0.
+  const missing =
+    assignment.student_deadline !== null && assignment.student_deadline.getTime() <= now.getTime();
+
+  const scores = new Map<string, PairScore>();
+  for (const id of users) {
+    const submission = submissions.find(
+      s =>
+        s.git_repo.student_id === id ||
+        (s.git_repo.team?.classroom_id === classroomId &&
+          s.git_repo.team.memberships.some(m => m.user_id === id))
+    );
+    scores.set(id, {
+      score: submission
+        ? cell({
+            type: 'REPO',
+            submission: submission as unknown as GitRepoAssignment,
+            emojiMappings,
+            settings,
+          })
+        : missing
+          ? 0
+          : null,
+    });
+  }
+  return scores;
 }
 
 function cell(input: Parameters<typeof gradebookCellValue>[0]): number | null {
@@ -166,30 +235,119 @@ function cell(input: Parameters<typeof gradebookCellValue>[0]): number | null {
   return value === null || !Number.isFinite(value) ? null : round1(Math.max(0, value));
 }
 
-async function pageScore(
-  pair: { pageId: string; userId: string },
+async function pageScores(
+  pageId: string,
   classroomId: string,
+  users: string[],
   db: Db,
   deps: PassbackDeps
-): Promise<PairScore> {
+): Promise<Map<string, PairScore>> {
+  const all = (value: PairScore) => new Map(users.map(id => [id, value]));
   const page = await db.page.findFirst({
-    where: { id: pair.pageId, classroom_id: classroomId },
+    where: { id: pageId, classroom_id: classroomId },
     include: { classroom: { include: { git_organization: true } } },
   });
-  if (!page) return { skip: 'item_gone' };
-  if (page.is_draft) return { skip: 'unpublished' };
+  if (!page) return all({ skip: 'item_gone' });
+  if (page.is_draft) return all({ skip: 'unpublished' });
   // Read from the whole body (locked sections included): a check target
   // inside a locked section counts once the student has unlocked and ticked it.
   const blocks = await (deps.loadBlocks ?? defaultLoadBlocks)(
     page as unknown as PageWithContentRepo
   );
   const targets = [...new Set(checkTargetIds(blocks))];
-  if (targets.length === 0) return { score: PAGE_COMPLETE_SCORE };
-  const ticked = await db.pageSectionCheck.count({
-    where: { page_id: page.id, user_id: pair.userId, block_id: { in: targets } },
+  if (targets.length === 0) return all({ score: PAGE_COMPLETE_SCORE });
+  const ticked = await db.pageSectionCheck.groupBy({
+    by: ['user_id'],
+    where: { page_id: page.id, user_id: { in: users }, block_id: { in: targets } },
+    _count: { _all: true },
   });
-  return { score: ticked >= targets.length ? PAGE_COMPLETE_SCORE : null };
+  const count = new Map(ticked.map(row => [row.user_id, row._count._all]));
+  return new Map(
+    users.map(id => [
+      id,
+      { score: (count.get(id) ?? 0) >= targets.length ? PAGE_COMPLETE_SCORE : null },
+    ])
+  );
 }
+
+/** A grade target with the course link, install and platform its gates read. */
+type TargetWithLink = Prisma.LtiGradeTargetGetPayload<{
+  include: { course_link: { include: { install: true; platform: true } } };
+}>;
+
+const TARGET_INCLUDE = { course_link: { include: { install: true, platform: true } } } as const;
+
+/**
+ * Why a target posts nothing whatever its score: its course link, install or
+ * platform not approved or switched off (`not_set_up`), or its line item off
+ * the install's API origin (`off_origin`, recorded by the sync task's log and
+ * counted by the reconcile run). Null when it is open.
+ */
+function targetGate(target: TargetWithLink): SkipReason | null {
+  const link = target.course_link;
+  if (
+    !link.approved_at ||
+    link.disabled_at ||
+    !link.install.approved_at ||
+    link.install.disabled_at ||
+    link.platform.disabled_at
+  ) {
+    return 'not_set_up';
+  }
+  return onLmsApiOrigin(target.lineitem_url, lmsApiOrigin(link.install, link.platform))
+    ? null
+    : 'off_origin';
+}
+
+/** Which of `userIds` are accepted STUDENTs of `classroomId`. */
+async function acceptedStudents(
+  db: Db,
+  classroomId: string,
+  userIds: readonly string[]
+): Promise<Set<string>> {
+  const rows = await db.classroomMembership.findMany({
+    where: {
+      classroom_id: classroomId,
+      user_id: { in: [...new Set(userIds)] },
+      role: 'STUDENT',
+      has_accepted_invite: true,
+    },
+    select: { user_id: true },
+  });
+  return new Set(rows.map(row => row.user_id));
+}
+
+/**
+ * What one open target of an accepted student posts, given its pair's score
+ * computed at `at`: the score, or why nothing (the score's own skip, an equal
+ * score already sent, a newer send already stored).
+ */
+function targetScore(
+  target: Pick<TargetWithLink, 'last_score_sent' | 'last_sent_at'>,
+  value: PairScore,
+  at: Date
+): { score: number | null } | { skip: SkipReason } {
+  if ('skip' in value) {
+    return { skip: value.skip === 'item_gone' ? 'other_classroom' : value.skip };
+  }
+  // Equal to what this target was last sent. Null equals null: a clear
+  // already sent, or nothing ever sent and still nothing to send.
+  if (value.score === target.last_score_sent) return { skip: 'same_score' };
+  // A newer score has been sent already (by a run that computed later).
+  if (target.last_sent_at && target.last_sent_at >= at) return { skip: 'stale' };
+  return value;
+}
+
+/** The conditional write's match: still the line item, LMS user and item this run posted to. */
+const sameTarget = (target: TargetWithLink) => ({
+  id: target.id,
+  // A relaunch that moved the target meanwhile keeps its reset.
+  lineitem_url: target.lineitem_url,
+  lms_user_id: target.lms_user_id,
+  course_link_id: target.course_link_id,
+  assignment_id: target.assignment_id,
+  page_id: target.page_id,
+});
 
 export interface TargetOutcome {
   targetId: string;
@@ -202,7 +360,8 @@ export interface TargetOutcome {
  * Post one pair's score to each of its grade targets. Throws a retryable
  * `AgsError` (after trying every target) when an LMS may accept later; a
  * refusal (an auditor who cannot be graded, a gone line item) is answered as
- * `refused` and not retried.
+ * `refused`, not retried, and stored on the target (`refused_score`), so the
+ * reconcile run does not send it the same score again.
  */
 export async function syncGradePair(
   pair: GradePair,
@@ -218,7 +377,7 @@ export async function syncGradePair(
         ? { assignmentId: pair.assignmentId, userIds: [pair.userId] }
         : { pageId: pair.pageId, userIds: [pair.userId] }
     ),
-    include: { course_link: { include: { install: true, platform: true } } },
+    include: TARGET_INCLUDE,
     orderBy: { created_at: 'asc' },
   });
 
@@ -230,31 +389,12 @@ export async function syncGradePair(
     const skip = (reason: SkipReason) =>
       outcomes.push({ targetId: target.id, result: 'skipped', reason });
     const link = target.course_link;
-    if (
-      !link.approved_at ||
-      link.disabled_at ||
-      !link.install.approved_at ||
-      link.install.disabled_at ||
-      link.platform.disabled_at
-    ) {
-      skip('not_set_up');
+    const gate = targetGate(target);
+    if (gate) {
+      skip(gate);
       continue;
     }
-    const origin = lmsApiOrigin(link.install, link.platform);
-    if (!onLmsApiOrigin(target.lineitem_url, origin)) {
-      skip('off_origin');
-      continue;
-    }
-    const member = await db.classroomMembership.findFirst({
-      where: {
-        classroom_id: link.classroom_id,
-        user_id: target.user_id,
-        role: 'STUDENT',
-        has_accepted_invite: true,
-      },
-      select: { id: true },
-    });
-    if (!member) {
+    if (!(await acceptedStudents(db, link.classroom_id, [target.user_id])).has(target.user_id)) {
       skip('not_student');
       continue;
     }
@@ -265,22 +405,12 @@ export async function syncGradePair(
       computed = { at, value: await pairScore(pair, link.classroom_id, { ...deps, db }) };
       scores.set(link.classroom_id, computed);
     }
-    if ('skip' in computed.value) {
-      skip(computed.value.skip === 'item_gone' ? 'other_classroom' : computed.value.skip);
+    const decided = targetScore(target, computed.value, computed.at);
+    if ('skip' in decided) {
+      skip(decided.skip);
       continue;
     }
-    const score = computed.value.score;
-    // Equal to what this target was last sent. Null equals null: a clear
-    // already sent, or nothing ever sent and still nothing to send.
-    if (score === target.last_score_sent) {
-      skip('same_score');
-      continue;
-    }
-    // A newer score has been sent already (by a run that computed later).
-    if (target.last_sent_at && target.last_sent_at >= computed.at) {
-      skip('stale');
-      continue;
-    }
+    const score = decided.score;
 
     let outcome;
     try {
@@ -292,7 +422,7 @@ export async function syncGradePair(
             token_url: link.install.token_url ?? link.platform.token_url,
             stamp: platformStamp(link.platform),
           },
-          apiOrigin: origin!,
+          apiOrigin: lmsApiOrigin(link.install, link.platform)!,
           lineitemUrl: target.lineitem_url,
           lmsUserId: target.lms_user_id,
           score,
@@ -321,6 +451,15 @@ export async function syncGradePair(
       throw error;
     }
     if (!outcome.posted) {
+      // The LMS refused this score for this user (an auditor, a gone line
+      // item): remembered, so the reconcile run does not send it again.
+      await db.ltiGradeTarget.updateMany({
+        where: {
+          ...sameTarget(target),
+          OR: [{ refused_at: null }, { refused_at: { lt: computed.at } }],
+        },
+        data: { refused_score: score, refused_at: computed.at },
+      });
       outcomes.push({
         targetId: target.id,
         result: 'refused',
@@ -332,17 +471,15 @@ export async function syncGradePair(
 
     const { count } = await db.ltiGradeTarget.updateMany({
       where: {
-        id: target.id,
-        // Still the line item, LMS user and item this run posted to: a
-        // relaunch that moved the target meanwhile keeps its reset.
-        lineitem_url: target.lineitem_url,
-        lms_user_id: target.lms_user_id,
-        course_link_id: target.course_link_id,
-        assignment_id: target.assignment_id,
-        page_id: target.page_id,
+        ...sameTarget(target),
         OR: [{ last_sent_at: null }, { last_sent_at: { lt: computed.at } }],
       },
-      data: { last_score_sent: score, last_sent_at: computed.at },
+      data: {
+        last_score_sent: score,
+        last_sent_at: computed.at,
+        refused_score: null,
+        refused_at: null,
+      },
     });
     outcomes.push({ targetId: target.id, result: 'posted' });
     if (count === 1) {
@@ -462,7 +599,12 @@ async function markDeadlines(
  * re-run queues nothing new; a moved deadline or newly bought hours make a
  * new one. Every target whose deadline passed is marked, queued or not: a
  * submitted student needs nothing, and an unreleased REPO assignment's pairs
- * are queued by its release. At most `limit` targets per run, oldest
+ * are queued by its release. A target behind a closed gate (its course link,
+ * install or platform not approved or switched off, the student not an
+ * accepted STUDENT of the class, a quiz while quizzes are hidden there) is
+ * left unmarked, so the first run after the gate opens again queues its 0.
+ * A student with no submission row at all is missing work like an open
+ * submission (`itemScores` posts its 0). At most `limit` targets per run, oldest
  * deadline first. Pairs to queue are marked and queued in batches, each in
  * one transaction: a batch that fails, or a run that stops part way, leaves
  * that batch and the ones after it unmarked, so the next run queues them; the
@@ -493,6 +635,24 @@ export async function queueDeadlineSyncs({
     ? Prisma.sql`AND m.classroom_id IN (${Prisma.join(classroomIds)})`
     : Prisma.empty;
   const at = sqlTime(now);
+  // A quiz's 0 waits while quizzes are hidden in its class: its targets stay
+  // unmarked, and the first run after they show again queues them.
+  const quizClassrooms = await db.$queryRaw<{ classroom_id: string }[]>`
+    SELECT DISTINCT m.classroom_id
+      FROM lti_grade_targets t
+      JOIN assignments a ON a.id = t.assignment_id
+      JOIN modules m ON m.id = a.module_id
+     WHERE a.type = 'QUIZ' AND a.is_published
+       AND a.student_deadline IS NOT NULL AND a.student_deadline <= ${at}
+       ${inClassrooms}`;
+  const hidden: string[] = [];
+  for (const { classroom_id } of quizClassrooms) {
+    if (!(await quizzesVisible(classroom_id))) hidden.push(classroom_id);
+  }
+  const quizzesShown =
+    hidden.length > 0
+      ? Prisma.sql`AND NOT (a.type = 'QUIZ' AND m.classroom_id IN (${Prisma.join(hidden)}))`
+      : Prisma.empty;
   // The submission is the one `pairScore` reads (the student's own repo, or a
   // team's they are in, in this classroom; the oldest); its bought hours are
   // on it. A quiz's bought hours are the student's on that assignment.
@@ -506,12 +666,19 @@ export async function queueDeadlineSyncs({
                  SELECT 1 FROM quiz_attempts qa
                   WHERE qa.quiz_id = a.quiz_id AND qa.user_id = t.user_id
                     AND qa.completed_at IS NOT NULL)
-               ELSE COALESCE(a.grades_released AND g.status = 'OPEN', false)
+               -- No submission row (no repo was made for them) is missing too.
+               ELSE a.grades_released AND (g.id IS NULL OR g.status = 'OPEN')
              END AS missing
         FROM lti_grade_targets t
         JOIN assignments a ON a.id = t.assignment_id
         JOIN modules m ON m.id = a.module_id
+        -- The sync's gates, so a target behind a closed one stays unmarked
+        -- (and takes no place under the limit) until it opens again.
         JOIN lti_course_links l ON l.id = t.course_link_id AND l.classroom_id = m.classroom_id
+             AND l.approved_at IS NOT NULL AND l.disabled_at IS NULL
+        JOIN lti_installs i ON i.id = l.install_id
+             AND i.approved_at IS NOT NULL AND i.disabled_at IS NULL
+        JOIN lti_platforms p ON p.id = l.platform_id AND p.disabled_at IS NULL
         LEFT JOIN LATERAL (
           SELECT gra.id, gra.status
             FROM git_repo_assignments gra
@@ -535,7 +702,12 @@ export async function queueDeadlineSyncs({
          AND a.is_published
          AND a.student_deadline IS NOT NULL
          AND a.student_deadline <= ${at}
+         AND EXISTS (
+               SELECT 1 FROM classroom_memberships cm
+                WHERE cm.classroom_id = m.classroom_id AND cm.user_id = t.user_id
+                  AND cm.role = 'STUDENT' AND cm.has_accepted_invite)
          ${inClassrooms}
+         ${quizzesShown}
     )
     SELECT c.id, c.user_id AS "userId", c.assignment_id AS "assignmentId", c.effective, c.missing
       FROM candidates c
@@ -589,4 +761,197 @@ export async function queueDeadlineSyncs({
     queued += done.queued;
   }
   return { handled, queued };
+}
+
+// ─── The daily reconcile run ──────────────────────────────────────────────────
+
+/** The daily task that queues the sync of every target whose score moved with nothing queued. */
+export const LTI_GRADE_RECONCILE_TASK_ID = 'lti-grade-reconcile';
+/** Grade targets the reconcile run reads, scores and queues at a time. */
+const RECONCILE_PAGE = 500;
+/** How long one reconcile batch waits on Trigger.dev before the run stops. */
+const RECONCILE_BATCH_LIMIT_MS = 10_000;
+
+/** What one reconcile run did: targets read, pairs queued, and why the rest were not. */
+export interface ReconcileReport {
+  checked: number;
+  queued: number;
+  /** Targets not queued, by reason (`refused_before`: the LMS refused that same score). */
+  skipped: Record<string, number>;
+  /** False when the run stopped at its time budget before reading every target. */
+  complete: boolean;
+}
+
+/**
+ * The daily reconcile run (`lti-grade-reconcile`): every grade target's score
+ * is computed again, and its pair's sync queued where it differs from the
+ * last score sent. It catches what moved with nothing queued: a page published
+ * or its check targets edited, a course link, install or platform switched
+ * back on, Pro or the quiz runtime regained, a student added back, a deadline
+ * 0 whose gate was closed, a sync that failed every retry or was never queued.
+ *
+ * It reads each target through the sync's own rules (`targetGate`, the
+ * accepted-STUDENT check, `itemScores`, `targetScore`), so it queues what the
+ * sync would post, except a score the LMS already refused for that target
+ * (`refused_score`): a relaunch or a changed score tries again. It writes
+ * nothing: queueing twice is harmless (the sync skips a score the LMS has),
+ * so a run cut short or failed is done again the next day.
+ *
+ * Bounded: targets are read `pageSize` at a time in id order, from a random
+ * id round to it again, so a run stopped by its budget leaves a different
+ * part to the next. Each page's scores are read once per item, and its pairs
+ * queued in one batch (at most `pageSize`).
+ */
+export async function reconcileGradeTargets({
+  batchTrigger,
+  db = getPrisma(),
+  now = () => new Date(),
+  pageSize = RECONCILE_PAGE,
+  budgetMs = Infinity,
+  startAfter = randomUUID(),
+  classroomIds,
+  loadBlocks = defaultLoadBlocks,
+}: {
+  batchTrigger: (
+    id: string,
+    items: { payload: GradePair; options: ReturnType<typeof syncTriggerOptions> }[]
+  ) => Promise<unknown>;
+  db?: Db;
+  now?: () => Date;
+  pageSize?: number;
+  /** Stop before reading another page once this many milliseconds have passed. */
+  budgetMs?: number;
+  /** The id the run starts after (wrapping round to it). Random unless a test names one. */
+  startAfter?: string;
+  /** Only targets through these classrooms' course links (a one-off run); every one when omitted. */
+  classroomIds?: string[];
+  loadBlocks?: NonNullable<PassbackDeps['loadBlocks']>;
+}): Promise<ReconcileReport> {
+  const report: ReconcileReport = { checked: 0, queued: 0, skipped: {}, complete: true };
+  if (classroomIds && classroomIds.length === 0) return report;
+  const started = Date.now();
+  // A page's body is read once per run, however many of its targets there are.
+  const bodies = new Map<string, Promise<unknown>>();
+  const deps = {
+    db,
+    now,
+    loadBlocks: (page: PageWithContentRepo) => {
+      const key = `${page.classroom.content_repo}/${page.content_path}`;
+      if (!bodies.has(key)) bodies.set(key, loadBlocks(page));
+      return bodies.get(key)!;
+    },
+  };
+  const queued = new Set<string>();
+  const skip = (reason: string) => {
+    report.skipped[reason] = (report.skipped[reason] ?? 0) + 1;
+  };
+  const inClassrooms = classroomIds ? { course_link: { classroom_id: { in: classroomIds } } } : {};
+
+  // Two legs: after the start id to the end, then from the first id to it.
+  for (const leg of [{ gt: startAfter }, { lte: startAfter }]) {
+    let cursor: string | null = null;
+    for (;;) {
+      if (Date.now() - started > budgetMs) {
+        report.complete = false;
+        return report;
+      }
+      const targets: TargetWithLink[] = await db.ltiGradeTarget.findMany({
+        where: { id: cursor ? { ...leg, gt: cursor } : leg, ...inClassrooms },
+        include: TARGET_INCLUDE,
+        orderBy: { id: 'asc' },
+        take: pageSize,
+      });
+      if (targets.length === 0) break;
+      cursor = targets[targets.length - 1]!.id;
+      report.checked += targets.length;
+
+      const pairs = (await reconcilePage(targets, deps, skip)).filter(
+        pair => !queued.has(pairKey(pair))
+      );
+      if (pairs.length > 0) {
+        await withTimeLimit(
+          batchTrigger(
+            LTI_GRADE_SYNC_TASK_ID,
+            pairs.map(pair => ({ payload: pair, options: syncTriggerOptions(pair) }))
+          ),
+          RECONCILE_BATCH_LIMIT_MS
+        );
+        for (const pair of pairs) queued.add(pairKey(pair));
+        report.queued += pairs.length;
+      }
+      if (targets.length < pageSize) break;
+    }
+  }
+  return report;
+}
+
+/** The pairs of one page of targets whose sync would post now (each pair once). */
+async function reconcilePage(
+  targets: TargetWithLink[],
+  deps: PassbackDeps & { db: Db; now: () => Date },
+  skip: (reason: string) => void
+): Promise<GradePair[]> {
+  // Open targets, by the class their link is in and their item.
+  const groups = new Map<string, { classroomId: string; item: Item; targets: TargetWithLink[] }>();
+  for (const target of targets) {
+    const gate = targetGate(target);
+    if (gate) {
+      skip(gate);
+      continue;
+    }
+    const classroomId = target.course_link.classroom_id;
+    const item: Item = target.assignment_id
+      ? { assignmentId: target.assignment_id }
+      : { pageId: target.page_id! };
+    const key = `${classroomId}:${target.assignment_id ?? ''}:${target.page_id ?? ''}`;
+    const group = groups.get(key) ?? { classroomId, item, targets: [] };
+    group.targets.push(target);
+    groups.set(key, group);
+  }
+
+  const byClassroom = new Map<string, string[]>();
+  for (const group of groups.values()) {
+    const users = byClassroom.get(group.classroomId) ?? [];
+    users.push(...group.targets.map(t => t.user_id));
+    byClassroom.set(group.classroomId, users);
+  }
+  const students = new Map<string, Set<string>>();
+  for (const [classroomId, users] of byClassroom) {
+    students.set(classroomId, await acceptedStudents(deps.db, classroomId, users));
+  }
+
+  const pairs = new Map<string, GradePair>();
+  for (const group of groups.values()) {
+    const accepted = students.get(group.classroomId)!;
+    const open: TargetWithLink[] = [];
+    for (const target of group.targets) {
+      if (accepted.has(target.user_id)) open.push(target);
+      else skip('not_student');
+    }
+    if (open.length === 0) continue;
+    const at = deps.now();
+    const scores = await itemScores(
+      group.item,
+      group.classroomId,
+      open.map(t => t.user_id),
+      deps
+    );
+    for (const target of open) {
+      const decided = targetScore(target, scores.get(target.user_id)!, at);
+      if ('skip' in decided) {
+        skip(decided.skip);
+        continue;
+      }
+      if (target.refused_at && target.refused_score === decided.score) {
+        skip('refused_before');
+        continue;
+      }
+      const pair: GradePair =
+        'assignmentId' in group.item
+          ? { assignmentId: group.item.assignmentId, userId: target.user_id }
+          : { pageId: group.item.pageId, userId: target.user_id };
+      pairs.set(pairKey(pair), pair);
+    }
+  }
+  return [...pairs.values()];
 }
