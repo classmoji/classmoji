@@ -445,7 +445,7 @@ const EditEventModal = ({
     >
       <Form form={form} layout="vertical" requiredMark={false}>
         {/* Gmail-style header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3 bg-page-over border-b border-line">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-line">
           <span className="text-sm font-semibold text-ink-0">Edit event</span>
           <ModalCloseButton onClick={handleCancel} />
         </div>
@@ -695,7 +695,7 @@ const EditEventModal = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-line bg-page-over">
+        <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-line">
           <Button
             type="text"
             danger

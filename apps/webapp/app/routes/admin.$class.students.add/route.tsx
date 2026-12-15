@@ -160,7 +160,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       }}
     >
       {/* Gmail-style header */}
-      <div className="flex items-center justify-between gap-3 px-5 py-3 bg-page-over border-b border-line">
+      <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-line">
         <div className="flex items-center gap-2.5 min-w-0">
           <IconUserPlus size={18} strokeWidth={1.75} className="shrink-0 text-ink-3" />
           <div className="min-w-0">
@@ -248,7 +248,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-page-over">
+      <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line">
         {parsed !== null && (
           <Button onClick={handleReset} type="text">
             Start over

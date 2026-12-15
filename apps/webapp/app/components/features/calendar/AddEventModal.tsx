@@ -235,7 +235,7 @@ const AddEventModal = ({
         }}
       >
         {/* Gmail-style header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3 bg-page-over border-b border-line">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-line">
           <span className="text-sm font-semibold text-ink-0">New event</span>
           <ModalCloseButton onClick={handleCancel} />
         </div>
@@ -474,7 +474,7 @@ const AddEventModal = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-page-over">
+        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line">
           <Button onClick={handleCancel} type="text">
             Discard
           </Button>
