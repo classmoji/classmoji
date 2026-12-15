@@ -87,7 +87,11 @@ const ContentCardView = ({
     const meta = MEETING_META[card.meetingType] ?? MEETING_META.LECTURE;
     const MeetingIcon = meta.icon;
     return (
-      <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
+      <Panel
+        elevated
+        padding="0.75rem 0.9rem 0.75rem 1.1rem"
+        className="flex flex-col gap-1.5 min-w-0"
+      >
         <div className="flex items-center gap-1.5">
           <span className={cardLabelClass(meta.hue)}>
             <MeetingIcon size={14} strokeWidth={2.5} />
@@ -106,6 +110,7 @@ const ContentCardView = ({
                   context={resourceContext}
                   variant="row"
                   textClassName="text-[0.76rem]"
+                  pageTarget="window"
                 />
               </li>
             ))}
@@ -117,7 +122,7 @@ const ContentCardView = ({
 
   // 'assessment' — the union's only other member.
   return (
-    <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
+    <Panel elevated padding="0.75rem 0.9rem 0.75rem 1.1rem" className="flex flex-col gap-1.5 min-w-0">
       <span className={cardLabelClass('honey')}>
         <IconClipboardCheck size={14} strokeWidth={2.5} />
         Assessment
@@ -135,7 +140,11 @@ const ContentCardView = ({
 const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
   if (card.kind === 'due') {
     return (
-      <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
+      <Panel
+        elevated
+        padding="0.75rem 0.9rem 0.75rem 1.1rem"
+        className="flex flex-col gap-1.5 min-w-0"
+      >
         <span className={cardLabelClass('rose')}>
           <IconAlarm size={14} strokeWidth={2.5} />
           Due
@@ -169,7 +178,11 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
 
   if (card.kind === 'out') {
     return (
-      <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
+      <Panel
+        elevated
+        padding="0.75rem 0.9rem 0.75rem 1.1rem"
+        className="flex flex-col gap-1.5 min-w-0"
+      >
         <span className={cardLabelClass('mint')}>
           <IconLockOpen size={14} strokeWidth={2.5} />
           Out
@@ -196,7 +209,11 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
 
   if (card.kind === 'repository') {
     return (
-      <Panel elevated padding="0.75rem 0.9rem" className="flex items-center gap-2 min-w-0">
+      <Panel
+        elevated
+        padding="0.75rem 0.9rem 0.75rem 1.1rem"
+        className="flex items-center gap-2 min-w-0"
+      >
         <IconFolder className="size-4 shrink-0 text-ink-3" strokeWidth={2} />
         {card.href ? (
           <Link
@@ -216,7 +233,7 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
   // scheduled to open, this week that no student can see yet. The title
   // links to the owner's assignment editor, the one place that can fix it.
   return (
-    <Panel elevated padding="0.75rem 0.9rem" className="flex flex-col gap-1.5 min-w-0">
+    <Panel elevated padding="0.75rem 0.9rem 0.75rem 1.1rem" className="flex flex-col gap-1.5 min-w-0">
       <span className={cardLabelClass('amber')}>
         <IconEyeOff size={14} strokeWidth={2.5} />
         Not published

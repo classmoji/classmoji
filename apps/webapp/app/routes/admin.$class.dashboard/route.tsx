@@ -14,9 +14,10 @@ import ActiveClassLimitNotice, {
   isOverActiveClassLimit,
 } from '~/components/features/plan/ActiveClassLimitNotice';
 import { IconAlertCircle } from '@tabler/icons-react';
-import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
+import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
 import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
+import type { ResourceLinkContext } from '~/components/features/calendar/ResourceLink';
 import {
   buildCourseworkRows,
   buildWeekAndDaybookEvents,
@@ -38,8 +39,9 @@ interface DashboardData {
   serverToday: string;
   weekStart: string;
   weekEvents: WeekEvent[];
-  weekOpenings: WeekOpening[];
   daybookEvents: DaybookEvent[];
+  /** Threaded to `DaybookSpine`'s content cards for their linked-materials row: staff have no personal repo context, so unlike the student route's this carries no `repoAssignmentsByAssignmentId`/`gitOrgLogin`/`git`. */
+  resourceContext: ResourceLinkContext;
   /** Every published assignment's due/opens dates, classroom-wide — the daybook's regular 'due'/'out' cards, for every teaching-team role. */
   coursework: DaybookCourseworkRow[];
   /** OWNER only; empty (not null, for the client's simpler prop shape) for TEACHER. */
@@ -110,6 +112,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   const assignmentsHref = `/${rolePrefix}/${classSlug}/assignments`;
   const pagesUrl = process.env.PAGES_URL || 'http://localhost:7100';
   const slidesUrl = process.env.SLIDES_URL || 'http://localhost:6500';
+  const resourceContext: ResourceLinkContext = { classSlug, rolePrefix, pagesUrl, slidesUrl };
   // Independent of recent_viewers_enabled (the "who else is viewing this"
   // presence feature, read by the /admin layout loader): this dashboard card
   // has its own flag, so turning one off never silences the other.
@@ -258,8 +261,8 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       serverToday: serverNow.format('YYYY-MM-DD'),
       weekStart: weekStart.format('YYYY-MM-DD'),
       weekEvents,
-      weekOpenings: [],
       daybookEvents,
+      resourceContext,
       coursework,
       unpublishedSoon,
       gradingProgress,
@@ -336,7 +339,6 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
             <div className="flex flex-col gap-6 lg:gap-7">
               <WeekSummaryCard
                 calendarEvents={d.weekEvents}
-                weekOpenings={d.weekOpenings}
                 weekStart={d.weekStart}
                 serverToday={d.serverToday}
                 generateSummary={now =>
@@ -364,6 +366,7 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                 repositories={[]}
                 isRepoOnly={false}
                 serverToday={d.serverToday}
+                resourceContext={d.resourceContext}
                 unpublishedSoon={isOwner ? d.unpublishedSoon : []}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">

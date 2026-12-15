@@ -8,11 +8,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import WeeklyCalendarCard, {
-  meetingTypesForDay,
-  type WeekEvent,
-  type WeekOpening,
-} from '../WeeklyCalendarCard';
+import WeeklyCalendarCard, { meetingTypesForDay, type WeekEvent } from '../WeeklyCalendarCard';
 
 const events: WeekEvent[] = [
   {
@@ -24,12 +20,10 @@ const events: WeekEvent[] = [
   },
 ];
 
-const openings: WeekOpening[] = [{ opensAt: '2026-09-24T12:00:00Z' }];
-
 const render = (weekStart: string) =>
   renderToStaticMarkup(
     <MemoryRouter>
-      <WeeklyCalendarCard events={events} openings={openings} weekStart={weekStart} />
+      <WeeklyCalendarCard events={events} weekStart={weekStart} />
     </MemoryRouter>
   );
 
@@ -42,7 +36,6 @@ describe('WeeklyCalendarCard server render', () => {
 
   it('leaves out the time-zone-dependent icons until hydration', () => {
     const html = render('2026-09-20');
-    expect(html).not.toContain('--accent');
     expect(html).not.toContain('event-ink-indigo');
   });
 });

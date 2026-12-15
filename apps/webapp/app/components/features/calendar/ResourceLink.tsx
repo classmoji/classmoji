@@ -111,11 +111,25 @@ export type ResourceDestination =
 
 export const resourceDestination = (
   resource: CalendarResource,
-  context: ResourceLinkContext = {}
+  context: ResourceLinkContext = {},
+  options: { pageTarget?: 'peek' | 'window' } = {}
 ): ResourceDestination => {
   const classSlug = context.classSlug ?? '';
+  const rolePrefix = context.rolePrefix ?? 'student';
 
   if (resource.kind === 'page') {
+    // 'window': the same in-app page-in-window route the Pages list itself
+    // opens a page in (`<rolePrefix>.$class.pages_.$pageId`, every role has
+    // one), navigated to like the assignment destination below rather than
+    // peeked or opened in a new tab — for a surface (the daybook) that wants
+    // its content links to behave like its assignment links, not like a
+    // quick reference from the calendar grid.
+    if (options.pageTarget === 'window') {
+      return {
+        kind: 'internal',
+        to: withNavFrom(`/${rolePrefix}/${classSlug}/pages/${resource.id}`, 'dashboard'),
+      };
+    }
     return {
       kind: 'page',
       pageId: resource.id,
@@ -144,7 +158,6 @@ export const resourceDestination = (
     };
   }
 
-  const rolePrefix = context.rolePrefix ?? 'student';
   // Forms are managed under /admin and /teacher only. /assistant has no forms
   // screen, and the assignment page answers a form assignment there with a
   // 404, so an assistant gets the title without a link.
@@ -362,6 +375,15 @@ export interface ResourceLinkProps {
   showStar?: boolean;
   /** Override the variant's own resting text size, everything else unchanged. */
   textClassName?: string;
+  /**
+   * 'peek' (default): a page opens the peek drawer where mounted, else a new
+   * tab — the calendar grid's own quick-reference behavior. 'window': a page
+   * navigates in-app to the same page-in-window route the Pages list opens
+   * it in, same as this link's own assignment destination — for a surface
+   * (the daybook) whose content links should behave like its assignment
+   * links, not like the calendar's.
+   */
+  pageTarget?: 'peek' | 'window';
 }
 
 const ResourceLink = ({
@@ -370,13 +392,14 @@ const ResourceLink = ({
   variant,
   showStar = false,
   textClassName,
+  pageTarget = 'peek',
 }: ResourceLinkProps) => {
   const Icon = ICONS[resource.kind];
   // Null wherever the peek drawer is not mounted (the /admin shell) — which is
   // also where a page opens in a new tab, so the ↗ follows the BEHAVIOUR
   // rather than the kind.
   const peek = usePagePeek();
-  const destination = resourceDestination(resource, context);
+  const destination = resourceDestination(resource, context, { pageTarget });
 
   /**
    * "Open page Logistics": a truncated title beside an icon names nothing.

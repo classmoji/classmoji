@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { Panel } from '@classmoji/ui-components';
 import { useHydrated } from '~/hooks/useHydrated';
 import type { WeekSummaryResult } from './weekSummary';
-import WeeklyCalendarCard, { type WeekEvent, type WeekOpening } from './WeeklyCalendarCard';
+import WeeklyCalendarCard, { type WeekEvent } from './WeeklyCalendarCard';
 
 /**
  * The generated paragraph directly beneath the page's own "This Week in
@@ -20,7 +20,6 @@ import WeeklyCalendarCard, { type WeekEvent, type WeekOpening } from './WeeklyCa
  */
 interface WeekSummaryCardProps {
   calendarEvents: WeekEvent[];
-  weekOpenings: WeekOpening[];
   /** The server's week start as `YYYY-MM-DD`; only the first-render frame. */
   weekStart: string;
   /** The server's "today", `YYYY-MM-DD`; only the first-render frame. */
@@ -30,7 +29,6 @@ interface WeekSummaryCardProps {
 
 const WeekSummaryCard = ({
   calendarEvents,
-  weekOpenings,
   weekStart,
   serverToday,
   generateSummary,
@@ -51,7 +49,7 @@ const WeekSummaryCard = ({
           to lay out seven day columns, and the paragraph alone already says
           what's coming up this week. */}
       <div className="hidden sm:block">
-        <WeeklyCalendarCard events={calendarEvents} openings={weekOpenings} weekStart={weekStart} />
+        <WeeklyCalendarCard events={calendarEvents} weekStart={weekStart} />
         <div className="border-t border-line mt-3 mb-5" />
       </div>
       {/* Full width below `sm` — there's no week strip to measure against and

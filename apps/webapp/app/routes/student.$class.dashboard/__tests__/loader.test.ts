@@ -188,17 +188,6 @@ describe('student dashboard loader — assignment lookup guard', () => {
     expect(new Date(`${data.weekStart}T00:00:00`).getDay()).toBe(0);
   });
 
-  it('builds weekOpenings from SCHEDULED rows only', async () => {
-    listForStudentMock.mockResolvedValue([
-      courseworkRow({ assignmentId: 'a-open', status: 'SCHEDULED', opensAt: '2026-12-05T12:00:00Z' }),
-      courseworkRow({ assignmentId: 'a-closed', status: 'CLOSED', opensAt: '2026-12-06T12:00:00Z' }),
-      courseworkRow({ assignmentId: 'a-no-open', status: 'SCHEDULED' }),
-    ]);
-
-    const data = await (await loader(loaderArgs())).data;
-
-    expect(data.weekOpenings).toEqual([{ opensAt: '2026-12-05T12:00:00Z' }]);
-  });
 });
 
 describe('student dashboard loader — regrade/resubmit requests', () => {

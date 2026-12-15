@@ -62,7 +62,6 @@ const render = ({
     <MemoryRouter>
       <WeekSummaryCard
         calendarEvents={calendarEvents}
-        weekOpenings={[]}
         weekStart="2026-11-29"
         serverToday="2026-12-01"
         generateSummary={now =>

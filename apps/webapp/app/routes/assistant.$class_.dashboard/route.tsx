@@ -10,9 +10,10 @@ import { recordView } from '~/utils/viewAudit.server';
 import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import PageTitle from '~/components/ui/display/PageTitle';
 import { needsAttention } from '~/utils/gradingNeedsAttention';
-import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
+import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
 import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
+import type { ResourceLinkContext } from '~/components/features/calendar/ResourceLink';
 import {
   buildCourseworkRows,
   buildWeekAndDaybookEvents,
@@ -32,8 +33,9 @@ interface DashboardData {
   serverToday: string;
   weekStart: string;
   weekEvents: WeekEvent[];
-  weekOpenings: WeekOpening[];
   daybookEvents: DaybookEvent[];
+  /** Threaded to `DaybookSpine`'s content cards for their linked-materials row; no personal repo context (assistants have no repo of their own). */
+  resourceContext: ResourceLinkContext;
   /** Every published assignment's due/opens dates, classroom-wide — the daybook's regular 'due'/'out' cards. */
   coursework: DaybookCourseworkRow[];
   queue: GradingQueueItem[];
@@ -66,6 +68,9 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
   const rolePrefix = url.pathname.split('/')[1] || 'assistant';
   const gradingHref = `/${rolePrefix}/${classSlug}/grading`;
   const regradeRequestsHref = `/${rolePrefix}/${classSlug}/regrade-requests`;
+  const pagesUrl = process.env.PAGES_URL || 'http://localhost:7100';
+  const slidesUrl = process.env.SLIDES_URL || 'http://localhost:6500';
+  const resourceContext: ResourceLinkContext = { classSlug: classSlug!, rolePrefix, pagesUrl, slidesUrl };
 
   const dataPromise = (async (): Promise<DashboardData> => {
     const [weekEventsRaw, assignedGraderItems, allAssignments] = await Promise.all([
@@ -183,8 +188,8 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
       serverToday: serverNow.format('YYYY-MM-DD'),
       weekStart: weekStart.format('YYYY-MM-DD'),
       weekEvents,
-      weekOpenings: [],
       daybookEvents,
+      resourceContext,
       coursework,
       queue,
       recentlyViewed,
@@ -215,7 +220,6 @@ const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {
             <div className="flex flex-col gap-6 lg:gap-7">
               <WeekSummaryCard
                 calendarEvents={d.weekEvents}
-                weekOpenings={d.weekOpenings}
                 weekStart={d.weekStart}
                 serverToday={d.serverToday}
                 generateSummary={now =>
@@ -240,6 +244,7 @@ const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {
                 repositories={[]}
                 isRepoOnly={false}
                 serverToday={d.serverToday}
+                resourceContext={d.resourceContext}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
                 <RecentlyViewedCard items={d.recentlyViewed} />

@@ -1,5 +1,5 @@
 import dayjs from 'dayjs';
-import { IconAlarm, IconClipboardCheck, IconListCheck } from '@tabler/icons-react';
+import { IconAlarm, IconClipboardCheck } from '@tabler/icons-react';
 import { useHydrated } from '~/hooks/useHydrated';
 import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
 import { groupByDay, startOfWeek } from './week';
@@ -19,14 +19,8 @@ export type WeekEvent = Pick<CalendarEventWithLinks, 'start_time' | 'is_deadline
   event_type?: string | null;
 };
 
-/** An assignment/module becoming available this week — the week-strip's "out" icon. */
-export interface WeekOpening {
-  opensAt: string | Date;
-}
-
 interface WeeklyCalendarCardProps {
   events: WeekEvent[];
-  openings: WeekOpening[];
   /** The server's week start as `YYYY-MM-DD`; only the first-render frame. */
   weekStart: string;
 }
@@ -37,31 +31,28 @@ interface DayIcons {
   /** Every distinct meeting type the day has (a Lecture and a Lab can share a day), in MEETING_META's fixed order. */
   meetingTypes: string[];
   assess: boolean;
-  out: boolean;
   due: boolean;
 }
 
 const EMPTY_GRID: WeekEvent[][] = Array.from({ length: 7 }, () => []);
-const EMPTY_OPENINGS_GRID: { start_time: string | Date }[][] = Array.from({ length: 7 }, () => []);
-const EMPTY_ICONS: DayIcons = { meetingTypes: [], assess: false, out: false, due: false };
+const EMPTY_ICONS: DayIcons = { meetingTypes: [], assess: false, due: false };
 
 /**
- * One icon per day per kind, fixed display order (meeting(s), assess, out,
- * due) — matching the mockup's week-strip exactly, extended to show every
- * meeting type the day has rather than collapsing them into one. A day shows
- * no titles or times, only presence; the full Calendar page (linked below) is
- * where those live. Each icon sits inside a tight circle filled with that same
- * hue's pill background (`event-bg-<hue>`/`pill-<hue>` read the same
- * `--<hue>-bg` var), so a day's icons read like a row of small pills. The
- * meeting icons read their hue and icon from `MEETING_META`, the same map
- * `DaybookSpine`'s meeting cards use, so a Lab day shows the same teal/flask
- * treatment here. The other kinds reuse the app's existing per-event-type hue
- * classes (`~/components/features/calendar/utils`'s EVENT_TYPE_HUE) rather
- * than the mockup's own one-off hex values, so this strip stays visually
- * consistent with the Calendar page it links to; "out" has no calendar-event
- * hue of its own (it's not a CalendarEvent at all), so it reuses the real
- * `--accent`/`--accent-soft` tokens already used for the "today" highlight
- * just above it.
+ * One icon per day per kind, fixed display order (meeting(s), assess, due) —
+ * extended to show every meeting type the day has rather than collapsing
+ * them into one. A day shows no titles or times, only presence; the full
+ * Calendar page (linked below) is where those live. Each icon sits inside a
+ * tight circle filled with that same hue's pill background
+ * (`event-bg-<hue>`/`pill-<hue>` read the same `--<hue>-bg` var), so a day's
+ * icons read like a row of small pills. The meeting icons read their hue and
+ * icon from `MEETING_META`, the same map `DaybookSpine`'s meeting cards use,
+ * so a Lab day shows the same teal/flask treatment here. The other kinds
+ * reuse the app's existing per-event-type hue classes
+ * (`~/components/features/calendar/utils`'s EVENT_TYPE_HUE) rather than the
+ * mockup's own one-off hex values, so this strip stays visually consistent
+ * with the Calendar page it links to. An assignment/module becoming
+ * available this week ("out") is deliberately not shown here: it isn't a
+ * calendar event, and belongs on the daybook spine below, not this strip.
  */
 const ICON_KINDS: {
   key: Exclude<keyof DayIcons, 'meetingTypes'>;
@@ -70,7 +61,6 @@ const ICON_KINDS: {
   bg: string;
 }[] = [
   { key: 'assess', Icon: IconClipboardCheck, ink: 'event-ink-honey', bg: 'event-bg-honey' },
-  { key: 'out', Icon: IconListCheck, ink: 'text-[var(--accent)]', bg: 'bg-[var(--accent-soft)]' },
   { key: 'due', Icon: IconAlarm, ink: 'event-ink-rose', bg: 'event-bg-rose' },
 ];
 
@@ -102,7 +92,7 @@ const IconCircle = ({
   </span>
 );
 
-const WeeklyCalendarCard = ({ events, openings, weekStart }: WeeklyCalendarCardProps) => {
+const WeeklyCalendarCard = ({ events, weekStart }: WeeklyCalendarCardProps) => {
   // Same reasoning as before this rework: the week, "today" and each event's
   // day all depend on the time zone, and the server renders in UTC. So the
   // server render and the first client render (hydration) both show the
@@ -114,12 +104,6 @@ const WeeklyCalendarCard = ({ events, openings, weekStart }: WeeklyCalendarCardP
   const start = hydrated ? startOfWeek() : dayjs(weekStart);
   const today = hydrated ? dayjs().startOf('day') : null;
   const eventGrid = hydrated ? groupByDay(events, start) : EMPTY_GRID;
-  const openingGrid = hydrated
-    ? groupByDay(
-        openings.map(o => ({ start_time: o.opensAt })),
-        start
-      )
-    : EMPTY_OPENINGS_GRID;
 
   const iconsFor = (idx: number): DayIcons =>
     hydrated
@@ -127,7 +111,6 @@ const WeeklyCalendarCard = ({ events, openings, weekStart }: WeeklyCalendarCardP
           meetingTypes: meetingTypesForDay(eventGrid[idx]),
           assess: eventGrid[idx].some(e => e.event_type === 'ASSESSMENT'),
           due: eventGrid[idx].some(e => e.is_deadline),
-          out: openingGrid[idx].length > 0,
         }
       : EMPTY_ICONS;
 

@@ -19,7 +19,7 @@ import PageTitle from '~/components/ui/display/PageTitle';
 import { retagNavFrom } from '~/utils/navFrom';
 import { retagPagesBackLink } from '~/utils/pagesBackLink';
 import type { ResourceLinkContext } from '~/components/features/calendar/ResourceLink';
-import type { WeekEvent, WeekOpening } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
+import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
 import { generateWeekSummary } from '~/components/features/dashboard/daybook/weekSummary';
 import type {
@@ -38,7 +38,6 @@ interface DashboardData {
   /** A plain date, which dayjs parses as local midnight on either side — the week strip's first-render frame. */
   weekStart: string;
   weekEvents: WeekEvent[];
-  weekOpenings: WeekOpening[];
   /** Forward-looking meeting/assessment events, with their linked materials, for the daybook spine. */
   daybookEvents: DaybookEvent[];
   /** Every assignment the student can see, retagged so its links return to the dashboard. */
@@ -182,10 +181,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         score: null,
       })
     );
-    const weekOpenings: WeekOpening[] = coursework
-      .filter(row => row.status === 'SCHEDULED' && row.opensAt)
-      .map(row => ({ opensAt: row.opensAt! }));
-
     // A class run on repositories alone has no assignment dates to anchor the
     // daybook's today row to: it gets the repo list instead of "Nothing new".
     const isRepoOnly = assignmentListing !== null && assignmentListing.length === 0;
@@ -248,6 +243,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     });
     const resourceContext: ResourceLinkContext = {
       classSlug,
+      rolePrefix: 'student',
       pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
       slidesUrl: process.env.SLIDES_URL || 'http://localhost:6500',
       gitOrgLogin,
@@ -415,7 +411,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       serverToday: serverNow.format('YYYY-MM-DD'),
       weekStart: weekStart.format('YYYY-MM-DD'),
       weekEvents,
-      weekOpenings,
       daybookEvents,
       coursework: clientCoursework,
       isRepoOnly,
@@ -450,7 +445,6 @@ const StudentDashboard = ({ loaderData }: Route.ComponentProps) => {
             <div className="flex flex-col gap-6 lg:gap-7">
               <WeekSummaryCard
                 calendarEvents={d.weekEvents}
-                weekOpenings={d.weekOpenings}
                 weekStart={d.weekStart}
                 serverToday={d.serverToday}
                 generateSummary={now =>
