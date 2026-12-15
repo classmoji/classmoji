@@ -1,10 +1,9 @@
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import { Link } from 'react-router';
-import { IconEye, IconFileText, IconPresentation, IconClipboardList } from '@tabler/icons-react';
+import { IconFileText, IconPresentation, IconClipboardList } from '@tabler/icons-react';
 import type { RecentlyViewedKind } from '@classmoji/services';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
-import RowActionAnchor from '~/components/ui/buttons/RowActionAnchor';
 import ListRow from '~/components/ui/lists/ListRow';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 
@@ -155,20 +154,26 @@ export const RecentContentPanel = ({
               key={`${item.kind}-${item.id}`}
               twoLine
               leading={<Icon size={18} className="text-gray-400 shrink-0 mt-px" />}
-              title={item.title}
-              caption={dayjs(item.at).fromNow()}
-              action={
+              // Click the title to view it — the same row convention every
+              // other table in the app uses, rather than a separate trailing
+              // "View" action.
+              title={
                 item.external ? (
-                  <RowActionAnchor href={item.href} icon={<IconEye size={17} />} newTab>
-                    View
-                  </RowActionAnchor>
+                  <a
+                    href={item.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="!text-ink-0 hover:underline"
+                  >
+                    {item.title}
+                  </a>
                 ) : (
-                  <Link to={item.href} className={rowActionLinkClass}>
-                    <IconEye size={17} />
-                    <span>View</span>
+                  <Link to={item.href} className="!text-ink-0 hover:underline">
+                    {item.title}
                   </Link>
                 )
               }
+              caption={dayjs(item.at).fromNow()}
             />
           );
         })}

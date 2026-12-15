@@ -82,9 +82,9 @@ describe('RecentContentCard', () => {
     expect(container.textContent).toContain('Problem Set 4');
   });
 
-  it('links an item to its own href', () => {
+  it('links an item\'s own title to its own href', () => {
     render({ edited: [editedItem({ href: '/admin/cs31/pages/page-9?from=dashboard' })] });
-    const link = [...container.querySelectorAll('a')].find(a => a.textContent?.includes('View'));
+    const link = [...container.querySelectorAll('a')].find(a => a.textContent?.includes('Syllabus'));
     expect(link?.getAttribute('href')).toBe('/admin/cs31/pages/page-9?from=dashboard');
   });
 });
