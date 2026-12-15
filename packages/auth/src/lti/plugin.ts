@@ -167,8 +167,24 @@ async function recordBindRefusal(
   classroomId: string,
   reason: BindRefusalRecorded
 ) {
-  if (!ctx.request || state.offered[classroomId] === undefined) return;
+  if (state.offered[classroomId] === undefined) return;
   if (state.issuedTo !== current.userId) return;
+  await recordViewerRefusal(ctx, current, classroomId, 'lti:bind', reason);
+}
+
+/**
+ * One ACCESS_DENIED row for the browser's user, refused in `classroomId`:
+ * under their highest accepted role there, or the classroom's per-day
+ * non-member row.
+ */
+async function recordViewerRefusal(
+  ctx: Ctx,
+  current: BrowserSession,
+  classroomId: string,
+  tool: 'lti:bind' | 'lti:launch',
+  reason: WebRefusalReason
+) {
+  if (!ctx.request) return;
   const role = await findClassroomRole({
     userId: current.userId,
     classroomId,
@@ -182,7 +198,7 @@ async function recordBindRefusal(
       role,
       impersonatedBy: current.impersonatedBy,
     },
-    { tool: 'lti:bind', reason }
+    { tool, reason }
   );
 }
 
@@ -271,6 +287,17 @@ export const lti = () =>
           });
           switch (outcome.kind) {
             case 'notice':
+              // A signed-in browser refused entry to the class by its status
+              // gets its one row; a confined one is refused by its own read.
+              if (outcome.classroomId && current && !current.confined) {
+                await recordViewerRefusal(
+                  ctx,
+                  current,
+                  outcome.classroomId,
+                  'lti:launch',
+                  'class_not_open'
+                );
+              }
               throw ctx.redirect(notice(outcome.reason));
             case 'bind': {
               const modes = await ltiLaunch.bindModes(outcome.classrooms.map(c => c.id));

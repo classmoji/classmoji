@@ -366,6 +366,46 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       expect(row.has_accepted_invite).toBe(true);
     });
 
+    // MUTATION: drop the continue step's refusal row → no row is found.
+    it('a signed-in browser refused by the class’s status gets one class_not_open row; a signed-out one none', async () => {
+      const { install, classroom } = await setup();
+      const teacher = await h.createUser('Status-refused teacher');
+      await db.classroomMembership.create({
+        data: {
+          classroom_id: classroom.id,
+          user_id: teacher.id,
+          role: 'TEACHER',
+          has_accepted_invite: true,
+        },
+      });
+      const refusals = () =>
+        db.auditLog.findMany({
+          where: { classroom_id: classroom.id, action: 'ACCESS_DENIED' },
+          orderBy: { timestamp: 'asc' },
+        });
+      const jar = new Jar();
+      await h.signIn(jar, teacher.id);
+
+      // A staff launch into an UNPUBLISHED class.
+      await db.classroom.update({ where: { id: classroom.id }, data: { status: 'UNPUBLISHED' } });
+      const staff = await h.launch(jar, install, { sub: 'staff-sub', roles: [ROLE('Instructor')] });
+      expect(staff.headers.get('location')).toBe('/lti/notice?reason=class_not_open');
+      // A learner launch into a LOCKED class where the browser's user holds no STUDENT row.
+      await db.classroom.update({ where: { id: classroom.id }, data: { status: 'LOCKED' } });
+      const learner = await h.launch(jar, install, { sub: 'learner-1' });
+      expect(learner.headers.get('location')).toBe('/lti/notice?reason=class_not_open');
+      // Signed out: nobody to record.
+      const anonymous = await h.launch(new Jar(), install, { sub: 'learner-1' });
+      expect(anonymous.headers.get('location')).toBe('/lti/notice?reason=class_not_open');
+
+      // Both refusals land on one row (a repeat is counted on the first).
+      const rows = await refusals();
+      expect(rows.map(r => [r.user_id, r.role, r.resource_type, r.count])).toEqual([
+        [teacher.id, 'TEACHER', 'CLASSROOM', 2],
+      ]);
+      expect(rows[0]!.data).toMatchObject({ tool: 'lti:launch', reason: 'class_not_open' });
+    });
+
     // MUTATION: open an UNPUBLISHED class to any staff launch, or refuse its OWNER's → this fails.
     it('an UNPUBLISHED class opens to its accepted OWNER’s staff launch only', async () => {
       const { install, classroom } = await setup();
@@ -393,7 +433,7 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
           },
         ],
       });
-      const closed = { kind: 'notice', reason: 'class_not_open' };
+      const closed = { kind: 'notice', reason: 'class_not_open', classroomId: classroom.id };
       expect(await as(teacher.id)).toEqual(closed);
       expect(await as(invitedOwner.id)).toEqual(closed);
       expect(await as(null)).toEqual(closed);

@@ -309,7 +309,8 @@ export interface LaunchViewer {
 }
 
 export type LaunchOutcome =
-  | { kind: 'notice'; reason: NoticeReason }
+  /** `classroomId`: the class a `class_not_open` notice refused entry to. */
+  | { kind: 'notice'; reason: NoticeReason; classroomId?: string }
   | {
       kind: 'bind';
       classrooms: { id: string; name: string; slug: string }[];
@@ -393,7 +394,7 @@ export async function decideLaunch(
       !viewer.confined &&
       (await holdsAcceptedOwner(viewer.userId, link.classroom_id, db));
     if (!canEnterClassroom({ status, role: ownerLaunch ? 'OWNER' : null })) {
-      return { kind: 'notice', reason: 'class_not_open' };
+      return { kind: 'notice', reason: 'class_not_open', classroomId: link.classroom_id };
     }
   }
 
@@ -450,7 +451,7 @@ export async function decideLaunch(
     !classroomTakesNewcomers(resolved.classroom) &&
     !(userId && (await holdsStudentRow(userId, link.classroom_id, db)))
   ) {
-    return { kind: 'notice', reason: 'class_not_open' };
+    return { kind: 'notice', reason: 'class_not_open', classroomId: link.classroom_id };
   }
 
   // Never a silent swap: a browser signed in as someone else is asked first.
