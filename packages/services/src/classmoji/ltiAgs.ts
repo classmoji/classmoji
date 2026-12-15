@@ -13,6 +13,7 @@ import { createPrivateKey, randomUUID, sign } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import { AGS_SCORE_SCOPE } from './ltiClaims.ts';
 import { LtiFetchError, ltiFetch, ltiFetchJson, type LtiFetchOptions } from './ltiFetch.ts';
+import { dropRetiredPrivateHalves } from './ltiToolKeyRetire.ts';
 import { openPrivateJwk, type ToolKeyJwk } from './ltiToolKeySeal.ts';
 
 export { AGS_SCORE_SCOPE };
@@ -50,16 +51,13 @@ type KeyDb = Pick<ReturnType<typeof getPrisma>, 'ltiToolKey'>;
  * The key Classmoji signs with now: one whose `signs_from` has come, that has
  * not retired, and whose private half opens under the current secret (the
  * newest such). Null when there is none. A retired key's private half is
- * dropped first, as every other read of the tool keys does.
+ * dropped first (`dropRetiredPrivateHalves`, as a key made does).
  */
 export async function signingKey(
   now = new Date(),
   db: KeyDb = getPrisma()
 ): Promise<{ kid: string; jwk: ToolKeyJwk } | null> {
-  await db.ltiToolKey.updateMany({
-    where: { retired_at: { lte: now }, private_key: { not: null } },
-    data: { private_key: null },
-  });
+  await dropRetiredPrivateHalves(now, db);
   const rows = await db.ltiToolKey.findMany({
     where: {
       private_key: { not: null },
