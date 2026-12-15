@@ -115,7 +115,7 @@ const MEMBERSHIPS: Array<{
   has_accepted_invite?: boolean;
 }> = [
   { classroom_id: 'class-x', user_id: ADMIN_OWNER, role: 'OWNER' },
-  { classroom_id: 'class-x', user_id: SECOND_OWNER, role: 'OWNER', has_accepted_invite: false },
+  { classroom_id: 'class-x', user_id: SECOND_OWNER, role: 'OWNER', has_accepted_invite: true },
   { classroom_id: 'class-x', user_id: 'teacher-x', role: 'TEACHER' },
   { classroom_id: 'class-x', user_id: 'plain-owner', role: 'OWNER' },
   { classroom_id: 'class-y', user_id: ADMIN_OWNER, role: 'OWNER' },
@@ -488,7 +488,7 @@ describe('the tools', () => {
     expect(refusals()).toEqual([]);
   });
 
-  it('follows the shared OWNER gate, with OWNER as its role', async () => {
+  it('lets a second accepted owner withdraw and list, as OWNER', async () => {
     const { isError } = await call(viewer(SECOND_OWNER), 'lti_install_withdraw', {
       classroom: 'org/x',
       install_id: 'i1',

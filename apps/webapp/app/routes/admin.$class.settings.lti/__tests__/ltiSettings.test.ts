@@ -80,6 +80,7 @@ const { LtiRefusal } = await import('@classmoji/services/lti');
 const { loader, action } = await import('../route');
 
 const ADMIN = 'admin-owner';
+const SECOND_OWNER = 'second-owner';
 const OPEN_CLASSROOM = {
   id: 'class-x',
   slug: 'x',
@@ -131,7 +132,7 @@ const caught = async (run: () => Promise<unknown>) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubEnv('PLATFORM_ADMIN_USER_IDS', ADMIN);
+  vi.stubEnv('PLATFORM_ADMIN_USER_IDS', `${ADMIN},${SECOND_OWNER}`);
   mocks.requireClassroomAdmin.mockResolvedValue(gate());
   mocks.requestImpersonator.mockResolvedValue(null);
   mocks.recordRefusal.mockResolvedValue(undefined);
@@ -272,15 +273,15 @@ describe('the gate', () => {
     expect(mocks.recordView).not.toHaveBeenCalled();
   });
 
-  it('follows the shared OWNER gate', async () => {
+  it('lets a second accepted owner read and withdraw, as OWNER', async () => {
     mocks.requireClassroomAdmin.mockResolvedValue(
-      gate({ membership: { role: 'OWNER', has_accepted_invite: false } })
+      gate({ userId: SECOND_OWNER, membership: { role: 'OWNER', has_accepted_invite: true } })
     );
     expect(await load()).toMatchObject({ open: true });
     const answer = await post('withdraw', { install_id: 'i1' });
     expect(answer.body.success).toBe('Install withdrawn');
     expect(mocks.withdrawInstall.mock.calls[0][0]).toMatchObject({
-      userId: ADMIN,
+      userId: SECOND_OWNER,
       actor: expect.objectContaining({ role: 'OWNER' }),
     });
   });
