@@ -6,9 +6,9 @@
  *   - QUIZ: as soon as the counting attempt is graded, while quizzes are
  *     visible (Trigger configured, Pro, `quizzes_enabled`);
  *   - FORM: never;
- *   - pages: 100 when complete (no check targets, or every target ticked by
- *     that student), else nothing, or a clear once a score was sent; a draft
- *     page posts nothing;
+ *   - pages: 100 when complete (a body read with no check targets, or every
+ *     target ticked by that student), else nothing, or a clear once a score
+ *     was sent; a draft page, or one whose body cannot be read, posts nothing;
  *   - an equal score is not posted again; a newer stored send makes a run
  *     stale, and the conditional write never lets an older computation win;
  *   - a removed grade after a post clears it; a student with no submission
@@ -792,6 +792,26 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(await run({ pageId: p, userId: a })).toEqual([{ targetId: ta.id, result: 'posted' }]);
       expect(posted()[0]!.score).toBeNull();
       expect((await stored(ta.id)).last_score_sent).toBeNull();
+    });
+
+    it('a page whose body cannot be read posts nothing, never complete', async () => {
+      const p = await page();
+      const a = await student('page-unreadable');
+      const t = await target(a, { pageId: p });
+      // No JSON body (no file, or only a legacy HTML one).
+      const none = vi.fn(async () => null);
+      expect(await run({ pageId: p, userId: a }, { loadBlocks: none })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'unreadable' },
+      ]);
+      // A read that fails (a 5xx, a body that is not JSON).
+      const failing = vi.fn(async () => {
+        throw new Error('GitHub answered 502');
+      });
+      expect(await run({ pageId: p, userId: a }, { loadBlocks: failing })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'unreadable' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+      expect((await stored(t.id)).last_score_sent).toBeNull();
     });
 
     it('a draft page posts nothing', async () => {

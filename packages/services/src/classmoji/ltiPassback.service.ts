@@ -14,7 +14,9 @@
  *   completion; there is no release), while quizzes are visible in the class;
  * - a FORM assignment: nothing (forms carry no grade);
  * - a page: 100 once complete (every checkable heading and student check list
- *   item ticked; a page with none is complete once opened from the LMS).
+ *   item ticked; a page whose body has none is complete once opened from the
+ *   LMS). A page whose body cannot be read (no `content.json`, a legacy HTML
+ *   page, a read that fails) posts nothing.
  * An unpublished assignment or a draft page posts nothing. A score that went
  * away (a removed grade) clears the LMS score, only when one was sent.
  *
@@ -73,6 +75,7 @@ export type SkipReason =
   | 'unreleased'
   | 'quizzes_hidden'
   | 'no_grade'
+  | 'unreadable'
   | 'not_set_up'
   | 'other_classroom'
   | 'not_student'
@@ -86,15 +89,20 @@ export type PairScore = { score: number | null } | { skip: SkipReason };
 export interface PassbackDeps {
   db?: Db;
   now?: () => Date;
-  /** The page's BlockNote blocks, or null when the page has no JSON body. */
+  /** The page's BlockNote blocks (`pageBlocks`): null when it has none; a failed read rejects. */
   loadBlocks?: (page: PageWithContentRepo) => Promise<unknown>;
   post?: typeof postScore;
   agsSeams?: AgsFetchSeams;
 }
 
-async function defaultLoadBlocks(page: PageWithContentRepo): Promise<unknown> {
+/**
+ * A page's body: the block list its `content.json` holds. Null when it has
+ * none (no file, a legacy HTML page, a body that is not a block list); a read
+ * that fails rejects (a body that is not JSON included).
+ */
+export async function pageBlocks(page: PageWithContentRepo): Promise<unknown[] | null> {
   const content = await loadPageContent(page, { skipCache: true });
-  return content.format === 'json' ? content.blocks : null;
+  return content.format === 'json' && Array.isArray(content.blocks) ? content.blocks : null;
 }
 
 /** The item of a pair: an assignment or a page. */
@@ -246,9 +254,14 @@ async function pageScores(
   if (page.is_draft) return all({ skip: 'unpublished' });
   // Read from the whole body (locked sections included): a check target
   // inside a locked section counts once the student has unlocked and ticked it.
-  const blocks = await (deps.loadBlocks ?? defaultLoadBlocks)(
-    page as unknown as PageWithContentRepo
-  );
+  // Only a body read can be complete: none, or a read that fails, posts nothing.
+  let blocks: unknown;
+  try {
+    blocks = await (deps.loadBlocks ?? pageBlocks)(page as unknown as PageWithContentRepo);
+  } catch {
+    return all({ skip: 'unreadable' });
+  }
+  if (!Array.isArray(blocks)) return all({ skip: 'unreadable' });
   const targets = [...new Set(checkTargetIds(blocks))];
   if (targets.length === 0) return all({ score: PAGE_COMPLETE_SCORE });
   const ticked = await db.pageSectionCheck.groupBy({
@@ -807,7 +820,7 @@ export async function reconcileGradeTargets({
   budgetMs = Infinity,
   startAfter = randomUUID(),
   classroomIds,
-  loadBlocks = defaultLoadBlocks,
+  loadBlocks = pageBlocks,
 }: {
   batchTrigger: (
     id: string,
