@@ -527,6 +527,64 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       expect((result as { endedSessions: number }).endedSessions).toBe(1);
     });
 
+    it('a launch and a platform edit at once lock platform, install, link in that order: both finish', async () => {
+      const ctx = await setup('order');
+      const lockWaits = async () => {
+        const rows = await db.$queryRaw<{ n: bigint }[]>`
+          SELECT count(*) AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'
+            AND query ILIKE '%lti_%'`;
+        return Number(rows[0]!.n);
+      };
+      // Another transaction holds the install row, so the launch stops there
+      // with whatever it has locked by then; the edit then starts.
+      const held = deferred();
+      const release = deferred();
+      const holder = db.$transaction(
+        async tx => {
+          await tx.$queryRaw`SELECT id FROM lti_installs WHERE id = ${ctx.install.id} FOR UPDATE`;
+          held.resolve();
+          await release.promise;
+        },
+        { timeout: 15_000 }
+      );
+      await held.promise;
+      const claims = await h.claimsFor(ctx.install, { sub: 'order' });
+      const opening = ltiLaunch.openLaunch(claims, {
+        linkId: ctx.link.id,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+      });
+      await until(async () => (await lockWaits()) >= 1);
+      const row = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ctx.p.id } });
+      const editing = lti.updatePlatform(
+        row.id,
+        {
+          name: `${row.name} renamed`,
+          issuer: row.issuer,
+          auth_url: row.auth_url,
+          keys_url: row.keys_url,
+          token_url: row.token_url,
+          api_origin: row.api_origin,
+          multi_tenant: row.multi_tenant,
+          kind: row.kind,
+        },
+        { probeKeys: async () => {} }
+      );
+      await until(async () => (await lockWaits()) >= 2);
+      release.resolve();
+      await holder;
+      const [opened, edited] = await Promise.allSettled([opening, editing]);
+      // A deadlock would reject one of them (Postgres aborts one side).
+      expect(opened).toMatchObject({ status: 'fulfilled' });
+      expect(edited).toMatchObject({ status: 'fulfilled' });
+      const session = (opened as PromiseFulfilledResult<Awaited<typeof opening>>).value;
+      if ('refused' in session) throw new Error(`refused: ${session.refused}`);
+      expect(await db.session.findUnique({ where: { id: session.sessionId } })).not.toBeNull();
+    });
+
     it('a launch arriving while a switch-off holds the install is refused and makes nothing', async () => {
       const ctx = await setup('late');
       const held = deferred();

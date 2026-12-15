@@ -828,9 +828,10 @@ export interface OpenedSession {
 }
 
 /**
- * Opens the launch: in one transaction holding the course link, install and
- * platform rows (so a switch-off running at the same time either ends this
- * session too or refuses it) and the removal block's locks, it resolves the
+ * Opens the launch: in one transaction holding the platform, install and
+ * course link rows, in that order (`lockLinkChain`; so a switch-off running at
+ * the same time either ends this session too or refuses it, and a platform
+ * edit queues behind it or ahead of it) and the removal block's locks, it resolves the
  * learner (the classroom pairing, the key's launch-only account, or a new one;
  * the course's test student), checks the block again, enrols them as an
  * accepted STUDENT with their course and classroom identities, and inserts the
@@ -886,6 +887,23 @@ async function ensureTestStudent(linkId: string, db: Db): Promise<boolean> {
   });
 }
 
+/**
+ * Holds a course link's platform, install and link rows FOR SHARE, taken in
+ * that order, one statement each: the order a platform edit and a proof
+ * launch take them (platform, then installs), so a launch and an edit at once
+ * queue rather than deadlock. False when the link is gone.
+ */
+async function lockLinkChain(tx: Tx, linkId: string): Promise<boolean> {
+  const [link] = await tx.$queryRaw<{ install_id: string; platform_id: string }[]>`
+    SELECT install_id, platform_id FROM lti_course_links WHERE id = ${linkId}`;
+  if (!link) return false;
+  await tx.$queryRaw`SELECT id FROM lti_platforms WHERE id = ${link.platform_id} FOR SHARE`;
+  await tx.$queryRaw`SELECT id FROM lti_installs WHERE id = ${link.install_id} FOR SHARE`;
+  const held = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM lti_course_links WHERE id = ${linkId} FOR SHARE`;
+  return held.length > 0;
+}
+
 async function enrolOnce(
   claims: LaunchClaims,
   {
@@ -900,13 +918,7 @@ async function enrolOnce(
 ): Promise<OpenedSession | { refused: OpenRefusal } | 'retry'> {
   const outcome = await db.$transaction(
     async tx => {
-      const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT l.id FROM lti_course_links l
-          JOIN lti_installs i ON i.id = l.install_id
-          JOIN lti_platforms p ON p.id = l.platform_id
-        WHERE l.id = ${linkId}
-        FOR SHARE OF l, i, p`;
-      if (locked.length === 0) return { refused: 'not_set_up' as const };
+      if (!(await lockLinkChain(tx, linkId))) return { refused: 'not_set_up' as const };
       const link = await tx.ltiCourseLink.findUnique({
         where: { id: linkId },
         include: { classroom: true, install: true, platform: true },
