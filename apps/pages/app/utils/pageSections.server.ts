@@ -43,7 +43,7 @@ import {
   redactLockedSections,
 } from '@classmoji/page-schema/sections';
 
-import { canEnterClassroom } from '@classmoji/auth/predicates';
+import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
 import type { ClassroomStatus, Role } from '@classmoji/database/client';
 
 import { reportError } from '@classmoji/utils/error-report';

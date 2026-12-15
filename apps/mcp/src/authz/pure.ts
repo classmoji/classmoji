@@ -5,22 +5,19 @@
  * inputs so unit tests can cover the whole matrix without Prisma.
  * The DB lookups feeding these live in ./classroomContext.ts.
  *
- * The status gates (`canEnterClassroom` / `canMutateClassroom`) are the
- * webapp's own — imported from the side-effect-free
- * `@classmoji/auth/predicates`, the single source of truth shared with
+ * The status gates are the webapp's own: the entry rule `canEnterClassroom`
+ * (`@classmoji/utils/classroom-entry`) and `canMutateClassroom` (the
+ * side-effect-free `@classmoji/auth/predicates`), each shared with
  * `packages/auth/src/server.ts`. This module only adds the MCP error
  * presentation (`ToolError`) on top.
  */
 
 import type { Role } from '@classmoji/database/client';
-import {
-  canEnterClassroom,
-  canMutateClassroom,
-  type ClassroomStatusInput,
-} from '@classmoji/auth/predicates';
+import { canMutateClassroom, type ClassroomStatusInput } from '@classmoji/auth/predicates';
+import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
 import { ToolError } from '../mcp/errors.ts';
 
-export { canEnterClassroom, canMutateClassroom, type ClassroomStatusInput };
+export { canMutateClassroom, type ClassroomStatusInput };
 
 // ─── Classroom addressing (locked decision 1: composite `org/slug`) ─────────
 

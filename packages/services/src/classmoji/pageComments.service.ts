@@ -124,21 +124,6 @@ function requireId(value: unknown, label: string): asserts value is string {
 const CLASSROOM_STATUSES: ReadonlySet<string> = new Set(['ACTIVE', 'LOCKED', 'UNPUBLISHED']);
 
 /**
- * The classroom entry rule (`canEnterClassroom`, `@classmoji/utils`, the one
- * `@classmoji/auth/predicates` reads): UNPUBLISHED admits only its owner;
- * LOCKED admits everyone.
- */
-export function canEnterClassroomStatus({
-  status,
-  role,
-}: {
-  status: ClassroomStatus;
-  role: Role;
-}): boolean {
-  return canEnterClassroom({ status, role });
-}
-
-/**
  * `canMutateClassroom` from `@classmoji/auth/predicates`, mirrored: owners
  * may always write; everyone else only while ACTIVE. The pages app's
  * `pageMutationBlocked` and the MCP's `assertMutationAllowed` read the same
@@ -207,7 +192,7 @@ export function commentAccess({
   }
   if (page?.is_draft !== false && !viewer.canViewDrafts) return { ...NO_COMMENT_ACCESS };
   const gate = { status: status as ClassroomStatus, role };
-  if (!canEnterClassroomStatus(gate)) return { ...NO_COMMENT_ACCESS };
+  if (!canEnterClassroom(gate)) return { ...NO_COMMENT_ACCESS };
 
   const frozen = !canMutateClassroomStatus(gate);
   const canWrite = !frozen;

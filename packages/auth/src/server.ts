@@ -3239,8 +3239,8 @@ export const assertProTier = async (classroomSlug: string) => {
 // with apps/mcp); this module keeps the webapp's Response-throwing wrappers.
 export * from "./predicates.ts";
 
+import { canEnterClassroom } from "@classmoji/utils/classroom-entry";
 import {
-  canEnterClassroom,
   canMutateClassroom,
   CLASSROOM_STATUS_MESSAGES,
   type ClassroomStatusError,
