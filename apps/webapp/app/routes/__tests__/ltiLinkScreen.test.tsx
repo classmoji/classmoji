@@ -414,7 +414,7 @@ describe('link screen', () => {
     expect(assign).toHaveBeenCalledWith('/student/web-dev');
   });
 
-  it('create: a refusal ends the screen with its message', async () => {
+  it('create: a wrong code asks again, with its message and the controls kept', async () => {
     mocks.loaderData = linkData({
       signedIn: false,
       account: null,
@@ -423,12 +423,54 @@ describe('link screen', () => {
     await render(LinkScreen);
     await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
     fetchMock.mockReturnValueOnce(
-      answer({ refused: 'wrong_code', message: "That code didn't work.", final: true })
+      answer({ refused: 'wrong_code', message: "That code didn't work.", final: false })
     );
     await click(button('Link and open the class'));
-    expect(container.textContent).toContain("That code didn't work.");
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("That code didn't work.");
+    expect(container.textContent).not.toContain('Not linked');
+    expect(container.querySelector<HTMLInputElement>('#link-code')!.value).toBe('');
+    await type(container.querySelector<HTMLInputElement>('#link-code')!, '87654321');
+    fetchMock.mockReturnValueOnce(answer({ redirect: '/student/web-dev' }));
+    await click(button('Link and open the class'));
+    expect(posted(1)).toEqual({
+      path: '/api/auth/lti/link/code/verify',
+      body: { state: STATE, code: '87654321' },
+    });
+    expect(assign).toHaveBeenCalledWith('/student/web-dev');
+  });
+
+  it('create: a final refusal ends the screen with its message', async () => {
+    mocks.loaderData = linkData({
+      signedIn: false,
+      account: null,
+      create: { maskedAddress: 'a***@example.com', codeSent: true },
+    });
+    await render(LinkScreen);
+    await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
+    fetchMock.mockReturnValueOnce(
+      answer({ refused: 'too_many_tries', message: 'Too many tries.', final: true })
+    );
+    await click(button('Link and open the class'));
+    expect(container.textContent).toContain('Too many tries.');
     expect(container.textContent).toContain('To start again, open the class from Canvas.');
     expect(container.querySelectorAll('button, input')).toHaveLength(0);
+  });
+
+  it('a wrong code asks again: its message, the code box empty, and Continue still there', async () => {
+    mocks.loaderData = linkData({ codeSent: true });
+    await render(LinkScreen);
+    await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
+    fetchMock.mockReturnValueOnce(
+      answer({ refused: 'wrong_code', message: "That code didn't work.", final: false })
+    );
+    await click(button('Continue'));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("That code didn't work.");
+    expect(container.querySelector<HTMLInputElement>('#link-code')!.value).toBe('');
+    await type(container.querySelector<HTMLInputElement>('#link-code')!, '87654321');
+    fetchMock.mockReturnValueOnce(answer({ verified: true }));
+    await click(button('Continue'));
+    expect(container.textContent).toContain('Link and open the class');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('create: "Use a different address" shows the sign-up form again', async () => {
@@ -505,7 +547,7 @@ describe('link screen', () => {
   });
 
   it.each([
-    ['a wrong code', 'wrong_code', 'Continue', { codeSent: true }],
+    ['the wrong-code limit', 'too_many_tries', 'Continue', { codeSent: true }],
     [
       'a confirm with no checked code',
       'not_verified',

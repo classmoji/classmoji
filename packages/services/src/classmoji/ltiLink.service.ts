@@ -296,10 +296,11 @@ export type LinkRefusal =
   | OpenRefusal;
 
 /**
- * What each refusal says: the reason only. A link endpoint's refusal ends the
- * link flow (its state and cookie), and the screen then says to open the
- * class from Canvas again; the link screen's own view shows some of them
- * beside the sign-in options (another account may still be linked).
+ * What each refusal says: the reason only. A wrong code leaves the link
+ * screen asking again; every other refusal of a link endpoint ends the link
+ * flow (its state and cookie), and the screen then says to open the class
+ * from Canvas again. The link screen's own view shows some of them beside
+ * the sign-in options (another account may still be linked).
  */
 export const LINK_REFUSAL_MESSAGES: Record<LinkRefusal, string> = {
   expired: 'This link has expired.',
@@ -311,7 +312,7 @@ export const LINK_REFUSAL_MESSAGES: Record<LinkRefusal, string> = {
   blocked: 'Ask your instructor to add you back to this class.',
   not_verified: "The code wasn't checked.",
   send_limit: 'Too many codes requested. Try again later.',
-  wrong_code: "That code didn't work.",
+  wrong_code: "That code didn't work. Try again, or send a new code.",
   too_many_tries: 'Too many tries. Try again later.',
   address_taken:
     'This address belongs to another Classmoji account. Sign in to that account to link it.',

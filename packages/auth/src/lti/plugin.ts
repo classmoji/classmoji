@@ -364,17 +364,21 @@ async function linkRequest(ctx: Ctx, stateId: string) {
 }
 
 /**
- * A link endpoint's refusal: its code and message. Every refusal ends the
- * link: the state, its link sessions and its cookie (the learner opens the
- * class from Canvas again). A request naming a state its cookie doesn't hold
- * ends nothing, and clears the cookie only when the cookie's own state is
- * gone.
+ * A link endpoint's refusal: its code and message, and `final`. A wrong code
+ * is not final: the link stays, and the screen asks again (a code checked
+ * counts toward the limits that end it, `too_many_tries`). Every other
+ * refusal leaves nothing to retry on that screen and ends the link: the
+ * state, its link sessions and its cookie (the learner opens the class from
+ * Canvas again). A request naming a state its cookie doesn't hold ends
+ * nothing, and clears the cookie only when the cookie's own state is gone.
  */
 async function linkRefused(
   ctx: Ctx,
   refused: ltiLink.LinkRefusal,
   link: { stateId: string; nonce: string } | null
 ) {
+  const message = ltiLink.LINK_REFUSAL_MESSAGES[refused];
+  if (refused === 'wrong_code' && link) return ctx.json({ refused, message, final: false });
   if (link) {
     await ltiLink.endLink(link.stateId, link.nonce);
     setLinkCookie(ctx, null);
@@ -382,7 +386,7 @@ async function linkRefused(
     const own = linkCookieOf(ctx);
     if (!own || !(await ltiLink.readLink(own.stateId, own.nonce))) setLinkCookie(ctx, null);
   }
-  return ctx.json({ refused, message: ltiLink.LINK_REFUSAL_MESSAGES[refused], final: true });
+  return ctx.json({ refused, message, final: true });
 }
 
 /**

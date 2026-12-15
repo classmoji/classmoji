@@ -63,6 +63,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
   const h = makeHarness(keysByUrl);
   const { db, launch: ltiLaunch, server } = await h.m();
   const ltiLink = await import('@classmoji/services/lti-link');
+  const { ADDRESS_CODE_LIMITS } = await import('@classmoji/services/address-code');
   const passwordHash = await hashPassword(PASSWORD);
 
   let owner: { id: string };
@@ -462,38 +463,55 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       );
     });
 
-    it('answers wrong codes the same, past the key’s limit, whether or not an account holds the address', async () => {
+    it('answers every wrong code on one screen the same, up to the key’s limit, whether or not an account holds the address', async () => {
       const taken = await account();
+      const { max } = ltiLaunch.LTI_LIMITS.link_create_verify;
       const answers: string[][] = [];
       for (const email of [taken.email!, `tries-${randomUUID()}@example.test`]) {
         const sub = await learner();
+        const { jar, stateId, nonce } = await toLinkScreen(sub);
+        await signUp(jar, stateId, email);
+        const made = await db.user.findFirst({ where: { email, NOT: { id: taken.id } } });
+        if (made) h.track('users', made.id);
+        await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+        // A wrong code leaves the screen asking again; the key's limit ends it.
         const seen: string[] = [];
-        // One wrong code ends its link screen; the key's tries count across them.
-        for (const full of [false, true]) {
-          if (full) {
-            const key = ltiLaunch.ltiHmac(
-              'link-create-verify',
-              await h.userKey(install.platform, sub)
-            );
-            const { max } = ltiLaunch.LTI_LIMITS.link_create_verify;
-            for (let i = 0; i < max; i += 1) await ltiLaunch.hitLimit('link_create_verify', key);
-          }
-          const { jar, stateId } = await toLinkScreen(sub);
-          await signUp(jar, stateId, email);
-          const made = await db.user.findFirst({ where: { email, NOT: { id: taken.id } } });
-          if (made) h.track('users', made.id);
-          await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+        for (let i = 0; i <= max; i += 1) {
           const wrong = await h.postJson(jar, '/lti/link/code/verify', {
             state: stateId,
             code: '00000000',
           });
           seen.push(`${wrong.status} ${await wrong.text()}`);
         }
+        expect(await ltiLink.readLink(stateId, nonce)).toBeNull();
         answers.push(seen);
       }
       expect(answers[0]).toEqual(answers[1]);
-      expect(answers[0]![0]).toMatch(/wrong_code/);
-      expect(answers[0]![1]).toMatch(/too_many_tries/);
+      for (const answer of answers[0]!.slice(0, max)) {
+        expect(JSON.parse(answer.slice(4))).toMatchObject({ refused: 'wrong_code', final: false });
+      }
+      expect(JSON.parse(answers[0]!.at(-1)!.slice(4))).toMatchObject({
+        refused: 'too_many_tries',
+        final: true,
+      });
+    });
+
+    it('on the create path, a wrong code keeps the link and the right one then opens the class', async () => {
+      const sub = await learner();
+      const { jar, stateId } = await toLinkScreen(sub);
+      const email = `retry-${randomUUID()}@example.test`;
+      expect((await signUp(jar, stateId, email)).status).toBe(200);
+      h.track('users', (await db.user.findFirstOrThrow({ where: { email } })).id);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const code = await codeSentTo(email);
+      const wrong = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: '00000000' })
+      );
+      expect(wrong).toMatchObject({ refused: 'wrong_code', final: false });
+      const opened = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
+      );
+      expect(String(opened.redirect)).toMatch(/^\/student\//);
     });
 
     it('a wrong password answers the same bytes for an existing and a missing address', async () => {
@@ -1228,17 +1246,47 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
   });
 
-  describe('a refusal ends the link', () => {
-    it('a wrong code ends the state and clears its cookie', async () => {
+  describe('which refusals end the link', () => {
+    it('a wrong code keeps the link: the screen asks again, and the right code then verifies', async () => {
       const sub = await learner();
       const user = await account();
       const { jar, stateId, nonce } = await toLinkScreen(sub);
       await signInFromLink(jar, user.email!, stateId);
       await h.postJson(jar, '/lti/link/code/send', { state: stateId });
-      const wrong = await json(
+      const code = lastCodeTo(user.email!)!;
+      for (let i = 0; i < 3; i += 1) {
+        const wrong = await json(
+          await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: '00000000' })
+        );
+        expect(wrong).toMatchObject({ refused: 'wrong_code', final: false });
+      }
+      expect(jar.get('classmoji.lti_link')).toBeDefined();
+      expect(await ltiLink.readLink(stateId, nonce)).not.toBeNull();
+      const verified = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
+      );
+      expect(verified).toEqual({ verified: true });
+      const opened = await json(await h.postJson(jar, '/lti/link/confirm', { state: stateId }));
+      expect(String(opened.redirect)).toMatch(/^\/student\//);
+    });
+
+    it('the wrong-code limit ends the state and clears its cookie', async () => {
+      const sub = await learner();
+      const user = await account();
+      const { jar, stateId, nonce } = await toLinkScreen(sub);
+      await signInFromLink(jar, user.email!, stateId);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const { max } = ADDRESS_CODE_LIMITS.wrongTriesPerUser;
+      for (let i = 0; i < max; i += 1) {
+        const wrong = await json(
+          await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: '00000000' })
+        );
+        expect(wrong).toMatchObject({ refused: 'wrong_code', final: false });
+      }
+      const capped = await json(
         await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: '00000000' })
       );
-      expect(wrong).toMatchObject({ refused: 'wrong_code', final: true });
+      expect(capped).toMatchObject({ refused: 'too_many_tries', final: true });
       expect(jar.get('classmoji.lti_link')).toBeUndefined();
       expect(await ltiLink.readLink(stateId, nonce)).toBeNull();
     });

@@ -21,9 +21,10 @@ import type { Route } from './+types/route';
  *    Its email box is filled with the launch's LMS address on the first
  *    signed-out load only. A LOCKED or archived class offers sign-in only.
  *
- * Every refusal of a step ends the link: the screen says so, with no more
- * controls, and the learner opens the class from Canvas again. A browser
- * viewing as someone gets the View as notice.
+ * A wrong code asks again (a code checked counts toward the limits on tries).
+ * Every other refusal of a step ends the link: the screen says so, with no
+ * more controls, and the learner opens the class from Canvas again. A
+ * browser viewing as someone gets the View as notice.
  *
  * INTENTIONALLY NOT GATED BY A CLASSROOM ROLE: the gate is the link state
  * itself. `linkScreen` answers only when the browser's link cookie holds this
@@ -130,6 +131,7 @@ export const isSitePath = (value: unknown): value is string =>
 interface Refusal {
   refused?: string;
   message?: string;
+  final?: boolean;
 }
 
 /** Refusals that opening the class again does not change: no "start again" line. */
@@ -208,12 +210,19 @@ const LtiLink = () => {
     setBusy(false);
   };
 
-  /** A link endpoint's refusal: it ended the link, so the screen ends with its message. */
+  /**
+   * A link endpoint's refusal. One that is not final (a wrong code) leaves
+   * the step as it was and asks again; a final one ended the link, so the
+   * screen ends with its message.
+   */
   const refused = (body: Refusal) => {
-    setEnded({
-      message: typeof body.message === 'string' ? body.message : FAILED,
-      freshStart: !NO_FRESH_START.has(String(body.refused)),
-    });
+    const message = typeof body.message === 'string' ? body.message : FAILED;
+    if (body.final === false) {
+      setError(message);
+      setCode('');
+      return;
+    }
+    setEnded({ message, freshStart: !NO_FRESH_START.has(String(body.refused)) });
   };
 
   const signInEmail = (e: FormEvent) => {
