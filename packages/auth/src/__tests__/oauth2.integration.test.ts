@@ -2085,15 +2085,39 @@ describe.skipIf(!DATABASE_URL)(
       const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
       const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
       const PER_ACCOUNT = ['id', 'name', 'email', 'createdAt', 'updatedAt'];
-      const bodies = [{}, { image: 'https://pictures.example.org/c.png', school_id: 'F00003' }];
-      for (const [i, extra] of bodies.entries()) {
+      const picture = (name: string) => `https://pictures.example.org/${name}.png`;
+      // The taken account as the first sign-up left it, or changed after it;
+      // the repeat sends other values, so an answer echoing stored ones shows.
+      const cases: {
+        first: Record<string, unknown>;
+        repeat: Record<string, unknown>;
+        change?: Record<string, unknown>;
+      }[] = [
+        { first: {}, repeat: {} },
+        {
+          first: { image: picture('a'), school_id: 'F00001' },
+          repeat: { image: picture('c'), school_id: 'F00003' },
+        },
+        { first: { school_id: 'F00001' }, repeat: {}, change: { emailVerified: true } },
+        {
+          first: { image: picture('a') },
+          repeat: { school_id: 'F00004' },
+          change: { role: 'admin', banned: true, ban_reason: 'testing' },
+        },
+      ];
+      for (const [i, { first, repeat: body, change }] of cases.entries()) {
         const taken = `a2-shape-taken-${i}@example.org`;
-        expect((await signUp(taken, 'first-password-1', extra)).status).toBe(200);
+        const fresh = `a2-shape-new-${i}@example.org`;
+        expect((await signUp(taken, 'first-password-1', first)).status).toBe(200);
+        const takenUser = await userOf(taken);
+        if (change) await db.user.update({ where: { id: takenUser.id }, data: change });
 
-        const fresh = await signUp(`a2-shape-new-${i}@example.org`, 'some-password-1', extra);
-        const repeat = await signUp(taken, 'some-password-1', extra);
-        expect(repeat.status).toBe(fresh.status);
-        const [a, b] = [await fresh.json(), await repeat.json()];
+        const created = await signUp(fresh, 'some-password-1', body);
+        const repeated = await signUp(taken, 'some-password-1', body);
+        expect(repeated.status).toBe(created.status);
+        expect(created.headers.getSetCookie()).toEqual([]);
+        expect(repeated.headers.getSetCookie()).toEqual([]);
+        const [a, b] = [await created.json(), await repeated.json()];
 
         expect(Object.keys(b)).toEqual(Object.keys(a));
         expect(b.token).toBe(a.token);
@@ -2108,9 +2132,52 @@ describe.skipIf(!DATABASE_URL)(
           expect(user.createdAt).toMatch(ISO);
           expect(user.updatedAt).toMatch(ISO);
         }
-        expect(a.user.email).toBe(`a2-shape-new-${i}@example.org`);
+        // The new address got an account; the taken one's answer names none.
+        expect(a.user.id).toBe((await userOf(fresh)).id);
+        expect(a.user.email).toBe(fresh);
         expect(b.user.email).toBe(taken);
+        expect(b.user.id).not.toBe(takenUser.id);
+        expect(await db.user.count({ where: { id: b.user.id } })).toBe(0);
       }
+    });
+
+    it('refuses a malformed name, picture or School ID the same way for every address', async () => {
+      const taken = 'a2-malformed-taken@example.org';
+      expect((await signUp(taken, 'first-password-1')).status).toBe(200);
+      const malformed: Record<string, unknown>[] = [
+        { school_id: 123 },
+        { school_id: {} },
+        { school_id: [] },
+        { school_id: true },
+        { school_id: 'F00\u000001' },
+        { name: 'Some\u0000one' },
+        { image: 'https://pictures.example.org/\u0000.png' },
+        { name: 123 },
+        { image: 123 },
+        { image: null },
+      ];
+      const answers = [];
+      for (const [i, extra] of malformed.entries()) {
+        const email = `a2-malformed-new-${i}@example.org`;
+        const fresh = await signUp(email, 'some-password-1', extra);
+        const repeat = await signUp(taken, 'some-password-1', extra);
+        const [a, b] = [await fresh.json(), await repeat.json()];
+        answers.push({
+          input: JSON.stringify(extra),
+          statuses: [fresh.status, repeat.status],
+          sameBody: JSON.stringify(a) === JSON.stringify(b),
+          accounts: await db.user.count({ where: { email } }),
+        });
+      }
+      // Each refused alike, with nothing created.
+      expect(answers).toEqual(
+        malformed.map(extra => ({
+          input: JSON.stringify(extra),
+          statuses: [400, 400],
+          sameBody: true,
+          accounts: 0,
+        }))
+      );
     });
 
     it('a repeated sign-up removes the first password', async () => {

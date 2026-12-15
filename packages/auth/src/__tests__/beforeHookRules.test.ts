@@ -103,6 +103,7 @@ const EXPECTED_RULES: ReadonlyArray<
     ],
   },
   { name: 'send-code-type', only: ['/email-otp/send-verification-otp'] },
+  { name: 'sign-up-plain-text', only: ['/sign-up/email'] },
   // The three endpoints that can issue a code. A saved authorization is
   // resumed by oauth-provider dispatching /oauth2/authorize, which runs the
   // hook with that path.
@@ -374,5 +375,34 @@ describe('the hook, through auth.handler', () => {
   it('includes a path the router turns off (/oauth2/continue), whose rules hold in-process', () => {
     expect(DISABLED.has('/oauth2/continue')).toBe(true);
     expect(actualRulesFor('/oauth2/continue')).toEqual(['app-connection']);
+  });
+});
+
+describe('sign-up-plain-text', () => {
+  const run = (body: unknown) =>
+    ruleNamed('sign-up-plain-text').run({
+      path: '/sign-up/email',
+      body,
+      context: {},
+    });
+
+  it('refuses a NUL character in the name or the picture', async () => {
+    for (const body of [{ name: 'Some\u0000one' }, { name: 'Someone', image: 'a\u0000.png' }]) {
+      await expect(run(body)).rejects.toMatchObject({
+        status: 'BAD_REQUEST',
+        body: { code: 'VALIDATION_ERROR' },
+      });
+    }
+  });
+
+  it('lets plain text, an absent picture and other types through to the body schema', async () => {
+    for (const body of [
+      { name: 'Someone', image: 'https://pictures.example.org/a.png' },
+      { name: 'Someone' },
+      { name: 123, image: null },
+      undefined,
+    ]) {
+      await expect(run(body)).resolves.toBeUndefined();
+    }
   });
 });
