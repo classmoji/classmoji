@@ -293,14 +293,24 @@ backlog is sized for several independent future branches, not one:
    use `gray`, often on different utility types of the *same* component
    (`SegmentedControl.tsx`: `bg-stone-100` for the track, `text-gray-500`
    for the label) with no semantic logic separating them. Separately,
-   `tokens.css`'s own `--ink`/`-line`/`-paper`/`-panel` scale is explicitly
-   cool/blue-toned by design ("Light-blue sky neutrals"), and admin's
-   override is achromatic, not warm either — so neither existing system
-   is warm. Asked live: **keep the shared scale cool, converge every
-   literal gray/stone/neutral/slate family onto the existing tokens as
-   they are.** A warm/stone-toned brand shift is a separate, bigger,
-   deliberate redesign (every surface, not just these 334 files) — not
-   bundled into this convergence.
+   `tokens.css`'s own `--line`/`--ink-0…4` scale (what literal gray/stone
+   text and border utilities actually migrate onto) is cool/blue-toned in
+   both modes. Asked live: **converge every literal gray/stone/neutral/
+   slate family onto `ink-*`/`line-*` as they currently stand.** A
+   warm/stone brand shift is separate, bigger, deliberate future work.
+
+   **Correction, 2026-12-15, caught live**: my first pass at this claimed
+   *no* part of the existing system is warm — wrong, and the exact
+   conflation DESIGN.md itself warns against ("`--paper` is not the page
+   background despite the name"). The real `<body>` background,
+   `--bg-page`, is genuinely **warm** in light mode (`#fafaf9`, hue 60°) —
+   a subtle warm cream, not neutral. It flips to **cool** in dark mode
+   (`#0a0d17`, hue 226°, 39% saturation — not subtle). `--paper`/`--line`/
+   `--ink-0` are cool in both modes, confirmed. **Logged as a notable
+   exception, not fixed**: `--bg-page` is internally inconsistent across
+   its own light/dark pair (warm → cool), independent of the gray/stone
+   migration decision above, which still stands on its own terms since
+   literal gray utilities map onto `ink`/`line`, not `--bg-page` directly.
 3. `chore/ui-color-categorical-palette` — consolidate the 6 hash-to-color
    implementations (Section D) into one shared, token-driven utility.
 4. `chore/ui-color-quiz-chat` — the quiz-chat subsystem's inline-hex,
