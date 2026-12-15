@@ -73,7 +73,7 @@ const ConfirmBulk = ({
           </div>
         </div>
         {error ? (
-          <p role="alert" className="mt-3 text-sm text-danger">
+          <p role="alert" className="mt-3 text-sm text-rose-ink">
             {error}
           </p>
         ) : null}
@@ -133,7 +133,7 @@ const RowToggle = ({ row }: { row: DeliveryRow }) => {
         {enabled ? 'On' : 'Off'}
       </button>
       {error ? (
-        <span role="alert" className="text-[11px] text-danger text-right">
+        <span role="alert" className="text-[11px] text-rose-ink text-right">
           {error}
         </span>
       ) : null}

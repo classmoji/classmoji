@@ -236,7 +236,7 @@ export default function ImportTab({ form, onFilesChange }: ImportTabProps) {
                   </div>
                   <button
                     onClick={() => removeImage(imageFiles.indexOf(file))}
-                    className="text-ink-3 hover:text-danger"
+                    className="text-ink-3 hover:text-rose-ink"
                   >
                     ✕
                   </button>
@@ -262,7 +262,7 @@ export default function ImportTab({ form, onFilesChange }: ImportTabProps) {
                   </div>
                   <button
                     onClick={() => removeImage(imageFiles.indexOf(file))}
-                    className="text-ink-3 hover:text-danger"
+                    className="text-ink-3 hover:text-rose-ink"
                   >
                     ✕
                   </button>

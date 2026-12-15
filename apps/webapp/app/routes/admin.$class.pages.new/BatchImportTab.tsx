@@ -121,7 +121,7 @@ export default function BatchImportTab({ onPagesChange }: BatchImportTabProps) {
       render: (_: unknown, record: ImportedPage) => (
         <button
           onClick={() => removePage(record.id)}
-          className="text-ink-3 hover:text-danger transition-colors"
+          className="text-ink-3 hover:text-rose-ink transition-colors"
           title="Remove"
         >
           <DeleteOutlined />
