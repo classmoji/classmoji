@@ -86,7 +86,7 @@ const theme = {
       // value, flat PRIMARY_600 or not) — the real fix is antd.css's CSS
       // variable override below, not a token here.
       colorPrimaryHover: PRIMARY_600,
-      colorTextLightSolid: '#ffffff',
+      colorTextLightSolid: 'var(--btn-primary-text)',
       // Default button styling. White rather than a gray tint — clashed
       // with the page's own background (see .btn's --btn-bg in
       // packages/ui-components/styles/tokens.css, kept in sync with this).
@@ -102,7 +102,9 @@ const theme = {
       headerBg: 'var(--panel)',
       rowSelectedBg: BRAND_BG,
       rowSelectedHoverBg: BRAND_LIGHT,
-      rowHoverBg: '#fafafa',
+      // Close to --bg-page (#fafaf9), not byte-identical — a one-unit,
+      // invisible rounding difference, the closest real token.
+      rowHoverBg: 'var(--bg-page)',
     },
     Tabs: {
       inkBarColor: PRIMARY,
@@ -115,23 +117,24 @@ const theme = {
     },
     Tag: {
       // antd 6 derives the default Tag fill from colorFillTertiary (#f6f6f6);
-      // antd 5's was #fafafa.
-      defaultBg: '#fafafa',
+      // antd 5's was #fafafa. Close to --bg-page, not byte-identical — see
+      // Table.rowHoverBg above.
+      defaultBg: 'var(--bg-page)',
     },
     Select: {
-      optionSelectedBg: '#f3f4f6',
-      optionActiveBg: '#f9fafb',
+      optionSelectedBg: 'var(--cm-antd-gray-100)',
+      optionActiveBg: 'var(--cm-antd-gray-50)',
       // antd 6 paints a selected option under the pointer with this token
       // (antd 5 kept optionSelectedBg there).
-      controlItemBgActiveHover: '#f3f4f6',
+      controlItemBgActiveHover: 'var(--cm-antd-gray-100)',
       optionSelectedFontWeight: 600,
     },
     // antd 6 rings a keyboard-focused borderless control and a focused clear
     // (×) button, which antd 5 did not. Kept on purpose: they are keyboard
     // focus indicators (no lineWidthFocus pin here).
     Input: {
-      hoverBorderColor: '#d1d5db',
-      activeBorderColor: '#9ca3af',
+      hoverBorderColor: 'var(--cm-antd-gray-300)',
+      activeBorderColor: 'var(--cm-antd-gray-400)',
       activeShadow: 'none',
     },
     // Space.Addon, antd 6's replacement for input addons: antd 5's 11px

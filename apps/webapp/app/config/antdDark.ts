@@ -70,7 +70,7 @@ const darkTheme = {
       // FloatButton's bright-lime launcher) on the dark green fill: black on
       // green, a real contrast bug. config/antd.ts's light theme already
       // sets this to counteract the same thing; dark never did.
-      colorTextLightSolid: '#ffffff',
+      colorTextLightSolid: 'var(--btn-primary-text)',
       defaultHoverColor: BRAND_TEXT,
       defaultBg: 'var(--btn-bg)',
       defaultBorderColor: 'var(--btn-border)',
@@ -100,7 +100,7 @@ const darkTheme = {
       headerSortHoverBg: 'var(--nav-hover)',
       bodySortBg: 'var(--panel)',
       rowSelectedBg: 'var(--nav-hover)',
-      rowSelectedHoverBg: '#23283a',
+      rowSelectedHoverBg: 'var(--line)',
       rowHoverBg: 'var(--panel-hover)',
       colorBgContainer: 'var(--panel)',
       colorText: 'var(--ink-1)',

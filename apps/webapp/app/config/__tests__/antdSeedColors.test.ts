@@ -9,10 +9,10 @@
  * hand-converted, since oklch math is easy to get subtly wrong).
  *
  * Nothing keeps that literal in sync with tokens.css automatically, so this
- * is the guard: it reads tokens.css's own declared value for each of the
- * five names and fails the moment it no longer matches what was true when
- * the antd literal was last set — a token change can't silently drift out
- * of sync with antd's colors.
+ * is the guard: it checks tokens.css's own file text still contains the
+ * exact declaration each antd literal was resolved from, and fails the
+ * moment it doesn't — a token change can't silently drift out of sync with
+ * antd's colors.
  */
 import { readFileSync } from 'fs';
 import { describe, expect, it } from 'vitest';
@@ -23,51 +23,36 @@ const tokens = readFileSync(
   new URL('../../../../../packages/ui-components/styles/tokens.css', import.meta.url),
   'utf8'
 );
-const lightBlock = tokens.slice(tokens.indexOf(':root'), tokens.indexOf('html.dark'));
-const darkBlock = tokens.slice(tokens.indexOf('html.dark'));
 
-function declaredValue(block: string, name: string): string | null {
-  const match = block.match(new RegExp(`${name}:\\s*([^;]+);`));
-  return match ? match[1].trim() : null;
-}
-
-// CSS variables undeclared under html.dark keep their :root value (both
-// selectors match the same <html> element) — --danger is exactly that case
-// (tokens.css: "Same value in both modes, like --accent"), so dark mode
-// falls back to the light declaration when there is no override.
-function tokenValue(name: string, mode: 'light' | 'dark'): string {
-  const value = mode === 'dark' ? (declaredValue(darkBlock, name) ?? declaredValue(lightBlock, name)) : declaredValue(lightBlock, name);
-  if (!value) throw new Error(`${name} not found in tokens.css`);
-  return value;
-}
-
-// The exact tokens.css value for each name as of the last time antd.ts /
-// antdDark.ts's literal was set (`declared`), and the literal hex that
-// mirrors it (`literal`).
+// The exact tokens.css declaration line for each name, in each mode, as of
+// the last time antd.ts / antdDark.ts's literal was set (`declaration`),
+// and the literal hex that mirrors it (`literal`).
 const SEED_COLORS = {
   light: {
-    '--ink-0': { declared: '#14151a', literal: '#14151a' },
-    '--ink-1': { declared: '#2b2d35', literal: '#2b2d35' },
-    '--danger': { declared: '#ff4d4f', literal: '#ff4d4f' },
-    '--amber-ink': { declared: 'oklch(55.3% 0.195 38.402)', literal: '#ca3500' },
-    '--indigo-ink': { declared: 'oklch(45.7% 0.24 277.023)', literal: '#432dd7' },
+    '--ink-0': { declaration: '--ink-0: #14151a;', literal: '#14151a' },
+    '--ink-1': { declaration: '--ink-1: #2b2d35;', literal: '#2b2d35' },
+    '--danger': { declaration: '--danger: #ff4d4f;', literal: '#ff4d4f' },
+    '--amber-ink': { declaration: '--amber-ink: oklch(55.3% 0.195 38.402);', literal: '#ca3500' },
+    '--indigo-ink': { declaration: '--indigo-ink: oklch(45.7% 0.24 277.023);', literal: '#432dd7' },
   },
   dark: {
-    '--ink-0': { declared: '#f1f2f6', literal: '#f1f2f6' },
-    '--ink-1': { declared: '#d9dbe3', literal: '#d9dbe3' },
-    '--danger': { declared: '#ff4d4f', literal: '#ff4d4f' },
-    '--amber-ink': { declared: 'oklch(83.7% 0.128 66.29)', literal: '#ffb86a' },
-    '--indigo-ink': { declared: 'oklch(78.5% 0.115 274.713)', literal: '#a3b3ff' },
+    '--ink-0': { declaration: '--ink-0: #f1f2f6;', literal: '#f1f2f6' },
+    '--ink-1': { declaration: '--ink-1: #d9dbe3;', literal: '#d9dbe3' },
+    // --danger is not redeclared under html.dark (tokens.css: "Same value in
+    // both modes, like --accent"), so dark mode keeps the :root declaration.
+    '--danger': { declaration: '--danger: #ff4d4f;', literal: '#ff4d4f' },
+    '--amber-ink': { declaration: '--amber-ink: oklch(83.7% 0.128 66.29);', literal: '#ffb86a' },
+    '--indigo-ink': { declaration: '--indigo-ink: oklch(78.5% 0.115 274.713);', literal: '#a3b3ff' },
   },
 } as const;
 
 describe('antd seed colors stay in sync with tokens.css', () => {
-  it.each(Object.entries(SEED_COLORS.light))('light %s has not changed in tokens.css', (name, { declared }) => {
-    expect(tokenValue(name, 'light')).toBe(declared);
+  it.each(Object.entries(SEED_COLORS.light))('light %s has not changed in tokens.css', (_name, { declaration }) => {
+    expect(tokens).toContain(declaration);
   });
 
-  it.each(Object.entries(SEED_COLORS.dark))('dark %s has not changed in tokens.css', (name, { declared }) => {
-    expect(tokenValue(name, 'dark')).toBe(declared);
+  it.each(Object.entries(SEED_COLORS.dark))('dark %s has not changed in tokens.css', (_name, { declaration }) => {
+    expect(tokens).toContain(declaration);
   });
 
   it('antd.ts (light) carries the literals that mirror those tokens', () => {

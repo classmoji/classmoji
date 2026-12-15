@@ -67,6 +67,11 @@
      (components.css's --burst-color box-shadow). */
   --btn-hover-bg: var(--panel-hover);
   --btn-hover-border: var(--line-strong);
+  /* Primary/solid-fill button text (config/antd.ts & antdDark.ts's Button
+     colorTextLightSolid): white reads on --accent's green in both modes —
+     PRIMARY/BRAND come from one shared, mode-invariant theme.ts — so this
+     stays one value, like --danger above. */
+  --btn-primary-text: #ffffff;
 
   --ink-0: #14151a;
   --ink-1: #2b2d35;
