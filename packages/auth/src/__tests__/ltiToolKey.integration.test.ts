@@ -5,8 +5,8 @@
  *     signs only after TOOL_KEY_CACHE_WAIT_MS;
  *   - /lti/jwks.json's set carries public members only, and a retired key's
  *     public half stays published for TOOL_KEY_CACHE_WAIT_MS after it retired;
- *   - a rotation retires the older keys at its key's signs_from and deletes
- *     the private halves of keys already retired;
+ *   - a rotation retires the older keys at its key's signs_from; the first
+ *     read or write of the keys after a key retired deletes its private half;
  *   - a platform row passed with a create is written with it;
  *   - a tool key is never in `auth.api.getJwks()` (the jwt plugin's `jwks`
  *     table), and an access token it signs is refused by the check the MCP
@@ -91,15 +91,24 @@ describe.skipIf(!RUN)('LTI tool keys (real database)', async () => {
     expect(older.private_key).not.toBeNull();
   });
 
-  it("a retired key's public half stays published a day after it retired", async () => {
+  it("a retired key's public half stays published a day after it retired; its private half goes at once", async () => {
     const retiredAt = second.signsFrom;
+    const justBefore = new Date(retiredAt.getTime() - 1000);
+    expect(
+      (await keys.listToolKeys({ now: justBefore })).find(k => k.kid === first.kid)
+    ).toMatchObject({ canSign: true });
+    const justAfter = new Date(retiredAt.getTime() + 1000);
+    expect((await keys.publishedJwks(justAfter)).keys.map(k => k.kid)).toContain(first.kid);
+    expect(
+      (await db.ltiToolKey.findUniqueOrThrow({ where: { kid: first.kid } })).private_key
+    ).toBeNull();
     const dayLater = new Date(retiredAt.getTime() + keys.TOOL_KEY_CACHE_WAIT_MS - 1000);
     expect((await keys.publishedJwks(dayLater)).keys.map(k => k.kid)).toContain(first.kid);
     const pastIt = new Date(retiredAt.getTime() + keys.TOOL_KEY_CACHE_WAIT_MS + 1000);
     expect((await keys.publishedJwks(pastIt)).keys.map(k => k.kid)).toEqual([second.kid]);
   });
 
-  it("the next rotation deletes a retired key's private half, not a retiring one's", async () => {
+  it("a rotation keeps a retiring key's private half until it retires", async () => {
     const at = new Date(second.signsFrom.getTime() + HOUR);
     const third = await keys.createToolKey({ now: at });
     const rows = await db.ltiToolKey.findMany({});

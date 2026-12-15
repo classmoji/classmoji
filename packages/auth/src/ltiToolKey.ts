@@ -15,8 +15,9 @@
  * TOOL_KEY_CACHE_WAIT_MS (`signs_from`), so every LMS's cached copy of the key
  * set has it by then; the older keys retire at that moment (`retired_at`).
  * A key may sign from its `signs_from` until its `retired_at`. A retired key's
- * public half stays published for TOOL_KEY_CACHE_WAIT_MS after `retired_at`,
- * and its private half is deleted at the next rotation.
+ * public half stays published for TOOL_KEY_CACHE_WAIT_MS after `retired_at`;
+ * its private half is deleted by the first read or write of the keys after
+ * `retired_at` (`dropRetiredPrivateHalves`).
  */
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -114,7 +115,18 @@ const toView = (row: {
   canSign: opens(row.private_key),
 });
 
-export async function listToolKeys(db: ToolKeyDb = getPrisma()): Promise<ToolKeyView[]> {
+/** Deletes the private half of every key retired by `now`. */
+export const dropRetiredPrivateHalves = (now: Date, db: Pick<ToolKeyDb, 'ltiToolKey'>) =>
+  db.ltiToolKey.updateMany({
+    where: { retired_at: { lte: now }, private_key: { not: null } },
+    data: { private_key: null },
+  });
+
+export async function listToolKeys(
+  { now = new Date() }: { now?: Date } = {},
+  db: ToolKeyDb = getPrisma()
+): Promise<ToolKeyView[]> {
+  await dropRetiredPrivateHalves(now, db);
   const rows = await db.ltiToolKey.findMany({ orderBy: { created_at: 'desc' } });
   return rows.map(toView);
 }
@@ -159,10 +171,7 @@ export async function createToolKey(
       where: { kid: { not: kid }, retired_at: null },
       data: { retired_at: signsFrom },
     }),
-    db.ltiToolKey.updateMany({
-      where: { retired_at: { lte: now }, private_key: { not: null } },
-      data: { private_key: null },
-    }),
+    dropRetiredPrivateHalves(now, db),
     ...(audit ? [db.platformAuditLog.create({ data: audit })] : []),
   ]);
   return toView(row as Parameters<typeof toView>[0]);
@@ -173,6 +182,7 @@ export async function publishedJwks(
   now = new Date(),
   db: ToolKeyDb = getPrisma()
 ): Promise<{ keys: JWK[] }> {
+  await dropRetiredPrivateHalves(now, db);
   const rows = await db.ltiToolKey.findMany({
     where: {
       OR: [
