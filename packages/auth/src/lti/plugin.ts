@@ -269,7 +269,7 @@ export const lti = () =>
                     classroomId: outcome.classroomId,
                   })
                 : null;
-              const path = await ltiLaunch.staffLaunchPath(outcome, claims, role);
+              const path = await ltiLaunch.staffLaunchPath(outcome, claims, { signedIn, role });
               const target = isSafeRelativePath(path)
                 ? path
                 : `/student/${encodeURIComponent(outcome.classroomSlug)}`;

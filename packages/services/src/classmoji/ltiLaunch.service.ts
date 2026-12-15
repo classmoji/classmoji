@@ -1165,22 +1165,26 @@ async function staffItemSubpath(
 }
 
 /**
- * Where a staff launch lands. `role` is the caller's highest role in the
- * course link's classroom, or null when they are signed out or hold none.
+ * Where a staff launch lands. `viewer.role` is a signed-in caller's highest
+ * role in the course link's classroom (null when they hold none).
  *
  * - A staff role: the item in that role's own section, else its dashboard.
  * - STUDENT: the learner's landing (`itemPath`), under the learner's rules.
- * - null: the item's student address, else the class's student home. The
- *   student screens send staff on to their own section's twin of it
- *   (`staffRedirectPath` in the webapp) and refuse everyone else as always.
+ * - Signed in with no role: the class's student home, whose gate refuses
+ *   them; nothing is looked up for them.
+ * - Signed out: the item's student address, else the class's student home.
+ *   After sign-in the student screens send staff on to their own section's
+ *   twin of it (`staffRedirectPath` in the webapp) and refuse everyone else.
  */
 export async function staffLaunchPath(
   link: { classroomId: string; classroomSlug: string },
   claims: Pick<LaunchClaims, 'custom'>,
-  role: string | null,
+  viewer: { signedIn: boolean; role: string | null },
   db: Db = getPrisma()
 ): Promise<string> {
   const slug = encodeURIComponent(link.classroomSlug);
+  const { role } = viewer;
+  if (viewer.signedIn && role === null) return `/student/${slug}`;
   if (role === 'STUDENT') {
     const learnerLink = { classroom_id: link.classroomId, classroom: { slug: link.classroomSlug } };
     return itemPath(learnerLink, claims, db);

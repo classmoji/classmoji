@@ -241,7 +241,10 @@ describe('roles', () => {
     expect(isPrincipalInstructor(readRoles([`${MEMBERSHIP}Instructor`, TA]))).toBe(false);
     for (const sub of ['Grader', 'Guest', 'Lecturer', 'PrimaryInstructor', 'ExternalInstructor']) {
       const role = `http://purl.imsglobal.org/vocab/lis/v2/membership/Instructor#${sub}`;
-      expect(readRoles([role])).toMatchObject({ instructorSubRole: true, teachingAssistant: false });
+      expect(readRoles([role])).toMatchObject({
+        instructorSubRole: true,
+        teachingAssistant: false,
+      });
       expect(isPrincipalInstructor(readRoles([`${MEMBERSHIP}Instructor`, role]))).toBe(false);
       expect(isPrincipalInstructor(readRoles([`${MEMBERSHIP}Administrator`, role]))).toBe(false);
       // A Learner holding an Instructor sub-role is no Learner launch.

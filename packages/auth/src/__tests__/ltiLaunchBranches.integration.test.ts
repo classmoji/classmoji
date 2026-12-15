@@ -1132,6 +1132,10 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(where(await staff(await member('ASSISTANT'), { page_id: page.id }))).toBe(
         `/assistant/${slug}/pages/${page.id}`
       );
+      // Signed in with no role here: the student home, with nothing looked up.
+      const stranger = new Jar();
+      await h.signIn(stranger, (await h.createUser('Stranger')).id);
+      expect(where(await staff(stranger, { page: 'draft-week' }))).toBe(`/student/${slug}`);
       // A signed-in student gets the learner's landing: a draft is not theirs to open.
       expect(where(await staff(await member('STUDENT'), { page: 'draft-week' }))).toBe(
         `/student/${slug}`
