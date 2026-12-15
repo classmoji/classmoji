@@ -276,6 +276,21 @@ component-unification plan's own "Decisions needed before code" table:
   the clean base commit too (`pagesAudit.test.ts`, `quizVisibility.test.ts`,
   the student-dashboard `loader.test.ts`'s date-boundary assertion) — not
   caused by this work.
+
+  **Correction, caught live**: asked whether any of the 9 pairings should
+  have gone onto `--bg-page-over` instead of `ink`/`line` — the 7 text
+  pairings don't apply (`bg-page-over` is a background token, a different
+  CSS property entirely) and `border-gray-200` was clean (none paired with
+  a stone fill), but `ring-stone-200 dark:ring-neutral-700/800` (7 files)
+  needed a real check: is the ring the border of the *same* nested warm
+  box its fill belongs to? 6 of 7 were fine (ring sat on `bg-panel`/
+  `bg-white`, or no background nearby). One wasn't:
+  `ResolveQuizRegradeModal.tsx`'s ring was the border of its own
+  `bg-stone-50` box — already on the 36-file "needs individual review"
+  list, left with its fill unmigrated. Converting only the ring split a
+  previously-consistent warm pair into an inconsistent one. Reverted
+  (commit `4f3f5cb6d`) — stays on that list, whole, pending the broader
+  review.
 - **New token, `--bg-page-over`, 2026-12-15**: `SegmentedControl`'s track
   (`bg-stone-100 dark:bg-neutral-800/900`) turned out, live, to be a real,
   liked effect — a recessed surface echoing `--bg-page`'s own established
