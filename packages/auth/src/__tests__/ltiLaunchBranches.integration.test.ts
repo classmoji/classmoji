@@ -236,6 +236,44 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(left).toHaveLength(1);
       expect(left[0]!.proven_at).not.toBeNull();
     });
+
+    it('a proof launch during a platform edit waits for it and pins the edited token URL', async () => {
+      const p = await h.createPlatform();
+      const a = await h.createUser('Edit racer');
+      const i = await h.createInstall(p, { registeredBy: a.id, proven: false });
+      const claims = await h.claimsFor(i, { roles: instructor });
+      const editedTokenUrl = `${p.issuer}/edited-token`;
+      const holding = deferred();
+      const release = deferred();
+      const edit = db.$transaction(
+        async tx => {
+          await tx.$executeRaw`
+            UPDATE lti_platforms SET token_url = ${editedTokenUrl}, updated_at = now()
+            WHERE id = ${p.id}`;
+          holding.resolve();
+          await release.promise;
+        },
+        { timeout: 15_000 }
+      );
+      await holding.promise;
+      const proof = ltiLaunch.decideLaunch(claims, {
+        userId: a.id,
+        confined: false,
+        viewingAs: false,
+      });
+      // The proof waits on the platform row the edit holds.
+      await until(async () => {
+        const [row] = await db.$queryRaw<{ n: bigint }[]>`
+          SELECT count(*) AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        return (row?.n ?? 0n) > 0n;
+      });
+      release.resolve();
+      await edit;
+      expect(await proof).toEqual({ kind: 'notice', reason: 'proven' });
+      const proven = await db.ltiInstall.findUniqueOrThrow({ where: { id: i.id } });
+      expect(proven.token_url).toBe(editedTokenUrl);
+    });
   });
 
   describe('two deployments of one course', () => {

@@ -355,7 +355,7 @@ export async function decideLaunch(
         ? pending.find(p => p.registered_by === viewer.userId && !p.disabled_at)
         : undefined;
     if (!mine) return { kind: 'notice', reason: 'not_set_up' };
-    const proved = await proveInstall(mine.id, claims, platform, viewer.userId!, db);
+    const proved = await proveInstall(mine.id, claims, viewer.userId!, db);
     return { kind: 'notice', reason: proved ? 'proven' : 'not_set_up' };
   }
   if (proven.disabled_at) return { kind: 'notice', reason: 'not_set_up' };
@@ -506,27 +506,44 @@ const proofRecord = (claims: LaunchClaims) => ({
  * and token URL, stores what the launch showed (no email), and deletes the
  * other owners' pending registrations of the same client and deployment
  * (the first proof wins). Platform-audited for the prover.
+ *
+ * Inside its transaction it reads the platform row FOR SHARE before locking
+ * the installs (the order a platform edit takes them), and pins from that
+ * row: an edit in progress is waited for, and one that switched the platform
+ * off or cleared its replay check proves nothing. The install must still be
+ * switched on.
  */
 async function proveInstall(
   installId: string,
   claims: LaunchClaims,
-  platform: LaunchPlatform,
   userId: string,
   db: Db
 ): Promise<boolean> {
-  const apiOrigin = installApiOrigin(platform, claims.returnHost);
   const removed = await db.$transaction(async tx => {
+    const [platform] = await tx.$queryRaw<
+      {
+        multi_tenant: boolean;
+        api_origin: string;
+        token_url: string;
+        disabled_at: Date | null;
+        replay_checked_at: Date | null;
+      }[]
+    >`
+      SELECT multi_tenant, api_origin, token_url, disabled_at, replay_checked_at
+      FROM lti_platforms WHERE id = ${claims.platformId} FOR SHARE`;
+    if (!platform || platform.disabled_at || !platform.replay_checked_at) return null;
     // Every registration of this client and deployment, locked in one order,
     // so two owners' proof launches at once queue rather than deadlock; the
     // second finds its row deleted or another proven, and proves nothing.
-    const locked = await tx.$queryRaw<{ id: string; proven_at: Date | null }[]>`
-      SELECT id, proven_at FROM lti_installs
+    const locked = await tx.$queryRaw<
+      { id: string; proven_at: Date | null; disabled_at: Date | null }[]
+    >`
+      SELECT id, proven_at, disabled_at FROM lti_installs
       WHERE platform_id = ${claims.platformId} AND client_id = ${claims.clientId}
         AND deployment_id = ${claims.deploymentId}
       ORDER BY id FOR UPDATE`;
-    if (!locked.some(row => row.id === installId) || locked.some(row => row.proven_at)) {
-      return null;
-    }
+    const mine = locked.find(row => row.id === installId);
+    if (!mine || mine.disabled_at || locked.some(row => row.proven_at)) return null;
     const others = await tx.ltiInstall.deleteMany({
       where: {
         platform_id: claims.platformId,
@@ -541,7 +558,7 @@ async function proveInstall(
       data: {
         proven_at: new Date(),
         tenant: platform.multi_tenant ? claims.tenant : null,
-        api_origin: apiOrigin,
+        api_origin: installApiOrigin(platform, claims.returnHost),
         token_url: platform.token_url,
         proof_launch: proofRecord(claims),
       },
