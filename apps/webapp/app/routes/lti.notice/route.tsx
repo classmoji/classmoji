@@ -51,6 +51,10 @@ const NOTICES: Record<string, { title: string; body: string }> = {
     title: "Your LMS couldn't be reached",
     body: 'Try again in a moment.',
   },
+  busy: {
+    title: 'Too many launches right now',
+    body: 'Open it again from your LMS in a minute.',
+  },
   refused: {
     title: "This launch couldn't be checked",
     body: 'Open it again from your LMS. If it keeps happening, ask your instructor.',

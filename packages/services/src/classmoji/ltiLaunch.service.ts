@@ -294,6 +294,7 @@ export type NoticeReason =
   | 'bind_waiting'
   | 'expired'
   | 'lms_unreachable'
+  | 'busy'
   | 'refused'
   | 'staff_account';
 

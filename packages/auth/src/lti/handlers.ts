@@ -52,6 +52,7 @@ export type LaunchRefusal =
 
 /** What the browser is shown for a refusal (the notice screen's reasons). */
 function noticeFor(code: LaunchRefusal): ltiLaunch.NoticeReason {
+  if (code === 'rate_limited') return 'busy';
   if (code === 'no_state' || code === 'expired' || code === 'bad_iat') return 'expired';
   if (code === 'keys_unreachable' || code === 'lms_unreachable') return 'lms_unreachable';
   if (code === 'not_set_up' || code === 'unknown_platform' || code === 'unknown_client')
@@ -67,7 +68,9 @@ function refuse(code: LaunchRefusal, extraCookies: string[] = []): Response {
     'referrer-policy': 'no-referrer',
   });
   for (const cookie of extraCookies) headers.append('set-cookie', cookie);
-  return new Response(null, { status: code === 'rate_limited' ? 429 : 303, headers });
+  // A rate-limited launch too: a browser follows no Location on a 429, and
+  // the learner would see a blank page in the LMS.
+  return new Response(null, { status: 303, headers });
 }
 
 const ipKey = (request: Request) => ltiLaunch.ltiHmac('ip', clientIp(request.headers) ?? 'unknown');

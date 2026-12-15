@@ -369,11 +369,15 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       }
     }
 
+    // MUTATION: answer 429 with only a Location header → the LMS shows a blank page.
+    const busy = (response: Response) =>
+      response.status === 303 && response.headers.get('location') === '/lti/notice?reason=busy';
+
     it('per IP on login and on launch, before anything is verified', async () => {
       const ip = `203.0.113.${Math.floor(Math.random() * 200) + 1}`;
       await fill('login_ip', ltiLaunch.ltiHmac('ip', ip));
       const { response } = await h.login(new Jar(), install, {}, { 'x-forwarded-for': ip });
-      expect(response.status).toBe(429);
+      expect(busy(response)).toBe(true);
 
       const ip2 = `198.51.100.${Math.floor(Math.random() * 200) + 1}`;
       await fill('launch_ip', ltiLaunch.ltiHmac('ip', ip2));
@@ -382,7 +386,7 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       const launched = await h.post(jar, state, await h.idToken(install, nonce), {
         'x-forwarded-for': ip2,
       });
-      expect(launched.status).toBe(429);
+      expect(busy(launched)).toBe(true);
       expect(ticketCookieSet(launched)).toBe(false);
     });
 
@@ -400,7 +404,7 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
         state,
         await h.idToken(i, nonce, { roles: [ROLE('Instructor')] })
       );
-      expect(launched.status).toBe(429);
+      expect(busy(launched)).toBe(true);
       expect(ticketCookieSet(launched)).toBe(false);
     });
   });
