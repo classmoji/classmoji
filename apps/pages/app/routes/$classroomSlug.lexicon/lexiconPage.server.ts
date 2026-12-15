@@ -3,9 +3,11 @@
  *
  * Every member of the classroom, pending invites included, reads every term
  * (`ClassmojiService.lexicon.lexiconViewer`, the one rule; the embedding
- * host's `roleCeiling` clamps it, as the page reader's). A signed-in
- * stranger is refused (403) with the day's non-member row, the standard one
- * every gate writes. There is no Lexicon page for anonymous readers or on
+ * host's `roleCeiling` clamps it, as the page reader's). An LMS learner's
+ * confined launch session reads it in its own classroom as a student. A
+ * signed-in stranger, a confined session of another classroom included, is
+ * refused (403) with the day's non-member row, the standard one every gate
+ * writes. There is no Lexicon page for anonymous readers or on
  * class sites.
  *
  * What ships, per viewer:
@@ -47,6 +49,11 @@ export interface LexiconPageSession {
   userId: string;
   impersonated: boolean;
   impersonatedBy: string | null;
+  /**
+   * An LMS learner's confined launch session: its classroom, else null. The
+   * lexicon rule reads it as a STUDENT there and as no member anywhere else.
+   */
+  confined: { classroomId: string } | null;
 }
 
 export interface LexiconPageClassroom {
@@ -75,6 +82,7 @@ export interface LexiconPageDeps {
     userId: string;
     classroomId: string;
     roleCeiling: RoleCeiling | null;
+    confined: { classroomId: string } | null;
   }): Promise<LexiconApiViewer>;
   /** `ClassmojiService.lexicon.listTerms`: every term, as this viewer sees it. */
   listTerms(args: {
@@ -107,6 +115,7 @@ export async function loadLexiconPage(
     userId: session.userId,
     classroomId: classroom.id,
     roleCeiling: parseRoleCeiling(url.searchParams.get('roleCeiling')),
+    confined: session.confined,
   });
   if (!viewer.canRead) {
     // No role here: the day's one non-member row, the standard shape (the

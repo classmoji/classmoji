@@ -196,13 +196,13 @@ export const loader = async ({
 
   // The sidebar's pinned "Lexicon" row (its own rule, `lexiconSidebarRow`):
   // read only where the sidebar is drawn, never inside the webapp's frame.
-  // Not for a confined session, which the Lexicon page does not admit.
   const lexicon =
-    authData && membership && !isEmbedded && !confined
+    authData && membership && !isEmbedded
       ? await loadLexiconSidebarRow({
           userId: authData.userId,
           classroomId: classroom.id,
           roleCeiling,
+          confined: confined ? { classroomId: confined.classroomId } : null,
         })
       : null;
 

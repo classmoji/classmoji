@@ -6,8 +6,10 @@
  * embedded); every other caller gets null for it, "signed out". The reader
  * surfaces opt in — the page loader and its layout, `/api/page-sections`,
  * `/api/page-comments`, `/api/page-reader`, media downloads, a classroom
- * form's fill page and the class site's member view — and each one confines
- * it with the helpers below: in its own classroom it is a STUDENT and nothing
+ * form's fill page, the class site's member view, the Lexicon page,
+ * `/api/lexicon` and `/api/lexicon-know` — and each one confines it with the
+ * helpers below or through the services' rule (`lexiconViewer` takes its
+ * classroom): in its own classroom it is a STUDENT and nothing
  * more; anywhere else it reads as no session at all.
  *
  * The rule is `confinedRoles` (`@classmoji/auth/server`) and its services

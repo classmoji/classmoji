@@ -356,7 +356,12 @@ test.describe('the Lexicon page in the frame', () => {
     const data = await loadLexiconPage(
       { request: new Request(url), url, classroomSlug: 'cs52' },
       {
-        getSession: async () => ({ userId: 'owner', impersonated: false, impersonatedBy: null }),
+        getSession: async () => ({
+          userId: 'owner',
+          impersonated: false,
+          impersonatedBy: null,
+          confined: null,
+        }),
         findClassroom: async slug => ({ id: 'cx', slug, name: 'CS 52', status: 'ACTIVE' }),
         // The service's rule over an accepted OWNER row, clamped as it clamps.
         lexiconViewer: async ({ roleCeiling }) => {

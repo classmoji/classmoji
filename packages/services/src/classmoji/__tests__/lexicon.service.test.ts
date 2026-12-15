@@ -218,6 +218,36 @@ describe('lexiconViewer', () => {
     });
     expect(viewer).toMatchObject({ role: 'STUDENT', canWrite: false });
   });
+
+  it('reads a confined launch session in its own classroom as a student', async () => {
+    db.membershipFindMany.mockResolvedValue([m('STUDENT')]);
+    const viewer = await lexicon.lexiconViewer({
+      userId: 'u1',
+      classroomId: CLASSROOM,
+      confined: { classroomId: CLASSROOM },
+    });
+    expect(db.membershipFindMany).toHaveBeenCalledWith({
+      where: { user_id: 'u1', classroom_id: CLASSROOM, role: 'STUDENT' },
+      select: { role: true, has_accepted_invite: true },
+    });
+    expect(viewer).toMatchObject({
+      role: 'STUDENT',
+      canRead: true,
+      canKnow: true,
+      canWrite: false,
+    });
+  });
+
+  it('gives a confined launch session of another classroom nothing, reading nothing', async () => {
+    db.membershipFindMany.mockResolvedValue([m('STUDENT')]);
+    const viewer = await lexicon.lexiconViewer({
+      userId: 'u1',
+      classroomId: CLASSROOM,
+      confined: { classroomId: '99999999-9999-4999-8999-999999999999' },
+    });
+    expect(db.membershipFindMany).not.toHaveBeenCalled();
+    expect(viewer).toMatchObject({ canRead: false, canKnow: false });
+  });
 });
 
 describe('reads answer nothing for unusable input', () => {

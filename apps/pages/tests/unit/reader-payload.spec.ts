@@ -284,19 +284,13 @@ const STAFF = access({
 function viewer(
   userId: string,
   a: SectionViewerAccess,
-  over: {
-    unlocked?: Record<string, string>;
-    checked?: string[];
-    impersonated?: boolean;
-    confined?: boolean;
-  } = {}
+  over: { unlocked?: Record<string, string>; checked?: string[]; impersonated?: boolean } = {}
 ): ReaderViewer {
   const impersonated = over.impersonated === true;
   return {
     userId,
     access: a,
     impersonated,
-    ...(over.confined ? { confined: true } : {}),
     // The loader's own rule, not a copy of it.
     readerSections: readerSectionsFor({
       signedIn: true,
@@ -1214,16 +1208,6 @@ test.describe('lexicon cards in the reader payload', () => {
     );
     expect(payload.terms?.[T_PUBLIC]).toMatchObject({ known: true });
     expect(payload.lexicon).toEqual({ canKnow: false, canOpenPage: true });
-  });
-
-  test('an LMS learner\'s confined session: the cards, but no "Know it" and no way to the Lexicon page', async () => {
-    const { deps } = fakes();
-    const payload = await buildReaderPayload(
-      input(viewer('stu-a', STUDENT, { confined: true }), { blocks: lexiconDocument() }),
-      deps
-    );
-    expect(payload.terms?.[T_PUBLIC]).toMatchObject({ moduleTitle: 'Week 1' });
-    expect(payload.lexicon).toEqual({ canKnow: false, canOpenPage: false });
   });
 
   test('the class site: definitions only (no module title, no "Know it"), no controls, even for a member', async () => {

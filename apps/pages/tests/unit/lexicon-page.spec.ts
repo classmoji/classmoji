@@ -48,11 +48,24 @@ const MEMBERS: Record<string, Record<string, { role: Role; accepted: boolean }>>
   'pending-teacher': { [X]: { role: 'TEACHER', accepted: false } },
   'pending-student': { [X]: { role: 'STUDENT', accepted: false } },
   'teacher-y': { [Y]: { role: 'TEACHER', accepted: true } },
+  // An LMS learner, enrolled in both classes, whose browser holds a launch
+  // session confined to X (the `x-test-confined` header).
+  learner: { [X]: { role: 'STUDENT', accepted: true }, [Y]: { role: 'STUDENT', accepted: true } },
 };
 
 /** The service's rule over one row, the ceiling clamping the role down. */
-function viewerFor(userId: string, classroomId: string, ceiling: Role | null): LexiconApiViewer {
-  const row = MEMBERS[userId]?.[classroomId];
+function viewerFor(
+  userId: string,
+  classroomId: string,
+  ceiling: Role | null,
+  confined: { classroomId: string } | null = null
+): LexiconApiViewer {
+  // A confined session: its STUDENT row in its own classroom, nothing elsewhere.
+  const found = MEMBERS[userId]?.[classroomId];
+  const row =
+    confined && (confined.classroomId !== classroomId || found?.role !== 'STUDENT')
+      ? undefined
+      : found;
   let role = row?.role ?? null;
   if (role && ceiling && RANK.indexOf(role) > RANK.indexOf(ceiling)) role = ceiling;
   const acceptedRole = row?.accepted ? role : null;
@@ -111,15 +124,17 @@ function setup(over: Partial<Pick<State, 'status'>> = {}) {
       const user = request.headers.get('x-test-user');
       if (!user) return null;
       const imp = user.startsWith('imp-');
+      const confinedTo = request.headers.get('x-test-confined');
       return {
         userId: imp ? user.slice(4) : user,
         impersonated: imp,
         impersonatedBy: imp ? 'admin-1' : null,
+        confined: confinedTo ? { classroomId: confinedTo } : null,
       };
     },
     findClassroom: async slug => classrooms[slug] ?? null,
-    lexiconViewer: async ({ userId, classroomId, roleCeiling }) =>
-      viewerFor(userId, classroomId, roleCeiling),
+    lexiconViewer: async ({ userId, classroomId, roleCeiling, confined }) =>
+      viewerFor(userId, classroomId, roleCeiling, confined),
     async listTerms({ classroomId, viewer, userId }) {
       state.listed.push({ classroomId, viewer, userId });
       if (classroomId !== X) return [term('ty', 'Y only')];
@@ -152,13 +167,18 @@ function setup(over: Partial<Pick<State, 'status'>> = {}) {
 const load = (
   deps: LexiconPageDeps,
   who: string | null,
-  { slug = 'slug-x', query = '', method = 'GET' } = {}
+  {
+    slug = 'slug-x',
+    query = '',
+    method = 'GET',
+    confinedTo = null,
+  }: { slug?: string; query?: string; method?: string; confinedTo?: string | null } = {}
 ) => {
   const url = new URL(`${ORIGIN}/${slug}/lexicon${query}`);
-  const request = new Request(url, {
-    method,
-    headers: who ? { 'x-test-user': who } : {},
-  });
+  const headers: Record<string, string> = {};
+  if (who) headers['x-test-user'] = who;
+  if (confinedTo) headers['x-test-confined'] = confinedTo;
+  const request = new Request(url, { method, headers });
   return loadLexiconPage({ request, url, classroomSlug: slug }, deps);
 };
 
@@ -240,6 +260,33 @@ test.describe('the Lexicon page loader: who opens it', () => {
       {
         caller: { userId: 'teacher-y', classroom: { id: X }, role: null },
         // The standard daily non-member row: the tool names only a failed write's log.
+        row: { tool: 'pages.lexicon', reason: 'role' },
+      },
+    ]);
+    expect(state.listed).toEqual([]);
+  });
+
+  test('an LMS learner’s launch session reads and ticks in its own class, as a student', async () => {
+    const { deps, state } = setup();
+    const data = await load(deps, 'learner', { confinedTo: X });
+    expect(data.access).toEqual({
+      staff: false,
+      canDefine: false,
+      showKnown: true,
+      canKnow: true,
+      viewingAs: false,
+    });
+    expect(data.terms.map(t => t.known)).toEqual([true, false, false]);
+    expect(state.refusals).toEqual([]);
+  });
+
+  test('an LMS learner’s launch session is refused another class’s lexicon, with its row', async () => {
+    const { deps, state } = setup();
+    // A STUDENT of Y in a full session; the launch session holds X only.
+    expect(await refusedWith(load(deps, 'learner', { slug: 'slug-y', confinedTo: X }))).toBe(403);
+    expect(state.refusals).toEqual([
+      {
+        caller: { userId: 'learner', classroom: { id: Y }, role: null },
         row: { tool: 'pages.lexicon', reason: 'role' },
       },
     ]);
