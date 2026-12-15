@@ -7,8 +7,9 @@
  *     the pinned host, none when it no longer fits) in one statement, naming
  *     a bounded number of them, and the stamp caches are kept under, clears
  *     the replay check only for the issuer or auth URL, and ends the
- *     platform's launch sessions only for the issuer, auth URL or keys URL;
- *     the kind is frozen once an install is proven;
+ *     platform's launch sessions only for the issuer, auth URL, keys URL or
+ *     `multi_tenant`; the kind and `multi_tenant` are frozen once an install
+ *     is proven;
  *   - installs: several owners may register one; one owner's repeat is the
  *     same row; refused once proven; the pending caps per owner and per
  *     address; the address stored only as a keyed hash; approval needs the

@@ -13,7 +13,7 @@
  * account, and each change that ends launch sessions (`endLaunchSessions`: a
  * course link unbound, rejected, deleted by another link's approval or
  * switched off, an install or platform switched off, a platform's issuer,
- * auth URL or keys URL edited, a classroom deleted).
+ * auth URL, keys URL or `multi_tenant` edited, a classroom deleted).
  */
 
 import getPrisma from '@classmoji/database';
