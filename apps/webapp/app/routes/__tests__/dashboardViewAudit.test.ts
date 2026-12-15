@@ -107,6 +107,7 @@ vi.mock('@classmoji/services', () => ({
     },
     resourceView: {
       getRecentlyViewedByUser: vi.fn(async () => []),
+      getRecentlyEditedByUser: vi.fn(async () => []),
       resourceViewFlags: (settings: { recent_viewers_enabled?: boolean | null; recently_viewed_enabled?: boolean | null } | null | undefined) => ({
         recentViewers: settings?.recent_viewers_enabled ?? true,
         recentlyViewed: settings?.recently_viewed_enabled ?? true,
@@ -194,7 +195,7 @@ const recentlyViewedRow = (userId: string, role: string, classroomId = 'class-x'
   action: 'VIEW',
   resource_type: 'DASHBOARD',
   resource_id: null,
-  data: { tool: 'web:dashboard.recently_viewed', count: 0 },
+  data: { tool: 'web:dashboard.recently_viewed', count: 0, edited_count: 0 },
 });
 
 describe("the owner's dashboard", () => {

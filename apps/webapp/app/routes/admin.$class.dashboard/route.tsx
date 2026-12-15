@@ -27,10 +27,11 @@ import {
 } from '~/components/features/dashboard/daybook/daybook';
 import { dayOf, eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
-import type { RecentlyViewedItem } from '@classmoji/services';
+import type { RecentlyEditedItem, RecentlyViewedItem } from '@classmoji/services';
 import RecentlyViewedCard from '~/components/features/dashboard/RecentlyViewedCard';
 import { generateStaffWeekSummary, type UnpublishedSoonItem } from './staffWeekSummary';
 import GradingOverviewCard, { type GradingProgressItem } from './GradingOverviewCard';
+import RecentContentCard from './RecentContentCard';
 
 interface DashboardData {
   serverToday: string;
@@ -45,6 +46,8 @@ interface DashboardData {
   gradingProgress: GradingProgressItem[];
   regradeRequests: StaffRegradeRequestItem[];
   recentlyViewed: RecentlyViewedItem[];
+  /** OWNER only (the "Recently edited" tab); empty for TEACHER. */
+  recentlyEdited: RecentlyEditedItem[];
   needsAttentionCount: number;
   hasPastDueAssignment: boolean;
   regradeRequestsHref: string;
@@ -114,7 +117,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   );
 
   const dataPromise = (async (): Promise<DashboardData> => {
-    const [weekEventsRaw, submissions, gradingProgressRaw, recentlyViewed] =
+    const [weekEventsRaw, submissions, gradingProgressRaw, recentlyViewed, recentlyEdited] =
       await Promise.all([
         ClassmojiService.calendar
           .getClassroomCalendar(
@@ -149,6 +152,19 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
               includeDrafts: true,
             })
           : Promise.resolve([]),
+        // Owner only: the "Recently edited" tab beside the same list above.
+        // Shares the one recentlyViewedEnabled flag — one Recently
+        // Viewed/Edited setting, not a second toggle for the second tab.
+        isOwner && recentlyViewedEnabled
+          ? ClassmojiService.resourceView.getRecentlyEditedByUser({
+              userId,
+              classroomId: classroom.id,
+              rolePrefix,
+              classSlug: classSlug!,
+              pagesUrl,
+              slidesUrl,
+            })
+          : Promise.resolve([]),
       ]);
 
     // Every submission (other people's data): recorded once read, before it
@@ -159,14 +175,14 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       data: { submissions: submissions.length },
     });
 
-    // Recently viewed is the signed-in user's own state, so it is audited
-    // only under View as — there, it is a staff read of someone else's real
-    // browsing history.
+    // Recently viewed/edited is the signed-in user's own state, so it is
+    // audited only under View as — there, it is a staff read of someone
+    // else's real browsing and editing history.
     if (await requestImpersonator(request)) {
       await recordView(request, gate, {
         resourceType: 'DASHBOARD',
         tool: 'web:dashboard.recently_viewed',
-        data: { count: recentlyViewed.length },
+        data: { count: recentlyViewed.length, edited_count: recentlyEdited.length },
       });
     }
 
@@ -288,6 +304,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       gradingProgress,
       regradeRequests,
       recentlyViewed,
+      recentlyEdited,
       needsAttentionCount,
       hasPastDueAssignment,
       regradeRequestsHref,
@@ -389,7 +406,11 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                 unpublishedSoon={isOwner ? d.unpublishedSoon : []}
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
-                <RecentlyViewedCard items={d.recentlyViewed} />
+                {isOwner ? (
+                  <RecentContentCard edited={d.recentlyEdited} viewed={d.recentlyViewed} />
+                ) : (
+                  <RecentlyViewedCard items={d.recentlyViewed} />
+                )}
                 <GradingOverviewCard
                   gradingProgress={d.gradingProgress}
                   regradeRequests={d.regradeRequests}

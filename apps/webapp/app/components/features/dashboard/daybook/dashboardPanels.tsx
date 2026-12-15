@@ -1,6 +1,12 @@
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
+import { Link } from 'react-router';
+import { IconEye, IconFileText, IconPresentation, IconClipboardList } from '@tabler/icons-react';
+import type { RecentlyViewedKind } from '@classmoji/services';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
+import RowActionAnchor from '~/components/ui/buttons/RowActionAnchor';
+import ListRow from '~/components/ui/lists/ListRow';
+import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 
 // Every card below renders a `.fromNow()` relative time; extended once here
 // rather than duplicated in each, same as admin.$class.quizzes_.$quizId and
@@ -11,7 +17,8 @@ dayjs.extend(relativeTime);
 /**
  * Shared primitives for the dashboard's cards (GradingOverviewCard,
  * GradingQueueCard, FeedbackResubmitCard, StaffRegradeRequestsPanel,
- * RecentlyViewedCard). Kept here rather than duplicated in each card file.
+ * RecentlyViewedCard, RecentContentCard). Kept here rather than duplicated
+ * in each card file.
  *
  * Relative-time display uses dayjs's own `.fromNow()` rather than a
  * hand-rolled formatter — the same convention already used by
@@ -81,3 +88,91 @@ export function TabbedCardShell<K extends string>({
  * Tailwind utility regardless of source order or specificity. */
 export const rowActionLinkClass =
   'flex items-center gap-1 cursor-pointer !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100';
+
+/**
+ * One row RecentContentPanel shows: the same shape
+ * `ClassmojiService.resourceView.getRecentlyViewedByUser` and
+ * `getRecentlyEditedByUser` both resolve to, with their own `viewedAt`/
+ * `editedAt` field renamed to the generic `at` so one panel renders either.
+ */
+export interface RecentContentRow {
+  kind: RecentlyViewedKind;
+  id: string;
+  title: string;
+  href: string;
+  external: boolean;
+  at: Date | string;
+  assignmentType?: string;
+}
+
+const RECENT_CONTENT_KIND_ICON = {
+  page: IconFileText,
+  slide: IconPresentation,
+  assignment: IconClipboardList,
+  quiz: ASSIGNMENT_TYPE_META.QUIZ.icon,
+  form: ASSIGNMENT_TYPE_META.FORM.icon,
+} as const;
+
+const recentContentIconFor = (row: RecentContentRow) =>
+  row.kind === 'assignment' && row.assignmentType && row.assignmentType in ASSIGNMENT_TYPE_META
+    ? ASSIGNMENT_TYPE_META[row.assignmentType as 'REPO' | 'QUIZ' | 'FORM'].icon
+    : RECENT_CONTENT_KIND_ICON[row.kind];
+
+/**
+ * A plain list of recently-touched content (pages, slide decks, assignment
+ * pages, quizzes, forms) — the shared body of RecentlyViewedCard (every
+ * role) and RecentContentCard's two tabs (owner only): same row shape, same
+ * icon-by-kind, same "View" action, different title/subtitle/emptyMessage
+ * and different `items` for whichever recency this panel is showing.
+ */
+export const RecentContentPanel = ({
+  title,
+  subtitle,
+  emptyMessage,
+  items,
+}: {
+  title: string;
+  subtitle: string;
+  emptyMessage: string;
+  items: RecentContentRow[];
+}) => {
+  if (items.length === 0) {
+    return (
+      <PanelShell title={title} subtitle={subtitle}>
+        <div className="h-full flex flex-col items-center justify-center text-center">
+          <p className="text-sm text-ink-3">{emptyMessage}</p>
+        </div>
+      </PanelShell>
+    );
+  }
+  return (
+    <PanelShell title={title} subtitle={subtitle}>
+      <ul className="flex flex-col">
+        {items.map(item => {
+          const Icon = recentContentIconFor(item);
+          return (
+            <ListRow
+              key={`${item.kind}-${item.id}`}
+              twoLine
+              leading={<Icon size={18} className="text-gray-400 shrink-0 mt-px" />}
+              title={item.title}
+              caption={dayjs(item.at).fromNow()}
+              action={
+                item.external ? (
+                  <RowActionAnchor href={item.href} icon={<IconEye size={17} />} newTab>
+                    View
+                  </RowActionAnchor>
+                ) : (
+                  <Link to={item.href} className={rowActionLinkClass}>
+                    <IconEye size={17} />
+                    <span>View</span>
+                  </Link>
+                )
+              }
+            />
+          );
+        })}
+      </ul>
+    </PanelShell>
+  );
+};
