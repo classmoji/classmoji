@@ -83,7 +83,7 @@ const QUIZ_ITEM = {
   counting_raw_percentage: 80,
 };
 
-/** A fake database for `pairScore`: the assignment row and the submission it reads. */
+/** A fake database for `pairScore`: the assignment row and the submissions it reads. */
 const passbackDb = (type: string) =>
   ({
     assignment: {
@@ -92,13 +92,14 @@ const passbackDb = (type: string) =>
         type,
         is_published: true,
         grades_released: true,
+        student_deadline: null,
       })),
     },
     gitRepoAssignment: {
-      findFirst: vi.fn(
-        async ({ where }: { where: { assignment_id: string } }) =>
-          SUBS[where.assignment_id as keyof typeof SUBS] ?? null
-      ),
+      findMany: vi.fn(async ({ where }: { where: { assignment_id: string } }) => {
+        const found = SUBS[where.assignment_id as keyof typeof SUBS];
+        return found ? [{ ...found, git_repo: { student_id: 'u1', team: null } }] : [];
+      }),
     },
   }) as never;
 
