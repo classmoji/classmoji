@@ -105,7 +105,13 @@ const call = (fn: Handler, path: string, fields?: Record<string, string>, method
 };
 
 /** The platform row the service was handed for the call `fn` saw (its last argument's `audit`). */
-const rowFor = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls[0].at(-1).audit;
+/** The platform row a service call was given (a builder is called with an edit's result). */
+const rowFor = (fn: ReturnType<typeof vi.fn>) => {
+  const audit = fn.mock.calls[0].at(-1).audit;
+  return typeof audit === 'function'
+    ? audit({ replayReset: false, unapprovedInstalls: ['inst-1'], movedInstalls: [] })
+    : audit;
+};
 
 const PLATFORM_INPUT = {
   name: 'Test LMS',
@@ -316,7 +322,13 @@ describe('platforms', () => {
     expect(rowFor(mocks.updatePlatform)).toMatchObject({
       action: 'lti.platform.update',
       target_id: 'plat-1',
-      data: { kind: 'other', multi_tenant: false, changed: ['auth_url'] },
+      data: {
+        kind: 'other',
+        multi_tenant: false,
+        changed: ['auth_url'],
+        unapproved_installs: ['inst-1'],
+        moved_installs: [],
+      },
     });
   });
 
@@ -461,7 +473,14 @@ describe('course links', () => {
   it('approve: the mode and the pending links removed, in the classroom', async () => {
     mocks.approveCourseLink.mockImplementation(
       async (_id: string, _admin: string, { audit }: { audit: (r: unknown) => unknown }) => {
-        const result = { mode: 'lms_only', removedPending: 2 };
+        const result = {
+          mode: 'lms_only',
+          removedPending: 2,
+          removedLinks: [
+            { id: 'link-8', classroom_id: 'class-8' },
+            { id: 'link-9', classroom_id: 'class-8' },
+          ],
+        };
         mocks.auditCreate({ data: audit(result) });
         return { link: {}, ...result };
       }
@@ -479,7 +498,14 @@ describe('course links', () => {
       target_type: 'lti_course_link',
       target_id: 'link-1',
       classroom_id: 'class-1',
-      data: { platform_id: 'plat-1', install_id: 'inst-1', mode: 'lms_only', removed_pending: 2 },
+      data: {
+        platform_id: 'plat-1',
+        install_id: 'inst-1',
+        mode: 'lms_only',
+        removed_pending: 2,
+        removed_links: ['link-8', 'link-9'],
+        removed_link_classrooms: ['class-8'],
+      },
     });
   });
 

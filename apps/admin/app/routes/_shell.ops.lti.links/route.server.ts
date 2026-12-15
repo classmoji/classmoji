@@ -110,7 +110,7 @@ export async function ltiCourseLinksAction({ request }: ActionFunctionArgs) {
     if (!link) return notFound();
     const row = (
       action: PlatformAuditEntry['action'],
-      data: Record<string, string | number | boolean> = {}
+      data: Record<string, string | number | boolean | string[]> = {}
     ) =>
       platformAuditRow({
         actorId: admin.id,
@@ -123,8 +123,15 @@ export async function ltiCourseLinksAction({ request }: ActionFunctionArgs) {
 
     if (intent === 'approve') {
       const result = await lti.approveCourseLink(linkId, admin.id, {
-        audit: ({ mode, removedPending }) =>
-          row('lti.course_link.approve', { mode, removed_pending: removedPending }),
+        // The other classrooms' pending links for this course that the
+        // approval deleted, by id, with their classrooms.
+        audit: ({ mode, removedPending, removedLinks }) =>
+          row('lti.course_link.approve', {
+            mode,
+            removed_pending: removedPending,
+            removed_links: removedLinks.map(l => l.id),
+            removed_link_classrooms: [...new Set(removedLinks.map(l => l.classroom_id))],
+          }),
       });
       return { ok: true, intent, mode: result.mode, removedPending: result.removedPending };
     }

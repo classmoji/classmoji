@@ -19,6 +19,14 @@ const gate = vi.hoisted(() => ({ adminId: '', breakRow: false, noSuchUser: '' })
 vi.mock('@classmoji/auth/server', () => ({
   requirePlatformAdmin: async () => ({ user: { id: gate.adminId } }),
 }));
+// A platform is saved once its keys URL answers a key set: the test's does.
+vi.mock('@classmoji/services/lti-fetch', async importOriginal => {
+  const actual = await importOriginal<typeof import('@classmoji/services/lti-fetch')>();
+  return {
+    ...actual,
+    ltiFetchJson: async () => ({ keys: [{ kty: 'RSA', n: 'n', e: 'AQAB', kid: 'k1' }] }),
+  };
+});
 // The platform row as the route builds it, made unwritable on demand.
 vi.mock('~/utils/audit.server', async importOriginal => {
   const actual = await importOriginal<typeof import('~/utils/audit.server')>();
@@ -294,7 +302,7 @@ describe.skipIf(!RUN)('Ops → LTI: change and platform row together (integratio
     expect(rows[0]).toMatchObject({
       action: 'lti.course_link.approve',
       classroom_id: ids.classroom,
-      data: { mode: 'lms_only', removed_pending: 1 },
+      data: { mode: 'lms_only', removed_pending: 1, removed_links: [sibling.id] },
     });
   });
 

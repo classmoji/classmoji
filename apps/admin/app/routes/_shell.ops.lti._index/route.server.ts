@@ -8,11 +8,16 @@ import { ltiActionError, notFound, userNames } from '~/utils/lti.server';
  * LTI platforms: the LMSs Classmoji accepts launches from. A platform admin
  * adds one (Coursera's comes with the migration that seeds it; any other is
  * entered here), edits it, records or clears its login-replay check, and
- * turns it off or on. Each change is saved with its `platform_audit_logs` row
- * in ONE transaction (the service runs it): a change that cannot be recorded
- * does not happen. The row holds the platform's id, its kind and which fields
- * changed; never its name or URLs. A request that changes nothing (an edit
- * with the same values, a switch already that way) writes neither.
+ * turns it off or on. Adding or editing one first reads its keys URL
+ * (`probePlatformKeys`): a platform whose keys cannot be read is not saved.
+ * An edit moves its proven installs' API origin and token URL with it and
+ * clears every install's approval. Each change is saved with its
+ * `platform_audit_logs` row in ONE transaction (the service runs it): a
+ * change that cannot be recorded does not happen. The row holds the
+ * platform's id, its kind and which fields changed (an edit also names the
+ * installs it unapproved or moved); never its name or URLs. A request that
+ * changes nothing (an edit with the same values, a switch already that way)
+ * writes neither.
  */
 
 export const PLATFORM_KINDS = ['canvas', 'coursera', 'other'] as const;
@@ -123,11 +128,14 @@ export async function ltiPlatformsAction({ request }: ActionFunctionArgs) {
       const changed = PLATFORM_FIELDS.filter(f => next[f] !== current[f]);
       if (changed.length === 0) return { ok: true, intent, replayReset: false };
       const { replayReset } = await lti.updatePlatform(platformId, input, {
-        audit: row('lti.platform.update', platformId, {
-          kind: next.kind,
-          multi_tenant: next.multi_tenant,
-          changed: [...changed],
-        }),
+        audit: result =>
+          row('lti.platform.update', platformId, {
+            kind: next.kind,
+            multi_tenant: next.multi_tenant,
+            changed: [...changed],
+            unapproved_installs: result.unapprovedInstalls,
+            moved_installs: result.movedInstalls,
+          }),
       });
       return { ok: true, intent, replayReset };
     }
