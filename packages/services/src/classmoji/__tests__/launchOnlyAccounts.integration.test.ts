@@ -176,6 +176,22 @@ describe.skipIf(!RUN)('launch-only accounts (integration)', () => {
       expect(row).toEqual({ email: null, emailVerified: false });
     });
 
+    it('user.update refuses it a school id and writes nothing', async () => {
+      const learner = await makeLaunchUser('school');
+
+      await expect(userService.update(learner, { school_id: '12345' })).rejects.toBeInstanceOf(
+        LaunchOnlyRefusal
+      );
+      // Clearing one is no refusal: there is nothing to share.
+      await expect(userService.update(learner, { school_id: null })).resolves.toBeTruthy();
+
+      const row = await prisma.user.findUnique({
+        where: { id: learner },
+        select: { school_id: true },
+      });
+      expect(row).toEqual({ school_id: null });
+    });
+
     it('user.update still changes its other fields, and another account’s address', async () => {
       const learner = await makeLaunchUser('rename');
       await userService.update(learner, { name: `Renamed ${suite}` });

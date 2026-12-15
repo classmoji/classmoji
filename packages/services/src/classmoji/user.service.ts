@@ -156,9 +156,12 @@ export const update = async (
   { inviteClaim = null }: { inviteClaim?: InviteClaimAudit | null } = {}
 ) => {
   // An account an LMS launch made is never given an address
-  // (`LaunchOnlyRefusal`), so it never claims an invite either. Refused
-  // before anything is written.
-  if (updates.email !== undefined && updates.email !== null) {
+  // (`LaunchOnlyRefusal`), so it never claims an invite either; nor a school
+  // id, which is the account's and every course that launches it shares.
+  // Refused before anything is written.
+  const setsEmail = updates.email !== undefined && updates.email !== null;
+  const setsSchoolId = updates.school_id !== undefined && updates.school_id !== null;
+  if (setsEmail || setsSchoolId) {
     await refuseLaunchOnly(userId);
   }
   const user = await getPrisma().user.update({
