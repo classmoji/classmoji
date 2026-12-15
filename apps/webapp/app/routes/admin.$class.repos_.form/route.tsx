@@ -6,7 +6,7 @@ import { IconFolder } from '@tabler/icons-react';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
 import { classroomForClient } from '~/utils/classroomForClient';
-import { BackButton } from '~/components';
+import { BreadcrumbTrail } from '~/components';
 import FormModule from './FormModule';
 import { ClassmojiService, getGitProvider, type GitLabProvider } from '@classmoji/services';
 import getPrisma from '@classmoji/database';
@@ -148,18 +148,18 @@ const ModuleForm = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full relative">
-      {/* Breadcrumb header */}
-      <div className="flex items-center gap-2 text-ink-2 mt-2 mb-4">
-        <BackButton onClick={goBack} label={`Back to ${terms.repos}`} />
-        <IconFolder size={18} className="text-gray-400" />
-        <button type="button" onClick={goBack} className="hover:text-ink-1">
-          {terms.Repos}
-        </button>
-        <span className="text-ink-3">/</span>
-        <span className="font-semibold text-ink-1">
-          {isNew ? `New ${terms.repo}` : (repository?.title ?? `Edit ${terms.repo}`)}
-        </span>
-      </div>
+      <BreadcrumbTrail
+        onBack={goBack}
+        backLabel={`Back to ${terms.repos}`}
+        icon={<IconFolder size={18} className="text-gray-400" />}
+        items={[
+          { key: 'root', label: terms.Repos, to: `/admin/${classSlug}/repos` },
+          {
+            key: 'current',
+            label: isNew ? `New ${terms.repo}` : (repository?.title ?? `Edit ${terms.repo}`),
+          },
+        ]}
+      />
 
       <FormModule
         repository={repository as Parameters<typeof FormModule>[0]['repository']}
