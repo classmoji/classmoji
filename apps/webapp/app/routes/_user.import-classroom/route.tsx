@@ -190,7 +190,11 @@ const ImportClassroom = () => {
                   const warnings = r.warnings ?? [];
                   return (
                     <li key={r.classroomSlug}>
-                      <TextLink to={`/admin/${r.classroomSlug}/dashboard`} className="font-medium">
+                      <TextLink
+                        to={`/admin/${r.classroomSlug}/dashboard`}
+                        className="font-medium"
+                        important
+                      >
                         {r.classroomName}
                       </TextLink>
                       {warnings.length > 0 && (

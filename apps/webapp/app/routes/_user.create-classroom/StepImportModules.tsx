@@ -235,7 +235,9 @@ const StepImportModules = ({
                     <>
                       <div className="text-gray-500 text-sm">
                         No repositories selected.{' '}
-                        <TextLink onClick={() => setDrawerOpen(true)}>Select repositories</TextLink>
+                        <TextLink onClick={() => setDrawerOpen(true)} important>
+                          Select repositories
+                        </TextLink>
                       </div>
                       {/* The modules bring quizzes without any repository. */}
                       {quizTag && <div className="mt-2 flex flex-wrap gap-2">{quizTag}</div>}

@@ -428,6 +428,7 @@ const SubmissionsTable = ({
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 min-w-0"
+              important
             >
               {web.isGitLab ? (
                 <GitlabLogo size={14} />
@@ -527,6 +528,7 @@ const SubmissionsTable = ({
             target="_blank"
             rel="noreferrer"
             className="tabular-nums"
+            important
           >
             #{n}
           </TextLink>

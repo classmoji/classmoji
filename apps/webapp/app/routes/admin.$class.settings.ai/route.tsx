@@ -323,7 +323,10 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
       <IconInfoCircle size={16} className="mt-0.5 shrink-0" />
       <span>
         {feature} is available on the Pro plan.{' '}
-        <TextLink href="/settings/billing">Upgrade to enable it</TextLink>.
+        <TextLink href="/settings/billing" important>
+          Upgrade to enable it
+        </TextLink>
+        .
       </span>
     </div>
   );

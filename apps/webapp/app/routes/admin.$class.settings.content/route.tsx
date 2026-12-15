@@ -179,6 +179,7 @@ const SettingsContent = ({ loaderData }: Route.ComponentProps) => {
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-2"
+          important
         >
           <span className="font-mono text-sm">{repoName}</span>
           <IconExternalLink size={16} />

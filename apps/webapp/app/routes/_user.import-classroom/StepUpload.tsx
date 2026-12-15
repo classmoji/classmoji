@@ -25,7 +25,7 @@ export default function StepUpload({ onFile, parsing, parseError, fileName }: Pr
         tooling, so this only works with an export you already have. To import a classroom, the
         Classmoji Github app must be installed on its Github organization, and you must be one of
         the organization&apos;s owners.{' '}
-        <TextLink href={IMPORT_DOCS_URL} target="_blank" rel="noreferrer">
+        <TextLink href={IMPORT_DOCS_URL} target="_blank" rel="noreferrer" important>
           What the export should contain
         </TextLink>
         .

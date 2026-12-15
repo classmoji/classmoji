@@ -230,7 +230,13 @@ export const buildAssignmentLeaf = (
     actionNode:
       teamAction ??
       (issueUrl ? (
-        <TextLink href={issueUrl} target="_blank" rel="noreferrer" className="text-sm font-medium">
+        <TextLink
+          href={issueUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="text-sm font-medium"
+          important
+        >
           Open {rowWeb.terms.issue}
         </TextLink>
       ) : null),

@@ -54,7 +54,7 @@ const markdown: Components = {
   ol: ({ children }) => <ol className="my-2 list-decimal pl-5 space-y-1">{children}</ol>,
   a: ({ children, href }) =>
     href ? (
-      <TextLink href={href} target="_blank" rel="noopener noreferrer">
+      <TextLink href={href} target="_blank" rel="noopener noreferrer" important>
         {children}
       </TextLink>
     ) : (
@@ -155,7 +155,7 @@ const AskMojiExchange = ({ loaderData }: Route.ComponentProps) => {
               {exchange.sources.map(source => (
                 <li key={`${source.title}\n${source.url ?? ''}`}>
                   {source.url ? (
-                    <TextLink href={source.url} target="_blank" rel="noopener noreferrer">
+                    <TextLink href={source.url} target="_blank" rel="noopener noreferrer" important>
                       {source.title}
                     </TextLink>
                   ) : (

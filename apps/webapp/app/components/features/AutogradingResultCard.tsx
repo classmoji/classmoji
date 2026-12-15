@@ -159,6 +159,7 @@ const AutogradingResultCard = ({
             target="_blank"
             rel="noreferrer"
             className="shrink-0 text-xs font-medium"
+            important
           >
             View run →
           </TextLink>

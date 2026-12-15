@@ -335,7 +335,7 @@ const SettingsGeneral = () => {
               label="Email Address"
               aside={
                 !editing && (
-                  <TextLink className="text-xs font-medium" onClick={() => setEditing(true)}>
+                  <TextLink className="text-xs font-medium" onClick={() => setEditing(true)} important>
                     Change
                   </TextLink>
                 )
