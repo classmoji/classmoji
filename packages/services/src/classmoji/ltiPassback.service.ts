@@ -26,8 +26,10 @@
  * origin. A score equal to the last one sent to that target is not posted
  * again. A posted score is stored with its computation time under a
  * conditional write (an older computation never overwrites a newer one) and
- * recorded as a system audit row. A score the LMS refused is stored on the
- * target, so the daily reconcile run does not send it again.
+ * recorded as a system audit row. A score the LMS refused as such (a 4xx
+ * other than 401 and 403, `refusesScore`) is stored on the target, so the
+ * daily reconcile run does not send it again; an auth or permission answer is
+ * not stored, and the next run tries again.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -43,7 +45,7 @@ import { recordSystem } from './audit.service.ts';
 import { getClassroomSettingsForServer } from './classroom.service.ts';
 import { findByClassroomId as findEmojiMappingsByClassroomId } from './emojiMapping.service.ts';
 import { quizzesVisible } from './entitlement.service.ts';
-import { AgsError, postScore, type AgsFetchSeams } from './ltiAgs.ts';
+import { AgsError, postScore, refusesScore, type AgsFetchSeams } from './ltiAgs.ts';
 import {
   isGradeSyncScope,
   LTI_GRADE_SYNC_TASK_ID,
@@ -368,8 +370,9 @@ export interface TargetOutcome {
  * Post one pair's score to each of its grade targets. Throws a retryable
  * `AgsError` (after trying every target) when an LMS may accept later; a
  * refusal (an auditor who cannot be graded, a gone line item) is answered as
- * `refused`, not retried, and stored on the target (`refused_score`), so the
- * reconcile run does not send it the same score again.
+ * `refused` and not retried. A refusal of the score itself (`refusesScore`) is
+ * stored on the target (`refused_score`), so the reconcile run does not send
+ * it the same score again.
  */
 export async function syncGradePair(
   pair: GradePair,
@@ -460,14 +463,18 @@ export async function syncGradePair(
     }
     if (!outcome.posted) {
       // The LMS refused this score for this user (an auditor, a gone line
-      // item): remembered, so the reconcile run does not send it again.
-      await db.ltiGradeTarget.updateMany({
-        where: {
-          ...sameTarget(target),
-          OR: [{ refused_at: null }, { refused_at: { lt: computed.at } }],
-        },
-        data: { refused_score: score, refused_at: computed.at },
-      });
+      // item): remembered, so the reconcile run does not send it again. An
+      // auth or permission answer is about the call, not the score: the next
+      // run tries again.
+      if (refusesScore(outcome)) {
+        await db.ltiGradeTarget.updateMany({
+          where: {
+            ...sameTarget(target),
+            OR: [{ refused_at: null }, { refused_at: { lt: computed.at } }],
+          },
+          data: { refused_score: score, refused_at: computed.at },
+        });
+      }
       outcomes.push({
         targetId: target.id,
         result: 'refused',

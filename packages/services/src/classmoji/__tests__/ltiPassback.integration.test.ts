@@ -17,8 +17,10 @@
  *     line item on the API origin; the user an accepted STUDENT of the link's
  *     classroom; the item in the link's classroom (X vs Y);
  *   - A vs B, and a team grade reaching every member's target;
- *   - an LMS refusal is `refused`, not thrown, with nothing stored or audited;
- *     a retryable failure throws after the other targets were tried;
+ *   - an LMS refusal is `refused`, not thrown, with no score stored or
+ *     audited; a refusal of the score itself (a 4xx but 401 and 403) is kept
+ *     on the target, a permission answer or a refusal with no HTTP status is
+ *     not; a retryable failure throws after the other targets were tried;
  *   - one system audit row per posted score, none otherwise;
  *   - the queue's reads on the same rows (distinct pairs, team expansion);
  *   - the hourly deadline run: missing work (an open submission, a quiz
@@ -1008,35 +1010,67 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
   // ─── LMS refusals and retries ──────────────────────────────────────────────
 
   describe('LMS answers', () => {
-    it('a refusal (an auditor the LMS will not grade) is refused, not thrown; no score stored or audited, the refused score kept', async () => {
-      const lab = await repoAssignment();
-      const a = await student('refused');
-      await submission(lab, { studentId: a }, ['🔥']);
-      const t = await target(a, lab, { last_score_sent: 50 });
-      post = vi.fn(async (_args: PostArgs) => ({
-        posted: false as const,
-        refused: 'http_error',
-        status: 403,
-      })) as never;
-      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
-        { targetId: t.id, result: 'refused', reason: 'http_error', status: 403 },
-      ]);
-      expect(await stored(t.id)).toEqual({ last_score_sent: 50, last_sent_at: null });
-      expect(await auditRows(t.id)).toHaveLength(0);
-      const row = await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } });
-      expect(row.refused_score).toBe(100);
-      expect(row.refused_at).not.toBeNull();
+    it.each([
+      ['a 400', 'http_error', 400],
+      ['a 404', 'http_error', 404],
+      ['a 422', 'http_error', 422],
+    ] as const)(
+      '%s refusing the score is refused, not thrown; no score stored or audited, the refused score kept',
+      async (_label, refused, status) => {
+        const lab = await repoAssignment();
+        const a = await student('refused');
+        await submission(lab, { studentId: a }, ['🔥']);
+        const t = await target(a, lab, { last_score_sent: 50 });
+        post = vi.fn(async (_args: PostArgs) => ({
+          posted: false as const,
+          refused,
+          status,
+        })) as never;
+        expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+          { targetId: t.id, result: 'refused', reason: refused, status },
+        ]);
+        expect(await stored(t.id)).toEqual({ last_score_sent: 50, last_sent_at: null });
+        expect(await auditRows(t.id)).toHaveLength(0);
+        const row = await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } });
+        expect(row.refused_score).toBe(100);
+        expect(row.refused_at).not.toBeNull();
 
-      // Accepted later: the score is stored and the refusal forgotten.
-      post = vi.fn(async (_args: PostArgs) => ({ posted: true as const })) as never;
+        // Accepted later: the score is stored and the refusal forgotten.
+        post = vi.fn(async (_args: PostArgs) => ({ posted: true as const })) as never;
+        expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+          { targetId: t.id, result: 'posted' },
+        ]);
+        expect(await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).toMatchObject({
+          last_score_sent: 100,
+          refused_score: null,
+          refused_at: null,
+        });
+      }
+    );
+
+    it.each([
+      ['a 403 (a permission answer)', { refused: 'http_error', status: 403 }],
+      ['a refusal with no HTTP status (the line item URL)', { refused: 'bad_url' }],
+    ] as const)('%s is refused, and not stored as a refusal of the score', async (_l, answer) => {
+      const lab = await repoAssignment();
+      const a = await student('refused-not-kept');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab);
+      post = vi.fn(async (_args: PostArgs) => ({ posted: false as const, ...answer })) as never;
       expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
-        { targetId: t.id, result: 'posted' },
+        {
+          targetId: t.id,
+          result: 'refused',
+          reason: answer.refused,
+          ...('status' in answer ? { status: answer.status } : {}),
+        },
       ]);
-      expect(await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).toMatchObject({
-        last_score_sent: 100,
-        refused_score: null,
-        refused_at: null,
-      });
+      expect(
+        await db.ltiGradeTarget.findUniqueOrThrow({
+          where: { id: t.id },
+          select: { refused_score: true, refused_at: true, last_score_sent: true },
+        })
+      ).toEqual({ refused_score: null, refused_at: null, last_score_sent: null });
     });
 
     it('a token refusal is not remembered as the target’s refusal', async () => {
@@ -1197,7 +1231,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
     });
     beforeEach(() => ags.clearTokenCache());
 
-    it('a 403 from the LMS is refused: no throw, nothing stored, no audit row', async () => {
+    it('a 403 from the LMS is refused: no throw, nothing stored, no audit row, no refusal kept', async () => {
       const lab = await repoAssignment();
       const a = await student('real-403');
       await submission(lab, { studentId: a }, ['🔥']);
@@ -1213,6 +1247,27 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(requests.some(r => r.url.endsWith('/scores'))).toBe(true);
       expect(await stored(t.id)).toEqual({ last_score_sent: 50, last_sent_at: null });
       expect(await auditRows(t.id)).toHaveLength(0);
+      // A permission answer is not a refusal of the score: the next run tries again.
+      expect(
+        (await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).refused_score
+      ).toBeNull();
+    });
+
+    it('a 422 from the LMS is refused and kept as the refused score', async () => {
+      const lab = await repoAssignment();
+      const a = await student('real-422');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab);
+      const { agsSeams } = lms(422);
+      expect(
+        await passback.syncGradePair(
+          { assignmentId: lab.assignmentId, userId: a },
+          { agsSeams: agsSeams as never, loadBlocks: loadBlocks as never }
+        )
+      ).toEqual([{ targetId: t.id, result: 'refused', reason: 'http_error', status: 422 }]);
+      expect(
+        (await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).refused_score
+      ).toBe(100);
     });
 
     it('a 200 posts the score body to the line item’s scores for that LMS user', async () => {
@@ -2190,10 +2245,19 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       const a = await student('rc-refused', [r.classroomId]);
       const lab = await gradedLab(r, a);
       const t = await target(a, lab, { linkId: r.linkId });
+      // A permission answer is not kept: the next run queues the score again.
       post = vi.fn(async (_args: PostArgs) => ({
         posted: false as const,
         refused: 'http_error',
         status: 403,
+      })) as never;
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect((await sweep()).queued).toBe(1);
+      batches = [];
+      post = vi.fn(async (_args: PostArgs) => ({
+        posted: false as const,
+        refused: 'http_error',
+        status: 422,
       })) as never;
       await run({ assignmentId: lab.assignmentId, userId: a });
       expect(

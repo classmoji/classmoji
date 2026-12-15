@@ -13,7 +13,10 @@
  *     `application/vnd.ims.lis.v1.score+json`, the bearer only to the API
  *     origin; a 401 is tried once more with a new token; 408/429/5xx and
  *     transport failures throw a retryable `AgsError`; any other refusal is
- *     answered `{ posted: false, refused }`.
+ *     answered `{ posted: false, refused }`;
+ *   - which refusals are of the score itself (`refusesScore`): a 4xx other
+ *     than 401 and 403; never an auth or permission answer, nor a refusal
+ *     with no HTTP status.
  */
 
 import { generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
@@ -23,6 +26,7 @@ import {
   AgsError,
   clearTokenCache,
   postScore,
+  refusesScore,
   scoreBody,
   scoresUrl,
   serviceToken,
@@ -455,5 +459,20 @@ describe('postScore', () => {
     await expect(postScore(input(), { db: keyDb([]).db, __testOnly: seams })).rejects.toMatchObject(
       { code: 'no_tool_key', retry: false }
     );
+  });
+});
+
+describe('refusesScore', () => {
+  it.each([400, 404, 409, 410, 422])('a %i is a refusal of the score itself', status => {
+    expect(refusesScore({ status })).toBe(true);
+  });
+
+  it.each([
+    ['a 401 (auth)', { status: 401 }],
+    ['a 403 (permission)', { status: 403 }],
+    ['a refusal with no HTTP status (the URL, the address, the answer)', {}],
+    ['a 5xx', { status: 503 }],
+  ])('%s is not', (_label, outcome) => {
+    expect(refusesScore(outcome)).toBe(false);
   });
 });

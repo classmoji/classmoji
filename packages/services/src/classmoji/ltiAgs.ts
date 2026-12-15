@@ -256,8 +256,19 @@ export function scoreBody(
 
 export type PostScoreOutcome =
   | { posted: true }
-  /** The LMS refused this score for good (an auditor who cannot submit, a gone line item): not retried. */
+  /** Refused for good (an auditor who cannot be graded, a gone line item, a refused URL): not retried. */
   | { posted: false; refused: string; status?: number };
+
+/**
+ * Whether a refusal is the LMS's answer about the score itself (a 4xx other
+ * than 401 and 403: a 400, a 404 for a gone line item, a 422), so sending that
+ * same score to that line item again would be refused again. An auth or
+ * permission answer (401, 403) is not, nor a refusal with no HTTP status (the
+ * URL, the address or the answer refused by `ltiFetch`).
+ */
+export function refusesScore({ status }: { status?: number }): boolean {
+  return status !== undefined && status >= 400 && status < 500 && status !== 401 && status !== 403;
+}
 
 /**
  * Posts one score to a line item for one LMS user. A 401 drops the cached

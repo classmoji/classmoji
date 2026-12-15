@@ -9,17 +9,21 @@
  * A failure an LMS may get past (a 5xx, a 429, a timeout, a token refused
  * while the LMS has not fetched a new key yet) throws and is retried; a
  * refusal no retry changes (an auditor who cannot be graded, a gone line
- * item) is logged and dropped. The run writes one system audit row per score
- * it posted (`syncGradePair`).
+ * item) is logged and dropped; a refusal of the score itself is kept on the
+ * target, so the reconcile run does not send it again. The run writes one
+ * system audit row per score it posted (`syncGradePair`).
  *
  * lti-grade-sync-fanout — queue the sync of every pair a wide change touches
  * (a release, a scale or late-penalty change), in batches.
  *
- * lti-grade-deadline-sync — hourly: queue the sync of each student with no
- * submission once an assignment's deadline (plus the hours they bought) has
- * passed, so the LMS gets the gradebook's 0 (`queueDeadlineSyncs`). One run at
- * a time; each target is marked with the deadline it handled, so no deadline
- * is queued twice. A target behind a closed gate stays unmarked until it opens.
+ * lti-grade-deadline-sync — hourly: queue the sync of each student with
+ * missing work (a REPO submission still open, a quiz with no completed
+ * attempt) once an assignment's deadline (plus the hours they bought) has
+ * passed, so the LMS gets the gradebook's "Missing" 0 (`queueDeadlineSyncs`).
+ * A student with no submission row is not queued: the gradebook shows nothing
+ * there. One run at a time; each target is marked with the deadline it
+ * handled, so no deadline is queued twice. A target behind a closed gate
+ * stays unmarked until it opens.
  *
  * lti-grade-reconcile — daily: score every grade target again and queue the
  * sync where it differs from the last score sent (`reconcileGradeTargets`),
