@@ -208,6 +208,7 @@ export type { RunOutcome } from './helper/runWait.ts';
 export type { MarkdownConversion, PageImportMatchedImage } from './classmoji/pageImport.service.ts';
 // A user's own recently-viewed content, dashboard-wide (every role's "Recently viewed" card).
 export type { RecentlyViewedItem, RecentlyViewedKind } from './classmoji/resourceView.service.ts';
+export type { RecentlyEditedItem, RecentlyEditedKind } from './classmoji/resourceView.service.ts';
 // A student's coursework rows (Assignments page, dashboard Up next).
 export type {
   CourseworkAction,

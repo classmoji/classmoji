@@ -1,18 +1,25 @@
 /**
- * `getRecentlyViewedByUser`: this viewer's own recently-viewed content.
- * Covers the three things a function reading one user's history across
- * classrooms must get right (AGENTS.md's data-leakage review lens):
+ * `getRecentlyViewedByUser` and `getRecentlyEditedByUser`: this user's own
+ * recently-viewed and recently-edited content, which share their title/href
+ * resolution (`resolveRecentContentRows`) and differ only in where `seen`
+ * comes from (`resource_views` vs. the audit log's own CREATE/UPDATE rows).
+ * Covers the things a function reading one user's history across classrooms
+ * must get right (AGENTS.md's data-leakage review lens):
  *   - scoped by the caller's own user id, never another user's (A vs B)
  *   - scoped by the given classroom, never another one (X vs Y)
- *   - `includeDrafts` actually gates drafts, and a SCHEDULED assignment or
- *     quiz (published but not yet released, or whose quizzes switch is off)
- *     never shows a student a live, clickable card for it — matching
- *     `openToStudents` everywhere else in the app.
+ *   - `getRecentlyViewedByUser`'s `includeDrafts` actually gates drafts, and
+ *     a SCHEDULED assignment or quiz (published but not yet released, or
+ *     whose quizzes switch is off) never shows a student a live, clickable
+ *     card for it — matching `openToStudents` everywhere else in the app.
+ *   - `getRecentlyEditedByUser` is owner-only and always resolves drafts (an
+ *     owner sees their own regardless), and dedupes a (kind, id) pair across
+ *     several audit rows, keeping the most recent edit.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   resourceViewFindMany: vi.fn(),
+  auditLogFindMany: vi.fn(),
   pageFindMany: vi.fn(),
   slideFindMany: vi.fn(),
   assignmentFindMany: vi.fn(),
@@ -24,6 +31,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@classmoji/database', () => ({
   default: () => ({
     resourceView: { findMany: (...a: unknown[]) => mocks.resourceViewFindMany(...a) },
+    auditLog: { findMany: (...a: unknown[]) => mocks.auditLogFindMany(...a) },
     page: { findMany: (...a: unknown[]) => mocks.pageFindMany(...a) },
     slide: { findMany: (...a: unknown[]) => mocks.slideFindMany(...a) },
     assignment: { findMany: (...a: unknown[]) => mocks.assignmentFindMany(...a) },
@@ -37,7 +45,7 @@ vi.mock('../entitlement.service.ts', () => ({
   quizzesVisible: (...a: unknown[]) => mocks.quizzesVisible(...a),
 }));
 
-const { getRecentlyViewedByUser } = await import('../resourceView.service.ts');
+const { getRecentlyViewedByUser, getRecentlyEditedByUser } = await import('../resourceView.service.ts');
 
 const baseArgs = {
   rolePrefix: 'student',
@@ -47,6 +55,10 @@ const baseArgs = {
 };
 
 const viewRow = (path: string) => [{ resource_path: path, last_viewed_at: new Date('2026-01-02') }];
+
+const auditRow = (resourceType: string, resourceId: string, updatedAt = new Date('2026-01-02')) => [
+  { resource_type: resourceType, resource_id: resourceId, updated_at: updatedAt },
+];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -263,5 +275,82 @@ describe('getRecentlyViewedByUser — SCHEDULED assignments and quizzes', () => 
       userId: 'u', classroomId: 'c', includeDrafts: true, ...baseArgs,
     });
     expect(items).toHaveLength(1);
+  });
+});
+
+describe('getRecentlyEditedByUser — scoping', () => {
+  it('reads only the caller’s own user id, A vs B', async () => {
+    mocks.auditLogFindMany.mockResolvedValue([]);
+    await getRecentlyEditedByUser({ userId: 'user-a', classroomId: 'class-x', ...baseArgs });
+    await getRecentlyEditedByUser({ userId: 'user-b', classroomId: 'class-x', ...baseArgs });
+    const userIds = mocks.auditLogFindMany.mock.calls.map(c => (c[0] as { where: { user_id: string } }).where.user_id);
+    expect(userIds).toEqual(['user-a', 'user-b']);
+  });
+
+  it('reads only the given classroom, X vs Y', async () => {
+    mocks.auditLogFindMany.mockResolvedValue([]);
+    await getRecentlyEditedByUser({ userId: 'user-a', classroomId: 'class-x', ...baseArgs });
+    await getRecentlyEditedByUser({ userId: 'user-a', classroomId: 'class-y', ...baseArgs });
+    const classroomIds = mocks.auditLogFindMany.mock.calls.map(
+      c => (c[0] as { where: { classroom_id: string } }).where.classroom_id
+    );
+    expect(classroomIds).toEqual(['class-x', 'class-y']);
+  });
+
+  it('only asks for CREATE/UPDATE rows among the five content resource types', async () => {
+    mocks.auditLogFindMany.mockResolvedValue([]);
+    await getRecentlyEditedByUser({ userId: 'u', classroomId: 'c', ...baseArgs });
+    const where = (mocks.auditLogFindMany.mock.calls[0][0] as {
+      where: { resource_type: { in: string[] }; action: { in: string[] } };
+    }).where;
+    expect(where.action.in.sort()).toEqual(['CREATE', 'UPDATE']);
+    expect(where.resource_type.in.sort()).toEqual(['ASSIGNMENT', 'FORMS', 'PAGES', 'QUIZ', 'SLIDES']);
+  });
+});
+
+describe('getRecentlyEditedByUser — resolving titles', () => {
+  it('maps each audit resource_type to its own kind and resolves the title', async () => {
+    mocks.auditLogFindMany.mockResolvedValue(auditRow('PAGES', 'page-1'));
+    mocks.pageFindMany.mockResolvedValue([{ id: 'page-1', title: 'Edited Page' }]);
+    const items = await getRecentlyEditedByUser({ userId: 'u', classroomId: 'c', ...baseArgs });
+    expect(items).toEqual([
+      expect.objectContaining({ kind: 'page', id: 'page-1', title: 'Edited Page' }),
+    ]);
+  });
+
+  it('always resolves a draft page — this card is owner-only, always includeDrafts', async () => {
+    mocks.auditLogFindMany.mockResolvedValue(auditRow('PAGES', 'page-1'));
+    mocks.pageFindMany.mockResolvedValue([{ id: 'page-1', title: 'Draft Page' }]);
+    const items = await getRecentlyEditedByUser({ userId: 'u', classroomId: 'c', ...baseArgs });
+    expect(items).toHaveLength(1);
+    expect(mocks.pageFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ is_draft: undefined }) })
+    );
+  });
+
+  it('a duplicate (kind, id) pair across several audit rows counts once, keeping the newest', async () => {
+    mocks.auditLogFindMany.mockResolvedValue([
+      { resource_type: 'PAGES', resource_id: 'page-1', updated_at: new Date('2026-01-05') },
+      { resource_type: 'PAGES', resource_id: 'page-1', updated_at: new Date('2026-01-01') },
+    ]);
+    mocks.pageFindMany.mockResolvedValue([{ id: 'page-1', title: 'Edited Page' }]);
+    const items = await getRecentlyEditedByUser({ userId: 'u', classroomId: 'c', ...baseArgs });
+    expect(items).toHaveLength(1);
+    expect(items[0].editedAt).toEqual(new Date('2026-01-05'));
+  });
+
+  it('drops a row whose content no longer resolves, rather than showing it with no title', async () => {
+    mocks.auditLogFindMany.mockResolvedValue(auditRow('ASSIGNMENT', 'a-deleted'));
+    mocks.assignmentFindMany.mockResolvedValue([]);
+    const items = await getRecentlyEditedByUser({ userId: 'u', classroomId: 'c', ...baseArgs });
+    expect(items).toEqual([]);
+  });
+
+  it('a row with no resource_id is ignored', async () => {
+    mocks.auditLogFindMany.mockResolvedValue([
+      { resource_type: 'PAGES', resource_id: null, updated_at: new Date() },
+    ]);
+    const items = await getRecentlyEditedByUser({ userId: 'u', classroomId: 'c', ...baseArgs });
+    expect(items).toEqual([]);
   });
 });

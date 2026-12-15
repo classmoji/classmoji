@@ -439,50 +439,41 @@ const hrefFor = (
  * A row whose content no longer resolves (deleted since the view) is
  * dropped rather than shown with no title.
  */
-export async function getRecentlyViewedByUser({
-  userId,
-  classroomId,
-  rolePrefix,
-  classSlug,
-  pagesUrl,
-  slidesUrl,
-  includeDrafts,
-  limit = 6,
-}: {
-  userId: string;
-  classroomId: string;
-  rolePrefix: string;
-  classSlug: string;
-  pagesUrl: string;
-  slidesUrl: string;
-  /**
-   * Whether this viewer's own role may see draft/unpublished content (the
-   * teaching team) — required, no default, so a caller must decide it from
-   * its own gate rather than risk a student seeing a title that's since been
-   * taken back to draft. A STUDENT never does, even for something they
-   * genuinely opened before it was pulled back.
-   */
-  includeDrafts: boolean;
-  limit?: number;
-}): Promise<RecentlyViewedItem[]> {
-  const rows = await getPrisma().resourceView.findMany({
-    where: { user_id: userId, classroom_id: classroomId },
-    orderBy: { last_viewed_at: 'desc' },
-    select: { resource_path: true, last_viewed_at: true },
-    // Oversample: most of a person's page views are the high-level lists
-    // this filters out, and a duplicate (kind, id) sub-path costs a row too.
-    take: limit * 8,
-  });
+interface RecentContentRow {
+  kind: RecentlyViewedKind;
+  id: string;
+  title: string;
+  href: string;
+  external: boolean;
+  at: Date;
+  assignmentType?: string;
+}
 
-  const seen = new Map<string, { kind: RecentlyViewedKind; id: string; viewedAt: Date }>();
-  for (const row of rows) {
-    if (seen.size >= limit) break;
-    const [prefix, id] = row.resource_path.split('/');
-    const kind = PATH_PREFIX_TO_KIND[prefix];
-    if (!kind || !id) continue;
-    const key = `${kind}:${id}`;
-    if (!seen.has(key)) seen.set(key, { kind, id, viewedAt: row.last_viewed_at });
+/**
+ * Resolves a `(kind, id) -> at` map (the caller's own recency source, be it
+ * `resource_views` or the audit log) into titled, linkable rows: the shared
+ * part of `getRecentlyViewedByUser` and `getRecentlyEditedByUser`, which
+ * differ only in where `seen` comes from. `includeDrafts` false also hides a
+ * SCHEDULED assignment/quiz, same as `openToStudents` everywhere else.
+ */
+async function resolveRecentContentRows(
+  seen: Map<string, { kind: RecentlyViewedKind; id: string; at: Date }>,
+  {
+    classroomId,
+    includeDrafts,
+    rolePrefix,
+    classSlug,
+    pagesUrl,
+    slidesUrl,
+  }: {
+    classroomId: string;
+    includeDrafts: boolean;
+    rolePrefix: string;
+    classSlug: string;
+    pagesUrl: string;
+    slidesUrl: string;
   }
+): Promise<RecentContentRow[]> {
   if (seen.size === 0) return [];
 
   const idsByKind: Record<RecentlyViewedKind, string[]> = {
@@ -590,22 +581,163 @@ export async function getRecentlyViewedByUser({
   for (const f of forms) titleByKey.set(`form:${f.slug}`, f.title);
 
   const ctx = { rolePrefix, classSlug, pagesUrl, slidesUrl };
-  const items: RecentlyViewedItem[] = [];
-  for (const { kind, id, viewedAt } of seen.values()) {
+  const rows: RecentContentRow[] = [];
+  for (const { kind, id, at } of seen.values()) {
     const title = titleByKey.get(`${kind}:${id}`);
     if (!title) continue;
     const { href, external } = hrefFor(kind, id, ctx);
-    items.push({
+    rows.push({
       kind,
       id,
       title,
       href,
       external,
-      viewedAt,
+      at,
       assignmentType: kind === 'assignment' ? assignmentTypeById.get(id) : undefined,
     });
   }
-  return items;
+  return rows;
+}
+
+export async function getRecentlyViewedByUser({
+  userId,
+  classroomId,
+  rolePrefix,
+  classSlug,
+  pagesUrl,
+  slidesUrl,
+  includeDrafts,
+  limit = 6,
+}: {
+  userId: string;
+  classroomId: string;
+  rolePrefix: string;
+  classSlug: string;
+  pagesUrl: string;
+  slidesUrl: string;
+  /**
+   * Whether this viewer's own role may see draft/unpublished content (the
+   * teaching team) — required, no default, so a caller must decide it from
+   * its own gate rather than risk a student seeing a title that's since been
+   * taken back to draft. A STUDENT never does, even for something they
+   * genuinely opened before it was pulled back.
+   */
+  includeDrafts: boolean;
+  limit?: number;
+}): Promise<RecentlyViewedItem[]> {
+  const rows = await getPrisma().resourceView.findMany({
+    where: { user_id: userId, classroom_id: classroomId },
+    orderBy: { last_viewed_at: 'desc' },
+    select: { resource_path: true, last_viewed_at: true },
+    // Oversample: most of a person's page views are the high-level lists
+    // this filters out, and a duplicate (kind, id) sub-path costs a row too.
+    take: limit * 8,
+  });
+
+  const seen = new Map<string, { kind: RecentlyViewedKind; id: string; at: Date }>();
+  for (const row of rows) {
+    if (seen.size >= limit) break;
+    const [prefix, id] = row.resource_path.split('/');
+    const kind = PATH_PREFIX_TO_KIND[prefix];
+    if (!kind || !id) continue;
+    const key = `${kind}:${id}`;
+    if (!seen.has(key)) seen.set(key, { kind, id, at: row.last_viewed_at });
+  }
+
+  const resolved = await resolveRecentContentRows(seen, {
+    classroomId,
+    includeDrafts,
+    rolePrefix,
+    classSlug,
+    pagesUrl,
+    slidesUrl,
+  });
+  return resolved.map(({ at, ...rest }) => ({ ...rest, viewedAt: at }));
+}
+
+export type RecentlyEditedKind = RecentlyViewedKind;
+
+export interface RecentlyEditedItem {
+  kind: RecentlyViewedKind;
+  id: string;
+  title: string;
+  href: string;
+  external: boolean;
+  editedAt: Date;
+  assignmentType?: string;
+}
+
+/** `audit_logs.resource_type` for each kind {@link getRecentlyEditedByUser} shows. */
+const AUDIT_RESOURCE_TYPE_TO_KIND: Record<string, RecentlyViewedKind> = {
+  PAGES: 'page',
+  SLIDES: 'slide',
+  ASSIGNMENT: 'assignment',
+  QUIZ: 'quiz',
+  FORMS: 'form',
+};
+
+/**
+ * This user's own recent edits to this classroom's content — the same five
+ * kinds {@link getRecentlyViewedByUser} shows (pages, slide decks, assignment
+ * pages, quizzes and forms), newest first, sourced from the audit log's own
+ * CREATE/UPDATE rows for this user instead of `resource_views`.
+ *
+ * Owner-only today (the dashboard's "Recently Edited" card, beside its
+ * existing "Recently Viewed" one): always `includeDrafts`, since an owner
+ * sees their own drafts regardless of who last viewed them.
+ */
+export async function getRecentlyEditedByUser({
+  userId,
+  classroomId,
+  rolePrefix,
+  classSlug,
+  pagesUrl,
+  slidesUrl,
+  limit = 6,
+}: {
+  userId: string;
+  classroomId: string;
+  rolePrefix: string;
+  classSlug: string;
+  pagesUrl: string;
+  slidesUrl: string;
+  limit?: number;
+}): Promise<RecentlyEditedItem[]> {
+  const rows = await getPrisma().auditLog.findMany({
+    where: {
+      user_id: userId,
+      classroom_id: classroomId,
+      resource_type: { in: Object.keys(AUDIT_RESOURCE_TYPE_TO_KIND) },
+      action: { in: ['CREATE', 'UPDATE'] },
+      resource_id: { not: null },
+    },
+    // `updated_at` is the LAST occurrence a row stands for (`AuditLog`'s own
+    // doc comment: repeat identical actions merge into one row), the real
+    // "most recently edited" timestamp — `timestamp` is only the first.
+    orderBy: { updated_at: 'desc' },
+    select: { resource_type: true, resource_id: true, updated_at: true },
+    take: limit * 8,
+  });
+
+  const seen = new Map<string, { kind: RecentlyViewedKind; id: string; at: Date }>();
+  for (const row of rows) {
+    if (seen.size >= limit) break;
+    const kind = AUDIT_RESOURCE_TYPE_TO_KIND[row.resource_type];
+    const id = row.resource_id;
+    if (!kind || !id) continue;
+    const key = `${kind}:${id}`;
+    if (!seen.has(key)) seen.set(key, { kind, id, at: row.updated_at });
+  }
+
+  const resolved = await resolveRecentContentRows(seen, {
+    classroomId,
+    includeDrafts: true,
+    rolePrefix,
+    classSlug,
+    pagesUrl,
+    slidesUrl,
+  });
+  return resolved.map(({ at, ...rest }) => ({ ...rest, editedAt: at }));
 }
 
 /**
