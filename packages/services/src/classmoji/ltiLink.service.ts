@@ -314,8 +314,7 @@ export const LINK_REFUSAL_MESSAGES: Record<LinkRefusal, string> = {
   send_limit: 'Too many codes requested. Try again later.',
   wrong_code: "That code didn't work. Try again, or send a new code.",
   too_many_tries: 'Too many tries. Try again later.',
-  address_taken:
-    'This address belongs to another Classmoji account. Sign in to that account to link it.',
+  address_taken: "This address can't be used for a new Classmoji account.",
   not_set_up: 'This class is not set up for this link.',
   class_not_open: 'This class is not open.',
   ask_instructor: 'Ask your instructor to add you back to this class.',
@@ -865,7 +864,8 @@ async function createdUser(state: LinkState, db: Db): Promise<Candidate | null> 
 /**
  * The create path's code: to the typed address when the state's user holds
  * it; the same answer when no account (or a verified one) does. Capped per
- * LMS user key before anything depends on the address.
+ * LMS user key. The answer depends on nothing about the address: the account
+ * is read, and its code sent, after it, not awaited.
  */
 export async function sendCreateCode(
   { stateId, nonce, state }: { stateId: string; nonce: string; state: LinkState },
@@ -889,33 +889,48 @@ export async function sendCreateCode(
       tags: { install_id: link.install_id },
     });
   }
-  const user = await createdUser(state, db);
-  if (user) {
-    // Not awaited, and the address's own send limit is not answered: neither
-    // the answer nor its timing may depend on whether the code goes out.
-    void sendAddressCode({
-      purpose: 'link',
-      userId: user.id,
-      address: state.typedAddress,
-      binding: codeBinding(stateId, nonce),
-      classroomName: link.classroom.name,
-    }).catch(error => reportError(error, { surface: 'lti.link_create_send' }));
-  }
+  // The code names its account (`checkAddressCode` binds the user id): the
+  // state records only the address it went to.
   const next: LinkState = {
     ...state,
-    codeUserId: user?.id,
+    codeUserId: undefined,
     codeAddress: state.typedAddress,
     verifiedUserId: undefined,
   };
   if (!(await rewriteState('link', stateId, nonce, next, db))) return { refused: 'expired' };
+  // Not awaited, and the address's own send limit is not answered.
+  const address = state.typedAddress;
+  void (async () => {
+    const user = await createdUser(state, db);
+    if (!user) return;
+    await sendAddressCode({
+      purpose: 'link',
+      userId: user.id,
+      address,
+      binding: codeBinding(stateId, nonce),
+      classroomName: link.classroom.name,
+    });
+  })().catch(error => reportError(error, { surface: 'lti.link_create_send' }));
   return { sent: true, maskedAddress };
 }
 
 /**
+ * The account a create-path code is checked against: the one this state's
+ * sign-up made or found at the typed address, else a stand-in that no code
+ * is ever made for. Read from the state alone.
+ */
+const createCodeUserId = (stateId: string, state: LinkState) =>
+  state.createdUserId ?? state.resetUserId ?? `lti-create:${ltiHmac('link-create-none', stateId)}`;
+
+/**
  * The create path's one step: the `link` code to the typed address verifies
- * it (refused if another account holds it by then), finishes the account
- * (its address verified; a FREE subscription when it has none) and confirms
- * the link. A code for no account answers as a wrong code.
+ * it, finishes the account (its address verified; a FREE subscription when it
+ * has none) and confirms the link. The code is checked first, against the
+ * account the state names (`createCodeUserId`), so a wrong code takes the
+ * same steps whatever the address; the account is read only once the code
+ * matched, and one that can no longer be finished then (`createdUser`, or
+ * another account holding the address by then) ends the link
+ * (`address_taken`).
  */
 export async function verifyCreateCode(
   {
@@ -948,11 +963,10 @@ export async function verifyCreateCode(
   if (!(await hitLimit('link_create_verify', ltiHmac('link-create-verify', state.userKey), db))) {
     return { refused: 'too_many_tries' };
   }
-  const user = await createdUser(state, db);
-  if (!user || state.codeUserId !== user.id) return { refused: 'wrong_code' };
+  const codeUserId = createCodeUserId(stateId, state);
   const check = await checkAddressCode({
     purpose: 'link',
-    userId: user.id,
+    userId: codeUserId,
     address: state.typedAddress,
     binding: codeBinding(stateId, nonce),
     code,
@@ -960,6 +974,8 @@ export async function verifyCreateCode(
     mode: 'consume',
   });
   if (!check.ok) return { refused: 'wrong_code' };
+  const user = await createdUser(state, db);
+  if (!user || user.id !== codeUserId) return { refused: 'address_taken' };
   type Finish = { done: false; expired?: true } | { done: true; ended: Record<string, number> };
   const finished = await db.$transaction(async (tx): Promise<Finish> => {
     // The platform first (the order a platform edit takes it, before the
