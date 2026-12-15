@@ -122,9 +122,12 @@ export const rosterResource: ResourceDefinition = {
     // With the first page only: one list for the whole roster.
     const removed =
       isOwner && !cursor ? await ClassmojiService.ltiBlock.listBlockedForOwner(classroomId) : [];
-    // OWNER only, as on the web's Students page: whose LMS link lti_pairing_undo can undo.
+    // OWNER only, as on the web's Students page: whose LMS link lti_pairing_undo
+    // can undo, read for this page's students only.
     const lmsLinked = isOwner
-      ? await ClassmojiService.ltiPairing.undoableUserIds(classroomId)
+      ? await ClassmojiService.ltiPairing.undoableUserIds(classroomId, {
+          userIds: students.map(s => s.id),
+        })
       : new Set<string>();
     return {
       count: total,

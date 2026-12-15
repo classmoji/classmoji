@@ -618,10 +618,15 @@ async function platformNames(userKeys: string[]) {
 /**
  * The members of a Classmoji-accounts classroom whose pairing the OWNER may
  * undo there (regular accounts paired now, with a membership there: the
- * roster the surfaces show), as user ids; empty in any other classroom. For
- * the classroom's OWNER only: the surfaces gate it.
+ * roster the surfaces show), as user ids; empty in any other classroom. With
+ * `userIds`, among those users only (a page of the roster). For the
+ * classroom's OWNER only: the surfaces gate it.
  */
-export async function undoableUserIds(classroomId: string): Promise<Set<string>> {
+export async function undoableUserIds(
+  classroomId: string,
+  { userIds }: { userIds?: string[] } = {}
+): Promise<Set<string>> {
+  if (userIds && userIds.length === 0) return new Set();
   const prisma = getPrisma();
   const classroom = await prisma.classroom.findUnique({
     where: { id: classroomId },
@@ -631,7 +636,7 @@ export async function undoableUserIds(classroomId: string): Promise<Set<string>>
   const rows = await prisma.ltiClassroomIdentity.findMany({
     where: {
       classroom_id: classroomId,
-      user_id: { not: null },
+      user_id: userIds ? { in: userIds } : { not: null },
       user: {
         lti_created_at: null,
         classroom_memberships: { some: { classroom_id: classroomId } },

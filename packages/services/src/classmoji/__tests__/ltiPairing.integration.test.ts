@@ -27,6 +27,7 @@
  * against a local database that is not the shared dev one.
  */
 
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const trigger = vi.hoisted(() => vi.fn(async () => ({ id: 'run-1' })));
@@ -476,6 +477,17 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
       const { userId } = await seedLinked();
       expect((await pairing.undoableUserIds(ids.classX)).has(userId)).toBe(true);
       expect((await pairing.undoableUserIds(ids.classZ)).size).toBe(0);
+    });
+
+    it('with userIds, reads those users only, still in the classroom named', async () => {
+      const { userId } = await seedLinked();
+      const other = randomUUID();
+      expect(
+        (await pairing.undoableUserIds(ids.classX, { userIds: [userId, other] })).has(userId)
+      ).toBe(true);
+      expect((await pairing.undoableUserIds(ids.classX, { userIds: [other] })).size).toBe(0);
+      expect((await pairing.undoableUserIds(ids.classX, { userIds: [] })).size).toBe(0);
+      expect((await pairing.undoableUserIds(ids.classZ, { userIds: [userId] })).size).toBe(0);
     });
 
     it('lists only members: a paired user with no membership there is left out', async () => {

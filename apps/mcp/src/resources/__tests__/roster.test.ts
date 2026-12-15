@@ -150,7 +150,8 @@ describe('roster resource', () => {
       comment: 'strong on recursion',
       lms_linked: true,
     });
-    expect(undoableUserIds).toHaveBeenCalledWith('class-1');
+    // The page's students only, never the whole class.
+    expect(undoableUserIds).toHaveBeenCalledWith('class-1', { userIds: ['student-1'] });
   });
 
   it('reads the first page by keyset, with the total and no next page', async () => {
