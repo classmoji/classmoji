@@ -1715,6 +1715,31 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(where(await h.launch(new Jar(), install, { sub }))).toMatch(/^\/lti\/link\?state=/);
     });
 
+    it('another account linked after an undo takes the key’s Account', async () => {
+      const { sub, user: first } = await openedLearner();
+      const key = await h.userKey(install.platform, sub);
+      const { undoPairing } = await import('@classmoji/services/lti-pairing');
+      await undoPairing({ classroomId: classroom.id, userId: first.id, actor: null });
+      // A second account links on the key's next launch.
+      const second = await account();
+      const { jar, stateId } = await toLinkScreen(sub);
+      await signInFromLink(jar, second.email!, stateId);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      await h.postJson(jar, '/lti/link/code/verify', {
+        state: stateId,
+        code: lastCodeTo(second.email!)!,
+      });
+      const opened = await json(await h.postJson(jar, '/lti/link/confirm', { state: stateId }));
+      expect(String(opened.redirect)).toMatch(/^\/student\//);
+      const accounts = await db.account.findMany({
+        where: { provider_id: 'lti-linked', account_id: key },
+        select: { user_id: true },
+      });
+      expect(accounts).toEqual([{ user_id: second.id }]);
+      expect((await ltiLaunch.pairedUser(classroom.id, key, 'classmoji')).userId).toBe(second.id);
+      expect(accounts.some(a => a.user_id === first.id)).toBe(false);
+    });
+
     it('the learner’s report: the next launch shows the link screen', async () => {
       const { sub, user, session } = await openedLearner();
       const { reportPairing } = await import('@classmoji/services/lti-pairing');
