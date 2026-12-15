@@ -168,4 +168,35 @@ describe('addMembersToTeam', () => {
     expect(args.userIds).toEqual(ids.slice(0, 100));
     expect(args.logins).toEqual(['ada']);
   });
+
+  it('says how many people past the first 100 were not added', async () => {
+    const ids = Array.from(
+      { length: 101 },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+    );
+    mocks.addTeamMembers.mockResolvedValue({
+      succeeded: ids.slice(0, 100).map(user_id => ({ login: null, user_id })),
+      failed: [],
+      noGitAccountUserIds: [],
+    });
+
+    // A repeated id is one person, not one more left out.
+    const result = await post({ userIds: [...ids, ids[0]] });
+
+    expect(result.success).toContain(
+      '1 more was not added: at most 100 people can be added at a time.'
+    );
+  });
+
+  it('says nothing about a limit at 100 people or fewer', async () => {
+    mocks.addTeamMembers.mockResolvedValue({
+      succeeded: [{ login: 'ada', user_id: U_A }],
+      failed: [],
+      noGitAccountUserIds: [],
+    });
+
+    const result = await post({ userIds: [U_A, U_A] });
+
+    expect(result.success).not.toContain('at most 100');
+  });
 });

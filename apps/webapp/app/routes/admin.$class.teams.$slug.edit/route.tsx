@@ -9,6 +9,7 @@ import { useRouteDrawer, useGlobalFetcher } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
 import { UserThumbnailView, TableActionButtons } from '~/components';
 import { action } from './action';
+import { memberPickerLabels } from './memberLabels';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
@@ -32,10 +33,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       is_test_student: false,
     }
   );
-  // Keyed by user id: a learner an LMS launch enrolled has no login.
-  // Only what the picker shows: no contact fields in the page.
+  // Keyed by user id: a learner an LMS launch enrolled has no login. Only
+  // what the picker shows: each student's label (their name, with what tells
+  // same-named students apart), no contact fields of their own.
+  const labels = memberPickerLabels(students);
   const studentsObjects = _.keyBy(
-    students.map(({ id, name, login }) => ({ id, name, login })),
+    students.map(({ id }) => ({ id, label: labels.get(id) ?? 'Unnamed student' })),
     'id'
   );
 
@@ -109,10 +112,7 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
     const onTeam = new Set(teamMembers.map(m => m.id));
     return Object.values(students)
       .filter(student => student && !onTeam.has(student.id))
-      .map(student => ({
-        label: student!.name ?? student!.login ?? 'Unnamed student',
-        value: student!.id,
-      }));
+      .map(student => ({ label: student!.label, value: student!.id }));
   }, [students, teamMembers]);
 
   const trimmedRenameValue = renameValue.trim();
@@ -352,6 +352,8 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
           <div className="w-full">
             <Select
               mode="multiple"
+              // The most one add takes (the action leaves out the rest).
+              maxCount={100}
               className="w-full mt-2"
               placeholder="Search by student name"
               value={membersToAdd}

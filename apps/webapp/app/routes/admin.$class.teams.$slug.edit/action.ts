@@ -74,9 +74,21 @@ const loginList = (value: unknown): string[] =>
 
 const isUuid = (value: unknown): value is string => uuidString().safeParse(value).success;
 
-/** A JSON list of user ids, or none: anything not in uuid form is dropped. */
-const userIdList = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter(isUuid).slice(0, MAX_MEMBERS) : [];
+/**
+ * A JSON list of user ids, or none: anything not in uuid form is dropped, a
+ * repeated id counts once, and past MAX_MEMBERS people the rest are left out
+ * (`dropped` says how many, so the answer can say so).
+ */
+const userIdList = (value: unknown): { ids: string[]; dropped: number } => {
+  const ids = Array.isArray(value) ? [...new Set(value.filter(isUuid))] : [];
+  return { ids: ids.slice(0, MAX_MEMBERS), dropped: Math.max(0, ids.length - MAX_MEMBERS) };
+};
+
+/** The note for people left out past MAX_MEMBERS, or nothing. */
+const droppedNote = (dropped: number) =>
+  dropped > 0
+    ? ` ${dropped} more ${dropped === 1 ? 'was' : 'were'} not added: at most ${MAX_MEMBERS} people can be added at a time.`
+    : '';
 
 /** A success message, with the note when Github was left alone. */
 const withSkipNote = (message: string, skipped: 'not_own' | 'gone' | null) =>
@@ -124,13 +136,14 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       // login); `members` (logins) is still taken from a page loaded earlier.
       const { members, userIds } = data as { members?: unknown; userIds?: unknown };
 
+      const picked = userIdList(userIds);
       const actor = await auditActor(request, gate, 'web:teams.add_members');
       const result = await run(ActionTypes.ADD_TEAM_MEMBER, () =>
         ClassmojiService.teamAdmin.addTeamMembers({
           classroomId: classroom.id,
           slugOrId: slug,
           logins: loginList(members),
-          userIds: userIdList(userIds),
+          userIds: picked.ids,
           actor,
         })
       );
@@ -147,7 +160,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       const displayFailed = toDisplayFailures(failed);
       if (succeeded.length === 0 && failed.length > 0) {
         return {
-          error: `Could not add ${failed.length} student(s) to @${slug}.`,
+          error: `Could not add ${failed.length} student(s) to @${slug}.${droppedNote(picked.dropped)}`,
           action: ActionTypes.ADD_TEAM_MEMBER,
           failed: displayFailed,
         };
@@ -159,7 +172,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           : `Added ${succeeded.length} student(s) to @${slug}. ${failed.length} failed.`) +
         (noGitAccountUserIds.length > 0
           ? ` ${noGitAccountUserIds.length} with no Github or Gitlab account joined the team in Classmoji only.`
-          : '');
+          : '') +
+        droppedNote(picked.dropped);
       return {
         // Says which logins reached Github when its Github team went partway through.
         success: providerSkipped
