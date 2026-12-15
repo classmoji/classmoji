@@ -12,10 +12,11 @@
  *   - an unverified account's reset (sign-up over an unconfirmed address)
  *     ends its sessions and their cached copies;
  *   - each revoke endpoint (/revoke-session, /revoke-sessions,
- *     /revoke-other-sessions), a password reset and a ban sign out the
- *     cached copies they end;
- *   - an LTI event (a course link switched off, rejected, or a classroom
- *     deleted) signs out the cached copy of a session under it.
+ *     /revoke-other-sessions), a sign-out, a View as stopped, a password
+ *     reset and a ban sign out the cached copies they end;
+ *   - an LTI event (a course link switched off or rejected, a pending link
+ *     deleted by another classroom's approval, or a classroom deleted) signs
+ *     out the cached copy of a session under it.
  *
  * Every app reads sessions through `auth.api.getSession` (webapp, pages,
  * slides, admin, collab), so this covers them all.
@@ -33,6 +34,11 @@ const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
 
 process.env.WEBAPP_URL ??= 'http://localhost:3000';
 process.env.BETTER_AUTH_SECRET ??= 'session-epoch-test-secret-at-least-32-chars';
+// A platform admin, for View as (read when the auth module loads).
+const ADMIN_ID = `epoch-admin-${Date.now().toString(36)}`;
+process.env.PLATFORM_ADMIN_USER_IDS = [process.env.PLATFORM_ADMIN_USER_IDS, ADMIN_ID]
+  .filter(Boolean)
+  .join(',');
 
 const PASSWORD = 'epoch-password-123';
 
@@ -60,13 +66,15 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
   });
 
   afterAll(async () => {
+    await db.platformAuditLog.deleteMany({ where: { actor_id: ADMIN_ID } });
     await db.user.delete({ where: { id: userId } }).catch(() => undefined);
+    await db.user.delete({ where: { id: ADMIN_ID } }).catch(() => undefined);
   });
 
   /** Signs in and returns the browser's cookie header (session token + cache). */
-  async function signIn(): Promise<string> {
+  async function signIn(as = email): Promise<string> {
     const { headers } = await auth.api.signInEmail({
-      body: { email, password: PASSWORD },
+      body: { email: as, password: PASSWORD },
       headers: new Headers({ origin: process.env.WEBAPP_URL! }),
       returnHeaders: true,
     });
@@ -157,6 +165,53 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
     expect((await sessionFor(mine))?.user.id).toBe(userId);
   });
 
+  it('/sign-out signs out the cached copy the browser held', async () => {
+    const cookie = await signIn();
+    expect((await sessionFor(cookie))?.user.id).toBe(userId);
+    await auth.api.signOut({ headers: asBrowser(cookie) });
+    expect(await sessionFor(cookie)).toBeNull();
+  });
+
+  it('a View as stopped signs out the cached copy of the viewing session', async () => {
+    const adminEmail = `${ADMIN_ID}@example.test`;
+    await db.user.create({
+      data: { id: ADMIN_ID, name: 'Epoch admin', email: adminEmail, emailVerified: true },
+    });
+    await db.account.create({
+      data: {
+        user_id: ADMIN_ID,
+        account_id: ADMIN_ID,
+        provider_id: 'credential',
+        password: await hashPassword(PASSWORD),
+      },
+    });
+    const admin = await signIn(adminEmail);
+    const { headers } = await auth.api.impersonateUser({
+      body: { userId },
+      headers: asBrowser(admin),
+      returnHeaders: true,
+    });
+    const set = new Map(
+      headers.getSetCookie().map(c => {
+        const pair = c.split(';')[0]!;
+        return [pair.slice(0, pair.indexOf('=')), pair] as const;
+      })
+    );
+    const viewing = [
+      ...new Map(
+        admin
+          .split('; ')
+          .map(pair => [pair.slice(0, pair.indexOf('=')), pair] as const)
+          .concat([...set])
+      ).values(),
+    ].join('; ');
+    const view = await sessionFor(viewing);
+    expect(view?.user.id).toBe(userId);
+    expect(view?.session.impersonatedBy).toBe(ADMIN_ID);
+    await auth.api.stopImpersonating({ headers: asBrowser(viewing) });
+    expect(await sessionFor(viewing)).toBeNull();
+  });
+
   it('a password reset signs out every cached copy', async () => {
     const other = await signIn();
     const ctx = await auth.$context;
@@ -217,6 +272,7 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
     });
 
     afterAll(async () => {
+      await db.ltiCourseLink.deleteMany({ where: { platform_id: ids.platform } });
       await db.ltiInstall.deleteMany({ where: { platform_id: ids.platform } });
       await db.ltiPlatform.deleteMany({ where: { id: ids.platform } });
       await db.classroom.deleteMany({ where: { git_org_id: ids.org } });
@@ -265,6 +321,43 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
       const { cookie, link } = await sessionUnderLink('reject');
       await lti.rejectCourseLink(link.id);
       expect(await sessionFor(cookie)).toBeNull();
+    });
+
+    it('a pending link deleted by another classroom’s approval of its course', async () => {
+      const { cookie, link: sibling } = await sessionUnderLink('sibling');
+      const winner = await db.classroom.create({
+        data: {
+          slug: `winner-${suite}`,
+          git_org_id: ids.org,
+          name: 'winner',
+          content_namespace: `winner-${suite}`,
+          content_repo: `content-winner-${suite}`,
+        },
+      });
+      const approving = await db.ltiCourseLink.create({
+        data: {
+          install_id: ids.install,
+          platform_id: ids.platform,
+          course_key: sibling.course_key,
+          classroom_id: winner.id,
+          learner_accounts: 'lms_only',
+          bound_by: userId,
+        },
+      });
+      await db.ltiInstall.update({
+        where: { id: ids.install },
+        data: { proven_at: new Date(), approved_at: new Date() },
+      });
+      await db.ltiPlatform.update({
+        where: { id: ids.platform },
+        data: { replay_checked_at: new Date() },
+      });
+      expect((await sessionFor(cookie))?.user.id).toBe(userId);
+      const { removedPending } = await lti.approveCourseLink(approving.id, userId);
+      expect(removedPending).toBe(1);
+      expect(await db.ltiCourseLink.findUnique({ where: { id: sibling.id } })).toBeNull();
+      expect(await sessionFor(cookie)).toBeNull();
+      await db.ltiCourseLink.delete({ where: { id: approving.id } });
     });
 
     it('a classroom deleted', async () => {
