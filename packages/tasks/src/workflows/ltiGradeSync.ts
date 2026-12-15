@@ -25,7 +25,8 @@
  * sync where it differs from the last score sent (`reconcileGradeTargets`),
  * so a score that moved with nothing queued (a page published, a link switched
  * back on, Pro regained, a student added back, a sync that failed every retry)
- * still reaches the LMS. It writes nothing; one run at a time.
+ * still reaches the LMS. An item it cannot score is logged and the run goes
+ * on. It writes nothing; one run at a time.
  *
  * NOT in `src/index.ts`: the services trigger the first two by id, and the
  * last two run on their schedules.
@@ -143,6 +144,13 @@ export const ltiGradeReconcile = schedules.task({
     const report = await reconcileGradeTargets({
       batchTrigger: (id, items) => tasks.batchTrigger(id, items as never),
       budgetMs: RECONCILE_BUDGET_MS,
+      // Ids and the error's name only: a message can carry a repo path.
+      onScoreError: (error, item) =>
+        logger.warn('Could not score a grade item: its targets wait for the next run', {
+          source: LTI_GRADE_RECONCILE_TASK_ID,
+          ...item,
+          error: error instanceof Error ? error.name : typeof error,
+        }),
     });
     logger.info('Reconciled LMS grade targets', {
       source: LTI_GRADE_RECONCILE_TASK_ID,

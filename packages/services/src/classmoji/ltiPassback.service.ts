@@ -786,7 +786,10 @@ const RECONCILE_BATCH_LIMIT_MS = 10_000;
 export interface ReconcileReport {
   checked: number;
   queued: number;
-  /** Targets not queued, by reason (`refused_before`: the LMS refused that same score). */
+  /**
+   * Targets not queued, by reason (`refused_before`: the LMS refused that same
+   * score; `score_failed`: their item could not be scored this run).
+   */
   skipped: Record<string, number>;
   /** False when the run stopped at its time budget before reading every target. */
   complete: boolean;
@@ -805,12 +808,15 @@ export interface ReconcileReport {
  * sync would post, except a score the LMS already refused for that target
  * (`refused_score`): a relaunch or a changed score tries again. It writes
  * nothing: queueing twice is harmless (the sync skips a score the LMS has),
- * so a run cut short or failed is done again the next day.
+ * so a run cut short or failed is done again the next day. An item it cannot
+ * score (a read that fails) is counted as `score_failed`, handed to
+ * `onScoreError`, and the run goes on.
  *
  * Bounded: targets are read `pageSize` at a time in id order, from a random
  * id round to it again, so a run stopped by its budget leaves a different
  * part to the next. Each page's scores are read once per item, and its pairs
- * queued in one batch (at most `pageSize`).
+ * queued in one batch (at most `pageSize`). A page body is read once per run;
+ * a read that failed is tried again by the next item that needs it.
  */
 export async function reconcileGradeTargets({
   batchTrigger,
@@ -821,6 +827,7 @@ export async function reconcileGradeTargets({
   startAfter = randomUUID(),
   classroomIds,
   loadBlocks = pageBlocks,
+  onScoreError,
 }: {
   batchTrigger: (
     id: string,
@@ -836,19 +843,30 @@ export async function reconcileGradeTargets({
   /** Only targets through these classrooms' course links (a one-off run); every one when omitted. */
   classroomIds?: string[];
   loadBlocks?: NonNullable<PassbackDeps['loadBlocks']>;
+  /** Told of each item the run could not score (counted as `score_failed`). */
+  onScoreError?: (error: unknown, item: { classroomId: string } & Item) => void;
 }): Promise<ReconcileReport> {
   const report: ReconcileReport = { checked: 0, queued: 0, skipped: {}, complete: true };
   if (classroomIds && classroomIds.length === 0) return report;
   const started = Date.now();
-  // A page's body is read once per run, however many of its targets there are.
+  // A page's body is read once per run, however many of its targets there
+  // are; a read that failed is not kept, so the next item tries again.
   const bodies = new Map<string, Promise<unknown>>();
   const deps = {
     db,
     now,
     loadBlocks: (page: PageWithContentRepo) => {
       const key = `${page.classroom.content_repo}/${page.content_path}`;
-      if (!bodies.has(key)) bodies.set(key, loadBlocks(page));
-      return bodies.get(key)!;
+      let body = bodies.get(key);
+      if (!body) {
+        const read = loadBlocks(page);
+        bodies.set(key, read);
+        read.catch(() => {
+          if (bodies.get(key) === read) bodies.delete(key);
+        });
+        body = read;
+      }
+      return body;
     },
   };
   const queued = new Set<string>();
@@ -875,7 +893,7 @@ export async function reconcileGradeTargets({
       cursor = targets[targets.length - 1]!.id;
       report.checked += targets.length;
 
-      const pairs = (await reconcilePage(targets, deps, skip)).filter(
+      const pairs = (await reconcilePage(targets, deps, skip, onScoreError)).filter(
         pair => !queued.has(pairKey(pair))
       );
       if (pairs.length > 0) {
@@ -899,7 +917,8 @@ export async function reconcileGradeTargets({
 async function reconcilePage(
   targets: TargetWithLink[],
   deps: PassbackDeps & { db: Db; now: () => Date },
-  skip: (reason: string) => void
+  skip: (reason: string) => void,
+  onScoreError?: (error: unknown, item: { classroomId: string } & Item) => void
 ): Promise<GradePair[]> {
   // Open targets, by the class their link is in and their item.
   const groups = new Map<string, { classroomId: string; item: Item; targets: TargetWithLink[] }>();
@@ -940,12 +959,20 @@ async function reconcilePage(
     }
     if (open.length === 0) continue;
     const at = deps.now();
-    const scores = await itemScores(
-      group.item,
-      group.classroomId,
-      open.map(t => t.user_id),
-      deps
-    );
+    let scores: Map<string, PairScore>;
+    try {
+      scores = await itemScores(
+        group.item,
+        group.classroomId,
+        open.map(t => t.user_id),
+        deps
+      );
+    } catch (error) {
+      // One item that cannot be scored never stops the rest of the run.
+      open.forEach(() => skip('score_failed'));
+      onScoreError?.(error, { classroomId: group.classroomId, ...group.item });
+      continue;
+    }
     for (const target of open) {
       const decided = targetScore(target, scores.get(target.user_id)!, at);
       if ('skip' in decided) {

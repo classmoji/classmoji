@@ -29,7 +29,8 @@
  *   - a refused score stored on its target, cleared by the next stored one;
  *   - the daily reconcile run: queues what the sync would post (a score that
  *     moved with nothing queued), never a gated target or a refused score,
- *     each pair once, from any start id, within its budget, A vs B, X vs Y.
+ *     each pair once, from any start id, within its budget, past an item it
+ *     cannot score, A vs B, X vs Y.
  *
  * Runs only against a local database that is not the shared dev one. Every
  * row carries the suite's suffix and is deleted in afterAll.
@@ -2250,6 +2251,60 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(await sweep({ pageSize: 1 })).toMatchObject({ checked: 3, queued: 2 });
       expect(new Set(queuedPairs())).toEqual(new Set([`${p}:${a}`, `${p}:${b}`]));
       expect(loadBlocks).toHaveBeenCalledTimes(1);
+    });
+
+    it('an item it cannot score is counted and the run goes on; a page read that failed is read again', async () => {
+      const a = await student('rc-err-a', [r.classroomId]);
+      const b = await student('rc-err-b', [r.classroomId]);
+      const broken = await gradedLab(r, a);
+      const fine = await gradedLab(r, a);
+      await target(a, broken, { linkId: r.linkId });
+      await target(a, fine, { linkId: r.linkId });
+      const p = await page({ classroomId: r.classroomId });
+      await target(a, { pageId: p }, { linkId: r.linkId });
+      await target(b, { pageId: p }, { linkId: r.linkId });
+      // Reading the broken assignment fails; every other read goes through.
+      const failing = new Proxy(db, {
+        get(client, key) {
+          const value = Reflect.get(client, key);
+          if (key !== 'assignment') return value;
+          return new Proxy(value as object, {
+            get(model, method) {
+              const fn = Reflect.get(model, method);
+              if (method !== 'findFirst') return fn;
+              return (args: { where: { id?: string } }) =>
+                args.where.id === broken.assignmentId
+                  ? Promise.reject(new Error('connection reset'))
+                  : (fn as (x: unknown) => Promise<unknown>).call(model, args);
+            },
+          });
+        },
+      });
+      // The page's first read fails; the next one (another page of targets) succeeds.
+      let reads = 0;
+      const flaky = vi.fn(async () => {
+        reads += 1;
+        if (reads === 1) throw new Error('GitHub answered 502');
+        return [];
+      });
+      const errors: unknown[] = [];
+      const report = await sweep({
+        db: failing as never,
+        loadBlocks: flaky as never,
+        pageSize: 1,
+        startAfter: '',
+        onScoreError: (error: unknown) => errors.push(error),
+      });
+      expect(report).toMatchObject({
+        checked: 4,
+        complete: true,
+        skipped: { score_failed: 1, unreadable: 1 },
+      });
+      expect(flaky).toHaveBeenCalledTimes(2);
+      expect(queuedPairs()).toContain(`${fine.assignmentId}:${a}`);
+      expect(queuedPairs()).not.toContain(`${broken.assignmentId}:${a}`);
+      expect(queuedPairs().filter(k => k.startsWith(`${p}:`))).toHaveLength(1);
+      expect(errors).toHaveLength(1);
     });
 
     it('reads every target from any start id, a page at a time, and stops at its budget', async () => {
