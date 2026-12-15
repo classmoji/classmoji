@@ -9,7 +9,8 @@
  *     the replay check only for the issuer or auth URL, and ends the
  *     platform's launch sessions only for the issuer, auth URL, keys URL or
  *     `multi_tenant`; the kind and `multi_tenant` are frozen once an install
- *     is proven;
+ *     has been proven (deleting it reopens nothing) or while LMS user rows
+ *     are keyed by the platform;
  *   - installs: several owners may register one; one owner's repeat is the
  *     same row; refused once proven; the pending caps per owner and per
  *     address; the address stored only as a keyed hash; approval needs the
@@ -337,6 +338,93 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       expect(
         (await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } })).multi_tenant
       ).toBe(false);
+    });
+
+    it('keeps the kind and multi_tenant frozen once its only proven install is deleted', async () => {
+      const p = await platformWithSession('gone');
+      try {
+        await db.session.deleteMany({ where: { token: p.token } });
+        await db.ltiCourseLink.deleteMany({ where: { platform_id: p.platform.id } });
+        const stamp = async () =>
+          (await db.ltiPlatform.findUniqueOrThrow({ where: { id: p.platform.id } })).updated_at;
+        const before = await stamp();
+        await lti.deleteInstall(p.install.id);
+        expect(await db.ltiInstall.count({ where: { platform_id: p.platform.id } })).toBe(0);
+        // The mark does not move the stamp launches were verified under.
+        expect(await stamp()).toEqual(before);
+        await expect(
+          lti.updatePlatform(p.platform.id, { ...p.input, kind: 'other' })
+        ).rejects.toMatchObject({ code: 'kind_frozen' });
+        await expect(
+          lti.updatePlatform(p.platform.id, { ...p.input, multi_tenant: true })
+        ).rejects.toMatchObject({ code: 'multi_tenant_frozen' });
+      } finally {
+        await p.drop();
+      }
+    });
+
+    it.each(['classroom identity', 'lti account', 'launch block'] as const)(
+      'freezes the kind and multi_tenant while the platform holds an LMS user row (%s), with no install',
+      async row => {
+        const host = `rows-${row.replace(/ /g, '')}-${suite}.lms.example.com`;
+        const input = platformInput({
+          name: `rows ${row} ${suite}`,
+          issuer: `https://${host}`,
+          auth_url: `https://${host}/auth`,
+          keys_url: `https://${host}/jwks`,
+          token_url: `https://${host}/token`,
+          api_origin: `https://${host}`,
+        });
+        const platform = await lti.createPlatform(input);
+        const userKey = `${platform.id}|learner-${suite}`;
+        try {
+          if (row === 'classroom identity') {
+            await db.ltiClassroomIdentity.create({
+              data: { classroom_id: ids.classX, user_key: userKey },
+            });
+          } else if (row === 'lti account') {
+            await db.account.create({
+              data: { user_id: ids.ownerB, provider_id: 'lti', account_id: userKey },
+            });
+          } else {
+            await db.ltiLaunchBlock.create({
+              data: { classroom_id: ids.classX, user_key: userKey },
+            });
+          }
+          await expect(
+            lti.updatePlatform(platform.id, { ...input, kind: 'other' })
+          ).rejects.toMatchObject({ code: 'kind_frozen' });
+          await expect(
+            lti.updatePlatform(platform.id, { ...input, multi_tenant: true })
+          ).rejects.toMatchObject({ code: 'multi_tenant_frozen' });
+        } finally {
+          await db.ltiClassroomIdentity.deleteMany({ where: { user_key: userKey } });
+          await db.account.deleteMany({ where: { provider_id: 'lti', account_id: userKey } });
+          await db.ltiLaunchBlock.deleteMany({ where: { user_key: userKey } });
+          await db.ltiPlatform.deleteMany({ where: { id: platform.id } });
+        }
+      }
+    );
+
+    it('a platform with no proven install and no LMS user row may change its kind and multi_tenant', async () => {
+      const host = `fresh-${suite}.lms.example.com`;
+      const input = platformInput({
+        name: `fresh ${suite}`,
+        issuer: `https://${host}`,
+        auth_url: `https://${host}/auth`,
+        keys_url: `https://${host}/jwks`,
+        token_url: `https://${host}/token`,
+        api_origin: `https://${host}`,
+      });
+      const platform = await lti.createPlatform(input);
+      try {
+        await lti.updatePlatform(platform.id, { ...input, kind: 'other', multi_tenant: true });
+        expect(
+          await db.ltiPlatform.findUniqueOrThrow({ where: { id: platform.id } })
+        ).toMatchObject({ kind: 'other', multi_tenant: true });
+      } finally {
+        await db.ltiPlatform.deleteMany({ where: { id: platform.id } });
+      }
     });
 
     it('an edit of the API origin or token URL moves proven installs, unapproves them and moves the stamp', async () => {

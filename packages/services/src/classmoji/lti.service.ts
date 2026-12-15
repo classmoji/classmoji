@@ -85,8 +85,9 @@ const MESSAGES: Record<LtiRefusalCode, string> = {
   invalid_id: 'Client ID and deployment ID are each up to 255 visible characters, no spaces.',
   platform_disabled: 'That platform is turned off.',
   issuer_taken: 'Another platform has that issuer.',
-  kind_frozen: 'The kind cannot change once an install of the platform is proven.',
-  multi_tenant_frozen: 'Multi-tenant cannot change once an install of the platform is proven.',
+  kind_frozen: 'The kind cannot change once an install of the platform has been proven.',
+  multi_tenant_frozen:
+    'Multi-tenant cannot change once an install of the platform has been proven.',
   already_registered: 'That client ID and deployment ID are already registered.',
   pending_cap_owner: 'You have too many installs waiting for their first launch.',
   pending_cap_ip: 'Too many installs are waiting for their first launch from this network.',
@@ -452,23 +453,54 @@ const APPROVAL_FIELDS = [
 ] as const;
 
 /**
+ * Whether the platform's kind and `multi_tenant` are frozen: it has a proven
+ * install, or had one (`once_proven`, set when a proven install is deleted),
+ * or holds an LMS user row keyed by it (`<platform id>|…`: a classroom or
+ * course identity, an `lti` account, a launch block). Deleting its installs
+ * never reopens them.
+ */
+async function platformFrozen(
+  id: string,
+  onceProven: boolean,
+  db: Db | Prisma.TransactionClient
+): Promise<boolean> {
+  if (onceProven) return true;
+  const keyed = { startsWith: `${id}|` };
+  const reads = [
+    () =>
+      db.ltiInstall.findFirst({
+        where: { platform_id: id, proven_at: { not: null } },
+        select: { id: true },
+      }),
+    () => db.ltiClassroomIdentity.findFirst({ where: { user_key: keyed }, select: { id: true } }),
+    () => db.ltiCourseIdentity.findFirst({ where: { user_key: keyed }, select: { id: true } }),
+    () =>
+      db.account.findFirst({
+        where: { provider_id: 'lti', account_id: keyed },
+        select: { id: true },
+      }),
+    () => db.ltiLaunchBlock.findFirst({ where: { user_key: keyed }, select: { id: true } }),
+  ];
+  // One at a time: a transaction's queries run in turn anyway.
+  for (const read of reads) if (await read()) return true;
+  return false;
+}
+
+/**
  * The edit's refusals against the platform as `current` holds it: the kind
- * and `multi_tenant` (which decides the LMS user keys) are frozen once an
- * install of the platform is proven, and a new issuer must be free.
+ * and `multi_tenant` (which decides the LMS user keys) are frozen
+ * (`platformFrozen`), and a new issuer must be free.
  */
 async function refuseEdit(
   id: string,
-  current: { kind: string; issuer: string; multi_tenant: boolean },
+  current: { kind: string; issuer: string; multi_tenant: boolean; once_proven: boolean },
   data: PlatformInput,
   db: Db | Prisma.TransactionClient
 ) {
   const kindChanges = data.kind !== current.kind;
   const tenancyChanges = data.multi_tenant !== current.multi_tenant;
-  if (kindChanges || tenancyChanges) {
-    const proven = await db.ltiInstall.count({
-      where: { platform_id: id, proven_at: { not: null } },
-    });
-    if (proven > 0) refuse(kindChanges ? 'kind_frozen' : 'multi_tenant_frozen');
+  if ((kindChanges || tenancyChanges) && (await platformFrozen(id, current.once_proven, db))) {
+    refuse(kindChanges ? 'kind_frozen' : 'multi_tenant_frozen');
   }
   if (data.issuer !== current.issuer) {
     const taken = await db.ltiPlatform.findUnique({
@@ -825,9 +857,12 @@ export function setInstallDisabled(
 
 /**
  * Rejects (deletes) an install that has no course links. The install row is
- * locked first, so no course link can be added between the check and the
- * delete (a link's insert waits on that lock), and the delete never cascades
- * to a link.
+ * locked, so no course link can be added between the check and the delete (a
+ * link's insert waits on that lock), and the delete never cascades to a link.
+ * The platform row is locked before it (the order a platform edit takes
+ * them): a proven install's delete sets the platform's `once_proven`, so its
+ * kind and `multi_tenant` stay frozen, written without moving the platform's
+ * stamp.
  */
 export async function deleteInstall(
   id: string,
@@ -835,13 +870,24 @@ export async function deleteInstall(
   db: Db = getPrisma()
 ) {
   return db.$transaction(async tx => {
-    const locked = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM lti_installs WHERE id = ${id} FOR UPDATE`;
-    if (locked.length === 0) return refuse('not_found');
+    const [found] = await tx.$queryRaw<{ platform_id: string }[]>`
+      SELECT platform_id FROM lti_installs WHERE id = ${id}`;
+    if (!found) return refuse('not_found');
+    await tx.$queryRaw`
+      SELECT id FROM lti_platforms WHERE id = ${found.platform_id} FOR NO KEY UPDATE`;
+    const [locked] = await tx.$queryRaw<{ proven_at: Date | null }[]>`
+      SELECT proven_at FROM lti_installs WHERE id = ${id} FOR UPDATE`;
+    if (!locked) return refuse('not_found');
     if ((await tx.ltiCourseLink.count({ where: { install_id: id } })) > 0) {
       refuse('install_has_links');
     }
     const deleted = await tx.ltiInstall.delete({ where: { id } });
+    if (locked.proven_at) {
+      // Raw, so the platform's `updated_at` (its stamp) does not move.
+      await tx.$executeRaw`
+        UPDATE lti_platforms SET once_proven = true
+        WHERE id = ${found.platform_id} AND NOT once_proven`;
+    }
     if (audit) await tx.platformAuditLog.create({ data: audit });
     return deleted;
   });

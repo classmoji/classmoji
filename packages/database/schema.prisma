@@ -3675,8 +3675,11 @@ model LtiPlatform {
   api_origin        String
   /// The default OAuth token URL for its services.
   token_url         String
-  /// Frozen once an install of the platform is proven.
+  /// Frozen once an install of the platform is proven, as `multi_tenant` is.
   kind              LtiPlatformKind
+  /// Set when a proven install of the platform is deleted, so the freeze of the
+  /// kind and `multi_tenant` outlives it.
+  once_proven       Boolean         @default(false)
   /// The login-replay check passed (a platform admin recorded it). Cleared when
   /// the issuer or the auth URL changes.
   replay_checked_at DateTime?

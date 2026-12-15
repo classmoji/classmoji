@@ -71,7 +71,7 @@ const PlatformForm = ({ row, onDone }: { row?: PlatformRow; onDone?: () => void 
             ))}
           </select>
           <span className="text-[11px] text-ink-3">
-            Launches must name the matching product. Fixed once an install is proven.
+            Launches must name the matching product. Fixed once an install has been proven.
           </span>
         </label>
         <Field

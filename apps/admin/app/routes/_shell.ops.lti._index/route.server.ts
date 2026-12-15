@@ -13,7 +13,8 @@ import { ltiActionError, notFound, userNames } from '~/utils/lti.server';
  * An edit moves its proven installs' API origin and token URL with it, and
  * an edit of a URL (issuer, auth, keys, token or API origin) or of
  * `multi_tenant` clears every install's approval. The kind and
- * `multi_tenant` cannot change once an install is proven. Each change is saved with its
+ * `multi_tenant` cannot change once an install has been proven, or while LMS
+ * users hold keys of the platform. Each change is saved with its
  * `platform_audit_logs` row in ONE transaction (the service runs it): a
  * change that cannot be recorded does not happen. The row holds the
  * platform's id, its kind and which fields changed (an edit also names the
