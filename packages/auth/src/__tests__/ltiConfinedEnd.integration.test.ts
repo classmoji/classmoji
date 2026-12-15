@@ -750,7 +750,8 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       expect(edited).toMatchObject({ status: 'fulfilled' });
       const session = (opened as PromiseFulfilledResult<Awaited<typeof opening>>).value;
       if ('refused' in session) throw new Error(`refused: ${session.refused}`);
-      expect(await db.session.findUnique({ where: { id: session.sessionId } })).not.toBeNull();
+      expect(session.sessionId).not.toBeNull();
+      expect(await db.session.findUnique({ where: { id: session.sessionId! } })).not.toBeNull();
     });
 
     // MUTATION: drop the stamp check from enrolOnce → the session opens.

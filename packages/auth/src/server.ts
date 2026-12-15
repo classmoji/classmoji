@@ -109,7 +109,6 @@ import {
   refusesNewLinkUser,
 } from "./lti/linkHooks.ts";
 import * as ltiLinkService from "@classmoji/services/lti-link";
-import { reportError } from "@classmoji/utils/error-report";
 
 export { AUTH_SECRET, COOKIE_PREFIX };
 export { CONNECT_APP_VIEWING_AS_MESSAGE } from "./appConnectionGuard.ts";
