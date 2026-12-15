@@ -517,6 +517,7 @@ export const loader = async ({
         access: sectionViewer,
         readerSections,
         impersonated: isImpersonatedSession(authData),
+        confined: confined !== null,
       }
     : null;
 

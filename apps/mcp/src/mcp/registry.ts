@@ -437,11 +437,24 @@ export const CONFINED_UNBOUND_SURFACES: ReadonlySet<string> = new Set([
   'me',
 ]);
 
+/**
+ * Classroom-bound surfaces a confined launch session's token is refused all
+ * the same, because the web refuses that session the screen they mirror: the
+ * class lexicon (the pages host's Lexicon page, `/api/lexicon` and
+ * `/api/lexicon-know` admit no confined session).
+ */
+export const CONFINED_REFUSED_BOUND_SURFACES: ReadonlySet<string> = new Set([
+  'lexicon_list',
+  'lexicon_know_set',
+]);
+
 export function refusedToConfined(
   def: { name: string; roles: readonly Role[] | null },
   viewer: Pick<Viewer, 'confined'>
 ): boolean {
-  return Boolean(viewer.confined) && def.roles === null && !CONFINED_UNBOUND_SURFACES.has(def.name);
+  if (!viewer.confined) return false;
+  if (CONFINED_REFUSED_BOUND_SURFACES.has(def.name)) return true;
+  return def.roles === null && !CONFINED_UNBOUND_SURFACES.has(def.name);
 }
 
 /**

@@ -87,6 +87,11 @@ export interface ReaderViewer {
   readerSections: ReaderSections;
   /** A platform admin viewing as this user: passed through to comments as today. */
   impersonated: boolean;
+  /**
+   * An LMS learner's confined launch session. The Lexicon page and its APIs
+   * refuse it, so its cards offer neither "Know it" nor the way there.
+   */
+  confined?: boolean;
 }
 
 /** A page another block links to, as the links lookup reads it. */
@@ -432,10 +437,10 @@ export async function buildReaderPayload(
     lexicon: {
       // Exactly the section ticks' rule: an accepted member, classroom open
       // to them, not under View as; in the app only.
-      canKnow: options.surface === 'app' && readerSections.canCheck,
+      canKnow: options.surface === 'app' && readerSections.canCheck && viewer?.confined !== true,
       // The Lexicon page's own rule (any member, pending invites included),
       // in the app only: the readers who get the member's cards above.
-      canOpenPage: lexiconViewer?.canRead === true,
+      canOpenPage: lexiconViewer?.canRead === true && viewer?.confined !== true,
     },
   };
 }
