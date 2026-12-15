@@ -116,7 +116,7 @@ describe('generateWeekSummary — today-in-class', () => {
       [],
       NOW
     );
-    expect(text(lecture.clauses[0])).toBe("There's class today.");
+    expect(text(lecture.clauses[0])).toBe("You've got class today.");
 
     const weekLecture = generateWeekSummary(
       [],
@@ -125,7 +125,7 @@ describe('generateWeekSummary — today-in-class', () => {
       [],
       NOW
     );
-    expect(text(weekLecture.clauses[0])).toBe("There's class tomorrow.");
+    expect(text(weekLecture.clauses[0])).toBe("You've got class tomorrow.");
 
     const classNumber = generateWeekSummary(
       [],
@@ -134,7 +134,7 @@ describe('generateWeekSummary — today-in-class', () => {
       [],
       NOW
     );
-    expect(text(classNumber.clauses[0])).toBe("There's class Friday.");
+    expect(text(classNumber.clauses[0])).toBe("You've got class Friday.");
 
     const weekOnly = generateWeekSummary(
       [],
@@ -143,7 +143,7 @@ describe('generateWeekSummary — today-in-class', () => {
       [],
       NOW
     );
-    expect(text(weekOnly.clauses[0])).toBe("There's class today.");
+    expect(text(weekOnly.clauses[0])).toBe("You've got class today.");
   });
 
   it('still bolds a real topic even alongside a meeting number ("Lecture 3: Recursion")', () => {
@@ -205,7 +205,7 @@ describe('generateWeekSummary — assessment callout', () => {
       NOW
     );
     expect(result.clauses).toHaveLength(2);
-    expect(text(result.clauses[1])).toBe("There's a quiz on Trees today in class.");
+    expect(text(result.clauses[1])).toBe("Heads up — there's a quiz on Trees today in class.");
   });
 
   it('uses "Later this week" wording for an assessment that is not today', () => {
@@ -222,7 +222,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(result.clauses[0])).toBe('Later this week, there’s a quiz on Trees & Traversal.');
+    expect(text(result.clauses[0])).toBe("Heads up — there's a quiz on Trees & Traversal later this week.");
   });
 
   it('pulls a recognized label off the title so the sentence says "a midterm" instead of "a quiz", and drops the label from the bolded title', () => {
@@ -239,7 +239,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(result.clauses[0])).toBe("There's a midterm on Loops & Recursion today in class.");
+    expect(text(result.clauses[0])).toBe("Heads up — there's a midterm on Loops & Recursion today in class.");
   });
 
   it('recognizes "Final Exam", "Exam" (with "an"), and "Test" labels too', () => {
@@ -250,7 +250,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(finalExam.clauses[0])).toBe("There's a final exam on Everything today in class.");
+    expect(text(finalExam.clauses[0])).toBe("Heads up — there's a final exam on Everything today in class.");
 
     const exam = generateWeekSummary(
       [],
@@ -259,7 +259,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(exam.clauses[0])).toBe("There's an exam on Everything today in class.");
+    expect(text(exam.clauses[0])).toBe("Heads up — there's an exam on Everything today in class.");
 
     const test = generateWeekSummary(
       [],
@@ -268,7 +268,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(test.clauses[0])).toBe("There's a test on Everything today in class.");
+    expect(text(test.clauses[0])).toBe("Heads up — there's a test on Everything today in class.");
   });
 
   it('falls back to "a quiz" and the title as given when no recognized label is found', () => {
@@ -279,7 +279,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(result.clauses[0])).toBe("There's a quiz on Loops & Recursion today in class.");
+    expect(text(result.clauses[0])).toBe("Heads up — there's a quiz on Loops & Recursion today in class.");
   });
 
   it('drops "on <title>" when an assessment title is nothing but a recognized label (e.g. "Midterm 1", "Final Exam") — no topic to name', () => {
@@ -290,7 +290,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(midterm.clauses[0])).toBe("There's a midterm today.");
+    expect(text(midterm.clauses[0])).toBe("Heads up — there's a midterm today.");
 
     const tomorrow = generateWeekSummary(
       [],
@@ -299,7 +299,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(tomorrow.clauses[0])).toBe("There's a quiz tomorrow.");
+    expect(text(tomorrow.clauses[0])).toBe("Heads up — there's a quiz tomorrow.");
 
     const finalExam = generateWeekSummary(
       [],
@@ -308,7 +308,7 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(finalExam.clauses[0])).toBe("There's a final exam Friday.");
+    expect(text(finalExam.clauses[0])).toBe("Heads up — there's a final exam Friday.");
   });
 
   it('has no chip — no study-guide link field exists on an assessment event today', () => {
@@ -351,7 +351,7 @@ describe('generateWeekSummary — due soon', () => {
       [],
       NOW
     );
-    expect(text(result.clauses[0])).toBe("Remember to submit Problem Set 4 — it's due tomorrow.");
+    expect(text(result.clauses[0])).toBe("Don't forget — Problem Set 4 is due tomorrow.");
     expect(result.clauses[0].chip).toEqual({
       label: 'Submit Problem Set 4',
       href: '/student/cs31/assignments?assignment=ps4',
@@ -385,7 +385,7 @@ describe('generateWeekSummary — due soon', () => {
       [],
       NOW
     );
-    expect(text(result.clauses[0])).toContain('Remember to submit Soonest');
+    expect(text(result.clauses[0])).toContain("Don't forget — Soonest");
     expect(text(result.clauses[1])).toBe('Middle is due tomorrow too.');
     expect(text(result.clauses[2])).toContain('Later');
   });
@@ -462,7 +462,7 @@ describe('generateWeekSummary — needs a team', () => {
       [{ moduleTitle: 'Final Project', href: '/student/cs31/repos/final-project/team' }],
       NOW
     );
-    expect(text(result.clauses[0])).toBe('Choose a team for Final Project.');
+    expect(text(result.clauses[0])).toBe("Don't forget to choose a team for Final Project.");
     expect(result.clauses[0].chip).toEqual({
       label: 'Choose a team',
       href: '/student/cs31/repos/final-project/team',

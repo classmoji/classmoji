@@ -94,7 +94,7 @@ export const weekMeetingClause = (
   if (!meeting) return null;
   const when = relativeDayPhrase(dayOf(meeting.start_time), today);
   if (isBareMeetingTitle(meeting.title)) {
-    return { segments: [plain(`There's class ${when}.`)], chip: null };
+    return { segments: [plain(`You've got class ${when}.`)], chip: null };
   }
   return {
     segments: [plain("We're covering "), strong(meeting.title), plain(` ${when} in class.`)],
@@ -166,12 +166,12 @@ export const assessmentClause = (
   const isToday = dayOf(assessment.start_time).isSame(today, 'day');
   if (topic === null) {
     const when = relativeDayPhrase(dayOf(assessment.start_time), today);
-    return { segments: [plain(`There's ${article} ${when}.`)], chip: null };
+    return { segments: [plain(`Heads up — there's ${article} ${when}.`)], chip: null };
   }
   return {
     segments: isToday
-      ? [plain(`There's ${article} on `), strong(topic), plain(' today in class.')]
-      : [plain(`Later this week, there’s ${article} on `), strong(topic), plain('.')],
+      ? [plain(`Heads up — there's ${article} on `), strong(topic), plain(' today in class.')]
+      : [plain(`Heads up — there's ${article} on `), strong(topic), plain(' later this week.')],
     chip: null,
   };
 };

@@ -82,20 +82,20 @@ describe('generateAssistantWeekSummary', () => {
       [event({ title: 'Midterm: Loops', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' })]
     );
     const clause = clauses.find(c => text(c).includes('midterm'))!;
-    expect(text(clause)).toBe("There's a midterm on Loops today in class.");
+    expect(text(clause)).toBe("Heads up — there's a midterm on Loops today in class.");
     expect(clause.chip).toBeNull();
   });
 
   it('reports a needs-attention count with a chip to the grading queue', () => {
     const { clauses } = generate([queueItem(), queueItem({ repositoryAssignmentId: 'ra2' })]);
-    const clause = clauses.find(c => text(c).includes('attention'))!;
-    expect(text(clause)).toBe('You have 2 submissions that need attention.');
+    const clause = clauses.find(c => text(c).includes('to grade'))!;
+    expect(text(clause)).toBe("You've got 2 submissions to grade.");
     expect(clause.chip).toEqual({ label: 'Open grading queue', href: GRADING_HREF });
   });
 
   it('uses singular phrasing for exactly one item needing attention', () => {
     const { clauses } = generate([queueItem()]);
-    expect(text(clauses[0])).toBe('You have 1 submission that needs attention.');
+    expect(text(clauses[0])).toBe("You've got 1 submission to grade.");
   });
 
   it('calls out the single oldest-waiting item when it has sat at least a day', () => {
@@ -120,14 +120,14 @@ describe('generateAssistantWeekSummary', () => {
   it('reports open regrade requests with a chip to the regrade-requests page', () => {
     const { clauses } = generate([], [regradeItem(), regradeItem({ id: 'r2' })]);
     const clause = clauses.find(c => text(c).includes('regrade request'))!;
-    expect(text(clause)).toBe('There are 2 open regrade requests on your assignments.');
+    expect(text(clause)).toBe("You've got 2 open regrade requests on your assignments.");
     expect(clause.chip).toEqual({ label: 'Review requests', href: REGRADE_HREF });
   });
 
-  it('uses singular "is" for exactly one open regrade request', () => {
+  it('uses singular phrasing for exactly one open regrade request', () => {
     const { clauses } = generate([], [regradeItem()]);
     const clause = clauses.find(c => text(c).includes('regrade request'))!;
-    expect(text(clause)).toBe('There is 1 open regrade request on your assignments.');
+    expect(text(clause)).toBe("You've got 1 open regrade request on your assignments.");
   });
 
   it('says "all caught up" when the queue is empty but something has been due', () => {

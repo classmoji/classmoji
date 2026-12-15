@@ -35,7 +35,7 @@ const draftLinkedToMeetingClause = (
   if (!draft) return null;
   const when = dayOf(meeting.start_time).isSame(today, 'day') ? "today's" : "tomorrow's";
   return {
-    segments: [strong(draft.title), plain(` is linked to ${when} class but is still a draft.`)],
+    segments: [plain('Heads up — '), strong(draft.title), plain(` is linked to ${when} class but is still a draft.`)],
     chip: null,
   };
 };
@@ -97,7 +97,7 @@ export const generateStaffWeekSummary = (
         strong(
           `${needsAttentionCount} submission${needsAttentionCount === 1 ? '' : 's'}`
         ),
-        plain(` ${needsAttentionCount === 1 ? 'needs' : 'need'} attention.`),
+        plain(' could use a look.'),
       ],
       chip: { label: 'Open grading queue', href: gradingHref },
     });
@@ -113,6 +113,7 @@ export const generateStaffWeekSummary = (
     const n = unpublishedSoon.length;
     candidates.push({
       segments: [
+        plain('Heads up — '),
         strong(`${n} assignment${n === 1 ? '' : 's'}`),
         plain(` ${n === 1 ? 'is' : 'are'} due or set to open this week but `),
         strong(n === 1 ? "isn't" : "aren't"),
@@ -126,9 +127,9 @@ export const generateStaffWeekSummary = (
   if (openRegradeRequests > 0) {
     candidates.push({
       segments: [
-        plain(`There ${openRegradeRequests === 1 ? 'is' : 'are'} `),
+        plain("You've got "),
         strong(`${openRegradeRequests} open regrade request${openRegradeRequests === 1 ? '' : 's'}`),
-        plain('.'),
+        plain(' to look at.'),
       ],
       chip: { label: 'Review requests', href: regradeRequestsHref },
     });

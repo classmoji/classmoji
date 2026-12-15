@@ -57,7 +57,7 @@ const WeekSummaryCard = ({
           the 90% cap comes back once the strip does. */}
       <p className="sm:max-w-[90%] text-[1.0625rem] leading-[1.65] text-ink-1">
         {clauses.length === 0
-          ? 'Nothing new happening this week.'
+          ? 'Nothing new to report this week — enjoy the breather! 🏝️'
           : clauses.map((clause, idx) => (
               <span key={idx}>
                 {clause.segments.map((segment, segIdx) =>

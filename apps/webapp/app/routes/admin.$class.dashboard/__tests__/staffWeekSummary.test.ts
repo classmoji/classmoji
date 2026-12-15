@@ -82,16 +82,16 @@ describe('generateStaffWeekSummary', () => {
       event({ title: 'Midterm: Loops', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' }),
     ]);
     const clause = clauses.find(c => text(c).includes('midterm'))!;
-    expect(text(clause)).toBe("There's a midterm on Loops today in class.");
+    expect(text(clause)).toBe("Heads up — there's a midterm on Loops today in class.");
     expect(clause.chip).toBeNull();
   });
 
-  it('phrases a later-in-week assessment as "Later this week"', () => {
+  it('phrases a later-in-week assessment as "later this week"', () => {
     const { clauses } = generate(0, 0, null, [
       event({ title: 'Midterm: Loops', event_type: 'ASSESSMENT', start_time: '2026-12-04T14:00:00' }),
     ]);
     const clause = clauses.find(c => text(c).includes('midterm'))!;
-    expect(text(clause)).toBe('Later this week, there’s a midterm on Loops.');
+    expect(text(clause)).toBe("Heads up — there's a midterm on Loops later this week.");
   });
 
   it('drops "on <title>" when an assessment title is nothing but the label itself (no topic)', () => {
@@ -99,7 +99,7 @@ describe('generateStaffWeekSummary', () => {
       event({ title: 'Midterm 1', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' }),
     ]);
     const clause = clauses.find(c => text(c).includes('midterm'))!;
-    expect(text(clause)).toBe("There's a midterm today.");
+    expect(text(clause)).toBe("Heads up — there's a midterm today.");
   });
 
   it('puts the assessment callout right after the lead sentence, before needs-attention', () => {
@@ -114,14 +114,14 @@ describe('generateStaffWeekSummary', () => {
 
   it('reports the classroom-wide needs-attention count with a chip to the grading queue', () => {
     const { clauses } = generate(5);
-    const clause = clauses.find(c => text(c).includes('need attention'))!;
-    expect(text(clause)).toBe('5 submissions need attention.');
+    const clause = clauses.find(c => text(c).includes('could use a look'))!;
+    expect(text(clause)).toBe('5 submissions could use a look.');
     expect(clause.chip).toEqual({ label: 'Open grading queue', href: GRADING_HREF });
   });
 
   it('uses singular phrasing for exactly one', () => {
     const { clauses } = generate(1);
-    expect(text(clauses[0])).toBe('1 submission needs attention.');
+    expect(text(clauses[0])).toBe('1 submission could use a look.');
   });
 
   it('includes the unpublished-soon clause only when the list is non-null and non-empty (OWNER only)', () => {
@@ -129,7 +129,7 @@ describe('generateStaffWeekSummary', () => {
     expect(generate(0, 0, []).clauses).toHaveLength(0);
     const { clauses } = generate(0, 0, [{ assignmentId: 'a1', title: 'Quiz 3' }]);
     const clause = clauses.find(c => text(c).includes('published'))!;
-    expect(text(clause)).toContain("1 assignment is due or set to open this week but isn't published yet.");
+    expect(text(clause)).toContain("Heads up — 1 assignment is due or set to open this week but isn't published yet.");
     expect(clause.chip).toEqual({ label: 'Review assignments', href: UNPUBLISHED_HREF });
   });
 
@@ -139,20 +139,20 @@ describe('generateStaffWeekSummary', () => {
       { assignmentId: 'a2', title: 'Form 1' },
     ]);
     const clause = clauses.find(c => text(c).includes('published'))!;
-    expect(text(clause)).toContain("2 assignments are due or set to open this week but aren't published yet.");
+    expect(text(clause)).toContain("Heads up — 2 assignments are due or set to open this week but aren't published yet.");
   });
 
   it('reports open regrade requests with a chip to the regrade-requests page', () => {
     const { clauses } = generate(0, 2);
     const clause = clauses.find(c => text(c).includes('regrade request'))!;
-    expect(text(clause)).toBe('There are 2 open regrade requests.');
+    expect(text(clause)).toBe("You've got 2 open regrade requests to look at.");
     expect(clause.chip).toEqual({ label: 'Review requests', href: REGRADE_HREF });
   });
 
-  it('uses singular "is" for exactly one open regrade request', () => {
+  it('uses singular phrasing for exactly one open regrade request', () => {
     const { clauses } = generate(0, 1);
     const clause = clauses.find(c => text(c).includes('regrade request'))!;
-    expect(text(clause)).toBe('There is 1 open regrade request.');
+    expect(text(clause)).toBe("You've got 1 open regrade request to look at.");
   });
 
   it('never mentions at-risk students (dropped per the user correction)', () => {
@@ -190,7 +190,7 @@ describe('generateStaffWeekSummary', () => {
       }),
     ]);
     expect(text(clauses[0])).toContain('Recursion basics');
-    expect(text(clauses[1])).toBe("Lecture Slides is linked to today's class but is still a draft.");
+    expect(text(clauses[1])).toBe("Heads up — Lecture Slides is linked to today's class but is still a draft.");
     expect(clauses[1].chip).toBeNull();
   });
 
@@ -201,7 +201,7 @@ describe('generateStaffWeekSummary', () => {
         resources: [{ kind: 'slide', id: 's1', title: 'Deck 2', is_draft: true }],
       }),
     ]);
-    expect(text(clauses[0])).toBe("Deck 2 is linked to tomorrow's class but is still a draft.");
+    expect(text(clauses[0])).toBe("Heads up — Deck 2 is linked to tomorrow's class but is still a draft.");
   });
 
   it('says nothing when the nearest class has no draft linked', () => {

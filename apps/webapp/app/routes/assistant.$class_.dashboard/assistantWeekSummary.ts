@@ -60,9 +60,9 @@ export const generateAssistantWeekSummary = (
   if (queue.length > 0) {
     candidates.push({
       segments: [
-        plain('You have '),
+        plain("You've got "),
         strong(`${queue.length} submission${queue.length === 1 ? '' : 's'}`),
-        plain(` that ${queue.length === 1 ? 'needs' : 'need'} attention.`),
+        plain(' to grade.'),
       ],
       chip: { label: 'Open grading queue', href: gradingHref },
     });
@@ -96,7 +96,7 @@ export const generateAssistantWeekSummary = (
     const n = openRegradeRequests.length;
     candidates.push({
       segments: [
-        plain(`There ${n === 1 ? 'is' : 'are'} `),
+        plain("You've got "),
         strong(`${n} open regrade request${n === 1 ? '' : 's'}`),
         plain(' on your assignments.'),
       ],

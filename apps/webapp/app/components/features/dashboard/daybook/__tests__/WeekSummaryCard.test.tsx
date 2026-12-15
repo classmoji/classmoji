@@ -74,7 +74,7 @@ const render = ({
 
 describe('WeekSummaryCard', () => {
   it('falls back to a quiet-state sentence when nothing qualifies', () => {
-    expect(render()).toContain('Nothing new happening this week.');
+    expect(render()).toContain('Nothing new to report this week — enjoy the breather! 🏝️');
   });
 
   it('uses serverToday as the clause anchor, regardless of the real current date', () => {

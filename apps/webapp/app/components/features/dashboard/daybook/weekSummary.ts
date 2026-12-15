@@ -103,7 +103,7 @@ export const generateWeekSummary = (
     candidates.push({
       segments:
         index === 0
-          ? [plain('Remember to submit '), strong(row.title), plain(` — it's due ${when}.`)]
+          ? [plain("Don't forget — "), strong(row.title), plain(` is due ${when}.`)]
           : [strong(row.title), plain(` is due ${when} too.`)],
       chip: row.href ? { label: `Submit ${row.title}`, href: row.href } : null,
     });
@@ -114,7 +114,7 @@ export const generateWeekSummary = (
   // purely informational clauses below.
   needsTeam.forEach(item => {
     candidates.push({
-      segments: [plain('Choose a team for '), strong(item.moduleTitle), plain('.')],
+      segments: [plain("Don't forget to choose a team for "), strong(item.moduleTitle), plain('.')],
       chip: { label: 'Choose a team', href: item.href },
     });
   });
