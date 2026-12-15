@@ -129,7 +129,7 @@ describe('generateStaffWeekSummary', () => {
     expect(generate(0, 0, []).clauses).toHaveLength(0);
     const { clauses } = generate(0, 0, [{ assignmentId: 'a1', title: 'Quiz 3' }]);
     const clause = clauses.find(c => text(c).includes('published'))!;
-    expect(text(clause)).toContain("Heads up — 1 assignment is due or set to open this week but isn't published yet.");
+    expect(text(clause)).toContain("Don't forget — 1 assignment is due or set to open this week but isn't published yet.");
     expect(clause.chip).toEqual({ label: 'Review assignments', href: UNPUBLISHED_HREF });
   });
 
@@ -139,7 +139,7 @@ describe('generateStaffWeekSummary', () => {
       { assignmentId: 'a2', title: 'Form 1' },
     ]);
     const clause = clauses.find(c => text(c).includes('published'))!;
-    expect(text(clause)).toContain("Heads up — 2 assignments are due or set to open this week but aren't published yet.");
+    expect(text(clause)).toContain("Don't forget — 2 assignments are due or set to open this week but aren't published yet.");
   });
 
   it('reports open regrade requests with a chip to the regrade-requests page', () => {
@@ -162,7 +162,7 @@ describe('generateStaffWeekSummary', () => {
 
   it('says "all caught up" when the queue is empty but something has been due', () => {
     const { clauses } = generate(0, 0, null, [], true);
-    expect(clauses.some(c => text(c) === "You're all caught up on grading—nice job! ✨")).toBe(true);
+    expect(clauses.some(c => text(c) === "You're all caught up on grading — nice job! ✨")).toBe(true);
   });
 
   it('says nothing about grading when the queue is empty and nothing has been due yet', () => {

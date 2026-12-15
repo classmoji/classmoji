@@ -132,7 +132,7 @@ describe('generateAssistantWeekSummary', () => {
 
   it('says "all caught up" when the queue is empty but something has been due', () => {
     const { clauses } = generate([], [], [], true);
-    expect(clauses.some(c => text(c) === "You're all caught up on grading—nice job! ✨")).toBe(true);
+    expect(clauses.some(c => text(c) === "You're all caught up on grading — nice job! ✨")).toBe(true);
   });
 
   it('says nothing about grading when the queue is empty and nothing has been due yet', () => {

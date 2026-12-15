@@ -68,7 +68,7 @@ export const generateAssistantWeekSummary = (
     });
   } else if (hasPastDueAssignment && openRegradeRequests.length === 0) {
     candidates.push({
-      segments: [plain("You're all caught up on grading—nice job! ✨")],
+      segments: [plain("You're all caught up on grading — nice job! ✨")],
       chip: null,
     });
   }

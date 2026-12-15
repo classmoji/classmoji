@@ -103,7 +103,7 @@ export const generateStaffWeekSummary = (
     });
   } else if (hasPastDueAssignment && openRegradeRequests === 0) {
     candidates.push({
-      segments: [plain("You're all caught up on grading—nice job! ✨")],
+      segments: [plain("You're all caught up on grading — nice job! ✨")],
       chip: null,
     });
   }
@@ -113,7 +113,7 @@ export const generateStaffWeekSummary = (
     const n = unpublishedSoon.length;
     candidates.push({
       segments: [
-        plain('Heads up — '),
+        plain("Don't forget — "),
         strong(`${n} assignment${n === 1 ? '' : 's'}`),
         plain(` ${n === 1 ? 'is' : 'are'} due or set to open this week but `),
         strong(n === 1 ? "isn't" : "aren't"),
