@@ -1133,6 +1133,11 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         expect(await endLaunchSessions({ sessionId: `s-scope-${suite}-theirs-x` })).toEqual(one);
         expect(await endLaunchSessions({ token: `t-scope-${suite}-mine-y` })).toEqual(one);
         expect(await left()).toEqual(['mine-plain']);
+        // A session that is not a launch session is left alone, by id or token.
+        const none = [{ sessions: 0, users: 0 }];
+        expect(await endLaunchSessions({ sessionId: `s-scope-${suite}-mine-plain` })).toEqual(none);
+        expect(await endLaunchSessions({ token: `t-scope-${suite}-mine-plain` })).toEqual(none);
+        expect(await left()).toEqual(['mine-plain']);
         expect((await db.user.findUniqueOrThrow({ where: { id: mine.id } })).session_epoch).toBe(2);
         expect((await db.user.findUniqueOrThrow({ where: { id: theirs.id } })).session_epoch).toBe(
           1

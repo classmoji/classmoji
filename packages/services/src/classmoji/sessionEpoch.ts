@@ -58,7 +58,10 @@ export type LaunchSessionScope =
   | { classroomId: string; userId: string }
   /** Every launch session in the classroom (by the classroom or one of its course links). */
   | { classroomId: string }
-  /** One session, by its id or its token (one a launch, a sign-in or a read found ended). */
+  /**
+   * One launch session, by its id or its token (one a launch, a sign-in or a
+   * read found ended); a session that is not a launch session is left alone.
+   */
   | { sessionId: string }
   | { token: string }
   /** The sessions under these course links. */
@@ -73,8 +76,10 @@ function launchSessionWhere(scope: LaunchSessionScope): Prisma.Sql {
     return Prisma.sql`user_id = ${scope.userId} AND (${classroomSessions(scope.classroomId)})`;
   }
   if ('classroomId' in scope) return classroomSessions(scope.classroomId);
-  if ('sessionId' in scope) return Prisma.sql`id = ${scope.sessionId}`;
-  if ('token' in scope) return Prisma.sql`token = ${scope.token}`;
+  if ('sessionId' in scope) {
+    return Prisma.sql`id = ${scope.sessionId} AND lti_classroom_id IS NOT NULL`;
+  }
+  if ('token' in scope) return Prisma.sql`token = ${scope.token} AND lti_classroom_id IS NOT NULL`;
   if ('linkIds' in scope) {
     return Prisma.sql`lti_course_link_id = ANY(${[...scope.linkIds]}::text[])`;
   }
