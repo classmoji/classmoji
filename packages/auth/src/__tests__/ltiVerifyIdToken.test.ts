@@ -272,6 +272,32 @@ describe('the keys cache', () => {
     expect(fetchKeys).toHaveBeenCalledTimes(2);
   });
 
+  it('a fetch that finishes after a later one never replaces its keys', async () => {
+    const keysUrl = freshKeysUrl();
+    let releaseSlow!: () => void;
+    const slowGate = new Promise<void>(resolve => (releaseSlow = resolve));
+    let calls = 0;
+    const fetchKeys = vi.fn(async () => {
+      // The first fetch (for the older stamp) answers last.
+      if (++calls === 1) await slowGate;
+      return { keys: [keyA.jwk] };
+    });
+    const base = { issuer: ISS, keysUrl, clientId: CLIENT_ID, nonce: NONCE, fetchKeys };
+    const older = verifyIdToken({ ...base, stamp: STAMP, idToken: await token() });
+    // A platform edit after that fetch started: the next launch fetches again.
+    const edited = Date.now() + 60_000;
+    await verifyIdToken({ ...base, stamp: edited, idToken: await token() });
+    releaseSlow();
+    await older;
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+    // The edited platform's launches still use the later fetch, with no
+    // fetch of their own (the minute has not passed).
+    await expect(
+      verifyIdToken({ ...base, stamp: edited, idToken: await token() })
+    ).resolves.toBeDefined();
+    expect(fetchKeys).toHaveBeenCalledTimes(2);
+  });
+
   it('an unknown kid refetches once (a rotation is picked up), then waits out the minute', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-14T12:00:00Z'));

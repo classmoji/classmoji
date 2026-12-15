@@ -110,7 +110,10 @@ async function fetchKeys(keysUrl: string, stamp: number, fetcher: FetchKeys): Pr
     fetchedAt: Date.now(),
     freshFor,
   };
-  keysCache.set(keysUrl, entry);
+  // A fetch that finishes after a later one (started for a later edit) does
+  // not replace that one's keys.
+  const stored = keysCache.get(keysUrl);
+  if (!stored || stored.freshFor <= entry.freshFor) keysCache.set(keysUrl, entry);
   return entry;
 }
 
