@@ -91,6 +91,10 @@
   --chip-neutral-bg: #eef1f7;
   --chip-neutral-border: #d8dde8;
   --chip-neutral-ink: #5b6272;
+  /* A more visible neutral fill for dark mode, where --chip-neutral-bg reads
+     too close to --panel (the quiz chat's user message bubble). Light mode
+     keeps the plain fill, already legible there. */
+  --chip-neutral-bg-strong: var(--chip-neutral-bg);
 
   /* Flat page background (no gradients). */
   --bg-page: #fafaf9;
@@ -244,6 +248,7 @@ html[data-theme='dark'] {
   --chip-neutral-bg: #242839;
   --chip-neutral-border: #323648;
   --chip-neutral-ink: #a4a9b8;
+  --chip-neutral-bg-strong: var(--chip-neutral-border);
   /* Flat page background (no gradients). */
   --bg-page: #0a0d17;
   /* Same value as --panel-tint dark — eyeballed live against the other two
