@@ -273,9 +273,11 @@ model Session {
   sign_in_provider   String?
   // A confined launch session (LTI): the classroom and course link it
   // opened, the launching LMS user key, the test student's act-as field, and
-  // the account-link state's nonce. Null on every other session. Not
-  // better-auth additional fields, so they never reach a cookie or
-  // /get-session.
+  // the account-link state's nonce. Null on every other session. Read by
+  // better-auth as additional fields no request can set: the classroom and
+  // course link (the session's marker) are returned with the session; the
+  // key, act-as and nonce fields never are, so no cookie or /get-session
+  // carries them.
   lti_classroom_id   String?
   lti_course_link_id String?
   lti_user_key       String?
