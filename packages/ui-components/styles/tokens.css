@@ -262,9 +262,14 @@ html[data-theme='dark'] {
      picked on purpose, reusing an already-vetted dark value rather than
      inventing one. */
   --bg-page-over: #1c2030;
-  --accent-soft: #23204a;
-  --accent-soft-2: #2e2a5e;
-  --accent-ink: #b7b0ff;
+  /* Static fallback for the default accent (#21883d), matching what
+     useDarkMode.ts's deriveDarkTints computes at runtime: mix(hex, #000, .78),
+     mix(hex, #000, .65), mix(hex, #fff, .5). Used only before the Tweaks
+     bootstrap script / useEffect overwrite these inline; keep in sync if
+     DEFAULT_ACCENT changes. */
+  --accent-soft: #071e0d;
+  --accent-soft-2: #0c3015;
+  --accent-ink: #90c49e;
   --mint-bg: oklch(83.23% 0.184 133.5 / 18%);
   --mint-bord: oklch(83.23% 0.184 133.5 / 45%);
   --mint-ink: oklch(79.23% 0.195 133.5);
