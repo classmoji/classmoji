@@ -279,6 +279,10 @@ html[data-theme='dark'] {
   --amber-bg: oklch(75% 0.183 55.934 / 15%);
   --amber-bord: oklch(75% 0.183 55.934 / 45%);
   --amber-ink: oklch(83.7% 0.128 66.29);
+  /* Deliberately shaped differently than the light value above (a literal):
+     here --amber-bord is already the right strength for this fill, so this
+     reuses it rather than inventing a second dark literal. Not drift — the
+     light value has its own reason to stay a literal, stated there. */
   --amber-bg-strong: var(--amber-bord);
   --rose-bg: oklch(71.2% 0.194 13.428 / 13%);
   --rose-bord: oklch(71.2% 0.194 13.428 / 45%);

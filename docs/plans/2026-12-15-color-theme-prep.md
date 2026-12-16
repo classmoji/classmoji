@@ -55,7 +55,7 @@ color, not two.
 | Misc surfaces | `--nav-hover`, `--bar-track`, `--bg-page` | 3 |
 | Neutral chip hue | `--chip-neutral-bg/-border/-ink` | 3 |
 | 7 semantic hues + Teal | `--{mint,honey,amber,rose,indigo,orchid,teal}-{bg,bord,ink}` | 21 |
-| Amber's emphasized fill | `--amber-bg-strong` (light-only literal; dark is an alias — see Decisions) | 1 |
+| Amber's emphasized fill | `--amber-bg-strong` (light-only literal; dark is an alias — deliberately, see below) | 1 |
 | **Total** | | **49** |
 
 **Explicitly not counted as base** (derived): `--accent-hover/-soft/-soft-2/-ink`,
@@ -71,10 +71,15 @@ the 5 `--bg-0…3/-ink` surface aliases, `--shadow-sm/-md/-lg` (alias
   rays read against the button's own fill — arguably their own small base
   set, arguably a derived accommodation of accent/danger. Either reading
   only moves the final count by a few.
-- `--amber-bg-strong` is architecturally inconsistent with itself: a real
-  literal in light mode, a plain alias (`var(--amber-bord)`) in dark — same
-  token, two different "kinds" of value depending on mode. Counted once
-  above; worth resolving before a theme file has to represent it.
+- `--amber-bg-strong` is a real literal in light mode, a plain alias
+  (`var(--amber-bord)`) in dark — same token, two different "kinds" of
+  value depending on mode. Counted once above. **Resolved, 2026-12-16**:
+  not drift — there is no existing light-mode value this could alias onto
+  without changing the pixel (confirmed: `#ffebc2` matches nothing else in
+  `tokens.css`, and the light comment already states it's deliberately
+  kept distinct from `--amber-bg`'s paler value), so the asymmetry is
+  correct as-is. Documented with a comment next to the dark alias
+  (`tokens.css`) rather than changed.
 
 **Outside `tokens.css` entirely** (not counted in the 49, because they
 aren't part of the documented token system at all):
@@ -244,7 +249,11 @@ component-unification plan's own "Decisions needed before code" table:
 | **Should `antd.ts`/`antdDark.ts` be generated from `tokens.css`** at build time instead of hand-synced? | A second (future) palette doubles today's already-large hand-sync surface (497 lines); a generator removes the double-maintenance risk entirely, but is a bigger, separate piece of engineering. |
 | **Does `apps/pages`' duplicate hue copy need a lint/test guard?** | The stakes just rose from "one color could drift" to "a whole theme switch could silently not apply to apps/pages." |
 | **Bring antd's `colorWarning`/`colorError`/`colorInfo` into the token system, or leave them as antd's own stock defaults?** | They're currently outside `tokens.css` entirely — untouched by any theme swap either way, which may or may not be acceptable. |
-| **`--amber-bg-strong`'s mode inconsistency** (literal in light, alias in dark) | Small, but worth resolving before a theme file has to represent it one way or the other. |
+
+**Resolved, 2026-12-16**: `--amber-bg-strong`'s mode inconsistency (was in
+this table) — not drift, see Section A's entry for the reasoning. No code
+change needed beyond a comment explaining the asymmetry
+(`tokens.css`).
 
 ## F. What this branch actually changed
 
@@ -670,9 +679,16 @@ wire a picker into the Tweaks panel.
   unaddressed drift. The stack as a whole (#1226–#1230 plus this wrap-up)
   is prep only — it converges literal/duplicated colors onto the existing
   token layer; it does not build a theme-swap mechanism. The
-  Decisions-needed table (Section E) is unchanged and still blocks that
-  next phase; so does PR #1227's `package-lock.json` gap (needs a
-  maintainer to regenerate it before the stack can merge).
+  Decisions-needed table (Section E) still blocks that next phase, apart
+  from one row resolved below; so does PR #1227's `package-lock.json` gap
+  (needs a maintainer to regenerate it before the stack can merge).
+- **Follow-up correctness sweep, 2026-12-16**: re-checking this doc's own
+  claims against the current code rather than assuming they're still
+  accurate, since two branches' worth of later work can resolve something
+  this doc never got updated to reflect. `--amber-bg-strong`'s mode
+  inconsistency (Section E) is resolved this way — see Section A's entry;
+  `tokens.css` now carries a comment explaining the asymmetry instead of a
+  code change. The rest of Section E's rows are still being checked.
 
 ## Verification performed this branch
 
