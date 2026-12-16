@@ -156,7 +156,6 @@ function LegacyQuizTranscript({
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
         <QuizMessageList
           messages={displayMessages.map(m => ({ ...m, metadata: getMetadata(m.metadata) }))}
-          isDarkMode={isDarkMode}
           userLogin={userLogin}
           userImage={userImage}
           evaluationData={evaluationData}

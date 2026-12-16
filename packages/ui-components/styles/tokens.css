@@ -117,6 +117,9 @@
   --code-quote-border: #d0d7de;
   --code-quote-ink: inherit;
   --code-quote-inline-bg: #f0f2f5;
+  /* The quiz chat's inline-code text (its own red accent, not an alert):
+     identical meaning in both modes, just a different hex. */
+  --code-quote-inline-ink: #eb5757;
   /* QuestionCard's question body text — its own literal, not a match for
      any ink-N step. */
   --question-body-ink: #1f2937;
@@ -273,6 +276,7 @@ html[data-theme='dark'] {
   --code-quote-border: #30363d;
   --code-quote-ink: #e5e7eb;
   --code-quote-inline-bg: #374151;
+  --code-quote-inline-ink: #f87171;
   --question-body-ink: #e5e7eb;
   /* Flat page background (no gradients). */
   --bg-page: #0a0d17;

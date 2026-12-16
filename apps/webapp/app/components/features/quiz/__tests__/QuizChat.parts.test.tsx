@@ -186,7 +186,7 @@ describe('QuizTranscript — parts', () => {
         expect(html).toContain('Why does the header use flexbox?');
         expect(html).toContain('Let me ask about your header.');
         expect(html).not.toContain('A reworded question');
-        expect(html).toContain(theme === 'dark' ? '#1e3a5f' : '#e6f4ff');
+        expect(html).toContain('background-color:var(--indigo-bg)');
       });
 
       it('labels quoted code with its file and lines, above the code', () => {
@@ -208,7 +208,7 @@ describe('QuizTranscript — parts', () => {
         expect(label).toBeLessThan(html.indexOf('<pre'));
         expect(html).toContain('css/style.css');
         expect(html).toContain('lines 11–12, 15');
-        expect(html).toContain(theme === 'dark' ? 'color:#9ca3af' : 'color:#4b5563');
+        expect(html).toContain('color:var(--ink-2)');
       });
 
       it('names the one line of a one-line quote, and marks nothing for an edited quote', () => {
@@ -229,7 +229,7 @@ describe('QuizTranscript — parts', () => {
         expect(html).not.toContain('lines 13');
         expect(html).not.toContain('>edited<');
         expect(html).not.toContain('quiz-code-edited');
-        expect(html).toContain(theme === 'dark' ? 'color:#9ca3af' : 'color:#4b5563');
+        expect(html).toContain('color:var(--ink-2)');
       });
 
       it('shows a card without a source as before, with no label', () => {

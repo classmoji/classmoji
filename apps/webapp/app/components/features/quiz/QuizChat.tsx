@@ -52,7 +52,7 @@ import QuizSandbox, {
 } from './QuizSandbox';
 import CodeSubmissionCard from './CodeSubmissionCard';
 import { QuizResultSlotsFallback } from './QuizResultContext';
-import { NOTE_AVATAR_BG, NOTE_AVATAR_BORDER, INLINE_CODE_TEXT_CLASS } from './quizChatColors';
+import { NOTE_AVATAR_BG, NOTE_AVATAR_BORDER } from './quizChatColors';
 import {
   cardSandboxOf,
   hintSandboxesOf,
@@ -1101,8 +1101,8 @@ const markdownComponents = (isAssistant: boolean) => ({
       <code
         className={
           isAssistant
-            ? `rounded bg-chip-neutral-bg px-1.5 py-0.5 text-[0.9em] ${INLINE_CODE_TEXT_CLASS}`
-            : `rounded bg-panel px-1.5 py-0.5 text-[0.9em] ${INLINE_CODE_TEXT_CLASS}`
+            ? 'rounded bg-chip-neutral-bg px-1.5 py-0.5 text-[0.9em] text-[var(--code-quote-inline-ink)]'
+            : 'rounded bg-panel px-1.5 py-0.5 text-[0.9em] text-[var(--code-quote-inline-ink)]'
         }
       >
         {children}
@@ -1273,7 +1273,6 @@ const ClosingAcknowledgment = ({ text, spaced }: { text: string; spaced: boolean
 );
 
 interface PartContext {
-  isDarkMode: boolean;
   /** This part's message is the reply streaming now. */
   streaming: boolean;
   /** No button can be used: a turn is running, the attempt is complete, or read-only. */
@@ -1717,7 +1716,6 @@ export function QuizTranscript({
           furthestCard(cardsAtStart[index] ?? null, parts.slice(0, partAt));
         const ctx: PartContext = {
           cardAt,
-          isDarkMode,
           streaming: isStreamingThis,
           buttonsDisabled: busy || status === 'complete' || !onButton,
           liveOffer: live?.message === index && 'part' in live ? live.part : null,

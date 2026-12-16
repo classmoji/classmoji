@@ -30,12 +30,7 @@ import ProgressDivider from './ProgressDivider';
 import { QuizResultSlotsFallback } from './QuizResultContext';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
-import {
-  TOOL_ICON_COLORS,
-  NOTE_AVATAR_BG,
-  NOTE_AVATAR_BORDER,
-  INLINE_CODE_TEXT_COLOR,
-} from './quizChatColors';
+import { TOOL_ICON_COLORS, NOTE_AVATAR_BG, NOTE_AVATAR_BORDER } from './quizChatColors';
 
 const { Text } = Typography;
 
@@ -92,7 +87,6 @@ interface MarkdownElementProps {
 }
 
 const createMarkdownComponents = (
-  isDarkMode: boolean,
   isAssistant = true
 ): Record<string, React.ComponentType<any>> => ({
   pre: ({ children, ...props }: MarkdownElementProps) => (
@@ -143,13 +137,11 @@ const createMarkdownComponents = (
     // text. Each message's own bubble uses chip-neutral-bg (user) / panel
     // (assistant) — the inline-code chip here uses the other surface, so it
     // always reads against its own bubble.
-    const codeTextColor = isDarkMode ? INLINE_CODE_TEXT_COLOR.dark : INLINE_CODE_TEXT_COLOR.light;
-
     return (
       <code
         style={{
           backgroundColor: isAssistant ? 'var(--chip-neutral-bg)' : 'var(--panel)',
-          color: codeTextColor,
+          color: 'var(--code-quote-inline-ink)',
           padding: '2px 6px',
           borderRadius: '4px',
           fontFamily: '"Mona Sans Variable", "Mona Sans", sans-serif',
@@ -301,7 +293,7 @@ const renderExplorationSteps = (message: ChatMessage, isGitLab: boolean) => {
 // Render an assistant message with markdown. The quick-action markers
 // ([BUTTONS: …]) are stripped: this transcript is read-only, so nothing is
 // offered to press.
-const renderAssistantMessage = (messageContent: string, isDarkMode: boolean) => {
+const renderAssistantMessage = (messageContent: string) => {
   // First check for question card
   const { hasQuestionCard, questionData, preamble, remainingContent } =
     parseQuestionCard(messageContent);
@@ -317,7 +309,7 @@ const renderAssistantMessage = (messageContent: string, isDarkMode: boolean) => 
       {preamble && (
         <ReactMarkdown
           rehypePlugins={[rehypeHighlight]}
-          components={createMarkdownComponents(isDarkMode, true)}
+          components={createMarkdownComponents(true)}
         >
           {preamble}
         </ReactMarkdown>
@@ -330,7 +322,7 @@ const renderAssistantMessage = (messageContent: string, isDarkMode: boolean) => 
       {cleanContent && !hasQuestionCard && (
         <ReactMarkdown
           rehypePlugins={[rehypeHighlight]}
-          components={createMarkdownComponents(isDarkMode, true)}
+          components={createMarkdownComponents(true)}
         >
           {cleanContent}
         </ReactMarkdown>
@@ -340,11 +332,11 @@ const renderAssistantMessage = (messageContent: string, isDarkMode: boolean) => 
 };
 
 // Render user message with markdown (disable auto-linking)
-const renderUserMessage = (messageContent: string, isDarkMode: boolean) => {
+const renderUserMessage = (messageContent: string) => {
   return (
     <ReactMarkdown
       rehypePlugins={[rehypeHighlight]}
-      components={createMarkdownComponents(isDarkMode, false)}
+      components={createMarkdownComponents(false)}
       disallowedElements={['a']}
       unwrapDisallowed={true}
     >
@@ -355,7 +347,6 @@ const renderUserMessage = (messageContent: string, isDarkMode: boolean) => {
 
 interface QuizMessageListProps {
   messages?: ChatMessage[];
-  isDarkMode?: boolean;
   userLogin?: string | null;
   userImage?: string | null;
   evaluationData?: EvaluationData | null;
@@ -369,7 +360,6 @@ interface QuizMessageListProps {
  */
 const QuizMessageList = ({
   messages = [],
-  isDarkMode = false,
   userLogin = null,
   userImage = null,
   evaluationData = null,
@@ -489,12 +479,7 @@ const QuizMessageList = ({
             style={{
               maxWidth: '70%',
               minWidth: 'fit-content',
-              backgroundColor:
-                role === 'USER'
-                  ? isDarkMode
-                    ? 'var(--chip-neutral-bg-strong)'
-                    : 'var(--chip-neutral-bg)'
-                  : 'var(--panel)',
+              backgroundColor: role === 'USER' ? 'var(--chip-neutral-bg-strong)' : 'var(--panel)',
               padding: '12px 16px',
               borderRadius: '8px',
               border: role === 'ASSISTANT' ? '1px solid var(--line)' : 'none',
@@ -502,8 +487,8 @@ const QuizMessageList = ({
             }}
           >
             {role === 'ASSISTANT'
-              ? renderAssistantMessage(messageContent, isDarkMode)
-              : renderUserMessage(message.content, isDarkMode)}
+              ? renderAssistantMessage(messageContent)
+              : renderUserMessage(message.content)}
           </div>
           {role === 'USER' &&
             (userLogin ? (
