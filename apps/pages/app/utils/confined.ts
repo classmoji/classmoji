@@ -26,19 +26,31 @@ export interface ReaderConfinement {
   embedded?: boolean;
   /** The origins its course link's platform frames Classmoji under. */
   frameOrigins?: string[];
+  /** Its links to our hosts stay in the LMS's frame (`ConfinedSessionInfo.linksStayInFrame`). */
+  linksStayInFrame?: boolean;
 }
 
 /** The confinement a session result carries, or null for a full session or none. */
 export function confinementOf(authData: unknown): ReaderConfinement | null {
   const confined = (authData as { confined?: unknown } | null | undefined)?.confined as
-    | { classroomId?: unknown; embedded?: unknown; frameOrigins?: unknown }
+    | {
+        classroomId?: unknown;
+        embedded?: unknown;
+        frameOrigins?: unknown;
+        linksStayInFrame?: unknown;
+      }
     | null
     | undefined;
   if (!confined || typeof confined.classroomId !== 'string' || !confined.classroomId) return null;
   const frameOrigins = Array.isArray(confined.frameOrigins)
     ? confined.frameOrigins.filter((o): o is string => typeof o === 'string')
     : [];
-  return { classroomId: confined.classroomId, embedded: confined.embedded === true, frameOrigins };
+  return {
+    classroomId: confined.classroomId,
+    embedded: confined.embedded === true,
+    frameOrigins,
+    linksStayInFrame: confined.linksStayInFrame === true,
+  };
 }
 
 /**

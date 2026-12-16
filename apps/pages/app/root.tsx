@@ -32,8 +32,8 @@ import { isImpersonatedSession } from '~/utils/pageSections.server.ts';
 import { confinementOf, sessionInClassroom, type ReaderConfinement } from '~/utils/confined.ts';
 import {
   allowConfinedFrame,
-  frameAncestorsContext,
   frameAncestorsMiddleware,
+  keepInFrameContext,
 } from '~/utils/frameAncestors.server.ts';
 import { ownHostOrigins } from '@classmoji/utils/lti-frame';
 import { keepOwnLinksInFrame } from '@classmoji/utils/lti-keep-in-frame';
@@ -318,8 +318,9 @@ export const loader = async (args: RootArgs) => {
   return {
     ...result,
     sentry: sentryBrowserConfig(process.env),
-    // A confined session's page: inside a frame, our own hosts open in it.
-    keepInFrame: args.context?.get(frameAncestorsContext) ? ownHostOrigins() : null,
+    // A partitioned confined session's page: inside a frame, our own hosts
+    // open in it (a new tab would be signed out).
+    keepInFrame: args.context?.get(keepInFrameContext) ? ownHostOrigins() : null,
   };
 };
 

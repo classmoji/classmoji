@@ -262,8 +262,9 @@ const loadConfinedRoot = async (
     embedded: confined.embedded,
     // A launch session: no account tours (their endpoints refuse it).
     confined: true as const,
-    // Inside a frame, links to our own hosts open in it (keepOwnLinksInFrame).
-    keepInFrame: ownHostOrigins(),
+    // Inside a partitioned frame, links to our own hosts open in it
+    // (keepOwnLinksInFrame): a new tab would be signed out.
+    keepInFrame: confined.linksStayInFrame ? ownHostOrigins() : null,
   };
 };
 

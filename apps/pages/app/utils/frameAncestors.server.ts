@@ -17,6 +17,9 @@ import { confinementOf } from '~/utils/confined.ts';
 /** The `frame-ancestors` sources the root loader allowed this request, or null (unchanged). */
 export const frameAncestorsContext = createContext<string[] | null>(null);
 
+/** Whether the root loader found a confined session whose links stay in the frame. */
+export const keepInFrameContext = createContext<boolean>(false);
+
 /**
  * For a response a confined session is served: only its platform and our own
  * hosts may frame it. Answers `authData` unchanged, so a read can pass
@@ -32,6 +35,7 @@ export function allowConfinedFrame<T>(
       frameAncestorsContext,
       confinedFrameSources(confined.frameOrigins ?? [])
     );
+    (context as RouterContextProvider).set(keepInFrameContext, confined.linksStayInFrame === true);
   }
   return authData;
 }

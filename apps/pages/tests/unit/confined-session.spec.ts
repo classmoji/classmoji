@@ -44,6 +44,8 @@ type Fakes = {
   page: { classroom_id: string; is_public: boolean; is_draft: boolean } | null;
   /** The confined session's platform frame origins. */
   frameOrigins: string[];
+  /** Whether its links stay in the frame (a Canvas session). */
+  linksStayInFrame: boolean;
 };
 const fakes: Fakes = {
   confinedTo: X,
@@ -56,6 +58,7 @@ const fakes: Fakes = {
   sharedRole: null,
   page: null,
   frameOrigins: [],
+  linksStayInFrame: true,
 };
 const g = globalThis as unknown as {
   __confinedFakes: Fakes;
@@ -75,6 +78,7 @@ test.beforeEach(() => {
   fakes.sharedRole = null;
   fakes.page = null;
   fakes.frameOrigins = [];
+  fakes.linksStayInFrame = true;
 });
 
 /** A session reader that admits the confined session only when asked to. */
@@ -88,7 +92,12 @@ export const getAuthSession = async (_request, options) => {
     userId: '${USER}',
     session: { session: {} },
     confined: f().confinedTo
-      ? { classroomId: f().confinedTo, embedded: false, frameOrigins: f().frameOrigins }
+      ? {
+          classroomId: f().confinedTo,
+          embedded: false,
+          frameOrigins: f().frameOrigins,
+          linksStayInFrame: f().linksStayInFrame,
+        }
       : null,
   };
 };`;
@@ -105,16 +114,19 @@ const rowsFor = where => {
 
 test.describe('the helpers', () => {
   test('confinementOf reads a session result’s confinement, and nothing else', () => {
-    expect(confinementOf({ confined: { classroomId: X, embedded: true } })).toEqual({
-      classroomId: X,
-      embedded: true,
-      frameOrigins: [],
-    });
+    expect(
+      confinementOf({ confined: { classroomId: X, embedded: true, linksStayInFrame: true } })
+    ).toEqual({ classroomId: X, embedded: true, frameOrigins: [], linksStayInFrame: true });
     expect(
       confinementOf({
         confined: { classroomId: X, frameOrigins: ['https://www.coursera.org', 7], other: 'x' },
       })
-    ).toEqual({ classroomId: X, embedded: false, frameOrigins: ['https://www.coursera.org'] });
+    ).toEqual({
+      classroomId: X,
+      embedded: false,
+      frameOrigins: ['https://www.coursera.org'],
+      linksStayInFrame: false,
+    });
     expect(confinementOf({ confined: null })).toBeNull();
     expect(confinementOf({ userId: USER })).toBeNull();
     expect(confinementOf(null)).toBeNull();
@@ -251,7 +263,7 @@ export const findClassroomRole = async args => {
     expect(fakes.roleCalls).toEqual([
       expect.objectContaining({
         classroomId: X,
-        confined: { classroomId: X, embedded: false, frameOrigins: [] },
+        confined: { classroomId: X, embedded: false, frameOrigins: [], linksStayInFrame: true },
       }),
     ]);
   });
@@ -510,6 +522,10 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
       expect(await loadIn('/intro/page-1')).toMatchObject({
         keepInFrame: ['http://localhost:3000', 'http://localhost:7100', 'http://localhost:6500'],
       });
+      // A Coursera session's new tabs keep it: nothing kept in the frame.
+      fakes.linksStayInFrame = false;
+      expect(await loadIn('/intro/page-1')).toMatchObject({ keepInFrame: null });
+      fakes.linksStayInFrame = true;
       fakes.confinedTo = null;
       expect(await loadIn('/intro/page-1')).toMatchObject({ keepInFrame: null });
     });

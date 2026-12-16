@@ -257,7 +257,12 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
     expect(done.status).toBe(302);
     const [login, posted] = framed;
     const crossSitePartitioned = (entry: string | undefined) =>
-      Boolean(entry && /; SameSite=None/.test(entry) && /; Secure/.test(entry) && /; Partitioned/.test(entry));
+      Boolean(
+        entry &&
+        /; SameSite=None/.test(entry) &&
+        /; Secure/.test(entry) &&
+        /; Partitioned/.test(entry)
+      );
     const state = login!.headers.getSetCookie().filter(entry => !/;\s*max-age=0/i.test(entry));
     expect(state).toHaveLength(1);
     expect(crossSitePartitioned(state[0])).toBe(true);
@@ -335,12 +340,15 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
         { allowConfined: true }
       );
     expect((await read())?.confined?.frameOrigins).toEqual([]);
+    expect((await read())?.confined?.linksStayInFrame).toBe(false);
     await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'coursera' } });
     try {
       expect((await read())?.confined?.frameOrigins).toEqual([
         'https://www.coursera.org',
         'https://d10o6em2qtnr4q.cloudfront.net',
       ]);
+      // Coursera's session is not partitioned: its new tabs keep it.
+      expect((await read())?.confined?.linksStayInFrame).toBe(false);
     } finally {
       await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'other' } });
     }
@@ -356,6 +364,8 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
     });
     try {
       expect((await read())?.confined?.frameOrigins).toEqual(['https://school-a.instructure.com']);
+      // Canvas partitions a framed launch's session: its links stay in the frame.
+      expect((await read())?.confined?.linksStayInFrame).toBe(true);
     } finally {
       await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'other' } });
       await db.ltiInstall.update({ where: { id: ids.install }, data: before });

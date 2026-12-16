@@ -1941,6 +1941,14 @@ export interface ConfinedSessionInfo {
   embedded: boolean;
   /** The origins its course link's platform frames Classmoji under (`platformFrameOrigins`). */
   frameOrigins: string[];
+  /**
+   * Its platform partitions a framed launch's cookies (Canvas: launched in its
+   * frame, the session lives only under Canvas's site), so a new tab of ours
+   * is signed out and its links to our hosts stay in the frame
+   * (`keepOwnLinksInFrame`). A Coursera session's cookies are not
+   * partitioned: its new tabs keep it.
+   */
+  linksStayInFrame: boolean;
   /** Its user is a launch-only account (else a Classmoji account linked in a Classmoji-accounts classroom). */
   launchOnly: boolean;
 }
@@ -2060,6 +2068,7 @@ export async function liveConfinedSession(
     userKey: row.lti_user_key,
     embedded: link.embedded,
     frameOrigins: platformFrameOrigins(link.platform, link.install),
+    linksStayInFrame: link.platform.kind === 'canvas',
     launchOnly,
   };
 }
