@@ -478,20 +478,64 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
       );
     });
 
-    test('a page of Y, private or public: framing left as it is', async () => {
+    const OWN_HOSTS =
+      "frame-ancestors 'self' http://localhost:3000 http://localhost:7100 http://localhost:6500";
+
+    test('a page of Y, private or public: our own hosts only, never its platform', async () => {
       fakes.frameOrigins = COURSERA;
       fakes.page = { classroom_id: Y, is_public: false, is_draft: false };
-      expect(policy(await respond('/other/page-1'))).toBeNull();
+      expect(policy(await respond('/other/page-1'))).toBe(OWN_HOSTS);
       fakes.page = { classroom_id: Y, is_public: true, is_draft: false };
-      expect(policy(await respond('/other/page-1'))).toBeNull();
+      expect(policy(await respond('/other/page-1'))).toBe(OWN_HOSTS);
     });
 
-    test('a full session: framing left as it is (the webapp frames the reader)', async () => {
+    test('a full session: our own hosts (the webapp docks the reader and the editor)', async () => {
       fakes.confinedTo = null;
       fakes.page = { classroom_id: X, is_public: false, is_draft: false };
       const res = await respond('/intro/page-1');
-      expect(policy(res)).toBeNull();
+      expect(policy(res)).toBe(OWN_HOSTS);
       expect(res.headers.has('X-Frame-Options')).toBe(false);
+    });
+
+    test('the class site and _render/page keep the framing their routes name', async () => {
+      const { frameAncestorsMiddleware } = await import('~/utils/frameAncestors.server.ts');
+      const { RouterContextProvider } = await import('react-router');
+      for (const path of ['/_site/cs52/syllabus', '/_render/page/p1']) {
+        const res = await frameAncestorsMiddleware(
+          { ...routerArgs(`http://localhost${path}`), context: new RouterContextProvider() },
+          async () => new Response('site')
+        );
+        expect(policy(res as Response)).toBeNull();
+      }
+    });
+
+    test('a document the middleware never ran for (no route matched): our own hosts', async () => {
+      const { documentFrameAncestors, frameAncestorsContext } = await import(
+        '~/utils/frameAncestors.server.ts'
+      );
+      const { RouterContextProvider } = await import('react-router');
+      const plain = new Headers();
+      documentFrameAncestors(
+        new Request('http://localhost/nowhere'),
+        plain,
+        new RouterContextProvider()
+      );
+      expect(plain.get('Content-Security-Policy')).toBe(OWN_HOSTS);
+      // A confined document's own list wins over the default.
+      const context = new RouterContextProvider();
+      context.set(frameAncestorsContext, ["'self'", ...COURSERA]);
+      const confined = new Headers();
+      documentFrameAncestors(new Request('http://localhost/intro/page-1'), confined, context);
+      expect(confined.get('Content-Security-Policy')).toBe(
+        `frame-ancestors 'self' ${COURSERA.join(' ')}`
+      );
+      const site = new Headers();
+      documentFrameAncestors(
+        new Request('http://localhost/_site/cs52'),
+        site,
+        new RouterContextProvider()
+      );
+      expect(site.get('Content-Security-Policy')).toBeNull();
     });
   });
 });
