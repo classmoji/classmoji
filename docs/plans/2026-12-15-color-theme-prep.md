@@ -246,9 +246,38 @@ component-unification plan's own "Decisions needed before code" table:
 | --- | --- |
 | **What a theme actually swaps** — accent + neutrals only (today's Tweaks panel, widened), or the full 21-value hue system too? | Changes what "base color count" needs to mean for an eventual theme-file shape, and how much of Section C's migration backlog is actually in scope. |
 | **Is `apps/admin`'s gray override the *mechanism*?** | Structurally it's already "a `:root`/`html.dark` block overriding a named token subset" — arguably a working preview of what a theme file would look like, not just an admin-specific exception. Worth deciding whether to build on that shape directly. |
-| **Should `antd.ts`/`antdDark.ts` be generated from `tokens.css`** at build time instead of hand-synced? | A second (future) palette doubles today's already-large hand-sync surface (497 lines); a generator removes the double-maintenance risk entirely, but is a bigger, separate piece of engineering. |
-| **Does `apps/pages`' duplicate hue copy need a lint/test guard?** | The stakes just rose from "one color could drift" to "a whole theme switch could silently not apply to apps/pages." |
-| **Bring antd's `colorWarning`/`colorError`/`colorInfo` into the token system, or leave them as antd's own stock defaults?** | They're currently outside `tokens.css` entirely — untouched by any theme swap either way, which may or may not be acceptable. |
+
+**Resolved, 2026-12-16** (correctness sweep against current code — these
+three rows had either already been decided by a later branch without this
+table catching up, or were never an accurate premise to begin with):
+
+- **`antd.ts`/`antdDark.ts` generated from `tokens.css`, or hand-synced?**
+  Already decided, in PR #1229 (Section G item 6): hand-synced stays,
+  rejected a build-time generator "for this scope" (real tooling exists for
+  parts of it, but it's a lot of new machinery for 5 rarely-changing
+  values). Not open.
+- **antd's `colorWarning`/`colorError`/`colorInfo`**: already brought into
+  the token system, also in PR #1229. `apps/webapp/app/config/antd.ts` and
+  `antdDark.ts` set them to literal hex annotated as mirroring
+  `--amber-ink`/`--danger`/`--indigo-ink` (literal, not `var()`, because
+  antd's internal color-ramp derivation silently breaks on a CSS variable
+  string — confirmed live and in antd's own RFC), drift-guarded against
+  `tokens.css` by `antdSeedColors.test.ts`. Not outside the token system.
+- **`apps/pages`' "duplicate hue copy"**: the premise doesn't hold up.
+  Checked directly: `apps/pages` has no hue-copy at all —
+  `SectionActivityChip.tsx` imports `CATEGORICAL_HEX`/`categoricalHue`
+  straight from `@classmoji/utils`, no local literals. The actual "own
+  literal values" case `chore/ui-color-categorical-palette` (Section G item
+  4) describes is `apps/slides`' `PLACEHOLDER_ACCENTS`
+  (`app/routes/_index/route.tsx`) — and that's a *deliberately distinct*
+  Tailwind-class palette for classroom-card placeholders (its own comment
+  explains why), reusing only the shared hash function
+  (`categoricalIndex`), not a drifting copy of the categorical hues. A
+  theme swap not reaching it isn't a bug; it was never meant to track the
+  hue system. No guard needed — this was a mix-up between two different
+  hand-copy surfaces (this one, and `shared-token-copy.spec.ts`'s actual
+  target: the `blocknote-overrides.css`/`tailwind.css` ink/line/indigo
+  copy, which that test does guard).
 
 **Resolved, 2026-12-16**: `--amber-bg-strong`'s mode inconsistency (was in
 this table) — not drift, see Section A's entry for the reasoning. No code
@@ -679,16 +708,33 @@ wire a picker into the Tweaks panel.
   unaddressed drift. The stack as a whole (#1226–#1230 plus this wrap-up)
   is prep only — it converges literal/duplicated colors onto the existing
   token layer; it does not build a theme-swap mechanism. The
-  Decisions-needed table (Section E) still blocks that next phase, apart
-  from one row resolved below; so does PR #1227's `package-lock.json` gap
+  Decisions-needed table (Section E) blocks that next phase, apart from
+  three rows resolved below; so does PR #1227's `package-lock.json` gap
   (needs a maintainer to regenerate it before the stack can merge).
-- **Follow-up correctness sweep, 2026-12-16**: re-checking this doc's own
+- **Follow-up correctness sweep, 2026-12-16**: re-checked this doc's own
   claims against the current code rather than assuming they're still
-  accurate, since two branches' worth of later work can resolve something
-  this doc never got updated to reflect. `--amber-bg-strong`'s mode
-  inconsistency (Section E) is resolved this way — see Section A's entry;
-  `tokens.css` now carries a comment explaining the asymmetry instead of a
-  code change. The rest of Section E's rows are still being checked.
+  accurate, since multiple branches' worth of later work had resolved
+  three of Section E's five rows without this table catching up:
+  `--amber-bg-strong`'s mode inconsistency (not drift, see Section A),
+  the antd generator-vs-hand-sync decision (already made, PR #1229), and
+  antd's `colorWarning`/`colorError`/`colorInfo` (already brought into the
+  token system, same PR). A fourth row's premise was simply wrong —
+  `apps/pages` has no "duplicate hue copy" at all; the actual case
+  (`apps/slides`' `PLACEHOLDER_ACCENTS`) is a deliberately separate
+  palette, not a drifting copy of anything. All four corrected in Section
+  E; only two rows are now genuinely open.
+- **Also found by the claim-against-code review lens**: this branch's own
+  PR description overclaimed in two places, now fixed in the PR body (not
+  this doc, since the PR body isn't duplicated here). The "3 unreconciled
+  quiz 'elevated surface' backgrounds" item had actually missed 2 sibling
+  instances of the identical pattern
+  (`admin.$class.quizzes.form/route.tsx`,
+  `admin.$class.quizzes_.$quizId.attempt.$attemptId/route.tsx`) —
+  converted those too, so the real, now-complete count is 5. The "5
+  hand-typed copies" of the amber warning-banner combo was a miscount: 4
+  full bg/border/text copies plus 1 separate bare-text occurrence, all
+  already converted — the work was complete, only the description's
+  count was off.
 
 ## Verification performed this branch
 
