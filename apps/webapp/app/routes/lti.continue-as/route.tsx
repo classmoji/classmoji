@@ -26,8 +26,6 @@ export const headers = () => ({
   'Cache-Control': 'no-store',
   'X-Robots-Tag': 'noindex',
   'Referrer-Policy': 'no-referrer',
-  'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "frame-ancestors 'none'",
 });
 
 export const meta = () => [{ title: 'Continue | Classmoji' }];

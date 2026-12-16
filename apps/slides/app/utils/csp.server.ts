@@ -22,6 +22,7 @@
 import { createHash } from 'node:crypto';
 import { resolveCollabUrls } from '@classmoji/collab/env';
 import { GENERATED_DOC_SCRIPT_HASHES } from '@classmoji/services/slides';
+import { frameAncestorsSources } from '@classmoji/utils/lti-frame';
 import { sentryTunnelOrigin } from '@classmoji/utils/sentry';
 
 type Env = Record<string, string | undefined>;
@@ -133,7 +134,7 @@ export function appContentSecurityPolicy({
   ];
   if (framedBySelfOnly(url)) entries.push(['frame-ancestors', ["'self'"]]);
   else if (frameAncestors) {
-    entries.push(['frame-ancestors', frameAncestors.length ? [...frameAncestors] : ["'none'"]]);
+    entries.push(['frame-ancestors', frameAncestorsSources(frameAncestors)]);
   }
   return directives(entries);
 }

@@ -88,9 +88,13 @@ export function ownHostOrigins(env: Record<string, string | undefined> = process
     .filter((o): o is string => o !== null);
 }
 
+/** `frame-ancestors`' source list for `sources`: `'none'` when there are none. */
+export const frameAncestorsSources = (sources: readonly string[]): string[] =>
+  sources.length > 0 ? [...sources] : ["'none'"];
+
 /** The `frame-ancestors` directive for `sources`; `'none'` when there are none. */
 export function frameAncestorsDirective(sources: readonly string[]): string {
-  return `frame-ancestors ${sources.length > 0 ? sources.join(' ') : "'none'"}`;
+  return `frame-ancestors ${frameAncestorsSources(sources).join(' ')}`;
 }
 
 /** Whether a Content-Security-Policy value already names `frame-ancestors`. */

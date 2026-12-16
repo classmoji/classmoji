@@ -5,7 +5,7 @@
  *     its own pairing: the classroom, key and session are the session's,
  *     whatever the body says;
  *   - refused under View as and for an account an LMS launch made;
- *   - signs the browser out and lands on the notice; never framed.
+ *   - signs the browser out and lands on the notice.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -87,8 +87,6 @@ describe('POST /lti/report', () => {
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toBe('/lti/notice?reason=reported');
     expect(response.headers.getSetCookie()).toHaveLength(2);
-    expect(response.headers.get('x-frame-options')).toBe('DENY');
-    expect(response.headers.get('content-security-policy')).toBe("frame-ancestors 'none'");
   });
 
   it('refuses a POST from another site, reading nothing', async () => {
@@ -153,9 +151,9 @@ describe('POST /lti/report', () => {
     expect(mocks.signOut).not.toHaveBeenCalled();
   });
 
-  it('does nothing on GET, and is never framed', async () => {
+  it('does nothing on GET, and is never cached', async () => {
     const response = await loader();
     expect(response.status).toBe(405);
-    expect((headers as () => Record<string, string>)()['X-Frame-Options']).toBe('DENY');
+    expect((headers as () => Record<string, string>)()['Cache-Control']).toBe('no-store');
   });
 });

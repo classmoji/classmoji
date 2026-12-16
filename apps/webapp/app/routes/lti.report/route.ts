@@ -3,8 +3,8 @@ import { redirect } from 'react-router';
 import { auth, getAuthSession } from '@classmoji/auth/server';
 import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import * as ltiPairing from '@classmoji/services/lti-pairing';
+import { sameOriginPost } from '@classmoji/auth/lti';
 import type { Route } from './+types/route';
-import { fromThisSite } from './fromThisSite.server';
 
 /**
  * POST /lti/report — the learner's "This isn't my account" from the account
@@ -21,7 +21,8 @@ import { fromThisSite } from './fromThisSite.server';
  *
  * Bound to this browser: a POST from this site only (its `Origin`, or
  * `Sec-Fetch-Site: same-origin`), so another site cannot report for a learner
- * whose launch cookie it would carry. Never framed, never under View as. A
+ * whose launch cookie it would carry (`sameOriginPost`). Never framed (the
+ * root middleware), never under View as. A
  * GET does nothing.
  */
 
@@ -29,8 +30,6 @@ const HEADERS = {
   'Cache-Control': 'no-store',
   'X-Robots-Tag': 'noindex',
   'Referrer-Policy': 'no-referrer',
-  'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "frame-ancestors 'none'",
 };
 
 export const headers = () => HEADERS;
@@ -42,7 +41,7 @@ export const loader = () => refused(405, 'Method not allowed');
 
 export const action = async ({ request }: Route.ActionArgs) => {
   if (request.method !== 'POST') return refused(405, 'Method not allowed');
-  if (!fromThisSite(request)) return refused(403, 'Forbidden');
+  if (!sameOriginPost(request)) return refused(403, 'Forbidden');
 
   const session = await getAuthSession(request, { allowConfined: true });
   const confined = session?.confined;
