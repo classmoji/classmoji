@@ -1249,7 +1249,7 @@ function OwnResponsesList({
               </span>
               <span className="text-gray-500 dark:text-gray-400">
                 <LocalTime iso={response.submittedAt} />
-                <span className="ml-3 text-blue-600 dark:text-blue-400">View</span>
+                <span className="ml-3 text-primary">View</span>
               </span>
             </Link>
           </li>
@@ -1432,7 +1432,7 @@ function ClassroomFill({ data }: { data: ClassroomFillData }) {
         <FormHeader title={data.form.title} description={data.form.description} />
         <Link
           to={location.pathname}
-          className="mb-5 inline-block text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
+          className="mb-5 inline-block text-sm font-medium text-primary hover:underline"
         >
           ← Back to the form
         </Link>
@@ -2054,7 +2054,7 @@ export default function FormFill() {
                     { method: 'post', encType: 'application/json' }
                   )
                 }
-                className="text-sm font-medium text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-400"
+                className="text-sm font-medium text-primary hover:underline disabled:opacity-50"
               >
                 {resendReady ? 'Try that address again' : `Try again in ${resendIn}s`}
               </button>
@@ -2141,7 +2141,7 @@ export default function FormFill() {
                 setCorrecting(true);
                 setSentTo(null);
               }}
-              className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
+              className="text-sm font-medium text-primary hover:underline"
             >
               Wrong address? Change it
             </button>
@@ -2271,7 +2271,7 @@ export default function FormFill() {
         <div
           role="status"
           data-testid="forms-link-sent"
-          className="mb-6 rounded-md border border-blue-200 bg-blue-50 px-3 py-2.5 text-sm text-blue-900 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200"
+          className="mb-6 rounded-md border border-[var(--alert-info-border)] bg-[var(--alert-info-bg)] px-3 py-2.5 text-sm text-[var(--alert-info-text)]"
         >
           Check <strong className="font-semibold">{linkSent.email}</strong> for a verification link.
           Clicking it now means you are done as soon as you submit — and it is also how you open
