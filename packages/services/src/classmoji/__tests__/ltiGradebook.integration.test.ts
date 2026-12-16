@@ -57,7 +57,12 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
   const { sealPrivateJwk } = await import('../ltiToolKeySeal.ts');
   const db = getPrisma();
   const suite = `gb${randomBytes(4).toString('hex')}`;
-  const made = { users: [] as string[], platforms: [] as string[], org: '', toolKey: '' };
+  const made = {
+    users: [] as string[],
+    platforms: [] as string[],
+    org: '',
+    toolKey: '',
+  };
   let serial = 0;
   const next = () => `${suite}-${++serial}`;
 
@@ -65,7 +70,12 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
 
   const user = async (
     tag: string,
-    over: { name?: string; email?: string; verified?: boolean; launchOnly?: boolean } = {}
+    over: {
+      name?: string;
+      email?: string;
+      verified?: boolean;
+      launchOnly?: boolean;
+    } = {}
   ) => {
     const row = await db.user.create({
       data: {
@@ -99,7 +109,11 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
 
   /** A classroom with an OWNER, a module and a Canvas course link (approved, on). */
   async function course(
-    over: { accounts?: 'classmoji' | 'lms_only'; gradebook?: boolean; kind?: 'canvas' | 'other' } = {}
+    over: {
+      accounts?: 'classmoji' | 'lms_only';
+      gradebook?: boolean;
+      kind?: 'canvas' | 'other';
+    } = {}
   ): Promise<Course> {
     const tag = next();
     const classroomId = (
@@ -116,8 +130,11 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
     ).id;
     const ownerId = await user(`owner-${tag}`);
     await enrol(classroomId, ownerId, 'OWNER');
-    const moduleId = (await db.module.create({ data: { classroom_id: classroomId, title: tag } }))
-      .id;
+    const moduleId = (
+      await db.module.create({
+        data: { classroom_id: classroomId, title: tag },
+      })
+    ).id;
     const origin = `https://${tag}.lms.example.com`;
     const platform = await db.ltiPlatform.create({
       data: {
@@ -189,7 +206,11 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
     const quiz =
       type === 'QUIZ'
         ? await db.quiz.create({
-            data: { classroom_id: c.classroomId, name: `quiz-${tag}`, rubric_prompt: 'r' },
+            data: {
+              classroom_id: c.classroomId,
+              name: `quiz-${tag}`,
+              rubric_prompt: 'r',
+            },
           })
         : null;
     const form =
@@ -223,10 +244,18 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
   /** Pair `userId` with `sub` in `c`'s classroom, as a launch does. */
   const pairWith = async (c: Course, userId: string, sub: string) => {
     await db.ltiClassroomIdentity.create({
-      data: { classroom_id: c.classroomId, user_id: userId, user_key: keyOf(c, sub) },
+      data: {
+        classroom_id: c.classroomId,
+        user_id: userId,
+        user_key: keyOf(c, sub),
+      },
     });
     await db.ltiCourseIdentity.create({
-      data: { course_link_id: c.linkId, user_id: userId, user_key: keyOf(c, sub) },
+      data: {
+        course_link_id: c.linkId,
+        user_id: userId,
+        user_key: keyOf(c, sub),
+      },
     });
   };
 
@@ -264,14 +293,19 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
           200,
           { id: url.toString(), members: lms.members },
           lms.brokenSecondPage
-            ? { link: `<${c.origin}/api/lti/courses/1/names_and_roles?page=2>; rel="next"` }
+            ? {
+                link: `<${c.origin}/api/lti/courses/1/names_and_roles?page=2>; rel="next"`,
+              }
             : {}
         );
       }
       if (url.pathname.endsWith('/line_items')) {
         if (init.method === 'POST') {
           const body = JSON.parse(init.body!);
-          const item = { id: `${c.origin}/api/lti/courses/1/line_items/${next()}`, ...body };
+          const item = {
+            id: `${c.origin}/api/lti/courses/1/line_items/${next()}`,
+            ...body,
+          };
           lms.items.push(item);
           lms.posts.push(body);
           return answer(201, item);
@@ -311,9 +345,14 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
     tool: 'test:gradebook',
   });
   const rosterRows = (c: Course) =>
-    db.ltiRosterMember.findMany({ where: { course_link_id: c.linkId }, orderBy: { user_key: 'asc' } });
+    db.ltiRosterMember.findMany({
+      where: { course_link_id: c.linkId },
+      orderBy: { user_key: 'asc' },
+    });
   const columnTargets = (c: Course) =>
-    db.ltiGradeTarget.findMany({ where: { course_link_id: c.linkId, column_id: { not: null } } });
+    db.ltiGradeTarget.findMany({
+      where: { course_link_id: c.linkId, column_id: { not: null } },
+    });
 
   beforeAll(async () => {
     made.org = (
@@ -321,7 +360,9 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         data: { provider: 'GITHUB', provider_id: suite, login: `org-${suite}` },
       })
     ).id;
-    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+    });
     made.toolKey = (
       await db.ltiToolKey.create({
         data: {
@@ -340,8 +381,12 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
 
   afterAll(async () => {
     if (made.toolKey) await db.ltiToolKey.deleteMany({ where: { id: made.toolKey } });
-    await db.ltiCourseLink.deleteMany({ where: { platform_id: { in: made.platforms } } });
-    await db.ltiInstall.deleteMany({ where: { platform_id: { in: made.platforms } } });
+    await db.ltiCourseLink.deleteMany({
+      where: { platform_id: { in: made.platforms } },
+    });
+    await db.ltiInstall.deleteMany({
+      where: { platform_id: { in: made.platforms } },
+    });
     await db.ltiPlatform.deleteMany({ where: { id: { in: made.platforms } } });
     if (made.org) {
       await db.classroom.deleteMany({ where: { git_org_id: made.org } });
@@ -359,7 +404,10 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const off = await course({ gradebook: false });
       expect((await sync(off, lmsFor())).skipped).toBe('off');
       const pending = await course();
-      await db.ltiCourseLink.update({ where: { id: pending.linkId }, data: { approved_at: null } });
+      await db.ltiCourseLink.update({
+        where: { id: pending.linkId },
+        data: { approved_at: null },
+      });
       expect((await sync(pending, lmsFor())).skipped).toBe('not_set_up');
       expect(await gb.eligibleCourseLinkIds()).not.toContain(off.linkId);
       expect(await gb.eligibleCourseLinkIds()).not.toContain(pending.linkId);
@@ -385,14 +433,30 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const launched = await user('launched');
       await enrol(c.classroomId, launched);
       await pairWith(c, launched, 's-launch');
-      const byEmail = await user('mail', { name: 'Ada Lovelace', email: `ada-${suite}@school.test` });
+      const byEmail = await user('mail', {
+        name: 'Ada Lovelace',
+        email: `ada-${suite}@school.test`,
+      });
       await enrol(c.classroomId, byEmail);
       const lms = lmsFor([
-        learner('s-launch', { name: 'Launched One', email: `launched-${suite}@lms.test` }),
-        learner('s-mail', { name: 'Lovelace Ada', email: `ADA-${suite}@school.test` }),
-        learner('s-none', { name: 'Nobody', email: `nobody-${suite}@lms.test` }),
+        learner('s-launch', {
+          name: 'Launched One',
+          email: `launched-${suite}@lms.test`,
+        }),
+        learner('s-mail', {
+          name: 'Lovelace Ada',
+          email: `ADA-${suite}@school.test`,
+        }),
+        learner('s-none', {
+          name: 'Nobody',
+          email: `nobody-${suite}@lms.test`,
+        }),
         { user_id: 's-teacher', roles: [INSTRUCTOR], name: 'Teacher' },
-        { user_id: 's-test', roles: [LEARNER, TEST_USER], name: 'Test Student' },
+        {
+          user_id: 's-test',
+          roles: [LEARNER, TEST_USER],
+          name: 'Test Student',
+        },
       ]);
       const report = await sync(c, lms);
       expect(report.error).toBeNull();
@@ -400,10 +464,20 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const rows = await rosterRows(c);
       const by = (sub: string) => rows.find(r => r.lms_user_id === sub)!;
       expect(rows.map(r => r.lms_user_id).sort()).toEqual(['s-launch', 's-mail', 's-none']);
-      expect(by('s-launch')).toMatchObject({ match: 'launch', matched_user_id: launched, email: null });
-      expect(by('s-mail')).toMatchObject({ match: 'proposed', proposed_user_id: byEmail });
+      expect(by('s-launch')).toMatchObject({
+        match: 'launch',
+        matched_user_id: launched,
+        email: null,
+      });
+      expect(by('s-mail')).toMatchObject({
+        match: 'proposed',
+        proposed_user_id: byEmail,
+      });
       expect(by('s-mail').email).toBe(`ADA-${suite}@school.test`);
-      expect(by('s-none')).toMatchObject({ match: 'none', email: `nobody-${suite}@lms.test` });
+      expect(by('s-none')).toMatchObject({
+        match: 'none',
+        email: `nobody-${suite}@lms.test`,
+      });
 
       // One system row, counts only: no email, no name.
       const rowsAudited = await db.auditLog.findMany({
@@ -436,7 +510,10 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect(kept).toMatchObject({ lms_user_id: 'd-a', match: 'launch' });
       expect(kept!.dropped_at).not.toBeNull();
 
-      const owner = await gb.rosterForStaff({ classroomId: c.classroomId, viewer: viewer('OWNER') });
+      const owner = await gb.rosterForStaff({
+        classroomId: c.classroomId,
+        viewer: viewer('OWNER'),
+      });
       expect(owner.rows[0]).toMatchObject({ drop_proposed: true });
       const teacher = await gb.rosterForStaff({
         classroomId: c.classroomId,
@@ -464,7 +541,9 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const lms = lmsFor();
       lms.rosterStatus = 403;
       expect((await sync(c, lms)).error).toBe('refused');
-      const link = await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } });
+      const link = await db.ltiCourseLink.findUniqueOrThrow({
+        where: { id: c.linkId },
+      });
       expect(link.roster_sync_error).toBe('refused');
       expect(link.roster_synced_at).not.toBeNull();
     });
@@ -486,9 +565,15 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const first = await sync(c, lms);
       expect(first.columnsMade).toBe(2);
       expect(lms.posts).toEqual([
-        expect.objectContaining({ resourceId: repo, tag: 'classmoji', scoreMaximum: 100 }),
+        expect.objectContaining({
+          resourceId: repo,
+          tag: 'classmoji',
+          scoreMaximum: 100,
+        }),
       ]);
-      const columns = await db.ltiGradeColumn.findMany({ where: { course_link_id: c.linkId } });
+      const columns = await db.ltiGradeColumn.findMany({
+        where: { course_link_id: c.linkId },
+      });
       expect(columns.map(col => col.assignment_id).sort()).toEqual([repo, quiz].sort());
       expect(columns.find(col => col.assignment_id === quiz)!.lineitem_url).toBe(adopted);
       expect(columns.map(col => col.assignment_id)).not.toContain(draft);
@@ -570,25 +655,44 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       await sync(c, lmsFor([learner('o-a')]));
       const [t] = await columnTargets(c);
       // A target left behind (switched off by hand) posts nothing.
-      await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { gradebook_sync: false } });
+      await db.ltiCourseLink.update({
+        where: { id: c.linkId },
+        data: { gradebook_sync: false },
+      });
       const post = vi.fn(async () => ({ posted: true as const }));
       const outcomes = await passback.syncGradePair(
         { assignmentId: asg, userId: a },
         { post: post as never }
       );
       expect(outcomes).toEqual([{ targetId: t!.id, result: 'skipped', reason: 'sync_off' }]);
-      await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { gradebook_sync: true } });
+      await db.ltiCourseLink.update({
+        where: { id: c.linkId },
+        data: { gradebook_sync: true },
+      });
 
       const result = await gb.setCourseLinkGradebookSync(
-        { linkId: c.linkId, classroomId: c.classroomId, on: false, actor: actor(c.ownerId) },
+        {
+          linkId: c.linkId,
+          classroomId: c.classroomId,
+          on: false,
+          actor: actor(c.ownerId),
+        },
         { trigger: vi.fn(), configured: () => true }
       );
       expect(result.changed).toBe(true);
       expect(await columnTargets(c)).toHaveLength(0);
       const row = await db.auditLog.findFirstOrThrow({
-        where: { classroom_id: c.classroomId, resource_type: 'LTI_CONNECTION', resource_id: c.linkId },
+        where: {
+          classroom_id: c.classroomId,
+          resource_type: 'LTI_CONNECTION',
+          resource_id: c.linkId,
+        },
       });
-      expect(row.data).toMatchObject({ field: 'gradebook_sync', value: false, targets_deleted: 1 });
+      expect(row.data).toMatchObject({
+        field: 'gradebook_sync',
+        value: false,
+        targets_deleted: 1,
+      });
     });
 
     it('turning it on starts a course sync; another classroom’s link is answered as missing', async () => {
@@ -596,7 +700,12 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const other = await course();
       const trigger = vi.fn(async () => ({}));
       const on = await gb.setCourseLinkGradebookSync(
-        { linkId: c.linkId, classroomId: c.classroomId, on: true, actor: actor(c.ownerId) },
+        {
+          linkId: c.linkId,
+          classroomId: c.classroomId,
+          on: true,
+          actor: actor(c.ownerId),
+        },
         { trigger, configured: () => true }
       );
       expect(on).toMatchObject({ changed: true, started: true });
@@ -606,14 +715,24 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       );
       await expect(
         gb.setCourseLinkGradebookSync(
-          { linkId: other.linkId, classroomId: c.classroomId, on: false, actor: actor(c.ownerId) },
+          {
+            linkId: other.linkId,
+            classroomId: c.classroomId,
+            on: false,
+            actor: actor(c.ownerId),
+          },
           { trigger, configured: () => true }
         )
       ).rejects.toMatchObject({ code: 'not_found', foreign: true });
       const coursera = await course({ kind: 'other', gradebook: false });
       await expect(
         gb.setCourseLinkGradebookSync(
-          { linkId: coursera.linkId, classroomId: coursera.classroomId, on: true, actor: null },
+          {
+            linkId: coursera.linkId,
+            classroomId: coursera.classroomId,
+            on: true,
+            actor: null,
+          },
           { trigger, configured: () => true }
         )
       ).rejects.toMatchObject({ code: 'not_canvas' });
@@ -626,7 +745,10 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
     async function proposed() {
       const c = await course();
       const asg = await assignment(c);
-      const s = await user('prop', { name: 'Grace Hopper', email: `grace-${next()}@school.test` });
+      const s = await user('prop', {
+        name: 'Grace Hopper',
+        email: `grace-${next()}@school.test`,
+      });
       await enrol(c.classroomId, s);
       const email = (await db.user.findUniqueOrThrow({ where: { id: s } })).email;
       await sync(c, lmsFor([learner('p-1', { name: 'Grace Hopper', email })]));
@@ -644,7 +766,9 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         actor: actor(c.ownerId),
       });
       expect(result.changed).toBe(true);
-      const after = await db.ltiRosterMember.findUniqueOrThrow({ where: { id: row.id } });
+      const after = await db.ltiRosterMember.findUniqueOrThrow({
+        where: { id: row.id },
+      });
       expect(after).toMatchObject({
         match: 'confirmed',
         matched_user_id: s,
@@ -654,14 +778,24 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect((await columnTargets(c)).map(t => [t.user_id, t.assignment_id])).toEqual([[s, asg]]);
       expect(queued).toEqual([{ assignmentId: asg, userIds: [s] }]);
       const audit = await db.auditLog.findFirstOrThrow({
-        where: { classroom_id: c.classroomId, resource_type: 'LTI_ROSTER', resource_id: s },
+        where: {
+          classroom_id: c.classroomId,
+          resource_type: 'LTI_ROSTER',
+          resource_id: s,
+        },
       });
-      expect(audit.data).toMatchObject({ change: 'confirm', member_id: row.id });
+      expect(audit.data).toMatchObject({
+        change: 'confirm',
+        member_id: row.id,
+      });
       expect(JSON.stringify(audit.data)).not.toMatch(/@|Grace/);
 
       // The next pull keeps staff's match.
       await sync(c, lmsFor([learner('p-1', { name: 'Grace Hopper' })]));
-      expect((await rosterRows(c))[0]).toMatchObject({ match: 'confirmed', matched_user_id: s });
+      expect((await rosterRows(c))[0]).toMatchObject({
+        match: 'confirmed',
+        matched_user_id: s,
+      });
 
       // Unmatching deletes the targets.
       await gb.matchRosterMember({
@@ -680,8 +814,17 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       await pairWith(c, launched, 'm-l');
       await sync(c, lmsFor([learner('p-1'), learner('m-l')]));
       const launchRow = (await rosterRows(c)).find(r => r.lms_user_id === 'm-l')!;
-      const call = (memberId: string, change: Parameters<typeof gb.matchRosterMember>[0]['change'], classroomId = c.classroomId) =>
-        gb.matchRosterMember({ classroomId, memberId, change, actor: actor(c.ownerId) });
+      const call = (
+        memberId: string,
+        change: Parameters<typeof gb.matchRosterMember>[0]['change'],
+        classroomId = c.classroomId
+      ) =>
+        gb.matchRosterMember({
+          classroomId,
+          memberId,
+          change,
+          actor: actor(c.ownerId),
+        });
       await expect(call(launchRow.id, { kind: 'unmatch' })).rejects.toMatchObject({
         code: 'launch_match',
       });
@@ -716,7 +859,12 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       await enrol(c.classroomId, pendingTeacher, 'TEACHER', false);
       const assistant = await user('as');
       await enrol(c.classroomId, assistant, 'ASSISTANT');
-      expect(await gb.rosterViewer({ classroomId: c.classroomId, userId: c.ownerId })).toEqual({
+      expect(
+        await gb.rosterViewer({
+          classroomId: c.classroomId,
+          userId: c.ownerId,
+        })
+      ).toEqual({
         role: 'OWNER',
         canRead: true,
         isOwner: true,
@@ -735,29 +883,49 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const yTeacher = await user('yt');
       await enrol(y.classroomId, yTeacher, 'TEACHER');
       expect(
-        (await gb.rosterViewer({ classroomId: c.classroomId, userId: yTeacher })).canRead
+        (
+          await gb.rosterViewer({
+            classroomId: c.classroomId,
+            userId: yTeacher,
+          })
+        ).canRead
       ).toBe(false);
 
       await sync(c, lmsFor([learner('r-1', { name: 'Ro', email: `ro-${suite}@lms.test` })]));
       const asOwner = await gb.rosterForStaff({
         classroomId: c.classroomId,
-        viewer: await gb.rosterViewer({ classroomId: c.classroomId, userId: c.ownerId }),
+        viewer: await gb.rosterViewer({
+          classroomId: c.classroomId,
+          userId: c.ownerId,
+        }),
       });
-      expect(asOwner.rows[0]).toMatchObject({ lms_name: 'Ro', lms_email: `ro-${suite}@lms.test` });
+      expect(asOwner.rows[0]).toMatchObject({
+        lms_name: 'Ro',
+        lms_email: `ro-${suite}@lms.test`,
+      });
       const asTeacher = await gb.rosterForStaff({
         classroomId: c.classroomId,
-        viewer: await gb.rosterViewer({ classroomId: c.classroomId, userId: teacher }),
+        viewer: await gb.rosterViewer({
+          classroomId: c.classroomId,
+          userId: teacher,
+        }),
       });
       expect(asTeacher.rows[0]).toMatchObject({ lms_name: 'Ro' });
       expect(JSON.stringify(asTeacher)).not.toContain('@');
       const asAssistant = await gb.rosterForStaff({
         classroomId: c.classroomId,
-        viewer: await gb.rosterViewer({ classroomId: c.classroomId, userId: assistant }),
+        viewer: await gb.rosterViewer({
+          classroomId: c.classroomId,
+          userId: assistant,
+        }),
       });
       expect(asAssistant.rows).toHaveLength(0);
       // X's listing never holds Y's rows.
       await sync(y, lmsFor([learner('r-y', { name: 'Why' })]));
-      const xRows = await gb.rosterForStaff({ classroomId: c.classroomId, viewer: viewer('OWNER') });
+      const xRows = await gb.rosterForStaff({
+        classroomId: c.classroomId,
+        viewer: viewer('OWNER'),
+      });
       expect(xRows.rows.map(r => r.lms_name)).toEqual(['Ro']);
     });
 
@@ -774,11 +942,21 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const targets = await columnTargets(c);
       await db.ltiGradeTarget.update({
         where: { id: targets.find(t => t.user_id === a)!.id },
-        data: { refused_score: 40, refused_at: new Date(), last_score_sent: 30, last_sent_at: new Date() },
+        data: {
+          refused_score: 40,
+          refused_at: new Date(),
+          last_score_sent: 30,
+          last_sent_at: new Date(),
+        },
       });
       // b leaves the class: their target is not listed.
-      await db.classroomMembership.deleteMany({ where: { classroom_id: c.classroomId, user_id: b } });
-      const status = await gb.gradeSyncStatus({ classroomId: c.classroomId, viewer: viewer('TEACHER') });
+      await db.classroomMembership.deleteMany({
+        where: { classroom_id: c.classroomId, user_id: b },
+      });
+      const status = await gb.gradeSyncStatus({
+        classroomId: c.classroomId,
+        viewer: viewer('TEACHER'),
+      });
       expect(status.rows).toHaveLength(1);
       expect(status.rows[0]).toMatchObject({
         source: 'column',
@@ -795,7 +973,12 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect(refused.rows).toHaveLength(1);
       const y = await course();
       expect(
-        (await gb.gradeSyncStatus({ classroomId: y.classroomId, viewer: viewer('OWNER') })).rows
+        (
+          await gb.gradeSyncStatus({
+            classroomId: y.classroomId,
+            viewer: viewer('OWNER'),
+          })
+        ).rows
       ).toHaveLength(0);
       expect(
         (
@@ -821,16 +1004,28 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
           { classroomId, courseLinkId, actor: actor(c.ownerId) },
           { trigger, configured: () => true }
         );
-      await expect(ask(c.classroomId, y.linkId)).rejects.toMatchObject({ foreign: true });
-      await expect(ask(off.classroomId, off.linkId)).rejects.toMatchObject({ code: 'not_eligible' });
-      expect(await ask(c.classroomId, c.linkId)).toMatchObject({ requested: true });
+      await expect(ask(c.classroomId, y.linkId)).rejects.toMatchObject({
+        foreign: true,
+      });
+      await expect(ask(off.classroomId, off.linkId)).rejects.toMatchObject({
+        code: 'not_eligible',
+      });
+      expect(await ask(c.classroomId, c.linkId)).toMatchObject({
+        requested: true,
+      });
       expect(trigger).toHaveBeenCalledWith(
         { courseLinkId: c.linkId },
-        expect.objectContaining({ idempotencyKey: `lti-course-sync:${c.linkId}` })
+        expect.objectContaining({
+          idempotencyKey: `lti-course-sync:${c.linkId}`,
+        })
       );
       const rows = () =>
         db.auditLog.count({
-          where: { classroom_id: c.classroomId, resource_type: 'LTI_ROSTER', resource_id: c.linkId },
+          where: {
+            classroom_id: c.classroomId,
+            resource_type: 'LTI_ROSTER',
+            resource_id: c.linkId,
+          },
         });
       expect(await rows()).toBe(1);
       const failing = vi.fn(async () => {
@@ -838,7 +1033,11 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       });
       await expect(
         gb.requestCourseSync(
-          { classroomId: c.classroomId, courseLinkId: c.linkId, actor: actor(c.ownerId) },
+          {
+            classroomId: c.classroomId,
+            courseLinkId: c.linkId,
+            actor: actor(c.ownerId),
+          },
           { trigger: failing, configured: () => true }
         )
       ).rejects.toThrow('trigger down');
@@ -890,10 +1089,34 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
     it('lists the course links with whether each syncs, a switched-off platform included', async () => {
       const c = await course();
       expect(await gb.courseLinksForStaff(c.classroomId)).toEqual([
-        expect.objectContaining({ id: c.linkId, canvas: true, gradebook_sync: true, syncs: true }),
+        expect.objectContaining({
+          id: c.linkId,
+          canvas: true,
+          gradebook_sync: true,
+          syncs: true,
+        }),
       ]);
-      await db.ltiPlatform.update({ where: { id: c.platform.id }, data: { disabled_at: new Date() } });
+      await db.ltiPlatform.update({
+        where: { id: c.platform.id },
+        data: { disabled_at: new Date() },
+      });
       expect((await gb.courseLinksForStaff(c.classroomId))[0]!.syncs).toBe(false);
+    });
+
+    it('the pick list is the classroom’s STUDENTs only, ids and names, X vs Y', async () => {
+      const x = await course();
+      const y = await course();
+      const ada = await user('ada', { name: 'Ada' });
+      const bo = await user('bo', { name: 'Bo' });
+      const teacher = await user('teacher');
+      await enrol(x.classroomId, bo);
+      await enrol(x.classroomId, ada, 'STUDENT', false);
+      await enrol(x.classroomId, teacher, 'TEACHER');
+      await enrol(y.classroomId, await user('other'));
+      expect(await gb.matchableStudents(x.classroomId)).toEqual([
+        { id: ada, name: 'Ada' },
+        { id: bo, name: 'Bo' },
+      ]);
     });
 
     it('both reads page by id', async () => {
@@ -942,7 +1165,12 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       await sync(c, lmsFor([learner('em-1', { email: `em-${suite}@lms.test` })]));
       expect((await rosterRows(c))[0]!.email).not.toBeNull();
       await gb.setCourseLinkGradebookSync(
-        { linkId: c.linkId, classroomId: c.classroomId, on: false, actor: null },
+        {
+          linkId: c.linkId,
+          classroomId: c.classroomId,
+          on: false,
+          actor: null,
+        },
         { trigger: vi.fn(), configured: () => true }
       );
       expect((await rosterRows(c))[0]!.email).toBeNull();
@@ -952,16 +1180,23 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const syncing = await course();
       const idle = await course();
       await sync(idle, lmsFor([learner('id-1', { email: `idle-${suite}@lms.test` })]));
-      await db.ltiCourseLink.update({ where: { id: idle.linkId }, data: { disabled_at: new Date() } });
+      await db.ltiCourseLink.update({
+        where: { id: idle.linkId },
+        data: { disabled_at: new Date() },
+      });
       const batchTrigger = vi.fn(async (_id: string, _items: unknown[]) => ({}));
       const result = await gb.queueDailyCourseSyncs(batchTrigger);
       const items = batchTrigger.mock.calls.flatMap(call => call[1]) as {
         payload: { courseLinkId: string };
         options: Record<string, unknown>;
       }[];
-      expect(batchTrigger.mock.calls.every(call => call[0] === gb.LTI_COURSE_SYNC_TASK_ID)).toBe(true);
+      expect(batchTrigger.mock.calls.every(call => call[0] === gb.LTI_COURSE_SYNC_TASK_ID)).toBe(
+        true
+      );
       const mine = items.find(i => i.payload.courseLinkId === syncing.linkId);
-      expect(mine?.options).toEqual({ concurrencyKey: `lti-course:${syncing.linkId}` });
+      expect(mine?.options).toEqual({
+        concurrencyKey: `lti-course:${syncing.linkId}`,
+      });
       expect(items.some(i => i.payload.courseLinkId === idle.linkId)).toBe(false);
       expect(result.emailsCleared).toBeGreaterThanOrEqual(1);
       expect((await rosterRows(idle))[0]!.email).toBeNull();
@@ -969,9 +1204,14 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
 
     it('queues a run’s pairs in batches of 500 with the grade sync’s options', async () => {
       const batchTrigger = vi.fn(async (_id: string, _items: unknown[]) => ({}));
-      const pairs = Array.from({ length: 1001 }, (_, i) => ({ assignmentId: 'a', userId: `u${i}` }));
+      const pairs = Array.from({ length: 1001 }, (_, i) => ({
+        assignmentId: 'a',
+        userId: `u${i}`,
+      }));
       await gb.queueCoursePairs(pairs, batchTrigger);
-      expect(batchTrigger.mock.calls.map(call => (call[1] as unknown[]).length)).toEqual([500, 500, 1]);
+      expect(batchTrigger.mock.calls.map(call => (call[1] as unknown[]).length)).toEqual([
+        500, 500, 1,
+      ]);
       expect(batchTrigger.mock.calls[0]![0]).toBe('lti-grade-sync');
     });
 
@@ -979,14 +1219,25 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const c = await course();
       const ask = (isCached: boolean) =>
         gb.requestCourseSync(
-          { classroomId: c.classroomId, courseLinkId: c.linkId, actor: actor(c.ownerId) },
-          { trigger: vi.fn(async () => ({ id: 'run', isCached })), configured: () => true }
+          {
+            classroomId: c.classroomId,
+            courseLinkId: c.linkId,
+            actor: actor(c.ownerId),
+          },
+          {
+            trigger: vi.fn(async () => ({ id: 'run', isCached })),
+            configured: () => true,
+          }
         );
       expect(await ask(false)).toMatchObject({ repeated: false });
       expect(await ask(true)).toMatchObject({ repeated: true });
       expect(
         await db.auditLog.count({
-          where: { classroom_id: c.classroomId, resource_type: 'LTI_ROSTER', resource_id: c.linkId },
+          where: {
+            classroom_id: c.classroomId,
+            resource_type: 'LTI_ROSTER',
+            resource_id: c.linkId,
+          },
         })
       ).toBe(1);
     });
@@ -1000,7 +1251,10 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const asg = await assignment(c);
       const row = await db.assignment.update({
         where: { id: asg },
-        data: { grades_released: true, student_deadline: new Date(Date.now() - 3_600_000) },
+        data: {
+          grades_released: true,
+          student_deadline: new Date(Date.now() - 3_600_000),
+        },
       });
       const gitRepo = await db.gitRepo.create({
         data: {
@@ -1013,7 +1267,12 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         },
       });
       await db.gitRepoAssignment.create({
-        data: { provider: 'GITHUB', git_repo_id: gitRepo.id, assignment_id: asg, status: 'OPEN' },
+        data: {
+          provider: 'GITHUB',
+          git_repo_id: gitRepo.id,
+          assignment_id: asg,
+          status: 'OPEN',
+        },
       });
       return asg;
     }
@@ -1051,7 +1310,10 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
 
     it('sync_off: neither run touches a column target while gradebook sync is off', async () => {
       const { c, t } = await columnSetup();
-      await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { gradebook_sync: false } });
+      await db.ltiCourseLink.update({
+        where: { id: c.linkId },
+        data: { gradebook_sync: false },
+      });
       expect((await deadlineRun(c)).handled).toBe(0);
       expect(
         (await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).deadline_handled_for
@@ -1093,9 +1355,19 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       await enrol(c.classroomId, a);
       await pairWith(c, a, 'u-a');
       await sync(c, lmsFor([learner('u-a')]));
-      expect((await rosterRows(c))[0]).toMatchObject({ match: 'launch', matched_user_id: a });
-      await pairing.undoPairing({ classroomId: c.classroomId, userId: a, actor: actor(c.ownerId) });
-      expect((await rosterRows(c))[0]).toMatchObject({ match: 'none', matched_user_id: null });
+      expect((await rosterRows(c))[0]).toMatchObject({
+        match: 'launch',
+        matched_user_id: a,
+      });
+      await pairing.undoPairing({
+        classroomId: c.classroomId,
+        userId: a,
+        actor: actor(c.ownerId),
+      });
+      expect((await rosterRows(c))[0]).toMatchObject({
+        match: 'none',
+        matched_user_id: null,
+      });
       expect(await columnTargets(c)).toHaveLength(0);
     });
   });

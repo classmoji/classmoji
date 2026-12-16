@@ -234,7 +234,12 @@ export interface MatchStudent {
 
 export interface MatchInput {
   /** The rows to match: their key, the pulled LMS name and email, and staff's confirmed match. */
-  rows: { userKey: string; name: string | null; email: string | null; confirmedUserId: string | null }[];
+  rows: {
+    userKey: string;
+    name: string | null;
+    email: string | null;
+    confirmedUserId: string | null;
+  }[];
   /** The classroom's STUDENTs (accepted or not). */
   students: MatchStudent[];
   /** The classroom pairing of each LMS user key (cleared pairings left out). */
@@ -284,7 +289,11 @@ export function matchRows(input: MatchInput): MatchResult[] {
     // has since paired the row's LMS user with someone else.
     if (row.confirmedUserId && students.has(row.confirmedUserId)) {
       if (paired && paired !== row.confirmedUserId) return conflict([row.confirmedUserId, paired]);
-      return { ...none(), match: 'confirmed', matchedUserId: row.confirmedUserId };
+      return {
+        ...none(),
+        match: 'confirmed',
+        matchedUserId: row.confirmedUserId,
+      };
     }
     if (paired) {
       const student = students.get(paired);
@@ -353,7 +362,13 @@ export interface CourseSyncReport {
   skipped?: 'not_found' | 'not_set_up' | 'not_canvas' | 'off';
   /** What stopped part of the run (stored on the link for the screen). */
   error: CourseSyncError | null;
-  roster: { read: number; added: number; updated: number; dropped: number; deleted: number };
+  roster: {
+    read: number;
+    added: number;
+    updated: number;
+    dropped: number;
+    deleted: number;
+  };
   complete: boolean;
   columnsMade: number;
   targetsMade: number;
@@ -397,7 +412,10 @@ export async function syncCourseLink(
     targetsDeleted: 0,
     pairs: [],
   };
-  const link = await db.ltiCourseLink.findUnique({ where: { id: linkId }, include: LINK_INCLUDE });
+  const link = await db.ltiCourseLink.findUnique({
+    where: { id: linkId },
+    include: LINK_INCLUDE,
+  });
   if (!link) return { ...report, skipped: 'not_found' };
   const refusal = courseSyncRefusal(link);
   if (refusal) return { ...report, skipped: refusal };
@@ -417,7 +435,11 @@ export async function syncCourseLink(
   } else {
     try {
       const { members, complete } = await readMemberships(
-        { install, apiOrigin: origin, membershipsUrl: link.nrps_memberships_url },
+        {
+          install,
+          apiOrigin: origin,
+          membershipsUrl: link.nrps_memberships_url,
+        },
         { now: now(), ...seams }
       );
       report.complete = complete;
@@ -502,7 +524,9 @@ async function writeRoster(
   await db.$transaction(
     async (tx: Tx) => {
       await lockRoster(tx, link.id);
-      const existing = await tx.ltiRosterMember.findMany({ where: { course_link_id: link.id } });
+      const existing = await tx.ltiRosterMember.findMany({
+        where: { course_link_id: link.id },
+      });
       const existingByKey = new Map(existing.map(r => [r.user_key, r]));
 
       // Drops first, from a complete read: who is no longer an active learner.
@@ -517,7 +541,14 @@ async function writeRoster(
         where: { classroom_id: classroomId, role: 'STUDENT' },
         select: {
           user_id: true,
-          user: { select: { name: true, email: true, emailVerified: true, lti_created_at: true } },
+          user: {
+            select: {
+              name: true,
+              email: true,
+              emailVerified: true,
+              lti_created_at: true,
+            },
+          },
         },
       });
       const studentIds = new Set(studentRows.map(s => s.user_id));
@@ -525,7 +556,9 @@ async function writeRoster(
       const gone = existing.filter(
         r =>
           dropped.has(r.user_key) &&
-          (!r.matched_user_id || !studentIds.has(r.matched_user_id) || !['launch', 'confirmed'].includes(r.match))
+          (!r.matched_user_id ||
+            !studentIds.has(r.matched_user_id) ||
+            !['launch', 'confirmed'].includes(r.match))
       );
       if (gone.length > 0) {
         await tx.ltiGradeTarget.deleteMany({
@@ -535,7 +568,9 @@ async function writeRoster(
             user_key: { in: gone.map(r => r.user_key) },
           },
         });
-        await tx.ltiRosterMember.deleteMany({ where: { id: { in: gone.map(r => r.id) } } });
+        await tx.ltiRosterMember.deleteMany({
+          where: { id: { in: gone.map(r => r.id) } },
+        });
         report.roster.deleted = gone.length;
       }
       const goneKeys = new Set(gone.map(r => r.user_key));
@@ -545,7 +580,11 @@ async function writeRoster(
       );
       const [pairings, courseIdentities] = await Promise.all([
         tx.ltiClassroomIdentity.findMany({
-          where: { classroom_id: classroomId, user_key: { in: keys }, user_id: { not: null } },
+          where: {
+            classroom_id: classroomId,
+            user_key: { in: keys },
+            user_id: { not: null },
+          },
           select: { user_key: true, user_id: true },
         }),
         tx.ltiCourseIdentity.findMany({
@@ -580,7 +619,11 @@ async function writeRoster(
       // Clear the matches that move first, so the unique (link, matched user)
       // never sees two rows on one student mid-write.
       const moving = rows
-        .map((row, i) => ({ row, result: results[i]!, before: existingByKey.get(row.userKey) }))
+        .map((row, i) => ({
+          row,
+          result: results[i]!,
+          before: existingByKey.get(row.userKey),
+        }))
         .filter(({ result, before }) => before && before.matched_user_id !== result.matchedUserId);
       if (moving.length > 0) {
         await tx.ltiRosterMember.updateMany({
@@ -606,10 +649,16 @@ async function writeRoster(
           // Staff's confirmation goes with their match.
           ...(result.match === 'confirmed' ? {} : { confirmed_by: null, confirmed_at: null }),
           ...(entry
-            ? { name: entry.name, roles: entry.roles, lms_user_id: entry.lmsUserId }
+            ? {
+                name: entry.name,
+                roles: entry.roles,
+                lms_user_id: entry.lmsUserId,
+              }
             : {}),
           ...(complete
-            ? { dropped_at: dropped.has(row.userKey) ? (before?.dropped_at ?? at) : null }
+            ? {
+                dropped_at: dropped.has(row.userKey) ? (before?.dropped_at ?? at) : null,
+              }
             : {}),
         };
         if (!before) {
@@ -641,8 +690,12 @@ async function writeRoster(
           ('dropped_at' in fields &&
             (before.dropped_at?.getTime() ?? null) !== (fields.dropped_at?.getTime() ?? null));
         if (!changed) continue;
-        if (!before.dropped_at && 'dropped_at' in fields && fields.dropped_at) report.roster.dropped++;
-        await tx.ltiRosterMember.update({ where: { id: before.id }, data: fields });
+        if (!before.dropped_at && 'dropped_at' in fields && fields.dropped_at)
+          report.roster.dropped++;
+        await tx.ltiRosterMember.update({
+          where: { id: before.id },
+          data: fields,
+        });
         report.roster.updated++;
       }
     },
@@ -671,7 +724,9 @@ async function makeColumns(
       is_published: true,
       type: { in: ['REPO', 'QUIZ'] },
       lti_grade_columns: { none: { course_link_id: link.id } },
-      lti_grade_targets: { none: { course_link_id: link.id, resource_link_id: { not: null } } },
+      lti_grade_targets: {
+        none: { course_link_id: link.id, resource_link_id: { not: null } },
+      },
     },
     select: { id: true, title: true },
     orderBy: { created_at: 'asc' },
@@ -689,7 +744,13 @@ async function makeColumns(
       (await findLineItem(ids, seams)) ??
       (await createLineItem({ ...ids, label: assignment.title }, seams));
     const { count } = await db.ltiGradeColumn.createMany({
-      data: [{ course_link_id: link.id, assignment_id: assignment.id, lineitem_url: lineitem }],
+      data: [
+        {
+          course_link_id: link.id,
+          assignment_id: assignment.id,
+          lineitem_url: lineitem,
+        },
+      ],
       skipDuplicates: true,
     });
     report.columnsMade += count;
@@ -749,7 +810,11 @@ export async function syncColumnTargets(
         select: { user_key: true, lms_user_id: true, matched_user_id: true },
       }),
       db.ltiGradeTarget.findMany({
-        where: { course_link_id: link.id, resource_link_id: { not: null }, assignment_id: { not: null } },
+        where: {
+          course_link_id: link.id,
+          resource_link_id: { not: null },
+          assignment_id: { not: null },
+        },
         select: { assignment_id: true, user_id: true },
       }),
     ]);
@@ -784,10 +849,17 @@ export async function syncColumnTargets(
   }
   const stale = existing.filter(t => {
     const w = want.get(`${t.column_id}:${t.user_key}`);
-    return !w || w.user_id !== t.user_id || w.lms_user_id !== t.lms_user_id || w.lineitem_url !== t.lineitem_url;
+    return (
+      !w ||
+      w.user_id !== t.user_id ||
+      w.lms_user_id !== t.lms_user_id ||
+      w.lineitem_url !== t.lineitem_url
+    );
   });
   if (stale.length > 0) {
-    await db.ltiGradeTarget.deleteMany({ where: { id: { in: stale.map(t => t.id) } } });
+    await db.ltiGradeTarget.deleteMany({
+      where: { id: { in: stale.map(t => t.id) } },
+    });
   }
   const kept = new Set(
     existing.filter(t => !stale.includes(t)).map(t => `${t.column_id}:${t.user_key}`)
@@ -804,7 +876,10 @@ export async function syncColumnTargets(
   }
   const pairs = new Map<string, GradePair>();
   for (const w of toMake) {
-    pairs.set(`${w.assignment_id}:${w.user_id}`, { assignmentId: w.assignment_id, userId: w.user_id });
+    pairs.set(`${w.assignment_id}:${w.user_id}`, {
+      assignmentId: w.assignment_id,
+      userId: w.user_id,
+    });
   }
   return { made, deleted: stale.length, pairs: [...pairs.values()] };
 }
@@ -814,7 +889,10 @@ async function queuePairs(pairs: GradePair[]) {
   const byAssignment = new Map<string, string[]>();
   for (const pair of pairs) {
     if (!('assignmentId' in pair)) continue;
-    byAssignment.set(pair.assignmentId, [...(byAssignment.get(pair.assignmentId) ?? []), pair.userId]);
+    byAssignment.set(pair.assignmentId, [
+      ...(byAssignment.get(pair.assignmentId) ?? []),
+      pair.userId,
+    ]);
   }
   await Promise.all(
     [...byAssignment].map(([assignmentId, userIds]) => queueGradeSync({ assignmentId, userIds }))
@@ -852,7 +930,12 @@ export async function matchRosterMember(
     memberId,
     change,
     actor,
-  }: { classroomId: string; memberId: string; change: MatchChange; actor: AuditActor | null },
+  }: {
+    classroomId: string;
+    memberId: string;
+    change: MatchChange;
+    actor: AuditActor | null;
+  },
   db: Db = getPrisma()
 ) {
   const outcome = await db.$transaction(async (tx: Tx) => {
@@ -874,14 +957,27 @@ export async function matchRosterMember(
       });
       if (!student) return refuse('not_a_student');
       const other = await tx.ltiRosterMember.findFirst({
-        where: { course_link_id: row.course_link_id, matched_user_id: userId!, id: { not: row.id } },
+        where: {
+          course_link_id: row.course_link_id,
+          matched_user_id: userId!,
+          id: { not: row.id },
+        },
         select: { id: true },
       });
       if (other) return refuse('already_matched');
     }
     const before = row.matched_user_id;
-    if (before === userId && (userId === null ? row.match !== 'confirmed' : row.match === 'confirmed')) {
-      return { changed: false as const, row, before, userId, pairs: [] as GradePair[] };
+    if (
+      before === userId &&
+      (userId === null ? row.match !== 'confirmed' : row.match === 'confirmed')
+    ) {
+      return {
+        changed: false as const,
+        row,
+        before,
+        userId,
+        pairs: [] as GradePair[],
+      };
     }
     await tx.ltiRosterMember.update({
       where: { id: row.id },
@@ -907,7 +1003,13 @@ export async function matchRosterMember(
           },
     });
     const targets = await syncColumnTargets(tx, row.course_link_id);
-    return { changed: true as const, row, before, userId, pairs: targets.pairs };
+    return {
+      changed: true as const,
+      row,
+      before,
+      userId,
+      pairs: targets.pairs,
+    };
   });
   if (!outcome.changed) return { changed: false, audit: { written: 0, missed: 0 } };
   await queuePairs(outcome.pairs);
@@ -921,7 +1023,9 @@ export async function matchRosterMember(
       course_link_id: outcome.row.course_link_id,
       member_id: outcome.row.id,
       change: change.kind,
-      ...(outcome.before && outcome.before !== outcome.userId ? { previous_user_id: outcome.before } : {}),
+      ...(outcome.before && outcome.before !== outcome.userId
+        ? { previous_user_id: outcome.before }
+        : {}),
     },
   });
   return { changed: true, audit };
@@ -963,6 +1067,19 @@ export async function courseLinksForStaff(classroomId: string, db: Db = getPrism
     synced_at: l.roster_synced_at,
     sync_error: l.roster_sync_error,
   }));
+}
+
+/**
+ * The classroom's STUDENTs a roster row may be matched to (the screen's pick
+ * list, the same set `matchRosterMember` accepts): ids and names only, by name.
+ */
+export async function matchableStudents(classroomId: string, db: Db = getPrisma()) {
+  const rows = await db.classroomMembership.findMany({
+    where: { classroom_id: classroomId, role: 'STUDENT' },
+    select: { user: { select: { id: true, name: true } } },
+    orderBy: { user: { name: 'asc' } },
+  });
+  return rows.map((r): Person => ({ id: r.user.id, name: r.user.name }));
 }
 
 /**
@@ -1083,7 +1200,11 @@ export async function gradeSyncStatus(
       course_link: { classroom_id: classroomId },
       user: {
         classroom_memberships: {
-          some: { classroom_id: classroomId, role: 'STUDENT', has_accepted_invite: true },
+          some: {
+            classroom_id: classroomId,
+            role: 'STUDENT',
+            has_accepted_invite: true,
+          },
         },
       },
       ...(assignmentId ? { assignment_id: assignmentId } : {}),
@@ -1140,21 +1261,33 @@ export async function setCourseLinkGradebookSync(
     classroomId,
     on,
     actor,
-  }: { linkId: string; classroomId: string; on: boolean; actor: AuditActor | null },
+  }: {
+    linkId: string;
+    classroomId: string;
+    on: boolean;
+    actor: AuditActor | null;
+  },
   {
     db = getPrisma(),
     trigger = defaultTrigger,
     configured = isTriggerConfigured,
   }: { db?: Db; trigger?: CourseSyncTrigger; configured?: () => boolean } = {}
 ) {
-  const link = await db.ltiCourseLink.findUnique({ where: { id: linkId }, include: LINK_INCLUDE });
+  const link = await db.ltiCourseLink.findUnique({
+    where: { id: linkId },
+    include: LINK_INCLUDE,
+  });
   if (!link) return refuse('not_found');
   if (link.classroom_id !== classroomId) return refuse('not_found', true);
   if (link.platform.kind !== 'canvas') return refuse('not_canvas');
-  if (link.gradebook_sync === on) return { changed: false, started: false, audit: NO_SERVICE_AUDIT };
+  if (link.gradebook_sync === on)
+    return { changed: false, started: false, audit: NO_SERVICE_AUDIT };
   const deleted = await db.$transaction(async (tx: Tx) => {
     await lockRoster(tx, link.id);
-    await tx.ltiCourseLink.update({ where: { id: link.id }, data: { gradebook_sync: on } });
+    await tx.ltiCourseLink.update({
+      where: { id: link.id },
+      data: { gradebook_sync: on },
+    });
     return on ? 0 : (await syncColumnTargets(tx, link.id)).deleted;
   });
   if (!on) await clearIdleRosterEmails({ linkIds: [link.id] }, db);
@@ -1165,7 +1298,10 @@ export async function setCourseLinkGradebookSync(
       started = true;
     } catch (error) {
       // The daily run syncs it; the switch stands.
-      reportError(error, { surface: 'lti.gradebook_sync', tags: { course_link_id: link.id } });
+      reportError(error, {
+        surface: 'lti.gradebook_sync',
+        tags: { course_link_id: link.id },
+      });
     }
   }
   const audit = await recordForActor(actor, {
@@ -1204,14 +1340,21 @@ const SYNC_REQUEST_WINDOW = '1m';
  * run (`repeated` when it answered with the run already started).
  */
 export async function requestCourseSync(
-  { classroomId, courseLinkId, actor }: { classroomId: string; courseLinkId: string; actor: AuditActor | null },
+  {
+    classroomId,
+    courseLinkId,
+    actor,
+  }: { classroomId: string; courseLinkId: string; actor: AuditActor | null },
   {
     db = getPrisma(),
     trigger = defaultTrigger,
     configured = isTriggerConfigured,
   }: { db?: Db; trigger?: CourseSyncTrigger; configured?: () => boolean } = {}
 ) {
-  const link = await db.ltiCourseLink.findUnique({ where: { id: courseLinkId }, include: LINK_INCLUDE });
+  const link = await db.ltiCourseLink.findUnique({
+    where: { id: courseLinkId },
+    include: LINK_INCLUDE,
+  });
   if (!link) return refuse('not_found');
   if (link.classroom_id !== classroomId) return refuse('not_found', true);
   if (courseSyncRefusal(link) || !configured()) return refuse('not_eligible');
@@ -1252,7 +1395,10 @@ export async function clearIdleRosterEmails(
 ): Promise<number> {
   const syncing = new Set(await eligibleCourseLinkIds(db));
   const holders = await db.ltiRosterMember.findMany({
-    where: { email: { not: null }, ...(linkIds ? { course_link_id: { in: linkIds } } : {}) },
+    where: {
+      email: { not: null },
+      ...(linkIds ? { course_link_id: { in: linkIds } } : {}),
+    },
     select: { course_link_id: true },
     distinct: ['course_link_id'],
   });
@@ -1278,7 +1424,9 @@ export async function queueCoursePairs(pairs: GradePair[], batchTrigger: BatchTr
   for (let i = 0; i < pairs.length; i += QUEUE_BATCH) {
     await batchTrigger(
       LTI_GRADE_SYNC_TASK_ID,
-      pairs.slice(i, i + QUEUE_BATCH).map(pair => ({ payload: pair, options: syncTriggerOptions(pair) }))
+      pairs
+        .slice(i, i + QUEUE_BATCH)
+        .map(pair => ({ payload: pair, options: syncTriggerOptions(pair) }))
     );
   }
 }
@@ -1302,7 +1450,10 @@ export async function queueDailyCourseSyncs(
       }))
     );
   }
-  return { links: ids.length, emailsCleared: await clearIdleRosterEmails({}, db) };
+  return {
+    links: ids.length,
+    emailsCleared: await clearIdleRosterEmails({}, db),
+  };
 }
 
 /** The course links the daily run syncs: eligible by `courseSyncRefusal`'s rule. */

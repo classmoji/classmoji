@@ -259,9 +259,7 @@ export const ltiRosterMatchTool: ToolDefinition<RosterMatchArgs> = {
         classroomId: classroom.classroomId,
         memberId: args.member_id,
         change:
-          args.action === 'pick'
-            ? { kind: 'pick', userId: args.user_id! }
-            : { kind: args.action },
+          args.action === 'pick' ? { kind: 'pick', userId: args.user_id! } : { kind: args.action },
         actor: serviceActor(ctx, 'lti_roster_match'),
       });
       noteServiceAudit(ctx, audit);
@@ -281,7 +279,7 @@ export const ltiCourseSyncTool: ToolDefinition<CourseSyncArgs> = {
   name: 'lti_course_sync',
   title: 'Sync an LMS course now',
   description:
-    "Asks for a sync of one linked Canvas course now: its roster is read again and matched, " +
+    'Asks for a sync of one linked Canvas course now: its roster is read again and matched, ' +
     'and with gradebook sync on its missing columns are made and matched students queued for ' +
     'their scores. Once a minute per course at most (repeated: true when one was just ' +
     'started). Refused for a course that does not sync (gradebook sync off in a class whose ' +
@@ -304,7 +302,11 @@ export const ltiCourseSyncTool: ToolDefinition<CourseSyncArgs> = {
         actor: serviceActor(ctx, 'lti_course_sync'),
       });
       noteServiceAudit(ctx, audit);
-      return ok({ course_link_id: args.course_link_id, requested: true, repeated });
+      return ok({
+        course_link_id: args.course_link_id,
+        requested: true,
+        repeated,
+      });
     } catch (error) {
       throw gradebookToolError(error);
     }
