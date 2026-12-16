@@ -49,7 +49,9 @@ export interface QuizDrawerOutletContext {
    * (the attempt child's "(Completed)" badge). Call with `null` to clear on
    * unmount. With nothing registered, Close just leaves the quiz.
    */
-  registerDrawerChrome: (chrome: { onClose: (() => void) | null; titleExtra?: ReactNode } | null) => void;
+  registerDrawerChrome: (
+    chrome: { onClose: (() => void) | null; titleExtra?: ReactNode } | null
+  ) => void;
   /**
    * Leaving the quiz: play the drawer's own slide-shut animation, then land
    * on `destination` — the same close every child uses (the index child's
@@ -75,9 +77,12 @@ export default function QuizDrawerShell({ loaderData }: Route.ComponentProps) {
   } | null>(null);
   const pendingDestination = useRef<string | null>(null);
 
-  const registerDrawerChrome = useCallback<QuizDrawerOutletContext['registerDrawerChrome']>(next => {
-    setChrome(next);
-  }, []);
+  const registerDrawerChrome = useCallback<QuizDrawerOutletContext['registerDrawerChrome']>(
+    next => {
+      setChrome(next);
+    },
+    []
+  );
 
   const requestClose = useCallback<QuizDrawerOutletContext['requestClose']>(
     destination => {
@@ -123,7 +128,7 @@ export default function QuizDrawerShell({ loaderData }: Route.ComponentProps) {
         size="90%"
         styles={{
           header: {
-            backgroundColor: isDarkMode ? '#1f2937' : '#f9f9f9',
+            backgroundColor: 'var(--panel-hover)',
           },
           body: {
             padding: '24px',
@@ -132,7 +137,9 @@ export default function QuizDrawerShell({ loaderData }: Route.ComponentProps) {
           },
         }}
       >
-        <Outlet context={{ registerDrawerChrome, requestClose } satisfies QuizDrawerOutletContext} />
+        <Outlet
+          context={{ registerDrawerChrome, requestClose } satisfies QuizDrawerOutletContext}
+        />
       </Drawer>
     </ConfigProvider>
   );

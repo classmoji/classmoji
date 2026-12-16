@@ -195,7 +195,7 @@ export default function QuizSandbox({
   const placeholder = (
     <div
       className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-2"
-      style={{ background: isDarkMode ? '#151515' : '#f8f9fb' }}
+      style={{ background: 'var(--panel-hover)' }}
     >
       <ClassmojiButton
         className="btn-sm"
