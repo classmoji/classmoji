@@ -101,7 +101,7 @@ const PagesSidebar = ({
 
       {/* Sidebar */}
       <div
-        className={`fixed left-0 top-12 bottom-0 bg-[#f7f8fa] dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 transition-all duration-200 ease-in-out flex flex-col z-50 ${
+        className={`fixed left-0 top-12 bottom-0 bg-white dark:bg-page-surface border-r border-gray-200 dark:border-gray-800 transition-all duration-200 ease-in-out flex flex-col z-50 ${
           collapsed ? 'w-16' : 'w-60'
         } ${mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}
       >
