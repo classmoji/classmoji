@@ -356,7 +356,7 @@ export const GIT_IDENTITY = {};`);
 });
 
 test.describe('the root loader', () => {
-  type Loader = (args: { request: Request; url: URL }) => Promise<unknown>;
+  type Loader = (args: { request: Request; url: URL; context?: unknown }) => Promise<unknown>;
   type Middleware = (args: unknown, next: () => Promise<Response>) => Promise<Response>;
   let loader: Loader;
   let middleware: Middleware[];
