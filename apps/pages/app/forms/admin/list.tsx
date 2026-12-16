@@ -425,7 +425,7 @@ export default function FormsList() {
                       </select>
                       <Pill
                         aria-hidden="true"
-                        className="peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500"
+                        className="peer-focus-visible:ring-2 peer-focus-visible:ring-gray-400 dark:peer-focus-visible:ring-neutral-500"
                         hue={STATUS_HUE[form.status]}
                       >
                         {STATUS_LABEL[form.status]}
@@ -519,7 +519,7 @@ export default function FormsList() {
                         onClick={() => setPendingDelete(form)}
                         title="Delete"
                         aria-label={`Delete ${form.title}`}
-                        className="text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+                        className="cursor-pointer text-gray-400 hover:text-red-600 dark:hover:text-red-400"
                       >
                         <IconTrash size={16} />
                       </button>

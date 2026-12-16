@@ -46,7 +46,7 @@ function stepState(step: RunningStep, status: TeamSetRunStatus): StepState {
 function StepMark({ state, index }: { state: StepState; index: number }) {
   if (state === 'done') {
     return (
-      <span className="mt-0.5 grid h-5 w-5 place-items-center rounded-full bg-blue-600 text-[11px] font-bold text-white dark:bg-blue-500">
+      <span className="mt-0.5 grid h-5 w-5 place-items-center rounded-full bg-emerald-600 text-[11px] font-bold text-white dark:bg-emerald-500">
         <span aria-hidden="true">✓</span>
         <span className="sr-only">{TEAMS_LABELS.stepDone}</span>
       </span>
@@ -56,7 +56,7 @@ function StepMark({ state, index }: { state: StepState; index: number }) {
     return (
       <span
         aria-hidden="true"
-        className="mt-0.5 h-5 w-5 rounded-full border-2 border-blue-600 ring-4 ring-blue-100 dark:border-blue-400 dark:ring-blue-950"
+        className="mt-0.5 h-5 w-5 rounded-full border-2 border-[var(--indigo-bord)] ring-4 ring-[var(--indigo-bg)]"
       />
     );
   }
@@ -114,7 +114,7 @@ export function RunningCard({ run, viewerId, children }: RunningCardProps) {
                       aria-hidden="true"
                       className="mt-2 h-2 overflow-hidden rounded-full border border-gray-200 bg-gray-100 dark:border-gray-700 dark:bg-gray-800"
                     >
-                      <div className="h-full w-2/5 rounded-full bg-blue-600 motion-safe:animate-pulse dark:bg-blue-500" />
+                      <div className="h-full w-2/5 rounded-full bg-[var(--indigo-ink)] motion-safe:animate-pulse" />
                     </div>
                   ) : null}
                 </div>

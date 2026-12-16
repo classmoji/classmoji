@@ -212,7 +212,7 @@ const PagesSidebar = ({
                             <span title="Private">
                               <IconLock
                                 size={14}
-                                className="flex-shrink-0 text-blue-500 dark:text-blue-400"
+                                className="flex-shrink-0 text-gray-400 dark:text-neutral-500"
                               />
                             </span>
                           ))}

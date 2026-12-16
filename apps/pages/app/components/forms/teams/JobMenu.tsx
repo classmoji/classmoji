@@ -168,7 +168,7 @@ export function JobMenu({ id, label, choices, value, disabled, onChange }: JobMe
         onClick={() => (open ? close() : show())}
         onKeyDown={onButtonKeyDown}
         onKeyUp={onButtonKeyUp}
-        className="inline-flex max-w-[16rem] items-center gap-1 rounded-md border border-gray-300 bg-white py-1 pl-2 pr-1.5 text-xs text-gray-900 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-white dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:hover:bg-gray-800 dark:disabled:hover:bg-gray-900"
+        className="inline-flex max-w-[16rem] items-center gap-1 rounded-md border border-gray-300 bg-white py-1 pl-2 pr-1.5 text-xs text-gray-900 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-white dark:border-gray-600 dark:bg-gray-900 dark:text-white dark:hover:bg-gray-800 dark:disabled:hover:bg-gray-900 dark:focus-visible:ring-neutral-500"
       >
         <span id={valueId} className="truncate">
           {current?.name}

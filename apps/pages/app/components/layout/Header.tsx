@@ -105,7 +105,7 @@ const Header = ({
                       <button
                         type="button"
                         onClick={onSave}
-                        className="px-2.5 py-1 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 rounded transition-colors"
+                        className="px-2.5 py-1 text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 rounded transition-colors"
                       >
                         Save
                       </button>

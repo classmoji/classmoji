@@ -53,7 +53,7 @@ export function NonRespondentsCard({
     <section
       id={SETUP_ROW_IDS.nonRespondents}
       aria-labelledby="nr-heading"
-      className="scroll-mt-24 rounded-xl border border-gray-200 bg-white p-4 data-[highlight=true]:ring-2 data-[highlight=true]:ring-blue-500 dark:border-gray-700 dark:bg-gray-900 dark:data-[highlight=true]:ring-blue-400"
+      className="scroll-mt-24 rounded-xl border border-gray-200 bg-white p-4 data-[highlight=true]:ring-2 data-[highlight=true]:ring-gray-400 dark:border-gray-700 dark:bg-gray-900 dark:data-[highlight=true]:ring-neutral-500"
     >
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 id="nr-heading" className="text-sm font-semibold text-gray-900 dark:text-white">

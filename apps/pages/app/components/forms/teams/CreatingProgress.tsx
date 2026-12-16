@@ -175,7 +175,7 @@ function RowMarker({ team }: { team: CreateTeamProgress }) {
       return (
         <span
           aria-hidden="true"
-          className={`${base} border border-blue-500 text-blue-600 ring-4 ring-blue-100 dark:text-blue-400 dark:ring-blue-950`}
+          className={`${base} border border-[var(--indigo-bord)] text-[var(--indigo-ink)] ring-4 ring-[var(--indigo-bg)]`}
         >
           <IconLoader2 size={12} className="motion-safe:animate-spin" />
         </span>

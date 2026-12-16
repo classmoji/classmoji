@@ -65,7 +65,7 @@ function DisplayBlock({ field }: { field: FormField }) {
         className={`mb-5 rounded-md border px-3 py-2 text-sm ${
           warning
             ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200'
-            : 'border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200'
+            : 'border-[var(--indigo-bord)] bg-[var(--indigo-bg)] text-[var(--indigo-ink)]'
         }`}
       >
         {text}

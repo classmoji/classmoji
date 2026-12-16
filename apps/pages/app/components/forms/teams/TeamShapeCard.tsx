@@ -284,7 +284,7 @@ export function TeamShapeCard({
     <section
       id={SETUP_ROW_IDS.teamShape}
       aria-labelledby="shape-heading"
-      className="scroll-mt-24 rounded-xl border border-gray-200 bg-white p-4 data-[highlight=true]:ring-2 data-[highlight=true]:ring-blue-500 dark:border-gray-700 dark:bg-gray-900 dark:data-[highlight=true]:ring-blue-400"
+      className="scroll-mt-24 rounded-xl border border-gray-200 bg-white p-4 data-[highlight=true]:ring-2 data-[highlight=true]:ring-gray-400 dark:border-gray-700 dark:bg-gray-900 dark:data-[highlight=true]:ring-neutral-500"
     >
       <h2 id="shape-heading" className="mb-3 text-sm font-semibold text-gray-900 dark:text-white">
         {TEAMS_LABELS.teamShape}

@@ -109,7 +109,7 @@ function MatrixAnswer({ field, value }: { field: FormField; value: unknown }) {
                       aria-label={chosen ? `${row.label}: ${column.label}` : undefined}
                       className={`inline-block h-3.5 w-3.5 rounded-full border ${
                         chosen
-                          ? 'border-blue-600 bg-blue-600 dark:border-blue-400 dark:bg-blue-400'
+                          ? 'border-gray-900 bg-gray-900 dark:border-white dark:bg-white'
                           : 'border-gray-300 dark:border-gray-600'
                       }`}
                     />

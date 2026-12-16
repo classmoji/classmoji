@@ -148,7 +148,7 @@ function useDraft<T>(stored: T, storedKey: string, error: unknown): [T, (next: T
 }
 
 const segmentBase =
-  'whitespace-nowrap px-2.5 py-1 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50';
+  'whitespace-nowrap px-2.5 py-1 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 dark:focus-visible:ring-neutral-500 disabled:cursor-not-allowed disabled:opacity-50';
 const segmentOn = 'bg-gray-900 text-white dark:bg-white dark:text-gray-900';
 const segmentOff =
   'bg-white text-gray-700 hover:bg-gray-50 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800';
@@ -698,7 +698,7 @@ export function QuestionRow({
     <li
       id={rowId}
       data-testid={rowId}
-      className="scroll-mt-24 px-4 py-4 data-[highlight=true]:bg-blue-50 data-[highlight=true]:ring-2 data-[highlight=true]:ring-inset data-[highlight=true]:ring-blue-500 dark:data-[highlight=true]:bg-blue-950/40 dark:data-[highlight=true]:ring-blue-400"
+      className="scroll-mt-24 px-4 py-4 data-[highlight=true]:bg-gray-100 data-[highlight=true]:ring-2 data-[highlight=true]:ring-inset data-[highlight=true]:ring-gray-400 dark:data-[highlight=true]:bg-gray-800/40 dark:data-[highlight=true]:ring-neutral-500"
     >
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-60">
