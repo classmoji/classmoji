@@ -207,7 +207,8 @@ export const ltiGradeSyncStatusTool: ToolDefinition<SyncStatusArgs> = {
     'refused_reason unpublished: the Canvas assignment is not published), and the deadline ' +
     'last handled for missing work. refused_only: only targets with a refusal. ' +
     'removed_columns: columns removed in Canvas (id, course link, assignment); restoring ' +
-    'one in Canvas (Course Settings, Restore deleted items) brings it back at the next sync, ' +
+    'one in Canvas (Settings, Restore Deleted Items, or the course /undelete page) brings it ' +
+    'back at the next sync, ' +
     'or lti_course_sync remake_column_ids makes a new one. Owner and teachers.',
   scope: 'read',
   roles: OWNER_TEACHER,

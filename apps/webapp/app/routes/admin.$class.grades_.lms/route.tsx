@@ -730,9 +730,9 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                               )}
                             </div>
                             <div className="mt-1 text-sm text-ink-3">
-                              Nothing is sent to this column. Restore it in Canvas (Course Settings
-                              → Restore deleted items) and the next sync finds it again, or make a
-                              new column.
+                              Nothing is sent to this column. Restore it in Canvas (Settings →
+                              Restore Deleted Items, or the course address followed by /undelete)
+                              and the next sync finds it again, or make a new column.
                             </div>
                           </div>
                           <Button
