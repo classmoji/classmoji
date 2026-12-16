@@ -101,6 +101,7 @@ import {
 } from "./lti/confinedHooks.ts";
 import { lti } from "./lti/plugin.ts";
 import { crossSiteRefusesConfined } from "./lti/crossSite.ts";
+export { firstPartyOrigin } from "./lti/crossSite.ts";
 import {
   dropSetCookies,
   LINK_NO_SIGN_UP_MESSAGE,

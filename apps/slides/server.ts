@@ -8,20 +8,21 @@ import { createRequestHandler } from '@react-router/express';
 import compression from 'compression';
 import morgan from 'morgan';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { confinedRoles, getAuthSession } from '@classmoji/auth/server';
+import { confinedRoles, firstPartyOrigin, getAuthSession } from '@classmoji/auth/server';
 import { RoomStateStore, withLogin } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import { setupExpressErrorHandler } from '@classmoji/utils/sentry-node';
 import { createJoinHandler } from './server/multiplexJoin.ts';
-import { socketSessionUser } from './server/socketSession.ts';
+import { socketSessionUser, type SocketHandshake } from './server/socketSession.ts';
 
 // The user behind a socket's cookie header. The session is read by
 // `getAuthSession` (the configured cookie name, its dev test-login fallback
 // included), and a confined LMS learner's session is confined to its own
 // classroom as a STUDENT (`./server/socketSession.ts`).
-function getSocketAuthSession(cookieHeader: string) {
-  return socketSessionUser(cookieHeader, {
+function getSocketAuthSession(handshake: SocketHandshake) {
+  return socketSessionUser(handshake, {
     readSession: request => getAuthSession(request, { allowConfined: true }),
+    ownOrigin: origin => firstPartyOrigin(origin, process.env.SLIDES_URL ?? ''),
     loadUser: async userId => {
       const user = await getPrisma().user.findUnique({
         where: { id: userId },
@@ -69,8 +70,6 @@ interface SocketData {
 // Also supports unauthenticated connections with valid shareCode
 io.use(async (socket, next) => {
   try {
-    const cookieHeader = socket.handshake.headers.cookie || '';
-
     // Check for shareCode in query params (for public follow links)
     const shareCode = socket.handshake.query.shareCode as string | undefined;
 
@@ -80,7 +79,7 @@ io.use(async (socket, next) => {
       return next();
     }
 
-    const user = await getSocketAuthSession(cookieHeader);
+    const user = await getSocketAuthSession(socket.handshake);
 
     if (!user) {
       return next(new Error('UNAUTHENTICATED'));
@@ -108,8 +107,6 @@ const roomStates = new RoomStateStore();
 // Same auth middleware for namespace
 multiplex.use(async (socket, next) => {
   try {
-    const cookieHeader = socket.handshake.headers.cookie || '';
-
     const shareCode = socket.handshake.query.shareCode as string | undefined;
 
     if (shareCode) {
@@ -117,7 +114,7 @@ multiplex.use(async (socket, next) => {
       return next();
     }
 
-    const user = await getSocketAuthSession(cookieHeader);
+    const user = await getSocketAuthSession(socket.handshake);
 
     if (!user) {
       return next(new Error('UNAUTHENTICATED'));

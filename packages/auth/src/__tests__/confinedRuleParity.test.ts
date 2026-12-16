@@ -303,8 +303,10 @@ describe('membership row filters, in every copy', () => {
         )
         .map(row => key({ classroomId: row.classroom.id, role: row.role })),
     'slides socketSessionUser': async confined => {
-      const user = await slidesSocket.socketSessionUser('session=1', {
+      const handshake = { headers: { cookie: 'session=1', origin: 'https://slides.test' } };
+      const user = await slidesSocket.socketSessionUser(handshake, {
         readSession: async () => ({ userId: 'user-1', confined }),
+        ownOrigin: () => true,
         loadUser: async () => ({
           classroom_memberships: ROWS.map(row => ({
             role: row.role,
