@@ -339,7 +339,9 @@ export type DeepLinkRefusal =
   | 'no_tenant'
   | 'key_too_long'
   | 'learner'
-  | 'bad_settings';
+  | 'bad_settings'
+  | 'no_return_url'
+  | 'bad_data';
 
 /**
  * Reads a verified deep linking request for `platform` (its own path: a
@@ -347,8 +349,9 @@ export type DeepLinkRefusal =
  * `readLaunchClaims`): message type `LtiDeepLinkingRequest`, version,
  * deployment id, context id, `product_family_code` matching the platform's
  * kind, a tenant on a multi-tenant platform, a staff role (no Learner-only
- * request), and settings that accept `ltiResourceLink` with an https return
- * URL. `data` must be a string when present (it is echoed unchanged).
+ * request), and settings that accept `ltiResourceLink` (`bad_settings`) with
+ * an https return URL (`no_return_url`). `data` must be a string when present
+ * (`bad_data`; it is echoed unchanged).
  */
 export function readDeepLinkingClaims(
   payload: Record<string, unknown>,
@@ -375,7 +378,7 @@ export function readDeepLinkingClaims(
   const rawReturn = settings.deep_link_return_url;
   const returnUrl = typeof rawReturn === 'string' && rawReturn.length <= 2048 ? rawReturn : null;
   const returnHost = hostOf(returnUrl);
-  if (!returnUrl || !returnHost) return { refused: 'bad_settings' };
+  if (!returnUrl || !returnHost) return { refused: 'no_return_url' };
   const acceptTypes = Array.isArray(settings.accept_types)
     ? settings.accept_types.slice(0, 20)
     : [];
@@ -383,7 +386,7 @@ export function readDeepLinkingClaims(
   let data: string | null = null;
   if (settings.data !== undefined && settings.data !== null) {
     if (typeof settings.data !== 'string' || settings.data.length > DEEP_LINK_DATA_MAX) {
-      return { refused: 'bad_settings' };
+      return { refused: 'bad_data' };
     }
     data = settings.data;
   }

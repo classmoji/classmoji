@@ -4,9 +4,13 @@
  * back as resource links.
  *
  *  - `deepLinkTarget`: where a verified deep linking request may lead. Its
- *    install proven, approved and enabled; its course linked to a class
- *    (approved, not disabled, through that install); its return URL on the
- *    host the install pinned (`returnUrlPinned`). Anything else leads nowhere.
+ *    platform enabled and checked and its install proven, approved and
+ *    enabled (else `not_approved`); the platform unchanged since the request
+ *    was verified (else `changed`); its tenant the install's and its return
+ *    URL on the host the install pinned (`returnUrlPinned`; else
+ *    `wrong_address`); its course linked to a class (approved, not disabled,
+ *    through that install; else `no_link`). Each refusal has its own notice
+ *    (`DEEP_LINK_TARGET_NOTICES`).
  *  - `deepLinkItems`: what the picker lists (the class's pages and slides,
  *    and its quiz assignments where quizzes show), drafts marked. Only the
  *    class's OWNER and TEACHER reach the picker, and both may see drafts.
@@ -32,6 +36,7 @@ import { signingKey, signWithToolKey } from './ltiAgs.ts';
 import { hostOf, type DeepLinkClaims } from './ltiClaims.ts';
 import { findPlatformById, installsFor } from './ltiLaunch.service.ts';
 import { quizzesVisible } from './entitlement.service.ts';
+import type { LtiNoticeReason } from '@classmoji/utils/lti-notices';
 
 type Db = ReturnType<typeof getPrisma>;
 
@@ -87,18 +92,35 @@ export function returnUrlPinned(
   return pinned.includes(host);
 }
 
-/** Where a verified deep linking request leads (its course link and class), or null. */
+/** Why a verified deep linking request leads nowhere (`deepLinkTarget`). */
+export type DeepLinkTargetRefusal = 'not_approved' | 'changed' | 'wrong_address' | 'no_link';
+
+/** What the instructor is told for each refusal of `deepLinkTarget`. */
+export const DEEP_LINK_TARGET_NOTICES: Record<DeepLinkTargetRefusal, LtiNoticeReason> = {
+  not_approved: 'deep_link_not_approved',
+  changed: 'deep_link_refused',
+  wrong_address: 'deep_link_wrong_address',
+  no_link: 'deep_link_not_set_up',
+};
+
+/** Where a verified deep linking request leads (its course link and class), or why not. */
 export async function deepLinkTarget(
   claims: DeepLinkClaims,
   db: Db = getPrisma()
-): Promise<{ linkId: string; classroomId: string } | null> {
+): Promise<{ linkId: string; classroomId: string } | { refused: DeepLinkTargetRefusal }> {
   const platform = await findPlatformById(claims.platformId, db);
-  if (!platform || platform.disabled_at || !platform.replay_checked_at) return null;
-  if (platformStamp(platform) !== claims.platformStamp) return null;
+  if (!platform || platform.disabled_at || !platform.replay_checked_at) {
+    return { refused: 'not_approved' };
+  }
+  if (platformStamp(platform) !== claims.platformStamp) return { refused: 'changed' };
   const { proven } = await installsFor(claims, db);
-  if (!proven || proven.disabled_at || !proven.approved_at) return null;
-  if (platform.multi_tenant && proven.tenant !== claims.tenant) return null;
-  if (!returnUrlPinned(claims.returnUrl, proven, claims.tenant)) return null;
+  if (!proven || proven.disabled_at || !proven.approved_at) return { refused: 'not_approved' };
+  if (platform.multi_tenant && proven.tenant !== claims.tenant) {
+    return { refused: 'wrong_address' };
+  }
+  if (!returnUrlPinned(claims.returnUrl, proven, claims.tenant)) {
+    return { refused: 'wrong_address' };
+  }
   const link = await db.ltiCourseLink.findFirst({
     where: {
       platform_id: platform.id,
@@ -110,7 +132,7 @@ export async function deepLinkTarget(
     },
     select: { id: true, classroom_id: true },
   });
-  return link ? { linkId: link.id, classroomId: link.classroom_id } : null;
+  return link ? { linkId: link.id, classroomId: link.classroom_id } : { refused: 'no_link' };
 }
 
 export interface DeepLinkItem {

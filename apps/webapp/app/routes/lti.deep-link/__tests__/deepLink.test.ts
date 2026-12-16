@@ -54,6 +54,12 @@ vi.mock('@classmoji/services/lti-launch', () => ({
 }));
 vi.mock('@classmoji/services/lti-deep-link', () => ({
   DEEP_LINK_MAX_ITEMS: 20,
+  DEEP_LINK_TARGET_NOTICES: {
+    not_approved: 'deep_link_not_approved',
+    changed: 'deep_link_refused',
+    wrong_address: 'deep_link_wrong_address',
+    no_link: 'deep_link_not_set_up',
+  },
   deepLinkItems: m.deepLinkItems,
   deepLinkTarget: m.deepLinkTarget,
   resolvePicks: m.resolvePicks,
@@ -378,7 +384,16 @@ describe('the picks', () => {
     m.resolvePicks.mockResolvedValue(PICKED);
     m.deepLinkTarget.mockResolvedValue({ linkId: 'link-2', classroomId: 'class-1' });
     const moved = await send({ state: 's1', page: 'page-1' });
-    expect(await moved.text()).toContain('This course isn&#39;t linked to a class');
+    expect(await moved.text()).toContain('This request couldn&#39;t be checked');
+    // A course no longer linked, and an install switched off, each say so.
+    m.deepLinkTarget.mockResolvedValue({ refused: 'no_link' });
+    expect(await (await send({ state: 's1', page: 'page-1' })).text()).toContain(
+      'This course isn&#39;t linked to a class'
+    );
+    m.deepLinkTarget.mockResolvedValue({ refused: 'not_approved' });
+    expect(await (await send({ state: 's1', page: 'page-1' })).text()).toContain(
+      'Classmoji isn&#39;t on for this LMS'
+    );
     expect(m.audit).not.toHaveBeenCalled();
   });
 

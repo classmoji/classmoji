@@ -39,8 +39,8 @@ export const LTI_NOTICES = {
     body: 'Try again in a moment.',
   },
   busy: {
-    title: 'Too many launches right now',
-    body: 'Open it again from your LMS in a minute.',
+    title: 'Too many requests right now',
+    body: 'Try again from your LMS in a minute.',
   },
   refused: {
     title: "This launch couldn't be checked",
@@ -70,9 +70,21 @@ export const LTI_NOTICES = {
     title: "Classmoji can't add items here",
     body: "Your LMS asked for items in a form Classmoji doesn't send. Add Classmoji items from another part of the course.",
   },
+  deep_link_unreadable: {
+    title: "Classmoji couldn't read this request",
+    body: 'Add the items again from your LMS.',
+  },
   deep_link_not_set_up: {
     title: "This course isn't linked to a class",
     body: 'Open Classmoji from this course to link it to your class. Once the link is approved and on, add the items again.',
+  },
+  deep_link_not_approved: {
+    title: "Classmoji isn't on for this LMS",
+    body: 'Items can be added once Classmoji approves this connection and turns it on.',
+  },
+  deep_link_wrong_address: {
+    title: "Classmoji isn't approved for this LMS address",
+    body: 'Add the items from the LMS address Classmoji was approved for.',
   },
   deep_link_refused: {
     title: "This request couldn't be checked",

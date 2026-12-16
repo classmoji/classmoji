@@ -231,13 +231,46 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
       where(
         (await deepLinkLaunch({ returnUrl: 'https://other.instructure.com/courses/1/dl' })).response
       )
-    ).toBe('/lti/notice?reason=deep_link_not_set_up');
+    ).toBe('/lti/notice?reason=deep_link_wrong_address');
     expect(where((await deepLinkLaunch({ acceptTypes: ['file'] })).response)).toBe(
       '/lti/notice?reason=deep_link_unsupported'
     );
+    // A request Classmoji cannot read: no return URL, or a `data` it cannot echo.
     expect(where((await deepLinkLaunch({ data: { not: 'a string' } })).response)).toBe(
-      '/lti/notice?reason=deep_link_unsupported'
+      '/lti/notice?reason=deep_link_unreadable'
     );
+    expect(where((await deepLinkLaunch({ returnUrl: '' })).response)).toBe(
+      '/lti/notice?reason=deep_link_unreadable'
+    );
+  });
+
+  it('an install not approved or switched off leads nowhere, said as such', async () => {
+    const { jar, response } = await deepLinkLaunch();
+    const state = (await launch.readState<
+      import('@classmoji/services/lti-deep-link').DeepLinkState
+    >(
+      'deep-link',
+      new URL(where(response), WEBAPP).searchParams.get('state'),
+      decodeURIComponent(jar.get('classmoji.lti_ticket')!),
+      { consume: false }
+    ))!;
+    const before = await db.ltiInstall.findUniqueOrThrow({ where: { id: install.id } });
+    // Logged in first: the login step reads the install too.
+    const jar2 = new Jar();
+    const login = await h.login(jar2, install);
+    const token = await request(login.nonce);
+    await db.ltiInstall.update({ where: { id: install.id }, data: { approved_at: null } });
+    try {
+      expect(await deepLink.deepLinkTarget(state.claims)).toEqual({ refused: 'not_approved' });
+      expect(where(await h.post(jar2, login.state, token))).toBe(
+        '/lti/notice?reason=deep_link_not_approved'
+      );
+    } finally {
+      await db.ltiInstall.update({
+        where: { id: install.id },
+        data: { approved_at: before.approved_at },
+      });
+    }
   });
 
   it("inside the frame, a refusal is a notice the platform's frame shows", async () => {
@@ -476,7 +509,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
         ...state.claims,
         platformStamp: state.claims.platformStamp + 1,
       })
-    ).toBeNull();
+    ).toEqual({ refused: 'changed' });
     expect(
       await deepLink.signDeepLinkResponse({
         claims: { ...state.claims, platformStamp: state.claims.platformStamp + 1 },
@@ -485,7 +518,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     ).toBeNull();
     await db.ltiCourseLink.update({ where: { id: linkId }, data: { disabled_at: new Date() } });
     try {
-      expect(await deepLink.deepLinkTarget(state.claims)).toBeNull();
+      expect(await deepLink.deepLinkTarget(state.claims)).toEqual({ refused: 'no_link' });
     } finally {
       await db.ltiCourseLink.update({ where: { id: linkId }, data: { disabled_at: null } });
     }

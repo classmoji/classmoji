@@ -65,7 +65,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   });
   if (!gate.ok) return say({ text: DEEP_LINK_REFUSAL_TEXT[gate.reason] });
   const target = await ltiDeepLink.deepLinkTarget(state.claims);
-  if (!target || target.linkId !== state.linkId) return say({ reason: 'deep_link_not_set_up' });
+  if ('refused' in target) {
+    return say({ reason: ltiDeepLink.DEEP_LINK_TARGET_NOTICES[target.refused] });
+  }
+  // The course's link changed since the request: checked again from the LMS.
+  if (target.linkId !== state.linkId) return say({ reason: 'deep_link_refused' });
   const picked = await ltiDeepLink.resolvePicks(
     state.classroomId,
     { pageIds: picks.pageIds, deckIds: picks.deckIds, quizIds: picks.quizIds },

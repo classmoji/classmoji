@@ -472,6 +472,8 @@ const MESSAGE_TYPE = 'https://purl.imsglobal.org/spec/lti/claim/message_type';
 const DEEP_LINK_CLAIM_NOTICES: Partial<Record<DeepLinkRefusal, ltiLaunch.NoticeReason>> = {
   learner: 'deep_link_learner',
   bad_settings: 'deep_link_unsupported',
+  no_return_url: 'deep_link_unreadable',
+  bad_data: 'deep_link_unreadable',
 };
 
 /**
@@ -508,7 +510,9 @@ async function deepLinkLaunch(
     return refuse('rate_limited', expire, sources);
   }
   const target = await ltiDeepLink.deepLinkTarget(claims);
-  if (!target) return refuse('deep_link_not_set_up', expire, sources);
+  if ('refused' in target) {
+    return refuse(ltiDeepLink.DEEP_LINK_TARGET_NOTICES[target.refused], expire, sources);
+  }
 
   const state: ltiDeepLink.DeepLinkState = { claims, ...target };
   const binding = ltiLaunch.randomToken(32);
