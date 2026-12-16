@@ -3,8 +3,9 @@
  *   - a launch session of the course link the plugin names goes to the page
  *     or deck its slug names, looked up in the session's own classroom only;
  *   - anyone else (no session, a full session, a launch session of another
- *     course link, an unknown link) gets one card, byte for byte the same,
- *     with nothing read for it;
+ *     course link) gets one card for that link, byte for byte the same,
+ *     naming the class the link opens ("Classmoji" for a link that names
+ *     none), with nothing else read;
  *   - the card's link keeps only a `https://www.coursera.org/` URL;
  *   - Continue asks for storage access before anything else in its handler;
  *   - framed by Coursera's origins only, never cached or indexed, on the card
@@ -16,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   getAuthSession: vi.fn(),
   resolveEmbedItem: vi.fn(),
+  embedClassName: vi.fn(),
 }));
 
 vi.mock('@classmoji/auth/server', () => ({
@@ -23,7 +25,12 @@ vi.mock('@classmoji/auth/server', () => ({
 }));
 vi.mock('@classmoji/services/lti-launch', () => ({
   resolveEmbedItem: (...a: unknown[]) => mocks.resolveEmbedItem(...a),
+  embedClassName: (...a: unknown[]) => mocks.embedClassName(...a),
 }));
+vi.mock('@classmoji/auth/lti', async () => {
+  const pages = await import('../../../../../../packages/auth/src/lti/framePages.ts');
+  return { escapeHtml: pages.escapeHtml, framedPage: pages.framedPage };
+});
 
 const { loader, CONTINUE_SCRIPT, courseraItemUrl } = await import('../route.ts');
 const { routerArgs } = await import('../../../__tests__/support/routerUrl.ts');
@@ -56,7 +63,7 @@ const load = async (query: string) => {
 
 const FRAME = 'frame-ancestors https://www.coursera.org https://d10o6em2qtnr4q.cloudfront.net';
 const expectEmbedHeaders = (res: Response) => {
-  expect(res.headers.get('Content-Security-Policy')).toBe(FRAME);
+  expect(res.headers.get('Content-Security-Policy')).toContain(FRAME);
   expect(res.headers.get('Cache-Control')).toBe('no-store');
   expect(res.headers.get('X-Robots-Tag')).toBe('noindex');
   expect(res.headers.has('X-Frame-Options')).toBe(false);
@@ -68,6 +75,9 @@ beforeEach(() => {
   vi.stubEnv('SLIDES_URL', 'https://slides.classmoji.test/');
   mocks.getAuthSession.mockResolvedValue({ userId: 'learner-1', confined: CONFINED });
   mocks.resolveEmbedItem.mockResolvedValue('/student/course-x/pages/page-1');
+  mocks.embedClassName.mockImplementation(async (link: string) =>
+    link === 'link-x' ? 'Web <Dev> 101' : null
+  );
 });
 
 describe('a launch session of the plugin’s course link', () => {
@@ -102,23 +112,30 @@ describe('the card', () => {
     return res.text();
   };
 
-  it('is the same for no session, a full session, another course link’s session and an unknown link', async () => {
+  it('is the same for no session, a full session and another course link’s session', async () => {
     const none = await card(null);
     const full = await card({ userId: 'staff-1', confined: null });
     const other = await card({
       userId: 'learner-2',
       confined: { ...CONFINED, courseLinkId: 'link-y' },
     });
-    const unknown = await card(
-      { userId: 'learner-1', confined: CONFINED },
-      `link=nope&page=intro&item=${encodeURIComponent(ITEM)}`
-    );
     const failed = await card(Promise.reject(new Error('down')));
-    expect(new Set([none, full, other, unknown, failed]).size).toBe(1);
+    expect(new Set([none, full, other, failed]).size).toBe(1);
     expect(mocks.resolveEmbedItem).not.toHaveBeenCalled();
+    expect(mocks.embedClassName).toHaveBeenCalledWith('link-x');
+  });
+
+  it('names the class the link opens, escaped; a link naming none says Classmoji', async () => {
+    const named = await card(null);
+    expect(named).toContain('Open Web &#60;Dev&#62; 101 once</a> to see it here.');
+    const unknown = await card(null, `link=nope&page=intro&item=${encodeURIComponent(ITEM)}`);
+    expect(unknown).toContain('Open Classmoji once</a> to see it here.');
+    mocks.embedClassName.mockRejectedValue(new Error('down'));
+    expect(await card(null)).toContain('Open Classmoji once</a>');
   });
 
   it('puts Continue first and the course’s LTI item second, in a new tab', async () => {
+    mocks.embedClassName.mockResolvedValue(null);
     const html = await card(null);
     expect(html.indexOf('id="continue"')).toBeLessThan(html.indexOf('Open Classmoji once'));
     expect(html).toContain(
@@ -144,6 +161,7 @@ describe('the card', () => {
     ['a user part', 'https://evil@www.coursera.org/learn/x'],
     ['a bare host', 'https://coursera.org/learn/x'],
   ])('drops %s from the link', async (_name, item) => {
+    mocks.embedClassName.mockResolvedValue(null);
     expect(courseraItemUrl(item)).toBeNull();
     const html = await card(null, `link=link-x&page=intro&item=${encodeURIComponent(item)}`);
     expect(html).not.toContain('<a ');

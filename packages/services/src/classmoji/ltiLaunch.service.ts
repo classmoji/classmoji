@@ -1790,6 +1790,26 @@ export async function resolveItem(
   return home;
 }
 
+const LINK_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * The name of the class an approved, enabled course link opens, for the
+ * plugin item's card (`/lti/embed`: "Open <class> once"); null when `linkId`
+ * names no such link. A course link id is unguessable: the plugin's frame
+ * holds one because the course's author put it there.
+ */
+export async function embedClassName(
+  linkId: string | null,
+  db: Db = getPrisma()
+): Promise<string | null> {
+  if (!linkId || !LINK_ID_RE.test(linkId)) return null;
+  const link = await db.ltiCourseLink.findFirst({
+    where: { id: linkId, approved_at: { not: null }, disabled_at: null },
+    select: { classroom: { select: { name: true } } },
+  });
+  return link?.classroom.name ?? null;
+}
+
 /**
  * Where a plugin item sends a confined session of its course link
  * (`/lti/embed`): the page its `page` slug names, or else the deck its `deck`

@@ -1,6 +1,7 @@
 import { redirect } from 'react-router';
 
 import { getAuthSession } from '@classmoji/auth/server';
+import { escapeHtml, framedPage } from '@classmoji/auth/lti';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
 import { COURSERA_FRAME_ORIGINS, frameAncestorsDirective } from '@classmoji/utils/lti-frame';
 import type { Route } from './+types/route';
@@ -20,12 +21,15 @@ import type { Route } from './+types/route';
  *    page or deck its slug names in that session's classroom
  *    (`resolveEmbedItem`), or the class home when none matches;
  *  - anything else (no session, a full session, a launch session of another
- *    course link, a link that does not exist) gets the same card, read from
- *    nothing: "Continue" first, which asks the browser for its storage access
- *    (Safari asks once per site, then a tap each load) and loads the page
- *    again; then "Open Classmoji once", the course's LTI item (`item`, a
- *    `https://www.coursera.org/` URL only) in a new tab, the first-party
- *    visit Safari needs. A refused request leaves the card as it is.
+ *    course link) gets the same card for that link: "Continue" first, which
+ *    asks the browser for its storage access (Safari asks once per site,
+ *    then a tap each load) and loads the page again; then "Open <class>
+ *    once", the course's LTI item (`item`, a `https://www.coursera.org/` URL
+ *    only) in a new tab, the first-party visit Safari needs. The class is the
+ *    one the link opens (`embedClassName`: an approved, enabled link; its id
+ *    is unguessable, and the plugin's frame holds it because the course's
+ *    author put it there); a link that names none says "Classmoji". A
+ *    refused request leaves the card as it is.
  *
  * Coursera's hashed user id is never read: it comes unsigned. The redirect
  * targets are built from rows found in the session's own classroom, never
@@ -35,8 +39,11 @@ import type { Route } from './+types/route';
  * or indexed. Writes nothing, so no audit row.
  */
 
+/** Who may frame it: Coursera's page and the plugin's frame. */
+const FRAME_SOURCES = COURSERA_FRAME_ORIGINS;
+
 const HEADERS = {
-  'Content-Security-Policy': frameAncestorsDirective(COURSERA_FRAME_ORIGINS),
+  'Content-Security-Policy': frameAncestorsDirective(FRAME_SOURCES),
   'Cache-Control': 'no-store',
   'X-Robots-Tag': 'noindex',
   'Referrer-Policy': 'no-referrer',
@@ -60,8 +67,6 @@ const param = (url: URL, name: string, max: number): string | null => {
   return value && value.length <= max ? value : null;
 };
 
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
-
 /**
  * The card's script. Continue's click handler asks for storage access before
  * anything else (Safari grants it only inside the tap's gesture), then loads
@@ -78,54 +83,17 @@ export const CONTINUE_SCRIPT = `(function () {
   });
 })();`;
 
-const CARD_STYLE = `
-  :root { color-scheme: light dark; }
-  html, body { margin: 0; }
-  body {
-    font: 15px/1.5 'Mona Sans', system-ui, -apple-system, sans-serif;
-    color: #24292f; background: #fff;
-    display: flex; justify-content: center; padding: 32px 16px;
-  }
-  main { max-width: 360px; text-align: center; }
-  button {
-    font: inherit; font-weight: 600; padding: 9px 22px; border: 0; border-radius: 8px;
-    background: #1f6feb; color: #fff; cursor: pointer;
-  }
-  button:hover { background: #1a5fd0; }
-  button:focus-visible { outline: 2px solid #1f6feb; outline-offset: 2px; }
-  p { margin: 12px 0 0; font-size: 13px; color: #57606a; }
-  a { color: inherit; text-decoration: underline; }
-  @media (prefers-color-scheme: dark) {
-    body { color: #e6edf3; background: #0d1117; }
-    button { background: #388bfd; }
-    button:hover { background: #4d97fd; }
-    button:focus-visible { outline-color: #388bfd; }
-    p { color: #8b949e; }
-  }
-`;
-
-/** The card, the same for everyone it is shown to. */
-export function embedCard(itemUrl: string | null): string {
+/** The card for the class `className` names (null: "Classmoji"), the same for everyone shown it. */
+export function embedCard(itemUrl: string | null, className: string | null): Response {
+  const name = escapeHtml(className ?? 'Classmoji');
   const open = itemUrl
-    ? `<a href="${escapeHtml(itemUrl)}" target="_blank" rel="noopener noreferrer">Open Classmoji once</a> to see it here.`
-    : 'Open Classmoji once from this course to see it here.';
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>Classmoji</title>
-<style>${CARD_STYLE}</style>
-</head>
-<body>
-<main>
-<button id="continue" type="button">Continue</button>
-<p>${open}</p>
-</main>
-<script>${CONTINUE_SCRIPT}</script>
-</body>
-</html>`;
+    ? `<a href="${escapeHtml(itemUrl)}" target="_blank" rel="noopener noreferrer">Open ${name} once</a> to see it here.`
+    : `Open ${name} once from this course to see it here.`;
+  return framedPage(`<button id="continue" type="button">Continue</button>\n<p>${open}</p>`, {
+    frameSources: FRAME_SOURCES,
+    script: CONTINUE_SCRIPT,
+    referrerPolicy: 'no-referrer',
+  });
 }
 
 export const loader = async ({ request, url }: Route.LoaderArgs) => {
@@ -141,8 +109,8 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     throw redirect(location, { headers: HEADERS });
   }
 
-  return new Response(embedCard(courseraItemUrl(url.searchParams.get('item'))), {
-    status: 200,
-    headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8' },
-  });
+  return embedCard(
+    courseraItemUrl(url.searchParams.get('item')),
+    await ltiLaunch.embedClassName(link).catch(() => null)
+  );
 };

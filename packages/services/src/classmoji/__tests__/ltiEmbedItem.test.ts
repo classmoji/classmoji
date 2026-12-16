@@ -6,7 +6,12 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { deckLandingUrl, isDeckLanding, resolveEmbedItem } from '../ltiLaunch.service.ts';
+import {
+  deckLandingUrl,
+  embedClassName,
+  isDeckLanding,
+  resolveEmbedItem,
+} from '../ltiLaunch.service.ts';
 
 beforeEach(() => {
   vi.unstubAllEnvs();
@@ -92,5 +97,34 @@ describe('isDeckLanding', () => {
     ]) {
       expect(isDeckLanding(value)).toBe(false);
     }
+  });
+});
+
+describe('embedClassName', () => {
+  const LINK = '5d0f6c2e-8a3b-4c1d-9e2f-0a1b2c3d4e5f';
+  const linkDb = (row: { classroom: { name: string } } | null) => {
+    const findFirst = vi.fn(async (_: unknown) => row);
+    return {
+      db: { ltiCourseLink: { findFirst } } as unknown as Parameters<typeof embedClassName>[1],
+      findFirst,
+    };
+  };
+
+  it('names the class of an approved, enabled course link', async () => {
+    const { db, findFirst } = linkDb({ classroom: { name: 'Web Dev' } });
+    expect(await embedClassName(LINK, db)).toBe('Web Dev');
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { id: LINK, approved_at: { not: null }, disabled_at: null },
+      select: { classroom: { select: { name: true } } },
+    });
+  });
+
+  it('is null for a link that names none, and reads nothing for a malformed id', async () => {
+    expect(await embedClassName(LINK, linkDb(null).db)).toBeNull();
+    const { db, findFirst } = linkDb({ classroom: { name: 'Web Dev' } });
+    for (const id of [null, '', 'link-x', `${LINK}x`]) {
+      expect(await embedClassName(id, db)).toBeNull();
+    }
+    expect(findFirst).not.toHaveBeenCalled();
   });
 });

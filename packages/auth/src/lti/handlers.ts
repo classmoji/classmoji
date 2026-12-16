@@ -73,7 +73,7 @@ import { IdTokenError, verifyIdToken } from './verifyIdToken.ts';
 /** What the link screen says for a refused provider callback's `?error=` code (./linkHooks.ts). */
 export { linkCallbackMessage } from './linkHooks.ts';
 /** The deep linking screens' pages (the webapp's picker, response and finish routes). */
-export { deepLinkResponsePage, framedPage, noticePage } from './framePages.ts';
+export { deepLinkResponsePage, escapeHtml, framedPage, noticePage } from './framePages.ts';
 /** The one check that a POST came from a page of the webapp itself. */
 export { sameOriginPost } from './crossSite.ts';
 export {
