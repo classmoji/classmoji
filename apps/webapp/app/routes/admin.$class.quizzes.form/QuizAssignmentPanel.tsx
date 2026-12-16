@@ -217,7 +217,7 @@ const StatusPill = ({ status }: { status: string }) => (
 
 const Chips = ({ places }: { places: string[] }) =>
   places.length === 0 ? null : (
-    <div className="flex flex-col gap-2 border-t border-stone-200 pt-3 dark:border-neutral-800">
+    <div className="flex flex-col gap-2 border-t border-line pt-3">
       <span className="text-xs font-bold tracking-widest text-ink-3">STUDENTS SEE IT IN</span>
       <div className="flex flex-wrap gap-1.5" data-testid="quiz-students-see-it-in">
         {places.map(place => (
@@ -368,7 +368,7 @@ export const EditableAssignmentPanel = ({
         />
       </Form.Item>
 
-      <div className="flex items-center justify-between border-t border-stone-200 pt-3 dark:border-neutral-800">
+      <div className="flex items-center justify-between border-t border-line pt-3">
         <span className="text-sm font-semibold text-ink-0">Published</span>
         <Form.Item name={['assignment', 'isPublished']} valuePropName="checked" noStyle>
           <Switch aria-label="Published" data-testid="quiz-published-switch" />

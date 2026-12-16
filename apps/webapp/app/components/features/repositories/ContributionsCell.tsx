@@ -11,7 +11,7 @@ export type ContributorNames = Record<string, { name: string | null; login: stri
 
 /** Flat fills, one per author in order; the rest share the last one. */
 const SEGMENT_COLORS = CATEGORICAL_HUES.map(hue => CATEGORICAL_FILL_BG[hue]);
-const OTHER_COLOR = 'bg-gray-400 dark:bg-neutral-500';
+const OTHER_COLOR = 'bg-chip-neutral-bg';
 const colorFor = (i: number) => SEGMENT_COLORS[i] ?? OTHER_COLOR;
 
 const shortDate = (iso: string | null) => (iso ? dayjs(iso).format('MMM D') : null);
@@ -60,7 +60,7 @@ function Details({
             return (
               <tr
                 key={`${author.user_id ?? author.git_email ?? author.git_name}-${i}`}
-                className="border-t border-stone-100 dark:border-neutral-800"
+                className="border-t border-line"
               >
                 <td className="py-1.5 pr-2">
                   <div className="flex items-center gap-2 min-w-0">

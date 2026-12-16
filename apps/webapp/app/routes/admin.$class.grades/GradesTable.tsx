@@ -965,7 +965,7 @@ const GradesTable = (props: GradesTableProps) => {
           ),
           key: `module-total-${group.id}`,
           width: 120,
-          className: 'bg-stone-50/60 dark:bg-neutral-800/40',
+          className: 'bg-page-over',
           sortOrder: sortOrderOf(`module-total-${group.id}`),
           sorter: (a: Student, b: Student) =>
             moduleTotalOf(a, group.id, ids) - moduleTotalOf(b, group.id, ids),

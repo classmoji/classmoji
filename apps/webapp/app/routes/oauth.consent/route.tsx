@@ -101,7 +101,7 @@ type ReadyData = Extract<LoaderData, { state: 'ready' }>;
 
 const Card = ({ children }: { children: ReactNode }) => (
   <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] p-4">
-    <div className="w-full max-w-md rounded-2xl bg-white dark:bg-neutral-800 ring-1 ring-line p-6 sm:p-8">
+    <div className="w-full max-w-md rounded-2xl bg-panel ring-1 ring-line p-6 sm:p-8">
       {children}
     </div>
   </div>
@@ -185,7 +185,7 @@ const ConsentForm = ({
           <li key={scope} className="flex items-start gap-2 text-sm text-ink-1">
             <span className="mt-0.5 text-green-600 dark:text-green-400">&#10003;</span>
             <span>
-              <span className="font-mono text-xs bg-stone-100 dark:bg-neutral-700 rounded px-1.5 py-0.5 mr-1.5">
+              <span className="font-mono text-xs bg-page-over rounded px-1.5 py-0.5 mr-1.5">
                 {scope}
               </span>
               {SCOPE_DESCRIPTIONS[scope] || ''}

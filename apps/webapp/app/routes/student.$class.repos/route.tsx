@@ -87,7 +87,7 @@ const StudentRepositories = ({ loaderData, params }: Route.ComponentProps) => {
                       target="_blank"
                       rel="noreferrer"
                       title={`Open on ${platform}`}
-                      className="inline-flex items-center gap-1.5 max-w-[18rem] text-gray-700! dark:text-gray-200! hover:text-ink-0! hover:underline underline-offset-2"
+                      className="inline-flex items-center gap-1.5 max-w-[18rem] text-ink-1! hover:text-ink-0! hover:underline underline-offset-2"
                     >
                       <span className="shrink-0 inline-flex text-ink-0">
                         {isGitLab ? <GitlabLogo size={14} /> : <IconGithub size={14} />}

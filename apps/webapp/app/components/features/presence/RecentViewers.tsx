@@ -83,7 +83,7 @@ const ViewerRow = ({ user, lastViewedAt }: { user: ViewerUser; lastViewedAt: str
       name={user.name}
       image={user.avatar_url}
       size={28}
-      className="shrink-0 border border-gray-200 dark:border-gray-600"
+      className="shrink-0 border border-line"
     />
     <div className="flex-1 min-w-0">
       <div className="text-sm font-medium text-ink-0 truncate">
@@ -135,7 +135,7 @@ const RecentViewers = ({
 
   // Dropdown content - grouped or flat list
   const dropdownContent = (
-    <div className="bg-white dark:bg-neutral-800 rounded-lg shadow-lg border border-line p-3 min-w-[280px] max-h-[70vh] overflow-y-auto">
+    <div className="bg-panel rounded-lg shadow-lg border border-line p-3 min-w-[280px] max-h-[70vh] overflow-y-auto">
       <Eyebrow className="mb-3 flex items-center justify-between">
         <span>Last viewed by</span>
         <Pill hue="neutral">

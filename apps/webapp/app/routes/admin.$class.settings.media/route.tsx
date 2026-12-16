@@ -239,7 +239,7 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
                 src={row.posterUrl}
                 alt=""
                 loading="lazy"
-                className="h-9 w-16 shrink-0 rounded-md bg-gray-100 object-cover ring-1 ring-stone-200 dark:bg-neutral-800 dark:ring-neutral-700"
+                className="h-9 w-16 shrink-0 rounded-md bg-page-over object-cover ring-1 ring-line"
               />
             )}
             <div className="min-w-0">
