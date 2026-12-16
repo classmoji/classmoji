@@ -1,0 +1,767 @@
+/**
+ * Gradebook → LMS: the class's LMS course links, the LMS roster with each
+ * learner's match to a student, and each grade target's sync state (the last
+ * score sent and when, and any score the LMS refused). Staff confirm a
+ * proposed match, pick a student, undo a match and ask for a course sync now.
+ *
+ * WHO: the accepted OWNER and TEACHERs of the class. The gate is
+ * `requireClassroomStaff`, then `rosterViewer`, the one rule the MCP's
+ * `lti_roster_*`, `lti_grade_sync_status` and `lti_course_sync` tools read: it
+ * counts accepted memberships only, so a pending invite is refused (recorded
+ * as `role`). ASSISTANTs are refused by the gate: the roster names every LMS
+ * learner and matching decides whose grades reach the LMS, a decision for
+ * the people who run the class. Only the OWNER gets each learner's LMS email
+ * and the drop proposals, whose "Remove from class" posts the Students page's
+ * own removal (owner-only, decided and recorded there).
+ *
+ * View as: the screen reads as the viewed person, read-only; its actions
+ * are refused and recorded as `impersonating`. A LOCKED classroom is
+ * read-only for a TEACHER (the mutation gate, recorded before it).
+ *
+ * Audit: each load records one VIEW row for the data it shows (the roster as
+ * `LTI_ROSTER`, the sync state as `LTI_GRADE`: other people's data, ids and
+ * counts only), none for a HEAD request. A match and a sync request are
+ * recorded by the service for the actor the action passes; the route writes
+ * none. A row or course link of another classroom answers like a missing
+ * one and is recorded as `other_classroom`.
+ */
+
+import { useState } from 'react';
+import { data, Link, useLocation, useParams, useSearchParams } from 'react-router';
+import { App, Modal, Segmented, Select, Switch, type SelectProps } from 'antd';
+import dayjs from 'dayjs';
+import * as ltiGradebook from '@classmoji/services/lti-gradebook';
+import { Button, Panel, Pill, type PillHue } from '@classmoji/ui-components';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
+
+import { BackNavLink, PageTitle } from '~/components';
+import { ActionTypes } from '~/constants';
+import { useGlobalFetcher } from '~/hooks';
+import { auditActor } from '~/utils/auditActor.server';
+import { namedAction } from '~/utils/namedAction.server';
+import { recordView } from '~/utils/viewAudit.server';
+import { assertClassroomMutationAllowed, requireClassroomStaff } from '~/utils/routeAuth.server';
+import type { Route } from './+types/route';
+
+/** The surface a refusal is recorded under. */
+const REFUSAL_TOOL = 'web:grades.lms';
+
+const NOT_STAFF = "Only the class's accepted owners and teachers can use this screen.";
+
+type View = 'roster' | 'sync';
+
+/** The gate both the loader and the action run: staff, then the accepted roles' rule. */
+async function lmsGate(request: Request, classSlug: string, action: string) {
+  const gate = await requireClassroomStaff(request, classSlug, {
+    resourceType: 'LTI_ROSTER',
+    action,
+  });
+  const viewer = await ltiGradebook.rosterViewer({
+    classroomId: gate.classroom.id,
+    userId: gate.userId,
+  });
+  const caller = {
+    userId: gate.userId,
+    classroom: gate.classroom,
+    role: gate.membership?.role,
+    impersonatedBy: gate.impersonatedBy ?? null,
+  };
+  return { gate, viewer, caller };
+}
+
+const param = (value: string | null) => (value && value.length <= 100 ? value : undefined);
+
+export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
+  const { gate, viewer, caller } = await lmsGate(request, params.class!, 'view_lms_roster');
+  if (!viewer.canRead) {
+    if (request.method !== 'HEAD') {
+      await recordRefusal(request, caller, {
+        tool: REFUSAL_TOOL,
+        reason: 'role',
+      });
+    }
+    throw new Response('Forbidden', { status: 403 });
+  }
+  const classroomId = gate.classroom.id;
+  const search = url.searchParams;
+  const view: View = search.get('view') === 'sync' ? 'sync' : 'roster';
+  const courseLinkId = param(search.get('link'));
+  const matchParam = search.get('match');
+  const match = ltiGradebook.isRosterMatch(matchParam) ? matchParam : undefined;
+  const cursor = param(search.get('cursor'));
+  const refusedOnly = search.get('refused') === '1';
+
+  const courseLinks = await ltiGradebook.courseLinksForStaff(classroomId);
+  const base = {
+    courseLinks,
+    view,
+    filters: {
+      courseLinkId: courseLinkId ?? null,
+      match: match ?? null,
+      refusedOnly,
+    },
+    isOwner: viewer.isOwner,
+    writable: !gate.impersonatedBy,
+  };
+
+  if (view === 'sync') {
+    const sync = await ltiGradebook.gradeSyncStatus({
+      classroomId,
+      viewer,
+      refusedOnly,
+      cursor,
+    });
+    await recordView(request, gate, {
+      resourceType: 'LTI_GRADE',
+      tool: 'web:grades.lms.sync_state',
+      data: {
+        rows: sync.rows.length,
+        ...(refusedOnly ? { refused_only: true } : {}),
+      },
+    });
+    return { ...base, roster: null, students: [], sync };
+  }
+
+  const [roster, students] = await Promise.all([
+    ltiGradebook.rosterForStaff({
+      classroomId,
+      viewer,
+      courseLinkId,
+      match,
+      cursor,
+    }),
+    ltiGradebook.matchableStudents(classroomId),
+  ]);
+  await recordView(request, gate, {
+    resourceType: 'LTI_ROSTER',
+    tool: 'web:grades.lms.roster',
+    data: {
+      rows: roster.rows.length,
+      ...(courseLinkId ? { course_link_id: courseLinkId } : {}),
+      ...(match ? { match } : {}),
+    },
+  });
+  return { ...base, roster, students, sync: null };
+};
+
+const text = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : null);
+
+export const action = async ({ params, request }: Route.ActionArgs) => {
+  const { gate, viewer, caller } = await lmsGate(request, params.class!, 'modify_lms_roster');
+  const { classroom, membership } = gate;
+  if (!viewer.canRead) {
+    await recordRefusal(request, caller, {
+      tool: REFUSAL_TOOL,
+      reason: 'role',
+    });
+    return data({ error: NOT_STAFF }, { status: 403 });
+  }
+  // A match decides whose grades reach the LMS: never made by a platform
+  // admin viewing as staff.
+  if (gate.impersonatedBy) {
+    await recordRefusal(request, caller, {
+      tool: REFUSAL_TOOL,
+      reason: 'impersonating',
+    });
+    return data(
+      { error: "LMS matches aren't available while viewing as another user." },
+      { status: 403 }
+    );
+  }
+  await recordMutationRefusal(request, caller, REFUSAL_TOOL);
+  assertClassroomMutationAllowed({
+    status: classroom.status,
+    role: membership!.role,
+  });
+
+  const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+
+  /** A refusal of the service, answered with its sentence; another error is thrown on. */
+  const refused = async (error: unknown, action: string) => {
+    if (!(error instanceof ltiGradebook.LtiGradebookRefusal)) throw error;
+    if (error.code === 'not_found') {
+      if (error.foreign) {
+        await recordRefusal(request, caller, {
+          tool: REFUSAL_TOOL,
+          reason: 'other_classroom',
+        });
+      }
+      return data({ error: error.message, action }, { status: 404 });
+    }
+    if (error.code === 'not_eligible') {
+      await recordRefusal(request, caller, {
+        tool: REFUSAL_TOOL,
+        reason: 'feature_off',
+      });
+      return data({ error: error.message, action }, { status: 403 });
+    }
+    return data({ error: error.message, action }, { status: 400 });
+  };
+
+  return namedAction(request, {
+    async match() {
+      const memberId = text(body.member_id);
+      const kind = body.change;
+      const userId = text(body.user_id);
+      if (
+        !memberId ||
+        (kind !== 'confirm' && kind !== 'pick' && kind !== 'unmatch') ||
+        (kind === 'pick' && !userId)
+      ) {
+        return data(
+          {
+            error: 'Name a roster row and the change.',
+            action: ActionTypes.MATCH_LTI_ROSTER,
+          },
+          { status: 400 }
+        );
+      }
+      const change: ltiGradebook.MatchChange =
+        kind === 'pick' ? { kind, userId: userId! } : { kind };
+      try {
+        await ltiGradebook.matchRosterMember({
+          classroomId: classroom.id,
+          memberId,
+          change,
+          actor: await auditActor(request, gate, 'web:grades.lms.match'),
+        });
+        return {
+          success: kind === 'unmatch' ? 'Match undone' : 'Learner matched',
+          action: ActionTypes.MATCH_LTI_ROSTER,
+        };
+      } catch (error: unknown) {
+        return refused(error, ActionTypes.MATCH_LTI_ROSTER);
+      }
+    },
+
+    async sync() {
+      const courseLinkId = text(body.course_link_id);
+      if (!courseLinkId) {
+        return data(
+          {
+            error: 'No course link was named.',
+            action: ActionTypes.SYNC_LTI_COURSE,
+          },
+          { status: 400 }
+        );
+      }
+      try {
+        const { repeated } = await ltiGradebook.requestCourseSync({
+          classroomId: classroom.id,
+          courseLinkId,
+          actor: await auditActor(request, gate, 'web:grades.lms.sync'),
+        });
+        return {
+          success: repeated ? 'A sync of this course already started' : 'Course sync started',
+          action: ActionTypes.SYNC_LTI_COURSE,
+        };
+      } catch (error: unknown) {
+        return refused(error, ActionTypes.SYNC_LTI_COURSE);
+      }
+    },
+  });
+};
+
+// ─── Screen ───────────────────────────────────────────────────────────────────
+
+const MATCHES: Record<string, { label: string; hue: PillHue }> = {
+  launch: { label: 'Launched', hue: 'mint' },
+  confirmed: { label: 'Confirmed', hue: 'mint' },
+  proposed: { label: 'Proposed', hue: 'indigo' },
+  conflict: { label: 'Several matches', hue: 'amber' },
+  none: { label: 'Not matched', hue: 'neutral' },
+};
+
+const SYNC_ERRORS: Record<string, string> = {
+  no_roster_endpoint: 'The LMS offers no roster for this course.',
+  no_lineitems_endpoint: 'The LMS offers no gradebook for this course.',
+  refused: 'The LMS refused the last sync.',
+  unreachable: 'The LMS could not be reached at the last sync.',
+  no_tool_key: 'Classmoji has no signing key set up.',
+};
+
+const MATCH_FILTERS = [
+  { value: '', label: 'Every learner' },
+  { value: 'none', label: 'Not matched' },
+  { value: 'proposed', label: 'Proposed' },
+  { value: 'conflict', label: 'Several matches' },
+  { value: 'confirmed', label: 'Confirmed' },
+  { value: 'launch', label: 'Launched' },
+];
+
+type When = string | Date | null | undefined;
+const when = (value: When) => (value ? dayjs(value).format('MMM D, YYYY h:mm A') : null);
+const score = (value: number | null) =>
+  value === null ? 'Cleared' : `${Number(value.toFixed(1))}`;
+const personName = (person: { name: string | null } | null) =>
+  person ? person.name || 'Unnamed student' : null;
+
+function EmptyState({ title, line }: { title: string; line: string }) {
+  return (
+    <div className="py-12 text-center">
+      <div className="font-medium text-ink-1">{title}</div>
+      <div className="text-sm text-ink-3">{line}</div>
+    </div>
+  );
+}
+
+const TH = 'py-2 pr-4 font-medium';
+const TD = 'py-2 pr-4 align-top';
+
+const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
+  const { courseLinks, view, filters, roster, students, sync, isOwner, writable } = loaderData;
+  const { class: classSlug } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { fetcher, notify } = useGlobalFetcher();
+  const { modal } = App.useApp();
+  const [picking, setPicking] = useState<NonNullable<typeof roster>['rows'][number] | null>(null);
+  const [pickedId, setPickedId] = useState<string | undefined>(undefined);
+
+  // The role prefix this screen is served under (`admin` or `teacher`).
+  const prefix = useLocation().pathname.split('/')[1];
+  const self = `/${prefix}/${classSlug}/grades/lms`;
+
+  const post = (intent: string, actionType: string, message: string, payload: object) => {
+    notify(actionType, message);
+    fetcher!.submit(payload as never, {
+      method: 'POST',
+      encType: 'application/json',
+      action: `${self}?/${intent}`,
+    });
+  };
+
+  /** The URL with `changes` applied; any change but a page drops the cursor. */
+  const withParams = (changes: Record<string, string | null>) => {
+    const next = new URLSearchParams(searchParams);
+    if (!('cursor' in changes)) next.delete('cursor');
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null || value === '') next.delete(key);
+      else next.set(key, value);
+    }
+    const query = next.toString();
+    return query ? `?${query}` : '';
+  };
+  const go = (changes: Record<string, string | null>) =>
+    setSearchParams(new URLSearchParams(withParams(changes).slice(1)));
+
+  const confirmMatch = (row: NonNullable<typeof roster>['rows'][number]) =>
+    post('match', ActionTypes.MATCH_LTI_ROSTER, 'Matching…', {
+      member_id: row.id,
+      change: 'confirm',
+    });
+
+  const confirmUnmatch = (row: NonNullable<typeof roster>['rows'][number]) =>
+    modal.confirm({
+      title: 'Undo this match?',
+      content: `${row.lms_name || 'This learner'} is no longer matched to ${personName(row.student)}. Their grades stop going to this course's gradebook columns.`,
+      okText: 'Undo match',
+      okButtonProps: { danger: true },
+      onOk: () =>
+        post('match', ActionTypes.MATCH_LTI_ROSTER, 'Undoing the match…', {
+          member_id: row.id,
+          change: 'unmatch',
+        }),
+    });
+
+  const confirmRemove = (row: NonNullable<typeof roster>['rows'][number]) =>
+    modal.confirm({
+      title: 'Remove this student from the class?',
+      content: `${personName(row.student)} dropped the LMS course. Removing them takes them off this class's roster, as the Students page does.`,
+      okText: 'Remove',
+      okButtonProps: { danger: true },
+      onOk: () => {
+        notify(ActionTypes.REMOVE_USER, 'Removing student…');
+        fetcher!.submit({ user: { id: row.student!.id } } as never, {
+          method: 'POST',
+          encType: 'application/json',
+          action: `/admin/${classSlug}/students?/removeStudent`,
+        });
+      },
+    });
+
+  const pickOptions: SelectProps['options'] = (() => {
+    if (!picking) return [];
+    const candidateIds = new Set(picking.candidates.map(c => c.id));
+    const first = picking.candidates.map(c => ({
+      value: c.id,
+      label: personName(c)!,
+    }));
+    const rest = students
+      .filter(s => !candidateIds.has(s.id))
+      .map(s => ({ value: s.id, label: personName(s)! }));
+    return first.length > 0
+      ? [
+          { label: 'Possible matches', options: first },
+          { label: 'Every student', options: rest },
+        ]
+      : rest;
+  })();
+
+  const shownLinks = filters.courseLinkId
+    ? courseLinks.filter(l => l.id === filters.courseLinkId)
+    : courseLinks;
+
+  return (
+    <div className="min-h-full relative">
+      <div className="mt-2 mb-1">
+        <BackNavLink to={`/${prefix}/${classSlug}/grades`}>Gradebook</BackNavLink>
+      </div>
+      <div className="flex items-center justify-between gap-3 mb-4">
+        <PageTitle className="shrink-0">LMS</PageTitle>
+        <div className="flex items-center gap-3 min-w-0">
+          {courseLinks.length > 1 && (
+            <Select
+              aria-label="Course"
+              className="w-64"
+              value={filters.courseLinkId ?? ''}
+              onChange={value => go({ link: value || null })}
+              options={[
+                { value: '', label: 'Every course' },
+                ...courseLinks.map(l => ({
+                  value: l.id,
+                  label: `${l.platform} · ${l.course_key}`,
+                })),
+              ]}
+            />
+          )}
+          <Segmented<View>
+            size="small"
+            value={view}
+            onChange={value => go({ view: value === 'sync' ? 'sync' : null })}
+            options={[
+              { value: 'roster', label: 'Roster' },
+              { value: 'sync', label: 'Grade sync' },
+            ]}
+          />
+        </div>
+      </div>
+
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+        {!writable && (
+          <p className="mb-4 rounded-xl bg-indigo-bg px-4 py-3 text-sm text-indigo-ink ring-1 ring-indigo-bord">
+            You are viewing as another user: this screen is read-only.
+          </p>
+        )}
+
+        {courseLinks.length === 0 ? (
+          <EmptyState
+            title="No LMS course is linked"
+            line="A course is linked when its instructor launches Classmoji from the LMS."
+          />
+        ) : (
+          <>
+            <ul className="mb-6 space-y-3">
+              {shownLinks.map(link => (
+                <li
+                  key={link.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-paper px-4 py-3 ring-1 ring-line"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-ink-1">{link.platform}</span>
+                      <span className="font-mono text-sm text-ink-2">{link.course_key}</span>
+                      <Pill hue={link.syncs ? 'mint' : 'neutral'}>
+                        {link.syncs ? 'Syncing' : 'Not syncing'}
+                      </Pill>
+                      {link.sync_error && <Pill hue="rose">Last sync failed</Pill>}
+                    </div>
+                    <div className="mt-1 text-sm text-ink-3">
+                      {link.syncs
+                        ? link.gradebook_sync
+                          ? 'Roster and gradebook columns.'
+                          : 'Roster only.'
+                        : !link.canvas
+                          ? 'Roster sync is for Canvas courses; grades still go to items launched from the LMS.'
+                          : !link.gradebook_sync
+                            ? 'Gradebook sync is off for this course (Settings → LTI).'
+                            : 'The course link is not approved, or its platform is turned off.'}{' '}
+                      {link.synced_at
+                        ? `Last synced ${when(link.synced_at)}.`
+                        : link.syncs
+                          ? 'Not synced yet.'
+                          : ''}
+                      {link.sync_error && ` ${SYNC_ERRORS[link.sync_error] ?? ''}`}
+                    </div>
+                  </div>
+                  {link.syncs && (
+                    <Button
+                      disabled={!writable}
+                      onClick={() =>
+                        post('sync', ActionTypes.SYNC_LTI_COURSE, 'Starting a sync…', {
+                          course_link_id: link.id,
+                        })
+                      }
+                    >
+                      Sync now
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+
+            {view === 'roster' && roster && (
+              <>
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div className="text-sm text-ink-3">
+                    {roster.count === 1 ? '1 learner' : `${roster.count} learners`}
+                  </div>
+                  <Select
+                    aria-label="Match"
+                    className="w-52"
+                    value={filters.match ?? ''}
+                    onChange={value => go({ match: value || null })}
+                    options={MATCH_FILTERS}
+                  />
+                </div>
+                {roster.rows.length === 0 ? (
+                  <EmptyState
+                    title="No learners here"
+                    line="The roster fills in when Classmoji syncs a Canvas course."
+                  />
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="text-xs text-ink-3">
+                        <tr className="border-b border-line">
+                          <th className={TH}>LMS learner</th>
+                          <th className={TH}>Match</th>
+                          <th className={TH}>Student</th>
+                          <th className={TH}>In the course</th>
+                          <th className="py-2 font-medium" aria-label="Actions" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {roster.rows.map(row => {
+                          const shown = MATCHES[row.match] ?? MATCHES.none!;
+                          const student = row.student ?? row.proposed;
+                          return (
+                            <tr key={row.id} className="border-b border-line last:border-0">
+                              <td className={TD}>
+                                <div className="text-ink-1">{row.lms_name || 'No name'}</div>
+                                {'lms_email' in row && row.lms_email && (
+                                  <div className="text-xs text-ink-3">{row.lms_email}</div>
+                                )}
+                              </td>
+                              <td className={TD}>
+                                <div className="flex flex-wrap gap-1.5">
+                                  <Pill hue={shown.hue}>{shown.label}</Pill>
+                                  {row.match === 'proposed' && row.proposal_flagged && (
+                                    <Pill hue="amber">Names differ</Pill>
+                                  )}
+                                </div>
+                              </td>
+                              <td className={`${TD} text-ink-2`}>
+                                {row.match === 'conflict'
+                                  ? row.candidates.map(c => personName(c)).join(', ')
+                                  : (personName(student) ?? '—')}
+                              </td>
+                              <td className={TD}>
+                                {row.dropped_at ? (
+                                  <span className="text-ink-2">
+                                    <Pill hue="rose">Dropped</Pill>{' '}
+                                    <span className="text-xs text-ink-3">
+                                      {when(row.dropped_at)}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span className="text-ink-3">Enrolled</span>
+                                )}
+                              </td>
+                              <td className="py-2 text-right align-top">
+                                <div className="flex justify-end gap-2">
+                                  {row.match === 'proposed' && (
+                                    <Button disabled={!writable} onClick={() => confirmMatch(row)}>
+                                      Confirm
+                                    </Button>
+                                  )}
+                                  {(row.match === 'proposed' ||
+                                    row.match === 'conflict' ||
+                                    row.match === 'none') && (
+                                    <Button
+                                      disabled={!writable}
+                                      onClick={() => {
+                                        setPickedId(undefined);
+                                        setPicking(row);
+                                      }}
+                                    >
+                                      Pick student
+                                    </Button>
+                                  )}
+                                  {row.match === 'confirmed' && (
+                                    <Button
+                                      disabled={!writable}
+                                      onClick={() => confirmUnmatch(row)}
+                                    >
+                                      Undo match
+                                    </Button>
+                                  )}
+                                  {isOwner && 'drop_proposed' in row && row.drop_proposed && (
+                                    <Button
+                                      variant="danger"
+                                      disabled={!writable}
+                                      onClick={() => confirmRemove(row)}
+                                    >
+                                      Remove from class
+                                    </Button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <Pager cursor={roster.next_cursor} withParams={withParams} />
+                <p className="mt-3 text-xs text-ink-3">
+                  A learner who launched Classmoji from the LMS is matched by that launch; undo it
+                  from the Students page. A proposed match comes from a verified email and waits for
+                  staff to confirm it.
+                </p>
+              </>
+            )}
+
+            {view === 'sync' && sync && (
+              <>
+                <div className="mb-3 flex items-center justify-end gap-2 text-sm text-ink-2">
+                  <Switch
+                    size="small"
+                    checked={filters.refusedOnly}
+                    aria-label="Refused only"
+                    onChange={checked => go({ refused: checked ? '1' : null })}
+                  />
+                  Refused by the LMS only
+                </div>
+                {sync.rows.length === 0 ? (
+                  <EmptyState
+                    title="Nothing to show"
+                    line={
+                      filters.refusedOnly
+                        ? 'The LMS has refused no score.'
+                        : 'Grades appear here once a student’s work has a place in the LMS.'
+                    }
+                  />
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="text-xs text-ink-3">
+                        <tr className="border-b border-line">
+                          <th className={TH}>Item</th>
+                          <th className={TH}>Student</th>
+                          <th className={TH}>Goes to</th>
+                          <th className={TH}>Last sent</th>
+                          <th className="py-2 font-medium">Refused</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sync.rows.map(row => (
+                          <tr key={row.id} className="border-b border-line last:border-0">
+                            <td className={`${TD} text-ink-1`}>
+                              {row.assignment?.title ?? row.page?.title ?? '—'}
+                            </td>
+                            <td className={`${TD} text-ink-2`}>{personName(row.student)}</td>
+                            <td className={TD}>
+                              <Pill hue={row.source === 'column' ? 'indigo' : 'neutral'}>
+                                {row.source === 'column' ? 'Gradebook column' : 'Launched item'}
+                              </Pill>
+                            </td>
+                            <td className={`${TD} text-ink-2`}>
+                              {row.last_sent_at ? (
+                                <>
+                                  {score(row.last_score_sent)}
+                                  <div className="text-xs text-ink-3">{when(row.last_sent_at)}</div>
+                                </>
+                              ) : (
+                                <span className="text-ink-3">Not sent yet</span>
+                              )}
+                            </td>
+                            <td className="py-2 align-top">
+                              {row.refused_at ? (
+                                <>
+                                  <Pill hue="rose">{score(row.refused_score)}</Pill>
+                                  <div className="text-xs text-ink-3">{when(row.refused_at)}</div>
+                                </>
+                              ) : (
+                                <span className="text-ink-3">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <Pager cursor={sync.next_cursor} withParams={withParams} />
+                <p className="mt-3 text-xs text-ink-3">
+                  Scores are out of 100. A score the LMS refused is not sent again until the grade
+                  changes.
+                </p>
+              </>
+            )}
+          </>
+        )}
+      </Panel>
+
+      <Modal
+        title="Pick a student"
+        open={picking !== null}
+        okText="Match"
+        okButtonProps={{ disabled: !pickedId }}
+        onCancel={() => setPicking(null)}
+        onOk={() => {
+          if (!picking || !pickedId) return;
+          post('match', ActionTypes.MATCH_LTI_ROSTER, 'Matching…', {
+            member_id: picking.id,
+            change: 'pick',
+            user_id: pickedId,
+          });
+          setPicking(null);
+        }}
+      >
+        <p className="mb-3 text-sm text-ink-2">
+          Match {picking?.lms_name || 'this learner'} to a student of this class. Their grades then
+          go to this course&rsquo;s gradebook columns.
+        </p>
+        <Select
+          aria-label="Student"
+          className="w-full"
+          showSearch
+          optionFilterProp="label"
+          placeholder="Student"
+          value={pickedId}
+          onChange={setPickedId}
+          options={pickOptions}
+        />
+      </Modal>
+    </div>
+  );
+};
+
+function Pager({
+  cursor,
+  withParams,
+}: {
+  cursor: string | null;
+  withParams: (changes: Record<string, string | null>) => string;
+}) {
+  const [searchParams] = useSearchParams();
+  const paged = searchParams.has('cursor');
+  if (!cursor && !paged) return null;
+  return (
+    <div className="mt-3 flex justify-end gap-3 text-sm">
+      {paged && (
+        <Link className="text-ink-2 hover:text-ink-0" to={withParams({ cursor: null })}>
+          First page
+        </Link>
+      )}
+      {cursor && (
+        <Link className="text-ink-2 hover:text-ink-0" to={withParams({ cursor })}>
+          Next page
+        </Link>
+      )}
+    </div>
+  );
+}
+
+export default GradebookLms;

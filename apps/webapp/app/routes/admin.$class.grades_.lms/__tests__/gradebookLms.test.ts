@@ -1,0 +1,465 @@
+/**
+ * Gradebook → LMS (`admin.$class.grades_.lms`, re-exported at
+ * `teacher.$class_.grades_.lms`): its own staff gate on the loader and the
+ * action, then the accepted roles' rule (`rosterViewer`):
+ *   - an ASSISTANT or STUDENT is refused by the gate itself, which records it;
+ *   - a pending invite (the gate admits the role, `rosterViewer` does not) is
+ *     refused and recorded as `role`, with nothing read;
+ *   - each load records one VIEW row for what it shows (the roster, or the
+ *     sync state), ids and counts only, and none for a HEAD request;
+ *   - View as: the screen read-only, every action refused and recorded as
+ *     `impersonating`;
+ *   - the mutation gate's recorder runs before the gate (a LOCKED classroom);
+ *   - each intent calls the service with the gate's classroom (never one the
+ *     request names) and the actor for its tool; the route writes no row;
+ *   - a row or course link of another classroom answers like a missing one
+ *     and is recorded as `other_classroom`.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  requireClassroomStaff: vi.fn(),
+  assertClassroomMutationAllowed: vi.fn(),
+  recordRefusal: vi.fn(),
+  recordMutationRefusal: vi.fn(),
+  requestImpersonator: vi.fn(),
+  recordView: vi.fn(),
+  rosterViewer: vi.fn(),
+  courseLinksForStaff: vi.fn(),
+  rosterForStaff: vi.fn(),
+  gradeSyncStatus: vi.fn(),
+  matchableStudents: vi.fn(),
+  matchRosterMember: vi.fn(),
+  requestCourseSync: vi.fn(),
+}));
+
+vi.mock('~/utils/routeAuth.server', () => ({
+  requireClassroomStaff: (...a: unknown[]) => mocks.requireClassroomStaff(...a),
+  assertClassroomMutationAllowed: (...a: unknown[]) => mocks.assertClassroomMutationAllowed(...a),
+}));
+vi.mock('@classmoji/auth/refusal-audit', () => ({
+  recordRefusal: (...a: unknown[]) => mocks.recordRefusal(...a),
+  recordMutationRefusal: (...a: unknown[]) => mocks.recordMutationRefusal(...a),
+}));
+vi.mock('~/utils/viewAudit.server', () => ({
+  recordView: (...a: unknown[]) => mocks.recordView(...a),
+}));
+vi.mock('@classmoji/auth/request-impersonator', () => ({
+  requestImpersonator: (...a: unknown[]) => mocks.requestImpersonator(...a),
+}));
+vi.mock('@classmoji/services/lti-gradebook', async () => {
+  const real = await vi.importActual<typeof import('@classmoji/services/lti-gradebook')>(
+    '@classmoji/services/lti-gradebook'
+  );
+  return {
+    ...real,
+    rosterViewer: (...a: unknown[]) => mocks.rosterViewer(...a),
+    courseLinksForStaff: (...a: unknown[]) => mocks.courseLinksForStaff(...a),
+    rosterForStaff: (...a: unknown[]) => mocks.rosterForStaff(...a),
+    gradeSyncStatus: (...a: unknown[]) => mocks.gradeSyncStatus(...a),
+    matchableStudents: (...a: unknown[]) => mocks.matchableStudents(...a),
+    matchRosterMember: (...a: unknown[]) => mocks.matchRosterMember(...a),
+    requestCourseSync: (...a: unknown[]) => mocks.requestCourseSync(...a),
+  };
+});
+vi.mock('~/components', () => ({
+  BackNavLink: () => null,
+  PageTitle: () => null,
+}));
+vi.mock('~/hooks', () => ({
+  useGlobalFetcher: () => ({ fetcher: null, notify: () => {} }),
+}));
+
+const { LtiGradebookRefusal } = await import('@classmoji/services/lti-gradebook');
+const { loader, action } = await import('../route');
+const teacherRoute = await import('../../teacher.$class_.grades_.lms/route');
+
+const OWNER = { role: 'OWNER', canRead: true, isOwner: true };
+const TEACHER = { role: 'TEACHER', canRead: true, isOwner: false };
+const PENDING = { role: null, canRead: false, isOwner: false };
+
+const gate = (over: Record<string, unknown> = {}, classroom: Record<string, unknown> = {}) => ({
+  userId: 'teacher-1',
+  classroom: { id: 'class-x', slug: 'x', status: 'ACTIVE', ...classroom },
+  membership: { role: 'TEACHER' },
+  impersonatedBy: null,
+  ...over,
+});
+
+const load = (query = '', method = 'GET') => {
+  const url = new URL(`http://x/teacher/x/grades/lms${query}`);
+  return loader({
+    params: { class: 'x' },
+    request: new Request(url, { method }),
+    url,
+  } as never) as Promise<Record<string, unknown>>;
+};
+
+type Answer = { success?: string; error?: string; action?: string };
+const post = async (intent: string, body: unknown) => {
+  const result = await action({
+    params: { class: 'x' },
+    request: new Request(`http://x/teacher/x/grades/lms?/${intent}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  } as never);
+  const shaped = result as {
+    type?: string;
+    data?: Answer;
+    init?: { status?: number };
+  };
+  if (shaped && shaped.type === 'DataWithResponseInit') {
+    return { status: shaped.init?.status ?? 200, body: shaped.data as Answer };
+  }
+  return { status: 200, body: result as Answer };
+};
+
+const caught = async (run: () => Promise<unknown>) => {
+  try {
+    await run();
+  } catch (thrown) {
+    return thrown;
+  }
+  throw new Error('expected a throw');
+};
+
+/** A TEACHER's roster page, shaped as the service hands it to a non-owner. */
+const TEACHER_ROSTER = {
+  rows: [
+    {
+      id: 'm1',
+      course_link_id: 'l1',
+      lms_name: 'Ada L',
+      match: 'proposed',
+      student: null,
+      proposed: { id: 'u1', name: 'Ada' },
+      proposal_flagged: false,
+      candidates: [],
+      confirmed_at: null,
+      dropped_at: null,
+    },
+  ],
+  next_cursor: null,
+  count: 1,
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.assertClassroomMutationAllowed.mockReset();
+  mocks.recordMutationRefusal.mockReset();
+  mocks.requireClassroomStaff.mockResolvedValue(gate());
+  mocks.rosterViewer.mockResolvedValue(TEACHER);
+  mocks.requestImpersonator.mockResolvedValue(null);
+  mocks.recordRefusal.mockResolvedValue(undefined);
+  mocks.recordMutationRefusal.mockResolvedValue(undefined);
+  mocks.recordView.mockResolvedValue(undefined);
+  mocks.courseLinksForStaff.mockResolvedValue([{ id: 'l1', syncs: true }]);
+  mocks.rosterForStaff.mockResolvedValue(TEACHER_ROSTER);
+  mocks.gradeSyncStatus.mockResolvedValue({
+    rows: [{ id: 't1' }, { id: 't2' }],
+    next_cursor: null,
+  });
+  mocks.matchableStudents.mockResolvedValue([{ id: 'u1', name: 'Ada' }]);
+  mocks.matchRosterMember.mockResolvedValue({
+    audit: { written: 1, missed: 0 },
+  });
+  mocks.requestCourseSync.mockResolvedValue({
+    requested: true,
+    repeated: false,
+  });
+});
+
+const actor = (tool: string) => ({
+  userId: 'teacher-1',
+  role: 'TEACHER',
+  tool,
+  impersonatedBy: null,
+});
+
+describe('the gate', () => {
+  it('serves /teacher the admin route’s own loader and action', () => {
+    expect(teacherRoute.loader).toBe(loader);
+    expect(teacherRoute.action).toBe(action);
+  });
+
+  it('runs the staff gate on the loader and the action, then the accepted roles’ rule', async () => {
+    await load();
+    await post('sync', { course_link_id: 'l1' });
+    expect(mocks.requireClassroomStaff).toHaveBeenCalledTimes(2);
+    for (const call of mocks.requireClassroomStaff.mock.calls) {
+      expect(call[1]).toBe('x');
+      expect(call[2]).toMatchObject({ resourceType: 'LTI_ROSTER' });
+    }
+    expect(mocks.rosterViewer).toHaveBeenCalledWith({
+      classroomId: 'class-x',
+      userId: 'teacher-1',
+    });
+  });
+
+  it('passes on the gate’s refusal of an ASSISTANT or a STUDENT (the gate records it)', async () => {
+    const refusal = new Response('Forbidden', { status: 403 });
+    mocks.requireClassroomStaff.mockRejectedValue(refusal);
+    expect(await caught(() => load())).toBe(refusal);
+    expect(await caught(() => post('match', { member_id: 'm1', change: 'confirm' }))).toBe(refusal);
+    expect(mocks.rosterForStaff).not.toHaveBeenCalled();
+    expect(mocks.matchRosterMember).not.toHaveBeenCalled();
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
+  });
+
+  it('refuses a pending invite, recorded as role, reading and changing nothing', async () => {
+    mocks.rosterViewer.mockResolvedValue(PENDING);
+    const thrown = (await caught(() => load())) as Response;
+    expect(thrown.status).toBe(403);
+    const answer = await post('match', { member_id: 'm1', change: 'confirm' });
+    expect(answer.status).toBe(403);
+    expect(mocks.courseLinksForStaff).not.toHaveBeenCalled();
+    expect(mocks.rosterForStaff).not.toHaveBeenCalled();
+    expect(mocks.matchRosterMember).not.toHaveBeenCalled();
+    expect(mocks.recordView).not.toHaveBeenCalled();
+    expect(mocks.recordRefusal.mock.calls.map(c => c[2])).toEqual([
+      { tool: 'web:grades.lms', reason: 'role' },
+      { tool: 'web:grades.lms', reason: 'role' },
+    ]);
+    expect(mocks.recordRefusal.mock.calls[0][1]).toMatchObject({
+      userId: 'teacher-1',
+      role: 'TEACHER',
+      classroom: { id: 'class-x' },
+    });
+  });
+
+  it('records nothing for a pending invite’s HEAD request', async () => {
+    mocks.rosterViewer.mockResolvedValue(PENDING);
+    await caught(() => load('', 'HEAD'));
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
+  });
+
+  it('shows the screen read-only under View as, recording the read; refuses every action', async () => {
+    mocks.requireClassroomStaff.mockResolvedValue(gate({ impersonatedBy: 'admin-9' }));
+    expect(await load()).toMatchObject({ writable: false });
+    expect(mocks.recordView).toHaveBeenCalledTimes(1);
+    for (const [intent, body] of [
+      ['match', { member_id: 'm1', change: 'unmatch' }],
+      ['sync', { course_link_id: 'l1' }],
+    ] as const) {
+      expect((await post(intent, body)).status).toBe(403);
+    }
+    expect(mocks.matchRosterMember).not.toHaveBeenCalled();
+    expect(mocks.requestCourseSync).not.toHaveBeenCalled();
+    expect(mocks.recordRefusal.mock.calls.map(c => c[2])).toEqual([
+      { tool: 'web:grades.lms', reason: 'impersonating' },
+      { tool: 'web:grades.lms', reason: 'impersonating' },
+    ]);
+  });
+
+  it('runs the mutation gate’s recorder before the gate; a LOCKED refusal changes nothing', async () => {
+    const order: string[] = [];
+    const locked = new Response('Locked', { status: 403 });
+    mocks.recordMutationRefusal.mockImplementation(async () => order.push('record'));
+    mocks.assertClassroomMutationAllowed.mockImplementation(() => {
+      order.push('gate');
+      throw locked;
+    });
+    mocks.requireClassroomStaff.mockResolvedValue(gate({}, { status: 'LOCKED' }));
+    expect(await caught(() => post('sync', { course_link_id: 'l1' }))).toBe(locked);
+    expect(order).toEqual(['record', 'gate']);
+    expect(mocks.recordMutationRefusal.mock.calls[0][2]).toBe('web:grades.lms');
+    expect(mocks.assertClassroomMutationAllowed).toHaveBeenCalledWith({
+      status: 'LOCKED',
+      role: 'TEACHER',
+    });
+    expect(mocks.requestCourseSync).not.toHaveBeenCalled();
+    // Reading stays open in a LOCKED classroom.
+    expect(await load()).toMatchObject({ view: 'roster' });
+  });
+});
+
+describe('the reads', () => {
+  it('reads the roster of the gated classroom with the caller’s viewer and the URL’s filters', async () => {
+    const page = await load('?link=l1&match=proposed&cursor=m0&classroom=class-y');
+    expect(mocks.rosterForStaff).toHaveBeenCalledWith({
+      classroomId: 'class-x',
+      viewer: TEACHER,
+      courseLinkId: 'l1',
+      match: 'proposed',
+      cursor: 'm0',
+    });
+    expect(mocks.matchableStudents).toHaveBeenCalledWith('class-x');
+    expect(mocks.gradeSyncStatus).not.toHaveBeenCalled();
+    expect(page).toMatchObject({
+      view: 'roster',
+      isOwner: false,
+      writable: true,
+      sync: null,
+    });
+  });
+
+  it('ignores a match filter it does not know', async () => {
+    await load('?match=everyone');
+    expect(mocks.rosterForStaff.mock.calls[0][0].match).toBeUndefined();
+  });
+
+  it('records the roster read as one LTI_ROSTER VIEW row, ids and counts only', async () => {
+    const viewed = gate();
+    mocks.requireClassroomStaff.mockResolvedValue(viewed);
+    await load('?link=l1&match=proposed');
+    expect(mocks.recordView).toHaveBeenCalledTimes(1);
+    expect(mocks.recordView.mock.calls[0][1]).toBe(viewed);
+    expect(mocks.recordView.mock.calls[0][2]).toEqual({
+      resourceType: 'LTI_ROSTER',
+      tool: 'web:grades.lms.roster',
+      data: { rows: 1, course_link_id: 'l1', match: 'proposed' },
+    });
+  });
+
+  it('reads and records the sync state on its own view', async () => {
+    const page = await load('?view=sync&refused=1');
+    expect(mocks.gradeSyncStatus).toHaveBeenCalledWith({
+      classroomId: 'class-x',
+      viewer: TEACHER,
+      refusedOnly: true,
+      cursor: undefined,
+    });
+    expect(mocks.rosterForStaff).not.toHaveBeenCalled();
+    expect(page).toMatchObject({ view: 'sync', roster: null });
+    expect(mocks.recordView.mock.calls[0][2]).toEqual({
+      resourceType: 'LTI_GRADE',
+      tool: 'web:grades.lms.sync_state',
+      data: { rows: 2, refused_only: true },
+    });
+  });
+
+  it('a TEACHER’s payload carries no email address', async () => {
+    const page = await load();
+    expect(JSON.stringify(page)).not.toContain('@');
+  });
+
+  it('hands the OWNER’s viewer to the roster read', async () => {
+    mocks.rosterViewer.mockResolvedValue(OWNER);
+    mocks.requireClassroomStaff.mockResolvedValue(gate({ membership: { role: 'OWNER' } }));
+    expect(await load()).toMatchObject({ isOwner: true });
+    expect(mocks.rosterForStaff.mock.calls[0][0].viewer).toBe(OWNER);
+  });
+});
+
+describe('the actions', () => {
+  it('confirms, picks and undoes a match in the gated classroom, for the actor', async () => {
+    expect((await post('match', { member_id: 'm1', change: 'confirm' })).body).toEqual({
+      success: 'Learner matched',
+      action: 'match-lti-roster',
+    });
+    await post('match', {
+      member_id: 'm1',
+      change: 'pick',
+      user_id: 'u1',
+      classroom_id: 'y',
+    });
+    expect((await post('match', { member_id: 'm1', change: 'unmatch' })).body.success).toBe(
+      'Match undone'
+    );
+    expect(mocks.matchRosterMember.mock.calls.map(c => c[0])).toEqual([
+      {
+        classroomId: 'class-x',
+        memberId: 'm1',
+        change: { kind: 'confirm' },
+        actor: actor('web:grades.lms.match'),
+      },
+      {
+        classroomId: 'class-x',
+        memberId: 'm1',
+        change: { kind: 'pick', userId: 'u1' },
+        actor: actor('web:grades.lms.match'),
+      },
+      {
+        classroomId: 'class-x',
+        memberId: 'm1',
+        change: { kind: 'unmatch' },
+        actor: actor('web:grades.lms.match'),
+      },
+    ]);
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
+  });
+
+  it('refuses a malformed match, calling nothing', async () => {
+    for (const body of [
+      {},
+      { member_id: 'm1', change: 'adopt' },
+      { member_id: 'm1', change: 'pick' },
+      { member_id: 5, change: 'confirm' },
+    ]) {
+      expect((await post('match', body)).status).toBe(400);
+    }
+    expect(mocks.matchRosterMember).not.toHaveBeenCalled();
+  });
+
+  it('answers a service refusal with its sentence', async () => {
+    mocks.matchRosterMember.mockRejectedValueOnce(new LtiGradebookRefusal('launch_match'));
+    const answer = await post('match', { member_id: 'm1', change: 'unmatch' });
+    expect(answer.status).toBe(400);
+    expect(answer.body.error).toBe(new LtiGradebookRefusal('launch_match').message);
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
+  });
+
+  it('starts a course sync for the actor, and says so when one already started', async () => {
+    expect((await post('sync', { course_link_id: 'l1' })).body).toEqual({
+      success: 'Course sync started',
+      action: 'sync-lti-course',
+    });
+    expect(mocks.requestCourseSync).toHaveBeenCalledWith({
+      classroomId: 'class-x',
+      courseLinkId: 'l1',
+      actor: actor('web:grades.lms.sync'),
+    });
+    mocks.requestCourseSync.mockResolvedValueOnce({
+      requested: true,
+      repeated: true,
+    });
+    expect((await post('sync', { course_link_id: 'l1' })).body.success).toBe(
+      'A sync of this course already started'
+    );
+    expect((await post('sync', {})).status).toBe(400);
+  });
+
+  it('refuses a sync of a course that does not sync, recorded as feature_off', async () => {
+    mocks.requestCourseSync.mockRejectedValueOnce(new LtiGradebookRefusal('not_eligible'));
+    const answer = await post('sync', { course_link_id: 'l1' });
+    expect(answer.status).toBe(403);
+    expect(mocks.recordRefusal.mock.calls[0][2]).toEqual({
+      tool: 'web:grades.lms',
+      reason: 'feature_off',
+    });
+  });
+
+  it('answers the staff of Y about X’s row or link like a missing one, recorded as other_classroom', async () => {
+    mocks.requireClassroomStaff.mockResolvedValue(gate({}, { id: 'class-y', slug: 'y' }));
+    mocks.matchRosterMember.mockRejectedValueOnce(
+      new LtiGradebookRefusal('not_found', { foreign: true })
+    );
+    const foreign = await post('match', {
+      member_id: 'row-of-x',
+      change: 'confirm',
+    });
+    mocks.matchRosterMember.mockRejectedValueOnce(new LtiGradebookRefusal('not_found'));
+    const missing = await post('match', {
+      member_id: 'no-such-row',
+      change: 'confirm',
+    });
+    expect(foreign).toEqual(missing);
+    expect(foreign.status).toBe(404);
+    expect(mocks.matchRosterMember.mock.calls[0][0]).toMatchObject({
+      classroomId: 'class-y',
+    });
+
+    mocks.requestCourseSync.mockRejectedValueOnce(
+      new LtiGradebookRefusal('not_found', { foreign: true })
+    );
+    expect((await post('sync', { course_link_id: 'link-of-x' })).status).toBe(404);
+
+    expect(mocks.recordRefusal.mock.calls.map(c => c[2])).toEqual([
+      { tool: 'web:grades.lms', reason: 'other_classroom' },
+      { tool: 'web:grades.lms', reason: 'other_classroom' },
+    ]);
+  });
+});

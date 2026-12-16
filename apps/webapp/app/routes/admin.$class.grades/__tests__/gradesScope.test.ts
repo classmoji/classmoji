@@ -130,6 +130,7 @@ vi.mock('@classmoji/services', () => ({
     team: {
       findMemberIdsByClassroomId: (...a: unknown[]) => mocks.findTeamsByClassroomId(...a),
     },
+    ltiGradebook: { courseLinksForStaff: async () => [] },
   },
 }));
 

@@ -78,6 +78,9 @@ const LOADERS: Record<string, Entry> = {
   // ── grading ──
   'admin.$class.grades#loader': 'view:web:grades.view',
   'admin.$class.grades.export#loader': 'view:web:grades.export_csv',
+  // The LMS roster (`web:grades.lms.roster`, LTI_ROSTER) or the grade sync
+  // state (`web:grades.lms.sync_state`, LTI_GRADE): one VIEW row for the view shown.
+  'admin.$class.grades_.lms#loader': 'view:web:grades.lms.roster',
   'admin.$class.grades.submissions.$submissionId#loader': 'view:web:grades.submission_panel',
   'assistant.$class_.grading#loader': 'view:web:grading.view',
   'admin.$class.assignments_.$id#loader': 'view:web:assignment.submissions',

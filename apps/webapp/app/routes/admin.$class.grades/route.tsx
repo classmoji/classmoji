@@ -292,8 +292,12 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     metadata: { tool: 'web:grades.view' },
   });
 
+  // The header's link to Gradebook → LMS, for a class with an LMS course link.
+  const courseLinks = await ClassmojiService.ltiGradebook.courseLinksForStaff(classroom.id);
+
   return {
     allData: Promise.all([...Object.values(promises), activity]),
+    hasCourseLink: courseLinks.length > 0,
     // Whether students see their final grade, and whether this viewer may
     // release or hide it (the action holds the owner gate itself).
     finalGradesReleased: classroom.settings?.final_grades_released === true,
@@ -346,7 +350,7 @@ export const shouldRevalidate = ({
 };
 
 const Grades = ({ loaderData }: Route.ComponentProps) => {
-  const { allData, finalGradesReleased, canReleaseFinalGrades } = loaderData;
+  const { allData, finalGradesReleased, canReleaseFinalGrades, hasCourseLink } = loaderData;
 
   return (
     <>
@@ -404,6 +408,7 @@ const Grades = ({ loaderData }: Route.ComponentProps) => {
               teams={resolvedTeams as Parameters<typeof GradesTable>[0]['teams']}
               finalGradesReleased={finalGradesReleased}
               canReleaseFinalGrades={canReleaseFinalGrades}
+              hasCourseLink={hasCourseLink}
             />
           )}
         </Await>

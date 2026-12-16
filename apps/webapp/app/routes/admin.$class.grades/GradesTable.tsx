@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { ConfigProvider, Popover, Segmented, Select, Table, Tooltip } from 'antd';
 import type { TableProps } from 'antd';
-import { IconAdjustmentsHorizontal, IconDownload } from '@tabler/icons-react';
+import { IconAdjustmentsHorizontal, IconDownload, IconSchool } from '@tabler/icons-react';
 import SearchInput from '~/components/ui/inputs/SearchInput';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
@@ -175,6 +175,8 @@ interface GradesTableProps {
   finalGradesReleased?: boolean;
   /** Owner only: may release or hide final grades. */
   canReleaseFinalGrades?: boolean;
+  /** The class has an LMS course link: the header links to Gradebook → LMS. */
+  hasCourseLink?: boolean;
   openRegrades?: GradebookOpenRegrades;
   teams?: GradebookTeam[];
 }
@@ -368,6 +370,7 @@ const GradesTable = (props: GradesTableProps) => {
     activity = NO_ACTIVITY,
     finalGradesReleased = false,
     canReleaseFinalGrades = false,
+    hasCourseLink = false,
     openRegrades = NO_REGRADES,
     teams = NO_TEAMS,
   } = props;
@@ -1404,6 +1407,12 @@ const GradesTable = (props: GradesTableProps) => {
               <IconDownload size={16} />
               Export CSV
             </a>
+            {hasCourseLink && (
+              <Link to={`${base}/grades/lms`} className="btn btn-sm">
+                <IconSchool size={16} />
+                LMS
+              </Link>
+            )}
           </div>
         </div>
       </div>
