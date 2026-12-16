@@ -25,7 +25,6 @@ interface QuestionData {
 
 interface QuestionCardProps {
   questionData: QuestionData;
-  isDarkMode?: boolean;
   /** Rendered under the question text: a sandbox question's code sandbox (QuizChat). */
   children?: ReactNode;
 }
@@ -72,7 +71,7 @@ const CodeSource = ({ source }: { source: NonNullable<QuestionData['source']> })
   </div>
 );
 
-const QuestionCard = ({ questionData, isDarkMode = false, children }: QuestionCardProps) => {
+const QuestionCard = ({ questionData, children }: QuestionCardProps) => {
   const {
     question_number,
     total_questions,
@@ -151,15 +150,15 @@ const QuestionCard = ({ questionData, isDarkMode = false, children }: QuestionCa
               pre: ({ children, ...props }) => (
                 <pre
                   style={{
-                    backgroundColor: isDarkMode ? '#0d1117' : '#f6f8fa',
-                    color: isDarkMode ? '#e5e7eb' : 'inherit',
+                    backgroundColor: 'var(--code-quote-bg)',
+                    color: 'var(--code-quote-ink)',
                     padding: '12px',
                     borderRadius: '6px',
                     overflow: 'auto',
                     margin: 0,
                     fontFamily: 'monospace',
                     fontSize: '14px',
-                    border: isDarkMode ? '1px solid #30363d' : '1px solid #d0d7de',
+                    border: '1px solid var(--code-quote-border)',
                   }}
                   {...props}
                 >
@@ -183,7 +182,7 @@ const QuestionCard = ({ questionData, isDarkMode = false, children }: QuestionCa
         style={{
           fontSize: '15px',
           lineHeight: '1.6',
-          color: isDarkMode ? '#e5e7eb' : '#1f2937',
+          color: 'var(--question-body-ink)',
         }}
       >
         <ReactMarkdown
@@ -194,8 +193,8 @@ const QuestionCard = ({ questionData, isDarkMode = false, children }: QuestionCa
               inline ? (
                 <code
                   style={{
-                    backgroundColor: isDarkMode ? '#374151' : '#f0f2f5',
-                    color: isDarkMode ? '#e5e7eb' : 'inherit',
+                    backgroundColor: 'var(--code-quote-inline-bg)',
+                    color: 'var(--code-quote-ink)',
                     padding: '2px 4px',
                     borderRadius: '3px',
                     fontFamily: 'monospace',

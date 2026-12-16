@@ -324,9 +324,7 @@ const renderAssistantMessage = (messageContent: string, isDarkMode: boolean) => 
       )}
 
       {/* Render QuestionCard if present */}
-      {hasQuestionCard && questionData && (
-        <QuestionCard questionData={questionData} isDarkMode={isDarkMode} />
-      )}
+      {hasQuestionCard && questionData && <QuestionCard questionData={questionData} />}
 
       {/* Render remaining markdown content - but NOT after a QuestionCard (that's just the model restating the question) */}
       {cleanContent && !hasQuestionCard && (

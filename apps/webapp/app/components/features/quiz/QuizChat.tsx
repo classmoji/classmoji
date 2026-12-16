@@ -1342,10 +1342,7 @@ export function AssistantPart({
         return (
           <div data-testid="quiz-question-card">
             {card.preamble?.trim() ? <Markdown text={card.preamble} isAssistant /> : null}
-            <QuestionCard
-              questionData={{ ...card, question_number, total_questions }}
-              isDarkMode={ctx.isDarkMode}
-            >
+            <QuestionCard questionData={{ ...card, question_number, total_questions }}>
               {card.sandbox ? (ctx.cardSandbox?.(index) ?? null) : null}
             </QuestionCard>
           </div>

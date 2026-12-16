@@ -107,6 +107,20 @@
      keeps the plain fill, already legible there. */
   --chip-neutral-bg-strong: var(--chip-neutral-bg);
 
+  /* QuestionCard's quoted/fenced code block (quiz chat): GitHub's own
+     light/dark diff palette, not a match for any existing surface/ink
+     token. --code-quote-ink is deliberately the keyword `inherit` in light
+     mode (var() substitutes it literally, so `color: var(--code-quote-ink)`
+     resolves to `color: inherit`) since light mode had no explicit color
+     here before; dark mode needs one, since inheriting reads poorly there. */
+  --code-quote-bg: #f6f8fa;
+  --code-quote-border: #d0d7de;
+  --code-quote-ink: inherit;
+  --code-quote-inline-bg: #f0f2f5;
+  /* QuestionCard's question body text — its own literal, not a match for
+     any ink-N step. */
+  --question-body-ink: #1f2937;
+
   /* Flat page background (no gradients). */
   --bg-page: #fafaf9;
   /* A sunken/nested step of --bg-page, for a recessed surface that should
@@ -255,6 +269,11 @@ html[data-theme='dark'] {
   --chip-neutral-border: #323648;
   --chip-neutral-ink: #a4a9b8;
   --chip-neutral-bg-strong: var(--chip-neutral-border);
+  --code-quote-bg: #0d1117;
+  --code-quote-border: #30363d;
+  --code-quote-ink: #e5e7eb;
+  --code-quote-inline-bg: #374151;
+  --question-body-ink: #e5e7eb;
   /* Flat page background (no gradients). */
   --bg-page: #0a0d17;
   /* Same value as --panel-tint dark — eyeballed live against the other two
