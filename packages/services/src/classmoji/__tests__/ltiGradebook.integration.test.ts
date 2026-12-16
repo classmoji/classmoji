@@ -945,6 +945,41 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       ).not.toBeNull();
     });
 
+    it('a failed write moving a column whose read failed ends the rechecks, not the course sync', async () => {
+      const c = await course();
+      await assignment(c);
+      const lms = lmsFor();
+      await sync(c, lms);
+      const [col] = await db.ltiGradeColumn.findMany({ where: { course_link_id: c.linkId } });
+      await db.ltiGradeColumn.update({
+        where: { id: col!.id },
+        data: { gone_at: new Date(Date.now() - 60_000) },
+      });
+      lms.itemStatusOf = new Map([[col!.lineitem_url, 500]]);
+      // A new assignment, so the run's later steps have a column to make.
+      await assignment(c);
+      // The database refuses moving that column's removal time.
+      const fn = `refuse_move_${suite}`;
+      await db.$executeRawUnsafe(
+        `CREATE FUNCTION ${fn}() RETURNS trigger AS $$ BEGIN
+           IF NEW.id = '${col!.id}' AND OLD.gone_at IS NOT NULL AND NEW.gone_at IS NOT NULL
+           THEN RAISE EXCEPTION 'refused'; END IF;
+           RETURN NEW; END $$ LANGUAGE plpgsql`
+      );
+      await db.$executeRawUnsafe(
+        `CREATE TRIGGER ${fn} BEFORE UPDATE ON lti_grade_columns
+           FOR EACH ROW EXECUTE FUNCTION ${fn}()`
+      );
+      let report;
+      try {
+        report = await sync(c, lms);
+      } finally {
+        await db.$executeRawUnsafe(`DROP TRIGGER ${fn} ON lti_grade_columns`);
+        await db.$executeRawUnsafe(`DROP FUNCTION ${fn}()`);
+      }
+      expect(report).toMatchObject({ columnsRestored: 0, columnsMade: 1, error: null });
+    });
+
     it('a column the LMS made as gradebook sync went off is kept, and gets no target', async () => {
       const c = await course();
       await assignment(c);

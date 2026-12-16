@@ -689,7 +689,8 @@ async function columnPairs(db: Db, where: Prisma.LtiGradeTargetWhereInput): Prom
  * they are sent to again. One still gone gets a new `gone_at`, moving it to
  * the back. A read that fails otherwise moves that column to the back too
  * (one column the LMS keeps refusing never holds the others up) and ends
- * the rechecks for this run. Answers the ids restored.
+ * the rechecks for this run; a failed write of that move ends them too, and
+ * the course sync goes on. Answers the ids restored.
  */
 async function recheckGoneColumns(
   db: Db,
@@ -715,7 +716,14 @@ async function recheckGoneColumns(
         { now: now(), db, ...seams }
       );
     } catch {
-      await db.ltiGradeColumn.updateMany({ where, data: { gone_at: now() } });
+      try {
+        await db.ltiGradeColumn.updateMany({ where, data: { gone_at: now() } });
+      } catch (error) {
+        reportError(error, {
+          surface: 'lti.course_sync',
+          tags: { course_link_id: linkId, step: 'recheck' },
+        });
+      }
       break;
     }
     if (!exists) {
