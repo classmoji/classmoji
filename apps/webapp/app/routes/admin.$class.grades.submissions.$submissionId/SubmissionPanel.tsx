@@ -219,16 +219,14 @@ const SubmissionPanel = ({ data, context }: SubmissionPanelProps) => {
               Previous
             </Button>
             <span className="text-xs text-ink-3">J / K</span>
-            <ConfigProvider theme={{ token: { colorPrimary: '#16a34a' } }}>
-              <Button
-                type="primary"
-                onClick={keys.current.next}
-                disabled={!position.next}
-                data-testid="submission-panel-next"
-              >
-                Next to grade
-              </Button>
-            </ConfigProvider>
+            <Button
+              type="primary"
+              onClick={keys.current.next}
+              disabled={!position.next}
+              data-testid="submission-panel-next"
+            >
+              Next to grade
+            </Button>
           </div>
         }
       >
