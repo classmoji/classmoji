@@ -290,28 +290,17 @@ describe('root loader, confined launch session', () => {
   });
 
   it('says whether the course link frames Classmoji, and that the session is confined', async () => {
-    const canvas = 'https://school.instructure.com';
-    const read = confinedRead();
-    getAuthSessionMock.mockResolvedValue({
-      ...read,
-      confined: { ...read.confined, frameOrigins: [canvas] },
-    });
     const plain = (await load('/student/course-x/dashboard')) as Row;
     expect(plain.embedded).toBe(false);
     expect(plain.confined).toBe(true);
-    // Our own hosts, whose links a partitioned (Canvas) frame keeps in it,
-    // and the LMS origins whose top-level page that frame is in.
-    expect(plain.keepInFrame).toEqual({
-      own: [process.env.WEBAPP_URL, process.env.PAGES_URL, process.env.SLIDES_URL]
+    // Our own hosts, whose links a partitioned (Canvas) frame keeps in it.
+    expect(plain.keepInFrame).toEqual(
+      [process.env.WEBAPP_URL, process.env.PAGES_URL, process.env.SLIDES_URL]
         .filter(Boolean)
-        .map(url => new URL(url!).origin),
-      lms: [canvas],
-    });
+        .map(url => new URL(url!).origin)
+    );
     // A Coursera session's new tabs keep it: nothing kept in the frame.
     getAuthSessionMock.mockResolvedValue(confinedRead({ linksStayInFrame: false }));
-    expect(((await load('/student/course-x/dashboard')) as Row).keepInFrame).toBeNull();
-    // No LMS origin to be framed under: nothing to keep either.
-    getAuthSessionMock.mockResolvedValue(confinedRead());
     expect(((await load('/student/course-x/dashboard')) as Row).keepInFrame).toBeNull();
     getAuthSessionMock.mockResolvedValue(confinedRead({ embedded: true }));
     expect(((await load('/student/course-x/dashboard')) as Row).embedded).toBe(true);

@@ -274,21 +274,18 @@ export default () => prisma;
       }
     });
 
-    test('a Canvas session on its own deck: our hosts and its LMS origins', async () => {
+    test('a Canvas session on its own deck: our hosts', async () => {
       const { result } = await load('keepOwn', `/${SLIDE}`, {
         slideClassroom: 'class-x',
         confinedTo: 'class-x',
         frameOrigins: CANVAS,
         linksStayInFrame: true,
       });
-      expect((result as { keepInFrame: unknown }).keepInFrame).toEqual({
-        own: [
-          'https://app.classmoji.example',
-          'https://pages.classmoji.example',
-          'https://slides.classmoji.example',
-        ],
-        lms: CANVAS,
-      });
+      expect((result as { keepInFrame: unknown }).keepInFrame).toEqual([
+        'https://app.classmoji.example',
+        'https://pages.classmoji.example',
+        'https://slides.classmoji.example',
+      ]);
     });
 
     test('a session whose links open as written, or a full session: nothing kept', async () => {

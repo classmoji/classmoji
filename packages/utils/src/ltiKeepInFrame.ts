@@ -14,29 +14,6 @@
  * No credential moves: the frame keeps the session it has.
  */
 
-import { ownHostOrigins } from './ltiFrame.ts';
-
-/** What the browser needs to keep links in the LMS's frame. */
-export interface KeepInFrame {
-  /** This deployment's hosts: links to them stay in the frame. */
-  own: string[];
-  /** The origins the session's LMS frames Classmoji under (its `frameOrigins`). */
-  lms: string[];
-}
-
-/**
- * The root loaders' setting for a confined session whose links stay in the
- * frame: `lmsOrigins` are its course link's platform origins. Null when there
- * are none (a session whose links open as written passes null).
- */
-export function keepInFrameSettings(
-  lmsOrigins: readonly string[] | null | undefined,
-  env: Record<string, string | undefined> = process.env
-): KeepInFrame | null {
-  const lms = (lmsOrigins ?? []).filter(origin => typeof origin === 'string' && origin !== '');
-  return lms.length > 0 ? { own: ownHostOrigins(env), lms } : null;
-}
-
 /** `location.ancestorOrigins`, a `DOMStringList`. */
 interface OriginList {
   readonly length: number;
@@ -45,23 +22,26 @@ interface OriginList {
 }
 
 /**
- * Whether `win` sits inside the LMS page: framed, under a top-level page on
- * one of `lmsOrigins`.
+ * Whether `win` sits inside the LMS page: framed, under a top-level page that
+ * is not one of `own` (our hosts and `win`'s own origin).
  *
  * The top-level page's origin is the last entry of `location.ancestorOrigins`.
- * A browser without it (or whose read throws, or that lists no ancestor for a
- * framed window) cannot tell the LMS page from our own docked reader, so it
- * counts every frame as inside the LMS page: a link then stays in the frame it
- * is in, which keeps the session, where a new tab could lose it.
+ * A confined session's pages may be framed only by its LMS and our own hosts
+ * (`frame-ancestors`), so a top-level page that is not ours is the LMS page;
+ * a masked one (`null`, under a no-referrer frame) counts as the LMS's too. A
+ * browser without the list (or whose read throws, or that lists no ancestor
+ * for a framed window) cannot tell the LMS page from our own docked reader,
+ * so it counts every frame as inside: a link then stays in the frame it is
+ * in, which keeps the session, where a new tab could lose it.
  */
-export function insideLmsPage(win: Window, lmsOrigins: readonly string[]): boolean {
+export function insideLmsPage(win: Window, own: readonly string[]): boolean {
   if (win.self === win.top) return false;
   try {
     const ancestors = (win.location as { ancestorOrigins?: OriginList }).ancestorOrigins;
     if (!ancestors || typeof ancestors.length !== 'number' || ancestors.length === 0) return true;
     const last = ancestors.length - 1;
     const top = typeof ancestors.item === 'function' ? ancestors.item(last) : ancestors[last];
-    return typeof top === 'string' && lmsOrigins.includes(top);
+    return typeof top !== 'string' || (top !== win.location.origin && !own.includes(top));
   } catch {
     return true;
   }
@@ -69,13 +49,13 @@ export function insideLmsPage(win: Window, lmsOrigins: readonly string[]): boole
 
 /**
  * Installs the rule in `win` when it sits inside the LMS page
- * (`insideLmsPage`): a link or `window.open` to one of `settings.own` (the
- * page's own origin counts too) that would open a new tab opens in the frame.
- * Returns the undo.
+ * (`insideLmsPage`): a link or `window.open` to one of `ownOrigins` (this
+ * deployment's hosts; the page's own origin counts too) that would open a new
+ * tab opens in the frame. Returns the undo.
  */
-export function keepOwnLinksInFrame(win: Window, settings: KeepInFrame): () => void {
-  if (!insideLmsPage(win, settings.lms)) return () => {};
-  const own = new Set([win.location.origin, ...settings.own]);
+export function keepOwnLinksInFrame(win: Window, ownOrigins: readonly string[]): () => void {
+  if (!insideLmsPage(win, ownOrigins)) return () => {};
+  const own = new Set([win.location.origin, ...ownOrigins]);
   /** The URL `href` names when it is one of our hosts, else null. */
   const ownUrl = (href: string | URL | null | undefined): URL | null => {
     if (href === null || href === undefined || href === '') return null;

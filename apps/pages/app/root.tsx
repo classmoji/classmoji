@@ -35,11 +35,8 @@ import {
   frameAncestorsMiddleware,
   keepInFrameContext,
 } from '~/utils/frameAncestors.server.ts';
-import {
-  keepInFrameSettings,
-  keepOwnLinksInFrame,
-  type KeepInFrame,
-} from '@classmoji/utils/lti-keep-in-frame';
+import { ownHostOrigins } from '@classmoji/utils/lti-frame';
+import { keepOwnLinksInFrame } from '@classmoji/utils/lti-keep-in-frame';
 import { classifyFormsPath } from '~/utils/formsPaths.ts';
 import { LEXICON_SEGMENT } from '~/routes/$classroomSlug/embedBridge.ts';
 import { VIEW_PENDING_ATTRIBUTE } from '@classmoji/services/render-contract';
@@ -321,9 +318,9 @@ export const loader = async (args: RootArgs) => {
   return {
     ...result,
     sentry: sentryBrowserConfig(process.env),
-    // A partitioned confined session's page: inside the LMS page's frame, our
-    // own hosts open in it (a new tab would be signed out).
-    keepInFrame: keepInFrameSettings(args.context?.get(keepInFrameContext)),
+    // A partitioned confined session's page: inside a frame, our own hosts
+    // open in it (a new tab would be signed out).
+    keepInFrame: args.context?.get(keepInFrameContext) ? ownHostOrigins() : null,
   };
 };
 
@@ -456,11 +453,11 @@ const App = () => {
 
   // A launch session inside the LMS page's frame: a new tab of ours would be
   // signed out (Canvas partitions its cookies), so our links open in the frame.
-  const keepInFrame = (data as { keepInFrame?: KeepInFrame | null }).keepInFrame ?? null;
-  const keepKey = keepInFrame ? JSON.stringify(keepInFrame) : '';
+  const keepInFrame = (data as { keepInFrame?: string[] | null }).keepInFrame ?? null;
+  const keepKey = keepInFrame?.join(' ') ?? '';
   useEffect(() => {
     if (!keepKey) return;
-    return keepOwnLinksInFrame(window, JSON.parse(keepKey) as KeepInFrame);
+    return keepOwnLinksInFrame(window, keepKey.split(' '));
   }, [keepKey]);
 
   return (

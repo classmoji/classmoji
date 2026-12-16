@@ -18,7 +18,7 @@ import {
   serializeSentryConfig,
   type SentryBrowserConfig,
 } from '@classmoji/utils/sentry';
-import { keepOwnLinksInFrame, type KeepInFrame } from '@classmoji/utils/lti-keep-in-frame';
+import { keepOwnLinksInFrame } from '@classmoji/utils/lti-keep-in-frame';
 import useStore from '~/store';
 import type { SlideUser } from '~/store';
 import { captureRouteError, setSentryUser } from '~/utils/sentry.client';
@@ -70,7 +70,7 @@ const App = () => {
     user: SlideUser | null;
     sentry?: SentryBrowserConfig | null;
     impersonating?: boolean;
-    keepInFrame?: KeepInFrame | null;
+    keepInFrame?: string[] | null;
   };
   const setUser = useStore(state => state.setUser);
 
@@ -89,10 +89,10 @@ const App = () => {
 
   // A launch session inside the LMS page's frame: a new tab of ours would be
   // signed out (Canvas partitions its cookies), so our links open in the frame.
-  const keepKey = keepInFrame ? JSON.stringify(keepInFrame) : '';
+  const keepKey = keepInFrame?.join(' ') ?? '';
   useEffect(() => {
     if (!keepKey) return;
-    return keepOwnLinksInFrame(window, JSON.parse(keepKey) as KeepInFrame);
+    return keepOwnLinksInFrame(window, keepKey.split(' '));
   }, [keepKey]);
 
   return (

@@ -32,11 +32,8 @@ import OperationProgress from '~/components/features/operations/OperationProgres
 import { auth, getAuthSession } from '@classmoji/auth/server';
 import { confinedRefusal } from '~/utils/confinedSession.server';
 import { allowFrameAncestors, frameAncestorsMiddleware } from '~/utils/frameAncestors.server';
-import {
-  keepInFrameSettings,
-  keepOwnLinksInFrame,
-  type KeepInFrame,
-} from '@classmoji/utils/lti-keep-in-frame';
+import { ownHostOrigins } from '@classmoji/utils/lti-frame';
+import { keepOwnLinksInFrame } from '@classmoji/utils/lti-keep-in-frame';
 import { COOKIE_DOMAIN } from '@classmoji/auth/secret';
 import type { Route } from './+types/root';
 import type { MembershipWithOrganization, AppUser, Role } from '~/types';
@@ -265,9 +262,9 @@ const loadConfinedRoot = async (
     embedded: confined.embedded,
     // A launch session: no account tours (their endpoints refuse it).
     confined: true as const,
-    // Inside the LMS page's (partitioned) frame, links to our own hosts open
-    // in it (keepOwnLinksInFrame): a new tab would be signed out.
-    keepInFrame: keepInFrameSettings(confined.linksStayInFrame ? confined.frameOrigins : null),
+    // Inside a partitioned frame, links to our own hosts open in it
+    // (keepOwnLinksInFrame): a new tab would be signed out.
+    keepInFrame: confined.linksStayInFrame ? ownHostOrigins() : null,
   };
 };
 
@@ -531,12 +528,12 @@ const App = ({ loaderData }: Route.ComponentProps) => {
   // Inside the LMS page's frame a new tab of ours would be signed out (Canvas
   // partitions the launch session's cookies), so our links open in the frame.
   const keepKey =
-    'keepInFrame' in loaderData && loaderData.keepInFrame
-      ? JSON.stringify(loaderData.keepInFrame)
+    'keepInFrame' in loaderData && Array.isArray(loaderData.keepInFrame)
+      ? loaderData.keepInFrame.join(' ')
       : '';
   useEffect(() => {
     if (!keepKey) return;
-    return keepOwnLinksInFrame(window, JSON.parse(keepKey) as KeepInFrame);
+    return keepOwnLinksInFrame(window, keepKey.split(' '));
   }, [keepKey]);
   const { isDarkMode, accent } = useDarkMode();
   const { pathname } = useLocation();

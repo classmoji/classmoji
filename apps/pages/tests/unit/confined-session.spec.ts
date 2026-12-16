@@ -513,22 +513,15 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
       expect(policy(await respond('/other/page-1'))).toBeNull();
     });
 
-    test('a confined page tells the browser our hosts and its LMS, to keep links in the frame', async () => {
+    test('a confined page tells the browser our hosts, to keep their links in the frame', async () => {
       const { RouterContextProvider } = await import('react-router');
       const loadIn = (path: string) =>
         loader({ ...routerArgs(`http://localhost${path}`), context: new RouterContextProvider() });
-      fakes.frameOrigins = ['https://school.instructure.com'];
+      fakes.frameOrigins = COURSERA;
       fakes.page = { classroom_id: X, is_public: false, is_draft: false };
       expect(await loadIn('/intro/page-1')).toMatchObject({
-        keepInFrame: {
-          own: ['http://localhost:3000', 'http://localhost:7100', 'http://localhost:6500'],
-          lms: ['https://school.instructure.com'],
-        },
+        keepInFrame: ['http://localhost:3000', 'http://localhost:7100', 'http://localhost:6500'],
       });
-      // No LMS origin to be framed under: nothing to keep.
-      fakes.frameOrigins = [];
-      expect(await loadIn('/intro/page-1')).toMatchObject({ keepInFrame: null });
-      fakes.frameOrigins = COURSERA;
       // A Coursera session's new tabs keep it: nothing kept in the frame.
       fakes.linksStayInFrame = false;
       expect(await loadIn('/intro/page-1')).toMatchObject({ keepInFrame: null });

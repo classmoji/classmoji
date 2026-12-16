@@ -17,11 +17,8 @@ import { confinementOf } from '~/utils/confined.ts';
 /** The `frame-ancestors` sources the root loader allowed this request, or null (unchanged). */
 export const frameAncestorsContext = createContext<string[] | null>(null);
 
-/**
- * The LMS origins of a confined session whose links stay in the frame (its
- * `frameOrigins`), or null (the root loader found none).
- */
-export const keepInFrameContext = createContext<string[] | null>(null);
+/** Whether the root loader found a confined session whose links stay in the frame. */
+export const keepInFrameContext = createContext<boolean>(false);
 
 /**
  * For a response a confined session is served: only its platform and our own
@@ -38,10 +35,7 @@ export function allowConfinedFrame<T>(
       frameAncestorsContext,
       confinedFrameSources(confined.frameOrigins ?? [])
     );
-    (context as RouterContextProvider).set(
-      keepInFrameContext,
-      confined.linksStayInFrame === true ? (confined.frameOrigins ?? []) : null
-    );
+    (context as RouterContextProvider).set(keepInFrameContext, confined.linksStayInFrame === true);
   }
   return authData;
 }
