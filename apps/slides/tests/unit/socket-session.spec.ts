@@ -5,7 +5,8 @@
  * `allowConfined`), from the handshake's own cookie, Origin and Sec-Fetch
  * headers, so a handshake another site starts reads a confined session as
  * none; a confined session also connects only from this deployment's own
- * pages, by Origin. Its memberships are cut to its STUDENT rows in its own
+ * pages: `Sec-Fetch-Site` same-origin or same-site, else an Origin of one of
+ * our hosts. Its memberships are cut to its STUDENT rows in its own
  * classroom, so a join to another classroom's slide finds no membership, as
  * a signed-out connection finds none. A share-code connection never reads
  * the session at all.
@@ -97,15 +98,41 @@ test.describe('the socket session', () => {
     expect(crossSiteRefusesConfined(own.seen[0])).toBe(false);
   });
 
-  test('a confined session connects only from our own pages, by Origin', async () => {
+  test('a confined session connects from our own pages: same-site, or by Origin', async () => {
     const confined = { userId: 'u1', confined: { classroomId: CLASS_X } };
-    // No Sec-Fetch-Site (an older browser): the Origin still decides.
+    // Socket.IO's first request is a same-origin long-polling GET: no Origin.
+    const polling = { cookie: 'c', 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' };
+    expect(await socketSessionUser({ headers: polling }, read(confined).deps)).not.toBeNull();
+    // From the pages or webapp host (same site, another origin).
+    const sameSite = { cookie: 'c', 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'cors' };
+    expect(await socketSessionUser({ headers: sameSite }, read(confined).deps)).not.toBeNull();
+    // A websocket-only handshake carries Origin and Sec-Fetch-Site.
+    const websocket = hs({ 'sec-fetch-mode': 'websocket', 'sec-fetch-dest': 'websocket' });
+    expect(await socketSessionUser(websocket, read(confined).deps)).not.toBeNull();
+    // No Sec-Fetch-Site (an older browser): one of our hosts' Origin decides.
+    const noSite = { cookie: 'c', origin: SLIDES };
+    expect(await socketSessionUser({ headers: noSite }, read(confined).deps)).not.toBeNull();
     const foreign = { origin: 'https://evil.example', 'sec-fetch-site': '' };
     expect(await socketSessionUser(hs(foreign), read(confined).deps)).toBeNull();
+    // Neither header: refused.
     expect(await socketSessionUser({ headers: { cookie: 'c' } }, read(confined).deps)).toBeNull();
-    expect(await socketSessionUser(hs(), read(confined).deps)).not.toBeNull();
     // A full session is not held to it (its cookies are Lax).
     expect(await socketSessionUser(hs(foreign), read({ userId: 'u1' }).deps)).not.toBeNull();
+  });
+
+  test('an Origin that is null or not a URL is a refusal, not an error', async () => {
+    const confined = { userId: 'u1', confined: { classroomId: CLASS_X } };
+    const throwing = {
+      ...read(confined).deps,
+      ownOrigin: (origin: string) => {
+        // As `firstPartyOrigin` does for a value that does not parse.
+        new URL(origin);
+        return false;
+      },
+    };
+    for (const origin of ['null', 'not a url', ' ']) {
+      expect(await socketSessionUser({ headers: { cookie: 'c', origin } }, throwing)).toBeNull();
+    }
   });
 
   test('no session is no user', async () => {
