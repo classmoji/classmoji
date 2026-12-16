@@ -557,10 +557,43 @@ backlog is sized for several independent future branches, not one:
 
    PR #1230, open, 2026-12-16; stacked on `chore/ui-color-antd-sync`
    (PR #1229).
-4. `chore/ui-color-categorical-palette` — consolidate the 6 hash-to-color
-   implementations (Section D) into one shared, token-driven utility.
-5. `chore/ui-color-quiz-chat` — the quiz-chat subsystem's inline-hex,
-   manual dark-mode branching (Section C, 55 of 69 inline-style usages).
+4. `chore/ui-color-categorical-palette` — **done, PR #1227, open.** The 6
+   hash-to-color implementations (Section D) onto one shared,
+   token-driven utility: `packages/utils/src/categoricalColor.ts` (one
+   hue list and hash/index/hue picker), new `--cat-*` tokens in
+   `ui-components` (deliberately no dark-mode override — solid fills,
+   not surfaces), consumed by `Avatar`/`ContributionsCell`/
+   `TAGradingLeaderboard`; `packages/collab`'s live-cursor palette now
+   sources the same hues too (10 colors → 6). `apps/pages`/`apps/slides`
+   (Service Isolation) dedupe only the hash function via
+   `@classmoji/utils`, keeping their own literal values. **Known issue,
+   not yet resolved**: `packages/collab/package.json`'s new
+   `@classmoji/utils` dependency isn't reflected in `package-lock.json`
+   — this environment has no access to the private `ai-agent`
+   submodule, so the lockfile can't be regenerated here without
+   stripping its entries (see AGENTS.md's "Dependencies and lockfile").
+   Needs a maintainer to regenerate it before merge, or `pr-lockfile-
+   check`/`npm ci` fails. This PR's own checklist left "Documentation
+   updated" and "Ready for review" unticked/n/a, by its own stated
+   precedent of not touching this plan doc from a stacked branch —
+   this entry backfills that gap live, 2026-12-16, since the plan doc
+   is meant to track real state regardless of which branch wrote it.
+5. `chore/ui-color-quiz-chat` — **done, PR #1228, open.** The quiz-chat
+   subsystem (`QuizChat`, `QuizMessageList`, `QuizResults`,
+   `QuizEvaluation`, `StepList`, `ChatEditor`) off hand-copied inline
+   hex and manual `isDarkMode ? … : …` branching onto tokens: a new
+   shared `QuizBanner` (built on the existing `.cm-banner` primitive,
+   replacing 3 near-duplicate antd `Alert` call sites painted from
+   antd's own un-themed palette), message bubbles onto `bg-chip-
+   neutral-bg`/`bg-panel`, a new `--chip-neutral-bg-strong` token,
+   icon colors mapped onto real hues where there's one stable meaning
+   (the rest of the tool-icon rainbow stays literal, no natural
+   category). **Found along the way**: antd's `.anticon` and this
+   app's own `.cm-banner` each carry an unlayered CSS rule that beats a
+   plain Tailwind utility regardless of specificity — the same root
+   cause `TextLink`'s hover-underline bug had; fixed with `!important`
+   on every affected className. Also left "Documentation updated" n/a
+   by the same stated precedent as #1227 — backfilled here, 2026-12-16.
 6. `chore/ui-color-antd-sync` — **done, PR #1229, open, 2026-12-15**.
    Decided live: point every genuine duplicate at its real token
    (`--btn-bg`/`-border`/`-text` covers the bulk), name antd's own two
