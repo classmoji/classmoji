@@ -15,7 +15,7 @@ type AsAnchor = CommonProps &
 export type IconButtonSquareProps = AsButton | AsAnchor;
 
 const CLASSES =
-  'inline-flex h-7 w-7 items-center justify-center rounded-md border border-stone-200 text-gray-500 transition-colors hover:bg-gray-50 hover:text-gray-800 dark:border-neutral-700 dark:text-gray-400 dark:hover:bg-neutral-800 dark:hover:text-gray-100';
+  'inline-flex h-7 w-7 items-center justify-center rounded-md border border-line text-ink-3 transition-colors hover:bg-nav-hover hover:text-ink-1';
 
 /** A small bordered, icon-only square button or link — the "panel chrome" look
  * (e.g. a page preview's open-in-new-tab and close controls). Wrap in antd's
