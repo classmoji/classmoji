@@ -1484,7 +1484,7 @@ export async function matchableStudents(
       select: { user: { select: { id: true, ...personUserSelect() } } },
       orderBy: { user: { name: 'asc' } },
     }),
-    findClassroomGitProvider(classroomId),
+    findClassroomGitProvider(classroomId, db),
   ]);
   return rows.map(r => personOf(r.user.id, r.user, provider, withEmails));
 }
@@ -1542,7 +1542,7 @@ export async function rosterForStaff(
       where: { classroom_id: classroomId, user_id: { in: [...ids] } },
       select: { user_id: true, role: true, user: { select: personUserSelect() } },
     }),
-    findClassroomGitProvider(classroomId),
+    findClassroomGitProvider(classroomId, db),
   ]);
   const people = new Map<string, Person>();
   const studentIds = new Set<string>();
