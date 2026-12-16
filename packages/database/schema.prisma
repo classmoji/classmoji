@@ -664,6 +664,9 @@ model User {
   lti_classroom_identities      LtiClassroomIdentity[]
   lti_course_identities         LtiCourseIdentity[]
   lti_grade_targets             LtiGradeTarget[]
+  lti_roster_matches            LtiRosterMember[]         @relation("LtiRosterMatched")
+  lti_roster_proposals          LtiRosterMember[]         @relation("LtiRosterProposed")
+  lti_roster_confirmed          LtiRosterMember[]         @relation("LtiRosterConfirmedBy")
   lti_launch_blocks             LtiLaunchBlock[]          @relation("LtiLaunchBlockUser")
   lti_launch_blocks_for         LtiLaunchBlock[]          @relation("LtiLaunchBlockFor")
   lti_launch_blocks_written     LtiLaunchBlock[]          @relation("LtiLaunchBlockBy")
@@ -1364,6 +1367,8 @@ model Assignment {
   quiz_late_waivers    QuizLateWaiver[]
   // LMS items (LTI) this assignment's grade is posted to.
   lti_grade_targets    LtiGradeTarget[]
+  // LMS gradebook columns (LTI) Classmoji made for this assignment.
+  lti_grade_columns    LtiGradeColumn[]
 
   @@unique([repository_id, title])
   @@index([repository_id])
@@ -3776,6 +3781,13 @@ model LtiCourseLink {
   /// the install's API origin only).
   ags_lineitems_url    String?
   nrps_memberships_url String?
+  /// The owner's switch: Classmoji makes an LMS gradebook column per
+  /// published assignment and posts its grades there (Canvas only).
+  gradebook_sync       Boolean            @default(false)
+  /// The last course sync (roster pull and columns): when it ended and, when
+  /// it could not finish, why (a fixed code, never the LMS's text).
+  roster_synced_at     DateTime?
+  roster_sync_error    String?
   disabled_at          DateTime?
   created_at           DateTime           @default(now())
   updated_at           DateTime           @default(now()) @updatedAt
@@ -3788,6 +3800,8 @@ model LtiCourseLink {
   test_student      User?               @relation("LtiCourseLinkTestStudent", fields: [test_student_id], references: [id], onDelete: SetNull)
   course_identities LtiCourseIdentity[]
   grade_targets     LtiGradeTarget[]
+  grade_columns     LtiGradeColumn[]
+  roster_members    LtiRosterMember[]
   sessions          Session[]
 
   @@index([classroom_id])
@@ -3833,20 +3847,24 @@ model LtiCourseIdentity {
   @@map("lti_course_identities")
 }
 
-/// Where a learner's score on one LMS item goes: the line item of the resource
-/// link they launched, for their LMS user (`lms_user_id` is the launch's `sub`,
-/// the AGS userId). Written by the launch (unique on the LMS user key and the
-/// resource link); a score posts only for a target. The item is the assignment
-/// or page the launch resolved, exactly one of the two (CHECK
-/// `lti_grade_targets_one_item`). Deleted with its course link, user or item.
+/// Where a student's score on one item goes: the line item of the resource
+/// link a learner launched (`resource_link_id`, unique with the LMS user key),
+/// or a gradebook column Classmoji made (`column_id`, unique with the LMS user
+/// key), for a matched roster member. Exactly one of the two (CHECK
+/// `lti_grade_targets_one_source`). `lms_user_id` is the launch's `sub` or the
+/// roster's `user_id`, the AGS userId. A score posts only for a target. The
+/// item is the assignment or page, exactly one of the two (CHECK
+/// `lti_grade_targets_one_item`). Deleted with its course link, column, user
+/// or item.
 model LtiGradeTarget {
-  id                   String    @id @default(uuid())
+  id                   String          @id @default(uuid())
   user_id              String
   user_key             String
   lms_user_id          String
   course_link_id       String
-  resource_link_id     String
-  /// The resource link's line item (on the install's API origin only).
+  resource_link_id     String?
+  column_id            String?
+  /// The resource link's line item, or the column's (on the install's API origin only).
   lineitem_url         String
   assignment_id        String?
   page_id              String?
@@ -3862,20 +3880,101 @@ model LtiGradeTarget {
   /// a stored score, or a move to another line item, clears both.
   refused_score        Float?
   refused_at           DateTime?
-  created_at           DateTime  @default(now())
-  updated_at           DateTime  @default(now()) @updatedAt
+  created_at           DateTime        @default(now())
+  updated_at           DateTime        @default(now()) @updatedAt
 
-  user        User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  course_link LtiCourseLink @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
-  assignment  Assignment?   @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
-  page        Page?         @relation(fields: [page_id], references: [id], onDelete: Cascade)
+  user        User            @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  course_link LtiCourseLink   @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
+  column      LtiGradeColumn? @relation(fields: [column_id], references: [id], onDelete: Cascade)
+  assignment  Assignment?     @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  page        Page?           @relation(fields: [page_id], references: [id], onDelete: Cascade)
 
   @@unique([user_key, resource_link_id])
+  @@unique([column_id, user_key])
   @@index([assignment_id, user_id])
   @@index([page_id, user_id])
   @@index([user_id])
   @@index([course_link_id])
   @@map("lti_grade_targets")
+}
+
+/// A gradebook column Classmoji made in an LMS course for an assignment (an AGS
+/// line item tagged with the assignment id), for a course link with
+/// `gradebook_sync`. Deleted with its link or assignment (the LMS keeps the
+/// column).
+model LtiGradeColumn {
+  id             String   @id @default(uuid())
+  course_link_id String
+  assignment_id  String
+  /// The line item's URL (on the install's API origin only).
+  lineitem_url   String
+  created_at     DateTime @default(now())
+
+  course_link LtiCourseLink    @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
+  assignment  Assignment       @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  targets     LtiGradeTarget[]
+
+  @@unique([course_link_id, assignment_id])
+  @@index([assignment_id])
+  @@map("lti_grade_columns")
+}
+
+/// How a roster row is paired with a student of the classroom.
+enum LtiRosterMatch {
+  /// No student found.
+  none
+  /// A student holds the row's email, verified, and the names agree: staff confirm it.
+  proposed
+  /// More than one way to read it: staff pick the student.
+  conflict
+  /// The classroom pairing of the row's LMS user key (a launch proved it).
+  launch
+  /// Staff confirmed or picked the student.
+  confirmed
+}
+
+/// One learner of an LMS course, from the course's roster (LTI Names and Role
+/// Provisioning, Canvas only), for a course link with `gradebook_sync` or in
+/// Classmoji-accounts mode. Refreshed by each pull; deleted with the link. The
+/// LMS email is kept only while the row is unmatched; an unmatched row that
+/// drops is deleted. Read by the classroom's accepted OWNER and TEACHER, the
+/// email by the OWNER only.
+model LtiRosterMember {
+  id                 String         @id @default(uuid())
+  course_link_id     String
+  /// The LMS user key (`ltiUserKey`).
+  user_key           String
+  /// The roster's `user_id`: the AGS userId scores are posted for.
+  lms_user_id        String
+  name               String?
+  email              String?
+  roles              String[]       @default([])
+  match              LtiRosterMatch @default(none)
+  /// The student grades go to (`launch` or `confirmed`).
+  matched_user_id    String?
+  /// The student a `proposed` row names.
+  proposed_user_id   String?
+  /// The students a `conflict` row is between.
+  candidate_user_ids String[]       @default([])
+  /// The proposed student already launched as another LMS user in this course.
+  proposal_flagged   Boolean        @default(false)
+  confirmed_by       String?
+  confirmed_at       DateTime?
+  /// When a complete pull no longer listed the learner as active.
+  dropped_at         DateTime?
+  created_at         DateTime       @default(now())
+  updated_at         DateTime       @default(now()) @updatedAt
+
+  course_link       LtiCourseLink @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
+  matched_user      User?         @relation("LtiRosterMatched", fields: [matched_user_id], references: [id], onDelete: SetNull)
+  proposed_user     User?         @relation("LtiRosterProposed", fields: [proposed_user_id], references: [id], onDelete: SetNull)
+  confirmed_by_user User?         @relation("LtiRosterConfirmedBy", fields: [confirmed_by], references: [id], onDelete: SetNull)
+
+  @@unique([course_link_id, user_key])
+  @@unique([course_link_id, matched_user_id])
+  @@index([matched_user_id])
+  @@index([proposed_user_id])
+  @@map("lti_roster_members")
 }
 
 /// A staff removal's block on launches into a classroom: one row for the user
