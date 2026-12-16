@@ -292,6 +292,12 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
     items: { id: string; resourceId: string; tag: string }[];
     posts: unknown[];
     rosterStatus?: number;
+    /** Line items deleted in the LMS: a read of one answers 404. */
+    removed?: Set<string>;
+    /** Answer every read of one line item with this status. */
+    itemStatus?: number;
+    /** The line items read one by one, in order. */
+    itemReads?: string[];
   }
 
   const fakeLms = (c: Course, lms: Lms) => ({
@@ -334,8 +340,15 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         const tag = url.searchParams.get('tag');
         return answer(
           200,
-          lms.items.filter(i => i.resourceId === rid && i.tag === tag)
+          // Canvas lists only the line items of assignments not deleted.
+          lms.items.filter(i => i.resourceId === rid && i.tag === tag && !lms.removed?.has(i.id))
         );
+      }
+      if (init.method === 'GET' && url.pathname.includes('/line_items/')) {
+        (lms.itemReads ??= []).push(url.toString());
+        if (lms.itemStatus) return answer(lms.itemStatus);
+        const item = lms.items.find(i => i.id === url.toString());
+        return item && !lms.removed?.has(item.id) ? answer(200, item) : answer(404);
       }
       return answer(404);
     },
@@ -776,6 +789,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         where: { course_link_id: c.linkId },
         data: { gone_at: new Date() },
       });
+      lms.removed = new Set(lms.items.map(i => i.id));
       // A student matched after the column went.
       const b = await user('gone-b');
       await enrol(c.classroomId, b);
@@ -790,6 +804,109 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const report = await sync(c, lms);
       expect(report.targetsMade).toBe(0);
       expect((await columnTargets(c)).map(t => t.id)).toEqual([kept!.id]);
+    });
+
+    it('a course sync finds a removed column again: restored, recorded, its targets resume', async () => {
+      const c = await course();
+      const asg = await assignment(c);
+      const a = await user('back-a');
+      await enrol(c.classroomId, a);
+      await pairWith(c, a, 'back-a');
+      const lms = lmsFor([learner('back-a')]);
+      await sync(c, lms);
+      const [col] = await db.ltiGradeColumn.findMany({ where: { course_link_id: c.linkId } });
+      const [t] = await columnTargets(c);
+      // Deleted in Canvas: the 404s marked the column gone and stored a refusal.
+      const goneAt = new Date(Date.now() - 3_600_000);
+      await db.ltiGradeColumn.update({ where: { id: col!.id }, data: { gone_at: goneAt } });
+      await db.ltiGradeTarget.update({
+        where: { id: t!.id },
+        data: { refused_score: 90, refused_at: new Date(), refused_reason: null },
+      });
+      lms.removed = new Set([col!.lineitem_url]);
+      const still = await sync(c, lms);
+      expect(still.columnsRestored).toBe(0);
+      expect(lms.itemReads).toEqual([col!.lineitem_url]);
+      const stillCol = await db.ltiGradeColumn.findUniqueOrThrow({ where: { id: col!.id } });
+      // Still gone: read again later (its turn moves to the back).
+      expect(stillCol.gone_at!.getTime()).toBeGreaterThan(goneAt.getTime());
+      expect(
+        (await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t!.id } })).refused_at
+      ).not.toBeNull();
+
+      // Restored in Canvas (Restore deleted items): the same line item answers again.
+      lms.removed = new Set();
+      const back = await sync(c, lms);
+      expect(back).toMatchObject({ columnsRestored: 1, columnsMade: 0, error: null });
+      expect(back.pairs).toContainEqual({ assignmentId: asg, userId: a });
+      expect(lms.posts).toHaveLength(1);
+      expect(await db.ltiGradeColumn.findUniqueOrThrow({ where: { id: col!.id } })).toMatchObject({
+        gone_at: null,
+      });
+      // The same target, its refusal from the removed column dropped, so it is sent again.
+      expect(await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t!.id } })).toMatchObject({
+        refused_score: null,
+        refused_at: null,
+      });
+      const row = await db.auditLog.findFirstOrThrow({
+        where: {
+          classroom_id: c.classroomId,
+          resource_type: 'LTI_ROSTER',
+          resource_id: c.linkId,
+          data: { path: ['columns_restored'], equals: 1 },
+        },
+      });
+      expect(row.data).toMatchObject({ course_link_id: c.linkId, columns_restored: 1 });
+      // Its sends are decided by the score rules again, no longer skipped as gone.
+      const outcomes = await passback.syncGradePair(
+        { assignmentId: asg, userId: a },
+        { post: vi.fn(async () => ({ posted: true as const })) as never }
+      );
+      expect(outcomes).toEqual([{ targetId: t!.id, result: 'skipped', reason: 'unreleased' }]);
+    });
+
+    it('reads a bounded number of removed columns a run, oldest first; a failed read keeps them gone', async () => {
+      const c = await course();
+      const ids = [await assignment(c), await assignment(c), await assignment(c)];
+      const lms = lmsFor();
+      await sync(c, lms);
+      const cols = await db.ltiGradeColumn.findMany({ where: { course_link_id: c.linkId } });
+      const byAsg = (id: string) => cols.find(col => col.assignment_id === id)!;
+      for (const [i, id] of ids.entries()) {
+        await db.ltiGradeColumn.update({
+          where: { id: byAsg(id).id },
+          data: { gone_at: new Date(Date.now() - (10 - i) * 60_000) },
+        });
+      }
+      lms.removed = new Set(lms.items.map(i => i.id));
+      const run = () =>
+        gb.syncCourseLink(c.linkId, {
+          agsSeams: fakeLms(c, lms) as never,
+          __testOnly: { goneRecheckLimit: 2 },
+        });
+      await run();
+      expect(lms.itemReads).toEqual([byAsg(ids[0]!).lineitem_url, byAsg(ids[1]!).lineitem_url]);
+      lms.itemReads = [];
+      await run();
+      expect(lms.itemReads).toEqual([byAsg(ids[2]!).lineitem_url, byAsg(ids[0]!).lineitem_url]);
+
+      // The LMS cannot be read: nothing is restored, the run goes on, its other steps stand.
+      lms.removed = new Set();
+      lms.itemStatus = 500;
+      lms.itemReads = [];
+      const failed = await run();
+      expect(failed.columnsRestored).toBe(0);
+      expect(lms.itemReads).toHaveLength(1);
+      expect(
+        await db.ltiGradeColumn.count({ where: { course_link_id: c.linkId, gone_at: null } })
+      ).toBe(0);
+
+      // Gradebook sync off: no column is read.
+      lms.itemStatus = undefined;
+      lms.itemReads = [];
+      await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { gradebook_sync: false } });
+      await gb.syncCourseLink(c.linkId, { agsSeams: fakeLms(c, lms) as never });
+      expect(lms.itemReads).toEqual([]);
     });
 
     it('a column the LMS made as gradebook sync went off is kept, and gets no target', async () => {
@@ -1419,6 +1536,208 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
           },
         })
       ).toBe(1);
+    });
+  });
+
+  describe('make a removed column again', () => {
+    /** A syncing course with a REPO column the LMS removed, and one still there. */
+    async function removedSetup() {
+      const c = await course();
+      const goneAsg = await assignment(c);
+      const liveAsg = await assignment(c);
+      const a = await user('remake-a');
+      await enrol(c.classroomId, a);
+      await pairWith(c, a, 'remake-a');
+      const lms = lmsFor([learner('remake-a')]);
+      await sync(c, lms);
+      const cols = await db.ltiGradeColumn.findMany({ where: { course_link_id: c.linkId } });
+      const gone = cols.find(col => col.assignment_id === goneAsg)!;
+      const live = cols.find(col => col.assignment_id === liveAsg)!;
+      await db.ltiGradeColumn.update({ where: { id: gone.id }, data: { gone_at: new Date() } });
+      lms.removed = new Set([gone.lineitem_url]);
+      return { c, a, lms, gone, live, goneAsg };
+    }
+    const remake = (
+      c: Course,
+      over: Partial<{ classroomId: string; courseLinkId: string; columnIds: string[] }> = {},
+      trigger = vi.fn(async () => ({}))
+    ) =>
+      gb.remakeColumns(
+        {
+          classroomId: c.classroomId,
+          courseLinkId: c.linkId,
+          columnIds: [],
+          actor: actor(c.ownerId),
+          ...over,
+        },
+        { trigger, configured: () => true }
+      );
+    const linkRows = (c: Course) =>
+      db.auditLog.findMany({
+        where: { classroom_id: c.classroomId, resource_type: 'LTI_ROSTER', resource_id: c.linkId },
+      });
+
+    it('clears the removed column, starts a sync that makes a new one, one ids-only row', async () => {
+      const { c, a, lms, gone, goneAsg } = await removedSetup();
+      const before = (await linkRows(c)).length;
+      const trigger = vi.fn(async () => ({}));
+      expect(await remake(c, { columnIds: [gone.id] }, trigger)).toMatchObject({
+        remade: 1,
+        syncStarted: true,
+      });
+      expect(trigger).toHaveBeenCalledWith(
+        { courseLinkId: c.linkId },
+        { concurrencyKey: `lti-course:${c.linkId}` }
+      );
+      expect(await db.ltiGradeColumn.findUnique({ where: { id: gone.id } })).toBeNull();
+      const rows = await linkRows(c);
+      expect(rows).toHaveLength(before + 1);
+      const row = rows.find(r => (r.data as { kind?: string }).kind === 'columns_remade')!;
+      expect(row).toMatchObject({ action: 'UPDATE', user_id: c.ownerId });
+      expect(row.data).toMatchObject({
+        course_link_id: c.linkId,
+        assignment_ids: [goneAsg],
+        sync_started: true,
+      });
+      // The sync it started makes a new line item for the assignment, and its target.
+      const posts = lms.posts.length;
+      const report = await sync(c, lms);
+      expect(report.columnsMade).toBe(1);
+      expect(lms.posts).toHaveLength(posts + 1);
+      const fresh = await db.ltiGradeColumn.findFirstOrThrow({
+        where: { course_link_id: c.linkId, assignment_id: goneAsg },
+      });
+      expect(fresh.lineitem_url).not.toBe(gone.lineitem_url);
+      expect(fresh.gone_at).toBeNull();
+      expect(report.pairs).toContainEqual({ assignmentId: goneAsg, userId: a });
+    });
+
+    it('refuses before any change: a live column, another link’s or classroom’s, a link that does not sync', async () => {
+      const { c, gone, live } = await removedSetup();
+      const y = await removedSetup();
+      const trigger = vi.fn(async () => ({}));
+      const refusal = (over: Parameters<typeof remake>[1]) =>
+        remake(c, over, trigger).catch((e: unknown) => e);
+      expect(await refusal({ columnIds: [gone.id, live.id] })).toMatchObject({
+        code: 'column_not_gone',
+      });
+      expect(await refusal({ columnIds: [y.gone.id] })).toMatchObject({
+        code: 'not_found',
+        foreign: true,
+      });
+      expect(await refusal({ columnIds: ['00000000-0000-4000-8000-000000000000'] })).toMatchObject({
+        code: 'not_found',
+        foreign: false,
+      });
+      expect(await refusal({ courseLinkId: y.c.linkId, columnIds: [y.gone.id] })).toMatchObject({
+        code: 'not_found',
+        foreign: true,
+      });
+      expect(await refusal({ columnIds: [] })).toMatchObject({ code: 'not_found' });
+      // Another link of the same classroom.
+      const other = await db.ltiCourseLink.create({
+        data: {
+          install_id: (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } }))
+            .install_id,
+          platform_id: c.platform.id,
+          course_key: `other-${next()}`,
+          classroom_id: c.classroomId,
+          approved_at: new Date(),
+          learner_accounts: 'lms_only',
+          gradebook_sync: true,
+        },
+      });
+      expect(await refusal({ courseLinkId: other.id, columnIds: [gone.id] })).toMatchObject({
+        code: 'not_found',
+        foreign: false,
+      });
+      await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { gradebook_sync: false } });
+      expect(await refusal({ columnIds: [gone.id] })).toMatchObject({ code: 'not_eligible' });
+      await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { gradebook_sync: true } });
+      // An assignment no longer shown to students gets no column again: refused.
+      await db.assignment.update({
+        where: { id: gone.assignment_id },
+        data: { is_published: false },
+      });
+      expect(await refusal({ columnIds: [gone.id] })).toMatchObject({ code: 'column_not_made' });
+      expect(trigger).not.toHaveBeenCalled();
+      expect(
+        await db.ltiGradeColumn.count({ where: { id: { in: [gone.id, live.id, y.gone.id] } } })
+      ).toBe(3);
+      expect(
+        (await linkRows(c)).filter(r => (r.data as { kind?: string }).kind === 'columns_remade')
+      ).toEqual([]);
+    });
+
+    it('starts its sync even after a sync this minute; one Trigger refused leaves the column cleared, the row says so', async () => {
+      const { c, gone } = await removedSetup();
+      const started = vi.fn(async () => ({}));
+      await gb.requestCourseSync(
+        { classroomId: c.classroomId, courseLinkId: c.linkId, actor: actor(c.ownerId) },
+        { trigger: started, configured: () => true }
+      );
+      // That sync may have made its columns already: this one still starts.
+      expect(await remake(c, { columnIds: [gone.id] }, started)).toMatchObject({
+        remade: 1,
+        syncStarted: true,
+      });
+      expect(started).toHaveBeenCalledTimes(2);
+      expect(await db.ltiGradeColumn.findUnique({ where: { id: gone.id } })).toBeNull();
+
+      const d = await removedSetup();
+      const failing = vi.fn(async () => {
+        throw new Error('trigger down');
+      });
+      expect(await remake(d.c, { columnIds: [d.gone.id] }, failing)).toMatchObject({
+        remade: 1,
+        syncStarted: false,
+      });
+      expect(await db.ltiGradeColumn.findUnique({ where: { id: d.gone.id } })).toBeNull();
+      const row = (await linkRows(d.c)).find(
+        r => (r.data as { kind?: string }).kind === 'columns_remade'
+      )!;
+      expect(row.data).toMatchObject({ sync_started: false });
+      // It takes no turn of sync now.
+      expect(
+        await gb.requestCourseSync(
+          { classroomId: d.c.classroomId, courseLinkId: d.c.linkId, actor: actor(d.c.ownerId) },
+          { trigger: started, configured: () => true }
+        )
+      ).toMatchObject({ repeated: false });
+    });
+
+    it('the sync state lists the removed columns, with their ids, for each read', async () => {
+      const { c, gone, goneAsg } = await removedSetup();
+      const state = await gb.gradeSyncStatus({
+        classroomId: c.classroomId,
+        viewer: viewer('TEACHER'),
+      });
+      expect(state.removed_columns).toEqual([
+        {
+          id: gone.id,
+          course_link_id: c.linkId,
+          assignment: { id: goneAsg, title: expect.any(String) },
+        },
+      ]);
+      expect(state.rows.find(r => r.column_id === gone.id)).toMatchObject({ column_gone: true });
+      const y = await course();
+      expect(
+        (
+          await gb.gradeSyncStatus({
+            classroomId: y.classroomId,
+            viewer: viewer('OWNER'),
+          })
+        ).removed_columns
+      ).toEqual([]);
+      expect(
+        (
+          await gb.gradeSyncStatus({
+            classroomId: c.classroomId,
+            viewer: viewer('OWNER'),
+            assignmentId: '00000000-0000-4000-8000-000000000000',
+          })
+        ).removed_columns
+      ).toEqual([]);
     });
   });
 
@@ -2152,6 +2471,43 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect((await deadlineRun(c)).handled).toBe(0);
       // The column stays, and no second one is made.
       expect((await sync(c, lmsFor([learner('run-a')]))).columnsMade).toBe(0);
+    });
+
+    it('a score the LMS refuses as unpublished keeps that reason, shown so, until a send succeeds', async () => {
+      const { c, a, asg, t } = await columnSetup();
+      const pair = { assignmentId: asg, userId: a };
+      const refusedBy = (refused: string) =>
+        vi.fn(async () => ({ posted: false as const, refused, status: 422 }));
+      const stored = () => db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } });
+      const shown = async () =>
+        (
+          await gb.gradeSyncStatus({ classroomId: c.classroomId, viewer: viewer('TEACHER') })
+        ).rows.find(r => r.id === t.id)!;
+
+      await passback.syncGradePair(pair, { post: refusedBy('unpublished') as never });
+      expect(await stored()).toMatchObject({ refused_reason: 'unpublished' });
+      expect(await shown()).toMatchObject({ refused_reason: 'unpublished' });
+      expect(await shown()).toHaveProperty('refused_at', expect.any(Date));
+
+      // Another 422 is a plain refusal: the reason goes.
+      await db.ltiGradeTarget.update({ where: { id: t.id }, data: { refused_at: null } });
+      await passback.syncGradePair(pair, { post: refusedBy('http_error') as never });
+      expect(await stored()).toMatchObject({ refused_reason: null });
+      expect((await stored()).refused_at).not.toBeNull();
+
+      // A send that succeeds clears the refusal and its reason.
+      await db.ltiGradeTarget.update({
+        where: { id: t.id },
+        data: { refused_at: null, refused_reason: 'unpublished' },
+      });
+      await passback.syncGradePair(pair, {
+        post: vi.fn(async () => ({ posted: true as const })) as never,
+      });
+      expect(await stored()).toMatchObject({
+        refused_reason: null,
+        refused_at: null,
+        refused_score: null,
+      });
     });
 
     it('unmatched: once the student launches as another LMS user, neither run sends to the old one', async () => {

@@ -433,6 +433,46 @@ describe('postScore', () => {
     });
   });
 
+  const UNPUBLISHED = {
+    errors: { type: 'unprocessable_entity', message: 'This assignment is still unpublished' },
+  };
+
+  it('a 422 whose message says the assignment is unpublished is refused as unpublished', async () => {
+    const { seams } = lmsWith(() => ({ status: 422, body: JSON.stringify(UNPUBLISHED) }));
+    expect(await postScore(input(), { db: goodDb().db, __testOnly: seams })).toEqual({
+      posted: false,
+      refused: 'unpublished',
+      status: 422,
+    });
+  });
+
+  it.each([
+    [
+      'another 422',
+      422,
+      JSON.stringify({ errors: { message: 'User not found in course or is not a student' } }),
+    ],
+    ['a 400 saying unpublished', 400, JSON.stringify(UNPUBLISHED)],
+    ['a 422 that is not JSON', 422, 'This assignment is still unpublished'],
+    [
+      'a 422 of another shape',
+      422,
+      JSON.stringify({ errors: ['This assignment is still unpublished'] }),
+    ],
+    [
+      'a 422 past the bytes read',
+      422,
+      JSON.stringify({ errors: { message: `${'x'.repeat(64 * 1024)} still unpublished` } }),
+    ],
+  ])('%s is a plain refusal', async (_name, status, body) => {
+    const { seams } = lmsWith(() => ({ status, body }));
+    expect(await postScore(input(), { db: goodDb().db, __testOnly: seams })).toEqual({
+      posted: false,
+      refused: 'http_error',
+      status,
+    });
+  });
+
   it('a redirect is refused, not followed', async () => {
     const { seams, requests } = lmsWith(() => ({
       status: 302,

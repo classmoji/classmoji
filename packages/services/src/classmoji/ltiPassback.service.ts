@@ -661,7 +661,12 @@ export async function syncGradePair(
             ...sameTarget(target),
             OR: [{ refused_at: null }, { refused_at: { lt: computed.at } }],
           },
-          data: { refused_score: score, refused_at: computed.at },
+          data: {
+            refused_score: score,
+            refused_at: computed.at,
+            // The reason the LMS named, when it is one the screen shows.
+            refused_reason: outcome.refused === 'unpublished' ? 'unpublished' : null,
+          },
         });
       }
       outcomes.push({
@@ -683,6 +688,7 @@ export async function syncGradePair(
         last_sent_at: computed.at,
         refused_score: null,
         refused_at: null,
+        refused_reason: null,
       },
     });
     outcomes.push({ targetId: target.id, result: 'posted' });

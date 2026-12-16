@@ -34,7 +34,10 @@
  *     assignment that has no column and is not placed in the course as an
  *     LMS item (a learner launched it there). An existing line item with
  *     that tag is adopted before any is made, so a run that died after the
- *     LMS made one makes no second.
+ *     LMS made one makes no second. A column whose line item the LMS removed
+ *     (`gone_at`, found by the passback's 404) is read again each run
+ *     (bounded): one the LMS answers again (restored there) is sent to
+ *     again. Staff may instead have one made again (`remakeColumns`).
  *   - Column targets: one per column and matched, not dropped row whose
  *     student is an accepted STUDENT here, unless that student has a launch
  *     target for the assignment on this link (the item they launched wins).
@@ -44,21 +47,23 @@
  * WHO (`rosterViewer`, the one rule the web screen and the MCP tools read):
  * the classroom's accepted OWNER and TEACHER read the roster and each grade
  * target's sync state; only the OWNER sees the LMS email and the drop
- * proposals; both confirm, pick and undo a match and ask for a sync now. A
- * pending invite reads nothing. The surfaces add the mutation rule and refuse
- * writes under View as. Turning `gradebook_sync` on or off is LTI setup
+ * proposals; both confirm, pick and undo a match, ask for a sync now and
+ * have a removed column made again. A pending invite reads nothing. The
+ * surfaces add the mutation rule and refuse writes under View as (reads
+ * answer as the viewed person). Turning `gradebook_sync` on or off is LTI setup
  * (`setCourseLinkGradebookSync`, below), gated by the surfaces as the other
  * course link switches. The LMS's columns are never renamed or deleted by
  * Classmoji: an assignment renamed, unpublished or deleted keeps its column
- * there, with the scores it holds.
+ * there, with the scores it holds (an unpublished one is sent nothing more; a
+ * deleted one's column row goes with it).
  *
  * The LMS email of an unmatched row is cleared on a link that no longer syncs
  * (`clearIdleRosterEmails`, the daily run, and the switch turned off), as no
  * pull refreshes it there.
  *
  * Audit: a course sync that changed something writes one system row
- * (`LTI_ROSTER`, counts only); a match change and a sync request write the
- * caller's row (`LTI_ROSTER`, ids only). The reads' VIEW rows are the
+ * (`LTI_ROSTER`, counts only); a match change, a sync request and a column
+ * made again write the caller's row (`LTI_ROSTER`, ids only). The reads' VIEW rows are the
  * surfaces'. Nothing here logs or stores an email outside `lti_roster_members`.
  */
 
@@ -73,7 +78,13 @@ import {
   type AuditActor,
 } from './audit.service.ts';
 import { isTriggerConfigured } from '../helper/triggerConfig.ts';
-import { AgsError, createLineItem, findLineItem, type AgsFetchSeams } from './ltiAgs.ts';
+import {
+  AgsError,
+  createLineItem,
+  findLineItem,
+  lineItemExists,
+  type AgsFetchSeams,
+} from './ltiAgs.ts';
 import { readRoles, isLearnerLaunch } from './ltiClaims.ts';
 import {
   LTI_GRADE_SYNC_TASK_ID,
@@ -105,6 +116,11 @@ export const LTI_ROSTER_DAILY_TASK_ID = 'lti-roster-daily';
 export const COLUMN_TAG = 'classmoji';
 /** Columns one course sync makes at most; the rest wait for the next run. */
 const COLUMNS_PER_RUN = 100;
+/**
+ * Removed columns one course sync reads again at most, the longest unread
+ * first: each read that still finds one gone moves it to the back.
+ */
+const GONE_RECHECKS_PER_RUN = 20;
 /** How long the roster write may hold its transaction. */
 const ROSTER_WRITE_TIMEOUT_MS = 60_000;
 
@@ -118,7 +134,9 @@ export type GradebookRefusalCode =
   | 'launch_match'
   | 'not_eligible'
   | 'not_canvas'
-  | 'self';
+  | 'self'
+  | 'column_not_gone'
+  | 'column_not_made';
 
 const MESSAGES: Record<GradebookRefusalCode, string> = {
   not_found: 'No such LMS roster row or course link in this class.',
@@ -132,6 +150,11 @@ const MESSAGES: Record<GradebookRefusalCode, string> = {
     'gradebook sync on, or a class whose learners link their Classmoji accounts.',
   not_canvas: 'Gradebook sync is available for Canvas courses only.',
   self: 'You cannot change the LMS match of your own account.',
+  column_not_gone:
+    'That gradebook column is still in the LMS: only a column removed there is made again.',
+  column_not_made:
+    'Classmoji makes no column for that assignment now: students cannot see it, or a learner ' +
+    'launched it as an item in the course.',
 };
 
 export class LtiGradebookRefusal extends Error {
@@ -412,6 +435,8 @@ export interface CourseSyncReport {
   };
   complete: boolean;
   columnsMade: number;
+  /** Removed columns the LMS answered for again (restored there), sent to again. */
+  columnsRestored: number;
   targetsMade: number;
   targetsDeleted: number;
   /** Pairs whose new target the caller queues. */
@@ -424,6 +449,8 @@ export interface CourseSyncSeams {
   afterTargetRead?: () => Promise<void>;
   /** After the roster write committed, before the columns. */
   afterRoster?: () => Promise<void>;
+  /** How many removed columns a run reads again (`GONE_RECHECKS_PER_RUN`). */
+  goneRecheckLimit?: number;
 }
 
 export interface CourseSyncDeps {
@@ -469,6 +496,7 @@ export async function syncCourseLink(
     roster: { read: 0, added: 0, updated: 0, dropped: 0, deleted: 0 },
     complete: false,
     columnsMade: 0,
+    columnsRestored: 0,
     targetsMade: 0,
     targetsDeleted: 0,
     pairs: [],
@@ -535,11 +563,18 @@ export async function syncCourseLink(
     }
     await deps.__testOnly?.afterRoster?.();
 
-    // 2. Columns, while gradebook sync is on (read again before each).
+    // 2. Columns, while gradebook sync is on: the removed ones read again,
+    // then the missing ones made (the switch read again before each).
+    let restored: string[] = [];
     if (link.gradebook_sync) {
       if (!link.ags_lineitems_url || !origin) {
         report.error ??= 'no_lineitems_endpoint';
       } else {
+        restored = await recheckGoneColumns(db, link.id, install, origin, seams, {
+          limit: deps.__testOnly?.goneRecheckLimit ?? GONE_RECHECKS_PER_RUN,
+          now,
+        });
+        report.columnsRestored = restored.length;
         try {
           await makeColumns(db, link, install, origin, seams, report);
         } catch (error) {
@@ -560,9 +595,11 @@ export async function syncCourseLink(
     );
     report.targetsMade = targets.made;
     report.targetsDeleted = targets.deleted;
-    report.pairs = deps.requeueUnsent
-      ? mergePairs(targets.pairs, await unsentColumnPairs(db, link.id))
-      : targets.pairs;
+    report.pairs = mergePairs(
+      targets.pairs,
+      deps.requeueUnsent ? await unsentColumnPairs(db, link.id) : [],
+      await columnPairs(db, restored)
+    );
 
     // The last complete pull, only when this one was complete and nothing failed.
     await db.ltiCourseLink.update({
@@ -589,6 +626,7 @@ async function recordCourseSync(
     report.roster.dropped +
     report.roster.deleted +
     report.columnsMade +
+    report.columnsRestored +
     report.targetsMade +
     report.targetsDeleted;
   if (changed === 0) return;
@@ -603,6 +641,7 @@ async function recordCourseSync(
       ...report.roster,
       complete: report.complete,
       columns_made: report.columnsMade,
+      columns_restored: report.columnsRestored,
       targets_made: report.targetsMade,
       targets_deleted: report.targetsDeleted,
     },
@@ -635,6 +674,69 @@ async function unsentColumnPairs(db: Db, linkId: string): Promise<GradePair[]> {
     select: { assignment_id: true, user_id: true },
   });
   return mergePairs(rows.map(r => ({ assignmentId: r.assignment_id!, userId: r.user_id })));
+}
+
+/** The pairs of the column targets of `columnIds`. */
+async function columnPairs(db: Db, columnIds: string[]): Promise<GradePair[]> {
+  if (columnIds.length === 0) return [];
+  const rows = await db.ltiGradeTarget.findMany({
+    where: { column_id: { in: columnIds }, assignment_id: { not: null } },
+    select: { assignment_id: true, user_id: true },
+  });
+  return mergePairs(rows.map(r => ({ assignmentId: r.assignment_id!, userId: r.user_id })));
+}
+
+/**
+ * Reads again the line items of the link's removed columns (`gone_at`), at
+ * most `limit`, the longest unread first. One the LMS answers again (Canvas:
+ * the assignment restored, its line item keeps its id) is restored: `gone_at`
+ * cleared and its targets' refusals dropped (the removed column's 404s), so
+ * they are sent to again. One still gone gets a new `gone_at`, moving it to
+ * the back. A read that fails otherwise ends the rechecks for this run and
+ * changes nothing. Answers the ids restored.
+ */
+async function recheckGoneColumns(
+  db: Db,
+  linkId: string,
+  install: { id: string; client_id: string; token_url: string; stamp: number },
+  origin: string,
+  seams: { __testOnly?: AgsFetchSeams },
+  { limit, now }: { limit: number; now: () => Date }
+): Promise<string[]> {
+  const gone = await db.ltiGradeColumn.findMany({
+    where: { course_link_id: linkId, gone_at: { not: null } },
+    orderBy: [{ gone_at: 'asc' }, { id: 'asc' }],
+    take: limit,
+    select: { id: true, lineitem_url: true },
+  });
+  const restored: string[] = [];
+  for (const column of gone) {
+    let exists: boolean;
+    try {
+      exists = await lineItemExists(
+        { install, apiOrigin: origin, lineitemUrl: column.lineitem_url },
+        { now: now(), db, ...seams }
+      );
+    } catch {
+      break;
+    }
+    const where = { id: column.id, lineitem_url: column.lineitem_url, gone_at: { not: null } };
+    if (!exists) {
+      await db.ltiGradeColumn.updateMany({ where, data: { gone_at: now() } });
+      continue;
+    }
+    const back = await db.$transaction(async (tx: Tx) => {
+      const { count } = await tx.ltiGradeColumn.updateMany({ where, data: { gone_at: null } });
+      if (count === 0) return false;
+      await tx.ltiGradeTarget.updateMany({
+        where: { column_id: column.id },
+        data: { refused_score: null, refused_at: null, refused_reason: null },
+      });
+      return true;
+    });
+    if (back) restored.push(column.id);
+  }
+  return restored;
 }
 
 type RosterCounts = Omit<CourseSyncReport['roster'], 'read'>;
@@ -847,12 +949,55 @@ async function writeRoster(
 }
 
 /**
- * Makes the missing columns: the classroom's REPO and QUIZ assignments that
- * students may see (open or scheduled, `openToStudents` /
- * `scheduledForStudents`: a REPO's repository published too, a QUIZ only
- * where the class shows quizzes, the passback's own check) with no column on
- * this link and not placed in the course as an LMS item (no launch target on
- * this link). Adopts the LMS's line item with the assignment's id and
+ * The assignments a column is made for on `link`, oldest first: the
+ * classroom's REPO and QUIZ assignments students may see (open or scheduled,
+ * `openToStudents` / `scheduledForStudents`: a REPO's repository published
+ * too, a QUIZ only where the class shows quizzes) and not placed in the
+ * course as an LMS item (no launch target on this link). `withoutColumn`:
+ * only those with no column on the link yet; `assignmentIds`: only those.
+ */
+async function columnAssignments(
+  db: Db | Tx,
+  link: { id: string; classroom_id: string },
+  { withoutColumn, assignmentIds }: { withoutColumn: boolean; assignmentIds?: string[] }
+) {
+  const candidates = await db.assignment.findMany({
+    where: {
+      module: { classroom_id: link.classroom_id },
+      is_published: true,
+      type: { in: ['REPO', 'QUIZ'] },
+      ...(assignmentIds ? { id: { in: assignmentIds } } : {}),
+      ...(withoutColumn ? { lti_grade_columns: { none: { course_link_id: link.id } } } : {}),
+      lti_grade_targets: {
+        none: { course_link_id: link.id, resource_link_id: { not: null } },
+      },
+    },
+    select: {
+      id: true,
+      title: true,
+      type: true,
+      is_published: true,
+      release_at: true,
+      repository: { select: { is_published: true } },
+    },
+    orderBy: { created_at: 'asc' },
+  });
+  if (candidates.length === 0) return [];
+  const at = new Date();
+  const context = {
+    quizzesVisible: candidates.some(a => a.type === 'QUIZ')
+      ? await classroomQuizzesVisible(link.classroom_id)
+      : false,
+  };
+  return candidates.filter(
+    a => openToStudents(a, at, context) || scheduledForStudents(a, at, context)
+  );
+}
+
+/**
+ * Makes the missing columns: one for each assignment `columnAssignments`
+ * names with no column on this link (the passback's own visibility check).
+ * Adopts the LMS's line item with the assignment's id and
  * `COLUMN_TAG` before making one. Gradebook sync is read again under the
  * roster lock before each, so a run stops making columns once it is turned
  * off; a column the LMS is making as it goes off is stored (it is in the
@@ -868,36 +1013,10 @@ async function makeColumns(
   seams: { __testOnly?: AgsFetchSeams },
   report: CourseSyncReport
 ): Promise<void> {
-  const candidates = await db.assignment.findMany({
-    where: {
-      module: { classroom_id: link.classroom_id },
-      is_published: true,
-      type: { in: ['REPO', 'QUIZ'] },
-      lti_grade_columns: { none: { course_link_id: link.id } },
-      lti_grade_targets: {
-        none: { course_link_id: link.id, resource_link_id: { not: null } },
-      },
-    },
-    select: {
-      id: true,
-      title: true,
-      type: true,
-      is_published: true,
-      release_at: true,
-      repository: { select: { is_published: true } },
-    },
-    orderBy: { created_at: 'asc' },
-  });
-  if (candidates.length === 0) return;
-  const at = new Date();
-  const context = {
-    quizzesVisible: candidates.some(a => a.type === 'QUIZ')
-      ? await classroomQuizzesVisible(link.classroom_id)
-      : false,
-  };
-  const assignments = candidates
-    .filter(a => openToStudents(a, at, context) || scheduledForStudents(a, at, context))
-    .slice(0, COLUMNS_PER_RUN);
+  const assignments = (await columnAssignments(db, link, { withoutColumn: true })).slice(
+    0,
+    COLUMNS_PER_RUN
+  );
   for (const assignment of assignments) {
     const on = await db.$transaction(async (tx: Tx) => {
       await lockRoster(tx, link.id);
@@ -1472,6 +1591,9 @@ export async function rosterForStaff(
   };
 }
 
+/** Removed columns the sync state lists at most. */
+const REMOVED_COLUMNS_SHOWN = 100;
+
 /**
  * One page of the classroom's grade targets' sync state (keyset on the target
  * id), for staff, optionally of one course link or assignment: the item, the
@@ -1479,7 +1601,9 @@ export async function rosterForStaff(
  * answered that the column is gone), the last score sent and when it was
  * computed, the last score the LMS refused and when, and the deadline last
  * handled. Only targets of current accepted STUDENTs of the classroom,
- * through its own course links.
+ * through its own course links. Beside the page, the columns the LMS removed
+ * (`removed_columns`, under the same filters): each one's id, course link and
+ * assignment, for "Make again".
  */
 export async function gradeSyncStatus(
   {
@@ -1501,8 +1625,23 @@ export async function gradeSyncStatus(
   },
   db: Db = getPrisma()
 ) {
-  if (!viewer.canRead) return { rows: [], next_cursor: null };
+  if (!viewer.canRead) return { rows: [], next_cursor: null, removed_columns: [] };
   const take = Math.min(Math.max(1, Math.floor(limit)), ROSTER_PAGE_MAX);
+  const removed = await db.ltiGradeColumn.findMany({
+    where: {
+      course_link: { classroom_id: classroomId },
+      gone_at: { not: null },
+      ...(courseLinkId ? { course_link_id: courseLinkId } : {}),
+      ...(assignmentId ? { assignment_id: assignmentId } : {}),
+    },
+    orderBy: [{ assignment: { title: 'asc' } }, { id: 'asc' }],
+    take: REMOVED_COLUMNS_SHOWN,
+    select: {
+      id: true,
+      course_link_id: true,
+      assignment: { select: { id: true, title: true } },
+    },
+  });
   const rows = await db.ltiGradeTarget.findMany({
     where: {
       course_link: { classroom_id: classroomId },
@@ -1540,6 +1679,7 @@ export async function gradeSyncStatus(
       last_sent_at: true,
       refused_score: true,
       refused_at: true,
+      refused_reason: true,
       deadline_handled_for: true,
     },
   });
@@ -1553,6 +1693,7 @@ export async function gradeSyncStatus(
         id: t.id,
         course_link_id: t.course_link_id,
         source: t.column_id ? ('column' as const) : ('item' as const),
+        column_id: t.column_id,
         column_gone: gone,
         assignment: t.assignment,
         page: t.page,
@@ -1561,10 +1702,14 @@ export async function gradeSyncStatus(
         last_sent_at: t.last_sent_at,
         refused_score: gone ? null : t.refused_score,
         refused_at: gone ? null : t.refused_at,
+        /** `unpublished`: the LMS assignment is not published (Canvas's 422 says so). */
+        refused_reason: gone ? null : t.refused_reason,
         deadline_handled_for: t.deadline_handled_for,
       };
     }),
     next_cursor: rows.length > take ? page[page.length - 1]!.id : null,
+    /** The columns the LMS removed, each one `remakeColumns` may make again. */
+    removed_columns: removed,
   };
 }
 
@@ -1723,6 +1868,102 @@ export async function requestCourseSync(
     data: { kind: 'course_sync_requested', course_link_id: link.id },
   });
   return { requested: true, repeated: false, audit };
+}
+
+/** Removed columns one request makes again at most. */
+export const REMAKE_COLUMNS_MAX = 50;
+
+/**
+ * Makes columns the LMS removed again: clears each one's row (its targets go
+ * with it, as the column did in the LMS) under the roster lock, so the next
+ * course sync makes a new line item for the assignment, and starts that sync
+ * (outside `requestCourseSync`'s once-a-minute turn: a sync already started
+ * may have made its columns, and each column is made again once; a start
+ * Trigger refused leaves the daily run to make it). Every refusal comes before any change: a column or
+ * link missing or of another classroom (answered as missing), a column of
+ * another link of the class, one still in the LMS (`column_not_gone`), a link
+ * that does not sync with gradebook sync on (`not_eligible`), and an
+ * assignment no column is made for now (`column_not_made`). One row for
+ * `actor` (`LTI_ROSTER` UPDATE on the link, ids only), whatever the start.
+ */
+export async function remakeColumns(
+  {
+    classroomId,
+    courseLinkId,
+    columnIds,
+    actor,
+  }: { classroomId: string; courseLinkId: string; columnIds: string[]; actor: AuditActor | null },
+  {
+    db = getPrisma(),
+    trigger = defaultTrigger,
+    configured = isTriggerConfigured,
+  }: { db?: Db; trigger?: CourseSyncTrigger; configured?: () => boolean } = {}
+) {
+  const link = await db.ltiCourseLink.findUnique({
+    where: { id: courseLinkId },
+    include: LINK_INCLUDE,
+  });
+  if (!link) return refuse('not_found');
+  if (link.classroom_id !== classroomId) return refuse('not_found', true);
+  const ids = [...new Set(columnIds)];
+  if (ids.length === 0 || ids.length > REMAKE_COLUMNS_MAX) return refuse('not_found');
+  const columns = await db.ltiGradeColumn.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      course_link_id: true,
+      assignment_id: true,
+      gone_at: true,
+      course_link: { select: { classroom_id: true } },
+    },
+  });
+  if (columns.some(col => col.course_link.classroom_id !== classroomId)) {
+    return refuse('not_found', true);
+  }
+  if (columns.length !== ids.length || columns.some(col => col.course_link_id !== link.id)) {
+    return refuse('not_found');
+  }
+  if (columns.some(col => !col.gone_at)) return refuse('column_not_gone');
+  if (courseSyncRefusal(link) || !link.gradebook_sync || !configured()) {
+    return refuse('not_eligible');
+  }
+  const assignmentIds = columns.map(col => col.assignment_id);
+  const made = await columnAssignments(db, link, { withoutColumn: false, assignmentIds });
+  if (made.length !== assignmentIds.length) return refuse('column_not_made');
+
+  await db.$transaction(async (tx: Tx) => {
+    await lockRoster(tx, link.id);
+    const { count } = await tx.ltiGradeColumn.deleteMany({
+      where: { id: { in: ids }, course_link_id: link.id, gone_at: { not: null } },
+    });
+    // One restored in the LMS meanwhile: nothing changes.
+    if (count !== ids.length) refuse('column_not_gone');
+  });
+
+  let syncStarted = false;
+  try {
+    await trigger({ courseLinkId: link.id }, courseSyncOptions(link.id));
+    syncStarted = true;
+  } catch (error) {
+    // The columns stay cleared: the daily run makes them.
+    reportError(error, {
+      surface: 'lti.column_remake',
+      tags: { course_link_id: link.id },
+    });
+  }
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'LTI_ROSTER',
+    resourceId: link.id,
+    action: 'UPDATE',
+    data: {
+      kind: 'columns_remade',
+      course_link_id: link.id,
+      assignment_ids: assignmentIds,
+      sync_started: syncStarted,
+    },
+  });
+  return { remade: ids.length, syncStarted, audit };
 }
 
 /** The trigger options of a link's course sync: one run at a time per link. */

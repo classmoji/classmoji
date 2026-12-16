@@ -332,6 +332,7 @@ export async function postScore(
         body,
         bearer: { token, origin: apiOrigin },
         maxBytes: SCORE_MAX_BYTES,
+        errorBodyMaxBytes: SCORE_ERROR_BODY_BYTES,
         ...(options.__testOnly ? { __testOnly: options.__testOnly } : {}),
       });
       return { posted: true };
@@ -349,12 +350,38 @@ export async function postScore(
       }
       return {
         posted: false,
-        refused: error.code.toLowerCase(),
+        refused: unpublishedRefusal(error) ? 'unpublished' : error.code.toLowerCase(),
         ...(error.status ? { status: error.status } : {}),
       };
     }
   }
   throw new AgsError('score_unauthorized', { status: 401, retry: true });
+}
+
+/** How much of a refused score's answer is read for its reason. */
+const SCORE_ERROR_BODY_BYTES = 4096;
+
+/**
+ * Whether a refused score's answer says the LMS assignment is not published:
+ * Canvas answers such a score with a 422 whose error message names it
+ * (`{"errors":{"message":"This assignment is still unpublished"}}`). The same
+ * status answers other refusals (a user who is not a student, a concluded
+ * course), so only that message counts; anything else is a plain refusal.
+ */
+function unpublishedRefusal(error: LtiFetchError): boolean {
+  if (error.status !== 422 || !error.body) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(error.body);
+  } catch {
+    return false;
+  }
+  const errors = (parsed as { errors?: unknown } | null)?.errors;
+  const message =
+    errors && typeof errors === 'object' && !Array.isArray(errors)
+      ? (errors as { message?: unknown }).message
+      : undefined;
+  return typeof message === 'string' && /\bunpublished\b/i.test(message);
 }
 
 // ─── Paged reads and line items ───────────────────────────────────────────────

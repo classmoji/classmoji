@@ -1617,6 +1617,7 @@ async function recordGradeTarget(
           last_sent_at: null,
           refused_score: null,
           refused_at: null,
+          refused_reason: null,
           deadline_handled_for: null,
         },
       });

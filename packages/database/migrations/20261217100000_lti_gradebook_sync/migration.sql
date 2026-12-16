@@ -35,9 +35,11 @@ CREATE UNIQUE INDEX "lti_grade_columns_course_link_id_assignment_id_key" ON "lti
 ALTER TABLE "lti_grade_columns" ADD CONSTRAINT "lti_grade_columns_course_link_id_fkey" FOREIGN KEY ("course_link_id") REFERENCES "lti_course_links"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE "lti_grade_columns" ADD CONSTRAINT "lti_grade_columns_assignment_id_fkey" FOREIGN KEY ("assignment_id") REFERENCES "assignments"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
--- A target is a launched resource link's or a column's, exactly one.
+-- A target is a launched resource link's or a column's, exactly one. A
+-- refusal keeps its reason when the LMS named one Classmoji knows.
 ALTER TABLE "lti_grade_targets"
   ADD COLUMN "column_id" TEXT,
+  ADD COLUMN "refused_reason" TEXT,
   ALTER COLUMN "resource_link_id" DROP NOT NULL,
   ADD CONSTRAINT "lti_grade_targets_one_source" CHECK (("resource_link_id" IS NULL) <> ("column_id" IS NULL));
 

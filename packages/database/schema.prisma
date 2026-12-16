@@ -3880,6 +3880,10 @@ model LtiGradeTarget {
   /// a stored score, or a move to another line item, clears both.
   refused_score        Float?
   refused_at           DateTime?
+  /// Why the LMS refused it, when its answer said so in a way Classmoji
+  /// knows (a fixed code: `unpublished`, the LMS assignment is not
+  /// published); null otherwise. Set and cleared with `refused_at`.
+  refused_reason       String?
   created_at           DateTime        @default(now())
   updated_at           DateTime        @default(now()) @updatedAt
 
@@ -3908,8 +3912,10 @@ model LtiGradeColumn {
   assignment_id  String
   /// The line item's URL (on the install's API origin only).
   lineitem_url   String
-  /// When the LMS answered that the line item no longer exists (a score's
-  /// 404, confirmed by a read of the line item): nothing is sent to it again.
+  /// When the LMS last answered that the line item no longer exists (a
+  /// score's 404, confirmed by a read of the line item; each course sync
+  /// reads it again): nothing is sent to it while set. Cleared when a read
+  /// finds it again (restored in the LMS).
   gone_at        DateTime?
   created_at     DateTime @default(now())
 

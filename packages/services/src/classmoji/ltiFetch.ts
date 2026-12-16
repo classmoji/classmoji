@@ -89,11 +89,17 @@ export type LtiFetchErrorCode =
 export class LtiFetchError extends Error {
   readonly code: LtiFetchErrorCode;
   readonly status?: number;
-  constructor(code: LtiFetchErrorCode, status?: number) {
+  /**
+   * The start of a non-2xx answer's body, only when the caller asked for it
+   * (`errorBodyMaxBytes`): at most that many bytes, cut there. Never logged.
+   */
+  declare readonly body?: string;
+  constructor(code: LtiFetchErrorCode, status?: number, body?: string) {
     super(`LMS request failed: ${code}${status ? ` (${status})` : ''}`);
     this.name = 'LtiFetchError';
     this.code = code;
     if (status !== undefined) this.status = status;
+    if (body !== undefined) Object.defineProperty(this, 'body', { value: body });
   }
 }
 
@@ -121,6 +127,12 @@ export interface LtiFetchOptions {
   timeoutMs?: number;
   /** A bearer token and the one origin it may go to. */
   bearer?: { token: string; origin: string };
+  /**
+   * Read this many bytes at most of a non-2xx answer's body into the
+   * `HTTP_ERROR`'s `body` (an uncompressed one only), for a caller that tells
+   * refusals apart by what the LMS said. Unset: the body is not read.
+   */
+  errorBodyMaxBytes?: number;
   /** Test seams, refused outside Vitest. */
   __testOnly?: {
     resolveAll?: ResolveAll;
@@ -304,7 +316,12 @@ export async function ltiFetch(raw: string, opts: LtiFetchOptions): Promise<LtiF
     }
     const { status } = response;
     if (status >= 300 && status < 400) throw new LtiFetchError('REDIRECT_REFUSED', status);
-    if (status < 200 || status >= 300) throw new LtiFetchError('HTTP_ERROR', status);
+    if (status < 200 || status >= 300) {
+      const start = opts.errorBodyMaxBytes
+        ? await bodyStart(response, opts.errorBodyMaxBytes)
+        : null;
+      throw new LtiFetchError('HTTP_ERROR', status, start ?? undefined);
+    }
     const encoding = String(response.headers['content-encoding'] ?? 'identity').toLowerCase();
     if (encoding.split(',').some(token => token.trim() !== 'identity' && token.trim() !== '')) {
       throw new LtiFetchError('BAD_RESPONSE');
@@ -334,6 +351,30 @@ export async function ltiFetch(raw: string, opts: LtiFetchOptions): Promise<LtiF
       // already closed
     }
   }
+}
+
+/**
+ * The first `max` bytes of an answer's body as text, or null when it is
+ * compressed or its read fails. Stops reading at `max`.
+ */
+async function bodyStart(response: RawResponse, max: number): Promise<string | null> {
+  const encoding = String(response.headers['content-encoding'] ?? 'identity').toLowerCase();
+  if (encoding.split(',').some(token => token.trim() !== 'identity' && token.trim() !== '')) {
+    return null;
+  }
+  const parts: Buffer[] = [];
+  let total = 0;
+  try {
+    for await (const chunk of response.chunks) {
+      const bytes = Buffer.from(chunk);
+      parts.push(bytes.subarray(0, max - total));
+      total += bytes.byteLength;
+      if (total >= max) break;
+    }
+  } catch {
+    return null;
+  }
+  return Buffer.concat(parts).toString('utf8');
 }
 
 /** `ltiFetch`, then the body parsed as JSON (`BAD_RESPONSE` when it is not). */
