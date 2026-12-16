@@ -141,7 +141,7 @@ html.dark .reader-island-noscript { color: #d1d5db; }
       var(--mantine-color-text) }. With no scheme attribute those vars are
       undefined, the declaration is invalid-at-computed-value, and the body
       paints the browser's white canvas. Because that rule is unlayered it also
-      beats the document's dark:bg-panel utility, which Tailwind emits inside
+      beats the document's dark:bg-page-surface utility, which Tailwind emits inside
       @layer utilities (unlayered always wins over any cascade layer). So the
       page stayed white in dark mode no matter what the wrapper did.
 
@@ -159,7 +159,7 @@ html.dark {
   color-scheme: dark;
 }
 html.dark body {
-  background-color: var(--panel);
+  background-color: var(--page-surface);
   color: var(--mantine-color-dark-0);
   /* Repoint the Mantine aliases the unlayered reset consumes, so any surface
      driven by them (e.g. BlockNote's sticky table header, which uses

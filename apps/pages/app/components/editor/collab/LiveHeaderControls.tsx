@@ -116,14 +116,14 @@ export function PeerAvatar({
       title={label}
       aria-label={label}
       data-agent={peer.agent ? 'true' : undefined}
-      className={`relative inline-flex items-center justify-center rounded-full font-semibold text-white ${dims} ${ring ? 'ring-2 ring-white dark:ring-panel' : ''}`}
+      className={`relative inline-flex items-center justify-center rounded-full font-semibold text-white ${dims} ${ring ? 'ring-2 ring-white dark:ring-page-surface' : ''}`}
       style={{ backgroundColor: peer.color }}
     >
       <span aria-hidden>{initialsOf(peer.name)}</span>
       {peer.agent && (
         <span
           aria-hidden
-          className="absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-violet-600 text-white ring-2 ring-white dark:bg-violet-500 dark:ring-panel"
+          className="absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-violet-600 text-white ring-2 ring-white dark:bg-violet-500 dark:ring-page-surface"
         >
           <IconSparkles size={9} stroke={2.5} />
         </span>
@@ -170,7 +170,7 @@ const LiveHeaderControls = ({
               role="img"
               aria-label={hidden.map(peerLabel).join(', ')}
               title={hidden.map(peerLabel).join(', ')}
-              className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-gray-200 px-1 text-[10px] font-semibold text-gray-700 ring-2 ring-white dark:bg-neutral-700 dark:text-gray-200 dark:ring-panel"
+              className="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-gray-200 px-1 text-[10px] font-semibold text-gray-700 ring-2 ring-white dark:bg-neutral-700 dark:text-gray-200 dark:ring-page-surface"
             >
               +{hidden.length}
             </span>

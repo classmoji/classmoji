@@ -22,8 +22,9 @@
   /* Colors: alias the shared ink/line/panel scale (packages/ui-components/styles/tokens.css),
      copied under its own names in blocknote-overrides.css, rather than hand-duplicating its
      values a second time here. Each already switches mode along with its own copy, so no
-     separate dark override is needed below. */
-  --color-bg-default: var(--panel);
+     separate dark override is needed below. --page-surface (also blocknote-overrides.css) is
+     NOT part of that shared scale -- see its own comment there. */
+  --color-bg-default: var(--page-surface);
   --color-bg-subtle: var(--panel-tint);
   --color-border-default: var(--line);
   --color-border-medium: var(--line-strong);
@@ -110,10 +111,10 @@
   --radius-md: 4px;
   --radius-lg: 8px;
 
-  /* The page surface (--panel, blocknote-overrides.css), exposed as a utility
-     for the chrome that matches it (page/editor backgrounds, a ring meant to
-     blend into the page). */
-  --color-panel: var(--panel);
+  /* The page surface (--page-surface, blocknote-overrides.css), exposed as
+     a utility for the chrome that matches it (page/editor backgrounds, a
+     ring meant to blend into the page). */
+  --color-page-surface: var(--page-surface);
 
   /* Primary color palette (matching webapp) */
   --color-primary: #21883d;
@@ -149,14 +150,14 @@ body {
 
 /* Dark-mode page surface (editor, ?embed viewer, and class sites alike).
  *
- * Every document here renders <body class="bg-white dark:bg-panel"> with NO
+ * Every document here renders <body class="bg-white dark:bg-page-surface"> with NO
  * data-mantine-color-scheme on <html>/<body> (the App document sets the scheme
  * on an inner MantineProvider/BlockNote wrapper, not the root; SiteDocument has
  * no provider at all). Mantine's reset is an UNLAYERED rule --
  * body { background: var(--mantine-color-body); color: var(--mantine-color-text) }
  * -- so with those vars undefined at body scope the declaration is
  * invalid-at-computed-value and the body paints the browser's white canvas.
- * Being unlayered, it also beats Tailwind's dark:bg-panel, which is emitted
+ * Being unlayered, it also beats Tailwind's dark:bg-page-surface, which is emitted
  * inside @layer utilities (unlayered always wins over any cascade layer). The
  * net is a white page in dark mode with the dark content card floating on it.
  *
@@ -177,7 +178,7 @@ html.dark {
 }
 
 html.dark body {
-  background-color: var(--panel);
+  background-color: var(--page-surface);
   color: var(--mantine-color-dark-0);
   --mantine-color-body: var(--mantine-color-dark-7);
   --mantine-color-text: var(--mantine-color-dark-0);

@@ -60,7 +60,7 @@ const TopBar = ({ classroom, webappUrl, classHomeUrl, user, onMenuClick }: TopBa
   );
 
   return (
-    <div className="h-12 flex-shrink-0 flex items-center justify-between gap-3 px-3 sm:px-4 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-panel">
+    <div className="h-12 flex-shrink-0 flex items-center justify-between gap-3 px-3 sm:px-4 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-page-surface">
       <div className="flex items-center gap-2 min-w-0">
         <button
           type="button"

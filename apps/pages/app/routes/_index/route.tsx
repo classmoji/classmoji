@@ -36,7 +36,7 @@ const Index = () => {
   const { classrooms } = useLoaderData<typeof loader>();
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-panel">
+    <div className="min-h-screen bg-gray-50 dark:bg-page-surface">
       <div className="max-w-2xl mx-auto px-4 py-16">
         <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">Pages</h1>
         <p className="text-gray-500 dark:text-gray-400 mb-8">
