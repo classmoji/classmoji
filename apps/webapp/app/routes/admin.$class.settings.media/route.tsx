@@ -370,7 +370,7 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
         pagination={items.length > 25 ? { pageSize: 25 } : false}
         locale={{
           emptyText: (
-            <div className="py-12 text-center text-gray-500">
+            <div className="py-12 text-center text-ink-3">
               <div className="font-medium">Nothing stored yet</div>
               <div className="text-sm">
                 {usage.isPro

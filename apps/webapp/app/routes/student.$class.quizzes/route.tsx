@@ -725,17 +725,17 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
 
   const emptyText =
     activeTab === 'current' ? (
-      <div className="text-center py-12 text-gray-500">
+      <div className="text-center py-12 text-ink-3">
         <div className="font-medium">All caught up!</div>
         <div className="text-sm">No quizzes to complete right now</div>
       </div>
     ) : activeTab === 'completed' ? (
-      <div className="text-center py-12 text-gray-500">
+      <div className="text-center py-12 text-ink-3">
         <div className="font-medium">No completed quizzes yet</div>
         <div className="text-sm">Completed quizzes will appear here with your scores</div>
       </div>
     ) : (
-      <div className="text-center py-12 text-gray-500">
+      <div className="text-center py-12 text-ink-3">
         <div className="font-medium">No quizzes published yet</div>
       </div>
     );

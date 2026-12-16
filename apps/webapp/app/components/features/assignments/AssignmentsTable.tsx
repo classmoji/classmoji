@@ -283,7 +283,7 @@ const AssignmentsTable = ({
       pagination={false}
       locale={{
         emptyText: (
-          <div className="text-center py-12 text-gray-500">
+          <div className="text-center py-12 text-ink-3">
             <div className="font-medium">{emptyText}</div>
             <div className="text-sm">
               {`An assignment is a repo issue${

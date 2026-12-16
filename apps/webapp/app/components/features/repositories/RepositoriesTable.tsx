@@ -447,7 +447,7 @@ const RepositoriesTable = ({
         }}
         locale={{
           emptyText: (
-            <div className="text-center py-12 text-gray-500">
+            <div className="text-center py-12 text-ink-3">
               <div className="font-medium">No {terms.repos} created yet</div>
               <div className="text-sm">Create your first {terms.repo} to get started!</div>
             </div>

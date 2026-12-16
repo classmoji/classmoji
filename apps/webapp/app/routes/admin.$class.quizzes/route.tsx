@@ -834,7 +834,7 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
           }}
           locale={{
             emptyText: (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">No quizzes created yet</div>
                 {/* Only the owner and teachers create quizzes. */}
                 {canAuthor && <div className="text-sm">Create your first quiz to get started!</div>}

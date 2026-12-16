@@ -492,14 +492,14 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
           scroll={{ x: 'max-content' }}
           locale={{
             emptyText: query ? (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">
                   No teaching staff found matching &ldquo;{query}&rdquo;
                 </div>
                 <div className="text-sm">Try adjusting your search terms</div>
               </div>
             ) : (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">No teaching staff added yet</div>
                 <div className="text-sm">Add your first staff member to get started!</div>
               </div>

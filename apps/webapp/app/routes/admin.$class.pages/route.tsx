@@ -432,12 +432,12 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
           }}
           locale={{
             emptyText: searchText ? (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">No pages found matching &quot;{searchText}&quot;</div>
                 <div className="text-sm">Try adjusting your search terms</div>
               </div>
             ) : (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">No pages created yet</div>
                 <div className="text-sm">Create your first page to get started!</div>
               </div>

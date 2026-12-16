@@ -70,7 +70,7 @@ const plural = (count: number, one: string, many: string) =>
   `${n(count)} ${count === 1 ? one : many}`;
 
 const EmptyState = ({ title, detail }: { title: string; detail?: string }) => (
-  <div className="text-center py-12 text-gray-500">
+  <div className="text-center py-12 text-ink-3">
     <div className="font-medium">{title}</div>
     {detail && <div className="text-sm">{detail}</div>}
   </div>

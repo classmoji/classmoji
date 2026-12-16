@@ -623,12 +623,12 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
           }}
           locale={{
             emptyText: query ? (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">No forms match “{query}”</div>
                 <div className="text-sm">Try a different title or slug.</div>
               </div>
             ) : (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">No forms created yet</div>
                 <div className="text-sm">Waitlists, surveys, and team reviews all start here.</div>
               </div>

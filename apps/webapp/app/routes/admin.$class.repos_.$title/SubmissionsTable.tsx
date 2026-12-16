@@ -547,7 +547,7 @@ const SubmissionsTable = ({
       pagination={{ pageSize: 100, hideOnSinglePage: true }}
       locale={{
         emptyText: (
-          <div className="text-center py-12 text-gray-500">
+          <div className="text-center py-12 text-ink-3">
             <div className="font-medium">No student {web.terms.repos} yet</div>
             <div className="text-sm">Publish the {web.terms.repo} to create one per student.</div>
           </div>
