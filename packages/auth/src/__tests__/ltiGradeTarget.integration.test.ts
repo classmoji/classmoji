@@ -369,6 +369,20 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
       }),
     ]);
 
+    // A refusal other than gone stays: the item exists, and the LMS refused that score.
+    const unpublished = { ...gone, refused_reason: 'unpublished' };
+    await db.ltiGradeTarget.update({ where: { id: t!.id }, data: unpublished });
+    await launch(20);
+    expect(await targetsOf(first.userId)).toEqual([
+      expect.objectContaining({
+        id: t!.id,
+        lineitem_url: lineitem(20),
+        refused_score: 90,
+        refused_at: sentAt,
+        refused_reason: 'unpublished',
+      }),
+    ]);
+
     // Another line item: everything about the old one is forgotten.
     await db.ltiGradeTarget.update({ where: { id: t!.id }, data: gone });
     await launch(21);

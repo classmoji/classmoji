@@ -103,7 +103,7 @@ export interface PassbackDeps {
   /** The page's BlockNote blocks (`pageBlocks`): null when it has none; a failed read rejects. */
   loadBlocks?: (page: PageWithContentRepo) => Promise<unknown>;
   post?: typeof postScore;
-  /** Whether a target's line item is still in the LMS (`lineItemExists`), read after a 404. */
+  /** Whether a target's line item is in the LMS (`lineItemExists`), read after a 404. */
   lineItemExists?: typeof lineItemExists;
   agsSeams?: AgsFetchSeams;
 }
