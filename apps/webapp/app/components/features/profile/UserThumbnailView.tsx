@@ -35,7 +35,7 @@ const UserThumbnailView = ({ user, truncate = false, onClick }: UserThumbnailVie
           {user?.name}
         </div>
         {(user?.login || user?.slug) && (
-          <div className="text-mist dark:text-gray-500 text-xs flex gap-6">
+          <div className="text-ink-3 text-xs flex gap-6">
             <div
               className={`text-xs ${truncate ? 'truncate' : ''}`}
               title={truncate ? ((user?.login || user?.slug) ?? undefined) : undefined}

@@ -20,8 +20,8 @@ new hex value or Tailwind's default palette (`gray-300`, `indigo-500`, etc.).
 1. Does `@classmoji/ui-components`, or an app-local component the Components section below lists
    (each tagged `app-local` with its own path — `apps/webapp/app/components/ui/`,
    `components/features/`, and similar), cover this? Use it.
-2. Does a CSS class in `components.css` cover it with no React wrapper yet (`.bar`,
-   `.sep`, `.row-hover`, `.dot`, `.evt`, `.cm-banner`)? Apply the class directly.
+2. Does a CSS class in `components.css` cover it with no React wrapper yet (`.sep`,
+   `.row-hover`, `.dot`, `.cm-banner`)? Apply the class directly.
 3. Is it a modal, drawer, dropdown, tooltip, form control, table, or anything else in antd's
    wheelhouse? Use antd — themed from the same brand values (`apps/webapp/app/config/antd.ts` /
    `antdDark.ts`), with antd-version-diff patches in `styles/antd.css`.
@@ -62,11 +62,13 @@ token/class/utility, never the literal hex, so dark mode comes free.
 - **`--accent`** (and `-hover`) — the brand green, user-configurable per classroom (Tweaks panel).
   Solid accent is for primary actions, active/positive states, and plain text links (`TextLink`,
   Components below); it's never reused as decoration. A row's own name/title (`RowTitleLink`) and
-  nav chrome (`BackButton`, `BackNavLink`, `BreadcrumbTrail`) stay on ink tokens instead — only a
-  genuine stand-alone link uses accent. **Soft variant** (`--accent-soft`/`-soft-2`/`-ink`) has its own
-  real usage beyond buttons/callouts: the calendar's `.evt-{lect,quiz,asgn,proj,oh}` week-strip
-  event chips (all five still render identically — the per-type classes exist for when that stops
-  being true) and `.cm-banner-accent` — neither belongs to a content-type family below.
+  nav chrome (`BackButton`, `BackNavLink`) stay on ink tokens instead — only a genuine stand-alone
+  link uses accent. `BreadcrumbTrail`'s own crumbs are the one nav-chrome exception: they render via
+  `TextLink` (accent, underline on hover), the same look as any other in-prose link; its `BackButton`
+  chevron still defaults to ink, overridden to `hover:text-accent` so it matches the crumb beside it.
+  **Soft variant** (`--accent-soft`/`-soft-2`/`-ink`) has its own
+  real usage beyond buttons/callouts: `.cm-banner-accent` — it doesn't belong to a content-type
+  family below.
 - **Neutral surfaces & text**: `--paper`/`-panel`/`-sidebar`, `--line`/`-2`/`-strong`/`-cool`,
   `--ink-0`…`-4` (strongest, body text, to dimmest, still required to meet contrast). Tailwind:
   `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-3`. **`--paper` is not the page
@@ -75,17 +77,13 @@ token/class/utility, never the literal hex, so dark mode comes free.
   `apps/admin`'s own `tailwind.css` deliberately re-overrides `--bg-page`/`--paper`/`--nav-hover`/
   `--line`/`--line-cool`/`--line-strong` to read neutral gray instead of the shared palette's blue
   tint — same tokens, intentionally different values there, not drift.
-- **Other literal (non-token) colors still in real use**, exposed as Tailwind utilities in
-  `theme.css` but not derived from any token: `bg-lightGray` (`#f9f9f9`) backs three standalone
-  auth-adjacent page backgrounds (`join.$code`, `oauth.consent`, `site-return`) — flat gray outside
-  the `--paper`/`--bg-page` system entirely, and near-identical to (but not sourced from) `--bg-page`
-  itself (confirmed live, light and dark with real `prefers-color-scheme` emulation: `body`'s
-  computed background reliably tracks `--bg-page`, `#fafaf9`/`#0a0d17`, so migrating is a safe,
-  if not yet done, token swap). `text-mist` (`#656d76`) has exactly one real call site
-  (`UserThumbnailView.tsx`).
-- **Progress bars**: `.bar`/`.bar .fill`/`.fill.done`; `--bar-track` is the track, `.fill` is
-  `--accent`, `.fill.done` its own distinct green token. Same look inside a callout:
-  `.cm-callout-track`/`.cm-callout-fill`.
+- No more untokenized literal colors remain in `theme.css`'s `@theme` block — the three
+  standalone auth-adjacent page backgrounds (`join.$code`, `oauth.consent`, `site-return`) use
+  `bg-[var(--bg-page)]` directly, and `UserThumbnailView.tsx`'s one muted caption uses `text-ink-3`.
+- **Progress bars**: no shared class — `OperationPanel.tsx` and admin's `Chart.tsx` each hand-roll
+  their own fill with `bg-accent`/`var(--bar-track)` directly. `--bar-track` is still a real token
+  (the track color); nothing else is. Same look inside a callout: `.cm-callout-track`/
+  `.cm-callout-fill`.
 - **Shadows & radius**: `--shadow-card` (resting surfaces), `--shadow-float` (popovers/floating
   callouts, aliased `--shadow-lg`); `--r-sm`(4)/`-md`(8)/`-lg`(12)/`-xl`(14)/`-2xl`(16).
 
@@ -277,8 +275,6 @@ regardless of how accurate its content is; shorten it instead of fixing it in pl
 
 ## Plain CSS classes with no React wrapper
 
-- `.evt` + `.evt-{lect,quiz,asgn,proj,oh}` — calendar/dashboard week-strip event chips.
-- `.bar` / `.bar .fill` / `.bar.thin` — progress bars.
 - `.sep` / `.sep-dashed` — horizontal rules between list rows/sections.
 - `.row-hover` — hover background for a clickable table/list row.
 - `.dot` — a small status dot.

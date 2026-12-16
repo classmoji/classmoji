@@ -421,7 +421,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
               items: otherPages.map(p => ({ key: p.id, label: p.title })),
               onClick: ({ key }) => {
                 const p = otherPages.find(m => m.id === key);
-                if (p) peek?.openPeek({ pageId: p.id, title: p.title });
+                if (p) peek?.openPeek({ pageId: p.id, title: p.title, from: 'assignments' });
               },
             }}
           >

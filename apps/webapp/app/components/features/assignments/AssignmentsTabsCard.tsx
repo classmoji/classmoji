@@ -14,7 +14,6 @@ import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGra
 import TokenExtensionPopover from '~/components/features/TokenExtensionPopover';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
-import type { CourseworkMaterial } from '~/components/features/assignments/CourseworkMaterials';
 import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
 import { POP_SPRING } from '~/utils/motion';
 import { formatDeadline } from './formatDeadline';
@@ -28,11 +27,9 @@ export type AssignmentStatus = 'current' | 'completed';
 
 type TabKey = 'current' | 'scheduled' | 'draft' | 'completed' | 'all';
 
-/** A coursework row with the published pages and decks linked to its assignment. */
 /** A coursework row as the page receives it: no quiz percentage (`score`), only its emoji (E1). */
 type CourseworkRow = Omit<StudentCourseworkRow, 'score'>;
 export type AssignmentRow = CourseworkRow & {
-  materials: CourseworkMaterial[];
   /**
    * Classroom-wide viewer only: whether THIS ASSIGNMENT's grades are
    * released, independent of any one student's repo (there isn't one).

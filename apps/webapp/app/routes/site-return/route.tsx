@@ -84,7 +84,7 @@ const SiteReturn = ({ loaderData }: Route.ComponentProps) => {
   const message = MESSAGES[loaderData?.reason ?? 'expired'];
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-lightGray p-6 dark:bg-neutral-950">
+    <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] p-6">
       <div className="max-w-md rounded-2xl bg-white p-8 text-center ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
         <h1 className="text-base font-semibold text-gray-700 dark:text-gray-300">
           {message.title}

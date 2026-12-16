@@ -552,7 +552,11 @@ const App = ({ loaderData }: Route.ComponentProps) => {
                 token: {
                   ...(isDarkMode ? antdDarkTheme : antdTheme).token,
                   colorPrimary: accent,
-                  colorLink: accent,
+                  // Not colorLink: accent — antd(Dark)Theme's own colorLink is
+                  // deliberately ink, not colorPrimary-derived (see antd.ts's
+                  // comment on colorLink), so a plain <a>/<Link> with no color
+                  // utility of its own reads as ink, not as the user's chosen
+                  // accent. Overriding it here undid that on every such link.
                 },
                 components: {
                   ...(isDarkMode ? antdDarkTheme : antdTheme).components,

@@ -335,6 +335,7 @@ const ReadOnlyModulesTree = ({
                 title={typeof record.name === 'string' ? record.name : ''}
                 href={record.href}
                 className="text-ink-1"
+                from="modules"
               >
                 {record.name}
               </PageLink>

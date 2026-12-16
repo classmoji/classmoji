@@ -108,14 +108,16 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
     async saveEmojiToGradeMapping() {
       const input = parseEmojiMappingInput(data);
-      if (!input) return { error: 'Enter an emoji and a numeric grade.' };
+      if (!input) {
+        return { action: 'SAVE_EMOJI_MAPPING', error: 'Enter an emoji and a numeric grade.' };
+      }
       // The service records the change (none when nothing changed).
       const { mapping } = await ClassmojiService.emojiMapping.saveEmojiMapping(
         classroom.id,
         input,
         await actor('web:settings.grades.emoji_mapping_upsert')
       );
-      return mapping;
+      return { action: 'SAVE_EMOJI_MAPPING', success: 'Saved emoji mapping.', ...mapping };
     },
 
     async deleteEmojiToGradeMapping() {
@@ -124,18 +126,31 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         data?.emoji,
         await actor('web:settings.grades.emoji_mapping_delete')
       );
-      return { deleted: count };
+      return {
+        action: 'DELETE_EMOJI_MAPPING',
+        success: 'Deleted mapping successfully.',
+        deleted: count,
+      };
     },
 
     async saveLetterGradeMapping() {
       const input = parseLetterGradeInput(data);
-      if (!input) return { error: 'Enter a letter grade and a numeric minimum.' };
+      if (!input) {
+        return {
+          action: 'SAVE_LETTER_GRADE_MAPPING',
+          error: 'Enter a letter grade and a numeric minimum.',
+        };
+      }
       const { mapping } = await ClassmojiService.letterGradeMapping.save(
         classroom.id,
         input,
         await actor('web:settings.grades.letter_grade_mapping_upsert')
       );
-      return mapping;
+      return {
+        action: 'SAVE_LETTER_GRADE_MAPPING',
+        success: 'Saved letter grade mapping.',
+        ...mapping,
+      };
     },
 
     async deleteLetterGradeMapping() {
@@ -144,7 +159,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         data?.letter_grade,
         await actor('web:settings.grades.letter_grade_mapping_delete')
       );
-      return { success: 'Deleted mapping successfully.' };
+      return { action: 'DELETE_LETTER_GRADE_MAPPING', success: 'Deleted mapping successfully.' };
     },
 
     async populateDefaultMappings() {

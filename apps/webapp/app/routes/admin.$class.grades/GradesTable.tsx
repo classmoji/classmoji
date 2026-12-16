@@ -7,7 +7,7 @@ import SearchInput from '~/components/ui/inputs/SearchInput';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
 import { mean } from 'simple-statistics';
-import { Pill } from '@classmoji/ui-components';
+import { Pill, LetterGradePill } from '@classmoji/ui-components';
 
 import { UserThumbnailView, DisclosureChevronButton, PageTitle } from '~/components';
 import GradeSettings from './GradeSettings';
@@ -1049,9 +1049,10 @@ const GradesTable = (props: GradesTableProps) => {
           if (!letter) return <span className="text-ink-4">–</span>;
           return (
             <Tooltip title={override ? `Students see the override, ${override}` : undefined}>
-              <Pill hue="mint" className={override ? 'line-through opacity-50' : undefined}>
-                {letter}
-              </Pill>
+              <LetterGradePill
+                letter={letter}
+                className={override ? 'line-through opacity-50' : undefined}
+              />
             </Tooltip>
           );
         },
