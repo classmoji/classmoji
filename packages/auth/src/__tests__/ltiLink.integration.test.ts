@@ -1593,6 +1593,81 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(await h.epoch(first.userId)).toBeGreaterThan(epoch);
     });
 
+    /**
+     * The create path from the link screen in `jar`, to the class: the new
+     * user. `afterSignUp` runs between the sign-up and the code.
+     */
+    async function createAndOpen(jar: Jar, afterSignUp?: () => Promise<void>) {
+      const { stateId } = await toLinkScreen(await learner(), jar);
+      const email = `new-${randomUUID()}@example.test`;
+      expect((await signUp(jar, stateId, email)).status).toBe(200);
+      const made = await db.user.findFirstOrThrow({ where: { email } });
+      h.track('users', made.id);
+      await afterSignUp?.();
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const code = await codeSentTo(email);
+      const opened = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
+      );
+      expect(String(opened.redirect)).toMatch(/^\/student\//);
+      return made;
+    }
+
+    it('the create path ends another learner’s launch session as a launch session', async () => {
+      const jar = new Jar();
+      // Another tab opens learner C's class after the sign-up: the browser
+      // holds C's launch session when the code opens the class.
+      let other: Awaited<ReturnType<typeof launchSession>> | undefined;
+      let epoch = 0;
+      const made = await createAndOpen(jar, async () => {
+        other = await launchSession(jar);
+        epoch = await h.epoch(other.userId);
+      });
+      expect(jar.sessionToken()).not.toBe(other!.token);
+      expect(await db.session.findUnique({ where: { token: other!.token } })).toBeNull();
+      expect(await h.epoch(other!.userId)).toBeGreaterThan(epoch);
+      expect(
+        (await db.session.findUniqueOrThrow({ where: { token: jar.sessionToken()! } })).user_id
+      ).toBe(made.id);
+    });
+
+    it('the create path ends a full session the browser holds', async () => {
+      const alice = await account();
+      const jar = new Jar();
+      const aliceToken = await h.signIn(jar, alice.id);
+      const made = await createAndOpen(jar);
+      expect(jar.sessionToken()).not.toBe(aliceToken);
+      expect(await db.session.findUnique({ where: { token: aliceToken } })).toBeNull();
+      expect(
+        (await db.session.findUniqueOrThrow({ where: { token: jar.sessionToken()! } })).user_id
+      ).toBe(made.id);
+    });
+
+    it('a session that fails to end is reported, and the class still opens', async () => {
+      const { internalAdapter } = await server.auth.$context;
+      const failure = new Error('session end failed');
+      const alice = await account();
+      const jar = new Jar();
+      await h.signIn(jar, alice.id);
+      const spy = vi.spyOn(internalAdapter, 'deleteSession');
+      reported.mockClear();
+      try {
+        // The open runs only after the code: fail just the replaced session's end.
+        const made = await createAndOpen(jar, async () => {
+          spy.mockRejectedValueOnce(failure);
+        });
+        expect(
+          (await db.session.findUniqueOrThrow({ where: { token: jar.sessionToken()! } })).user_id
+        ).toBe(made.id);
+        expect(reported).toHaveBeenCalledWith(failure, {
+          surface: 'lti.session_end',
+          tags: { session_id: expect.any(String), confined: false },
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('runs the launch branches again: a link switched off since the screen', async () => {
       const { user, sub } = await joinScreen();
       const jar = new Jar();

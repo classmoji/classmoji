@@ -33,6 +33,7 @@ import { clientIp } from '../clientIp.ts';
 import { recordMemberOrNonMemberRefusal, type WebRefusalReason } from '../refusalAudit.ts';
 import { isSafeRelativePath } from '../siteReturnToken.ts';
 import * as ltiLink from '@classmoji/services/lti-link';
+import { reportError } from '@classmoji/utils/error-report';
 import { requestViewingAs } from './confinedHooks.ts';
 import {
   LTI_TICKET_COOKIE_TTL_S,
@@ -170,6 +171,19 @@ async function endBrowserSession(
   }
 }
 
+/**
+ * Ends the session the browser holds before a new one replaces it (its
+ * cookies are overwritten next). A failure is reported and the open goes on.
+ */
+async function endReplacedSession(ctx: Ctx, session: BrowserSession) {
+  await endBrowserSession(ctx, session, { clearCookies: false }).catch(error =>
+    reportError(error, {
+      surface: 'lti.session_end',
+      tags: { session_id: session.id, confined: session.confined },
+    })
+  );
+}
+
 const noticeOfRefusal = (refused: ltiLaunch.OpenRefusal): ltiLaunch.NoticeReason =>
   refused === 'expired'
     ? 'expired'
@@ -278,8 +292,8 @@ async function openForBrowser(
   const path = isSafeRelativePath(opened.path, 2048) ? opened.path : '/';
   if (opened.sessionId === null) return path;
   // Replaces the browser's session (a launch session through
-  // `endLaunchSessions`); its cookies are overwritten.
-  if (current) await endBrowserSession(ctx, current, { clearCookies: false }).catch(() => {});
+  // `endLaunchSessions`).
+  if (current) await endReplacedSession(ctx, current);
   await setConfinedSessionCookies(ctx, token);
   return path;
 }
@@ -402,9 +416,11 @@ async function refuseViewingAs(ctx: Ctx, stateId: string) {
 
 /**
  * A link's confirm went through: the link session ended with the state; its
- * cookies and the link cookie go too. A staff user signs in as usual and
- * lands on the launched item as their role (only their own sign-in lands);
- * anyone else gets the confined session and the item.
+ * cookies and the link cookie go too, and so does any other session the
+ * browser holds (a launch session through `endLaunchSessions`), as every open
+ * replaces it. A staff user signs in as usual and lands on the launched item
+ * as their role (only their own sign-in lands); anyone else gets the confined
+ * session and the item.
  */
 async function linkOpened(
   ctx: Ctx,
@@ -413,6 +429,8 @@ async function linkOpened(
   claims: Pick<LaunchClaims, 'custom'>
 ) {
   setLinkCookie(ctx, null);
+  const current = await browserSession(ctx);
+  if (current) await endReplacedSession(ctx, current);
   const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
   if (opened.staff) {
     expireCookie(ctx, sessionToken);
