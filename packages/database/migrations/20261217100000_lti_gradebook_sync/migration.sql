@@ -23,6 +23,7 @@ CREATE TABLE "lti_grade_columns" (
     "course_link_id" TEXT NOT NULL,
     "assignment_id" TEXT NOT NULL,
     "lineitem_url" TEXT NOT NULL,
+    "gone_at" TIMESTAMP(3),
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "lti_grade_columns_pkey" PRIMARY KEY ("id")
@@ -70,6 +71,7 @@ CREATE TABLE "lti_roster_members" (
 
 CREATE INDEX "lti_roster_members_matched_user_id_idx" ON "lti_roster_members"("matched_user_id");
 CREATE INDEX "lti_roster_members_proposed_user_id_idx" ON "lti_roster_members"("proposed_user_id");
+CREATE INDEX "lti_roster_members_confirmed_by_idx" ON "lti_roster_members"("confirmed_by");
 CREATE UNIQUE INDEX "lti_roster_members_course_link_id_user_key_key" ON "lti_roster_members"("course_link_id", "user_key");
 CREATE UNIQUE INDEX "lti_roster_members_course_link_id_matched_user_id_key" ON "lti_roster_members"("course_link_id", "matched_user_id");
 

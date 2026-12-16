@@ -3908,6 +3908,9 @@ model LtiGradeColumn {
   assignment_id  String
   /// The line item's URL (on the install's API origin only).
   lineitem_url   String
+  /// When the LMS answered that the line item no longer exists (a score's
+  /// 404, confirmed by a read of the line item): nothing is sent to it again.
+  gone_at        DateTime?
   created_at     DateTime @default(now())
 
   course_link LtiCourseLink    @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
@@ -3974,6 +3977,7 @@ model LtiRosterMember {
   @@unique([course_link_id, matched_user_id])
   @@index([matched_user_id])
   @@index([proposed_user_id])
+  @@index([confirmed_by])
   @@map("lti_roster_members")
 }
 
