@@ -52,7 +52,7 @@ Can add on request — no screenshots attached to this draft.
 
 ## How to test
 
-1. `cd apps/pages && npx playwright test --project=unit` — 2027/2029 pass; the 2 failures are confirmed pre-existing/flaky (verified via `git stash` against clean base), not caused by this branch.
+1. `cd apps/pages && npx playwright test --project=unit` — 2028/2029 pass; the 1 failure (`block-matrix.spec.ts`'s "widens its marker" test) reproduces identically against `origin/staging` (verified in a clean worktree there), not caused by this branch.
 2. `npm run typecheck`, `npm run lint` — clean on every touched file.
 3. Open any page with a link in its body, light and dark — reads as accent-green, underline only on hover.
 4. Open a form's response list or the comments panel — row/icon links and "Show all" read as accent-green.
@@ -61,5 +61,5 @@ Can add on request — no screenshots attached to this draft.
 
 - [x] Tests added/updated — `block-matrix.spec.ts`'s page-background assertion updated for the deliberate `#191919` → `#171a25` change
 - [x] Dark mode support added — see "Dark mode" above
-- [ ] Documentation updated — not yet; `docs/plans/2026-12-15-color-theme-prep.md`'s items 3/7 still need marking done
+- [x] Documentation updated — `docs/plans/2026-12-15-color-theme-prep.md`'s items 3/7 marked done
 - [x] Ready for review

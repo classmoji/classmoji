@@ -512,20 +512,21 @@ backlog is sized for several independent future branches, not one:
    its own light/dark pair (warm → cool), independent of the gray/stone
    migration decision above, which still stands on its own terms since
    literal gray utilities map onto `ink`/`line`, not `--bg-page` directly.
-3. `chore/ui-color-pages-tokens` — **scope decided live, 2026-12-15, bigger
-   than this audit originally proposed**: Kate opted to finally bring
-   `apps/pages`' own Notion-styled palette in line with classmoji's shared
-   `ink`/`line`/`paper`/`panel` values — same numbers, in pages' own
-   `tailwind.css`, the same "copy the values, never the import" pattern
-   chip-unification already used for the hue/pill tokens (AGENTS.md's
-   Service Isolation rule stays intact: no import of
-   `packages/ui-components`). Bundled into the same branch: the page
+3. `chore/ui-color-pages-tokens` — **done, as `chore/ui-color-pages`
+   (bundled with item 7 below, both apps/pages work), 2026-12-15.** Scope
+   grew live, bigger than this audit originally proposed: Kate opted to
+   finally bring `apps/pages`' own Notion-styled palette in line with
+   classmoji's shared `ink`/`line`/`paper`/`panel` values — same numbers,
+   copied into pages' own `tailwind.css`/`blocknote-overrides.css`, the
+   same "copy the values, never the import" pattern chip-unification
+   already used for the hue/pill tokens (AGENTS.md's Service Isolation
+   rule stays intact: no import of `packages/ui-components`). The page
    content body's own inline links (what a teacher/student writes into a
-   page, rendered by `PageReader`) get the same look as webapp's
-   `TextLink` (accent-green at rest, underline on hover) — explicitly
-   *not* the page-comments subsystem's or the Forms feature's own
-   literal-blue-link families, both already flagged separately and left
-   alone here, still open from button-unification's scope boundary.
+   page, rendered by `PageReader`) now get the same look as webapp's
+   `TextLink` (accent-green at rest, underline on hover). Also found and
+   fixed along the way: a dark-mode page-surface literal (`#191919`,
+   hand-typed in 15 places) converged onto one real token, `--panel`.
+   Commit `54d8d33fb`.
 4. `chore/ui-color-categorical-palette` — consolidate the 6 hash-to-color
    implementations (Section D) into one shared, token-driven utility.
 5. `chore/ui-color-quiz-chat` — the quiz-chat subsystem's inline-hex,
@@ -549,11 +550,28 @@ backlog is sized for several independent future branches, not one:
    both discussed as the architecturally "correct" longer-term directions
    — neither pursued here; noted in the PR for a future look, not this
    backlog's problem to solve.
-7. `chore/ui-color-pages-remaining-links` — `apps/pages`' *other* two
-   literal-blue-link families (the comments subsystem — `LinkedText.tsx`/
-   `CommentsPanel.tsx`/`CommentItem.tsx` — and the Forms feature), both
-   explicitly excluded from item 3's page-content-body link fix above, not
-   a new finding, still open from button-unification's scope boundary.
+7. `chore/ui-color-pages-remaining-links` — **done, as `chore/ui-color-pages`
+   (bundled with item 3 above), 2026-12-15.** `apps/pages`' *other* two
+   literal-blue-link families — the comments subsystem (`LinkedText.tsx`'s
+   auto-linked URLs, `CommentsPanel.tsx`'s "Show all") and the Forms
+   feature (admin list and teams list row/icon links, `fill.tsx`'s 4 text
+   links) — hand-typed `blue-600`/`blue-400` instead of `text-primary`,
+   already used elsewhere in this app (`PagesSidebar`'s hover state).
+   Converted all of them; also fixed `fill.tsx`'s verification-email
+   banner onto the already-defined (previously unused) `--alert-info-*`
+   tokens, found adjacent while in that file. Left alone, not actually
+   links: the comment composer's active-state ring, the "my reaction"
+   toggle state, a focus ring in `forms/admin/list.tsx`. Commit
+   `559b74e6c`.
+
+   **Flagged, not fixed, found while in this code**:
+   `blocknote-overrides.css`'s bullet dot, numbered-circle fill/digit, and
+   checkbox fill/edge/tick are their own closed literal palette, not
+   tokens — looked like drift at first glance, but they were tokenized
+   once (`f6666ad56`) then explicitly reverted back to literals
+   (`8a4a555d0`, "go back to the colours of the approved restyle... the
+   app's ink tokens stay on the steps"). Left untouched — a decision
+   already made twice, not an oversight.
 
 Only once that backlog converges does a real "second palette" branch make
 sense: design the swap mechanism (very likely reusing admin's override-block
