@@ -23,10 +23,12 @@
 
 import {
   LtiGradebookRefusal,
+  MATCHES,
+  ROSTER_PAGE_DEFAULT,
   ROSTER_PAGE_MAX,
   courseLinksForStaff,
   gradeSyncStatus,
-  isRosterMatch,
+  gradebookReadAudit,
   matchRosterMember,
   requestCourseSync,
   rosterForStaff,
@@ -41,12 +43,11 @@ import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import { OWNER_TEACHER, ok, refuseAgentOrViewAs, requireClassroomCtx } from './shared.ts';
 
-const MATCHES = ['none', 'proposed', 'conflict', 'launch', 'confirmed'] as const;
-
 /**
  * A refusal of the gradebook service as the caller's error. A row or link of
  * another classroom answers exactly like a missing one, recorded as
- * `other_classroom`; a link that does not sync is refused as `feature_off`.
+ * `other_classroom`; a link that does not sync is refused as `feature_off`;
+ * a match of the caller's own account as `self`.
  */
 export function gradebookToolError(error: unknown): unknown {
   if (!(error instanceof LtiGradebookRefusal)) return error;
@@ -63,6 +64,8 @@ export function gradebookToolError(error: unknown): unknown {
       return new ToolError('forbidden', error.message, 'LTI_NOT_SYNCING', undefined, {
         refusal: 'feature_off',
       });
+    case 'self':
+      return new ToolError('forbidden', error.message, 'SELF', undefined, { refusal: 'self' });
     default:
       return new ToolError('invalid_params', error.message, error.code.toUpperCase());
   }
@@ -102,7 +105,7 @@ const limitArg = z
   .min(1)
   .max(ROSTER_PAGE_MAX)
   .optional()
-  .describe(`Rows per page, at most ${ROSTER_PAGE_MAX} (default 200)`);
+  .describe(`Rows per page, at most ${ROSTER_PAGE_MAX} (default ${ROSTER_PAGE_DEFAULT})`);
 const cursorArg = z
   .string()
   .min(1)
@@ -125,8 +128,10 @@ export const ltiRosterListTool: ToolDefinition<RosterListArgs> = {
     "The class's linked LMS courses (course_links: id, platform, course key, gradebook_sync, " +
     'syncs, last sync time and error) and their learners as the LMS lists them (rows: LMS ' +
     'name; match: none, proposed, conflict, launch (the learner launched from the LMS) or ' +
-    'confirmed (staff matched them); the matched student, a proposed student, conflict ' +
-    'candidates, when they dropped). Only the owner gets the LMS email (never verified by ' +
+    'confirmed (staff matched them); the matched student, a proposed student ' +
+    '(proposal_flagged: that student launched as another LMS user), conflict candidates ' +
+    "(with confirmed_at: staff's match set aside until staff act), when they dropped). " +
+    'Only the owner gets the LMS email (never verified by ' +
     'Classmoji) and drop_proposed (a matched student who left the LMS course: ' +
     'roster_remove_student removes them). Synced daily and by lti_course_sync. Owner and ' +
     'teachers.',
@@ -136,13 +141,11 @@ export const ltiRosterListTool: ToolDefinition<RosterListArgs> = {
   // People's LMS identities and their matches: a staff read of student data.
   auditRead: {
     resourceType: 'LTI_ROSTER',
-    ids: (args, classroom) => ({
-      resourceId: classroom.classroomId,
-      data: {
-        ...(typeof args.course_link_id === 'string' ? { course_link_id: args.course_link_id } : {}),
-        ...(typeof args.match === 'string' ? { match: args.match } : {}),
-      },
-    }),
+    ids: (args, classroom) =>
+      gradebookReadAudit(classroom.classroomId, {
+        courseLinkId: args.course_link_id,
+        match: args.match,
+      }),
   },
   inputSchema: {
     classroom: classroomArg,
@@ -159,7 +162,7 @@ export const ltiRosterListTool: ToolDefinition<RosterListArgs> = {
         classroomId: classroom.classroomId,
         viewer,
         courseLinkId: args.course_link_id,
-        match: isRosterMatch(args.match) ? args.match : undefined,
+        match: args.match,
         cursor: args.cursor,
         limit: args.limit,
       }),
@@ -170,6 +173,7 @@ export const ltiRosterListTool: ToolDefinition<RosterListArgs> = {
 
 interface SyncStatusArgs {
   classroom: string;
+  course_link_id?: string;
   assignment_id?: string;
   refused_only?: boolean;
   cursor?: string;
@@ -182,26 +186,28 @@ export const ltiGradeSyncStatusTool: ToolDefinition<SyncStatusArgs> = {
   description:
     "Each grade target's sync state in the class's linked LMS courses, for current accepted " +
     'students: the assignment or page, the student, where it goes (item: a learner launched ' +
-    'it in the LMS; column: a gradebook column Classmoji made), the last score sent (out of ' +
-    '100, null for a cleared score) and when it was computed, the last score the LMS refused ' +
-    'and when (it is not sent again for a week), and the deadline last handled for missing ' +
-    'work. refused_only: only targets with a refusal. Owner and teachers.',
+    'it in the LMS; column: a gradebook column Classmoji made; column_gone: removed in ' +
+    'Canvas, nothing is sent to it), the last score sent (out of 100, null for a cleared ' +
+    'score) and when it was computed, the last score the LMS refused and when (not sent ' +
+    'again until the score changes, the learner launches the item, or a week passes), and ' +
+    'the deadline last handled for missing work. refused_only: only targets with a refusal. ' +
+    'Owner and teachers.',
   scope: 'read',
   roles: OWNER_TEACHER,
   annotations: { openWorld: false },
   // Students' scores as sent to the LMS: a staff read of student data.
   auditRead: {
     resourceType: 'LTI_GRADE',
-    ids: (args, classroom) => ({
-      resourceId: classroom.classroomId,
-      data: {
-        ...(typeof args.assignment_id === 'string' ? { assignment_id: args.assignment_id } : {}),
-        ...(args.refused_only === true ? { refused_only: 1 } : {}),
-      },
-    }),
+    ids: (args, classroom) =>
+      gradebookReadAudit(classroom.classroomId, {
+        courseLinkId: args.course_link_id,
+        assignmentId: args.assignment_id,
+        refusedOnly: args.refused_only,
+      }),
   },
   inputSchema: {
     classroom: classroomArg,
+    course_link_id: linkIdArg.optional().describe('Only this course link'),
     assignment_id: uuidString().optional().describe('Only this assignment'),
     refused_only: z.boolean().optional().describe('Only targets the LMS refused a score for'),
     cursor: cursorArg,
@@ -212,6 +218,7 @@ export const ltiGradeSyncStatusTool: ToolDefinition<SyncStatusArgs> = {
     const page = await gradeSyncStatus({
       classroomId: classroom.classroomId,
       viewer,
+      courseLinkId: args.course_link_id,
       assignmentId: args.assignment_id,
       refusedOnly: args.refused_only === true,
       cursor: args.cursor,
@@ -234,10 +241,11 @@ export const ltiRosterMatchTool: ToolDefinition<RosterMatchArgs> = {
   description:
     'Matches one LMS roster row (lti_roster_list) to a student of the class: confirm its ' +
     'proposed student, pick a student (user_id: a conflict candidate or any student here), or ' +
-    "unmatch a confirmed match. A matched student's scores go to the LMS gradebook columns " +
-    'under that learner; unmatching stops them (scores already sent stay in the LMS). A ' +
-    'learner matched by their own LMS launch is changed by undoing their LMS link ' +
-    '(lti_pairing_undo), not here. Owner and teachers.',
+    "unmatch staff's match (confirmed, or one a conflict set aside). A matched student's " +
+    'scores go to the LMS gradebook columns under that learner; unmatching stops them ' +
+    '(scores already sent stay in the LMS). A learner matched by their own LMS launch is ' +
+    'changed by undoing their LMS link (lti_pairing_undo), not here. Nobody changes the ' +
+    'match of their own account. Owner and teachers.',
   scope: 'write',
   roles: OWNER_TEACHER,
   // Sends a student's scores to an LMS user: what was sent stays there.
@@ -260,6 +268,7 @@ export const ltiRosterMatchTool: ToolDefinition<RosterMatchArgs> = {
         memberId: args.member_id,
         change:
           args.action === 'pick' ? { kind: 'pick', userId: args.user_id! } : { kind: args.action },
+        callerId: ctx.viewer.userId,
         actor: serviceActor(ctx, 'lti_roster_match'),
       });
       noteServiceAudit(ctx, audit);
@@ -287,7 +296,8 @@ export const ltiCourseSyncTool: ToolDefinition<CourseSyncArgs> = {
     'teachers.',
   scope: 'write',
   roles: OWNER_TEACHER,
-  annotations: { destructive: false, idempotent: true, openWorld: true },
+  // Sends matched students' scores to the LMS: what was sent stays there.
+  annotations: { destructive: true, idempotent: true, openWorld: true },
   rateLimit: { capacity: 5, refillPerSecond: 1 / 60 },
   inputSchema: {
     classroom: classroomArg,

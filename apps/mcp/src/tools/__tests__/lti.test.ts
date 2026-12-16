@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
   unbindCourseLink: vi.fn(),
   setCourseLinkEmbedded: vi.fn(),
   setCourseLinkGradebookSync: vi.fn(),
+  gradebookSyncLink: vi.fn(),
   undoPairing: vi.fn(),
 }));
 
@@ -46,6 +47,7 @@ vi.mock('@classmoji/services/lti-gradebook', async () => {
   return {
     ...real,
     setCourseLinkGradebookSync: (...a: unknown[]) => mocks.setCourseLinkGradebookSync(...a),
+    gradebookSyncLink: (...a: unknown[]) => mocks.gradebookSyncLink(...a),
   };
 });
 
@@ -235,6 +237,7 @@ beforeEach(() => {
     started: true,
     audit: { written: 1, missed: 0 },
   });
+  mocks.gradebookSyncLink.mockResolvedValue({ id: 'link-x' });
   mocks.undoPairing.mockResolvedValue({
     keys: 1,
     endedSessions: 1,
@@ -614,7 +617,12 @@ describe('the tools', () => {
       actor: actor('lti_course_link_update'),
     });
     expect(mocks.setCourseLinkEmbedded).not.toHaveBeenCalled();
-    expect(json).toEqual({ course_link_id: 'link-x', gradebook_sync: true, changed: true });
+    expect(json).toEqual({
+      course_link_id: 'link-x',
+      gradebook_sync: true,
+      changed: true,
+      sync_started: true,
+    });
 
     const neither = await call(viewer(ADMIN_OWNER), 'lti_course_link_update', {
       classroom: 'org/x',
@@ -635,6 +643,20 @@ describe('the tools', () => {
     });
     expect(json).toMatchObject({ error: 'not_found' });
     expect(refusals().map(r => r.data?.reason)).toEqual(['other_classroom']);
+  });
+
+  it('changes nothing when the gradebook switch would be refused, the embedded switch included', async () => {
+    const { LtiGradebookRefusal } = await import('@classmoji/services/lti-gradebook');
+    mocks.gradebookSyncLink.mockRejectedValueOnce(new LtiGradebookRefusal('not_canvas'));
+    const { json } = await call(viewer(ADMIN_OWNER), 'lti_course_link_update', {
+      classroom: 'org/x',
+      course_link_id: 'link-x',
+      embedded: true,
+      gradebook_sync: true,
+    });
+    expect(json).toMatchObject({ error: 'invalid_params', code: 'NOT_CANVAS' });
+    expect(mocks.setCourseLinkEmbedded).not.toHaveBeenCalled();
+    expect(mocks.setCourseLinkGradebookSync).not.toHaveBeenCalled();
   });
 
   it('answers the owner of Y about X’s link like a missing one, recorded as other_classroom', async () => {

@@ -91,6 +91,7 @@ const TOOLS = [ltiRosterListTool, ltiGradeSyncStatusTool, ltiRosterMatchTool, lt
 const MEMBER = '22222222-2222-4222-8222-222222222222';
 const STUDENT = '33333333-3333-4333-8333-333333333333';
 const ASG = '44444444-4444-4444-8444-444444444444';
+const LINK = '55555555-5555-4555-8555-555555555555';
 
 const classroomRow = (id: string, slug: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -109,7 +110,12 @@ const MEMBERSHIPS: Array<{
 }> = [
   { classroom_id: 'class-x', user_id: 'owner-x', role: 'OWNER' },
   { classroom_id: 'class-x', user_id: 'teacher-x', role: 'TEACHER' },
-  { classroom_id: 'class-x', user_id: 'pending-teacher', role: 'TEACHER', has_accepted_invite: false },
+  {
+    classroom_id: 'class-x',
+    user_id: 'pending-teacher',
+    role: 'TEACHER',
+    has_accepted_invite: false,
+  },
   { classroom_id: 'class-x', user_id: 'assistant-x', role: 'ASSISTANT' },
   { classroom_id: 'class-x', user_id: 'student-x', role: 'STUDENT' },
   { classroom_id: 'class-y', user_id: 'owner-x', role: 'OWNER' },
@@ -222,18 +228,28 @@ describe('the gate', () => {
     expect(refusals().map(r => r.role)).toEqual(['ASSISTANT', 'STUDENT']);
   });
 
-  it.each(CALLS())('refuses a pending TEACHER invite (%s), recorded as role', async (name, args) => {
-    const { isError, json } = await call(viewer('pending-teacher'), name, args);
-    expect(isError).toBe(true);
-    expect(json).toMatchObject({ error: 'forbidden', code: 'INVITE_NOT_ACCEPTED' });
-    expect(serviceCalls()).toBe(0);
-    expect(refusals()).toEqual([
-      expect.objectContaining({ role: 'TEACHER', data: expect.objectContaining({ reason: 'role', tool: name }) }),
-    ]);
-  });
+  it.each(CALLS())(
+    'refuses a pending TEACHER invite (%s), recorded as role',
+    async (name, args) => {
+      const { isError, json } = await call(viewer('pending-teacher'), name, args);
+      expect(isError).toBe(true);
+      expect(json).toMatchObject({ error: 'forbidden', code: 'INVITE_NOT_ACCEPTED' });
+      expect(serviceCalls()).toBe(0);
+      expect(refusals()).toEqual([
+        expect.objectContaining({
+          role: 'TEACHER',
+          data: expect.objectContaining({ reason: 'role', tool: name }),
+        }),
+      ]);
+    }
+  );
 
   it.each(CALLS())('refuses under View as (%s), recorded', async (name, args) => {
-    const { isError, json } = await call(viewer('owner-x', { impersonatedBy: 'admin-1' }), name, args);
+    const { isError, json } = await call(
+      viewer('owner-x', { impersonatedBy: 'admin-1' }),
+      name,
+      args
+    );
     expect(isError).toBe(true);
     expect(json).toMatchObject({ error: 'forbidden', code: 'IMPERSONATED' });
     expect(serviceCalls()).toBe(0);
@@ -280,7 +296,7 @@ describe('the gate', () => {
     });
     expect(toolAnnotations(ltiCourseSyncTool as never)).toMatchObject({
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       openWorldHint: true,
     });
     for (const tool of TOOLS) {
@@ -300,26 +316,38 @@ describe('the reads', () => {
     expect(mocks.rosterForStaff.mock.calls[0][0]).toMatchObject({ classroomId: 'class-x' });
   });
 
-  it('write one VIEW row each on the classroom, with the filters given', async () => {
+  it('write one VIEW row each on the classroom, with the filters given (a course link only as a uuid)', async () => {
     await call(viewer('teacher-x'), 'lti_roster_list', {
       classroom: 'org/x',
-      course_link_id: 'link-x',
+      course_link_id: LINK,
       match: 'proposed',
     });
     await call(viewer('teacher-x'), 'lti_grade_sync_status', {
       classroom: 'org/x',
+      course_link_id: LINK,
       assignment_id: ASG,
       refused_only: true,
+    });
+    await call(viewer('teacher-x'), 'lti_roster_list', {
+      classroom: 'org/x',
+      course_link_id: 'not a uuid',
     });
     const views = rows().filter(r => r.action === 'VIEW');
     expect(views.map(r => [r.resource_type, r.resource_id, r.role])).toEqual([
       ['LTI_ROSTER', 'class-x', 'TEACHER'],
       ['LTI_GRADE', 'class-x', 'TEACHER'],
+      ['LTI_ROSTER', 'class-x', 'TEACHER'],
     ]);
-    expect(views[0]!.data).toMatchObject({ course_link_id: 'link-x', match: 'proposed' });
-    expect(views[1]!.data).toMatchObject({ assignment_id: ASG, refused_only: 1 });
+    expect(views[0]!.data).toMatchObject({ course_link_id: LINK, match: 'proposed' });
+    expect(views[1]!.data).toMatchObject({
+      course_link_id: LINK,
+      assignment_id: ASG,
+      refused_only: 1,
+    });
+    expect(views[2]!.data).not.toHaveProperty('course_link_id');
     expect(mocks.gradeSyncStatus.mock.calls[0][0]).toMatchObject({
       classroomId: 'class-x',
+      courseLinkId: LINK,
       assignmentId: ASG,
       refusedOnly: true,
     });
@@ -348,6 +376,7 @@ describe('the writes', () => {
       classroomId: 'class-x',
       memberId: MEMBER,
       change: { kind: 'pick', userId: STUDENT },
+      callerId: 'teacher-x',
       actor: actor('teacher-x', 'TEACHER', 'lti_roster_match'),
     });
     expect(json).toEqual({ member_id: MEMBER, action: 'pick', changed: true });
@@ -360,7 +389,9 @@ describe('the writes', () => {
   });
 
   it('answer another classroom’s row like a missing one, recorded as other_classroom', async () => {
-    mocks.matchRosterMember.mockRejectedValueOnce(new LtiGradebookRefusal('not_found', { foreign: true }));
+    mocks.matchRosterMember.mockRejectedValueOnce(
+      new LtiGradebookRefusal('not_found', { foreign: true })
+    );
     const foreign = await call(viewer('owner-x'), 'lti_roster_match', {
       classroom: 'org/y',
       member_id: MEMBER,
@@ -374,6 +405,17 @@ describe('the writes', () => {
     });
     expect(foreign).toEqual(missing);
     expect(refusals().map(r => r.data?.reason)).toEqual(['other_classroom']);
+  });
+
+  it('refuse a match of the caller’s own account, recorded as self', async () => {
+    mocks.matchRosterMember.mockRejectedValueOnce(new LtiGradebookRefusal('self'));
+    const own = await call(viewer('teacher-x'), 'lti_roster_match', {
+      classroom: 'org/x',
+      member_id: MEMBER,
+      action: 'unmatch',
+    });
+    expect(own.json).toMatchObject({ error: 'forbidden', code: 'SELF' });
+    expect(refusals().map(r => r.data?.reason)).toEqual(['self']);
   });
 
   it('sync now through the service; a link that does not sync is refused as feature_off', async () => {

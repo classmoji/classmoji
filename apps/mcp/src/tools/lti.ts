@@ -40,7 +40,7 @@ import {
   unbindCourseLink,
   withdrawInstall,
 } from '@classmoji/services/lti';
-import { setCourseLinkGradebookSync } from '@classmoji/services/lti-gradebook';
+import { gradebookSyncLink, setCourseLinkGradebookSync } from '@classmoji/services/lti-gradebook';
 import { LtiPairingRefusal, undoPairing } from '@classmoji/services/lti-pairing';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { z } from 'zod';
@@ -110,7 +110,7 @@ export const ltiConnectionsListTool: ToolDefinition<{ classroom: string }> = {
     '(platforms: id, name, kind), the installs you registered in any class (client ID, ' +
     'deployment ID, state: awaiting_first_launch, awaiting_approval, approved or disabled), ' +
     "this class's linked LMS courses (course_links: id, course key, learner accounts, embedded, " +
-    'state), how many other classes use its Github organization or Gitlab group (each ' +
+    'gradebook_sync, state), how many other classes use its Github organization or Gitlab group (each ' +
     'Coursera course needs one of its own), and the tool URLs to give the LMS (with the Canvas ' +
     'custom field). Owner only.',
   scope: 'read',
@@ -287,9 +287,12 @@ export const ltiCourseLinkUpdateTool: ToolDefinition<LinkUpdateArgs> = {
     "Switches a linked LMS course's settings in a class you own. embedded: each LMS item " +
     "opens its page or quiz without Classmoji's navigation. gradebook_sync (Canvas only): " +
     "Classmoji makes a column in the course's gradebook for each published repository and " +
-    'quiz assignment no learner launched there, and sends matched students their scores ' +
-    '(lti_roster_list); the LMS keeps those columns and their scores when it is turned off. ' +
-    'Give at least one. changed: false when it was already set. Owner only.',
+    'quiz assignment learners can see, none where a learner launched the assignment from ' +
+    'the course, and sends matched students their scores (lti_roster_list); the LMS keeps ' +
+    'those columns and their scores when it is turned off. Give at least one; nothing is ' +
+    'changed when either is refused. changed: false when it was already set; sync_started ' +
+    '(turned on): whether the first sync started now (otherwise the daily one runs it). ' +
+    'Owner only.',
   scope: 'write',
   roles: OWNER_ONLY,
   // Gradebook sync makes columns in the LMS that Classmoji never deletes.
@@ -317,7 +320,15 @@ export const ltiCourseLinkUpdateTool: ToolDefinition<LinkUpdateArgs> = {
     }
     const actor = serviceActor(ctx, 'lti_course_link_update');
     let changed = false;
+    let started: boolean | undefined;
     try {
+      // Everything refusable is refused before the first write.
+      if (args.gradebook_sync !== undefined) {
+        await gradebookSyncLink({
+          linkId: args.course_link_id,
+          classroomId: classroom.classroomId,
+        });
+      }
       if (args.embedded !== undefined) {
         const result = await setCourseLinkEmbedded({
           linkId: args.course_link_id,
@@ -337,12 +348,14 @@ export const ltiCourseLinkUpdateTool: ToolDefinition<LinkUpdateArgs> = {
         });
         noteServiceAudit(ctx, result.audit);
         changed ||= result.changed;
+        if (args.gradebook_sync && result.changed) started = result.started;
       }
       return ok({
         course_link_id: args.course_link_id,
         ...(args.embedded !== undefined ? { embedded: args.embedded } : {}),
         ...(args.gradebook_sync !== undefined ? { gradebook_sync: args.gradebook_sync } : {}),
         changed,
+        ...(started !== undefined ? { sync_started: started } : {}),
       });
     } catch (error) {
       throw gradebookToolError(asToolError(error));
