@@ -56,6 +56,8 @@ const CONFINED: Record<string, string> = {
   'routes/lti.continue-as/route.tsx': 'an LTI screen: the launch session it continues',
   'routes/lti.report/route.ts':
     'the learner’s "This isn’t my account": its own launch session’s pairing only, then signed out',
+  'routes/lti.embed/route.ts':
+    'a Coursera plugin item’s frame: a launch session of the course link it names goes to the item in its own classroom; any other session gets the card',
   'utils/betterAuthSession.server.ts':
     'better-auth’s read; each caller checks `confinedMarkerOf` itself',
   'utils/confinedSession.server.ts': 'the account-feature refusal itself',

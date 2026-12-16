@@ -1710,6 +1710,36 @@ export async function resolveItem(
   return home;
 }
 
+/**
+ * Where a plugin item sends a confined session of its course link
+ * (`/lti/embed`): the page its `page` slug names, as an LTI item's would
+ * (`resolveItem`), or the deck its `deck` slug names (published, on the slides
+ * app), in the session's own classroom; else that classroom's home. The slugs
+ * are looked up only in that classroom, and only ids of rows found there
+ * reach the answer.
+ */
+export async function resolveEmbedItem(
+  confined: { classroomId: string; classroomSlug: string },
+  item: { page: string | null; deck: string | null },
+  db: Db | Tx = getPrisma()
+): Promise<{ path: string } | { slideId: string }> {
+  const link = { classroom_id: confined.classroomId, classroom: { slug: confined.classroomSlug } };
+  if (item.deck && !item.page) {
+    const deck = await db.slide.findFirst({
+      where: { classroom_id: confined.classroomId, slug: item.deck, is_draft: false },
+      select: { id: true },
+    });
+    if (deck) return { slideId: deck.id };
+    return { path: `/student/${encodeURIComponent(confined.classroomSlug)}` };
+  }
+  const { path } = await resolveItem(
+    link,
+    { custom: { page: item.page, pageId: null, assignment: null, quizId: null } },
+    db
+  );
+  return { path };
+}
+
 /** The section of the app each staff role works in. */
 const STAFF_SECTIONS = { OWNER: 'admin', TEACHER: 'teacher', ASSISTANT: 'assistant' } as const;
 

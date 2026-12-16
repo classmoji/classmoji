@@ -34,6 +34,10 @@ const LTI_ROUTES: Record<string, { binding: Binding; why: string }> = {
   'lti.launch/route.ts': { binding: 'none', why: 'the LMS’s form post; sets the ticket cookie' },
   'lti.login/route.ts': { binding: 'none', why: 'OIDC initiation; sets the state cookie' },
   'lti.jwks[.]json/route.ts': { binding: 'none', why: 'public keys' },
+  'lti.embed/route.ts': {
+    binding: 'session',
+    why: 'a Coursera plugin item’s frame: its course link’s launch session, else one card',
+  },
 };
 
 const BINDING_CALL: Record<Exclude<Binding, 'none'>, RegExp> = {
