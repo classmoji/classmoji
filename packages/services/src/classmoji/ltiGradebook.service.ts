@@ -151,8 +151,7 @@ const MESSAGES: Record<GradebookRefusalCode, string> = {
     'This course does not sync with Classmoji: it needs an approved Canvas course link with ' +
     'gradebook sync on, or a class whose learners link their Classmoji accounts.',
   gradebook_off:
-    'Gradebook sync is off for this course: turn it on in Settings → LTI for Classmoji to make ' +
-    'its columns.',
+    'Gradebook sync is off for this course. The class owner can turn it on in Settings → LTI.',
   not_canvas: 'Gradebook sync is available for Canvas courses only.',
   self: 'You cannot change the LMS match of your own account.',
   column_not_gone:
