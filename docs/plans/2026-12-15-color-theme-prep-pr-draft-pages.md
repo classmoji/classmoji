@@ -4,7 +4,7 @@ color-theme-prep audit backlog, bundled onto one branch since both are
 apps/pages work). Follows .github/PULL_REQUEST_TEMPLATE.md. Copy this whole
 body in as-is to open or update the PR.
 
-STATUS: not yet opened. Branch: `chore/ui-color-pages`, based on
+STATUS: open, PR #1230, 2026-12-16. Branch: `chore/ui-color-pages`, based on
 `chore/ui-color-antd-sync` (PR #1229, open) — stacked, not against `staging`
 directly.
 -->
@@ -65,4 +65,5 @@ Can add on request — no screenshots attached to this draft.
 - [x] Tests added/updated — `block-matrix.spec.ts`'s page-background assertion stays `rgb(25, 25, 25)` (`#191919`, unchanged); new `shared-token-copy.spec.ts` guards the hand-copied tokens against `tokens.css` drift
 - [x] Dark mode support added — see "Dark mode" above
 - [x] Documentation updated — `docs/plans/2026-12-15-color-theme-prep.md`'s items 3/7 marked done
+- [ ] For a new feature or action — n/a, no new user-facing action, role, or surface
 - [x] Ready for review

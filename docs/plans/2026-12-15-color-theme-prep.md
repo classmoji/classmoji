@@ -512,9 +512,9 @@ backlog is sized for several independent future branches, not one:
    its own light/dark pair (warm → cool), independent of the gray/stone
    migration decision above, which still stands on its own terms since
    literal gray utilities map onto `ink`/`line`, not `--bg-page` directly.
-3. `chore/ui-color-pages-tokens` — **done, as `chore/ui-color-pages`
-   (bundled with item 7 below, both apps/pages work), 2026-12-15.** Scope
-   grew live, bigger than this audit originally proposed: Kate opted to
+3. `chore/ui-color-pages-tokens` — **done, as `chore/ui-color-pages`, PR
+   #1230, open, 2026-12-16** (bundled with item 7 below, both apps/pages
+   work). Scope grew live, bigger than this audit originally proposed: Kate opted to
    finally bring `apps/pages`' own Notion-styled palette in line with
    classmoji's shared `ink`/`line`/`paper` values — same numbers, copied
    into pages' own `tailwind.css`/`blocknote-overrides.css`, the same
@@ -561,9 +561,9 @@ backlog is sized for several independent future branches, not one:
    both discussed as the architecturally "correct" longer-term directions
    — neither pursued here; noted in the PR for a future look, not this
    backlog's problem to solve.
-7. `chore/ui-color-pages-remaining-links` — **done, as `chore/ui-color-pages`
-   (bundled with item 3 above), 2026-12-15.** `apps/pages`' *other* two
-   literal-blue-link families — the comments subsystem (`LinkedText.tsx`'s
+7. `chore/ui-color-pages-remaining-links` — **done, as `chore/ui-color-pages`,
+   PR #1230, open, 2026-12-16** (bundled with item 3 above). `apps/pages`'
+   *other* two literal-blue-link families — the comments subsystem (`LinkedText.tsx`'s
    auto-linked URLs, `CommentsPanel.tsx`'s "Show all") and the Forms
    feature (admin list and teams list row/icon links, `fill.tsx`'s 4 text
    links) — hand-typed `blue-600`/`blue-400` instead of `text-primary`,
