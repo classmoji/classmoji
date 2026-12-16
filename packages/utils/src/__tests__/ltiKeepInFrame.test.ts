@@ -135,7 +135,7 @@ describe('keepOwnLinksInFrame', () => {
     expect(framed.listeners).toHaveLength(0);
   });
 
-  it("leaves our own docked reader alone when the top-level page is ours", () => {
+  it('leaves our own docked reader alone when the top-level page is ours', () => {
     // The pages reader docked in the webapp opened in a tab.
     const docked = fakeWindow({ ancestors: [APP] });
     const open = docked.win.open;
