@@ -80,8 +80,10 @@ describe('framing headers', () => {
         } else if (
           /\.(tsx?|jsx?)$/.test(name) &&
           !full.includes('ask-moji.$class.embed') &&
-          // Framed by Coursera's origins only, in a Coursera plugin item.
-          !full.endsWith(join('lti.embed', 'route.ts'))
+          // Framed by Coursera's origins only, in a Coursera plugin item (the
+          // route and its card).
+          !full.endsWith(join('lti.embed', 'route.ts')) &&
+          !full.endsWith(join('lti.embed', 'card.server.ts'))
         ) {
           const source = readFileSync(full, 'utf8');
           // A deny policy (`frame-ancestors 'none'`, the OAuth consent page) is fine.
