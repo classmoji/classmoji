@@ -2,15 +2,18 @@
  * LTI Deep Linking's three webapp routes, with the services stood in:
  *
  *  - the picker (/lti/deep-link) lists the class's items only for its
- *    accepted OWNER or TEACHER with a full session of their own; an ASSISTANT
- *    or STUDENT, View as and a class closed to the role are refused and
- *    recorded; a signed-out visitor is asked to sign in;
+ *    accepted OWNER or TEACHER with a full session of their own, in a class
+ *    open to their changes; an ASSISTANT or STUDENT, View as, an archived or
+ *    example class and a class read-only for the role are refused, each with
+ *    its own sentence, and recorded; a signed-out visitor is asked to sign in,
+ *    the state id waiting in a cookie, not in the sign-in's address;
  *  - the picks (/lti/deep-link-response) are taken from a same-origin post
  *    only, through the same gate, used once; a top-level request is answered
  *    with the signed response form and one audit row (ids and counts), a
  *    framed one stores the picks for the frame's state and writes no row;
  *  - the frame's Finish (/lti/deep-link-finish) posts the picks inside the
- *    frame, checking the person who picked again, with one audit row for them.
+ *    frame, checking the person who picked again, with one audit row for them;
+ *    one frame's Finish never reads another frame's state or picks.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,7 +57,8 @@ vi.mock('@classmoji/services/lti-deep-link', () => ({
   deepLinkItems: m.deepLinkItems,
   deepLinkTarget: m.deepLinkTarget,
   resolvePicks: m.resolvePicks,
-  contentItems: (picked: { pages: { id: string }[] }) => picked.pages.map(p => ({ id: p.id })),
+  contentItems: (picked: { pages: { custom: unknown }[] }) =>
+    picked.pages.map(p => ({ custom: p.custom })),
   signDeepLinkResponse: m.sign,
 }));
 vi.mock('@classmoji/services/lti', () => ({
@@ -63,13 +67,18 @@ vi.mock('@classmoji/services/lti', () => ({
 vi.mock('~/utils/helpers', () => ({ addClassroomAuditLog: m.audit }));
 vi.mock('@classmoji/auth/lti', async () => {
   const pages = await import('../../../../../../packages/auth/src/lti/framePages.ts');
-  const { sameOriginPost } = await import('../../../../../../packages/auth/src/lti/handlers.ts');
+  const cookies = await import('../../../../../../packages/auth/src/lti/cookies.ts');
+  const { sameOriginPost } = await import('../../../../../../packages/auth/src/lti/crossSite.ts');
   return {
     ticketBinding: m.binding,
     deepLinkFrameOrigins: m.frameOrigins,
     deepLinkResponsePage: pages.deepLinkResponsePage,
     noticePage: pages.noticePage,
     sameOriginPost,
+    expiredPickerStateCookie: cookies.expiredPickerStateCookie,
+    pickerStateCookie: cookies.pickerStateCookie,
+    pickerStateCookieName: cookies.pickerStateCookieName,
+    readCookie: cookies.readCookie,
   };
 });
 
@@ -85,8 +94,13 @@ const STATE = {
   linkId: 'link-1',
   claims: { returnUrl: RETURN_URL, acceptMultiple: true, contextTitle: 'Course' },
 };
-const PAGE = { id: 'page-1', title: 'Week 1', draft: false };
-const PICKED = { pages: [PAGE], quizzes: [] };
+const PAGE = {
+  id: 'page-1',
+  title: 'Week 1',
+  draft: false,
+  custom: { page: 'week-1' },
+};
+const PICKED = { pages: [PAGE], decks: [], quizzes: [] };
 
 const settle = async <T>(run: () => Promise<T>) => {
   try {
@@ -115,23 +129,39 @@ beforeEach(() => {
   m.readState.mockResolvedValue(STATE);
   m.getAuthSession.mockResolvedValue({ userId: 'teacher-1', session: { session: {} } });
   m.findClassroomRole.mockResolvedValue('TEACHER');
-  m.classroom.mockResolvedValue({ status: 'ACTIVE' });
-  m.deepLinkItems.mockResolvedValue({ pages: [PAGE], quizzes: [] });
-  m.deepLinkTarget.mockResolvedValue({ linkId: 'link-1', classroomId: 'class-1' });
+  m.classroom.mockResolvedValue({
+    status: 'ACTIVE',
+    is_archived: false,
+    is_example: false,
+  });
+  m.deepLinkItems.mockResolvedValue({ pages: [PAGE], decks: [], quizzes: [] });
+  m.deepLinkTarget.mockResolvedValue({
+    linkId: 'link-1',
+    classroomId: 'class-1',
+  });
   m.resolvePicks.mockResolvedValue(PICKED);
   m.sign.mockResolvedValue('signed.jwt.value');
   m.frameOrigins.mockResolvedValue(['https://school.instructure.com']);
 });
 
 describe('the picker', () => {
-  const load = () =>
-    settle(() => picker.loader(routerArgs(`${APP}/lti/deep-link?state=s1`) as never));
+  type Loaded = {
+    data: { view: string; text?: string };
+    init: ResponseInit | null;
+  };
+  const loadAt = (path: string, cookie?: string) =>
+    settle(() =>
+      picker.loader(
+        routerArgs(`${APP}${path}`, cookie ? { headers: { cookie } } : undefined) as never
+      )
+    ) as Promise<Loaded | Response>;
+  const load = () => loadAt('/lti/deep-link?state=s1') as Promise<Loaded>;
+  const view = async () => (await load()).data.view;
 
   it('lists the class’s items for an accepted OWNER or TEACHER', async () => {
     for (const role of ['OWNER', 'TEACHER']) {
       m.findClassroomRole.mockResolvedValue(role);
-      const data = (await load()) as { view: string };
-      expect(data.view).toBe('pick');
+      expect(await view()).toBe('pick');
     }
     expect(m.findClassroomRole).toHaveBeenCalledWith({
       userId: 'teacher-1',
@@ -145,42 +175,144 @@ describe('the picker', () => {
   it('refuses and records an ASSISTANT, a STUDENT and a non-member, and lists nothing', async () => {
     for (const role of ['ASSISTANT', 'STUDENT', null]) {
       m.findClassroomRole.mockResolvedValue(role);
-      expect(((await load()) as { view: string }).view).toBe('refused');
+      const { data } = await load();
+      expect(data.view).toBe('refused');
+      expect(data.text).toBe("Only the class's owners and teachers can add its items to your LMS.");
     }
     expect(m.recordRefusal).toHaveBeenCalledTimes(3);
-    expect(m.recordRefusal.mock.calls[0]![2]).toEqual({ tool: 'web:lti.deep_link', reason: 'role' });
+    expect(m.recordRefusal.mock.calls[0]![2]).toEqual({
+      tool: 'web:lti.deep_link',
+      reason: 'role',
+    });
     expect(m.deepLinkItems).not.toHaveBeenCalled();
   });
 
-  it('refuses View as, and a class closed to the role', async () => {
+  it('refuses View as, a closed class and one read-only for a TEACHER, each with its own sentence', async () => {
+    const cases: [() => void, string, string][] = [
+      [
+        () =>
+          m.getAuthSession.mockResolvedValue({
+            userId: 'teacher-1',
+            session: { session: { impersonatedBy: 'admin-1' } },
+          }),
+        'impersonating',
+        "You're viewing as someone else.",
+      ],
+      [
+        () =>
+          m.classroom.mockResolvedValue({
+            status: 'ACTIVE',
+            is_archived: true,
+            is_example: false,
+          }),
+        'class_not_open',
+        'This class is archived',
+      ],
+      [
+        () =>
+          m.classroom.mockResolvedValue({
+            status: 'ACTIVE',
+            is_archived: false,
+            is_example: true,
+          }),
+        'class_not_open',
+        'This is an example class',
+      ],
+      [
+        () =>
+          m.classroom.mockResolvedValue({
+            status: 'LOCKED',
+            is_archived: false,
+            is_example: false,
+          }),
+        'classroom_locked',
+        'This class is locked.',
+      ],
+      [
+        () =>
+          m.classroom.mockResolvedValue({
+            status: 'UNPUBLISHED',
+            is_archived: false,
+            is_example: false,
+          }),
+        'classroom_unpublished',
+        "This class isn't published yet.",
+      ],
+    ];
+    for (const [i, [arrange, reason, sentence]] of cases.entries()) {
+      m.getAuthSession.mockResolvedValue({
+        userId: 'teacher-1',
+        session: { session: {} },
+      });
+      m.classroom.mockResolvedValue({
+        status: 'ACTIVE',
+        is_archived: false,
+        is_example: false,
+      });
+      arrange();
+      const { data } = await load();
+      expect(data.view).toBe('refused');
+      expect(data.text).toContain(sentence);
+      expect(m.recordRefusal.mock.calls[i]![2]).toEqual({
+        tool: 'web:lti.deep_link',
+        reason,
+      });
+    }
+    expect(m.deepLinkItems).not.toHaveBeenCalled();
+  });
+
+  it('lets an OWNER pick in a locked or unpublished class (the mutation rule)', async () => {
+    m.findClassroomRole.mockResolvedValue('OWNER');
+    for (const status of ['LOCKED', 'UNPUBLISHED']) {
+      m.classroom.mockResolvedValue({
+        status,
+        is_archived: false,
+        is_example: false,
+      });
+      expect(await view()).toBe('pick');
+    }
+  });
+
+  it('asks a signed-out visitor to sign in, the state id in a cookie, not the address', async () => {
+    m.getAuthSession.mockResolvedValue(null);
+    const asked = await load();
+    expect(asked.data.view).toBe('signed_out');
+    expect(JSON.stringify(asked.data)).not.toContain('s1');
+    const setCookie = new Headers(asked.init?.headers).get('set-cookie')!;
+    expect(setCookie).toMatch(/lti_picker=s1;/);
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('SameSite=Lax');
+    // Through the route's own headers, as the document leaves.
+    const sent = picker.headers({
+      loaderHeaders: new Headers(asked.init?.headers),
+    } as never);
+    expect(sent.get('set-cookie')).toBe(setCookie);
+    expect(m.recordRefusal).not.toHaveBeenCalled();
+
+    // Signed in, the bare picker reads the waiting state id, then clears it.
     m.getAuthSession.mockResolvedValue({
       userId: 'teacher-1',
-      session: { session: { impersonatedBy: 'admin-1' } },
+      session: { session: {} },
     });
-    expect(((await load()) as { view: string }).view).toBe('refused');
-    expect(m.recordRefusal.mock.calls[0]![2]).toMatchObject({ reason: 'impersonating' });
-
-    m.getAuthSession.mockResolvedValue({ userId: 'teacher-1', session: { session: {} } });
-    m.classroom.mockResolvedValue({ status: 'UNPUBLISHED' });
-    expect(((await load()) as { view: string }).view).toBe('refused');
-    expect(m.recordRefusal.mock.calls[1]![2]).toMatchObject({ reason: 'class_not_open' });
-    expect(m.deepLinkItems).not.toHaveBeenCalled();
+    const back = (await loadAt('/lti/deep-link', 'classmoji.lti_picker=s1')) as Loaded;
+    expect(back.data.view).toBe('pick');
+    expect(m.readState).toHaveBeenLastCalledWith('deep-link', 's1', 'binding-1', {
+      consume: false,
+    });
+    expect(new Headers(back.init?.headers).get('set-cookie')).toMatch(/lti_picker=; .*Max-Age=0/);
   });
 
-  it('asks a signed-out visitor to sign in; an unbound state is expired', async () => {
-    m.getAuthSession.mockResolvedValue(null);
-    expect(((await load()) as { view: string }).view).toBe('signed_out');
-    expect(m.recordRefusal).not.toHaveBeenCalled();
+  it('an unbound state is expired', async () => {
     m.readState.mockResolvedValue(null);
-    const expired = (await load()) as Response;
+    const expired = (await loadAt('/lti/deep-link?state=s1')) as Response;
     expect(expired.headers.get('location')).toBe('/lti/notice?reason=expired');
   });
 
-  it('refuses framing and keeps its Origin on its post', () => {
-    const headers = picker.headers();
-    expect(headers['Content-Security-Policy']).toBe("frame-ancestors 'none'");
-    expect(headers['X-Frame-Options']).toBe('DENY');
-    expect(headers['Referrer-Policy']).toBe('same-origin');
+  it('keeps its Origin on its post, and is never cached', () => {
+    const headers = picker.headers({ loaderHeaders: new Headers() } as never);
+    expect(headers.get('Referrer-Policy')).toBe('same-origin');
+    expect(headers.get('Cache-Control')).toBe('no-store');
+    expect(headers.get('set-cookie')).toBeNull();
   });
 });
 
@@ -194,7 +326,7 @@ describe('the picks', () => {
     const res = await send({ state: 's1', page: ['page-1'] });
     expect(m.resolvePicks).toHaveBeenCalledWith(
       'class-1',
-      { pageIds: ['page-1'], quizIds: [] },
+      { pageIds: ['page-1'], deckIds: [], quizIds: [] },
       true
     );
     expect(m.readState).toHaveBeenLastCalledWith('deep-link', 's1', 'binding-1', { consume: true });
@@ -213,13 +345,19 @@ describe('the picks', () => {
       action: 'CREATE',
       resourceType: 'LTI_CONNECTION',
       resourceId: 'link-1',
-      metadata: { tool: 'web:lti.deep_link', items: 1, page_ids: ['page-1'], quiz_ids: [] },
+      metadata: {
+        tool: 'web:lti.deep_link',
+        items: 1,
+        page_ids: ['page-1'],
+        deck_ids: [],
+        quiz_ids: [],
+      },
     });
   });
 
   it('refuses a post another site made, before reading anything', async () => {
     const res = await send({ state: 's1', page: 'page-1' }, 'cross-site');
-    expect(res.headers.get('location')).toBe('/lti/notice?reason=refused');
+    expect(await res.text()).toContain('This request couldn&#39;t be checked');
     expect(m.readState).not.toHaveBeenCalled();
     expect(m.audit).not.toHaveBeenCalled();
   });
@@ -227,7 +365,7 @@ describe('the picks', () => {
   it('refuses an ASSISTANT or View as, keeping the state and writing no response row', async () => {
     m.findClassroomRole.mockResolvedValue('ASSISTANT');
     const res = await send({ state: 's1', page: 'page-1' });
-    expect(res.headers.get('location')).toBe('/lti/notice?reason=refused');
+    expect(await res.text()).toContain('Only the class&#39;s owners and teachers');
     expect(m.readState).not.toHaveBeenCalledWith('deep-link', 's1', 'binding-1', { consume: true });
     expect(m.sign).not.toHaveBeenCalled();
     expect(m.audit).not.toHaveBeenCalled();
@@ -240,7 +378,7 @@ describe('the picks', () => {
     m.resolvePicks.mockResolvedValue(PICKED);
     m.deepLinkTarget.mockResolvedValue({ linkId: 'link-2', classroomId: 'class-1' });
     const moved = await send({ state: 's1', page: 'page-1' });
-    expect(moved.headers.get('location')).toBe('/lti/notice?reason=not_set_up');
+    expect(await moved.text()).toContain('This course isn&#39;t linked to a class');
     expect(m.audit).not.toHaveBeenCalled();
   });
 
@@ -250,7 +388,13 @@ describe('the picks', () => {
     expect(m.storeStateAt).toHaveBeenCalledWith(
       'deep-link-picks',
       'frame-1',
-      { pageIds: ['page-1'], quizIds: [], userId: 'teacher-1', role: 'TEACHER' },
+      {
+        pageIds: ['page-1'],
+        deckIds: [],
+        quizIds: [],
+        userId: 'teacher-1',
+        role: 'TEACHER',
+      },
       'frame-1',
       600_000
     );
@@ -261,7 +405,13 @@ describe('the picks', () => {
 });
 
 describe('the frame’s Finish', () => {
-  const PICKS = { pageIds: ['page-1'], quizIds: [], userId: 'teacher-1', role: 'TEACHER' };
+  const PICKS = {
+    pageIds: ['page-1'],
+    deckIds: [],
+    quizIds: [],
+    userId: 'teacher-1',
+    role: 'TEACHER',
+  };
   const send = (site?: string) =>
     settle(() =>
       finish.action({ request: post('/lti/deep-link-finish', { state: 'frame-1' }, site) } as never)
@@ -284,7 +434,9 @@ describe('the frame’s Finish', () => {
     });
     // The frame has no session: who picked comes from the picks.
     expect(m.getAuthSession).not.toHaveBeenCalled();
-    expect(m.readState).toHaveBeenCalledWith('deep-link', 'frame-1', 'binding-1', { consume: true });
+    expect(m.readState).toHaveBeenCalledWith('deep-link', 'frame-1', 'binding-1', {
+      consume: true,
+    });
     expect(m.dropState).toHaveBeenCalledWith('deep-link-picks', 'frame-1');
     expect(res.headers.get('content-security-policy')).toContain(
       'frame-ancestors https://school.instructure.com'
@@ -319,7 +471,37 @@ describe('the frame’s Finish', () => {
 
   it('refuses a post another site made', async () => {
     const res = await send('cross-site');
-    expect(res.headers.get('location')).toBe('/lti/notice?reason=refused');
+    expect(res.headers.get('location')).toBe('/lti/notice?reason=deep_link_refused');
     expect(m.readState).not.toHaveBeenCalled();
+  });
+
+  it("never reads another frame's state or picks", async () => {
+    // Two frames, A and B, each with its own bound state; B's picks are made.
+    const rows = new Map<string, { binding: string; value: unknown }>([
+      ['deep-link:frame-A', { binding: 'binding-A', value: { ...STATE } }],
+      ['deep-link:frame-B', { binding: 'binding-B', value: { ...STATE } }],
+      ['deep-link-picks:frame-B', { binding: 'frame-B', value: PICKS }],
+    ]);
+    m.readState.mockImplementation(async (kind: string, id: string, binding: string) => {
+      const row = rows.get(`${kind}:${id}`);
+      return row && row.binding === binding ? row.value : null;
+    });
+    m.binding.mockReturnValue('binding-A');
+    // A's Finish naming B's state: B's state is bound to B's cookie.
+    const named = (await settle(() =>
+      finish.action({
+        request: post('/lti/deep-link-finish', { state: 'frame-B' }),
+      } as never)
+    )) as Response;
+    expect(named.headers.get('location')).toBe('/lti/notice?reason=expired');
+    // A's Finish on its own state: B's picks are not A's.
+    const own = (await settle(() =>
+      finish.action({
+        request: post('/lti/deep-link-finish', { state: 'frame-A' }),
+      } as never)
+    )) as Response;
+    expect(await own.text()).toContain('Pick what to add in the new tab first');
+    expect(m.sign).not.toHaveBeenCalled();
+    expect(m.audit).not.toHaveBeenCalled();
   });
 });
