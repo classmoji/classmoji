@@ -19,13 +19,16 @@
 
 /* Notion-inspired design tokens */
 :root {
-  /* Colors - Light Mode */
-  --color-bg-default: #ffffff;
-  --color-bg-subtle: #f7f7f5;
-  --color-border-default: rgba(0, 0, 0, 0.06);
-  --color-border-medium: rgba(0, 0, 0, 0.12);
-  --color-text-default: #37352f;
-  --color-text-subtle: rgba(55, 53, 47, 0.65);
+  /* Colors: alias the shared ink/line/panel scale (packages/ui-components/styles/tokens.css),
+     copied under its own names in blocknote-overrides.css, rather than hand-duplicating its
+     values a second time here. Each already switches mode along with its own copy, so no
+     separate dark override is needed below. */
+  --color-bg-default: var(--panel);
+  --color-bg-subtle: var(--panel-tint);
+  --color-border-default: var(--line);
+  --color-border-medium: var(--line-strong);
+  --color-text-default: var(--ink-0);
+  --color-text-subtle: var(--ink-3);
 
   /* Shadows - Layered, subtle */
   --shadow-sm: 0 1px 1px rgba(0, 0, 0, 0.03), 0 1px 2px rgba(0, 0, 0, 0.04);
@@ -69,14 +72,6 @@
 }
 
 .dark {
-  /* Colors - Dark Mode */
-  --color-bg-default: #191919;
-  --color-bg-subtle: #252525;
-  --color-border-default: rgba(255, 255, 255, 0.06);
-  --color-border-medium: rgba(255, 255, 255, 0.12);
-  --color-text-default: rgba(255, 255, 255, 0.9);
-  --color-text-subtle: rgba(255, 255, 255, 0.5);
-
   /* Alert Colors - Dark Mode */
   --alert-info-bg: #203855;
   --alert-info-border: #2a4a6f;
@@ -115,6 +110,11 @@
   --radius-md: 4px;
   --radius-lg: 8px;
 
+  /* The page surface (--panel, blocknote-overrides.css), exposed as a utility
+     for the chrome that matches it (page/editor backgrounds, a ring meant to
+     blend into the page). */
+  --color-panel: var(--panel);
+
   /* Primary color palette (matching webapp) */
   --color-primary: #21883d;
   --color-primary-50: #e6f4ea;
@@ -149,14 +149,14 @@ body {
 
 /* Dark-mode page surface (editor, ?embed viewer, and class sites alike).
  *
- * Every document here renders <body class="bg-white dark:bg-[#191919]"> with NO
+ * Every document here renders <body class="bg-white dark:bg-panel"> with NO
  * data-mantine-color-scheme on <html>/<body> (the App document sets the scheme
  * on an inner MantineProvider/BlockNote wrapper, not the root; SiteDocument has
  * no provider at all). Mantine's reset is an UNLAYERED rule --
  * body { background: var(--mantine-color-body); color: var(--mantine-color-text) }
  * -- so with those vars undefined at body scope the declaration is
  * invalid-at-computed-value and the body paints the browser's white canvas.
- * Being unlayered, it also beats Tailwind's dark:bg-[#191919], which is emitted
+ * Being unlayered, it also beats Tailwind's dark:bg-panel, which is emitted
  * inside @layer utilities (unlayered always wins over any cascade layer). The
  * net is a white page in dark mode with the dark content card floating on it.
  *
@@ -177,7 +177,7 @@ html.dark {
 }
 
 html.dark body {
-  background-color: #191919;
+  background-color: var(--panel);
   color: var(--mantine-color-dark-0);
   --mantine-color-body: var(--mantine-color-dark-7);
   --mantine-color-text: var(--mantine-color-dark-0);

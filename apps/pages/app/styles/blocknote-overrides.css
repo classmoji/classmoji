@@ -1,9 +1,11 @@
 /* BlockNote theme customizations for Classmoji pages */
 
-/* The app's ink colours (packages/ui-components/styles/tokens.css), under the app's own names
-   and with its values. This app does not load that file (it would also redefine the fonts and
-   shadows set here), so the few that the pages' styles share are stated once, here: use these
-   rather than a hand-copied hex, and change them only together with tokens.css. */
+/* The app's ink/panel colours (packages/ui-components/styles/tokens.css), under the app's own
+   names and with its values. This app does not load that file (it would also redefine the fonts
+   and shadows set here), so the few that the pages' styles share are stated once, here: use these
+   rather than a hand-copied hex, and change them only together with tokens.css. tailwind.css's own
+   Notion-palette vars (--color-bg-default and friends) alias these rather than duplicating the
+   values a second time. */
 :root {
   --ink-0: #14151a;
   --ink-1: #2b2d35;
@@ -14,6 +16,8 @@
   --line-2: #c9d0de;
   --line-strong: #a7afbf;
   --line-cool: #e5e7ef;
+  --panel: #ffffff;
+  --panel-tint: #f4f6ff;
 }
 .dark {
   --ink-0: #f1f2f6;
@@ -25,6 +29,8 @@
   --line-2: #323648;
   --line-strong: #474c62;
   --line-cool: #262a38;
+  --panel: #171a25;
+  --panel-tint: #1c2030;
 }
 
 /* Override default BlockNote font size. Body weight 400 and a 1.6 line height
@@ -91,27 +97,19 @@
   left: -6px;
 }
 
-/* Link styling - make links blue and distinguishable */
+/* Link styling - the webapp's TextLink look: accent at rest, underline only on
+   hover (--color-primary is pages' own copy of tokens.css's --accent, the same
+   value in both modes, so no dark override is needed). */
 .bn-editor a,
 .bn-editor [data-content-type="link"] {
-  color: #2563eb !important;
-  text-decoration: underline;
+  color: var(--color-primary) !important;
+  text-decoration: none;
   cursor: pointer;
 }
 
 .bn-editor a:hover,
 .bn-editor [data-content-type="link"]:hover {
-  color: #1d4ed8 !important;
-}
-
-.dark .bn-editor a,
-.dark .bn-editor [data-content-type="link"] {
-  color: #60a5fa !important;
-}
-
-.dark .bn-editor a:hover,
-.dark .bn-editor [data-content-type="link"]:hover {
-  color: #93c5fd !important;
+  text-decoration: underline;
 }
 
 /* Inline code styling - Notion-style (inline only, not code blocks).
@@ -369,7 +367,7 @@
 
 /* One gray for the numbered circle and the check box. The check box also has
    a 1px edge, so an empty box shows on the page: 3.15:1 against the white
-   page, 3.53:1 against the dark page's #191919. */
+   page, 3.49:1 against the dark page's --panel (#171a25). */
 .bn-editor {
   --list-marker-bg: #e3e8ee;
   --list-marker-fg: #697386;
@@ -1145,8 +1143,9 @@
 }
 
 /* In dark mode #1e1e1e is the page itself (BlockNote's editor is #1f1f1f, the
-   class site #191919), so only the header showed and the next blocks read as
-   inside the terminal. A darker body and an outline make it end. */
+   class site --panel at #171a25), so only the header showed and the next
+   blocks read as inside the terminal. A darker body and an outline make it
+   end. */
 .dark .terminal-block {
   background-color: #141414;
   border: 1px solid #333333;
@@ -1591,9 +1590,9 @@
 }
 
 
-/* Dark mode: BlockNote paints the editor column #1f1f1f on the #191919 page,
-   a lighter band down the middle. Transparent makes it flush, as on the class
-   site (site/styles.ts). `[data-color-scheme]` beats BlockNote's
+/* Dark mode: BlockNote paints the editor column #1f1f1f on the --panel page
+   (#171a25), a lighter band down the middle. Transparent makes it flush, as
+   on the class site (site/styles.ts). `[data-color-scheme]` beats BlockNote's
    `.bn-root[data-color-scheme="dark"]` whatever the stylesheet order. */
 .dark .bn-container[data-color-scheme] {
   --bn-colors-editor-background: transparent;

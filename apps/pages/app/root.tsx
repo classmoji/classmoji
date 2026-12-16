@@ -413,7 +413,7 @@ const App = () => {
           />
         )}
       </head>
-      <body className="bg-white dark:bg-[#191919]" suppressHydrationWarning>
+      <body className="bg-white dark:bg-panel" suppressHydrationWarning>
         <MantineProvider
           theme={{
             ...MANTINE_8_THEME,
@@ -482,7 +482,7 @@ const RenderDocument = () => {
         <link rel="icon" href="data:," />
         <script dangerouslySetInnerHTML={{ __html: DARK_MODE_SCRIPT }} />
       </head>
-      <body className="bg-white dark:bg-[#191919]" suppressHydrationWarning>
+      <body className="bg-white dark:bg-panel" suppressHydrationWarning>
         <Outlet />
       </body>
     </html>
@@ -522,7 +522,7 @@ const SiteDocument = () => {
         />
         <script dangerouslySetInnerHTML={{ __html: DARK_MODE_SCRIPT }} />
       </head>
-      <body className="bg-white dark:bg-[#191919]" suppressHydrationWarning>
+      <body className="bg-white dark:bg-panel" suppressHydrationWarning>
         <Outlet />
       </body>
     </html>
@@ -591,7 +591,7 @@ export function ErrorBoundary() {
               error document mounts no reader, so it has no island tags. */}
           <script dangerouslySetInnerHTML={{ __html: DARK_MODE_SCRIPT }} />
         </head>
-        <body className="bg-gray-50 dark:bg-[#191919]">
+        <body className="bg-gray-50 dark:bg-panel">
           <div className="min-h-screen flex flex-col items-center justify-center px-4">
             <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
               {isNotFound ? 'Not found' : 'This page is unavailable'}
@@ -627,7 +627,7 @@ export function ErrorBoundary() {
         <script dangerouslySetInnerHTML={{ __html: APP_DARK_MODE_SCRIPT }} />
         <SentryConfigScript config={sentryConfigOf(rootData)} />
       </head>
-      <body className="bg-gray-50 dark:bg-[#191919]">
+      <body className="bg-gray-50 dark:bg-panel">
         <div className="min-h-screen flex flex-col items-center justify-center px-4">
           <div className="text-6xl mb-4 text-center">📄</div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">

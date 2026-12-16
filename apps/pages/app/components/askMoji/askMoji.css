@@ -65,7 +65,7 @@
 
 .dark .askmoji-launcher-dot {
   background: #60a5fa;
-  box-shadow: 0 0 0 2px #191919;
+  box-shadow: 0 0 0 2px var(--panel);
 }
 
 /* Floating placement (the pages layout): bottom-left of the content column,
@@ -112,7 +112,7 @@
 }
 
 .dark .askmoji-panel {
-  background: #191919;
+  background: var(--panel);
   border-color: #404040;
 }
 

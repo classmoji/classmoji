@@ -466,7 +466,7 @@ for (const [dark, edgeColor] of [
     expect(edge.style).toBe('solid');
     // This theme's edge (opaque) and this theme's page.
     expect(edge.color).toBe(edgeColor);
-    expect(edge.page).toBe(dark ? 'rgb(25, 25, 25)' : 'rgb(255, 255, 255)');
+    expect(edge.page).toBe(dark ? 'rgb(23, 26, 37)' : 'rgb(255, 255, 255)');
     // At least 3:1 against that page (WCAG's non-text contrast).
     expect(contrast(edge.color, edge.page)).toBeGreaterThanOrEqual(3);
   });

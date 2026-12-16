@@ -64,7 +64,7 @@ const Header = ({
   const isGitLab = gitOrg?.provider === 'GITLAB';
 
   return (
-    <header className="sticky top-0 z-40 bg-white dark:bg-[#191919] w-full">
+    <header className="sticky top-0 z-40 bg-white dark:bg-panel w-full">
       <div className="px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-12">
           {/* Left: page title */}
