@@ -1,9 +1,11 @@
 /**
  * Classmoji's calls to an LMS's grade service (LTI Advantage AGS): the access
  * token (OAuth client credentials, with a client assertion signed by
- * Classmoji's tool key) and a score posted to a line item. Every request goes
- * through `ltiFetch` (public https only, pinned address, no redirects, byte
- * caps), and a bearer goes only to the install's API origin.
+ * Classmoji's tool key, for one scope), a score posted to a line item, and
+ * the course's line items (found by the assignment id they are tagged with,
+ * or made). Every request goes through `ltiFetch` (public https only, pinned
+ * address, no redirects, byte caps), and a bearer goes only to the install's
+ * API origin.
  *
  * Nothing here logs or returns a token, an assertion or a key: errors carry a
  * fixed code and, for an HTTP answer, its status.
@@ -12,11 +14,25 @@
 import { createPrivateKey, randomUUID, sign } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import { AGS_SCORE_SCOPE } from './ltiClaims.ts';
-import { LtiFetchError, ltiFetch, ltiFetchJson, type LtiFetchOptions } from './ltiFetch.ts';
+import {
+  LTI_PAGE_LIMIT,
+  LTI_PAGE_MAX_BYTES,
+  LtiFetchError,
+  ltiFetch,
+  ltiFetchJson,
+  type LtiFetchOptions,
+} from './ltiFetch.ts';
 import { dropRetiredPrivateHalves } from './ltiToolKeyRetire.ts';
 import { openPrivateJwk, type ToolKeyJwk } from './ltiToolKeySeal.ts';
 
 export { AGS_SCORE_SCOPE };
+/** The AGS scope that lets a tool list and make the course's line items (gradebook columns). */
+export const AGS_LINEITEM_SCOPE = 'https://purl.imsglobal.org/spec/lti-ags/scope/lineitem';
+/** The scope that lets a tool read the course's roster (Names and Role Provisioning). */
+export const NRPS_SCOPE =
+  'https://purl.imsglobal.org/spec/lti-nrps/scope/contextmembership.readonly';
+/** The scopes Classmoji asks a token for, one at a time. */
+export type AgsScope = typeof AGS_SCORE_SCOPE | typeof AGS_LINEITEM_SCOPE | typeof NRPS_SCOPE;
 /** The highest score Classmoji posts: grades are 0-100 everywhere in Classmoji. */
 export const SCORE_MAXIMUM = 100;
 
@@ -150,17 +166,23 @@ export interface AgsInstall {
 }
 
 /**
- * An access token for the install's grade service: from the cache, else asked
- * of its token URL with a fresh client assertion. Throws `AgsError`:
+ * An access token for one of the install's services (`scope`, the score scope
+ * when omitted): from the cache, else asked of its token URL with a fresh
+ * client assertion. Throws `AgsError`:
  * `no_tool_key` (no key can sign, not retried), or the token request's
  * failure (retried when the LMS may answer later: a 401 while it has not yet
  * fetched a new key, a 429, a 5xx, a timeout).
  */
 export async function serviceToken(
   install: AgsInstall,
-  { now = new Date(), db, __testOnly }: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
+  {
+    now = new Date(),
+    db,
+    __testOnly,
+    scope = AGS_SCORE_SCOPE,
+  }: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams; scope?: AgsScope } = {}
 ): Promise<string> {
-  const cacheKey = `${install.id}|${AGS_SCORE_SCOPE}`;
+  const cacheKey = `${install.id}|${scope}`;
   const cached = tokenCache.get(cacheKey);
   if (
     cached &&
@@ -183,7 +205,7 @@ export async function serviceToken(
       key,
       now,
     }),
-    scope: AGS_SCORE_SCOPE,
+    scope,
   }).toString();
 
   let answer: { access_token?: unknown; expires_in?: unknown };
@@ -333,4 +355,225 @@ export async function postScore(
     }
   }
   throw new AgsError('score_unauthorized', { status: 401, retry: true });
+}
+
+// ─── Paged reads and line items ───────────────────────────────────────────────
+
+/** The `rel="next"` URL of an RFC 8288 `Link` header, or null. */
+export function nextLink(header: string | string[] | undefined): string | null {
+  const value = Array.isArray(header) ? header.join(',') : header;
+  if (!value) return null;
+  for (const part of value.split(/,(?=\s*<)/)) {
+    const match = /^\s*<([^>]*)>\s*;(.*)$/.exec(part);
+    if (!match) continue;
+    const rels = /(?:^|;)\s*rel\s*=\s*"?([^";]+)"?/i.exec(match[2]!);
+    if (rels && rels[1]!.split(/\s+/).some(rel => rel.toLowerCase() === 'next')) return match[1]!;
+  }
+  return null;
+}
+
+/** An ltiFetch failure of a call under `scope`, as a retryable or final `AgsError`. */
+function callError(prefix: string, error: unknown): unknown {
+  if (!(error instanceof LtiFetchError)) return error;
+  return new AgsError(`${prefix}_${error.code.toLowerCase()}`, {
+    status: error.status,
+    retry: retryable(error),
+  });
+}
+
+/**
+ * Every page of a paged service read (`Link: rel="next"`), each with a bearer
+ * for `scope`: at most `LTI_PAGE_LIMIT` pages of at most `LTI_PAGE_MAX_BYTES`.
+ * A next page off the API origin is refused (`ltiFetch` sends no bearer
+ * there). `complete` is false when pages were left unread at the limit.
+ * A 401 drops the cached token and asks once more.
+ */
+export async function readPages(
+  {
+    install,
+    apiOrigin,
+    url,
+    scope,
+    accept,
+    prefix,
+  }: {
+    install: AgsInstall;
+    apiOrigin: string;
+    url: string;
+    scope: AgsScope;
+    accept: string;
+    /** The error codes' prefix (`roster`, `lineitems`). */
+    prefix: string;
+  },
+  options: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
+): Promise<{ pages: unknown[]; complete: boolean }> {
+  const pages: unknown[] = [];
+  let next: string | null = url;
+  let retried = false;
+  while (next && pages.length < LTI_PAGE_LIMIT) {
+    const token = await serviceToken(install, { ...options, scope });
+    let response;
+    try {
+      response = await ltiFetch(next, {
+        headers: { accept },
+        bearer: { token, origin: apiOrigin },
+        maxBytes: LTI_PAGE_MAX_BYTES,
+        ...(options.__testOnly ? { __testOnly: options.__testOnly } : {}),
+      });
+    } catch (error) {
+      if (error instanceof LtiFetchError && error.status === 401 && !retried) {
+        retried = true;
+        clearTokenCache(install.id);
+        continue;
+      }
+      throw callError(prefix, error);
+    }
+    try {
+      pages.push(JSON.parse(response.body));
+    } catch {
+      throw new AgsError(`${prefix}_bad_response`, { retry: true });
+    }
+    next = nextLink(response.headers.link);
+  }
+  return { pages, complete: next === null };
+}
+
+const LINEITEM_TYPE = 'application/vnd.ims.lis.v2.lineitem+json';
+const LINEITEM_CONTAINER_TYPE = 'application/vnd.ims.lis.v2.lineitemcontainer+json';
+const LINEITEM_MAX_BYTES = 64 * 1024;
+
+/** A line item as Classmoji reads it: its URL, and the resource id and tag it was made with. */
+export interface LineItem {
+  id: string;
+  resourceId: string | null;
+  tag: string | null;
+}
+
+const asLineItem = (value: unknown): LineItem | null => {
+  if (!value || typeof value !== 'object') return null;
+  const item = value as Record<string, unknown>;
+  if (typeof item.id !== 'string' || item.id.length > 2048) return null;
+  return {
+    id: item.id,
+    resourceId: typeof item.resourceId === 'string' ? item.resourceId : null,
+    tag: typeof item.tag === 'string' ? item.tag : null,
+  };
+};
+
+/**
+ * The course's line item made for `resourceId` with `tag` (AGS's `resource_id`
+ * and `tag` filters; each answer checked again here), whose URL is on the API
+ * origin; null when there is none.
+ */
+export async function findLineItem(
+  {
+    install,
+    apiOrigin,
+    lineitemsUrl,
+    resourceId,
+    tag,
+  }: { install: AgsInstall; apiOrigin: string; lineitemsUrl: string; resourceId: string; tag: string },
+  options: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
+): Promise<string | null> {
+  let url: URL;
+  try {
+    url = new URL(lineitemsUrl);
+  } catch {
+    throw new AgsError('lineitems_bad_url', { retry: false });
+  }
+  url.searchParams.set('resource_id', resourceId);
+  url.searchParams.set('tag', tag);
+  const { pages } = await readPages(
+    {
+      install,
+      apiOrigin,
+      url: url.toString(),
+      scope: AGS_LINEITEM_SCOPE,
+      accept: LINEITEM_CONTAINER_TYPE,
+      prefix: 'lineitems',
+    },
+    options
+  );
+  for (const page of pages) {
+    if (!Array.isArray(page)) continue;
+    for (const raw of page) {
+      const item = asLineItem(raw);
+      if (item && item.resourceId === resourceId && item.tag === tag && onOrigin(item.id, apiOrigin)) {
+        return item.id;
+      }
+    }
+  }
+  return null;
+}
+
+const onOrigin = (value: string, origin: string) => {
+  try {
+    return new URL(value).origin === new URL(origin).origin;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Makes a line item (a gradebook column) out of `SCORE_MAXIMUM`, labelled
+ * `label` and tagged with `resourceId` and `tag`; answers its URL. An answer
+ * whose URL is off the API origin is refused (`lineitem_off_origin`): no
+ * score could be posted there.
+ */
+export async function createLineItem(
+  {
+    install,
+    apiOrigin,
+    lineitemsUrl,
+    label,
+    resourceId,
+    tag,
+  }: {
+    install: AgsInstall;
+    apiOrigin: string;
+    lineitemsUrl: string;
+    label: string;
+    resourceId: string;
+    tag: string;
+  },
+  options: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
+): Promise<string> {
+  const body = JSON.stringify({
+    scoreMaximum: SCORE_MAXIMUM,
+    label: label.trim().slice(0, 255) || 'Assignment',
+    resourceId,
+    tag,
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await serviceToken(install, { ...options, scope: AGS_LINEITEM_SCOPE });
+    let response;
+    try {
+      response = await ltiFetch(lineitemsUrl, {
+        method: 'POST',
+        headers: { 'content-type': LINEITEM_TYPE, accept: LINEITEM_TYPE },
+        body,
+        bearer: { token, origin: apiOrigin },
+        maxBytes: LINEITEM_MAX_BYTES,
+        ...(options.__testOnly ? { __testOnly: options.__testOnly } : {}),
+      });
+    } catch (error) {
+      if (error instanceof LtiFetchError && error.status === 401 && attempt === 0) {
+        clearTokenCache(install.id);
+        continue;
+      }
+      throw callError('lineitem', error);
+    }
+    let item: LineItem | null = null;
+    try {
+      item = asLineItem(JSON.parse(response.body));
+    } catch {
+      // not JSON
+    }
+    if (!item) throw new AgsError('lineitem_bad_response', { retry: true });
+    if (!onOrigin(item.id, apiOrigin)) {
+      throw new AgsError('lineitem_off_origin', { retry: false });
+    }
+    return item.id;
+  }
+  throw new AgsError('lineitem_unauthorized', { status: 401, retry: true });
 }
