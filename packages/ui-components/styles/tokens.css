@@ -43,7 +43,10 @@
   --line: #dfe4ee;
   --line-2: #c9d0de;
   --line-strong: #a7afbf;
-  --line-cool: #e5e7ef;
+  /* Dark mode's value is byte-identical to --line (#262a38); light mode's own
+     #e5e7ef was imperceptibly close to --line's #dfe4ee, so this is now a
+     plain alias rather than a second hand-picked value. */
+  --line-cool: var(--line);
 
   /* .btn's border/text, pinned to antd's real default-button colors
      (config/antd.ts's defaultBorderColor/defaultColor) rather than
@@ -87,7 +90,10 @@
   --ink-ghost: #d1d5dc;
   --ink-ghost-hover: #99a1af;
 
-  --nav-hover: #eef1f8;
+  /* Same icon-button hover fill as --panel-hover (the two had drifted to
+     separate, imperceptibly-close values picked by different authors) —
+     --nav-hover is the name components outside a panel reach for. */
+  --nav-hover: var(--panel-hover);
   /* Sidebar item hover. --nav-hover is ~3% off the white sidebar and reads as
      no hover at all. A translucent ink wash instead sits on whatever --sidebar
      is, so it stays visible under the background presets and glass mode. */
@@ -176,13 +182,10 @@
   --cat-indigo: #432dd7;
   --cat-orchid: #8500e3;
 
-  /* Legacy aliases for chips that referenced *-soft/*-ink */
+  /* Legacy aliases for chips that referenced *-ink */
   --mint: var(--mint-ink);
-  --mint-soft: var(--mint-bg);
   --rose: var(--rose-ink);
-  --rose-soft: var(--rose-bg);
   --amber: var(--amber-ink);
-  --amber-soft: var(--amber-bg);
   /* A brighter amber fill for an emphasized/selected state (EmojiGradeOptions'
      selected pill) — in dark mode `--amber-bg` alone reads too subtle there.
      Light mode keeps this component's own original fill (`#ffebc2`), which
@@ -193,8 +196,6 @@
   --bg-0: var(--paper);
   --bg-1: var(--panel);
   --bg-2: var(--sidebar);
-  --bg-3: var(--paper-2);
-  --bg-ink: var(--ink-0);
 
   --shadow-card: 0 1px 2px rgba(20, 10, 40, 0.04);
   --shadow-float: 0 10px 30px rgba(20, 25, 50, 0.12), 0 2px 6px rgba(20, 25, 50, 0.06);
@@ -230,7 +231,7 @@ html[data-theme='dark'] {
   --line: #262a38;
   --line-2: #323648;
   --line-strong: #474c62;
-  --line-cool: #262a38;
+  --line-cool: var(--line);
   --btn-bg: #262626;
   --btn-border: #404040;
   --btn-text: #e5e5e5;
@@ -247,7 +248,7 @@ html[data-theme='dark'] {
   --ink-4: #767c8c;
   --ink-ghost: #4a5565;
   --ink-ghost-hover: #6a7282;
-  --nav-hover: #1f2333;
+  --nav-hover: var(--panel-hover);
   --sidebar-hover: rgba(241, 242, 246, 0.08);
   --bar-track: #252a3b;
   --chip-neutral-bg: #242839;
