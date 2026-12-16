@@ -1,12 +1,15 @@
 /**
- * antd always runs colorLink and the five status colors (colorPrimary,
- * colorSuccess, colorWarning, colorError, colorInfo) through its own
- * color-ramp derivation — confirmed live, a var(--token) string there
- * renders near-black (see config/antd.ts, config/antdDark.ts). So those
- * fields stay literal hex, each one mirroring a real design token resolved
- * once by hand (two of them, --amber-ink and --indigo-ink, from oklch() —
- * resolved live via getComputedStyle + a canvas pixel readback, not
- * hand-converted, since oklch math is easy to get subtly wrong).
+ * antd always runs its status/link colors through its own color-ramp
+ * derivation — confirmed live, a var(--token) string there renders
+ * near-black (see config/antd.ts, config/antdDark.ts). So colorLink (and
+ * its hover/active variants) and colorWarning/colorError/colorInfo stay
+ * literal hex, each one mirroring a real design token resolved once by
+ * hand (two of them, --amber-ink and --indigo-ink, from oklch() — resolved
+ * live via getComputedStyle + a canvas pixel readback, not hand-converted,
+ * since oklch math is easy to get subtly wrong). colorPrimary and
+ * colorSuccess are not covered here: they resolve through theme.ts's
+ * PRIMARY/BRAND constants, a single shared source rather than a literal
+ * this file would need to guard separately.
  *
  * Nothing keeps that literal in sync with tokens.css automatically, so this
  * is the guard: it checks tokens.css's own file text still contains the
@@ -42,18 +45,27 @@ const SEED_COLORS = {
     // both modes, like --accent"), so dark mode keeps the :root declaration.
     '--danger': { declaration: '--danger: #ff4d4f;', literal: '#ff4d4f' },
     '--amber-ink': { declaration: '--amber-ink: oklch(83.7% 0.128 66.29);', literal: '#ffb86a' },
-    '--indigo-ink': { declaration: '--indigo-ink: oklch(78.5% 0.115 274.713);', literal: '#a3b3ff' },
+    '--indigo-ink': {
+      declaration: '--indigo-ink: oklch(78.5% 0.115 274.713);',
+      literal: '#a3b3ff',
+    },
   },
 } as const;
 
 describe('antd seed colors stay in sync with tokens.css', () => {
-  it.each(Object.entries(SEED_COLORS.light))('light %s has not changed in tokens.css', (_name, { declaration }) => {
-    expect(tokens).toContain(declaration);
-  });
+  it.each(Object.entries(SEED_COLORS.light))(
+    'light %s has not changed in tokens.css',
+    (_name, { declaration }) => {
+      expect(tokens).toContain(declaration);
+    }
+  );
 
-  it.each(Object.entries(SEED_COLORS.dark))('dark %s has not changed in tokens.css', (_name, { declaration }) => {
-    expect(tokens).toContain(declaration);
-  });
+  it.each(Object.entries(SEED_COLORS.dark))(
+    'dark %s has not changed in tokens.css',
+    (_name, { declaration }) => {
+      expect(tokens).toContain(declaration);
+    }
+  );
 
   it('antd.ts (light) carries the literals that mirror those tokens', () => {
     const l = SEED_COLORS.light;
