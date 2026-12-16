@@ -175,7 +175,8 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
         'expired',
       ],
       ['another version', { version: '1.1.0' }, 'refused'],
-      ['another message type', { messageType: 'LtiDeepLinkingRequest' }, 'refused'],
+      // Read as a deep linking request, whose Learner is refused on its own path.
+      ['another message type', { messageType: 'LtiDeepLinkingRequest' }, 'deep_link_learner'],
       ['another target link URI', { targetLinkUri: 'https://evil.example/lti/launch' }, 'refused'],
       ['no sub', { omit: ['sub'] }, 'refused'],
       ['no context', { omit: [`${LTI}context`] }, 'refused'],

@@ -45,6 +45,14 @@ async function pageData(response: Response) {
 const frameAncestors = (response: Response) =>
   /frame-ancestors ([^;]+)/.exec(response.headers.get('content-security-policy') ?? '')?.[1];
 
+/** A refusal inside the course frame: a notice page the platform may frame, not a redirect. */
+async function expectFramedNotice(response: Response) {
+  expect(response.status).toBe(200);
+  expect(response.headers.get('location')).toBeNull();
+  expect(frameAncestors(response)).toBe(`https://${TENANT}`);
+  expect(await response.text()).toContain('<p class="title">');
+}
+
 describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)', async () => {
   const h = makeHarness(keysByUrl);
   const { db, handlers } = await h.m();
@@ -85,7 +93,9 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
       ...(target ? { lti_storage_target: target } : {}),
     }).toString();
     return jar.take(
-      await handlers.handleLtiLogin(new Request(url, { headers: { cookie: jar.header(), ...headers } }))
+      await handlers.handleLtiLogin(
+        new Request(url, { headers: { cookie: jar.header(), ...headers } })
+      )
     );
   }
 
@@ -103,7 +113,11 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
     };
   }
 
-  async function launchPost(jar: Jar, body: Record<string, string>, headers: Record<string, string>) {
+  async function launchPost(
+    jar: Jar,
+    body: Record<string, string>,
+    headers: Record<string, string>
+  ) {
     return jar.take(
       await handlers.handleLtiLaunch(
         new Request(`${WEBAPP}/lti/launch`, {
@@ -180,7 +194,12 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
     expect(getData).toMatchObject({ op: 'get', key: `classmoji_state_${state}` });
     expect(html).toContain('name="lti_storage_state"');
 
-    const withValue = { id_token: idToken, state, lti_storage_target: TARGET, lti_storage_state: data.value! };
+    const withValue = {
+      id_token: idToken,
+      state,
+      lti_storage_target: TARGET,
+      lti_storage_state: data.value!,
+    };
     // Another site cannot post a stored value (a login it started) into this browser.
     const crossSite = await launchPost(new Jar(), withValue, { ...FRAMED, ...CROSS_SITE });
     expect(crossSite.headers.get('location')).toMatch(/^\/lti\/notice/);
@@ -190,11 +209,16 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
     const taken = await launchPost(fresh, withValue, { ...FRAMED, ...SAME_ORIGIN });
     expect(taken.status).toBe(303);
     expect(taken.headers.get('location')).toMatch(/^\/api\/auth\/lti\/continue\?ticket=/);
-    expect(taken.headers.getSetCookie().some(c => c.split('=')[0]!.endsWith('lti_ticket'))).toBe(true);
+    expect(taken.headers.getSetCookie().some(c => c.split('=')[0]!.endsWith('lti_ticket'))).toBe(
+      true
+    );
 
-    // Single use: the nonce is spent.
-    const again = await launchPost(new Jar(), withValue, { ...FRAMED, ...SAME_ORIGIN });
-    expect(again.headers.get('location')).toMatch(/^\/lti\/notice/);
+    // Single use: the nonce is spent, said inside the course frame.
+    const again = await launchPost(new Jar(), withValue, {
+      ...FRAMED,
+      ...SAME_ORIGIN,
+    });
+    await expectFramedNotice(again);
 
     // The learner's own launch opens inside the frame.
     const opened = await follow(fresh, taken.headers.get('location')!, FRAMED);
@@ -211,7 +235,7 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
       { id_token: idToken, state: b.state, lti_storage_state: a.data.value! },
       { ...FRAMED, ...SAME_ORIGIN }
     );
-    expect(refused.headers.get('location')).toMatch(/^\/lti\/notice/);
+    await expectFramedNotice(refused);
     // Even with the token of the blob's own login, a blob read under another state is refused.
     const c = await framedLogin();
     const d = await framedLogin();
@@ -224,7 +248,7 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
       },
       { ...FRAMED, ...SAME_ORIGIN }
     );
-    expect(underOther.headers.get('location')).toMatch(/^\/lti\/notice/);
+    await expectFramedNotice(underOther);
   });
 
   it('a framed launch that needs a screen offers a new tab; the handoff works once, from a same-origin post', async () => {
@@ -232,7 +256,14 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
     const { state, nonce } = await framedLogin(jar);
     const launched = await launchPost(
       jar,
-      { id_token: await h.idToken(install, nonce, { ...learner, sub: 'frame-teacher', roles: [ROLE('Instructor')] }), state },
+      {
+        id_token: await h.idToken(install, nonce, {
+          ...learner,
+          sub: 'frame-teacher',
+          roles: [ROLE('Instructor')],
+        }),
+        state,
+      },
       FRAMED
     );
     expect(launched.status).toBe(303);

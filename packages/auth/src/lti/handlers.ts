@@ -27,12 +27,14 @@
  * the form, the id_token, its claims and error texts are never logged.
  */
 
+import { decodeJwt } from 'jose';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
 import {
   hostOf,
   readDeepLinkingClaims,
   readLaunchClaims,
   type DeepLinkClaims,
+  type DeepLinkRefusal,
 } from '@classmoji/services/lti-claims';
 import * as ltiDeepLink from '@classmoji/services/lti-deep-link';
 import { ltiToolUrls, platformStamp } from '@classmoji/services/lti';
@@ -40,6 +42,7 @@ import * as ltiLink from '@classmoji/services/lti-link';
 import { clientIp } from '../clientIp.ts';
 import { AUTH_SECRET } from '../secret.ts';
 import { requestSessionTokens, requestViewingAs } from './confinedHooks.ts';
+import { sameOriginPost } from './crossSite.ts';
 import {
   expiredStateCookie,
   isFramedRequest,
@@ -55,6 +58,9 @@ import {
   ticketCookieName,
 } from './cookies.ts';
 import {
+  escapeHtml,
+  framedPage,
+  noticePage,
   STORAGE_TARGET_RE,
   STORAGE_VALUE_MAX,
   storageGetPage,
@@ -67,7 +73,15 @@ import { IdTokenError, verifyIdToken } from './verifyIdToken.ts';
 /** What the link screen says for a refused provider callback's `?error=` code (./linkHooks.ts). */
 export { linkCallbackMessage } from './linkHooks.ts';
 /** The deep linking screens' pages (the webapp's picker, response and finish routes). */
-export { deepLinkResponsePage, noticePage } from './framePages.ts';
+export { deepLinkResponsePage, framedPage, noticePage } from './framePages.ts';
+/** The one check that a POST came from a page of the webapp itself. */
+export { sameOriginPost } from './crossSite.ts';
+export {
+  expiredPickerStateCookie,
+  pickerStateCookie,
+  pickerStateCookieName,
+  readCookie,
+} from './cookies.ts';
 
 /** The origins that may frame a deep linking request's pages (its own platform's). */
 export const deepLinkFrameOrigins = (claims: DeepLinkClaims) =>
@@ -91,6 +105,7 @@ export type LaunchRefusal =
 
 /** What the browser is shown for a refusal (the notice screen's reasons). */
 function noticeFor(code: LaunchRefusal): ltiLaunch.NoticeReason {
+  if (code.startsWith('deep_link_')) return code as ltiLaunch.NoticeReason;
   if (code === 'rate_limited') return 'busy';
   if (code === 'no_state' || code === 'expired' || code === 'bad_iat') return 'expired';
   if (code === 'keys_unreachable' || code === 'lms_unreachable') return 'lms_unreachable';
@@ -99,8 +114,22 @@ function noticeFor(code: LaunchRefusal): ltiLaunch.NoticeReason {
   return 'refused';
 }
 
-function refuse(code: LaunchRefusal, extraCookies: string[] = []): Response {
+/**
+ * A refusal: a redirect to the notice screen, or, for a request inside the
+ * LMS page's frame whose platform is known (`frameSources`, its origins), the
+ * same notice as a page that frame may show (the notice screen may not).
+ */
+function refuse(
+  code: LaunchRefusal,
+  extraCookies: string[] = [],
+  frameSources: readonly string[] | null = null
+): Response {
   console.info(`[lti] launch refused: ${code}`);
+  if (frameSources?.length) {
+    const response = noticePage({ reason: noticeFor(code), frameSources });
+    for (const cookie of extraCookies) response.headers.append('set-cookie', cookie);
+    return response;
+  }
   const headers = new Headers({
     location: `/lti/notice?reason=${noticeFor(code)}`,
     'cache-control': 'no-store',
@@ -257,66 +286,56 @@ export async function handleLtiLogin(request: Request): Promise<Response> {
 }
 
 /**
- * Whether a POST came from a page of this site (`Sec-Fetch-Site:
- * same-origin`, or, from a browser that does not send it, an `Origin` equal
- * to the webapp's).
+ * The platform an unverified id_token names, and the origins its client's
+ * installs frame Classmoji under (`clientFrameOrigins`): only to choose the
+ * platform's storage origin and the frame list of a page answering a framed
+ * launch before its token is verified. Null when the token names no enabled
+ * platform. The issuer and audiences are capped as the launch caps them.
  */
-export function sameOriginPost(request: Request): boolean {
-  const site = request.headers.get('sec-fetch-site');
-  if (site) return site === 'same-origin';
-  const origin = request.headers.get('origin');
-  if (!origin) return false;
-  const own = [process.env.WEBAPP_URL, request.url].flatMap(value => {
-    try {
-      return value ? [new URL(value).origin] : [];
-    } catch {
-      return [];
-    }
-  });
-  return own.includes(origin);
-}
-
-/** An id_token's issuer and audience, read without verifying it (only to pick a frame list). */
-function unverifiedIssuer(idToken: string): { iss: string; aud: string[] } | null {
-  const body = idToken.split('.')[1];
-  if (!body) return null;
+async function unverifiedPlatform(idToken: string | null) {
+  if (!idToken) return null;
+  let payload: { iss?: unknown; aud?: unknown };
   try {
-    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
-      iss?: unknown;
-      aud?: unknown;
-    };
-    if (typeof payload.iss !== 'string' || payload.iss.length > 255) return null;
-    const aud = (Array.isArray(payload.aud) ? payload.aud : [payload.aud]).filter(
-      (value): value is string => typeof value === 'string' && value.length <= 255
-    );
-    return { iss: payload.iss, aud: aud.slice(0, 5) };
+    payload = decodeJwt(idToken);
   } catch {
     return null;
   }
+  if (typeof payload.iss !== 'string' || payload.iss.length > 255) return null;
+  const aud = (Array.isArray(payload.aud) ? payload.aud : [payload.aud])
+    .filter((value): value is string => typeof value === 'string' && value.length <= 255)
+    .slice(0, 5);
+  const platform = await ltiLaunch.findPlatformByIssuer(payload.iss);
+  if (!platform || platform.disabled_at) return null;
+  return {
+    platform,
+    frameSources: await ltiLaunch.clientFrameOrigins(platform, aud),
+  };
 }
 
 /**
  * A framed launch with no state cookie, on a platform with storage: the page
  * that reads the state from the platform's storage and posts the launch again
  * (`storageGetPage`). Null when there is no such path (the launch is refused
- * as having no state). The unverified issuer and audience only choose the
- * platform's storage origin and frame list; the second post verifies all.
+ * as having no state). The unverified token only chooses the platform's
+ * storage origin and frame list; the second post verifies all.
  */
 async function storageReadPage(
   params: URLSearchParams,
-  stateId: string
+  stateId: string,
+  named: Awaited<ReturnType<typeof unverifiedPlatform>>
 ): Promise<Response | null> {
   const target = param(params, 'lti_storage_target', 64);
   const idToken = param(params, 'id_token', 16_384);
-  if (!target || !STORAGE_TARGET_RE.test(target) || !idToken) return null;
-  const named = unverifiedIssuer(idToken);
-  if (!named) return null;
-  const platform = await ltiLaunch.findPlatformByIssuer(named.iss);
-  const origin = platform ? storageOrigin(platform.auth_url) : null;
-  if (!platform || platform.disabled_at || !origin) return null;
-  const frameSources = await ltiLaunch.clientFrameOrigins(platform, named.aud);
-  if (frameSources.length === 0) return null;
-  return storageGetPage({ target, origin, state: stateId, idToken, frameSources });
+  if (!target || !STORAGE_TARGET_RE.test(target) || !idToken || !named) return null;
+  const origin = storageOrigin(named.platform.auth_url);
+  if (!origin || named.frameSources.length === 0) return null;
+  return storageGetPage({
+    target,
+    origin,
+    state: stateId,
+    idToken,
+    frameSources: named.frameSources,
+  });
 }
 
 /** POST /lti/launch. */
@@ -333,6 +352,16 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   const framed = isFramedRequest(request.headers);
   const cookieName = stateCookieName(stateId);
   const expire = [expiredStateCookie(cookieName, { framed })];
+  const idToken = param(params, 'id_token', 16_384);
+  // Inside the LMS's frame, a refusal is a notice that frame may show: until
+  // the state is read, framed by the installs of the client the unverified
+  // token names (as the storage pages are); then by the login's own client's.
+  let named: Awaited<ReturnType<typeof unverifiedPlatform>> | undefined;
+  const unverifiedSources = async () => {
+    if (!framed) return null;
+    named ??= await unverifiedPlatform(idToken);
+    return named?.frameSources ?? null;
+  };
   let raw: string | null;
   const fromStorage = params.get('lti_storage_state');
   if (fromStorage !== null) {
@@ -344,7 +373,8 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   } else {
     const cookie = stateCookiesOf(request.headers).find(([name]) => name === cookieName)?.[1];
     if (!cookie && framed) {
-      const read = await storageReadPage(params, stateId);
+      await unverifiedSources();
+      const read = await storageReadPage(params, stateId, named ?? null);
       if (read) return read;
     }
     raw = cookie ? decodeURIComponent(cookie) : null;
@@ -359,13 +389,15 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
     typeof state.e !== 'number' ||
     state.e < Date.now()
   ) {
-    return refuse('no_state', expire);
+    return refuse('no_state', expire, await unverifiedSources());
   }
-  const idToken = param(params, 'id_token', 16_384);
   if (!idToken) return refuse('bad_request', expire);
 
   const platform = await ltiLaunch.findPlatformById(state.p);
   if (!platform || platform.disabled_at) return refuse('not_set_up', expire);
+  const clientId = state.c;
+  const clientSources = async () =>
+    framed ? ltiLaunch.clientFrameOrigins(platform, [clientId]) : null;
 
   // The stamp the token is verified under travels with its claims.
   const stamp = platformStamp(platform);
@@ -376,40 +408,49 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
       issuer: platform.issuer,
       keysUrl: platform.keys_url,
       stamp,
-      clientId: state.c,
+      clientId,
       nonce: state.n,
     })) as Record<string, unknown>;
   } catch (error) {
-    if (error instanceof IdTokenError) return refuse(error.code, expire);
+    if (error instanceof IdTokenError) return refuse(error.code, expire, await clientSources());
     throw error;
   }
 
   const urls = ltiToolUrls();
-  if (!urls) return refuse('not_set_up', expire);
+  if (!urls) return refuse('not_set_up', expire, await clientSources());
   if (payload[MESSAGE_TYPE] === 'LtiDeepLinkingRequest') {
-    return deepLinkLaunch(payload, platform, { nonce: state.n, clientId: state.c, stamp }, {
-      framed,
-      expire,
-    });
+    return deepLinkLaunch(
+      payload,
+      platform,
+      { nonce: state.n, clientId, stamp },
+      {
+        framed,
+        expire,
+      }
+    );
   }
   const claims = readLaunchClaims(payload, platform, {
-    clientId: state.c,
+    clientId,
     launchUrl: urls.targetLinkUrl,
     platformStamp: stamp,
   });
-  if ('refused' in claims) return refuse(claims.refused, expire);
+  if ('refused' in claims) return refuse(claims.refused, expire, await clientSources());
+  // From here, framed by the verified launch's own platform.
+  const launchSources = async () => (framed ? verifiedLaunchFrameOrigins(claims) : null);
 
   const expiresAt = new Date(((payload.exp as number) + 60) * 1000);
-  if (!(await ltiLaunch.useNonce(state.n, expiresAt))) return refuse('replayed', expire);
+  if (!(await ltiLaunch.useNonce(state.n, expiresAt))) {
+    return refuse('replayed', expire, await launchSources());
+  }
 
   const installKey = `${claims.platformId}|${claims.clientId}|${claims.deploymentId}`;
   if (!(await ltiLaunch.hitLimit('launch_install', ltiLaunch.ltiHmac('install', installKey)))) {
-    return refuse('rate_limited', expire);
+    return refuse('rate_limited', expire, await launchSources());
   }
 
   // A ticket only when the launch can lead somewhere.
   const lead = await ltiLaunch.launchCanLead(claims, platform);
-  if (!lead.lead) return refuse('not_set_up', expire);
+  if (!lead.lead) return refuse('not_set_up', expire, await launchSources());
 
   const binding = ltiLaunch.randomToken(32);
   const ticket = await ltiLaunch.storeState('ticket', { claims }, binding, ltiLaunch.TICKET_TTL_MS);
@@ -424,6 +465,12 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
 }
 
 const MESSAGE_TYPE = 'https://purl.imsglobal.org/spec/lti/claim/message_type';
+
+/** What a deep linking request's refused claims tell the instructor (any other: `deep_link_refused`). */
+const DEEP_LINK_CLAIM_NOTICES: Partial<Record<DeepLinkRefusal, ltiLaunch.NoticeReason>> = {
+  learner: 'deep_link_learner',
+  bad_settings: 'deep_link_unsupported',
+};
 
 /**
  * A verified deep linking request (`LtiDeepLinkingRequest`): read on its own
@@ -443,15 +490,23 @@ async function deepLinkLaunch(
     clientId: verified.clientId,
     platformStamp: verified.stamp,
   });
-  if ('refused' in claims) return refuse(claims.refused, expire);
+  if ('refused' in claims) {
+    const sources = framed
+      ? await ltiLaunch.clientFrameOrigins(platform, [verified.clientId])
+      : null;
+    return refuse(DEEP_LINK_CLAIM_NOTICES[claims.refused] ?? 'deep_link_refused', expire, sources);
+  }
+  const sources = framed ? await deepLinkFrameOrigins(claims) : null;
   const expiresAt = new Date(((payload.exp as number) + 60) * 1000);
-  if (!(await ltiLaunch.useNonce(verified.nonce, expiresAt))) return refuse('replayed', expire);
+  if (!(await ltiLaunch.useNonce(verified.nonce, expiresAt))) {
+    return refuse('deep_link_refused', expire, sources);
+  }
   const installKey = `${claims.platformId}|${claims.clientId}|${claims.deploymentId}`;
   if (!(await ltiLaunch.hitLimit('launch_install', ltiLaunch.ltiHmac('install', installKey)))) {
-    return refuse('rate_limited', expire);
+    return refuse('rate_limited', expire, sources);
   }
   const target = await ltiDeepLink.deepLinkTarget(claims);
-  if (!target) return refuse('not_set_up', expire);
+  if (!target) return refuse('deep_link_not_set_up', expire, sources);
 
   const state: ltiDeepLink.DeepLinkState = { claims, ...target };
   const binding = ltiLaunch.randomToken(32);
@@ -523,15 +578,12 @@ export async function handleLtiResume(request: Request): Promise<Response> {
     );
     next = `/lti/deep-link?state=${encodeURIComponent(state)}`;
   }
-  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=${next}"><title>Classmoji</title></head><body></body></html>`;
-  const headers = new Headers({
-    'content-type': 'text/html; charset=utf-8',
-    'cache-control': 'no-store',
-    'referrer-policy': 'no-referrer',
-    'content-security-policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-    'x-frame-options': 'DENY',
+  const response = framedPage(`<p><a href="${escapeHtml(next)}">Continue</a></p>`, {
+    frameSources: [],
+    head: `\n<meta http-equiv="refresh" content="0;url=${escapeHtml(next)}">`,
+    referrerPolicy: 'no-referrer',
   });
   // The new tab is first party: the ticket cookie as an unframed launch sets it.
-  headers.append('set-cookie', ticketCookie(binding));
-  return new Response(html, { status: 200, headers });
+  response.headers.append('set-cookie', ticketCookie(binding));
+  return response;
 }

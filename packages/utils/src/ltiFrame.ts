@@ -26,7 +26,8 @@ export const COURSERA_FRAME_ORIGINS: readonly string[] = [
   COURSERA_PLUGIN_HOST_ORIGIN,
 ];
 
-const originOf = (value: string | null | undefined): string | null => {
+/** The origin of a URL, or null (none, unparsable, or an opaque `null` origin). */
+export const originOf = (value: string | null | undefined): string | null => {
   if (!value?.trim()) return null;
   try {
     const origin = new URL(value.trim()).origin;

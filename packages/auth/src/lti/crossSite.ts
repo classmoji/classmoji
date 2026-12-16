@@ -12,25 +12,16 @@
  * or one of this deployment's hosts.
  */
 
+import { originOf } from '@classmoji/utils/lti-frame';
 import { COOKIE_DOMAIN } from '../secret.ts';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD']);
 
-const originOf = (value: string | null | undefined): string | null => {
-  if (!value?.trim()) return null;
-  try {
-    const origin = new URL(value.trim()).origin;
-    return origin === 'null' ? null : origin;
-  } catch {
-    return null;
-  }
-};
-
 /** Whether `origin` is one of this deployment's hosts (its apps, or under the cookie domain). */
-function firstPartyOrigin(
+export function firstPartyOrigin(
   origin: string,
   requestUrl: string,
-  env: Record<string, string | undefined>
+  env: Record<string, string | undefined> = process.env
 ) {
   const own = [requestUrl, env.WEBAPP_URL, env.PAGES_URL, env.SLIDES_URL]
     .map(originOf)
@@ -58,4 +49,24 @@ export function crossSiteRefusesConfined(
   if (!origin) return false;
   const parsed = originOf(origin);
   return !parsed || !firstPartyOrigin(parsed, request.url, env);
+}
+
+/**
+ * Whether a POST came from a page of the webapp itself (not another site's
+ * form or script): `Sec-Fetch-Site`, when the browser sends it, must be
+ * `same-origin`; `Origin`, when present, must be the webapp's (`WEBAPP_URL`)
+ * or the request's own; with neither header it is refused. The one check for
+ * every LTI post a page of ours makes (the launch's storage post, the new
+ * tab's handoff, deep linking's picks and finish, "This isn't my account").
+ */
+export function sameOriginPost(
+  request: Pick<Request, 'headers' | 'url'>,
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const site = request.headers.get('sec-fetch-site');
+  if (site && site !== 'same-origin') return false;
+  const origin = request.headers.get('origin');
+  if (!origin) return site === 'same-origin';
+  const own = [env.WEBAPP_URL, request.url].map(originOf).filter(o => o !== null);
+  return own.includes(origin);
 }

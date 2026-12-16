@@ -114,6 +114,17 @@ export const linkCookieAttributes = (maxAge: number) => ({
   secure: secure(),
 });
 
+/**
+ * The deep linking picker's state id while its instructor signs in (Lax: the
+ * sign-in comes back to this site's own page), so the sign-in's return
+ * address names only the picker, never the state; 10 minutes, as the state.
+ * A state id alone opens nothing: the state is bound to the ticket cookie.
+ */
+export const pickerStateCookieName = () => `${prefix()}${COOKIE_PREFIX}.lti_picker`;
+export const pickerStateCookie = (stateId: string) =>
+  serialize(pickerStateCookieName(), stateId, LTI_STATE_TTL_S, 'Lax');
+export const expiredPickerStateCookie = () => serialize(pickerStateCookieName(), '', 0, 'Lax');
+
 /** The login state cookies a request carries: name and value. */
 export const stateCookiesOf = (headers: Headers) =>
   parseCookieHeader(headers.get('cookie')).filter(([name]) => name.startsWith(stateCookieStem()));

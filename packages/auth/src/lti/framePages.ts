@@ -16,7 +16,9 @@
  *    URL carrying it; for deep linking, also "Finish", which posts the picks
  *    back from inside the frame.
  *  - `deepLinkResponsePage`: the signed deep linking response, posted to the
- *    request's own return URL; `noticePage`: one line of text.
+ *    request's own return URL; `noticePage`: a refusal's notice.
+ *
+ * Every page here, and the LTI embed card, is built by `framedPage`.
  *
  * The storage messages go to the frame `lti_storage_target` names (or the
  * parent for `_parent`), addressed to the platform's OIDC auth origin, never
@@ -27,6 +29,8 @@
  */
 
 import { createHash } from 'node:crypto';
+import { frameAncestorsDirective } from '@classmoji/utils/lti-frame';
+import { ltiNotice } from '@classmoji/utils/lti-notices';
 
 /**
  * `lti_storage_target`: `_parent` or a plain frame name (no other `_` keyword).
@@ -144,6 +148,8 @@ const STYLE = `
   button:hover { background: #1a5fd0; }
   button:focus-visible { outline: 2px solid #1f6feb; outline-offset: 2px; }
   p { margin: 12px 0 0; font-size: 13px; color: #57606a; }
+  p.title { margin: 0; font-size: 15px; font-weight: 600; color: inherit; }
+  a { color: inherit; text-decoration: underline; }
   @media (prefers-color-scheme: dark) {
     body { color: #e6edf3; background: #0d1117; }
     button { background: #388bfd; }
@@ -153,22 +159,34 @@ const STYLE = `
   }
 `;
 
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+export const escapeHtml = (value: string) =>
+  value.replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
 
 /** JSON for a `<script type="application/json">` block: no `<` can close it. */
 const jsonBlock = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 
-/** The `frame-ancestors` value for `sources` (`'none'` when there are none). */
-const ancestors = (sources: readonly string[]) =>
-  sources.length > 0 ? sources.join(' ') : "'none'";
-
-function page(
+/**
+ * A small page of fixed markup for the LMS's frame or a launch step: its
+ * script and style allowed by hash and nothing else loaded, framed only where
+ * `frameSources` allow (`'none'`, with `X-Frame-Options: DENY`, when there are
+ * none), never cached or indexed. `head` adds fixed markup to the head (a
+ * refresh), `referrerPolicy` replaces `same-origin`.
+ */
+export function framedPage(
   body: string,
   {
     frameSources,
     script,
     formAction = "'self'",
-  }: { frameSources: readonly string[]; script?: string; formAction?: string }
+    head = '',
+    referrerPolicy = 'same-origin',
+  }: {
+    frameSources: readonly string[];
+    script?: string;
+    formAction?: string;
+    head?: string;
+    referrerPolicy?: string;
+  }
 ): Response {
   const csp = [
     "default-src 'none'",
@@ -176,14 +194,14 @@ function page(
     `style-src ${sha256(STYLE)}`,
     `form-action ${formAction}`,
     "base-uri 'none'",
-    `frame-ancestors ${ancestors(frameSources)}`,
+    frameAncestorsDirective(frameSources),
   ].join('; ');
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
+<meta name="robots" content="noindex">${head}
 <title>Classmoji</title>
 <style>${STYLE}</style>
 </head>
@@ -201,7 +219,7 @@ ${body}
       'Cache-Control': 'no-store',
       'X-Robots-Tag': 'noindex',
       // `same-origin`, not `no-referrer`: the page's own posts keep their Origin.
-      'Referrer-Policy': 'same-origin',
+      'Referrer-Policy': referrerPolicy,
       ...(frameSources.length === 0 ? { 'X-Frame-Options': 'DENY' } : {}),
     },
   });
@@ -234,7 +252,7 @@ export function storagePutPage(input: {
     value: input.value,
     next: input.next,
   };
-  return page(
+  return framedPage(
     `<p id="working">Opening Classmoji…</p>
 <script type="application/json" id="lti-data">${jsonBlock(data)}</script>`,
     { frameSources: input.frameSources, script: STORAGE_SCRIPT }
@@ -255,9 +273,9 @@ export function storageGetPage(input: {
     origin: input.origin,
     key: storageKey(input.state),
   };
-  return page(
+  return framedPage(
     `<p id="working">Opening Classmoji…</p>
-<div id="failed" hidden><p>This launch expired. Open it again from your LMS.</p></div>
+<div id="failed" hidden><p>Your LMS didn't confirm this launch. Open it again from your LMS.</p></div>
 <form id="launch" method="post" action="/lti/launch" hidden>
 <input type="hidden" name="id_token" value="${escapeHtml(input.idToken)}">
 <input type="hidden" name="state" value="${escapeHtml(input.state)}">
@@ -303,7 +321,7 @@ export function openTabPage({
 </form>`
     : `
 <p>This step of Classmoji can't open inside your LMS. It opens in a new tab.</p>`;
-  return page(
+  return framedPage(
     `<form method="post" action="${LTI_RESUME_PATH}" target="_blank" rel="noopener">
 <input type="hidden" name="handoff" value="${escapeHtml(handoff)}">
 <button type="submit">Open in a new tab</button>
@@ -312,18 +330,22 @@ export function openTabPage({
   );
 }
 
-/** A line of text, framed where `frameSources` allow (a screen inside the LMS's frame). */
-export function noticePage({
-  text,
-  frameSources,
-  status = 200,
-}: {
-  text: string;
-  frameSources: readonly string[];
-  status?: number;
-}): Response {
-  const response = page(`<p>${escapeHtml(text)}</p>`, { frameSources });
-  return status === 200 ? response : new Response(response.body, { status, headers: response.headers });
+/**
+ * A notice, framed where `frameSources` allow (a refusal inside the LMS's
+ * frame): the notice screen's own words for `reason` (`ltiNotice`), or one
+ * line of `text`.
+ */
+export function noticePage(
+  notice: ({ reason: string } | { text: string }) & {
+    frameSources: readonly string[];
+  }
+): Response {
+  let body = `<p>${escapeHtml('text' in notice ? notice.text : '')}</p>`;
+  if ('reason' in notice) {
+    const { title, body: line } = ltiNotice(notice.reason);
+    body = `<p class="title">${escapeHtml(title)}</p>\n<p>${escapeHtml(line)}</p>`;
+  }
+  return framedPage(body, { frameSources: notice.frameSources });
 }
 
 /** The deep linking response form's script: it posts itself. */
@@ -344,7 +366,7 @@ export function deepLinkResponsePage({
   frameSources: readonly string[];
 }): Response {
   const target = new URL(returnUrl);
-  return page(
+  return framedPage(
     `<form id="deep-link-response" method="post" action="${escapeHtml(target.toString())}">
 <input type="hidden" name="JWT" value="${escapeHtml(jwt)}">
 <button type="submit">Continue to your LMS</button>
