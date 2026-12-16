@@ -32,7 +32,8 @@ vi.mock('@classmoji/auth/lti', async () => {
   return { escapeHtml: pages.escapeHtml, framedPage: pages.framedPage };
 });
 
-const { loader, CONTINUE_SCRIPT, courseraItemUrl } = await import('../route.ts');
+const { loader } = await import('../route.ts');
+const { CONTINUE_SCRIPT, courseraItemUrl } = await import('../card.server.ts');
 const { routerArgs } = await import('../../../__tests__/support/routerUrl.ts');
 
 const ITEM = 'https://www.coursera.org/learn/course-x/ungradedLti/AbC12/open';

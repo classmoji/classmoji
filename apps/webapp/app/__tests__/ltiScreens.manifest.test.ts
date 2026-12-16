@@ -3,8 +3,10 @@
  * browser that started it, and whether it refuses framing. A new LTI route
  * fails until it is added, so none ships unclassified.
  *
- * - A screen (a route with a component) refuses framing (`X-Frame-Options:
- *   DENY` and `frame-ancestors 'none'`).
+ * - A screen (a route with a component) and the report refuse framing: they
+ *   name no `frame-ancestors`, `X-Frame-Options` or `allowFrameAncestors` of
+ *   their own, so the root middleware answers them `frame-ancestors 'none'`
+ *   with `X-Frame-Options: DENY` (frameAncestors.handler.test.ts).
  * - A state screen reads its state only with the browser's own binding: the
  *   link cookie (`linkScreen`) or the launch ticket cookie (`ticketBinding`).
  * - View as is refused before any of them runs (better-auth's `lti-confined`
@@ -96,9 +98,8 @@ describe('LTI routes', () => {
       const text = source(file);
       const screen = /export\s+default\b/.test(text) || file === 'lti.report/route.ts';
       if (!screen) return [];
-      const denies = /'X-Frame-Options':\s*'DENY'/.test(text);
-      const ancestors = /frame-ancestors 'none'/.test(text);
-      return denies && ancestors ? [] : [`${file}: does not refuse framing`];
+      const ownFraming = /frame-ancestors|X-Frame-Options|allowFrameAncestors/i.test(text);
+      return ownFraming ? [`${file}: names its own framing`] : [];
     });
     expect(wrong).toEqual([]);
   });
