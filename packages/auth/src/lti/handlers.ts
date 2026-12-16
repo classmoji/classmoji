@@ -38,6 +38,9 @@ import {
 } from './cookies.ts';
 import { IdTokenError, verifyIdToken } from './verifyIdToken.ts';
 
+/** What the link screen says for a refused provider callback's `?error=` code (./linkHooks.ts). */
+export { linkCallbackMessage } from './linkHooks.ts';
+
 /** The launch form's size limit. */
 export const LTI_LAUNCH_MAX_BYTES = 64 * 1024;
 

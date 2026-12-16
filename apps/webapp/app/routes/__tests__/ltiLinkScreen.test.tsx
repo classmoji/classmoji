@@ -39,6 +39,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@classmoji/auth/lti', () => ({
   linkScreen: (...a: unknown[]) => mocks.linkScreen(...a),
+  linkCallbackMessage: (code: string | null) =>
+    code === 'lti_no_sign_up' ? 'No Classmoji account uses this sign-in.' : null,
   ticketBinding: () => 'binding',
 }));
 vi.mock('@classmoji/auth/server', () => ({ getAuthSession: vi.fn() }));
@@ -96,7 +98,7 @@ const linkData = (over: Record<string, unknown> = {}) => ({
   createOffered: true,
   prefillEmail: null,
   gitlab: true,
-  signInFailed: false,
+  signInError: null,
   ...over,
 });
 
@@ -262,7 +264,7 @@ describe('link loader', () => {
       signedIn: true,
       refusalMessage: "This account can't be linked. Sign in to your own Classmoji account.",
       // Signed in: a provider error left in the address no longer counts.
-      signInFailed: false,
+      signInError: null,
       gitlab: true,
     });
     const text = JSON.stringify(data);
@@ -275,8 +277,15 @@ describe('link loader', () => {
     mocks.linkScreen.mockResolvedValue({ stateId: STATE, state: {}, userId: null });
     mocks.linkView.mockResolvedValue({ account: null, refusal: null });
     const data = await linkLoader(args(`?state=${STATE}&error=<b>x</b>`));
-    expect(data.signInFailed).toBe(true);
+    expect(data.signInError).toBe("That sign-in didn't work. Try again.");
     expect(JSON.stringify(data)).not.toContain('<b>');
+  });
+
+  it("a refused provider callback's code shows that refusal's message", async () => {
+    mocks.linkScreen.mockResolvedValue({ stateId: STATE, state: {}, userId: null });
+    mocks.linkView.mockResolvedValue({ account: null, refusal: null });
+    const data = await linkLoader(args(`?state=${STATE}&error=lti_no_sign_up`));
+    expect(data.signInError).toBe('No Classmoji account uses this sign-in.');
   });
 });
 

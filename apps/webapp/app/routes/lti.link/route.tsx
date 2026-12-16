@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { redirect, useLoaderData, useRevalidator } from 'react-router';
 
 import { Button, Logo, Panel } from '@classmoji/ui-components';
-import { linkScreen } from '@classmoji/auth/lti';
+import { linkCallbackMessage, linkScreen } from '@classmoji/auth/lti';
 import * as ltiLink from '@classmoji/services/lti-link';
 import * as gitlabInstance from '@classmoji/services/gitlab-instance';
 import GitLabIcon from '~/components/ui/display/gitlab.svg';
@@ -71,8 +71,13 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     createOffered: view.createOffered,
     prefillEmail: link.prefillEmail,
     gitlab: gitlabInstance.defaultConfigured(),
-    // A provider sign-in that failed comes back with `?error=`; its value is never shown.
-    signInFailed: link.userId === null && url.searchParams.has('error'),
+    // A provider sign-in that failed comes back with `?error=`: a refusal of
+    // the link screen's own (a fixed code) shows its message, any other value
+    // the generic line; the value itself is never shown.
+    signInError:
+      link.userId === null && url.searchParams.has('error')
+        ? (linkCallbackMessage(url.searchParams.get('error')) ?? SIGN_IN_FAILED)
+        : null,
   };
 };
 
@@ -179,7 +184,7 @@ const LtiLink = () => {
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(data.signInFailed ? SIGN_IN_FAILED : null);
+  const [error, setError] = useState<string | null>(data.signInError);
   const [notice, setNotice] = useState<string | null>(null);
   // A refusal that ended the link state: its message, and no more controls.
   const [ended, setEnded] = useState<{ message: string; freshStart: boolean } | null>(null);
