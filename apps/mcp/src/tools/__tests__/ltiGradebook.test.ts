@@ -260,8 +260,8 @@ describe('the gate', () => {
     }
   );
 
-  it.each(CALLS().filter(([name]) => WRITES.includes(name)))(
-    'refuses a write under View as (%s), recorded as impersonating',
+  it.each(CALLS())(
+    'refuses under View as (%s), reads included, recorded as impersonating',
     async (name, args) => {
       const { isError, json } = await call(
         viewer('owner-x', { impersonatedBy: 'admin-1' }),
@@ -271,6 +271,7 @@ describe('the gate', () => {
       expect(isError).toBe(true);
       expect(json).toMatchObject({ error: 'forbidden', code: 'IMPERSONATED' });
       expect(serviceCalls()).toBe(0);
+      expect(rows().filter(r => r.action === 'VIEW')).toEqual([]);
       expect(refusals()).toEqual([
         expect.objectContaining({
           role: 'OWNER',
@@ -283,44 +284,6 @@ describe('the gate', () => {
       ]);
     }
   );
-
-  it('answers the reads under View as, as the viewed person, each VIEW row marked', async () => {
-    for (const [who, isOwner] of [
-      ['owner-x', true],
-      ['teacher-x', false],
-    ] as const) {
-      for (const [name, args] of CALLS().filter(([n]) => !WRITES.includes(n))) {
-        const { isError } = await call(viewer(who, { impersonatedBy: 'admin-1' }), name, args);
-        expect(isError, `${who} ${name}`).toBeFalsy();
-      }
-      // The viewed person's own rule: a viewed TEACHER gets no owner fields.
-      expect(mocks.rosterViewer).toHaveBeenLastCalledWith(
-        expect.objectContaining({ classroomId: 'class-x', userId: who })
-      );
-      expect(mocks.rosterForStaff.mock.lastCall![0].viewer.isOwner).toBe(isOwner);
-      expect(mocks.gradeSyncStatus.mock.lastCall![0].viewer.isOwner).toBe(isOwner);
-    }
-    const views = rows().filter(r => r.action === 'VIEW');
-    expect(views.map(r => [r.resource_type, r.role, r.data?.impersonated_by])).toEqual([
-      ['LTI_ROSTER', 'OWNER', 'admin-1'],
-      ['LTI_GRADE', 'OWNER', 'admin-1'],
-      ['LTI_ROSTER', 'TEACHER', 'admin-1'],
-      ['LTI_GRADE', 'TEACHER', 'admin-1'],
-    ]);
-    expect(refusals()).toEqual([]);
-  });
-
-  it('a viewed person who is not accepted staff reads nothing under View as either', async () => {
-    for (const [name, args] of CALLS().filter(([n]) => !WRITES.includes(n))) {
-      const { isError } = await call(
-        viewer('pending-teacher', { impersonatedBy: 'admin-1' }),
-        name,
-        args
-      );
-      expect(isError).toBe(true);
-    }
-    expect(serviceCalls()).toBe(0);
-  });
 
   it('is never offered to Ask Moji, and refuses it, under View as too', async () => {
     for (const tool of TOOLS) {
@@ -561,13 +524,26 @@ describe('the writes', () => {
       remake_column_ids: [COLUMN],
     });
     expect(live.json).toMatchObject({ error: 'invalid_params', code: 'COLUMN_NOT_GONE' });
+    // Gradebook sync off on a link that still syncs its roster: its own
+    // sentence, recorded as the feature being off.
+    mocks.remakeColumns.mockRejectedValueOnce(new LtiGradebookRefusal('gradebook_off'));
+    const off = await call(viewer('teacher-x'), 'lti_course_sync', {
+      classroom: 'org/x',
+      course_link_id: LINK,
+      remake_column_ids: [COLUMN],
+    });
+    expect(off.json).toMatchObject({ error: 'forbidden', code: 'GRADEBOOK_SYNC_OFF' });
+    expect(off.json.message ?? off.json.error_description ?? JSON.stringify(off.json)).toMatch(
+      /turn it on/i
+    );
+    expect(refusals().map(r => r.data?.reason)).toEqual(['feature_off']);
     const bad = await call(viewer('teacher-x'), 'lti_course_sync', {
       classroom: 'org/x',
       course_link_id: LINK,
       remake_column_ids: ['not-a-column'],
     });
     expect(bad.isError).toBe(true);
-    expect(mocks.remakeColumns).toHaveBeenCalledTimes(3);
+    expect(mocks.remakeColumns).toHaveBeenCalledTimes(4);
   });
 
   it('passes the sync state’s removed columns and refusal reasons through', async () => {

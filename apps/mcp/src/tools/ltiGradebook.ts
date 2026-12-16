@@ -4,7 +4,8 @@
  * courses' rosters and how each learner is matched to a student here,
  * `lti_grade_sync_status` reads each grade target's sync state (the last
  * score sent and when, a score the LMS refused), `lti_roster_match` confirms,
- * picks or undoes a match, and `lti_course_sync` asks for a sync now.
+ * picks or undoes a match, and `lti_course_sync` asks for a sync now or has
+ * removed columns made again.
  * Turning gradebook sync on is `lti_course_link_update` (owner setup). A
  * dropped student's removal is `roster_remove_student`, the same removal.
  *
@@ -14,10 +15,10 @@
  * LMS email (always unverified by Classmoji) and the drop proposals. The
  * writes add the registry's mutation rule. Every tool is hidden from Ask
  * Moji (`ASK_MOJI_HIDDEN_TOOLS`) and refused for it in its handler: the
- * roster is LMS data about people. Under View as (a token minted while a
- * platform admin views as the user) the reads answer as the web screen does,
- * by the viewed person's own rule (their VIEW rows carry `impersonated_by`),
- * and the writes are refused (`impersonating`).
+ * roster is LMS data about people. None is available under View as (a token
+ * minted while a platform admin views as the user), reads included
+ * (`refuseAgentOrViewAs`, recorded as `impersonating`); the web screen's View
+ * as reads are the way to see it as someone else.
  *
  * Audit: the two reads write a VIEW row (`auditRead`: `LTI_ROSTER` and
  * `LTI_GRADE`, the classroom, with the filters given); the gradebook service
@@ -46,19 +47,14 @@ import type { ClassroomContext } from '../authz/classroomContext.ts';
 import { noteServiceAudit, serviceActor } from '../mcp/audit.ts';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
-import {
-  OWNER_TEACHER,
-  ok,
-  refuseAgent,
-  refuseAgentOrViewAs,
-  requireClassroomCtx,
-} from './shared.ts';
+import { OWNER_TEACHER, ok, refuseAgentOrViewAs, requireClassroomCtx } from './shared.ts';
 
 /**
  * A refusal of the gradebook service as the caller's error. A row or link of
  * another classroom answers exactly like a missing one, recorded as
- * `other_classroom`; a link that does not sync is refused as `feature_off`;
- * a match of the caller's own account as `self`.
+ * `other_classroom`; a link that does not sync, or a column made again with
+ * gradebook sync off, is refused as `feature_off`; a match of the caller's
+ * own account as `self`.
  */
 export function gradebookToolError(error: unknown): unknown {
   if (!(error instanceof LtiGradebookRefusal)) return error;
@@ -75,6 +71,10 @@ export function gradebookToolError(error: unknown): unknown {
       return new ToolError('forbidden', error.message, 'LTI_NOT_SYNCING', undefined, {
         refusal: 'feature_off',
       });
+    case 'gradebook_off':
+      return new ToolError('forbidden', error.message, 'GRADEBOOK_SYNC_OFF', undefined, {
+        refusal: 'feature_off',
+      });
     case 'self':
       return new ToolError('forbidden', error.message, 'SELF', undefined, { refusal: 'self' });
     default:
@@ -83,18 +83,15 @@ export function gradebookToolError(error: unknown): unknown {
 }
 
 /**
- * The gate after the registry's: refused for Ask Moji, and for a write under
- * View as (a read answers as the viewed person), then the caller's accepted
- * OWNER or TEACHER membership (a pending invite is refused, recorded as the
- * role the registry read).
+ * The gate after the registry's: refused for Ask Moji and under View as,
+ * then the caller's accepted OWNER or TEACHER membership (a pending invite is
+ * refused, recorded as the role the registry read).
  */
 async function staffViewer(
-  ctx: ToolContext,
-  { write }: { write: boolean }
+  ctx: ToolContext
 ): Promise<{ classroom: ClassroomContext; viewer: RosterViewer }> {
   const classroom = requireClassroomCtx(ctx);
-  if (write) refuseAgentOrViewAs(ctx);
-  else refuseAgent(ctx);
+  refuseAgentOrViewAs(ctx);
   const viewer = await rosterViewer({
     classroomId: classroom.classroomId,
     userId: ctx.viewer.userId,
@@ -169,7 +166,7 @@ export const ltiRosterListTool: ToolDefinition<RosterListArgs> = {
     limit: limitArg,
   },
   handler: async (args, ctx) => {
-    const { classroom, viewer } = await staffViewer(ctx, { write: false });
+    const { classroom, viewer } = await staffViewer(ctx);
     const [links, page] = await Promise.all([
       courseLinksForStaff(classroom.classroomId),
       rosterForStaff({
@@ -202,14 +199,13 @@ export const ltiGradeSyncStatusTool: ToolDefinition<SyncStatusArgs> = {
     'students: the assignment or page, the student, where it goes (item: a learner launched ' +
     'it in the LMS; column: a gradebook column Classmoji made; column_gone: removed in ' +
     'Canvas, nothing is sent to it), the last score sent (out of 100, null for a cleared ' +
-    'score) and when it was computed, the last score the LMS refused and when (not sent ' +
-    'again until the score changes, the learner launches the item, or a week passes; ' +
-    'refused_reason unpublished: the Canvas assignment is not published), and the deadline ' +
-    'last handled for missing work. refused_only: only targets with a refusal. ' +
-    'removed_columns: columns removed in Canvas (id, course link, assignment); restoring ' +
-    'one in Canvas (Settings, Restore Deleted Items, or the course /undelete page) brings it ' +
-    'back at the next sync, ' +
-    'or lti_course_sync remake_column_ids makes a new one. Owner and teachers.',
+    'score) and when it was computed, the last score the LMS refused and when (sent again ' +
+    'until the LMS accepts it; refused_reason unpublished: the LMS assignment is not ' +
+    'published), and the deadline last handled for missing work. refused_only: only targets ' +
+    'with a refusal. removed_columns, on the first page: columns removed in Canvas (id, ' +
+    'course link, assignment); one restored in Canvas (Settings, Restore Deleted Items, or ' +
+    'the course /undelete page) is found again by a course sync, or lti_course_sync ' +
+    'remake_column_ids makes a new one. Owner and teachers.',
   scope: 'read',
   roles: OWNER_TEACHER,
   annotations: { openWorld: false },
@@ -232,7 +228,7 @@ export const ltiGradeSyncStatusTool: ToolDefinition<SyncStatusArgs> = {
     limit: limitArg,
   },
   handler: async (args, ctx) => {
-    const { classroom, viewer } = await staffViewer(ctx, { write: false });
+    const { classroom, viewer } = await staffViewer(ctx);
     const page = await gradeSyncStatus({
       classroomId: classroom.classroomId,
       viewer,
@@ -276,7 +272,7 @@ export const ltiRosterMatchTool: ToolDefinition<RosterMatchArgs> = {
     user_id: uuidString().optional().describe("With pick: the student's user id"),
   },
   handler: async (args, ctx) => {
-    const { classroom } = await staffViewer(ctx, { write: true });
+    const { classroom } = await staffViewer(ctx);
     if (args.action === 'pick' && !args.user_id) {
       throw new ToolError('invalid_params', 'pick needs user_id.', 'USER_ID_REQUIRED');
     }
@@ -314,9 +310,9 @@ export const ltiCourseSyncTool: ToolDefinition<CourseSyncArgs> = {
     'learners do not sign in with Classmoji accounts, or the link not approved). ' +
     'remake_column_ids: columns removed in Canvas (removed_columns of lti_grade_sync_status) ' +
     'to make again as new columns at a sync started for them, whatever the minute ' +
-    '(columns_remade; requested: false when it did not start, the daily sync makes them). ' +
-    'A column restored in Canvas instead is ' +
-    'found again by the next sync. Owner and teachers.',
+    '(columns_remade; requested: false when it did not start, the daily sync makes them); ' +
+    'refused with gradebook sync off. A column restored in Canvas instead is found again by ' +
+    'the next sync. Owner and teachers.',
   scope: 'write',
   roles: OWNER_TEACHER,
   // Sends matched students' scores to the LMS: what was sent stays there.
@@ -333,7 +329,7 @@ export const ltiCourseSyncTool: ToolDefinition<CourseSyncArgs> = {
       .describe('Removed columns of this course to make again'),
   },
   handler: async (args, ctx) => {
-    const { classroom } = await staffViewer(ctx, { write: true });
+    const { classroom } = await staffViewer(ctx);
     if (args.remake_column_ids) {
       try {
         const { remade, syncStarted, audit } = await remakeColumns({
