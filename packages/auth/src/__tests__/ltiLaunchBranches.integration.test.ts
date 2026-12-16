@@ -1363,6 +1363,45 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
     });
   });
 
+  describe('a launch naming a slide deck', () => {
+    it("lands on the deck's viewer; a draft or another class's deck, on the class home", async () => {
+      const { i, classroom } = await course({ subs: ['deck-learner'] });
+      const slug = classroom.slug;
+      const deck = async (classroom_id: string, key: string, is_draft: boolean) =>
+        db.slide.create({
+          data: {
+            classroom_id,
+            title: `Deck ${key}`,
+            slug: key,
+            content_path: `slides/${key}`,
+            created_by: owner.id,
+            is_draft,
+          },
+        });
+      const published = await deck(classroom.id, 'deck-week-1', false);
+      const draft = await deck(classroom.id, 'deck-draft', true);
+      const elsewhere = await h.createClassroom(owner.id);
+      await deck(elsewhere.id, 'deck-elsewhere', false);
+      const viewer = (id: string) =>
+        `${new URL(process.env.SLIDES_URL || 'http://localhost:6500').origin}/${id}`;
+
+      const learner = (custom: Record<string, string>) =>
+        h.launch(new Jar(), i, { sub: 'deck-learner', custom });
+      expect(where(await learner({ deck: 'deck-week-1' }))).toBe(viewer(published.id));
+      expect(where(await learner({ deck: 'deck-draft' }))).toBe(`/student/${slug}`);
+      expect(where(await learner({ deck: 'deck-elsewhere' }))).toBe(`/student/${slug}`);
+
+      // Staff: the deck, drafts included; another class's deck, the dashboard.
+      const ownerJar = new Jar();
+      await h.signIn(ownerJar, owner.id);
+      const staff = (custom: Record<string, string>) =>
+        h.launch(ownerJar, i, { sub: 'deck-staff', roles: instructor, custom });
+      expect(where(await staff({ deck: 'deck-draft' }))).toBe(viewer(draft.id));
+      expect(where(await staff({ deck: 'deck-week-1' }))).toBe(viewer(published.id));
+      expect(where(await staff({ deck: 'deck-elsewhere' }))).toBe(`/admin/${slug}/dashboard`);
+    });
+  });
+
   describe('where a staff launch lands', () => {
     it('on the named item in the caller’s own section, drafts included', async () => {
       const { i, classroom } = await course();

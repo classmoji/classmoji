@@ -150,6 +150,8 @@ export interface LaunchClaims {
   resourceLinkId: string | null;
   custom: {
     page: string | null;
+    /** A slide deck's slug. */
+    deck: string | null;
     assignment: string | null;
     pageId: string | null;
     quizId: string | null;
@@ -281,6 +283,7 @@ export function readLaunchClaims(
     resourceLinkId,
     custom: {
       page: customText('page'),
+      deck: customText('deck'),
       assignment: customText('assignment'),
       pageId: customText('page_id'),
       quizId: customText('quiz_id'),
@@ -302,7 +305,8 @@ export function readLaunchClaims(
 // ─── Deep linking ─────────────────────────────────────────────────────────────
 
 /** The deep linking settings claim (LTI Deep Linking 2.0). */
-export const DEEP_LINKING_SETTINGS = 'https://purl.imsglobal.org/spec/lti-dl/claim/deep_linking_settings';
+export const DEEP_LINKING_SETTINGS =
+  'https://purl.imsglobal.org/spec/lti-dl/claim/deep_linking_settings';
 
 /** The longest `data` a deep linking request may carry (echoed back unchanged). */
 export const DEEP_LINK_DATA_MAX = 4096;
@@ -372,7 +376,9 @@ export function readDeepLinkingClaims(
   const returnUrl = typeof rawReturn === 'string' && rawReturn.length <= 2048 ? rawReturn : null;
   const returnHost = hostOf(returnUrl);
   if (!returnUrl || !returnHost) return { refused: 'bad_settings' };
-  const acceptTypes = Array.isArray(settings.accept_types) ? settings.accept_types.slice(0, 20) : [];
+  const acceptTypes = Array.isArray(settings.accept_types)
+    ? settings.accept_types.slice(0, 20)
+    : [];
   if (!acceptTypes.includes('ltiResourceLink')) return { refused: 'bad_settings' };
   let data: string | null = null;
   if (settings.data !== undefined && settings.data !== null) {

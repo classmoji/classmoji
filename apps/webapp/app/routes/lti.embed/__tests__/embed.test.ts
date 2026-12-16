@@ -67,7 +67,7 @@ beforeEach(() => {
   vi.unstubAllEnvs();
   vi.stubEnv('SLIDES_URL', 'https://slides.classmoji.test/');
   mocks.getAuthSession.mockResolvedValue({ userId: 'learner-1', confined: CONFINED });
-  mocks.resolveEmbedItem.mockResolvedValue({ path: '/student/course-x/pages/page-1' });
+  mocks.resolveEmbedItem.mockResolvedValue('/student/course-x/pages/page-1');
 });
 
 describe('a launch session of the plugin’s course link', () => {
@@ -83,7 +83,7 @@ describe('a launch session of the plugin’s course link', () => {
   });
 
   it('goes to the deck on the slides app', async () => {
-    mocks.resolveEmbedItem.mockResolvedValue({ slideId: 'slide-1' });
+    mocks.resolveEmbedItem.mockResolvedValue('https://slides.classmoji.test/slide-1');
     const res = await load('link=link-x&deck=week-1');
     expect(mocks.resolveEmbedItem).toHaveBeenCalledWith(CONFINED, { page: null, deck: 'week-1' });
     expect(res.headers.get('Location')).toBe('https://slides.classmoji.test/slide-1');

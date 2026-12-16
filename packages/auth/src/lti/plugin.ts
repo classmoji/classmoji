@@ -167,10 +167,7 @@ export async function setConfinedSessionCookies(
     sessionToken.name,
     token,
     ctx.context.secret,
-    launchSessionCookieAttributes(
-      sessionToken.attributes as Record<string, unknown>,
-      mode
-    ) as never
+    launchSessionCookieAttributes(sessionToken.attributes as Record<string, unknown>, mode) as never
   );
   await ctx.setSignedCookie(
     dontRememberToken.name,
@@ -297,6 +294,13 @@ async function recordViewerRefusal(
 }
 
 /**
+ * Whether a launch may send the browser to `path`: a path on this site, or a
+ * deck's viewer on the slides app (`isDeckLanding`).
+ */
+const landingAllowed = (path: string) =>
+  isSafeRelativePath(path, 2048) || ltiLaunch.isDeckLanding(path);
+
+/**
  * Opens a learner launch: enrols them and replaces any session the browser
  * holds with a confined one (`openLaunch`), then sends the browser to the item.
  * In a Classmoji-accounts classroom a full session the browser already holds
@@ -323,7 +327,7 @@ async function openForBrowser(
     console.info(`[lti] open refused: ${opened.refused}`);
     return notice(noticeOfRefusal(opened.refused));
   }
-  const path = isSafeRelativePath(opened.path, 2048) ? opened.path : '/';
+  const path = landingAllowed(opened.path) ? opened.path : '/';
   if (opened.sessionId === null) return path;
   // Replaces the browser's session (a launch session through
   // `endLaunchSessions`).
@@ -378,7 +382,7 @@ async function staffLanding(
     ? await findClassroomRole({ userId, classroomId: link.classroomId, acceptedOnly: true })
     : null;
   const path = await ltiLaunch.staffLaunchPath(link, claims, { role });
-  return isSafeRelativePath(path) ? path : `/student/${encodeURIComponent(link.classroomSlug)}`;
+  return landingAllowed(path) ? path : `/student/${encodeURIComponent(link.classroomSlug)}`;
 }
 
 /** Sets (or, with null, clears) the link state's cookie. */
@@ -479,7 +483,9 @@ async function linkOpened(
     return ctx.json({ redirect });
   }
   await setConfinedSessionCookies(ctx, token);
-  return ctx.json({ redirect: isSafeRelativePath(opened.path, 2048) ? opened.path : '/' });
+  return ctx.json({
+    redirect: landingAllowed(opened.path) ? opened.path : '/',
+  });
 }
 
 const linkBody = z.object({ state: z.string().max(100) });

@@ -411,21 +411,8 @@ const approvedLinkFor = (
 
 // ─── Where a launch leads ─────────────────────────────────────────────────────
 
-export type NoticeReason =
-  | 'not_set_up'
-  | 'class_not_open'
-  | 'ask_instructor'
-  | 'viewing_as'
-  | 'proven'
-  | 'bind_waiting'
-  | 'expired'
-  | 'lms_unreachable'
-  | 'busy'
-  | 'refused'
-  | 'staff_account'
-  | 'reported'
-  | 'not_joined'
-  | 'signed_in_as_other';
+import type { LtiNoticeReason } from '@classmoji/utils/lti-notices';
+export type NoticeReason = LtiNoticeReason;
 
 /** Who the browser is, as the continue step sees it. */
 export interface LaunchViewer {
@@ -1701,12 +1688,41 @@ async function recordGradeTarget(
 /** The item a learner launch opened: the assignment or page its path names. */
 export type LaunchItem = { assignmentId: string } | { pageId: string };
 
+/** The slides app's origin (`SLIDES_URL`). */
+const slidesOrigin = () => new URL(process.env.SLIDES_URL || 'http://localhost:6500').origin;
+
+/** A deck's viewer on the slides app: where a launch or plugin item naming it lands. */
+export const deckLandingUrl = (slideId: string) =>
+  `${slidesOrigin()}/${encodeURIComponent(slideId)}`;
+
+const DECK_PATH_RE = /^\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Whether `value` is a deck's viewer address (`deckLandingUrl`) and nothing else. */
+export function isDeckLanding(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      url.origin === slidesOrigin() &&
+      DECK_PATH_RE.test(url.pathname) &&
+      !url.search &&
+      !url.hash &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Where a learner launch lands (`path`): the item named by the launch's custom
  * fields when it is in the bound classroom and open to students, else the
- * class home. `item` is the row it opened (the assignment, a quiz's own
- * assignment for a quiz, or the page), null for the class home. Only ids of
- * rows resolved in the classroom reach the path; the classroom is the course
+ * class home. A page (`page` slug or `page_id`) comes first, then a deck
+ * (`deck` slug: its viewer on the slides app, `deckLandingUrl`), then an
+ * assignment (`assignment` slug) or a quiz (`quiz_id`). `item` is the row it
+ * opened (the assignment, a quiz's own assignment for a quiz, or the page),
+ * null for a deck and the class home: neither has a grade. Only ids of rows
+ * resolved in the classroom reach the path; the classroom is the course
  * link's, never `custom`'s.
  */
 export async function resolveItem(
@@ -1717,7 +1733,7 @@ export async function resolveItem(
   const classroomId = link.classroom_id;
   const base = `/student/${encodeURIComponent(link.classroom.slug)}`;
   const home = { path: base, item: null };
-  const { page, pageId, assignment, quizId } = claims.custom;
+  const { page, pageId, deck, assignment, quizId } = claims.custom;
 
   if (page || pageId) {
     const row = await db.page.findFirst({
@@ -1729,6 +1745,13 @@ export async function resolveItem(
       select: { id: true },
     });
     if (row) return { path: `${base}/pages/${row.id}`, item: { pageId: row.id } };
+  }
+  if (deck) {
+    const row = await db.slide.findFirst({
+      where: { classroom_id: classroomId, slug: deck, is_draft: false },
+      select: { id: true },
+    });
+    if (row) return { path: deckLandingUrl(row.id), item: null };
   }
   if (!assignment && !quizId) return home;
   const now = new Date();
@@ -1769,32 +1792,34 @@ export async function resolveItem(
 
 /**
  * Where a plugin item sends a confined session of its course link
- * (`/lti/embed`): the page its `page` slug names, as an LTI item's would
- * (`resolveItem`), or the deck its `deck` slug names (published, on the slides
- * app), in the session's own classroom; else that classroom's home. The slugs
- * are looked up only in that classroom, and only ids of rows found there
- * reach the answer.
+ * (`/lti/embed`): the page its `page` slug names, or else the deck its `deck`
+ * slug names, as an LTI item's would (`resolveItem`), in the session's own
+ * classroom; else that classroom's home. The slugs are looked up only in that
+ * classroom, and only ids of rows found there reach the answer.
  */
 export async function resolveEmbedItem(
   confined: { classroomId: string; classroomSlug: string },
   item: { page: string | null; deck: string | null },
   db: Db | Tx = getPrisma()
-): Promise<{ path: string } | { slideId: string }> {
-  const link = { classroom_id: confined.classroomId, classroom: { slug: confined.classroomSlug } };
-  if (item.deck && !item.page) {
-    const deck = await db.slide.findFirst({
-      where: { classroom_id: confined.classroomId, slug: item.deck, is_draft: false },
-      select: { id: true },
-    });
-    if (deck) return { slideId: deck.id };
-    return { path: `/student/${encodeURIComponent(confined.classroomSlug)}` };
-  }
+): Promise<string> {
+  const link = {
+    classroom_id: confined.classroomId,
+    classroom: { slug: confined.classroomSlug },
+  };
   const { path } = await resolveItem(
     link,
-    { custom: { page: item.page, pageId: null, assignment: null, quizId: null } },
+    {
+      custom: {
+        page: item.page,
+        deck: item.deck,
+        pageId: null,
+        assignment: null,
+        quizId: null,
+      },
+    },
     db
   );
-  return { path };
+  return path;
 }
 
 /** The section of the app each staff role works in. */
@@ -1802,22 +1827,30 @@ const STAFF_SECTIONS = { OWNER: 'admin', TEACHER: 'teacher', ASSISTANT: 'assista
 
 /**
  * The item a staff launch names, as the subpath of a classroom screen
- * (`pages/<id>`, `quizzes/<id>`, `assignments/<id>`), or null. Staff see
- * drafts and unpublished work, so nothing here asks whether students can open
- * it yet; the row must still be in the course link's classroom.
+ * (`pages/<id>`, `quizzes/<id>`, `assignments/<id>`), or a deck's viewer
+ * (`{ deck }`), or null; in `resolveItem`'s order. Staff see drafts and
+ * unpublished work, so nothing here asks whether students can open it yet;
+ * the row must still be in the course link's classroom.
  */
 async function staffItemSubpath(
   classroomId: string,
   claims: Pick<LaunchClaims, 'custom'>,
   db: Db
-): Promise<string | null> {
-  const { page, pageId, assignment, quizId } = claims.custom;
+): Promise<string | { deck: string } | null> {
+  const { page, pageId, deck, assignment, quizId } = claims.custom;
   if (page || pageId) {
     const row = await db.page.findFirst({
       where: { classroom_id: classroomId, ...(pageId ? { id: pageId } : { slug: page! }) },
       select: { id: true },
     });
     if (row) return `pages/${row.id}`;
+  }
+  if (deck) {
+    const row = await db.slide.findFirst({
+      where: { classroom_id: classroomId, slug: deck },
+      select: { id: true },
+    });
+    if (row) return { deck: deckLandingUrl(row.id) };
   }
   if (assignment) {
     // The slug is nullable and not unique: only exactly one match counts.
@@ -1850,7 +1883,8 @@ async function staffItemSubpath(
  * classroom (null when they hold none), so a user who is staff and STUDENT
  * there lands the same way every time.
  *
- * - A staff role: the item in that role's own section, else its dashboard.
+ * - A staff role: the item in that role's own section (a deck: its viewer),
+ *   else its dashboard.
  * - STUDENT: the learner's landing (`resolveItem`), under the learner's rules.
  * - No role: the class's student home, whose gate refuses them; nothing is
  *   looked up for them, so no draft or hidden item's id reaches them.
@@ -1869,6 +1903,7 @@ export async function staffLaunchPath(
   }
   if (role === 'OWNER' || role === 'TEACHER' || role === 'ASSISTANT') {
     const sub = await staffItemSubpath(link.classroomId, claims, db);
+    if (sub && typeof sub === 'object') return sub.deck;
     return `/${STAFF_SECTIONS[role]}/${slug}/${sub ?? 'dashboard'}`;
   }
   return `/student/${slug}`;

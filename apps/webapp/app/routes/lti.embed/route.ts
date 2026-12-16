@@ -134,14 +134,10 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
   const confined = authData?.confined ?? null;
 
   if (confined && link && confined.courseLinkId === link) {
-    const target = await ltiLaunch.resolveEmbedItem(confined, {
+    const location = await ltiLaunch.resolveEmbedItem(confined, {
       page: param(url, 'page', 200),
       deck: param(url, 'deck', 200),
     });
-    const location =
-      'slideId' in target
-        ? `${(process.env.SLIDES_URL || 'http://localhost:6500').replace(/\/+$/, '')}/${encodeURIComponent(target.slideId)}`
-        : target.path;
     throw redirect(location, { headers: HEADERS });
   }
 
