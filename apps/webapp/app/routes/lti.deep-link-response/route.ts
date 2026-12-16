@@ -9,46 +9,46 @@
  * picks are looked up in that class only; the state is then used up.
  *
  * A request made in a top-level window is answered at once: the signed
- * response, posted to the request's own return URL, and one audit row (a
- * change: `LTI_CONNECTION` on the course link, ids and counts). A request made
- * inside the LMS page's frame stores the picks for the frame's own state, and
- * the frame's "Finish" posts them (/lti/deep-link-finish), since the LMS reads
- * the response only inside its own frame.
+ * response, posted to the request's own return URL, and one audit row
+ * (`respond`). A request made inside the LMS page's frame stores the picks
+ * for the frame's own state, and the frame's "Finish" posts them
+ * (/lti/deep-link-finish), since the LMS reads the response only inside its
+ * own frame.
  */
 
 import { redirect, type ActionFunctionArgs } from 'react-router';
-import {
-  deepLinkResponsePage,
-  noticePage,
-  sameOriginPost,
-  ticketBinding,
-} from '@classmoji/auth/lti';
+import { noticePage, sameOriginPost, ticketBinding } from '@classmoji/auth/lti';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
 import * as ltiDeepLink from '@classmoji/services/lti-deep-link';
-import { addClassroomAuditLog } from '~/utils/helpers';
-import { deepLinkGate } from '../lti.deep-link/gate.server';
-import { readPicks, responseAuditData, signResponse } from '../lti.deep-link/respond.server';
+import { DEEP_LINK_REFUSAL_TEXT, deepLinkGate } from '../lti.deep-link/gate.server';
+import { pickIds, readPicks, respond } from '../lti.deep-link/respond.server';
 
-const notice = (reason: 'expired' | 'refused' | 'not_set_up') =>
-  redirect(`/lti/notice?reason=${reason}`);
+/** A notice in this (top-level) window. */
+const say = (notice: { reason: string } | { text: string }) =>
+  noticePage({ ...notice, frameSources: [] });
 
-export const loader = () => notice('expired');
+export const loader = () => redirect('/lti/notice?reason=expired');
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  if (!sameOriginPost(request)) return notice('refused');
+  if (!sameOriginPost(request)) return say({ reason: 'deep_link_refused' });
   const form = await request.formData();
   const stateId = form.get('state');
-  if (typeof stateId !== 'string') return notice('expired');
+  if (typeof stateId !== 'string') return say({ reason: 'expired' });
   const binding = ticketBinding(request);
-  const state = await ltiLaunch.readState<ltiDeepLink.DeepLinkState>('deep-link', stateId, binding, {
-    consume: false,
-  });
-  if (!state) return notice('expired');
+  const state = await ltiLaunch.readState<ltiDeepLink.DeepLinkState>(
+    'deep-link',
+    stateId,
+    binding,
+    {
+      consume: false,
+    }
+  );
+  if (!state) return say({ reason: 'expired' });
 
   const gate = await deepLinkGate(request, state.classroomId);
-  if (!gate.ok) return notice(gate.reason === 'signed_out' ? 'expired' : 'refused');
+  if (!gate.ok) return say({ text: DEEP_LINK_REFUSAL_TEXT[gate.reason] });
   const target = await ltiDeepLink.deepLinkTarget(state.claims);
-  if (!target || target.linkId !== state.linkId) return notice('not_set_up');
+  if (!target || target.linkId !== state.linkId) return say({ reason: 'deep_link_not_set_up' });
 
   const picked = await ltiDeepLink.resolvePicks(
     state.classroomId,
@@ -56,19 +56,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     state.claims.acceptMultiple
   );
   if ('refused' in picked) {
-    return redirect(
-      `/lti/deep-link?state=${encodeURIComponent(stateId)}&error=${picked.refused}`
-    );
+    return redirect(`/lti/deep-link?state=${encodeURIComponent(stateId)}&error=${picked.refused}`);
   }
   // Used once from here.
-  if (!(await ltiLaunch.readState('deep-link', stateId, binding, { consume: true }))) {
-    return notice('expired');
+  if (
+    !(await ltiLaunch.readState('deep-link', stateId, binding, {
+      consume: true,
+    }))
+  ) {
+    return say({ reason: 'expired' });
   }
 
   if (state.frameStateId) {
     const picks: ltiDeepLink.DeepLinkPicks = {
-      pageIds: picked.pages.map(page => page.id),
-      quizIds: picked.quizzes.map(quiz => quiz.id),
+      ...pickIds(picked),
       userId: gate.userId,
       role: gate.role,
     };
@@ -80,23 +81,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       state.frameStateId,
       ltiLaunch.STATE_TTL_MS
     );
-    return noticePage({
-      text: 'Done. Go back to your LMS and choose Finish.',
-      frameSources: [],
-    });
+    return say({ text: 'Done. Go back to your LMS and choose Finish.' });
   }
-
-  const jwt = await signResponse(state, picked);
-  if (!jwt) return notice('not_set_up');
-  await addClassroomAuditLog({
-    request,
-    classroomId: state.classroomId,
-    userId: gate.userId,
-    role: gate.role,
-    action: 'CREATE',
-    resourceType: 'LTI_CONNECTION',
-    resourceId: state.linkId,
-    metadata: { tool: 'web:lti.deep_link', ...responseAuditData(picked) },
-  });
-  return deepLinkResponsePage({ jwt, returnUrl: state.claims.returnUrl, frameSources: [] });
+  return respond(request, { state, picked, gate, frameSources: [] });
 };

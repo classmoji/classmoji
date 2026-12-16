@@ -1,28 +1,34 @@
 /**
- * LTI Deep Linking: an instructor in the LMS picks Classmoji pages and quizzes
- * of the class their course is linked to, and the LMS gets them back as
- * resource links.
+ * LTI Deep Linking: an instructor in the LMS picks Classmoji pages, slide decks
+ * and quizzes of the class their course is linked to, and the LMS gets them
+ * back as resource links.
  *
  *  - `deepLinkTarget`: where a verified deep linking request may lead. Its
  *    install proven, approved and enabled; its course linked to a class
  *    (approved, not disabled, through that install); its return URL on the
  *    host the install pinned (`returnUrlPinned`). Anything else leads nowhere.
- *  - `deepLinkItems`: what the picker lists (the class's pages, and its quiz
- *    assignments where quizzes show), drafts marked. Only the class's OWNER
- *    and TEACHER reach the picker, and both may see drafts.
+ *  - `deepLinkItems`: what the picker lists (the class's pages and slides,
+ *    and its quiz assignments where quizzes show), drafts marked. Only the
+ *    class's OWNER and TEACHER reach the picker, and both may see drafts.
  *  - `resolvePicks`: the picked ids, looked up in that class only.
  *  - `signDeepLinkResponse`: the `LtiDeepLinkingResponse` JWT, signed with
  *    the tool key, for the request's own platform and deployment.
  *
  * A picked item is an `ltiResourceLink` whose launch URL is the tool's one
- * launch URL and whose custom values name the item (`page_id`, `quiz_id`),
- * which a later launch resolves in the launch's own class (`resolveItem`).
+ * launch URL and whose custom values name the item by slug, as the class
+ * import keeps it, so a copied LMS course bound to a copied class next term
+ * still opens it: `page` (a page's slug), `deck` (a slide's slug) and
+ * `assignment` (a quiz assignment's slug). An item whose slug cannot name it
+ * (a page with none; a quiz assignment whose slug is missing or shared with
+ * another assignment of the class) is named by id instead (`page_id`,
+ * `quiz_id`), which resolves only in that class. A later launch resolves them
+ * in the launch's own class (`resolveItem`).
  */
 
-import { createPrivateKey, randomUUID, sign } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import { platformStamp } from './lti.service.ts';
-import { signingKey } from './ltiAgs.ts';
+import { signingKey, signWithToolKey } from './ltiAgs.ts';
 import { hostOf, type DeepLinkClaims } from './ltiClaims.ts';
 import { findPlatformById, installsFor } from './ltiLaunch.service.ts';
 import { quizzesVisible } from './entitlement.service.ts';
@@ -53,6 +59,7 @@ export interface DeepLinkState extends Record<string, unknown> {
 /** The picks the new tab records for a frame's state (`deep-link-picks`, keyed by its id). */
 export interface DeepLinkPicks extends Record<string, unknown> {
   pageIds: string[];
+  deckIds: string[];
   quizIds: string[];
   /** Who picked them: the response's audit row is theirs. */
   userId: string;
@@ -110,21 +117,44 @@ export interface DeepLinkItem {
   id: string;
   title: string;
   draft: boolean;
+  /** The resource link's custom values that name it (see the module note). */
+  custom: Record<string, string>;
+}
+
+/** The picker's lists. */
+export interface DeepLinkItems {
+  pages: DeepLinkItem[];
+  decks: DeepLinkItem[];
+  quizzes: DeepLinkItem[];
+}
+
+/** The picked ids, by kind. */
+export interface DeepLinkPickIds {
+  pageIds: readonly string[];
+  deckIds: readonly string[];
+  quizIds: readonly string[];
 }
 
 /**
- * What the picker lists for a class: its pages and, where quizzes show, its
- * quiz assignments (by quiz id), drafts and unpublished ones marked `draft`
- * (a learner's launch of one opens the class home until it is published).
+ * What the picker lists for a class: its pages, its slides and, where quizzes
+ * show, its quiz assignments (by quiz id), drafts and unpublished ones marked
+ * `draft` (a learner's launch of one opens the class home until it is
+ * published).
  */
 export async function deepLinkItems(
   classroomId: string,
   db: Db = getPrisma()
-): Promise<{ pages: DeepLinkItem[]; quizzes: DeepLinkItem[] }> {
-  const [pages, showQuizzes] = await Promise.all([
+): Promise<DeepLinkItems> {
+  const [pages, decks, showQuizzes] = await Promise.all([
     db.page.findMany({
       where: { classroom_id: classroomId },
-      select: { id: true, title: true, is_draft: true },
+      select: { id: true, title: true, slug: true, is_draft: true },
+      orderBy: { title: 'asc' },
+      take: 500,
+    }),
+    db.slide.findMany({
+      where: { classroom_id: classroomId },
+      select: { id: true, title: true, slug: true, is_draft: true },
       orderBy: { title: 'asc' },
       take: 500,
     }),
@@ -132,15 +162,51 @@ export async function deepLinkItems(
   ]);
   const quizzes = showQuizzes
     ? await db.assignment.findMany({
-        where: { type: 'QUIZ', quiz_id: { not: null }, module: { classroom_id: classroomId } },
-        select: { quiz_id: true, title: true, is_published: true },
+        where: {
+          type: 'QUIZ',
+          quiz_id: { not: null },
+          module: { classroom_id: classroomId },
+        },
+        select: { quiz_id: true, title: true, slug: true, is_published: true },
         orderBy: { title: 'asc' },
         take: 500,
       })
     : [];
+  // A quiz assignment's slug names it only when no other assignment of the
+  // class has it (`resolveItem` takes exactly one match).
+  const quizSlugs = quizzes.flatMap(q => (q.slug ? [q.slug] : []));
+  const sharing = quizSlugs.length
+    ? await db.assignment.findMany({
+        where: {
+          slug: { in: quizSlugs },
+          module: { classroom_id: classroomId },
+        },
+        select: { slug: true },
+      })
+    : [];
+  const uses = new Map<string, number>();
+  for (const row of sharing) if (row.slug) uses.set(row.slug, (uses.get(row.slug) ?? 0) + 1);
   return {
-    pages: pages.map(p => ({ id: p.id, title: p.title, draft: p.is_draft })),
-    quizzes: quizzes.map(q => ({ id: q.quiz_id!, title: q.title, draft: !q.is_published })),
+    pages: pages.map(p => ({
+      id: p.id,
+      title: p.title,
+      draft: p.is_draft,
+      custom: (p.slug ? { page: p.slug } : { page_id: p.id }) as Record<string, string>,
+    })),
+    decks: decks.map(d => ({
+      id: d.id,
+      title: d.title,
+      draft: d.is_draft,
+      custom: { deck: d.slug },
+    })),
+    quizzes: quizzes.map(q => ({
+      id: q.quiz_id!,
+      title: q.title,
+      draft: !q.is_published,
+      custom: (q.slug && uses.get(q.slug) === 1
+        ? { assignment: q.slug }
+        : { quiz_id: q.quiz_id! }) as Record<string, string>,
+    })),
   };
 }
 
@@ -149,46 +215,39 @@ export type PickRefusal = 'none_picked' | 'too_many' | 'unknown_item';
 /** The picked ids, each found in the class (`deepLinkItems`), in the order given. */
 export async function resolvePicks(
   classroomId: string,
-  picks: { pageIds: readonly string[]; quizIds: readonly string[] },
+  picks: DeepLinkPickIds,
   acceptMultiple: boolean,
   db: Db = getPrisma()
-): Promise<{ pages: DeepLinkItem[]; quizzes: DeepLinkItem[] } | { refused: PickRefusal }> {
+): Promise<DeepLinkItems | { refused: PickRefusal }> {
   const pageIds = [...new Set(picks.pageIds)];
+  const deckIds = [...new Set(picks.deckIds)];
   const quizIds = [...new Set(picks.quizIds)];
-  const count = pageIds.length + quizIds.length;
+  const count = pageIds.length + deckIds.length + quizIds.length;
   if (count === 0) return { refused: 'none_picked' };
   if (count > (acceptMultiple ? DEEP_LINK_MAX_ITEMS : 1)) return { refused: 'too_many' };
   const listed = await deepLinkItems(classroomId, db);
   const pick = (ids: string[], from: DeepLinkItem[]) =>
     ids.map(id => from.find(item => item.id === id) ?? null);
   const pages = pick(pageIds, listed.pages);
+  const decks = pick(deckIds, listed.decks);
   const quizzes = pick(quizIds, listed.quizzes);
-  if (pages.includes(null) || quizzes.includes(null)) return { refused: 'unknown_item' };
-  return { pages: pages as DeepLinkItem[], quizzes: quizzes as DeepLinkItem[] };
+  if ([...pages, ...decks, ...quizzes].includes(null)) return { refused: 'unknown_item' };
+  return {
+    pages: pages as DeepLinkItem[],
+    decks: decks as DeepLinkItem[],
+    quizzes: quizzes as DeepLinkItem[],
+  };
 }
 
 /** The content items for resolved picks: resource links to the tool's launch URL. */
-export function contentItems(
-  picked: { pages: DeepLinkItem[]; quizzes: DeepLinkItem[] },
-  targetLinkUrl: string
-) {
-  return [
-    ...picked.pages.map(page => ({
-      type: 'ltiResourceLink',
-      title: page.title.slice(0, 200),
-      url: targetLinkUrl,
-      custom: { page_id: page.id },
-    })),
-    ...picked.quizzes.map(quiz => ({
-      type: 'ltiResourceLink',
-      title: quiz.title.slice(0, 200),
-      url: targetLinkUrl,
-      custom: { quiz_id: quiz.id },
-    })),
-  ];
+export function contentItems(picked: DeepLinkItems, targetLinkUrl: string) {
+  return [...picked.pages, ...picked.decks, ...picked.quizzes].map(item => ({
+    type: 'ltiResourceLink',
+    title: item.title.slice(0, 200),
+    url: targetLinkUrl,
+    custom: item.custom,
+  }));
 }
-
-const b64url = (value: string | Buffer) => Buffer.from(value).toString('base64url');
 
 /**
  * The `LtiDeepLinkingResponse` JWT for `claims`, signed with the current tool
@@ -215,7 +274,6 @@ export async function signDeepLinkResponse(
   const key = await signingKey(now, db);
   if (!key) return null;
   const iat = Math.floor(now.getTime() / 1000);
-  const header = { alg: 'RS256', typ: 'JWT', kid: key.kid };
   const payload: Record<string, unknown> = {
     iss: claims.clientId,
     aud: platform.issuer,
@@ -229,7 +287,5 @@ export async function signDeepLinkResponse(
     [`${LTI_DL}content_items`]: items,
   };
   if (claims.data !== null) payload[`${LTI_DL}data`] = claims.data;
-  const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
-  const privateKey = createPrivateKey({ key: key.jwk as never, format: 'jwk' });
-  return `${input}.${b64url(sign('RSA-SHA256', Buffer.from(input), privateKey))}`;
+  return signWithToolKey(payload, key);
 }

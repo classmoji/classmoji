@@ -95,6 +95,17 @@ export async function signingKey(
 
 const b64url = (value: string | Buffer) => Buffer.from(value).toString('base64url');
 
+/** A JWT of `payload`, signed RS256 with the tool key `key` (header `kid` names it). */
+export function signWithToolKey(
+  payload: Record<string, unknown>,
+  key: { kid: string; jwk: ToolKeyJwk }
+): string {
+  const header = { alg: 'RS256', typ: 'JWT', kid: key.kid };
+  const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
+  const privateKey = createPrivateKey({ key: key.jwk as never, format: 'jwk' });
+  return `${input}.${b64url(sign('RSA-SHA256', Buffer.from(input), privateKey))}`;
+}
+
 /**
  * The client assertion of a client-credentials token request (RFC 7523, as
  * LTI's security framework asks): RS256, `iss` and `sub` the client ID, `aud`
@@ -112,18 +123,17 @@ export function signClientAssertion({
   now?: Date;
 }): string {
   const iat = Math.floor(now.getTime() / 1000);
-  const header = { alg: 'RS256', typ: 'JWT', kid: key.kid };
-  const payload = {
-    iss: clientId,
-    sub: clientId,
-    aud: tokenUrl,
-    iat,
-    exp: iat + ASSERTION_TTL_S,
-    jti: randomUUID(),
-  };
-  const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
-  const privateKey = createPrivateKey({ key: key.jwk as never, format: 'jwk' });
-  return `${input}.${b64url(sign('RSA-SHA256', Buffer.from(input), privateKey))}`;
+  return signWithToolKey(
+    {
+      iss: clientId,
+      sub: clientId,
+      aud: tokenUrl,
+      iat,
+      exp: iat + ASSERTION_TTL_S,
+      jti: randomUUID(),
+    },
+    key
+  );
 }
 
 // ─── The access token ─────────────────────────────────────────────────────────

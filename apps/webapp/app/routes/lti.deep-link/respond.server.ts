@@ -1,53 +1,106 @@
 /**
  * The deep linking response's shared steps, for the tab's response route and
  * the frame's finish route: reading the picks from the picker's form, and
- * turning resolved picks into the signed response.
+ * answering the LMS with the signed response for resolved picks (one audit
+ * row for the person who picked).
  */
 
+import { deepLinkResponsePage, noticePage } from '@classmoji/auth/lti';
 import * as ltiDeepLink from '@classmoji/services/lti-deep-link';
 import { ltiToolUrls } from '@classmoji/services/lti';
+import { addClassroomAuditLog } from '~/utils/helpers';
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** The picked page and quiz ids of the picker's form (`page`, `quiz`, or one `pick`). */
-export function readPicks(form: FormData): { pageIds: string[]; quizIds: string[] } {
+/** The picker's form names, by kind. */
+const PICK_NAMES = {
+  page: 'pageIds',
+  deck: 'deckIds',
+  quiz: 'quizIds',
+} as const;
+
+/** The picked ids of the picker's form (`page`, `deck`, `quiz`, or one `pick` of `kind:id`). */
+export function readPicks(form: FormData): ltiDeepLink.DeepLinkPickIds {
   const ids = (name: string) =>
     form
       .getAll(name)
       .slice(0, ltiDeepLink.DEEP_LINK_MAX_ITEMS + 1)
       .filter((value): value is string => typeof value === 'string' && ID_RE.test(value));
-  const pageIds = ids('page');
-  const quizIds = ids('quiz');
+  const picks = {
+    pageIds: ids('page'),
+    deckIds: ids('deck'),
+    quizIds: ids('quiz'),
+  };
   const one = form.get('pick');
   if (typeof one === 'string') {
     const [kind, id] = one.split(':');
-    if (id && ID_RE.test(id)) {
-      if (kind === 'page') pageIds.push(id);
-      if (kind === 'quiz') quizIds.push(id);
-    }
+    const into = PICK_NAMES[kind as keyof typeof PICK_NAMES];
+    if (into && id && ID_RE.test(id)) picks[into].push(id);
   }
-  return { pageIds, quizIds };
+  return picks;
 }
 
-/** The signed response for resolved picks, or null when it cannot be signed. */
-export async function signResponse(
-  state: ltiDeepLink.DeepLinkState,
-  picked: { pages: ltiDeepLink.DeepLinkItem[]; quizzes: ltiDeepLink.DeepLinkItem[] }
-): Promise<string | null> {
+/** The ids of resolved picks, as the frame's stored picks keep them. */
+export const pickIds = (
+  picked: ltiDeepLink.DeepLinkItems
+): { pageIds: string[]; deckIds: string[]; quizIds: string[] } => ({
+  pageIds: picked.pages.map(item => item.id),
+  deckIds: picked.decks.map(item => item.id),
+  quizIds: picked.quizzes.map(item => item.id),
+});
+
+/**
+ * The LMS's answer for resolved picks: the signed response posted to the
+ * request's own return URL (framed by `frameSources`), after one audit row (a
+ * change: `LTI_CONNECTION` on the course link, ids and counts). A notice when
+ * no tool key can sign or the platform changed since the request.
+ */
+export async function respond(
+  request: Request,
+  {
+    state,
+    picked,
+    gate,
+    frameSources,
+  }: {
+    state: ltiDeepLink.DeepLinkState;
+    picked: ltiDeepLink.DeepLinkItems;
+    gate: { userId: string; role: 'OWNER' | 'TEACHER' };
+    frameSources: readonly string[];
+  }
+): Promise<Response> {
   const urls = ltiToolUrls();
-  if (!urls) return null;
-  return ltiDeepLink.signDeepLinkResponse({
-    claims: state.claims,
-    items: ltiDeepLink.contentItems(picked, urls.targetLinkUrl),
+  const jwt = urls
+    ? await ltiDeepLink.signDeepLinkResponse({
+        claims: state.claims,
+        items: ltiDeepLink.contentItems(picked, urls.targetLinkUrl),
+      })
+    : null;
+  if (!jwt) {
+    return noticePage({
+      text: "Classmoji couldn't sign its answer to your LMS. Add the items again from your LMS.",
+      frameSources,
+    });
+  }
+  await addClassroomAuditLog({
+    request,
+    classroomId: state.classroomId,
+    userId: gate.userId,
+    role: gate.role,
+    action: 'CREATE',
+    resourceType: 'LTI_CONNECTION',
+    resourceId: state.linkId,
+    metadata: {
+      tool: 'web:lti.deep_link',
+      items: picked.pages.length + picked.decks.length + picked.quizzes.length,
+      page_ids: picked.pages.map(item => item.id),
+      deck_ids: picked.decks.map(item => item.id),
+      quiz_ids: picked.quizzes.map(item => item.id),
+    },
+  });
+  return deepLinkResponsePage({
+    jwt,
+    returnUrl: state.claims.returnUrl,
+    frameSources,
   });
 }
-
-/** The response's audit data: ids and counts only. */
-export const responseAuditData = (picked: {
-  pages: ltiDeepLink.DeepLinkItem[];
-  quizzes: ltiDeepLink.DeepLinkItem[];
-}) => ({
-  items: picked.pages.length + picked.quizzes.length,
-  page_ids: picked.pages.map(p => p.id),
-  quiz_ids: picked.quizzes.map(q => q.id),
-});

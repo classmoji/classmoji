@@ -414,6 +414,9 @@ const WRITER_IN: Record<string, string> = {
   'admin.$class.settings.content#saveLiveEditing':
     'apps/webapp/app/routes/admin.$class.settings.content/liveEditing.server.ts',
   '_user.select-organization#*': 'apps/webapp/app/utils/joinGitOrganization.server.ts',
+  // Both deep linking answers write their row in the shared response step.
+  'lti.deep-link-response#*': 'apps/webapp/app/routes/lti.deep-link/respond.server.ts',
+  'lti.deep-link-finish#*': 'apps/webapp/app/routes/lti.deep-link/respond.server.ts',
   'admin.$class.repos#calculateContributions': 'apps/webapp/app/utils/repoContributions.server.ts',
   'admin.$class.repos_.$title#calculateContributions':
     'apps/webapp/app/utils/repoContributions.server.ts',

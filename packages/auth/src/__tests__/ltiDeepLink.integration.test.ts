@@ -9,7 +9,9 @@
  *    cookie; inside the LMS page's frame it offers a new tab plus "Finish",
  *    keeping the frame's own state, and the new tab gets the picker's state
  *    (naming the frame's);
- *  - the picks are looked up in the request's class only;
+ *  - the picks (pages, slide decks, quiz assignments) are looked up in the
+ *    request's class only, and each item names its target by slug where it
+ *    has one;
  *  - the response JWT is signed with the tool key, for the request's own
  *    platform and deployment, echoing its `data`.
  *
@@ -32,6 +34,15 @@ vi.mock('@classmoji/services/lti-fetch', async importOriginal => ({
   }),
 }));
 
+// Quizzes show in the picker here (the classroom's plan and the quiz runtime
+// are outside this test).
+vi.mock('../../../services/src/classmoji/entitlement.service.ts', async importOriginal => ({
+  ...(await importOriginal<
+    typeof import('../../../services/src/classmoji/entitlement.service.ts')
+  >()),
+  quizzesVisible: vi.fn(async () => true),
+}));
+
 const TENANT = 'school.instructure.com';
 const DL = 'https://purl.imsglobal.org/spec/lti-dl/claim/';
 const LTI = 'https://purl.imsglobal.org/spec/lti/claim/';
@@ -49,6 +60,8 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
   let otherClassroomId: string;
   let linkId: string;
   const pages: Record<string, string> = {};
+  const decks: Record<string, string> = {};
+  const quizzes: Record<string, string> = {};
 
   afterAll(() => h.cleanup());
   beforeAll(async () => {
@@ -72,21 +85,66 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     linkId = link.id;
     const other = await h.createClassroom(owner.id);
     otherClassroomId = other.id;
-    for (const [key, classroom_id, is_draft] of [
-      ['published', classroomId, false],
-      ['draft', classroomId, true],
-      ['elsewhere', otherClassroomId, false],
+    for (const [key, classroom_id, is_draft, slug] of [
+      ['published', classroomId, false, null],
+      ['draft', classroomId, true, null],
+      ['slugged', classroomId, false, 'week-1-notes'],
+      ['elsewhere', otherClassroomId, false, null],
     ] as const) {
       const page = await db.page.create({
         data: {
           classroom_id,
           title: `Page ${key}`,
+          slug,
           content_path: `pages/${key}`,
           created_by: owner.id,
           is_draft,
         },
       });
       pages[key] = page.id;
+    }
+    for (const [key, classroom_id, is_draft] of [
+      ['published', classroomId, false],
+      ['draft', classroomId, true],
+      ['elsewhere', otherClassroomId, false],
+    ] as const) {
+      const deck = await db.slide.create({
+        data: {
+          classroom_id,
+          title: `Deck ${key}`,
+          slug: `deck-${key}`,
+          content_path: `slides/deck-${key}`,
+          created_by: owner.id,
+          is_draft,
+        },
+      });
+      decks[key] = deck.id;
+    }
+    // Quiz assignments: one whose slug is the class's only, two sharing one
+    // (named by quiz id), one in the other class.
+    for (const [key, classroom_id, slug] of [
+      ['unique', classroomId, 'quiz-one'],
+      ['shared-a', classroomId, 'quiz-twin'],
+      ['shared-b', classroomId, 'quiz-twin'],
+      ['elsewhere', otherClassroomId, 'quiz-one'],
+    ] as const) {
+      const module = await db.module.create({
+        data: { classroom_id, title: `Module ${key}` },
+      });
+      const quiz = await db.quiz.create({
+        data: { classroom_id, name: `Quiz ${key}`, rubric_prompt: 'r' },
+      });
+      await db.assignment.create({
+        data: {
+          module_id: module.id,
+          type: 'QUIZ',
+          quiz_id: quiz.id,
+          title: `Quiz ${key}`,
+          slug,
+          is_published: true,
+        },
+      });
+      quizzes[key] = quiz.id;
     }
     if (!(await signingKey())) await toolKeys.createToolKey();
   });
@@ -157,28 +215,45 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
       claims: { returnUrl: RETURN_URL, acceptMultiple: true, data: 'opaque-1' },
     });
     expect(state!.frameStateId).toBeUndefined();
-    expect(await launch.readState('deep-link', stateId, 'x'.repeat(43), { consume: false })).toBeNull();
+    expect(
+      await launch.readState('deep-link', stateId, 'x'.repeat(43), { consume: false })
+    ).toBeNull();
   });
 
   it("refuses a Learner's request, and leads nowhere for an unlinked course or a return URL off the pinned host", async () => {
     expect(where((await deepLinkLaunch({ roles: [ROLE('Learner')] })).response)).toBe(
-      '/lti/notice?reason=refused'
+      '/lti/notice?reason=deep_link_learner'
     );
     expect(where((await deepLinkLaunch({ contextId: 'canvas-unlinked' })).response)).toBe(
-      '/lti/notice?reason=not_set_up'
+      '/lti/notice?reason=deep_link_not_set_up'
     );
     expect(
       where(
-        (await deepLinkLaunch({ returnUrl: 'https://other.instructure.com/courses/1/dl' }))
-          .response
+        (await deepLinkLaunch({ returnUrl: 'https://other.instructure.com/courses/1/dl' })).response
       )
-    ).toBe('/lti/notice?reason=not_set_up');
+    ).toBe('/lti/notice?reason=deep_link_not_set_up');
     expect(where((await deepLinkLaunch({ acceptTypes: ['file'] })).response)).toBe(
-      '/lti/notice?reason=refused'
+      '/lti/notice?reason=deep_link_unsupported'
     );
     expect(where((await deepLinkLaunch({ data: { not: 'a string' } })).response)).toBe(
-      '/lti/notice?reason=refused'
+      '/lti/notice?reason=deep_link_unsupported'
     );
+  });
+
+  it("inside the frame, a refusal is a notice the platform's frame shows", async () => {
+    const framed = { 'sec-fetch-dest': 'iframe' };
+    for (const [o, title] of [
+      [{ roles: [ROLE('Learner')] }, 'Only instructors add items'],
+      [{ contextId: 'canvas-unlinked' }, 'This course isn&#39;t linked to a class'],
+    ] as [Parameters<typeof request>[1], string][]) {
+      const { response } = await deepLinkLaunch(o, framed);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('location')).toBeNull();
+      expect(response.headers.get('content-security-policy')).toContain(
+        `frame-ancestors https://${TENANT}`
+      );
+      expect(await response.text()).toContain(title);
+    }
   });
 
   it('uses its nonce once', async () => {
@@ -198,9 +273,10 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     );
     const html = await response.text();
     const handoff = /name="handoff" value="([^"]+)"/.exec(html)![1]!;
-    const frameStateId = /action="\/lti\/deep-link-finish">\s*<input type="hidden" name="state" value="([^"]+)"/.exec(
-      html
-    )![1]!;
+    const frameStateId =
+      /action="\/lti\/deep-link-finish">\s*<input type="hidden" name="state" value="([^"]+)"/.exec(
+        html
+      )![1]!;
     // The frame's state is bound to the frame's own ticket cookie.
     const frameBinding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
     expect(
@@ -222,7 +298,9 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     );
     const next = /url=([^"]+)"/.exec(await resumed.text())![1]!;
     expect(next).toMatch(/^\/lti\/deep-link\?state=/);
-    const tabState = await launch.readState<import('@classmoji/services/lti-deep-link').DeepLinkState>(
+    const tabState = await launch.readState<
+      import('@classmoji/services/lti-deep-link').DeepLinkState
+    >(
       'deep-link',
       new URL(next, WEBAPP).searchParams.get('state'),
       decodeURIComponent(tab.get('classmoji.lti_ticket')!),
@@ -231,7 +309,9 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     expect(tabState).toMatchObject({ classroomId, linkId, frameStateId });
   });
 
-  it("lists the class's pages, drafts marked, and resolves picks in that class only", async () => {
+  const none = { pageIds: [], deckIds: [], quizIds: [] };
+
+  it("lists the class's pages, decks and quizzes, drafts marked, and resolves picks in that class only", async () => {
     const items = await deepLink.deepLinkItems(classroomId);
     expect(items.pages.map(p => [p.id, p.draft])).toEqual(
       expect.arrayContaining([
@@ -240,25 +320,70 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
       ])
     );
     expect(items.pages.map(p => p.id)).not.toContain(pages.elsewhere);
+    expect(items.decks.map(d => [d.id, d.draft])).toEqual([
+      [decks.draft, true],
+      [decks.published, false],
+    ]);
+    expect(items.quizzes.map(q => q.id).sort()).toEqual(
+      [quizzes.unique, quizzes['shared-a'], quizzes['shared-b']].sort()
+    );
     const ok = await deepLink.resolvePicks(
       classroomId,
-      { pageIds: [pages.published!], quizIds: [] },
+      { ...none, pageIds: [pages.published!] },
       false
     );
     expect(ok).toMatchObject({ pages: [{ id: pages.published }] });
     expect(
-      await deepLink.resolvePicks(classroomId, { pageIds: [pages.elsewhere!], quizIds: [] }, true)
+      await deepLink.resolvePicks(classroomId, { ...none, pageIds: [pages.elsewhere!] }, true)
     ).toEqual({ refused: 'unknown_item' });
     expect(
       await deepLink.resolvePicks(
         classroomId,
-        { pageIds: [pages.published!, pages.draft!], quizIds: [] },
+        { ...none, pageIds: [pages.published!, pages.draft!] },
         false
       )
     ).toEqual({ refused: 'too_many' });
-    expect(await deepLink.resolvePicks(classroomId, { pageIds: [], quizIds: [] }, true)).toEqual({
+    expect(await deepLink.resolvePicks(classroomId, none, true)).toEqual({
       refused: 'none_picked',
     });
+  });
+
+  it("refuses another class's deck or quiz picked in this class's request", async () => {
+    expect(
+      await deepLink.resolvePicks(classroomId, { ...none, deckIds: [decks.elsewhere!] }, true)
+    ).toEqual({ refused: 'unknown_item' });
+    expect(
+      await deepLink.resolvePicks(classroomId, { ...none, quizIds: [quizzes.elsewhere!] }, true)
+    ).toEqual({ refused: 'unknown_item' });
+    // Mixed with one of its own, still refused whole.
+    expect(
+      await deepLink.resolvePicks(
+        classroomId,
+        { ...none, deckIds: [decks.published!, decks.elsewhere!] },
+        true
+      )
+    ).toEqual({ refused: 'unknown_item' });
+  });
+
+  it('names each item by slug where it has one, so a copied class resolves it', async () => {
+    const picked = await deepLink.resolvePicks(
+      classroomId,
+      {
+        pageIds: [pages.slugged!, pages.published!],
+        deckIds: [decks.published!],
+        quizIds: [quizzes.unique!, quizzes['shared-a']!],
+      },
+      true
+    );
+    if ('refused' in picked) throw new Error(picked.refused);
+    expect(deepLink.contentItems(picked, `${WEBAPP}/lti/launch`).map(item => item.custom)).toEqual([
+      { page: 'week-1-notes' },
+      { page_id: pages.published },
+      { deck: 'deck-published' },
+      { assignment: 'quiz-one' },
+      // A slug two of the class's assignments share names neither.
+      { quiz_id: quizzes['shared-a'] },
+    ]);
   });
 
   it('signs the response with the tool key for the request’s platform and deployment', async () => {
@@ -270,7 +395,18 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
       { consume: false }
     );
     const items = deepLink.contentItems(
-      { pages: [{ id: pages.published!, title: 'Page published', draft: false }], quizzes: [] },
+      {
+        pages: [
+          {
+            id: pages.published!,
+            title: 'Page published',
+            draft: false,
+            custom: { page_id: pages.published! },
+          },
+        ],
+        decks: [],
+        quizzes: [],
+      },
       `${WEBAPP}/lti/launch`
     );
     const jwt = (await deepLink.signDeepLinkResponse({ claims: state!.claims, items }))!;
@@ -305,11 +441,30 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     });
     expect(payload.exp - payload.iat).toBe(300);
     expect(typeof payload.nonce).toBe('string');
+    // Exactly these claims: nothing more reaches the platform.
+    expect(Object.keys(payload).sort()).toEqual(
+      [
+        'iss',
+        'aud',
+        'iat',
+        'exp',
+        'nonce',
+        'jti',
+        `${LTI}deployment_id`,
+        `${LTI}message_type`,
+        `${LTI}version`,
+        `${DL}content_items`,
+        `${DL}data`,
+      ].sort()
+    );
+    expect(Object.keys(header).sort()).toEqual(['alg', 'kid', 'typ']);
   });
 
   it('leads nowhere once the course link is disabled, or for a platform changed since', async () => {
     const { jar, response } = await deepLinkLaunch();
-    const state = (await launch.readState<import('@classmoji/services/lti-deep-link').DeepLinkState>(
+    const state = (await launch.readState<
+      import('@classmoji/services/lti-deep-link').DeepLinkState
+    >(
       'deep-link',
       new URL(where(response), WEBAPP).searchParams.get('state'),
       decodeURIComponent(jar.get('classmoji.lti_ticket')!),
@@ -317,7 +472,10 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     ))!;
     expect(await deepLink.deepLinkTarget(state.claims)).toEqual({ linkId, classroomId });
     expect(
-      await deepLink.deepLinkTarget({ ...state.claims, platformStamp: state.claims.platformStamp + 1 })
+      await deepLink.deepLinkTarget({
+        ...state.claims,
+        platformStamp: state.claims.platformStamp + 1,
+      })
     ).toBeNull();
     expect(
       await deepLink.signDeepLinkResponse({
@@ -334,7 +492,10 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
   });
 
   it('pins the return URL to the install: its proof host, its API origin, or the tenant', () => {
-    const install = { api_origin: 'https://a.instructure.com', proof_launch: { host: 'B.example' } };
+    const install = {
+      api_origin: 'https://a.instructure.com',
+      proof_launch: { host: 'B.example' },
+    };
     expect(deepLink.returnUrlPinned('https://a.instructure.com/x', install, null)).toBe(true);
     expect(deepLink.returnUrlPinned('https://b.example/x', install, null)).toBe(true);
     expect(deepLink.returnUrlPinned('https://t.example/x', install, 't.example')).toBe(true);
