@@ -95,6 +95,7 @@ test.describe('a confined session', () => {
     slideClassroom: string;
     confinedTo: string | null;
     frameOrigins?: string[];
+    linksStayInFrame?: boolean;
   };
   const load = async (
     instance: string,
@@ -118,7 +119,13 @@ export const getAuthSession = async (_request, options) => {
   return {
     userId: 'learner',
     session: {},
-    confined: s.confinedTo ? { classroomId: s.confinedTo, frameOrigins: s.frameOrigins } : null,
+    confined: s.confinedTo
+      ? {
+          classroomId: s.confinedTo,
+          frameOrigins: s.frameOrigins,
+          linksStayInFrame: s.linksStayInFrame === true,
+        }
+      : null,
   };
 };`),
       '@classmoji/database': stubModule(`
@@ -245,6 +252,58 @@ export default () => prisma;
         confinedTo: null,
       });
       expect(full.frameAncestors).toBeNull();
+    });
+  });
+
+  test.describe('links kept in the frame', () => {
+    const CANVAS = ['https://school.instructure.com'];
+    const saved = {
+      WEBAPP_URL: process.env.WEBAPP_URL,
+      PAGES_URL: process.env.PAGES_URL,
+      SLIDES_URL: process.env.SLIDES_URL,
+    };
+    test.beforeAll(() => {
+      process.env.WEBAPP_URL = 'https://app.classmoji.example';
+      process.env.PAGES_URL = 'https://pages.classmoji.example';
+      process.env.SLIDES_URL = 'https://slides.classmoji.example';
+    });
+    test.afterAll(() => {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+
+    test('a Canvas session on its own deck: our hosts and its LMS origins', async () => {
+      const { result } = await load('keepOwn', `/${SLIDE}`, {
+        slideClassroom: 'class-x',
+        confinedTo: 'class-x',
+        frameOrigins: CANVAS,
+        linksStayInFrame: true,
+      });
+      expect((result as { keepInFrame: unknown }).keepInFrame).toEqual({
+        own: [
+          'https://app.classmoji.example',
+          'https://pages.classmoji.example',
+          'https://slides.classmoji.example',
+        ],
+        lms: CANVAS,
+      });
+    });
+
+    test('a session whose links open as written, or a full session: nothing kept', async () => {
+      const coursera = await load('keepCoursera', `/${SLIDE}`, {
+        slideClassroom: 'class-x',
+        confinedTo: 'class-x',
+        frameOrigins: ['https://www.coursera.org'],
+        linksStayInFrame: false,
+      });
+      expect((coursera.result as { keepInFrame: unknown }).keepInFrame).toBeNull();
+      const full = await load('keepFull', `/${SLIDE}`, {
+        slideClassroom: 'class-x',
+        confinedTo: null,
+      });
+      expect((full.result as { keepInFrame: unknown }).keepInFrame).toBeNull();
     });
   });
 });

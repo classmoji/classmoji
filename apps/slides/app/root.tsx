@@ -18,6 +18,7 @@ import {
   serializeSentryConfig,
   type SentryBrowserConfig,
 } from '@classmoji/utils/sentry';
+import { keepOwnLinksInFrame, type KeepInFrame } from '@classmoji/utils/lti-keep-in-frame';
 import useStore from '~/store';
 import type { SlideUser } from '~/store';
 import { captureRouteError, setSentryUser } from '~/utils/sentry.client';
@@ -65,10 +66,11 @@ const CspNonceMeta = ({ nonce }: { nonce: string | undefined }) => (
 
 const App = () => {
   const nonce = useNonce();
-  const { user, sentry, impersonating } = useLoaderData<typeof loader>() as {
+  const { user, sentry, impersonating, keepInFrame } = useLoaderData<typeof loader>() as {
     user: SlideUser | null;
     sentry?: SentryBrowserConfig | null;
     impersonating?: boolean;
+    keepInFrame?: KeepInFrame | null;
   };
   const setUser = useStore(state => state.setUser);
 
@@ -84,6 +86,14 @@ const App = () => {
   useEffect(() => {
     setSentryUser(userId, viewingAs);
   }, [userId, viewingAs]);
+
+  // A launch session inside the LMS page's frame: a new tab of ours would be
+  // signed out (Canvas partitions its cookies), so our links open in the frame.
+  const keepKey = keepInFrame ? JSON.stringify(keepInFrame) : '';
+  useEffect(() => {
+    if (!keepKey) return;
+    return keepOwnLinksInFrame(window, JSON.parse(keepKey) as KeepInFrame);
+  }, [keepKey]);
 
   return (
     <html lang="en" suppressHydrationWarning>

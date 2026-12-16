@@ -5,6 +5,7 @@ import { sentryBrowserConfig } from '@classmoji/utils/sentry';
 import { getAuthSession } from '@classmoji/auth/server';
 import type { Prisma } from '@classmoji/database/client';
 import { redirect, type RouterContextProvider } from 'react-router';
+import { keepInFrameSettings } from '@classmoji/utils/lti-keep-in-frame';
 import { allowConfinedFrame } from '~/utils/frameAncestors.server';
 
 /**
@@ -53,6 +54,22 @@ const confinedClassroomOf = (authData: { confined?: unknown }): string | null =>
   const classroomId = (authData.confined as { classroomId?: unknown } | null | undefined)
     ?.classroomId;
   return typeof classroomId === 'string' && classroomId ? classroomId : null;
+};
+
+/**
+ * What the browser needs to keep a confined session's links in the LMS's
+ * frame (`keepOwnLinksInFrame`), or null: only for a session whose links stay
+ * in the frame (`linksStayInFrame`, a Canvas one).
+ */
+const keepInFrameOf = (authData: { confined?: unknown }) => {
+  const confined = authData.confined as
+    | { linksStayInFrame?: unknown; frameOrigins?: unknown }
+    | null
+    | undefined;
+  if (confined?.linksStayInFrame !== true || !Array.isArray(confined.frameOrigins)) return null;
+  return keepInFrameSettings(
+    confined.frameOrigins.filter((o): o is string => typeof o === 'string')
+  );
 };
 
 /**
@@ -143,7 +160,13 @@ const loadRoot = async ({ request, url, context }: RootArgs) => {
     return redirect(webappUrl);
   }
 
-  return { user, impersonating: isImpersonated(authData) };
+  return {
+    user,
+    impersonating: isImpersonated(authData),
+    // A Canvas launch session inside the LMS page's frame: links to our own
+    // hosts open in it (a new tab would be signed out).
+    keepInFrame: confinedTo ? keepInFrameOf(authData) : null,
+  };
 };
 
 export const loader = async (args: RootArgs) => {
