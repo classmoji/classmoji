@@ -401,8 +401,9 @@ export const ASK_MOJI_TOOL_PREFIX = 'ask_moji_';
  * unlink courses in the owner's name, and the LMS roster tools read and match
  * people's LMS identities (`lti_roster_*`, `lti_grade_sync_status`,
  * `lti_course_sync`); `roster_block_lift` lets a removed
- * student back in, the owner's own decision. All of them also refuse in their
- * handlers (`refuseAgentOrViewAs`).
+ * student back in, the owner's own decision. All of them but `billing_status`
+ * also refuse in their handlers (`refuseAgentOrViewAs`); `billing_status` is
+ * kept from Ask Moji by this list alone.
  */
 export const ASK_MOJI_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'billing_status',
