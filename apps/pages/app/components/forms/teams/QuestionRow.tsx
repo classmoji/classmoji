@@ -31,6 +31,7 @@ import {
   TEAMS_LABELS,
   typeFactsText,
 } from './teamsView.ts';
+import { HIGHLIGHT_BG_CLASS, HIGHLIGHT_RING_CLASS } from './teamsStyles.ts';
 import type {
   AnswerCount,
   CheckLine,
@@ -698,7 +699,7 @@ export function QuestionRow({
     <li
       id={rowId}
       data-testid={rowId}
-      className="scroll-mt-24 px-4 py-4 data-[highlight=true]:bg-gray-100 data-[highlight=true]:ring-2 data-[highlight=true]:ring-inset data-[highlight=true]:ring-gray-400 dark:data-[highlight=true]:bg-gray-800/40 dark:data-[highlight=true]:ring-neutral-500"
+      className={`scroll-mt-24 px-4 py-4 data-[highlight=true]:ring-inset ${HIGHLIGHT_BG_CLASS} ${HIGHLIGHT_RING_CLASS}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-60">

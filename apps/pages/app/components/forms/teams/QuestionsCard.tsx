@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from 'react';
 
 import { QUESTIONS_CARD_LABELS, SETUP_ROW_IDS } from './teamsView.ts';
+import { HIGHLIGHT_RING_CLASS } from './teamsStyles.ts';
 import type { SetupQuestion } from './types.ts';
 
 /**
@@ -26,7 +27,7 @@ export function QuestionsCard({ questions, renderRow }: QuestionsCardProps) {
     <section
       id={SETUP_ROW_IDS.questions}
       aria-labelledby="questions-heading"
-      className="scroll-mt-24 rounded-xl border border-gray-200 bg-white data-[highlight=true]:ring-2 data-[highlight=true]:ring-gray-400 dark:border-gray-700 dark:bg-gray-900 dark:data-[highlight=true]:ring-neutral-500"
+      className={`scroll-mt-24 rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900 ${HIGHLIGHT_RING_CLASS}`}
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <h2 id="questions-heading" className="text-sm font-semibold text-gray-900 dark:text-white">
