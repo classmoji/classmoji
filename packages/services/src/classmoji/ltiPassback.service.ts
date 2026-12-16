@@ -45,7 +45,7 @@ import { recordSystem } from './audit.service.ts';
 import { getClassroomSettingsForServer } from './classroom.service.ts';
 import { findByClassroomId as findEmojiMappingsByClassroomId } from './emojiMapping.service.ts';
 import { quizzesVisible } from './entitlement.service.ts';
-import { AgsError, postScore, refusesScore, type AgsFetchSeams } from './ltiAgs.ts';
+import { AgsError, lineItemExists, postScore, refusesScore, type AgsFetchSeams } from './ltiAgs.ts';
 import {
   isGradeSyncScope,
   LTI_GRADE_SYNC_TASK_ID,
@@ -84,6 +84,8 @@ export type SkipReason =
   | 'off_origin'
   | 'sync_off'
   | 'placed_item'
+  | 'unmatched'
+  | 'column_gone'
   | 'same_score'
   | 'stale';
 
@@ -96,6 +98,8 @@ export interface PassbackDeps {
   /** The page's BlockNote blocks (`pageBlocks`): null when it has none; a failed read rejects. */
   loadBlocks?: (page: PageWithContentRepo) => Promise<unknown>;
   post?: typeof postScore;
+  /** Whether a column's line item is still in the LMS (`lineItemExists`). */
+  lineItemExists?: typeof lineItemExists;
   agsSeams?: AgsFetchSeams;
 }
 
@@ -298,12 +302,18 @@ async function pageScores(
   );
 }
 
-/** A grade target with the course link, install and platform its gates read. */
+/** A grade target with the course link, install, platform and column its gates read. */
 type TargetWithLink = Prisma.LtiGradeTargetGetPayload<{
-  include: { course_link: { include: { install: true; platform: true } } };
+  include: {
+    course_link: { include: { install: true; platform: true } };
+    column: { select: { gone_at: true } };
+  };
 }>;
 
-const TARGET_INCLUDE = { course_link: { include: { install: true, platform: true } } } as const;
+const TARGET_INCLUDE = {
+  course_link: { include: { install: true, platform: true } },
+  column: { select: { gone_at: true } },
+} as const;
 
 /**
  * Why a target posts nothing whatever its score: its course link, install or
@@ -330,41 +340,146 @@ function targetGate(target: TargetWithLink): SkipReason | null {
 }
 
 /**
- * The gradebook column targets among `targets` whose student launched that
- * assignment as an LMS item of the same course link (a launch target): the
- * item they launched gets the score, and the column none (`placed_item`).
+ * The gradebook column targets among `targets` that post nothing whatever
+ * their score, each with why:
+ * - `placed_item`: the student launched that assignment as an LMS item of
+ *   the same course link (a launch target), so the item gets the score;
+ * - `column_gone`: the LMS answered that the column's line item is gone;
+ * - `unmatched`: the roster no longer pairs the target's LMS user with its
+ *   student. Its row (the link, the target's user key) is not matched by a
+ *   launch or staff to that student, is dropped, or names another LMS user;
+ *   or a launch in the course paired the student with another LMS user; or a
+ *   launch in the class paired the LMS user with another student.
+ * Read when a score is sent and by the reconcile run (the deadline run's
+ * query holds the same rule), so a score never reaches an LMS user a newer
+ * launch or match moved away from before the next course sync deletes the
+ * target.
  */
-async function placedColumnTargets(
-  db: Pick<Db, 'ltiGradeTarget'>,
+async function closedColumnTargets(
+  db: Pick<Db, 'ltiGradeTarget' | 'ltiRosterMember' | 'ltiCourseIdentity' | 'ltiClassroomIdentity'>,
   targets: readonly Pick<
     TargetWithLink,
-    'id' | 'column_id' | 'course_link_id' | 'assignment_id' | 'user_id'
+    | 'id'
+    | 'column_id'
+    | 'column'
+    | 'course_link_id'
+    | 'course_link'
+    | 'assignment_id'
+    | 'user_id'
+    | 'user_key'
+    | 'lms_user_id'
   >[]
-): Promise<Set<string>> {
+): Promise<Map<string, SkipReason>> {
+  const closed = new Map<string, SkipReason>();
   const columns = targets.filter(t => t.column_id && t.assignment_id);
-  if (columns.length === 0) return new Set();
-  const launched = await db.ltiGradeTarget.findMany({
-    where: {
-      resource_link_id: { not: null },
-      OR: columns.map(t => ({
-        course_link_id: t.course_link_id,
-        assignment_id: t.assignment_id,
-        user_id: t.user_id,
-      })),
-    },
-    select: { course_link_id: true, assignment_id: true, user_id: true },
-  });
+  if (columns.length === 0) return closed;
+  const [launched, rows, courseIds, classIds] = await Promise.all([
+    db.ltiGradeTarget.findMany({
+      where: {
+        resource_link_id: { not: null },
+        OR: columns.map(t => ({
+          course_link_id: t.course_link_id,
+          assignment_id: t.assignment_id,
+          user_id: t.user_id,
+        })),
+      },
+      select: { course_link_id: true, assignment_id: true, user_id: true },
+    }),
+    db.ltiRosterMember.findMany({
+      where: {
+        OR: columns.map(t => ({ course_link_id: t.course_link_id, user_key: t.user_key })),
+      },
+      select: {
+        course_link_id: true,
+        user_key: true,
+        lms_user_id: true,
+        match: true,
+        matched_user_id: true,
+        dropped_at: true,
+      },
+    }),
+    db.ltiCourseIdentity.findMany({
+      where: {
+        OR: columns.map(t => ({ course_link_id: t.course_link_id, user_id: t.user_id })),
+      },
+      select: { course_link_id: true, user_id: true, user_key: true },
+    }),
+    db.ltiClassroomIdentity.findMany({
+      where: {
+        user_id: { not: null },
+        OR: columns.map(t => ({
+          classroom_id: t.course_link.classroom_id,
+          user_key: t.user_key,
+        })),
+      },
+      select: { classroom_id: true, user_id: true, user_key: true },
+    }),
+  ]);
   const placed = new Set(launched.map(t => `${t.course_link_id}:${t.assignment_id}:${t.user_id}`));
-  return new Set(
-    columns
-      .filter(t => placed.has(`${t.course_link_id}:${t.assignment_id}:${t.user_id}`))
-      .map(t => t.id)
-  );
+  const row = new Map(rows.map(r => [`${r.course_link_id}:${r.user_key}`, r]));
+  const courseKey = new Map(courseIds.map(c => [`${c.course_link_id}:${c.user_id}`, c.user_key]));
+  const classUser = new Map(classIds.map(c => [`${c.classroom_id}:${c.user_key}`, c.user_id]));
+  for (const t of columns) {
+    if (placed.has(`${t.course_link_id}:${t.assignment_id}:${t.user_id}`)) {
+      closed.set(t.id, 'placed_item');
+      continue;
+    }
+    if (t.column?.gone_at) {
+      closed.set(t.id, 'column_gone');
+      continue;
+    }
+    const member = row.get(`${t.course_link_id}:${t.user_key}`);
+    const launchedAs = courseKey.get(`${t.course_link_id}:${t.user_id}`);
+    const pairedTo = classUser.get(`${t.course_link.classroom_id}:${t.user_key}`);
+    const matched =
+      !!member &&
+      (member.match === 'launch' || member.match === 'confirmed') &&
+      member.matched_user_id === t.user_id &&
+      member.dropped_at === null &&
+      member.lms_user_id === t.lms_user_id &&
+      (launchedAs === undefined || launchedAs === t.user_key) &&
+      (pairedTo === undefined || pairedTo === t.user_id);
+    if (!matched) closed.set(t.id, 'unmatched');
+  }
+  return closed;
 }
 
-/** The gate of a target, then whether a launch placed its column elsewhere. */
-const closedBy = (target: TargetWithLink, placed: Set<string>): SkipReason | null =>
-  targetGate(target) ?? (placed.has(target.id) ? 'placed_item' : null);
+/** The gate of a target, then whatever closes its column (`closedColumnTargets`). */
+const closedBy = (target: TargetWithLink, closed: Map<string, SkipReason>): SkipReason | null =>
+  targetGate(target) ?? closed.get(target.id) ?? null;
+
+/**
+ * Marks a column's line item gone when a read of it answers 404 (nothing is
+ * sent to it again; the column stays). A read that fails otherwise marks
+ * nothing: the next send asks again.
+ */
+async function markColumnGone(target: TargetWithLink, deps: PassbackDeps, at: Date) {
+  const link = target.course_link;
+  const db = deps.db ?? getPrisma();
+  let exists: boolean;
+  try {
+    exists = await (deps.lineItemExists ?? lineItemExists)(
+      {
+        install: {
+          id: link.install.id,
+          client_id: link.install.client_id,
+          token_url: link.install.token_url ?? link.platform.token_url,
+          stamp: platformStamp(link.platform),
+        },
+        apiOrigin: lmsApiOrigin(link.install, link.platform)!,
+        lineitemUrl: target.lineitem_url,
+      },
+      { now: at, db, ...(deps.agsSeams ? { __testOnly: deps.agsSeams } : {}) }
+    );
+  } catch {
+    return;
+  }
+  if (exists) return;
+  await db.ltiGradeColumn.updateMany({
+    where: { id: target.column_id!, lineitem_url: target.lineitem_url, gone_at: null },
+    data: { gone_at: at },
+  });
+}
 
 /** Which of `userIds` are accepted STUDENTs of `classroomId`. */
 async function acceptedStudents(
@@ -453,13 +568,13 @@ export async function syncGradePair(
   const outcomes: TargetOutcome[] = [];
   const scores = new Map<string, { at: Date; value: PairScore }>();
   let retry: AgsError | null = null;
-  const placed = await placedColumnTargets(db, targets);
+  const closed = await closedColumnTargets(db, targets);
 
   for (const target of targets) {
     const skip = (reason: SkipReason) =>
       outcomes.push({ targetId: target.id, result: 'skipped', reason });
     const link = target.course_link;
-    const gate = closedBy(target, placed);
+    const gate = closedBy(target, closed);
     if (gate) {
       skip(gate);
       continue;
@@ -521,6 +636,12 @@ export async function syncGradePair(
       throw error;
     }
     if (!outcome.posted) {
+      // A column's 404: the column is marked gone once a read of its line
+      // item answers 404 too (Canvas answers a score for an unknown user
+      // with 422, so a 404 means the line item or the course).
+      if (outcome.status === 404 && target.column_id) {
+        await markColumnGone(target, deps, computed.at);
+      }
       // The LMS refused this score for this user (an auditor, a gone line
       // item): remembered, so the reconcile run does not send it again. An
       // auth or permission answer is about the call, not the score: the next
@@ -738,13 +859,31 @@ export async function queueDeadlineSyncs({
              AND i.approved_at IS NOT NULL AND i.disabled_at IS NULL
         JOIN lti_platforms p ON p.id = l.platform_id AND p.disabled_at IS NULL
         -- A gradebook column's target: only while gradebook sync is on, and
-        -- not where the student launched the assignment in that course.
+        -- open by the rule of closedColumnTargets: not where the student
+        -- launched the assignment in that course, its column not gone, and
+        -- the roster still pairing its LMS user with its student.
         AND (t.column_id IS NULL OR (l.gradebook_sync AND NOT EXISTS (
               SELECT 1 FROM lti_grade_targets lt
                WHERE lt.course_link_id = t.course_link_id
                  AND lt.assignment_id = t.assignment_id
                  AND lt.user_id = t.user_id
-                 AND lt.resource_link_id IS NOT NULL)))
+                 AND lt.resource_link_id IS NOT NULL)
+             AND EXISTS (
+              SELECT 1 FROM lti_grade_columns gc
+               WHERE gc.id = t.column_id AND gc.gone_at IS NULL)
+             AND EXISTS (
+              SELECT 1 FROM lti_roster_members rm
+               WHERE rm.course_link_id = t.course_link_id AND rm.user_key = t.user_key
+                 AND rm.match IN ('launch', 'confirmed') AND rm.matched_user_id = t.user_id
+                 AND rm.dropped_at IS NULL AND rm.lms_user_id = t.lms_user_id)
+             AND NOT EXISTS (
+              SELECT 1 FROM lti_course_identities ci
+               WHERE ci.course_link_id = t.course_link_id AND ci.user_id = t.user_id
+                 AND ci.user_key <> t.user_key)
+             AND NOT EXISTS (
+              SELECT 1 FROM lti_classroom_identities di
+               WHERE di.classroom_id = l.classroom_id AND di.user_key = t.user_key
+                 AND di.user_id IS NOT NULL AND di.user_id <> t.user_id)))
         LEFT JOIN LATERAL (
           SELECT gra.id, gra.status
             FROM git_repo_assignments gra
@@ -1002,9 +1141,9 @@ async function reconcilePage(
 ): Promise<GradePair[]> {
   // Open targets, by the class their link is in and their item.
   const groups = new Map<string, { classroomId: string; item: Item; targets: TargetWithLink[] }>();
-  const placed = await placedColumnTargets(deps.db, targets);
+  const closed = await closedColumnTargets(deps.db, targets);
   for (const target of targets) {
-    const gate = closedBy(target, placed);
+    const gate = closedBy(target, closed);
     if (gate) {
       skip(gate);
       continue;

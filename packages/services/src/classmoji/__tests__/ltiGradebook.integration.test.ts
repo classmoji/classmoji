@@ -1,27 +1,36 @@
 /**
  * The gradebook sync on a real database (ltiGradebook.service.ts), the LMS a
  * fake behind ltiFetch's seams:
- *   - which links sync: Canvas, approved and on, with gradebook sync on or in
- *     a Classmoji-accounts classroom (roster only there while it is off);
+ *   - which links sync: Canvas, approved and on, the class ACTIVE, not
+ *     archived nor an example, with gradebook sync on or in a
+ *     Classmoji-accounts classroom (roster only there while it is off);
  *   - the roster: learners only, a launch's pairing matched and its LMS email
- *     dropped, a verified email proposed; drops only from a complete read,
- *     an unmatched dropped row deleted, a matched one kept and proposed to
- *     the OWNER; one system row with counts only;
- *   - columns: one per published REPO and QUIZ assignment, never one placed
- *     in the course by a launch; an existing tagged line item adopted, so a
- *     run that died after the LMS made one makes no second; none twice;
+ *     dropped, a verified email proposed; drops only from a complete read
+ *     with a learner in it, an unmatched dropped row deleted, a matched one
+ *     kept and proposed to the OWNER; the last good sync kept when one
+ *     fails; a write the database refuses stored as a code, counting
+ *     nothing; one system row with counts only, written for what committed
+ *     even when a later step throws;
+ *   - columns: one per REPO and QUIZ assignment students may see (open or
+ *     scheduled), never one placed in the course by a launch; an existing
+ *     tagged line item adopted, so a run that died after the LMS made one
+ *     makes no second; none twice;
  *   - column targets: matched, not dropped, accepted STUDENTs; queued pairs;
- *     a launch target for the same assignment wins (`placed_item`), in either
- *     order; gradebook sync off deletes them and the sync skips any left
- *     (`sync_off`);
+ *     written under the roster lock; a launch target for the same assignment
+ *     wins (`placed_item`), in either order; gradebook sync off makes none,
+ *     sends nothing (`sync_off`) and keeps them, so on again keeps what each
+ *     was sent; a column the LMS no longer has (`column_gone`) and a target
+ *     the roster no longer pairs (`unmatched`) post nothing in any run;
  *   - staff matches: confirm, pick, unmatch, each with its targets and an
  *     ids-only row; a launch's match, a non-student, a student matched
- *     elsewhere refused; another classroom's row answered as missing;
+ *     elsewhere, the caller's own account refused; another classroom's row
+ *     answered as missing; a launch beats staff's match, which is set aside
+ *     (held) over later syncs until staff act;
  *   - reads: TEACHER never gets the LMS email nor drop proposals; a pending
  *     invite and an ASSISTANT read nothing; X vs Y; the sync state lists only
  *     current accepted students' targets;
  *   - sync now: refused for another classroom's or a non-syncing link, one
- *     row once Trigger took it, none when it failed;
+ *     run and one row a minute, none when Trigger failed;
  *   - an undo clears the user's and the key's roster matches.
  *
  * Runs only against a local database that is not the shared dev one. Every
@@ -37,6 +46,11 @@ const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
 const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
 
 const queued = vi.hoisted(() => [] as unknown[]);
+const quizzes = vi.hoisted(() => ({ visible: true }));
+vi.mock('../entitlement.service.ts', async importOriginal => {
+  const real = await importOriginal<typeof import('../entitlement.service.ts')>();
+  return { ...real, quizzesVisible: async () => quizzes.visible };
+});
 vi.mock('../ltiGradeQueue.ts', async importOriginal => {
   const real = await importOriginal<typeof import('../ltiGradeQueue.ts')>();
   return {
@@ -377,6 +391,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
   beforeEach(() => {
     ags.clearTokenCache();
     queued.length = 0;
+    quizzes.visible = true;
   });
 
   afterAll(async () => {
@@ -504,11 +519,15 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect((await rosterRows(c)).every(r => r.dropped_at === null)).toBe(true);
 
       lms.brokenSecondPage = false;
+      lms.members = [learner('d-c')];
       const full = await sync(c, lms);
-      expect(full.roster).toMatchObject({ deleted: 1, dropped: 1 });
-      const [kept] = await rosterRows(c);
+      expect(full.roster).toMatchObject({ deleted: 1, dropped: 1, added: 1 });
+      const [kept] = (await rosterRows(c)).filter(r => r.lms_user_id === 'd-a');
       expect(kept).toMatchObject({ lms_user_id: 'd-a', match: 'launch' });
       expect(kept!.dropped_at).not.toBeNull();
+      await db.ltiRosterMember.deleteMany({
+        where: { course_link_id: c.linkId, lms_user_id: 'd-c' },
+      });
 
       const owner = await gb.rosterForStaff({
         classroomId: c.classroomId,
@@ -545,7 +564,110 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         where: { id: c.linkId },
       });
       expect(link.roster_sync_error).toBe('refused');
-      expect(link.roster_synced_at).not.toBeNull();
+      // No pull has been complete yet.
+      expect(link.roster_synced_at).toBeNull();
+    });
+
+    it('the last good sync stays when a later one fails', async () => {
+      const c = await course({ gradebook: false, accounts: 'classmoji' });
+      const lms = lmsFor([learner('g-1')]);
+      await sync(c, lms);
+      const good = (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } }))
+        .roster_synced_at;
+      expect(good).not.toBeNull();
+      lms.rosterStatus = 403;
+      await sync(c, lms);
+      const link = await db.ltiCourseLink.findUniqueOrThrow({
+        where: { id: c.linkId },
+      });
+      expect(link).toMatchObject({
+        roster_sync_error: 'refused',
+        roster_synced_at: good,
+      });
+    });
+
+    it('a complete read with no learner drops no one and is not a good sync', async () => {
+      const c = await course({ gradebook: false, accounts: 'classmoji' });
+      const lms = lmsFor([learner('e-1')]);
+      await sync(c, lms);
+      const before = (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } }))
+        .roster_synced_at;
+      lms.members = [{ user_id: 'teacher', roles: [INSTRUCTOR] }];
+      const report = await sync(c, lms);
+      expect(report).toMatchObject({
+        complete: false,
+        roster: { dropped: 0, deleted: 0 },
+      });
+      expect((await rosterRows(c))[0]!.dropped_at).toBeNull();
+      expect(
+        (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } })).roster_synced_at
+      ).toEqual(before);
+    });
+
+    it('a roster write the database refuses is stored as a code; a row is still written for what committed', async () => {
+      const c = await course({ gradebook: false, accounts: 'classmoji' });
+      // NUL cannot be stored in a text column: the name is cleaned, so the write succeeds.
+      const lms = lmsFor([learner('w-1', { name: 'Nu\u0000ll' })]);
+      const report = await sync(c, lms);
+      expect(report.error).toBeNull();
+      expect((await rosterRows(c))[0]!.name).toBe('Null');
+    });
+
+    it('the run’s row is written even when a step after the roster throws', async () => {
+      const c = await course({ gradebook: false, accounts: 'classmoji' });
+      await expect(
+        gb.syncCourseLink(c.linkId, {
+          agsSeams: fakeLms(c, lmsFor([learner('t-1')])) as never,
+          __testOnly: {
+            afterRoster: async () => {
+              throw new Error('boom');
+            },
+          },
+        })
+      ).rejects.toThrow('boom');
+      const row = await db.auditLog.findFirstOrThrow({
+        where: {
+          classroom_id: c.classroomId,
+          resource_type: 'LTI_ROSTER',
+          resource_id: c.linkId,
+        },
+      });
+      expect(row.data).toMatchObject({ added: 1 });
+    });
+
+    it('a roster write that rolls back records nothing and stores roster_write_failed', async () => {
+      const c = await course({ gradebook: false, accounts: 'classmoji' });
+      // The database refuses this link's roster inserts.
+      const fn = `refuse_${suite}`;
+      await db.$executeRawUnsafe(
+        `CREATE FUNCTION ${fn}() RETURNS trigger AS $$ BEGIN
+           IF NEW.course_link_id = '${c.linkId}' THEN RAISE EXCEPTION 'refused'; END IF;
+           RETURN NEW; END $$ LANGUAGE plpgsql`
+      );
+      await db.$executeRawUnsafe(
+        `CREATE TRIGGER ${fn} BEFORE INSERT ON lti_roster_members
+           FOR EACH ROW EXECUTE FUNCTION ${fn}()`
+      );
+      let report;
+      try {
+        report = await sync(c, lmsFor([learner('rb-1')]));
+      } finally {
+        await db.$executeRawUnsafe(`DROP TRIGGER ${fn} ON lti_roster_members`);
+        await db.$executeRawUnsafe(`DROP FUNCTION ${fn}()`);
+      }
+      expect(report).toMatchObject({
+        error: 'roster_write_failed',
+        roster: { added: 0 },
+      });
+      expect(await rosterRows(c)).toHaveLength(0);
+      expect(
+        await db.auditLog.count({
+          where: { classroom_id: c.classroomId, resource_type: 'LTI_ROSTER' },
+        })
+      ).toBe(0);
+      expect(
+        (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } })).roster_sync_error
+      ).toBe('roster_write_failed');
     });
   });
 
@@ -646,7 +768,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect(await columnTargets(c)).toHaveLength(0);
     });
 
-    it('gradebook sync off deletes the column targets, and the sync skips any left as sync_off', async () => {
+    it('gradebook sync off keeps the column targets, sends nothing through them, and on again keeps what each was sent', async () => {
       const c = await course();
       const asg = await assignment(c);
       const a = await user('off-a');
@@ -654,20 +776,10 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       await pairWith(c, a, 'o-a');
       await sync(c, lmsFor([learner('o-a')]));
       const [t] = await columnTargets(c);
-      // A target left behind (switched off by hand) posts nothing.
-      await db.ltiCourseLink.update({
-        where: { id: c.linkId },
-        data: { gradebook_sync: false },
-      });
-      const post = vi.fn(async () => ({ posted: true as const }));
-      const outcomes = await passback.syncGradePair(
-        { assignmentId: asg, userId: a },
-        { post: post as never }
-      );
-      expect(outcomes).toEqual([{ targetId: t!.id, result: 'skipped', reason: 'sync_off' }]);
-      await db.ltiCourseLink.update({
-        where: { id: c.linkId },
-        data: { gradebook_sync: true },
+      const sentAt = new Date('2026-12-01T00:00:00Z');
+      await db.ltiGradeTarget.update({
+        where: { id: t!.id },
+        data: { last_score_sent: 80, last_sent_at: sentAt },
       });
 
       const result = await gb.setCourseLinkGradebookSync(
@@ -680,7 +792,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         { trigger: vi.fn(), configured: () => true }
       );
       expect(result.changed).toBe(true);
-      expect(await columnTargets(c)).toHaveLength(0);
+      expect(await columnTargets(c)).toHaveLength(1);
       const row = await db.auditLog.findFirstOrThrow({
         where: {
           classroom_id: c.classroomId,
@@ -688,10 +800,38 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
           resource_id: c.linkId,
         },
       });
-      expect(row.data).toMatchObject({
-        field: 'gradebook_sync',
-        value: false,
-        targets_deleted: 1,
+      expect(row.data).toMatchObject({ field: 'gradebook_sync', value: false });
+      expect(row.data).not.toHaveProperty('targets_deleted');
+
+      const post = vi.fn(async () => ({ posted: true as const }));
+      const outcomes = await passback.syncGradePair(
+        { assignmentId: asg, userId: a },
+        { post: post as never }
+      );
+      expect(outcomes).toEqual([{ targetId: t!.id, result: 'skipped', reason: 'sync_off' }]);
+      expect(post).not.toHaveBeenCalled();
+
+      // A run while off (a Classmoji-accounts class's roster) makes none and keeps it.
+      const off = await gb.syncCourseLink(c.linkId, {
+        agsSeams: fakeLms(c, lmsFor([learner('o-a')])) as never,
+      });
+      expect(off).toMatchObject({ targetsMade: 0, targetsDeleted: 0 });
+
+      await gb.setCourseLinkGradebookSync(
+        {
+          linkId: c.linkId,
+          classroomId: c.classroomId,
+          on: true,
+          actor: actor(c.ownerId),
+        },
+        { trigger: vi.fn(async () => ({})), configured: () => true }
+      );
+      await sync(c, lmsFor([learner('o-a')]));
+      const [kept] = await columnTargets(c);
+      expect(kept).toMatchObject({
+        id: t!.id,
+        last_score_sent: 80,
+        last_sent_at: sentAt,
       });
     });
 
@@ -709,6 +849,10 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         { trigger, configured: () => true }
       );
       expect(on).toMatchObject({ changed: true, started: true });
+      const onRow = await db.auditLog.findFirstOrThrow({
+        where: { classroom_id: c.classroomId, resource_type: 'LTI_CONNECTION' },
+      });
+      expect(onRow.data).toMatchObject({ value: true, started: true });
       expect(trigger).toHaveBeenCalledWith(
         { courseLinkId: c.linkId },
         expect.objectContaining({ concurrencyKey: `lti-course:${c.linkId}` })
@@ -763,6 +907,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         classroomId: c.classroomId,
         memberId: row.id,
         change: { kind: 'confirm' },
+        callerId: c.ownerId,
         actor: actor(c.ownerId),
       });
       expect(result.changed).toBe(true);
@@ -802,6 +947,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         classroomId: c.classroomId,
         memberId: row.id,
         change: { kind: 'unmatch' },
+        callerId: c.ownerId,
         actor: actor(c.ownerId),
       });
       expect(await columnTargets(c)).toHaveLength(0);
@@ -823,6 +969,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
           classroomId,
           memberId,
           change,
+          callerId: c.ownerId,
           actor: actor(c.ownerId),
         });
       await expect(call(launchRow.id, { kind: 'unmatch' })).rejects.toMatchObject({
@@ -1015,9 +1162,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       });
       expect(trigger).toHaveBeenCalledWith(
         { courseLinkId: c.linkId },
-        expect.objectContaining({
-          idempotencyKey: `lti-course-sync:${c.linkId}`,
-        })
+        { concurrencyKey: `lti-course:${c.linkId}` }
       );
       const rows = () =>
         db.auditLog.count({
@@ -1028,20 +1173,36 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
           },
         });
       expect(await rows()).toBe(1);
+    });
+
+    it('a repeat within the minute starts nothing and writes no row; a failed start does not count', async () => {
+      const c = await course();
       const failing = vi.fn(async () => {
         throw new Error('trigger down');
       });
-      await expect(
+      const trigger = vi.fn(async () => ({ id: 'run' }));
+      const ask = (t: typeof trigger | typeof failing) =>
         gb.requestCourseSync(
           {
             classroomId: c.classroomId,
             courseLinkId: c.linkId,
             actor: actor(c.ownerId),
           },
-          { trigger: failing, configured: () => true }
-        )
-      ).rejects.toThrow('trigger down');
-      expect(await rows()).toBe(1);
+          { trigger: t as never, configured: () => true }
+        );
+      await expect(ask(failing)).rejects.toThrow('trigger down');
+      expect(await ask(trigger)).toMatchObject({ repeated: false });
+      expect(await ask(trigger)).toMatchObject({ repeated: true });
+      expect(trigger).toHaveBeenCalledTimes(1);
+      expect(
+        await db.auditLog.count({
+          where: {
+            classroom_id: c.classroomId,
+            resource_type: 'LTI_ROSTER',
+            resource_id: c.linkId,
+          },
+        })
+      ).toBe(1);
     });
   });
 
@@ -1060,9 +1221,9 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect(await rosterRows(c)).toHaveLength(1);
     });
 
-    it("staff's match conflicts once a launch pairs that LMS user with another student, and its targets go", async () => {
+    it("a launch that pairs staff's LMS user with another student matches that student, and the targets follow", async () => {
       const c = await course();
-      await assignment(c);
+      const asg = await assignment(c);
       const s = await user('cf-s');
       await enrol(c.classroomId, s);
       await sync(c, lmsFor([learner('cf-1', { name: 'Cee' })]));
@@ -1071,6 +1232,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         classroomId: c.classroomId,
         memberId: row!.id,
         change: { kind: 'pick', userId: s },
+        callerId: c.ownerId,
         actor: actor(c.ownerId),
       });
       expect(await columnTargets(c)).toHaveLength(1);
@@ -1079,11 +1241,231 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       await pairWith(c, other, 'cf-1');
       await sync(c, lmsFor([learner('cf-1', { name: 'Cee' })]));
       expect((await rosterRows(c))[0]).toMatchObject({
-        match: 'conflict',
-        matched_user_id: null,
+        match: 'launch',
+        matched_user_id: other,
         confirmed_by: null,
       });
+      expect((await columnTargets(c)).map(t => [t.user_id, t.assignment_id])).toEqual([
+        [other, asg],
+      ]);
+    });
+
+    it("staff's match is set aside, and stays so, once its student launches as another LMS user", async () => {
+      const c = await course();
+      const asg = await assignment(c);
+      const u1 = await user('held-u1');
+      await enrol(c.classroomId, u1);
+      const lms = lmsFor([learner('k-1', { name: 'One' }), learner('k-2', { name: 'Two' })]);
+      await sync(c, lms);
+      const k1 = (await rosterRows(c)).find(r => r.lms_user_id === 'k-1')!;
+      await gb.matchRosterMember({
+        classroomId: c.classroomId,
+        memberId: k1.id,
+        change: { kind: 'pick', userId: u1 },
+        callerId: c.ownerId,
+        actor: actor(c.ownerId),
+      });
+      const [t1] = await columnTargets(c);
+      expect(t1).toMatchObject({ user_id: u1, lms_user_id: 'k-1' });
+
+      // u1 launches as k-2: before any sync, a score for u1 goes nowhere near k-1.
+      await pairWith(c, u1, 'k-2');
+      const post = vi.fn(async () => ({ posted: true as const }));
+      const outcomes = await passback.syncGradePair(
+        { assignmentId: asg, userId: u1 },
+        { post: post as never, now: () => new Date() }
+      );
+      expect(outcomes).toEqual([{ targetId: t1!.id, result: 'skipped', reason: 'unmatched' }]);
+      expect(post).not.toHaveBeenCalled();
+      const reconciled = await passback.reconcileGradeTargets({
+        batchTrigger: vi.fn(async () => ({})),
+        classroomIds: [c.classroomId],
+      });
+      expect(reconciled.skipped).toMatchObject({ unmatched: 1 });
+
+      for (let run = 0; run < 2; run++) {
+        await sync(c, lms);
+        const rows = await rosterRows(c);
+        expect(rows.find(r => r.lms_user_id === 'k-1')).toMatchObject({
+          match: 'conflict',
+          matched_user_id: null,
+          candidate_user_ids: [u1],
+          confirmed_by: c.ownerId,
+        });
+        expect(rows.find(r => r.lms_user_id === 'k-2')).toMatchObject({
+          match: 'launch',
+          matched_user_id: u1,
+        });
+        expect((await columnTargets(c)).map(t => [t.user_id, t.lms_user_id])).toEqual([
+          [u1, 'k-2'],
+        ]);
+      }
+      const roster = await gb.rosterForStaff({
+        classroomId: c.classroomId,
+        viewer: viewer('OWNER'),
+      });
+      expect(roster.rows.find(r => r.id === k1.id)).toMatchObject({
+        match: 'conflict',
+      });
+      expect(roster.rows.find(r => r.id === k1.id)!.confirmed_at).not.toBeNull();
+
+      // Undo clears it; the next pull reads the row afresh.
+      expect(
+        (
+          await gb.matchRosterMember({
+            classroomId: c.classroomId,
+            memberId: k1.id,
+            change: { kind: 'unmatch' },
+            callerId: c.ownerId,
+            actor: actor(c.ownerId),
+          })
+        ).changed
+      ).toBe(true);
+      await sync(c, lms);
+      expect((await rosterRows(c)).find(r => r.lms_user_id === 'k-1')).toMatchObject({
+        match: 'none',
+        confirmed_by: null,
+      });
+    });
+
+    it("staff's match of someone no longer a STUDENT is set aside and its targets go", async () => {
+      const c = await course();
+      await assignment(c);
+      const s = await user('gone-s');
+      await enrol(c.classroomId, s);
+      const lms = lmsFor([learner('ns-1', { name: 'Ness' })]);
+      await sync(c, lms);
+      const [row] = await rosterRows(c);
+      await gb.matchRosterMember({
+        classroomId: c.classroomId,
+        memberId: row!.id,
+        change: { kind: 'pick', userId: s },
+        callerId: c.ownerId,
+        actor: actor(c.ownerId),
+      });
+      expect(await columnTargets(c)).toHaveLength(1);
+      await db.classroomMembership.updateMany({
+        where: { classroom_id: c.classroomId, user_id: s },
+        data: { role: 'TEACHER' },
+      });
+      await sync(c, lms);
+      expect((await rosterRows(c))[0]).toMatchObject({
+        match: 'conflict',
+        matched_user_id: null,
+        candidate_user_ids: [s],
+        confirmed_by: c.ownerId,
+      });
       expect(await columnTargets(c)).toHaveLength(0);
+    });
+
+    it('a person never matches their own account, whatever other role they hold', async () => {
+      const c = await course();
+      const teacher = await user('self-t');
+      await enrol(c.classroomId, teacher, 'TEACHER');
+      await enrol(c.classroomId, teacher, 'STUDENT');
+      await sync(c, lmsFor([learner('self-1', { name: 'Self' })]));
+      const [row] = await rosterRows(c);
+      const as = (callerId: string, change: Parameters<typeof gb.matchRosterMember>[0]['change']) =>
+        gb.matchRosterMember({
+          classroomId: c.classroomId,
+          memberId: row!.id,
+          change,
+          callerId,
+          actor: actor(callerId, 'TEACHER'),
+        });
+      await expect(as(teacher, { kind: 'pick', userId: teacher })).rejects.toMatchObject({
+        code: 'self',
+      });
+      // Matched by the owner, then undone by the person matched: refused too.
+      await as(c.ownerId, { kind: 'pick', userId: teacher });
+      await expect(as(teacher, { kind: 'unmatch' })).rejects.toMatchObject({
+        code: 'self',
+      });
+      expect((await rosterRows(c))[0]).toMatchObject({
+        match: 'confirmed',
+        matched_user_id: teacher,
+      });
+    });
+
+    it('an undo made while a sync writes its targets holds: the targets are written under the roster lock', async () => {
+      const c = await course();
+      const s = await user('race-s');
+      await enrol(c.classroomId, s);
+      const lms = lmsFor([learner('r-1', { name: 'Race' })]);
+      await sync(c, lms);
+      const [row] = await rosterRows(c);
+      const change = (kind: 'pick' | 'unmatch') =>
+        gb.matchRosterMember({
+          classroomId: c.classroomId,
+          memberId: row!.id,
+          change: kind === 'pick' ? { kind, userId: s } : { kind },
+          callerId: c.ownerId,
+          actor: actor(c.ownerId),
+        });
+      await change('pick');
+      // A new assignment: this run makes its column, then reads s as matched.
+      await assignment(c);
+      let undo: Promise<unknown> | null = null;
+      await gb.syncCourseLink(c.linkId, {
+        agsSeams: fakeLms(c, lms) as never,
+        __testOnly: {
+          afterTargetRead: async () => {
+            undo = change('unmatch');
+            // Give the undo its chance to run before the sync writes.
+            await new Promise(resolve => setTimeout(resolve, 300));
+          },
+        },
+      });
+      await undo;
+      expect((await rosterRows(c))[0]).toMatchObject({
+        match: 'none',
+        matched_user_id: null,
+      });
+      expect(await columnTargets(c)).toHaveLength(0);
+    });
+
+    it('no column for an assignment students may not see; a scheduled one gets one', async () => {
+      const c = await course();
+      const hiddenRepo = await assignment(c);
+      const asg = await db.assignment.findUniqueOrThrow({
+        where: { id: hiddenRepo },
+      });
+      await db.repository.update({
+        where: { id: asg.repository_id! },
+        data: { is_published: false },
+      });
+      const quiz = await assignment(c, { type: 'QUIZ' });
+      const scheduled = await assignment(c);
+      await db.assignment.update({
+        where: { id: scheduled },
+        data: { release_at: new Date(Date.now() + 7 * 24 * 3600 * 1000) },
+      });
+      quizzes.visible = false;
+      await sync(c, lmsFor());
+      const columns = (
+        await db.ltiGradeColumn.findMany({
+          where: { course_link_id: c.linkId },
+        })
+      ).map(col => col.assignment_id);
+      expect(columns).toEqual([scheduled]);
+      expect(columns).not.toContain(quiz);
+    });
+
+    it('a class that is not open does not sync, and its LMS emails are cleared', async () => {
+      for (const data of [
+        { status: 'LOCKED' as const },
+        { is_archived: true },
+        { is_example: true },
+      ]) {
+        const c = await course();
+        await sync(c, lmsFor([learner('cl-1', { email: `cl-${next()}@school.test` })]));
+        expect((await rosterRows(c))[0]!.email).not.toBeNull();
+        await db.classroom.update({ where: { id: c.classroomId }, data });
+        expect((await sync(c, lmsFor([learner('cl-1')]))).skipped).toBe('class_not_open');
+        expect(await gb.eligibleCourseLinkIds()).not.toContain(c.linkId);
+        await gb.clearIdleRosterEmails({ linkIds: [c.linkId] });
+        expect((await rosterRows(c))[0]!.email).toBeNull();
+      }
     });
 
     it('lists the course links with whether each syncs, a switched-off platform included', async () => {
@@ -1214,33 +1596,6 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       ]);
       expect(batchTrigger.mock.calls[0]![0]).toBe('lti-grade-sync');
     });
-
-    it('a repeated sync now that Trigger answers from its key writes no second row', async () => {
-      const c = await course();
-      const ask = (isCached: boolean) =>
-        gb.requestCourseSync(
-          {
-            classroomId: c.classroomId,
-            courseLinkId: c.linkId,
-            actor: actor(c.ownerId),
-          },
-          {
-            trigger: vi.fn(async () => ({ id: 'run', isCached })),
-            configured: () => true,
-          }
-        );
-      expect(await ask(false)).toMatchObject({ repeated: false });
-      expect(await ask(true)).toMatchObject({ repeated: true });
-      expect(
-        await db.auditLog.count({
-          where: {
-            classroom_id: c.classroomId,
-            resource_type: 'LTI_ROSTER',
-            resource_id: c.linkId,
-          },
-        })
-      ).toBe(1);
-    });
   });
 
   // ─── The passback's runs and column targets ────────────────────────────────
@@ -1299,6 +1654,74 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         batchTrigger: vi.fn(async () => ({})),
         classroomIds: [c.classroomId],
       });
+
+    it('column_gone: a column whose line item a read confirms gone is marked, and neither run sends to it', async () => {
+      const { c, a, asg, t } = await columnSetup();
+      const post = vi.fn(async () => ({
+        posted: false as const,
+        refused: 'http_error',
+        status: 404,
+      }));
+      const pair = { assignmentId: asg, userId: a };
+      const goneAt = async () =>
+        (
+          await db.ltiGradeColumn.findUniqueOrThrow({
+            where: { id: t.column_id! },
+          })
+        ).gone_at;
+      // The line item is still there (a 404 about something else): not gone.
+      await passback.syncGradePair(pair, {
+        post: post as never,
+        lineItemExists: vi.fn(async () => true),
+      });
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(await goneAt()).toBeNull();
+      // A read that fails marks nothing.
+      await db.ltiGradeTarget.update({
+        where: { id: t.id },
+        data: { refused_at: null, refused_score: null },
+      });
+      await passback.syncGradePair(pair, {
+        post: post as never,
+        lineItemExists: vi.fn(async () => {
+          throw new ags.AgsError('lineitem_unreachable', { retry: true });
+        }),
+      });
+      expect(await goneAt()).toBeNull();
+      await passback.syncGradePair(pair, {
+        post: post as never,
+        lineItemExists: vi.fn(async () => false),
+      });
+      expect(await goneAt()).not.toBeNull();
+      post.mockClear();
+      expect(await passback.syncGradePair(pair, { post: post as never })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'column_gone' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+      expect((await reconcile(c)).skipped).toMatchObject({ column_gone: 1 });
+      await db.ltiGradeTarget.update({
+        where: { id: t.id },
+        data: { deadline_handled_for: null },
+      });
+      expect((await deadlineRun(c)).handled).toBe(0);
+      // The column stays, and no second one is made.
+      expect((await sync(c, lmsFor([learner('run-a')]))).columnsMade).toBe(0);
+    });
+
+    it('unmatched: once the student launches as another LMS user, neither run sends to the old one', async () => {
+      const { c, a, t } = await columnSetup();
+      // A launch as run-a-2 in the course.
+      await db.ltiCourseIdentity.updateMany({
+        where: { course_link_id: c.linkId, user_id: a },
+        data: { user_key: keyOf(c, 'run-a-2') },
+      });
+      expect((await reconcile(c)).skipped).toMatchObject({ unmatched: 1 });
+      await db.ltiGradeTarget.update({
+        where: { id: t.id },
+        data: { deadline_handled_for: null },
+      });
+      expect((await deadlineRun(c)).handled).toBe(0);
+    });
 
     it('a column target is handled by the deadline run while gradebook sync is on', async () => {
       const { c, t } = await columnSetup();

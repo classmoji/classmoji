@@ -92,6 +92,8 @@ export const LTI_LIMITS = {
   /** Link notices per LMS user key and per address (an HMAC of it). */
   link_notice_key: { windowSeconds: 24 * 3600, max: 5 },
   link_notice_address: { windowSeconds: 24 * 3600, max: 5 },
+  /** Course syncs staff start per course link ("Sync now", MCP `lti_course_sync`). */
+  course_sync_request: { windowSeconds: 60, max: 1 },
 } as const;
 export type LtiLimitKind = keyof typeof LTI_LIMITS;
 
@@ -115,6 +117,17 @@ export async function hitLimit(kind: LtiLimitKind, key: string, db: Db = getPris
       .catch(() => {});
   }
   return (rows[0]?.count ?? 1) <= max;
+}
+
+/** Takes back one hit of the current window (what it counted did not happen). */
+export async function releaseLimit(kind: LtiLimitKind, key: string, db: Db = getPrisma()) {
+  const { windowSeconds } = LTI_LIMITS[kind];
+  const now = Date.now();
+  const windowStart = new Date(now - (now % (windowSeconds * 1000)));
+  await db.ltiCounter.updateMany({
+    where: { kind, key, window_start: windowStart, count: { gt: 0 } },
+    data: { count: { decrement: 1 } },
+  });
 }
 
 // ─── Nonces ───────────────────────────────────────────────────────────────────
