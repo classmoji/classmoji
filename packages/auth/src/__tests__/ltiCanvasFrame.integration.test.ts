@@ -212,6 +212,19 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
       { ...FRAMED, ...SAME_ORIGIN }
     );
     expect(refused.headers.get('location')).toMatch(/^\/lti\/notice/);
+    // Even with the token of the blob's own login, a blob read under another state is refused.
+    const c = await framedLogin();
+    const d = await framedLogin();
+    const underOther = await launchPost(
+      new Jar(),
+      {
+        id_token: await h.idToken(install, c.nonce, learner),
+        state: d.state,
+        lti_storage_state: c.data.value!,
+      },
+      { ...FRAMED, ...SAME_ORIGIN }
+    );
+    expect(underOther.headers.get('location')).toMatch(/^\/lti\/notice/);
   });
 
   it('a framed launch that needs a screen offers a new tab; the handoff works once, from a same-origin post', async () => {

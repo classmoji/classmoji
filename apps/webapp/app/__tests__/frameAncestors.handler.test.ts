@@ -11,8 +11,34 @@ import { createRequestHandler, redirect, type ServerBuild } from 'react-router';
 
 import * as entry from '../entry.server.tsx';
 import { allowFrameAncestors, frameAncestorsMiddleware } from '../utils/frameAncestors.server.ts';
+import {
+  deepLinkResponsePage,
+  openTabPage,
+  storagePutPage,
+} from '../../../../packages/auth/src/lti/framePages.ts';
 
 const PLATFORM = ['https://www.coursera.org'];
+const CANVAS = ['https://school.instructure.com'];
+
+/** The LTI pages an LMS frame shows, each naming its own policy. */
+const framedPage = (kind: string | undefined) => {
+  if (kind === 'storage') {
+    return storagePutPage({
+      target: 'post_message_forwarding',
+      origin: 'https://sso.canvaslms.com',
+      state: 's1',
+      value: 'blob',
+      next: '/lti/launch',
+      frameSources: CANVAS,
+    });
+  }
+  if (kind === 'open-tab') return openTabPage({ handoff: 'h.b', frameSources: CANVAS, finish: 'f1' });
+  return deepLinkResponsePage({
+    jwt: 'a.b.c',
+    returnUrl: 'https://school.instructure.com/courses/1/deep_linking_response',
+    frameSources: CANVAS,
+  });
+};
 
 const routes = {
   root: {
@@ -53,6 +79,15 @@ const routes = {
     module: { loader: () => new Response('x') },
   },
   go: { id: 'go', parentId: 'root', path: 'go', module: { default: () => null } },
+  lti: {
+    id: 'lti',
+    parentId: 'root',
+    path: 'lti-page/:kind',
+    module: {
+      loader: ({ params }: { params: { kind?: string } }) => framedPage(params.kind),
+      action: ({ params }: { params: { kind?: string } }) => framedPage(params.kind),
+    },
+  },
 };
 
 const routeAssets = Object.fromEntries(
@@ -123,6 +158,20 @@ describe('frame-ancestors on every webapp response', () => {
     expect(policy(own)).toBe('frame-ancestors https://pages.example');
     expect(own.headers.has('X-Frame-Options')).toBe(false);
     denied(await send('/plain-resource'));
+  });
+
+  it('keeps the whole policy of the LTI pages an LMS frame shows, adding no DENY', async () => {
+    for (const kind of ['storage', 'open-tab', 'response']) {
+      for (const method of ['GET', 'POST']) {
+        const expected = policy(framedPage(kind));
+        expect(expected).toMatch(/script-src|form-action/);
+        expect(expected).toContain('frame-ancestors https://school.instructure.com');
+        const res = await send(`/lti-page/${kind}`, { method });
+        expect(res.status).toBe(200);
+        expect(policy(res)).toBe(expected);
+        expect(res.headers.has('X-Frame-Options')).toBe(false);
+      }
+    }
   });
 
   it('denies a redirect, a missing page and a refused method', async () => {
