@@ -53,6 +53,7 @@ export const ltiCourseSync = task({
       complete: report.complete,
       ...report.roster,
       columns_made: report.columnsMade,
+      columns_restored: report.columnsRestored,
       targets_made: report.targetsMade,
       targets_deleted: report.targetsDeleted,
       queued: report.pairs.length,

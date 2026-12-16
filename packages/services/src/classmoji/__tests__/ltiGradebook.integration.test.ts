@@ -296,6 +296,8 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
     removed?: Set<string>;
     /** Answer every read of one line item with this status. */
     itemStatus?: number;
+    /** Answer the reads of these line items with their status. */
+    itemStatusOf?: Map<string, number>;
     /** The line items read one by one, in order. */
     itemReads?: string[];
   }
@@ -347,6 +349,8 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       if (init.method === 'GET' && url.pathname.includes('/line_items/')) {
         (lms.itemReads ??= []).push(url.toString());
         if (lms.itemStatus) return answer(lms.itemStatus);
+        const status = lms.itemStatusOf?.get(url.toString());
+        if (status) return answer(status);
         const item = lms.items.find(i => i.id === url.toString());
         return item && !lms.removed?.has(item.id) ? answer(200, item) : answer(404);
       }
@@ -903,10 +907,42 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
 
       // Gradebook sync off: no column is read.
       lms.itemStatus = undefined;
+      lms.itemStatusOf = undefined;
       lms.itemReads = [];
       await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { gradebook_sync: false } });
       await gb.syncCourseLink(c.linkId, { agsSeams: fakeLms(c, lms) as never });
       expect(lms.itemReads).toEqual([]);
+    });
+
+    it('a column whose read fails moves to the back, so the link’s other removed columns are read', async () => {
+      const c = await course();
+      const ids = [await assignment(c), await assignment(c)];
+      const lms = lmsFor();
+      await sync(c, lms);
+      const cols = await db.ltiGradeColumn.findMany({ where: { course_link_id: c.linkId } });
+      const [broken, other] = ids.map(id => cols.find(col => col.assignment_id === id)!);
+      for (const [i, col] of [broken!, other!].entries()) {
+        await db.ltiGradeColumn.update({
+          where: { id: col.id },
+          data: { gone_at: new Date(Date.now() - (10 - i) * 60_000) },
+        });
+      }
+      // The oldest one's read keeps failing; the other was restored in Canvas.
+      lms.itemStatusOf = new Map([[broken!.lineitem_url, 403]]);
+      lms.itemReads = [];
+      const first = await sync(c, lms);
+      expect(lms.itemReads).toEqual([broken!.lineitem_url]);
+      expect(first.columnsRestored).toBe(0);
+      lms.itemReads = [];
+      const second = await sync(c, lms);
+      expect(lms.itemReads[0]).toBe(other!.lineitem_url);
+      expect(second.columnsRestored).toBe(1);
+      expect(await db.ltiGradeColumn.findUniqueOrThrow({ where: { id: other!.id } })).toMatchObject(
+        { gone_at: null }
+      );
+      expect(
+        (await db.ltiGradeColumn.findUniqueOrThrow({ where: { id: broken!.id } })).gone_at
+      ).not.toBeNull();
     });
 
     it('a column the LMS made as gradebook sync went off is kept, and gets no target', async () => {
@@ -1653,6 +1689,20 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       });
       await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { gradebook_sync: false } });
       expect(await refusal({ columnIds: [gone.id] })).toMatchObject({ code: 'not_eligible' });
+      // A class whose learners link Classmoji accounts syncs its roster without
+      // gradebook sync: the refusal says to turn gradebook sync on.
+      await db.classroom.update({
+        where: { id: c.classroomId },
+        data: { lti_learner_accounts: 'classmoji' },
+      });
+      const off = await refusal({ columnIds: [gone.id] });
+      expect(off).toMatchObject({ code: 'gradebook_off' });
+      expect((off as Error).message).toMatch(/turn it on/i);
+      expect((off as Error).message).not.toMatch(/Classmoji accounts/i);
+      await db.classroom.update({
+        where: { id: c.classroomId },
+        data: { lti_learner_accounts: 'lms_only' },
+      });
       await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { gradebook_sync: true } });
       // An assignment no longer shown to students gets no column again: refused.
       await db.assignment.update({
@@ -1720,6 +1770,13 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         },
       ]);
       expect(state.rows.find(r => r.column_id === gone.id)).toMatchObject({ column_gone: true });
+      // Beside the first page only: a later page carries none.
+      const later = await gb.gradeSyncStatus({
+        classroomId: c.classroomId,
+        viewer: viewer('TEACHER'),
+        cursor: '00000000-0000-4000-8000-000000000000',
+      });
+      expect(later.removed_columns).toEqual([]);
       const y = await course();
       expect(
         (

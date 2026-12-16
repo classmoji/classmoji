@@ -543,8 +543,8 @@ export interface TargetOutcome {
  * `AgsError` (after trying every target) when an LMS may accept later; a
  * refusal (an auditor who cannot be graded, a gone line item) is answered as
  * `refused` and not retried. A refusal of the score itself (`refusesScore`) is
- * stored on the target (`refused_score`), so the reconcile run does not send
- * it the same score again for a week. A page body read that fails throws
+ * stored on the target (`refused_score`), for staff to see; the daily
+ * reconcile run sends that score again. A page body read that fails throws
  * `PageReadError`, so the task is retried.
  */
 export async function syncGradePair(
@@ -1009,20 +1009,12 @@ export const LTI_GRADE_RECONCILE_TASK_ID = 'lti-grade-reconcile';
 const RECONCILE_PAGE = 500;
 /** How long one reconcile batch waits on Trigger.dev before the run stops. */
 const RECONCILE_BATCH_LIMIT_MS = 10_000;
-/**
- * How long a refused score is not sent again: after a week the same score is
- * tried once more (an auditor who upgraded, a refusal whose cause was fixed).
- */
-const REFUSAL_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** What one reconcile run did: targets read, pairs queued, and why the rest were not. */
 export interface ReconcileReport {
   checked: number;
   queued: number;
-  /**
-   * Targets not queued, by reason (`refused_before`: the LMS refused that same
-   * score; `score_failed`: their item could not be scored this run).
-   */
+  /** Targets not queued, by reason (`score_failed`: their item could not be scored this run). */
   skipped: Record<string, number>;
   /** False when the run stopped at its time budget before reading every target. */
   complete: boolean;
@@ -1038,9 +1030,9 @@ export interface ReconcileReport {
  *
  * It reads each target through the sync's own rules (`targetGate`, the
  * accepted-STUDENT check, `itemScores`, `targetScore`), so it queues what the
- * sync would post, except a score the LMS refused for that target in the last
- * week (`refused_score`): a relaunch, a changed score or a week passed tries
- * again. A page body that cannot be read counts as `unreadable`. It writes
+ * sync would post, a score the LMS refused included (an assignment published
+ * in the LMS since, an auditor who upgraded). A page body that cannot be read
+ * counts as `unreadable`. It writes
  * nothing: queueing twice is harmless (the sync skips a score the LMS has),
  * so a run cut short or failed is done again the next day. An item it cannot
  * score (a read that fails) is counted as `score_failed`, handed to
@@ -1217,14 +1209,6 @@ async function reconcilePage(
       const decided = targetScore(target, scores.get(target.user_id)!, at);
       if ('skip' in decided) {
         skip(decided.skip);
-        continue;
-      }
-      if (
-        target.refused_at &&
-        at.getTime() - target.refused_at.getTime() < REFUSAL_KEPT_MS &&
-        target.refused_score === decided.score
-      ) {
-        skip('refused_before');
         continue;
       }
       const pair: GradePair =

@@ -2275,7 +2275,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect((await stored(t.id)).last_score_sent).toBe(0);
     });
 
-    it('a score the LMS refused for that target is not queued again; a new score is', async () => {
+    it('a score the LMS refused is queued again by the next day’s run', async () => {
       const a = await student('rc-refused', [r.classroomId]);
       const lab = await gradedLab(r, a);
       const t = await target(a, lab, { linkId: r.linkId });
@@ -2288,42 +2288,57 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       await run({ assignmentId: lab.assignmentId, userId: a });
       expect((await sweep()).queued).toBe(1);
       batches = [];
+      // A refusal of the score itself is kept on the target, and the same
+      // score is queued again the next day.
       post = vi.fn(async (_args: PostArgs) => ({
         posted: false as const,
         refused: 'http_error',
         status: 422,
       })) as never;
       await run({ assignmentId: lab.assignmentId, userId: a });
-      expect(
-        (await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).refused_score
-      ).toBe(80);
-      expect(await sweep()).toMatchObject({ queued: 0, skipped: { refused_before: 1 } });
-
-      // A refusal is kept for a week: six days on it still holds, past seven
-      // the same score is tried again.
-      const refusedAt = (await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } }))
-        .refused_at!;
+      const refused = await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } });
+      expect(refused.refused_score).toBe(80);
       const DAY = 24 * H;
-      expect(await sweep({ now: () => new Date(refusedAt.getTime() + 6 * DAY) })).toMatchObject({
-        queued: 0,
-        skipped: { refused_before: 1 },
-      });
-      expect((await sweep({ now: () => new Date(refusedAt.getTime() + 8 * DAY) })).queued).toBe(1);
-      batches = [];
+      expect(
+        await sweep({ now: () => new Date(refused.refused_at!.getTime() + DAY) })
+      ).toMatchObject({ queued: 1, skipped: {} });
+    });
 
-      // The scale changes, so the score does: that one is tried.
-      await db.emojiMapping.updateMany({
-        where: { classroom_id: r.classroomId, emoji: '👍' },
-        data: { grade: 70 },
+    it('an unpublished refusal is sent again the next day and clears once it goes through', async () => {
+      const a = await student('rc-unpublished', [r.classroomId]);
+      const lab = await gradedLab(r, a);
+      const t = await target(a, lab, { linkId: r.linkId });
+      post = vi.fn(async (_args: PostArgs) => ({
+        posted: false as const,
+        refused: 'unpublished',
+        status: 422,
+      })) as never;
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      const refused = await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } });
+      expect(refused).toMatchObject({ refused_score: 80, refused_reason: 'unpublished' });
+      // The teacher publishes the assignment in the LMS: the next run sends it.
+      const DAY = 24 * H;
+      expect(
+        (await sweep({ now: () => new Date(refused.refused_at!.getTime() + DAY) })).queued
+      ).toBe(1);
+      post = vi.fn(async (_args: PostArgs) => ({ posted: true as const })) as never;
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(
+        await db.ltiGradeTarget.findUniqueOrThrow({
+          where: { id: t.id },
+          select: {
+            last_score_sent: true,
+            refused_score: true,
+            refused_at: true,
+            refused_reason: true,
+          },
+        })
+      ).toEqual({
+        last_score_sent: 80,
+        refused_score: null,
+        refused_at: null,
+        refused_reason: null,
       });
-      try {
-        expect((await sweep()).queued).toBe(1);
-      } finally {
-        await db.emojiMapping.updateMany({
-          where: { classroom_id: r.classroomId, emoji: '👍' },
-          data: { grade: 80 },
-        });
-      }
     });
 
     it('never queues a target behind a gate: off origin, another classroom’s item', async () => {
