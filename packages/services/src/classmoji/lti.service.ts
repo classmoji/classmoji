@@ -1153,6 +1153,7 @@ export async function connectionsForOwner(
         course_key: true,
         learner_accounts: true,
         embedded: true,
+        gradebook_sync: true,
         approved_at: true,
         disabled_at: true,
         created_at: true,

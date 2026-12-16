@@ -53,7 +53,7 @@ import {
 } from './audit.service.ts';
 import { recordBlockWrite, writeBlockForRemoval } from './ltiBlock.service.ts';
 import { PAIRING_PROVIDER } from './ltiLaunch.service.ts';
-import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
+import { lockClassroomUser, lockClassroomUserKey, lockCourseRoster } from './ltiLocks.ts';
 import { MASK_LOGIN_PROVIDERS, maskAccount, maskLogin } from './ltiMask.ts';
 import { createNotifications } from './notification.service.ts';
 import {
@@ -108,6 +108,7 @@ interface Unpaired {
   keys: number;
   courseIdentities: number;
   gradeTargets: number;
+  rosterMatches: number;
   endedSessions: number;
 }
 
@@ -140,6 +141,33 @@ async function unpairInTx(
   });
   const onClassroomLinks = { course_link: { classroom_id: classroomId } };
   const userOrKeys = [{ user_id: userId }, { user_key: { in: keys } }];
+  // The course rosters' matches of the user or the keys are cleared (the
+  // next course sync matches again), under each roster's lock, in id order.
+  const links = await tx.ltiCourseLink.findMany({
+    where: { classroom_id: classroomId },
+    select: { id: true },
+    orderBy: { id: 'asc' },
+  });
+  for (const link of links) await lockCourseRoster(tx, link.id);
+  const rosterMatches = await tx.ltiRosterMember.updateMany({
+    where: {
+      ...onClassroomLinks,
+      OR: [
+        { matched_user_id: userId },
+        { proposed_user_id: userId },
+        { user_key: { in: keys }, match: { not: 'none' } },
+      ],
+    },
+    data: {
+      match: 'none',
+      matched_user_id: null,
+      proposed_user_id: null,
+      candidate_user_ids: [],
+      proposal_flagged: false,
+      confirmed_by: null,
+      confirmed_at: null,
+    },
+  });
   const courseIdentities = await tx.ltiCourseIdentity.deleteMany({
     where: { ...onClassroomLinks, OR: userOrKeys },
   });
@@ -155,6 +183,7 @@ async function unpairInTx(
     keys: keys.length,
     courseIdentities: courseIdentities.count,
     gradeTargets: gradeTargets.count,
+    rosterMatches: rosterMatches.count,
     endedSessions: ended.sessions,
   };
 }
@@ -196,6 +225,7 @@ const auditData = (unpaired: Unpaired, extra: Record<string, unknown>) => ({
   keys: unpaired.keys,
   course_identities: unpaired.courseIdentities,
   grade_targets: unpaired.gradeTargets,
+  roster_matches: unpaired.rosterMatches,
   ended_sessions: unpaired.endedSessions,
   ...extra,
 });

@@ -1,0 +1,864 @@
+/**
+ * The gradebook sync on a real database (ltiGradebook.service.ts), the LMS a
+ * fake behind ltiFetch's seams:
+ *   - which links sync: Canvas, approved and on, with gradebook sync on or in
+ *     a Classmoji-accounts classroom (roster only there while it is off);
+ *   - the roster: learners only, a launch's pairing matched and its LMS email
+ *     dropped, a verified email proposed; drops only from a complete read,
+ *     an unmatched dropped row deleted, a matched one kept and proposed to
+ *     the OWNER; one system row with counts only;
+ *   - columns: one per published REPO and QUIZ assignment, never one placed
+ *     in the course by a launch; an existing tagged line item adopted, so a
+ *     run that died after the LMS made one makes no second; none twice;
+ *   - column targets: matched, not dropped, accepted STUDENTs; queued pairs;
+ *     a launch target for the same assignment wins (`placed_item`), in either
+ *     order; gradebook sync off deletes them and the sync skips any left
+ *     (`sync_off`);
+ *   - staff matches: confirm, pick, unmatch, each with its targets and an
+ *     ids-only row; a launch's match, a non-student, a student matched
+ *     elsewhere refused; another classroom's row answered as missing;
+ *   - reads: TEACHER never gets the LMS email nor drop proposals; a pending
+ *     invite and an ASSISTANT read nothing; X vs Y; the sync state lists only
+ *     current accepted students' targets;
+ *   - sync now: refused for another classroom's or a non-syncing link, one
+ *     row once Trigger took it, none when it failed;
+ *   - an undo clears the user's and the key's roster matches.
+ *
+ * Runs only against a local database that is not the shared dev one. Every
+ * row carries the suite's suffix and is deleted in afterAll.
+ */
+
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const DATABASE_URL = process.env.DATABASE_URL ?? '';
+const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
+const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
+const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+
+const queued = vi.hoisted(() => [] as unknown[]);
+vi.mock('../ltiGradeQueue.ts', async importOriginal => {
+  const real = await importOriginal<typeof import('../ltiGradeQueue.ts')>();
+  return {
+    ...real,
+    queueGradeSync: async (scope: unknown) => {
+      queued.push(scope);
+    },
+  };
+});
+
+describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
+  const { default: getPrisma } = await import('@classmoji/database');
+  const gb = await import('../ltiGradebook.service.ts');
+  const passback = await import('../ltiPassback.service.ts');
+  const ags = await import('../ltiAgs.ts');
+  const pairing = await import('../ltiPairing.service.ts');
+  const { ltiUserKey } = await import('../lti.service.ts');
+  const { sealPrivateJwk } = await import('../ltiToolKeySeal.ts');
+  const db = getPrisma();
+  const suite = `gb${randomBytes(4).toString('hex')}`;
+  const made = { users: [] as string[], platforms: [] as string[], org: '', toolKey: '' };
+  let serial = 0;
+  const next = () => `${suite}-${++serial}`;
+
+  // ─── Fixtures ──────────────────────────────────────────────────────────────
+
+  const user = async (
+    tag: string,
+    over: { name?: string; email?: string; verified?: boolean; launchOnly?: boolean } = {}
+  ) => {
+    const row = await db.user.create({
+      data: {
+        name: over.name ?? `${tag} ${suite}`,
+        email: over.email ?? `${tag}-${next()}@example.test`,
+        emailVerified: over.verified ?? true,
+        lti_created_at: over.launchOnly ? new Date() : null,
+      },
+    });
+    made.users.push(row.id);
+    return row.id;
+  };
+  const enrol = (classroomId: string, userId: string, role = 'STUDENT', accepted = true) =>
+    db.classroomMembership.create({
+      data: {
+        classroom_id: classroomId,
+        user_id: userId,
+        role: role as 'STUDENT',
+        has_accepted_invite: accepted,
+      },
+    });
+
+  interface Course {
+    classroomId: string;
+    moduleId: string;
+    ownerId: string;
+    linkId: string;
+    platform: { id: string; multi_tenant: boolean };
+    origin: string;
+  }
+
+  /** A classroom with an OWNER, a module and a Canvas course link (approved, on). */
+  async function course(
+    over: { accounts?: 'classmoji' | 'lms_only'; gradebook?: boolean; kind?: 'canvas' | 'other' } = {}
+  ): Promise<Course> {
+    const tag = next();
+    const classroomId = (
+      await db.classroom.create({
+        data: {
+          slug: `c-${tag}`,
+          git_org_id: made.org,
+          name: `C ${tag}`,
+          content_namespace: `c-${tag}`,
+          content_repo: `content-${tag}`,
+          lti_learner_accounts: over.accounts ?? 'lms_only',
+        },
+      })
+    ).id;
+    const ownerId = await user(`owner-${tag}`);
+    await enrol(classroomId, ownerId, 'OWNER');
+    const moduleId = (await db.module.create({ data: { classroom_id: classroomId, title: tag } }))
+      .id;
+    const origin = `https://${tag}.lms.example.com`;
+    const platform = await db.ltiPlatform.create({
+      data: {
+        name: `Canvas ${tag}`,
+        issuer: origin,
+        auth_url: `${origin}/auth`,
+        keys_url: `${origin}/jwks`,
+        api_origin: origin,
+        token_url: `${origin}/token`,
+        kind: over.kind ?? 'canvas',
+        multi_tenant: false,
+        replay_checked_at: new Date(),
+      },
+    });
+    made.platforms.push(platform.id);
+    const install = await db.ltiInstall.create({
+      data: {
+        platform_id: platform.id,
+        client_id: `client-${tag}`,
+        deployment_id: `dep-${tag}`,
+        registered_by: ownerId,
+        proven_at: new Date(),
+        approved_at: new Date(),
+      },
+    });
+    const link = await db.ltiCourseLink.create({
+      data: {
+        install_id: install.id,
+        platform_id: platform.id,
+        course_key: `course-${tag}`,
+        classroom_id: classroomId,
+        approved_at: new Date(),
+        learner_accounts: over.accounts ?? 'lms_only',
+        gradebook_sync: over.gradebook ?? true,
+        nrps_memberships_url: `${origin}/api/lti/courses/1/names_and_roles`,
+        ags_lineitems_url: `${origin}/api/lti/courses/1/line_items`,
+      },
+    });
+    return {
+      classroomId,
+      moduleId,
+      ownerId,
+      linkId: link.id,
+      platform: { id: platform.id, multi_tenant: false },
+      origin,
+    };
+  }
+
+  const keyOf = (c: Course, sub: string) => ltiUserKey(c.platform, sub);
+
+  async function assignment(
+    c: Course,
+    over: { type?: 'REPO' | 'QUIZ' | 'FORM'; published?: boolean } = {}
+  ) {
+    const tag = next();
+    const type = over.type ?? 'REPO';
+    const repository =
+      type === 'REPO'
+        ? await db.repository.create({
+            data: {
+              classroom_id: c.classroomId,
+              title: `lab-${tag}`,
+              template: 'org/template',
+              type: 'INDIVIDUAL',
+              is_published: true,
+            },
+          })
+        : null;
+    const quiz =
+      type === 'QUIZ'
+        ? await db.quiz.create({
+            data: { classroom_id: c.classroomId, name: `quiz-${tag}`, rubric_prompt: 'r' },
+          })
+        : null;
+    const form =
+      type === 'FORM'
+        ? await db.form.create({
+            data: {
+              classroom_id: c.classroomId,
+              title: `form-${tag}`,
+              slug: `form-${tag}`,
+              created_by: c.ownerId,
+            },
+          })
+        : null;
+    return (
+      await db.assignment.create({
+        data: {
+          module_id: c.moduleId,
+          type,
+          repository_id: repository?.id ?? null,
+          quiz_id: quiz?.id ?? null,
+          form_id: form?.id ?? null,
+          title: `Lab ${tag}`,
+          slug: `lab-${tag}`,
+          weight: 10,
+          is_published: over.published ?? true,
+        },
+      })
+    ).id;
+  }
+
+  /** Pair `userId` with `sub` in `c`'s classroom, as a launch does. */
+  const pairWith = async (c: Course, userId: string, sub: string) => {
+    await db.ltiClassroomIdentity.create({
+      data: { classroom_id: c.classroomId, user_id: userId, user_key: keyOf(c, sub) },
+    });
+    await db.ltiCourseIdentity.create({
+      data: { course_link_id: c.linkId, user_id: userId, user_key: keyOf(c, sub) },
+    });
+  };
+
+  // ─── The fake LMS ──────────────────────────────────────────────────────────
+
+  const LEARNER = 'http://purl.imsglobal.org/vocab/lis/v2/membership#Learner';
+  const INSTRUCTOR = 'http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor';
+  const TEST_USER = 'http://purl.imsglobal.org/vocab/lti/system/person#TestUser';
+
+  interface Lms {
+    members: Record<string, unknown>[];
+    /** Answer the roster's first page with a next link that fails. */
+    brokenSecondPage?: boolean;
+    items: { id: string; resourceId: string; tag: string }[];
+    posts: unknown[];
+    rosterStatus?: number;
+  }
+
+  const fakeLms = (c: Course, lms: Lms) => ({
+    resolveAll: async () => [{ address: '93.184.216.34', family: 4 as const }],
+    send: async (url: URL, _pinned: unknown, init: { method: string; body?: string }) => {
+      const answer = (status: number, body?: unknown, headers: Record<string, string> = {}) => ({
+        status,
+        headers,
+        chunks: (async function* () {
+          if (body !== undefined) yield JSON.stringify(body);
+        })(),
+        destroy() {},
+      });
+      if (url.pathname === '/token') return answer(200, { access_token: 'tok', expires_in: 3600 });
+      if (url.pathname.endsWith('/names_and_roles')) {
+        if (url.searchParams.get('page') === '2') return answer(500);
+        if (lms.rosterStatus) return answer(lms.rosterStatus);
+        return answer(
+          200,
+          { id: url.toString(), members: lms.members },
+          lms.brokenSecondPage
+            ? { link: `<${c.origin}/api/lti/courses/1/names_and_roles?page=2>; rel="next"` }
+            : {}
+        );
+      }
+      if (url.pathname.endsWith('/line_items')) {
+        if (init.method === 'POST') {
+          const body = JSON.parse(init.body!);
+          const item = { id: `${c.origin}/api/lti/courses/1/line_items/${next()}`, ...body };
+          lms.items.push(item);
+          lms.posts.push(body);
+          return answer(201, item);
+        }
+        const rid = url.searchParams.get('resource_id');
+        const tag = url.searchParams.get('tag');
+        return answer(
+          200,
+          lms.items.filter(i => i.resourceId === rid && i.tag === tag)
+        );
+      }
+      return answer(404);
+    },
+  });
+
+  const lmsFor = (members: Record<string, unknown>[] = []): Lms => ({
+    members,
+    items: [],
+    posts: [],
+  });
+  const learner = (sub: string, over: Record<string, unknown> = {}) => ({
+    user_id: sub,
+    roles: [LEARNER],
+    ...over,
+  });
+  const sync = (c: Course, lms: Lms) =>
+    gb.syncCourseLink(c.linkId, { agsSeams: fakeLms(c, lms) as never });
+
+  const viewer = (role: 'OWNER' | 'TEACHER') => ({
+    role,
+    canRead: true,
+    isOwner: role === 'OWNER',
+  });
+  const actor = (userId: string, role = 'OWNER') => ({
+    userId,
+    role: role as 'OWNER',
+    tool: 'test:gradebook',
+  });
+  const rosterRows = (c: Course) =>
+    db.ltiRosterMember.findMany({ where: { course_link_id: c.linkId }, orderBy: { user_key: 'asc' } });
+  const columnTargets = (c: Course) =>
+    db.ltiGradeTarget.findMany({ where: { course_link_id: c.linkId, column_id: { not: null } } });
+
+  beforeAll(async () => {
+    made.org = (
+      await db.gitOrganization.create({
+        data: { provider: 'GITHUB', provider_id: suite, login: `org-${suite}` },
+      })
+    ).id;
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    made.toolKey = (
+      await db.ltiToolKey.create({
+        data: {
+          kid: `${suite}-key`,
+          public_jwk: publicKey.export({ format: 'jwk' }) as object,
+          private_key: sealPrivateJwk(privateKey.export({ format: 'jwk' }) as never),
+          signs_from: new Date(Date.now() - 60_000),
+        },
+      })
+    ).id;
+  });
+  beforeEach(() => {
+    ags.clearTokenCache();
+    queued.length = 0;
+  });
+
+  afterAll(async () => {
+    if (made.toolKey) await db.ltiToolKey.deleteMany({ where: { id: made.toolKey } });
+    await db.ltiCourseLink.deleteMany({ where: { platform_id: { in: made.platforms } } });
+    await db.ltiInstall.deleteMany({ where: { platform_id: { in: made.platforms } } });
+    await db.ltiPlatform.deleteMany({ where: { id: { in: made.platforms } } });
+    if (made.org) {
+      await db.classroom.deleteMany({ where: { git_org_id: made.org } });
+      await db.gitOrganization.deleteMany({ where: { id: made.org } });
+    }
+    await db.user.deleteMany({ where: { id: { in: made.users } } });
+  });
+
+  // ─── Which links sync ──────────────────────────────────────────────────────
+
+  describe('which links sync', () => {
+    it('skips a link that is not Canvas, not approved, or with nothing to sync', async () => {
+      const other = await course({ kind: 'other' });
+      expect((await sync(other, lmsFor())).skipped).toBe('not_canvas');
+      const off = await course({ gradebook: false });
+      expect((await sync(off, lmsFor())).skipped).toBe('off');
+      const pending = await course();
+      await db.ltiCourseLink.update({ where: { id: pending.linkId }, data: { approved_at: null } });
+      expect((await sync(pending, lmsFor())).skipped).toBe('not_set_up');
+      expect(await gb.eligibleCourseLinkIds()).not.toContain(off.linkId);
+      expect(await gb.eligibleCourseLinkIds()).not.toContain(pending.linkId);
+    });
+
+    it('a Classmoji-accounts link with gradebook sync off pulls its roster and makes no columns', async () => {
+      const c = await course({ accounts: 'classmoji', gradebook: false });
+      await assignment(c);
+      const lms = lmsFor([learner('s1', { name: 'Sam One' })]);
+      const report = await sync(c, lms);
+      expect(report.skipped).toBeUndefined();
+      expect(report.roster.added).toBe(1);
+      expect(lms.posts).toHaveLength(0);
+      expect(await gb.eligibleCourseLinkIds()).toContain(c.linkId);
+    });
+  });
+
+  // ─── The roster ────────────────────────────────────────────────────────────
+
+  describe('the roster', () => {
+    it('keeps learners only, matches a launch and drops its LMS email, proposes a verified email', async () => {
+      const c = await course();
+      const launched = await user('launched');
+      await enrol(c.classroomId, launched);
+      await pairWith(c, launched, 's-launch');
+      const byEmail = await user('mail', { name: 'Ada Lovelace', email: `ada-${suite}@school.test` });
+      await enrol(c.classroomId, byEmail);
+      const lms = lmsFor([
+        learner('s-launch', { name: 'Launched One', email: `launched-${suite}@lms.test` }),
+        learner('s-mail', { name: 'Lovelace Ada', email: `ADA-${suite}@school.test` }),
+        learner('s-none', { name: 'Nobody', email: `nobody-${suite}@lms.test` }),
+        { user_id: 's-teacher', roles: [INSTRUCTOR], name: 'Teacher' },
+        { user_id: 's-test', roles: [LEARNER, TEST_USER], name: 'Test Student' },
+      ]);
+      const report = await sync(c, lms);
+      expect(report.error).toBeNull();
+      expect(report.roster).toMatchObject({ read: 3, added: 3 });
+      const rows = await rosterRows(c);
+      const by = (sub: string) => rows.find(r => r.lms_user_id === sub)!;
+      expect(rows.map(r => r.lms_user_id).sort()).toEqual(['s-launch', 's-mail', 's-none']);
+      expect(by('s-launch')).toMatchObject({ match: 'launch', matched_user_id: launched, email: null });
+      expect(by('s-mail')).toMatchObject({ match: 'proposed', proposed_user_id: byEmail });
+      expect(by('s-mail').email).toBe(`ADA-${suite}@school.test`);
+      expect(by('s-none')).toMatchObject({ match: 'none', email: `nobody-${suite}@lms.test` });
+
+      // One system row, counts only: no email, no name.
+      const rowsAudited = await db.auditLog.findMany({
+        where: { classroom_id: c.classroomId, resource_type: 'LTI_ROSTER' },
+      });
+      expect(rowsAudited).toHaveLength(1);
+      expect(JSON.stringify(rowsAudited[0]!.data)).not.toMatch(/@|Lovelace|Nobody/);
+    });
+
+    it('drops only from a complete read: an unmatched dropped row goes, a matched one stays for the OWNER', async () => {
+      const c = await course();
+      const a = await user('drop-a');
+      await enrol(c.classroomId, a);
+      await pairWith(c, a, 'd-a');
+      const lms = lmsFor([learner('d-a'), learner('d-b', { name: 'Bee' })]);
+      await sync(c, lms);
+      expect(await rosterRows(c)).toHaveLength(2);
+
+      // An incomplete read (the second page fails) drops no one.
+      lms.members = [];
+      lms.brokenSecondPage = true;
+      const partial = await sync(c, lms);
+      expect(partial.error).toBe('unreachable');
+      expect((await rosterRows(c)).every(r => r.dropped_at === null)).toBe(true);
+
+      lms.brokenSecondPage = false;
+      const full = await sync(c, lms);
+      expect(full.roster).toMatchObject({ deleted: 1, dropped: 1 });
+      const [kept] = await rosterRows(c);
+      expect(kept).toMatchObject({ lms_user_id: 'd-a', match: 'launch' });
+      expect(kept!.dropped_at).not.toBeNull();
+
+      const owner = await gb.rosterForStaff({ classroomId: c.classroomId, viewer: viewer('OWNER') });
+      expect(owner.rows[0]).toMatchObject({ drop_proposed: true });
+      const teacher = await gb.rosterForStaff({
+        classroomId: c.classroomId,
+        viewer: viewer('TEACHER'),
+      });
+      expect(teacher.rows[0]).not.toHaveProperty('drop_proposed');
+
+      // Back on the roster: no longer dropped.
+      lms.members = [learner('d-a')];
+      await sync(c, lms);
+      expect((await rosterRows(c))[0]!.dropped_at).toBeNull();
+    });
+
+    it('a status Inactive learner counts as dropped', async () => {
+      const c = await course();
+      const lms = lmsFor([learner('i-1', { name: 'One' })]);
+      await sync(c, lms);
+      lms.members = [learner('i-1', { name: 'One', status: 'Inactive' })];
+      expect((await sync(c, lms)).roster.deleted).toBe(1);
+      expect(await rosterRows(c)).toHaveLength(0);
+    });
+
+    it('a refused roster read is stored as a fixed code on the link', async () => {
+      const c = await course({ gradebook: false, accounts: 'classmoji' });
+      const lms = lmsFor();
+      lms.rosterStatus = 403;
+      expect((await sync(c, lms)).error).toBe('refused');
+      const link = await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } });
+      expect(link.roster_sync_error).toBe('refused');
+      expect(link.roster_synced_at).not.toBeNull();
+    });
+  });
+
+  // ─── Columns and their targets ─────────────────────────────────────────────
+
+  describe('columns', () => {
+    it('one per published REPO and QUIZ assignment, adopting a tagged item, never twice', async () => {
+      const c = await course();
+      const repo = await assignment(c);
+      const quiz = await assignment(c, { type: 'QUIZ' });
+      const draft = await assignment(c, { published: false });
+      const form = await assignment(c, { type: 'FORM' });
+      const lms = lmsFor();
+      // The LMS already has the quiz's column (a run died after making it).
+      const adopted = `${c.origin}/api/lti/courses/1/line_items/adopted`;
+      lms.items.push({ id: adopted, resourceId: quiz, tag: gb.COLUMN_TAG });
+      const first = await sync(c, lms);
+      expect(first.columnsMade).toBe(2);
+      expect(lms.posts).toEqual([
+        expect.objectContaining({ resourceId: repo, tag: 'classmoji', scoreMaximum: 100 }),
+      ]);
+      const columns = await db.ltiGradeColumn.findMany({ where: { course_link_id: c.linkId } });
+      expect(columns.map(col => col.assignment_id).sort()).toEqual([repo, quiz].sort());
+      expect(columns.find(col => col.assignment_id === quiz)!.lineitem_url).toBe(adopted);
+      expect(columns.map(col => col.assignment_id)).not.toContain(draft);
+      expect(columns.map(col => col.assignment_id)).not.toContain(form);
+
+      const again = await sync(c, lms);
+      expect(again.columnsMade).toBe(0);
+      expect(lms.posts).toHaveLength(1);
+    });
+
+    it('no column for an assignment a learner launched there; targets for matched accepted students', async () => {
+      const c = await course();
+      const placedAsg = await assignment(c);
+      const colAsg = await assignment(c);
+      const a = await user('col-a');
+      await enrol(c.classroomId, a);
+      await pairWith(c, a, 'c-a');
+      const pending = await user('col-pending');
+      await enrol(c.classroomId, pending, 'STUDENT', false);
+      await pairWith(c, pending, 'c-p');
+      // a launched placedAsg as an LMS item.
+      await db.ltiGradeTarget.create({
+        data: {
+          user_id: a,
+          user_key: keyOf(c, 'c-a'),
+          lms_user_id: 'c-a',
+          course_link_id: c.linkId,
+          resource_link_id: `rl-${next()}`,
+          lineitem_url: `${c.origin}/api/lti/courses/1/line_items/launched`,
+          assignment_id: placedAsg,
+        },
+      });
+      const report = await sync(c, lmsFor([learner('c-a'), learner('c-p')]));
+      expect(report.columnsMade).toBe(1);
+      const targets = await columnTargets(c);
+      expect(targets.map(t => [t.user_id, t.assignment_id])).toEqual([[a, colAsg]]);
+      expect(report.pairs).toEqual([{ assignmentId: colAsg, userId: a }]);
+    });
+
+    it('a launch after the column wins: the column target is skipped as placed_item, then deleted', async () => {
+      const c = await course();
+      const asg = await assignment(c);
+      const a = await user('late-launch');
+      await enrol(c.classroomId, a);
+      await pairWith(c, a, 'l-a');
+      await sync(c, lmsFor([learner('l-a')]));
+      const [colTarget] = await columnTargets(c);
+      expect(colTarget).toBeDefined();
+      await db.ltiGradeTarget.create({
+        data: {
+          user_id: a,
+          user_key: `${keyOf(c, 'l-a')}`,
+          lms_user_id: 'l-a',
+          course_link_id: c.linkId,
+          resource_link_id: `rl-${next()}`,
+          lineitem_url: `${c.origin}/api/lti/courses/1/line_items/launched`,
+          assignment_id: asg,
+        },
+      });
+      const post = vi.fn(async () => ({ posted: true as const }));
+      const outcomes = await passback.syncGradePair(
+        { assignmentId: asg, userId: a },
+        { post: post as never }
+      );
+      expect(outcomes.find(o => o.targetId === colTarget!.id)).toMatchObject({
+        result: 'skipped',
+        reason: 'placed_item',
+      });
+      await sync(c, lmsFor([learner('l-a')]));
+      expect(await columnTargets(c)).toHaveLength(0);
+    });
+
+    it('gradebook sync off deletes the column targets, and the sync skips any left as sync_off', async () => {
+      const c = await course();
+      const asg = await assignment(c);
+      const a = await user('off-a');
+      await enrol(c.classroomId, a);
+      await pairWith(c, a, 'o-a');
+      await sync(c, lmsFor([learner('o-a')]));
+      const [t] = await columnTargets(c);
+      // A target left behind (switched off by hand) posts nothing.
+      await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { gradebook_sync: false } });
+      const post = vi.fn(async () => ({ posted: true as const }));
+      const outcomes = await passback.syncGradePair(
+        { assignmentId: asg, userId: a },
+        { post: post as never }
+      );
+      expect(outcomes).toEqual([{ targetId: t!.id, result: 'skipped', reason: 'sync_off' }]);
+      await db.ltiCourseLink.update({ where: { id: c.linkId }, data: { gradebook_sync: true } });
+
+      const result = await gb.setCourseLinkGradebookSync(
+        { linkId: c.linkId, classroomId: c.classroomId, on: false, actor: actor(c.ownerId) },
+        { trigger: vi.fn(), configured: () => true }
+      );
+      expect(result.changed).toBe(true);
+      expect(await columnTargets(c)).toHaveLength(0);
+      const row = await db.auditLog.findFirstOrThrow({
+        where: { classroom_id: c.classroomId, resource_type: 'LTI_CONNECTION', resource_id: c.linkId },
+      });
+      expect(row.data).toMatchObject({ field: 'gradebook_sync', value: false, targets_deleted: 1 });
+    });
+
+    it('turning it on starts a course sync; another classroom’s link is answered as missing', async () => {
+      const c = await course({ gradebook: false });
+      const other = await course();
+      const trigger = vi.fn(async () => ({}));
+      const on = await gb.setCourseLinkGradebookSync(
+        { linkId: c.linkId, classroomId: c.classroomId, on: true, actor: actor(c.ownerId) },
+        { trigger, configured: () => true }
+      );
+      expect(on).toMatchObject({ changed: true, started: true });
+      expect(trigger).toHaveBeenCalledWith(
+        { courseLinkId: c.linkId },
+        expect.objectContaining({ concurrencyKey: `lti-course:${c.linkId}` })
+      );
+      await expect(
+        gb.setCourseLinkGradebookSync(
+          { linkId: other.linkId, classroomId: c.classroomId, on: false, actor: actor(c.ownerId) },
+          { trigger, configured: () => true }
+        )
+      ).rejects.toMatchObject({ code: 'not_found', foreign: true });
+      const coursera = await course({ kind: 'other', gradebook: false });
+      await expect(
+        gb.setCourseLinkGradebookSync(
+          { linkId: coursera.linkId, classroomId: coursera.classroomId, on: true, actor: null },
+          { trigger, configured: () => true }
+        )
+      ).rejects.toMatchObject({ code: 'not_canvas' });
+    });
+  });
+
+  // ─── Staff matches ─────────────────────────────────────────────────────────
+
+  describe('staff matches', () => {
+    async function proposed() {
+      const c = await course();
+      const asg = await assignment(c);
+      const s = await user('prop', { name: 'Grace Hopper', email: `grace-${next()}@school.test` });
+      await enrol(c.classroomId, s);
+      const email = (await db.user.findUniqueOrThrow({ where: { id: s } })).email;
+      await sync(c, lmsFor([learner('p-1', { name: 'Grace Hopper', email })]));
+      const [row] = await rosterRows(c);
+      return { c, asg, s, row: row! };
+    }
+
+    it('confirming a proposal matches, makes and queues its targets, and writes an ids-only row', async () => {
+      const { c, asg, s, row } = await proposed();
+      expect(row.match).toBe('proposed');
+      const result = await gb.matchRosterMember({
+        classroomId: c.classroomId,
+        memberId: row.id,
+        change: { kind: 'confirm' },
+        actor: actor(c.ownerId),
+      });
+      expect(result.changed).toBe(true);
+      const after = await db.ltiRosterMember.findUniqueOrThrow({ where: { id: row.id } });
+      expect(after).toMatchObject({
+        match: 'confirmed',
+        matched_user_id: s,
+        confirmed_by: c.ownerId,
+        email: null,
+      });
+      expect((await columnTargets(c)).map(t => [t.user_id, t.assignment_id])).toEqual([[s, asg]]);
+      expect(queued).toEqual([{ assignmentId: asg, userIds: [s] }]);
+      const audit = await db.auditLog.findFirstOrThrow({
+        where: { classroom_id: c.classroomId, resource_type: 'LTI_ROSTER', resource_id: s },
+      });
+      expect(audit.data).toMatchObject({ change: 'confirm', member_id: row.id });
+      expect(JSON.stringify(audit.data)).not.toMatch(/@|Grace/);
+
+      // The next pull keeps staff's match.
+      await sync(c, lmsFor([learner('p-1', { name: 'Grace Hopper' })]));
+      expect((await rosterRows(c))[0]).toMatchObject({ match: 'confirmed', matched_user_id: s });
+
+      // Unmatching deletes the targets.
+      await gb.matchRosterMember({
+        classroomId: c.classroomId,
+        memberId: row.id,
+        change: { kind: 'unmatch' },
+        actor: actor(c.ownerId),
+      });
+      expect(await columnTargets(c)).toHaveLength(0);
+    });
+
+    it('refuses a launch’s match, a non-student, a student matched elsewhere; X vs Y', async () => {
+      const { c, row } = await proposed();
+      const launched = await user('ml');
+      await enrol(c.classroomId, launched);
+      await pairWith(c, launched, 'm-l');
+      await sync(c, lmsFor([learner('p-1'), learner('m-l')]));
+      const launchRow = (await rosterRows(c)).find(r => r.lms_user_id === 'm-l')!;
+      const call = (memberId: string, change: Parameters<typeof gb.matchRosterMember>[0]['change'], classroomId = c.classroomId) =>
+        gb.matchRosterMember({ classroomId, memberId, change, actor: actor(c.ownerId) });
+      await expect(call(launchRow.id, { kind: 'unmatch' })).rejects.toMatchObject({
+        code: 'launch_match',
+      });
+      await expect(call(row.id, { kind: 'pick', userId: c.ownerId })).rejects.toMatchObject({
+        code: 'not_a_student',
+      });
+      await expect(call(row.id, { kind: 'pick', userId: launched })).rejects.toMatchObject({
+        code: 'already_matched',
+      });
+      const y = await course();
+      await expect(call(row.id, { kind: 'confirm' }, y.classroomId)).rejects.toMatchObject({
+        code: 'not_found',
+        foreign: true,
+      });
+      // A student of Y cannot be picked for X's row.
+      const yStudent = await user('y-student');
+      await enrol(y.classroomId, yStudent);
+      await expect(call(row.id, { kind: 'pick', userId: yStudent })).rejects.toMatchObject({
+        code: 'not_a_student',
+      });
+    });
+  });
+
+  // ─── Reads ─────────────────────────────────────────────────────────────────
+
+  describe('reads', () => {
+    it('only accepted OWNER and TEACHER read; only the OWNER gets the email', async () => {
+      const c = await course();
+      const teacher = await user('t');
+      await enrol(c.classroomId, teacher, 'TEACHER');
+      const pendingTeacher = await user('pt');
+      await enrol(c.classroomId, pendingTeacher, 'TEACHER', false);
+      const assistant = await user('as');
+      await enrol(c.classroomId, assistant, 'ASSISTANT');
+      expect(await gb.rosterViewer({ classroomId: c.classroomId, userId: c.ownerId })).toEqual({
+        role: 'OWNER',
+        canRead: true,
+        isOwner: true,
+      });
+      expect(await gb.rosterViewer({ classroomId: c.classroomId, userId: teacher })).toMatchObject({
+        role: 'TEACHER',
+        isOwner: false,
+      });
+      for (const id of [pendingTeacher, assistant]) {
+        expect(await gb.rosterViewer({ classroomId: c.classroomId, userId: id })).toMatchObject({
+          canRead: false,
+        });
+      }
+      // A TEACHER of Y reads nothing of X.
+      const y = await course();
+      const yTeacher = await user('yt');
+      await enrol(y.classroomId, yTeacher, 'TEACHER');
+      expect(
+        (await gb.rosterViewer({ classroomId: c.classroomId, userId: yTeacher })).canRead
+      ).toBe(false);
+
+      await sync(c, lmsFor([learner('r-1', { name: 'Ro', email: `ro-${suite}@lms.test` })]));
+      const asOwner = await gb.rosterForStaff({
+        classroomId: c.classroomId,
+        viewer: await gb.rosterViewer({ classroomId: c.classroomId, userId: c.ownerId }),
+      });
+      expect(asOwner.rows[0]).toMatchObject({ lms_name: 'Ro', lms_email: `ro-${suite}@lms.test` });
+      const asTeacher = await gb.rosterForStaff({
+        classroomId: c.classroomId,
+        viewer: await gb.rosterViewer({ classroomId: c.classroomId, userId: teacher }),
+      });
+      expect(asTeacher.rows[0]).toMatchObject({ lms_name: 'Ro' });
+      expect(JSON.stringify(asTeacher)).not.toContain('@');
+      const asAssistant = await gb.rosterForStaff({
+        classroomId: c.classroomId,
+        viewer: await gb.rosterViewer({ classroomId: c.classroomId, userId: assistant }),
+      });
+      expect(asAssistant.rows).toHaveLength(0);
+      // X's listing never holds Y's rows.
+      await sync(y, lmsFor([learner('r-y', { name: 'Why' })]));
+      const xRows = await gb.rosterForStaff({ classroomId: c.classroomId, viewer: viewer('OWNER') });
+      expect(xRows.rows.map(r => r.lms_name)).toEqual(['Ro']);
+    });
+
+    it('the sync state lists only current accepted students’ targets of this classroom', async () => {
+      const c = await course();
+      const asg = await assignment(c);
+      const a = await user('st-a');
+      await enrol(c.classroomId, a);
+      await pairWith(c, a, 'st-a');
+      const b = await user('st-b');
+      await enrol(c.classroomId, b);
+      await pairWith(c, b, 'st-b');
+      await sync(c, lmsFor([learner('st-a'), learner('st-b')]));
+      const targets = await columnTargets(c);
+      await db.ltiGradeTarget.update({
+        where: { id: targets.find(t => t.user_id === a)!.id },
+        data: { refused_score: 40, refused_at: new Date(), last_score_sent: 30, last_sent_at: new Date() },
+      });
+      // b leaves the class: their target is not listed.
+      await db.classroomMembership.deleteMany({ where: { classroom_id: c.classroomId, user_id: b } });
+      const status = await gb.gradeSyncStatus({ classroomId: c.classroomId, viewer: viewer('TEACHER') });
+      expect(status.rows).toHaveLength(1);
+      expect(status.rows[0]).toMatchObject({
+        source: 'column',
+        assignment: { id: asg },
+        student: { id: a },
+        last_score_sent: 30,
+        refused_score: 40,
+      });
+      const refused = await gb.gradeSyncStatus({
+        classroomId: c.classroomId,
+        viewer: viewer('OWNER'),
+        refusedOnly: true,
+      });
+      expect(refused.rows).toHaveLength(1);
+      const y = await course();
+      expect(
+        (await gb.gradeSyncStatus({ classroomId: y.classroomId, viewer: viewer('OWNER') })).rows
+      ).toHaveLength(0);
+      expect(
+        (
+          await gb.gradeSyncStatus({
+            classroomId: c.classroomId,
+            viewer: { role: null, canRead: false, isOwner: false },
+          })
+        ).rows
+      ).toHaveLength(0);
+    });
+  });
+
+  // ─── Sync now ──────────────────────────────────────────────────────────────
+
+  describe('sync now', () => {
+    it('refuses another classroom’s link and one that does not sync; one row once Trigger took it', async () => {
+      const c = await course();
+      const y = await course();
+      const off = await course({ gradebook: false });
+      const trigger = vi.fn(async () => ({}));
+      const ask = (classroomId: string, courseLinkId: string) =>
+        gb.requestCourseSync(
+          { classroomId, courseLinkId, actor: actor(c.ownerId) },
+          { trigger, configured: () => true }
+        );
+      await expect(ask(c.classroomId, y.linkId)).rejects.toMatchObject({ foreign: true });
+      await expect(ask(off.classroomId, off.linkId)).rejects.toMatchObject({ code: 'not_eligible' });
+      expect(await ask(c.classroomId, c.linkId)).toMatchObject({ requested: true });
+      expect(trigger).toHaveBeenCalledWith(
+        { courseLinkId: c.linkId },
+        expect.objectContaining({ idempotencyKey: `lti-course-sync:${c.linkId}` })
+      );
+      const rows = () =>
+        db.auditLog.count({
+          where: { classroom_id: c.classroomId, resource_type: 'LTI_ROSTER', resource_id: c.linkId },
+        });
+      expect(await rows()).toBe(1);
+      const failing = vi.fn(async () => {
+        throw new Error('trigger down');
+      });
+      await expect(
+        gb.requestCourseSync(
+          { classroomId: c.classroomId, courseLinkId: c.linkId, actor: actor(c.ownerId) },
+          { trigger: failing, configured: () => true }
+        )
+      ).rejects.toThrow('trigger down');
+      expect(await rows()).toBe(1);
+    });
+  });
+
+  // ─── Undo ──────────────────────────────────────────────────────────────────
+
+  describe('an undo', () => {
+    it('clears the user’s and the key’s roster matches; the next pull matches again', async () => {
+      const c = await course({ accounts: 'classmoji' });
+      const a = await user('undo-a');
+      await enrol(c.classroomId, a);
+      await pairWith(c, a, 'u-a');
+      await sync(c, lmsFor([learner('u-a')]));
+      expect((await rosterRows(c))[0]).toMatchObject({ match: 'launch', matched_user_id: a });
+      await pairing.undoPairing({ classroomId: c.classroomId, userId: a, actor: actor(c.ownerId) });
+      expect((await rosterRows(c))[0]).toMatchObject({ match: 'none', matched_user_id: null });
+      expect(await columnTargets(c)).toHaveLength(0);
+    });
+  });
+});

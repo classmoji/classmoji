@@ -1,0 +1,456 @@
+/**
+ * The gradebook sync's pure parts and its LMS reads, against a fake LMS
+ * behind ltiFetch's test seams:
+ *   - matching (`matchRows`): a launch's pairing is the match; in an LMS-only
+ *     classroom a launch-only account's pairing is a conflict when a student
+ *     who is not launch-only matches the LMS email or name; otherwise a
+ *     verified email with agreeing names is proposed, a differing name a
+ *     conflict, an unverified email nothing; a student named by two rows, or
+ *     already matched, is proposed for neither; a proposal is flagged when
+ *     its student launched as another LMS user; staff's confirmed match is
+ *     kept;
+ *   - names agree in any order, without accents, case or punctuation;
+ *   - `nextLink` reads RFC 8288 `rel="next"`;
+ *   - NRPS: members read and capped, paged by `Link`, the roster scope and
+ *     media type asked for; a member with no `user_id` or a page that is not
+ *     a container makes the read incomplete; status Inactive is not active;
+ *     a next page off the API origin is refused;
+ *   - line items: found by `resource_id` and `tag` (each checked again, the
+ *     URL on the API origin), made with `resourceId`, `tag`, a label and a
+ *     maximum of 100; an answer off the API origin is refused.
+ */
+
+import { generateKeyPairSync } from 'node:crypto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  AGS_LINEITEM_SCOPE,
+  AgsError,
+  NRPS_SCOPE,
+  clearTokenCache,
+  createLineItem,
+  findLineItem,
+  nextLink,
+  type AgsFetchSeams,
+} from '../ltiAgs.ts';
+import { matchRows, namesAgree, type MatchInput } from '../ltiGradebook.service.ts';
+import { readMember, readMemberships } from '../ltiNrps.ts';
+import { sealPrivateJwk, type ToolKeyJwk } from '../ltiToolKeySeal.ts';
+
+// ─── Matching ────────────────────────────────────────────────────────────────
+
+const student = (
+  id: string,
+  over: Partial<{ name: string; email: string; verified: boolean; launchOnly: boolean }> = {}
+) => ({
+  id,
+  name: over.name ?? `Name ${id}`,
+  email: over.email ?? `${id}@school.test`,
+  emailVerified: over.verified ?? true,
+  launchOnly: over.launchOnly ?? false,
+});
+const row = (userKey: string, name: string | null, email: string | null, confirmed?: string) => ({
+  userKey,
+  name,
+  email,
+  confirmedUserId: confirmed ?? null,
+});
+const input = (over: Partial<MatchInput>): MatchInput => ({
+  rows: [],
+  students: [],
+  pairing: new Map(),
+  courseKeyOf: new Map(),
+  lmsOnly: false,
+  ...over,
+});
+
+describe('matchRows', () => {
+  it('a launch-proven pairing is the match', () => {
+    const [r] = matchRows(
+      input({
+        rows: [row('k1', 'Ada Lovelace', 'ada@lms.test')],
+        students: [student('u1')],
+        pairing: new Map([['k1', 'u1']]),
+      })
+    );
+    expect(r).toMatchObject({ match: 'launch', matchedUserId: 'u1', proposedUserId: null });
+  });
+
+  it('LMS-only: a launch-only pairing conflicts with a student matching the email (verified or not)', () => {
+    const [r] = matchRows(
+      input({
+        lmsOnly: true,
+        rows: [row('k1', 'Ada Lovelace', 'ada@school.test')],
+        students: [
+          student('u1', { launchOnly: true, name: 'Ada Lovelace', email: null as never }),
+          student('u2', { email: 'ada@school.test', verified: false, name: 'Someone Else' }),
+        ],
+        pairing: new Map([['k1', 'u1']]),
+      })
+    );
+    expect(r).toMatchObject({ match: 'conflict', matchedUserId: null });
+    expect(r!.candidateUserIds).toEqual(['u1', 'u2']);
+  });
+
+  it('LMS-only: a launch-only pairing conflicts with a student matching the LMS name', () => {
+    const [r] = matchRows(
+      input({
+        lmsOnly: true,
+        rows: [row('k1', 'Ada Lovelace', null)],
+        students: [
+          student('u1', { launchOnly: true, name: 'A L' }),
+          student('u2', { name: 'lovelace, ADA' }),
+        ],
+        pairing: new Map([['k1', 'u1']]),
+      })
+    );
+    expect(r!.match).toBe('conflict');
+    expect(r!.candidateUserIds).toEqual(['u1', 'u2']);
+  });
+
+  it('LMS-only: another launch-only account matching the name is no conflict', () => {
+    const [r] = matchRows(
+      input({
+        lmsOnly: true,
+        rows: [row('k1', 'Ada Lovelace', null)],
+        students: [
+          student('u1', { launchOnly: true, name: 'Ada Lovelace' }),
+          student('u2', { launchOnly: true, name: 'Ada Lovelace' }),
+        ],
+        pairing: new Map([['k1', 'u1']]),
+      })
+    );
+    expect(r).toMatchObject({ match: 'launch', matchedUserId: 'u1' });
+  });
+
+  it('Classmoji accounts: a pairing is the match whatever else matches', () => {
+    const [r] = matchRows(
+      input({
+        lmsOnly: false,
+        rows: [row('k1', 'Ada Lovelace', 'ada@school.test')],
+        students: [
+          student('u1', { launchOnly: true }),
+          student('u2', { email: 'ada@school.test', name: 'Ada Lovelace' }),
+        ],
+        pairing: new Map([['k1', 'u1']]),
+      })
+    );
+    expect(r).toMatchObject({ match: 'launch', matchedUserId: 'u1' });
+  });
+
+  it('a verified email with agreeing names is proposed; differing names a conflict', () => {
+    const results = matchRows(
+      input({
+        rows: [row('k1', 'Ada Lovelace', 'ADA@school.test'), row('k2', 'Grace H', 'grace@school.test')],
+        students: [
+          student('u1', { email: 'ada@school.test', name: 'Lovelace Ada' }),
+          student('u2', { email: 'grace@school.test', name: 'Grace Hopper' }),
+        ],
+      })
+    );
+    expect(results[0]).toMatchObject({ match: 'proposed', proposedUserId: 'u1', flagged: false });
+    expect(results[1]).toMatchObject({ match: 'conflict', candidateUserIds: ['u2'] });
+  });
+
+  it('an unverified email, a launch-only holder, or no email proposes nothing', () => {
+    const results = matchRows(
+      input({
+        rows: [
+          row('k1', 'Ada Lovelace', 'ada@school.test'),
+          row('k2', 'Grace Hopper', 'grace@school.test'),
+          row('k3', 'Alan Turing', null),
+        ],
+        students: [
+          student('u1', { email: 'ada@school.test', name: 'Ada Lovelace', verified: false }),
+          student('u2', { email: 'grace@school.test', name: 'Grace Hopper', launchOnly: true }),
+          student('u3', { name: 'Alan Turing' }),
+        ],
+      })
+    );
+    expect(results.map(r => r.match)).toEqual(['none', 'none', 'none']);
+  });
+
+  it('a proposal is flagged when its student launched in this course as another LMS user', () => {
+    const [r] = matchRows(
+      input({
+        rows: [row('k1', 'Ada Lovelace', 'ada@school.test')],
+        students: [student('u1', { email: 'ada@school.test', name: 'Ada Lovelace' })],
+        courseKeyOf: new Map([['u1', 'k-other']]),
+      })
+    );
+    expect(r).toMatchObject({ match: 'proposed', flagged: true });
+  });
+
+  it('no student is proposed for two rows, nor while matched by another', () => {
+    const results = matchRows(
+      input({
+        rows: [
+          row('k1', 'Ada Lovelace', 'ada@school.test'),
+          row('k2', 'Ada Lovelace', 'ada@school.test'),
+          row('k3', 'Grace Hopper', 'grace@school.test'),
+          row('k4', 'Grace Hopper', null),
+        ],
+        students: [
+          student('u1', { email: 'ada@school.test', name: 'Ada Lovelace' }),
+          student('u2', { email: 'grace@school.test', name: 'Grace Hopper' }),
+        ],
+        pairing: new Map([['k4', 'u2']]),
+      })
+    );
+    expect(results.map(r => r.match)).toEqual(['conflict', 'conflict', 'conflict', 'launch']);
+  });
+
+  it("staff's confirmed match is kept; a launch pairing to that student elsewhere is a conflict", () => {
+    const results = matchRows(
+      input({
+        rows: [row('k1', 'Ada', null, 'u1'), row('k2', 'Ada', null)],
+        students: [student('u1')],
+        pairing: new Map([['k2', 'u1']]),
+      })
+    );
+    expect(results[0]).toMatchObject({ match: 'confirmed', matchedUserId: 'u1' });
+    expect(results[1]).toMatchObject({ match: 'conflict', matchedUserId: null });
+  });
+});
+
+describe('namesAgree', () => {
+  it('same words in any order, without accents, case or punctuation', () => {
+    expect(namesAgree('José  Álvarez', 'alvarez, jose')).toBe(true);
+    expect(namesAgree('Ada Lovelace', 'Ada King Lovelace')).toBe(false);
+    expect(namesAgree('', '')).toBe(false);
+    expect(namesAgree(null, 'Ada')).toBe(false);
+  });
+});
+
+// ─── Link headers ────────────────────────────────────────────────────────────
+
+describe('nextLink', () => {
+  it('reads rel="next" among other links', () => {
+    expect(
+      nextLink(
+        '<https://lms.test/a?page=1>; rel="current", <https://lms.test/a?page=2>; rel="next"'
+      )
+    ).toBe('https://lms.test/a?page=2');
+    expect(nextLink('<https://lms.test/a?page=2>; rel=next')).toBe('https://lms.test/a?page=2');
+    expect(nextLink('<https://lms.test/a?page=1>; rel="prev first"')).toBeNull();
+    expect(nextLink(undefined)).toBeNull();
+  });
+});
+
+// ─── The fake LMS ────────────────────────────────────────────────────────────
+
+const LMS = 'https://lms.example.com';
+const TOKEN_URL = `${LMS}/login/oauth2/token`;
+const INSTALL = { id: 'install-gb', client_id: 'client-gb', token_url: TOKEN_URL, stamp: 1 };
+const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const keyDb = {
+  ltiToolKey: {
+    findMany: vi.fn(async () => [
+      { kid: 'kid-gb', private_key: sealPrivateJwk(privateKey.export({ format: 'jwk' }) as ToolKeyJwk) },
+    ]),
+    updateMany: vi.fn(async () => ({ count: 0 })),
+  },
+} as never;
+
+type Answer = { status: number; body?: unknown; headers?: Record<string, string> };
+interface Seen {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+}
+
+function fakeLms(answer: (req: Seen) => Answer) {
+  const requests: Seen[] = [];
+  const scopes: string[] = [];
+  const seams: AgsFetchSeams = {
+    resolveAll: async () => [{ address: '93.184.216.34', family: 4 }],
+    send: async (url, _pinned, init) => {
+      const req = { url: url.toString(), method: init.method, headers: init.headers, body: init.body };
+      let a: Answer;
+      if (req.url === TOKEN_URL) {
+        scopes.push(new URLSearchParams(init.body).get('scope') ?? '');
+        a = { status: 200, body: { access_token: `tok-${scopes.length}`, expires_in: 3600 } };
+      } else {
+        requests.push(req);
+        a = answer(req);
+      }
+      const body = a.body === undefined ? '' : JSON.stringify(a.body);
+      return {
+        status: a.status,
+        headers: a.headers ?? {},
+        chunks: (async function* () {
+          if (body) yield body;
+        })(),
+        destroy() {},
+      };
+    },
+  };
+  return { seams, requests, scopes };
+}
+
+beforeEach(() => clearTokenCache());
+
+// ─── NRPS ────────────────────────────────────────────────────────────────────
+
+describe('readMember', () => {
+  it('caps and checks each field', () => {
+    expect(readMember({ user_id: 'u1', given_name: 'Ada', family_name: 'Lovelace', roles: ['x'] }))
+      .toEqual({ lmsUserId: 'u1', name: 'Ada Lovelace', email: null, roles: ['x'], active: true });
+    expect(readMember({ user_id: 'u1', email: 'not-an-email', status: 'Inactive' })).toMatchObject({
+      email: null,
+      active: false,
+    });
+    expect(readMember({ user_id: 'x'.repeat(256) })).toBeNull();
+    expect(readMember({ name: 'No id' })).toBeNull();
+    expect(readMember({ user_id: 'u1', name: 'n'.repeat(201) })!.name).toBeNull();
+  });
+});
+
+describe('readMemberships', () => {
+  const MEMBERS = `${LMS}/api/lti/courses/7/names_and_roles`;
+
+  it('reads every page with the roster scope and media type, and asks for 200 a page', async () => {
+    const { seams, requests, scopes } = fakeLms(req =>
+      req.url.includes('page=2')
+        ? { status: 200, body: { id: MEMBERS, members: [{ user_id: 'b', roles: ['Learner'] }] } }
+        : {
+            status: 200,
+            body: { id: MEMBERS, members: [{ user_id: 'a', name: 'A', email: 'a@x.test' }] },
+            headers: { link: `<${MEMBERS}?page=2>; rel="next"` },
+          }
+    );
+    const { members, complete } = await readMemberships(
+      { install: INSTALL, apiOrigin: LMS, membershipsUrl: MEMBERS },
+      { db: keyDb, __testOnly: seams }
+    );
+    expect(complete).toBe(true);
+    expect(members.map(m => m.lmsUserId)).toEqual(['a', 'b']);
+    expect(new URL(requests[0]!.url).searchParams.get('limit')).toBe('200');
+    expect(requests[0]!.headers.accept).toBe(
+      'application/vnd.ims.lti-nrps.v2.membershipcontainer+json'
+    );
+    expect(requests[0]!.headers.authorization).toBe('Bearer tok-1');
+    expect(scopes).toEqual([NRPS_SCOPE]);
+  });
+
+  it('a member with no user_id, or a page with no members list, makes the read incomplete', async () => {
+    const { seams } = fakeLms(() => ({
+      status: 200,
+      body: { members: [{ user_id: 'a' }, { name: 'no id' }] },
+    }));
+    const read = await readMemberships(
+      { install: INSTALL, apiOrigin: LMS, membershipsUrl: MEMBERS },
+      { db: keyDb, __testOnly: seams }
+    );
+    expect(read).toMatchObject({ complete: false });
+    expect(read.members.map(m => m.lmsUserId)).toEqual(['a']);
+
+    const { seams: notAContainer } = fakeLms(() => ({ status: 200, body: { nope: true } }));
+    expect(
+      (
+        await readMemberships(
+          { install: INSTALL, apiOrigin: LMS, membershipsUrl: MEMBERS },
+          { db: keyDb, __testOnly: notAContainer }
+        )
+      ).complete
+    ).toBe(false);
+  });
+
+  it('a next page off the API origin is refused, with no bearer sent there', async () => {
+    const { seams, requests } = fakeLms(() => ({
+      status: 200,
+      body: { members: [] },
+      headers: { link: '<https://elsewhere.example.com/m?page=2>; rel="next"' },
+    }));
+    await expect(
+      readMemberships(
+        { install: INSTALL, apiOrigin: LMS, membershipsUrl: MEMBERS },
+        { db: keyDb, __testOnly: seams }
+      )
+    ).rejects.toBeInstanceOf(AgsError);
+    expect(requests.every(r => new URL(r.url).origin === LMS)).toBe(true);
+  });
+
+  it('a refused roster read throws a final AgsError; a 5xx a retryable one', async () => {
+    const forbidden = fakeLms(() => ({ status: 403 }));
+    await expect(
+      readMemberships(
+        { install: INSTALL, apiOrigin: LMS, membershipsUrl: MEMBERS },
+        { db: keyDb, __testOnly: forbidden.seams }
+      )
+    ).rejects.toMatchObject({ retry: false });
+    const down = fakeLms(() => ({ status: 503 }));
+    await expect(
+      readMemberships(
+        { install: INSTALL, apiOrigin: LMS, membershipsUrl: MEMBERS },
+        { db: keyDb, __testOnly: down.seams }
+      )
+    ).rejects.toMatchObject({ retry: true });
+  });
+});
+
+// ─── Line items ──────────────────────────────────────────────────────────────
+
+describe('line items', () => {
+  const ITEMS = `${LMS}/api/lti/courses/7/line_items`;
+  const ids = {
+    install: INSTALL,
+    apiOrigin: LMS,
+    lineitemsUrl: ITEMS,
+    resourceId: 'asg-1',
+    tag: 'classmoji',
+  };
+
+  it('finds the item by resource_id and tag, checking each answer and its origin', async () => {
+    const { seams, requests, scopes } = fakeLms(() => ({
+      status: 200,
+      body: [
+        { id: `${ITEMS}/1`, resourceId: 'asg-1', tag: 'other' },
+        { id: 'https://elsewhere.example.com/2', resourceId: 'asg-1', tag: 'classmoji' },
+        { id: `${ITEMS}/3`, resourceId: 'asg-1', tag: 'classmoji' },
+      ],
+    }));
+    expect(await findLineItem(ids, { db: keyDb, __testOnly: seams })).toBe(`${ITEMS}/3`);
+    const asked = new URL(requests[0]!.url).searchParams;
+    expect(asked.get('resource_id')).toBe('asg-1');
+    expect(asked.get('tag')).toBe('classmoji');
+    expect(requests[0]!.headers.accept).toBe('application/vnd.ims.lis.v2.lineitemcontainer+json');
+    expect(scopes).toEqual([AGS_LINEITEM_SCOPE]);
+  });
+
+  it('answers null when no item matches', async () => {
+    const { seams } = fakeLms(() => ({ status: 200, body: [] }));
+    expect(await findLineItem(ids, { db: keyDb, __testOnly: seams })).toBeNull();
+  });
+
+  it('makes an item with resourceId, tag, a label and a maximum of 100', async () => {
+    const { seams, requests } = fakeLms(() => ({
+      status: 201,
+      body: { id: `${ITEMS}/9`, resourceId: 'asg-1', tag: 'classmoji' },
+    }));
+    expect(
+      await createLineItem({ ...ids, label: '  Lab 1  ' }, { db: keyDb, __testOnly: seams })
+    ).toBe(`${ITEMS}/9`);
+    expect(requests[0]!.method).toBe('POST');
+    expect(requests[0]!.headers['content-type']).toBe('application/vnd.ims.lis.v2.lineitem+json');
+    expect(JSON.parse(requests[0]!.body!)).toEqual({
+      scoreMaximum: 100,
+      label: 'Lab 1',
+      resourceId: 'asg-1',
+      tag: 'classmoji',
+    });
+  });
+
+  it('a blank label is sent as "Assignment"', async () => {
+    const { seams, requests } = fakeLms(() => ({ status: 201, body: { id: `${ITEMS}/9` } }));
+    await createLineItem({ ...ids, label: '   ' }, { db: keyDb, __testOnly: seams });
+    expect(JSON.parse(requests[0]!.body!).label).toBe('Assignment');
+  });
+
+  it('an item answered off the API origin is refused, not retried', async () => {
+    const { seams } = fakeLms(() => ({ status: 201, body: { id: 'https://elsewhere.example.com/9' } }));
+    await expect(
+      createLineItem({ ...ids, label: 'Lab' }, { db: keyDb, __testOnly: seams })
+    ).rejects.toMatchObject({ code: 'lineitem_off_origin', retry: false });
+  });
+});

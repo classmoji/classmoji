@@ -82,6 +82,8 @@ export type SkipReason =
   | 'other_classroom'
   | 'not_student'
   | 'off_origin'
+  | 'sync_off'
+  | 'placed_item'
   | 'same_score'
   | 'stale';
 
@@ -305,9 +307,10 @@ const TARGET_INCLUDE = { course_link: { include: { install: true, platform: true
 
 /**
  * Why a target posts nothing whatever its score: its course link, install or
- * platform not approved or switched off (`not_set_up`), or its line item off
- * the install's API origin (`off_origin`, recorded by the sync task's log and
- * counted by the reconcile run). Null when it is open.
+ * platform not approved or switched off (`not_set_up`), a gradebook column's
+ * target while its link's gradebook sync is off (`sync_off`), or its line
+ * item off the install's API origin (`off_origin`, recorded by the sync
+ * task's log and counted by the reconcile run). Null when it is open.
  */
 function targetGate(target: TargetWithLink): SkipReason | null {
   const link = target.course_link;
@@ -320,10 +323,48 @@ function targetGate(target: TargetWithLink): SkipReason | null {
   ) {
     return 'not_set_up';
   }
+  if (target.column_id && !link.gradebook_sync) return 'sync_off';
   return onLmsApiOrigin(target.lineitem_url, lmsApiOrigin(link.install, link.platform))
     ? null
     : 'off_origin';
 }
+
+/**
+ * The gradebook column targets among `targets` whose student launched that
+ * assignment as an LMS item of the same course link (a launch target): the
+ * item they launched gets the score, and the column none (`placed_item`).
+ */
+async function placedColumnTargets(
+  db: Pick<Db, 'ltiGradeTarget'>,
+  targets: readonly Pick<
+    TargetWithLink,
+    'id' | 'column_id' | 'course_link_id' | 'assignment_id' | 'user_id'
+  >[]
+): Promise<Set<string>> {
+  const columns = targets.filter(t => t.column_id && t.assignment_id);
+  if (columns.length === 0) return new Set();
+  const launched = await db.ltiGradeTarget.findMany({
+    where: {
+      resource_link_id: { not: null },
+      OR: columns.map(t => ({
+        course_link_id: t.course_link_id,
+        assignment_id: t.assignment_id,
+        user_id: t.user_id,
+      })),
+    },
+    select: { course_link_id: true, assignment_id: true, user_id: true },
+  });
+  const placed = new Set(launched.map(t => `${t.course_link_id}:${t.assignment_id}:${t.user_id}`));
+  return new Set(
+    columns
+      .filter(t => placed.has(`${t.course_link_id}:${t.assignment_id}:${t.user_id}`))
+      .map(t => t.id)
+  );
+}
+
+/** The gate of a target, then whether a launch placed its column elsewhere. */
+const closedBy = (target: TargetWithLink, placed: Set<string>): SkipReason | null =>
+  targetGate(target) ?? (placed.has(target.id) ? 'placed_item' : null);
 
 /** Which of `userIds` are accepted STUDENTs of `classroomId`. */
 async function acceptedStudents(
@@ -412,12 +453,13 @@ export async function syncGradePair(
   const outcomes: TargetOutcome[] = [];
   const scores = new Map<string, { at: Date; value: PairScore }>();
   let retry: AgsError | null = null;
+  const placed = await placedColumnTargets(db, targets);
 
   for (const target of targets) {
     const skip = (reason: SkipReason) =>
       outcomes.push({ targetId: target.id, result: 'skipped', reason });
     const link = target.course_link;
-    const gate = targetGate(target);
+    const gate = closedBy(target, placed);
     if (gate) {
       skip(gate);
       continue;
@@ -695,6 +737,14 @@ export async function queueDeadlineSyncs({
         JOIN lti_installs i ON i.id = l.install_id
              AND i.approved_at IS NOT NULL AND i.disabled_at IS NULL
         JOIN lti_platforms p ON p.id = l.platform_id AND p.disabled_at IS NULL
+        -- A gradebook column's target: only while gradebook sync is on, and
+        -- not where the student launched the assignment in that course.
+        AND (t.column_id IS NULL OR (l.gradebook_sync AND NOT EXISTS (
+              SELECT 1 FROM lti_grade_targets lt
+               WHERE lt.course_link_id = t.course_link_id
+                 AND lt.assignment_id = t.assignment_id
+                 AND lt.user_id = t.user_id
+                 AND lt.resource_link_id IS NOT NULL)))
         LEFT JOIN LATERAL (
           SELECT gra.id, gra.status
             FROM git_repo_assignments gra
@@ -952,8 +1002,9 @@ async function reconcilePage(
 ): Promise<GradePair[]> {
   // Open targets, by the class their link is in and their item.
   const groups = new Map<string, { classroomId: string; item: Item; targets: TargetWithLink[] }>();
+  const placed = await placedColumnTargets(deps.db, targets);
   for (const target of targets) {
-    const gate = targetGate(target);
+    const gate = closedBy(target, placed);
     if (gate) {
       skip(gate);
       continue;

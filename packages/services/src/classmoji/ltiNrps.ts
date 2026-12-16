@@ -13,7 +13,13 @@
  * Nothing here is logged.
  */
 
-import { NRPS_SCOPE, readPages, type AgsFetchSeams, type AgsInstall } from './ltiAgs.ts';
+import {
+  NRPS_SCOPE,
+  readPages,
+  type AgsFetchSeams,
+  type AgsInstall,
+  type KeyDb,
+} from './ltiAgs.ts';
 
 const MEMBERSHIP_TYPE = 'application/vnd.ims.lti-nrps.v2.membershipcontainer+json';
 /** Members asked for per page (an LMS may answer with more or fewer). */
@@ -71,7 +77,7 @@ export async function readMemberships(
     apiOrigin,
     membershipsUrl,
   }: { install: AgsInstall; apiOrigin: string; membershipsUrl: string },
-  options: { now?: Date; __testOnly?: AgsFetchSeams } = {}
+  options: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
 ): Promise<{ members: RosterEntry[]; complete: boolean }> {
   let url: URL;
   try {

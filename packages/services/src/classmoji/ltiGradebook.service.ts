@@ -1,0 +1,1247 @@
+/**
+ * Gradebook sync for an LMS course link (Canvas): the course's roster, its
+ * pairing with the classroom's students, and the LMS gradebook columns
+ * Classmoji makes per published assignment. Scores reach those columns
+ * through the grade passback (`ltiPassback.service.ts`): a column's grade
+ * target is a grade target like a launch's.
+ *
+ * THE COURSE SYNC (`syncCourseLink`, the `lti-course-sync` task: daily for
+ * every eligible link, and on demand)
+ *   - Eligible: a `canvas` link, approved and switched on, its install
+ *     approved and on, its platform on, with `gradebook_sync` on or in a
+ *     Classmoji-accounts classroom. Never a Coursera link.
+ *   - The roster (NRPS) keeps the course's learners (`#Learner`, no other
+ *     context role or Instructor sub-role, not the test student). A complete
+ *     read (every page) also decides drops: a learner no longer listed as
+ *     active is dropped; an unmatched dropped row is deleted, and a matched
+ *     one is proposed to the OWNER for removal while its student is still a
+ *     STUDENT here.
+ *   - Matching (`matchRows`), for every row staff have not confirmed:
+ *       * the classroom pairing of the row's key (a launch proved it) is the
+ *         match (`launch`), except in an LMS-only classroom, where a
+ *         launch-only account's pair is a `conflict` when a STUDENT here who
+ *         is not launch-only matches the row's LMS email (verified or not)
+ *         or LMS name;
+ *       * otherwise a STUDENT holding the row's email, verified, is
+ *         `proposed` when the names agree and a `conflict` when they differ;
+ *       * a student named by two rows, or already matched by another row,
+ *         is proposed for neither (`conflict`);
+ *       * a proposal is flagged when its student launched in this course as
+ *         another LMS user.
+ *     The LMS email is kept only while a row is unmatched.
+ *   - With `gradebook_sync` on: a column (an AGS line item tagged with the
+ *     assignment id, `COLUMN_TAG`) for each published REPO and QUIZ
+ *     assignment that has no column and is not placed in the course as an
+ *     LMS item (a learner launched it there). An existing line item with
+ *     that tag is adopted before any is made, so a run that died after the
+ *     LMS made one makes no second.
+ *   - Column targets: one per column and matched, not dropped row whose
+ *     student is an accepted STUDENT here, unless that student has a launch
+ *     target for the assignment on this link (the item they launched wins).
+ *     A target whose student, LMS user or line item changed is made again
+ *     (nothing sent yet), and each new one is queued.
+ *
+ * WHO (`rosterViewer`, the one rule the web screen and the MCP tools read):
+ * the classroom's accepted OWNER and TEACHER read the roster and each grade
+ * target's sync state; only the OWNER sees the LMS email and the drop
+ * proposals; both confirm, pick and undo a match and ask for a sync now. A
+ * pending invite reads nothing. The surfaces add the mutation rule and refuse
+ * writes under View as. Turning `gradebook_sync` on or off is LTI setup
+ * (`setCourseLinkGradebookSync` in `lti.service.ts`).
+ *
+ * Audit: a course sync that changed something writes one system row
+ * (`LTI_ROSTER`, counts only); a match change and a sync request write the
+ * caller's row (`LTI_ROSTER`, ids only). The reads' VIEW rows are the
+ * surfaces'. Nothing here logs or stores an email outside `lti_roster_members`.
+ */
+
+import getPrisma from '@classmoji/database';
+import { Prisma, type LtiRosterMatch } from '@classmoji/database/client';
+import { tasks } from '@trigger.dev/sdk';
+import { reportError } from '@classmoji/utils/error-report';
+import {
+  NO_SERVICE_AUDIT,
+  recordForActor,
+  recordSystem,
+  type AuditActor,
+} from './audit.service.ts';
+import { isTriggerConfigured } from '../helper/triggerConfig.ts';
+import { AgsError, createLineItem, findLineItem, type AgsFetchSeams } from './ltiAgs.ts';
+import { readRoles, isLearnerLaunch } from './ltiClaims.ts';
+import { queueGradeSync, withTimeLimit, TRIGGER_CALL_LIMIT_MS, type GradePair } from './ltiGradeQueue.ts';
+import { lmsApiOrigin } from './ltiLaunch.service.ts';
+import { lockCourseRoster as lockRoster } from './ltiLocks.ts';
+import { readMemberships, type RosterEntry } from './ltiNrps.ts';
+import { ltiUserKey, platformStamp } from './lti.service.ts';
+
+type Db = ReturnType<typeof getPrisma>;
+type Tx = Prisma.TransactionClient;
+
+export const LTI_COURSE_SYNC_TASK_ID = 'lti-course-sync';
+export const LTI_ROSTER_DAILY_TASK_ID = 'lti-roster-daily';
+/** The tag of every line item Classmoji makes; its `resourceId` is the assignment id. */
+export const COLUMN_TAG = 'classmoji';
+/** Columns one course sync makes at most; the rest wait for the next run. */
+const COLUMNS_PER_RUN = 100;
+/** How long the roster write may hold its transaction. */
+const ROSTER_WRITE_TIMEOUT_MS = 60_000;
+
+// ─── Refusals ─────────────────────────────────────────────────────────────────
+
+export type GradebookRefusalCode =
+  | 'not_found'
+  | 'not_proposed'
+  | 'not_a_student'
+  | 'already_matched'
+  | 'launch_match'
+  | 'not_eligible'
+  | 'not_canvas';
+
+const MESSAGES: Record<GradebookRefusalCode, string> = {
+  not_found: 'No such LMS roster row or course link in this class.',
+  not_proposed: 'That row has no proposed student to confirm.',
+  not_a_student: 'That person is not a student in this class.',
+  already_matched: 'That student is already matched to another learner of this LMS course.',
+  launch_match:
+    'That learner is matched by their own launch from the LMS; undo their LMS link to change it.',
+  not_eligible:
+    'This course does not sync with Classmoji: it needs an approved Canvas course link with ' +
+    'gradebook sync on, or a class whose learners link their Classmoji accounts.',
+  not_canvas: 'Gradebook sync is available for Canvas courses only.',
+};
+
+export class LtiGradebookRefusal extends Error {
+  readonly code: GradebookRefusalCode;
+  /** A row or link of another classroom (answered exactly like a missing one). */
+  readonly foreign: boolean;
+  constructor(code: GradebookRefusalCode, { foreign = false }: { foreign?: boolean } = {}) {
+    super(MESSAGES[code]);
+    this.name = 'LtiGradebookRefusal';
+    this.code = code;
+    this.foreign = foreign;
+  }
+}
+
+const refuse = (code: GradebookRefusalCode, foreign = false): never => {
+  throw new LtiGradebookRefusal(code, { foreign });
+};
+
+// ─── Who may see and do what ──────────────────────────────────────────────────
+
+export interface RosterViewer {
+  /** The caller's highest ACCEPTED staff role here, or null. */
+  role: 'OWNER' | 'TEACHER' | null;
+  /** The roster, each grade target's sync state, matches and "sync now". */
+  canRead: boolean;
+  /** The LMS email and the drop proposals. */
+  isOwner: boolean;
+}
+
+/**
+ * The one rule for the roster and the sync state, on every surface: the
+ * caller's accepted OWNER or TEACHER membership (a pending invite counts for
+ * nothing). Writes add the surface's mutation rule and its View as refusal.
+ */
+export async function rosterViewer(
+  { classroomId, userId }: { classroomId: string; userId: string },
+  db: Pick<Db, 'classroomMembership'> = getPrisma()
+): Promise<RosterViewer> {
+  const rows = await db.classroomMembership.findMany({
+    where: {
+      classroom_id: classroomId,
+      user_id: userId,
+      has_accepted_invite: true,
+      role: { in: ['OWNER', 'TEACHER'] },
+    },
+    select: { role: true },
+  });
+  const role = rows.some(r => r.role === 'OWNER')
+    ? 'OWNER'
+    : rows.some(r => r.role === 'TEACHER')
+      ? 'TEACHER'
+      : null;
+  return { role, canRead: role !== null, isOwner: role === 'OWNER' };
+}
+
+// ─── Eligibility ──────────────────────────────────────────────────────────────
+
+const LINK_INCLUDE = {
+  install: true,
+  platform: true,
+  classroom: { select: { id: true, lti_learner_accounts: true } },
+} as const;
+
+type LinkRow = Prisma.LtiCourseLinkGetPayload<{ include: typeof LINK_INCLUDE }>;
+
+/** Why a course link does not sync, or null when it does. */
+export function courseSyncRefusal(link: LinkRow): 'not_set_up' | 'not_canvas' | 'off' | null {
+  if (link.platform.kind !== 'canvas') return 'not_canvas';
+  if (
+    !link.approved_at ||
+    link.disabled_at ||
+    !link.install.approved_at ||
+    link.install.disabled_at ||
+    link.platform.disabled_at
+  ) {
+    return 'not_set_up';
+  }
+  if (!link.gradebook_sync && link.classroom.lti_learner_accounts !== 'classmoji') return 'off';
+  return null;
+}
+
+// ─── Names ────────────────────────────────────────────────────────────────────
+
+/** A name's words, lowercased, without accents or punctuation, in order of sorting. */
+const nameWords = (name: string | null | undefined): string =>
+  (name ?? '')
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .sort()
+    .join(' ');
+
+/** Whether two names are the same person's name (the same words, any order). */
+export const namesAgree = (a: string | null | undefined, b: string | null | undefined) => {
+  const left = nameWords(a);
+  return left !== '' && left === nameWords(b);
+};
+
+// ─── Matching ─────────────────────────────────────────────────────────────────
+
+export interface MatchStudent {
+  id: string;
+  name: string | null;
+  email: string | null;
+  emailVerified: boolean;
+  launchOnly: boolean;
+}
+
+export interface MatchInput {
+  /** The rows to match: their key, the pulled LMS name and email, and staff's confirmed match. */
+  rows: { userKey: string; name: string | null; email: string | null; confirmedUserId: string | null }[];
+  /** The classroom's STUDENTs (accepted or not). */
+  students: MatchStudent[];
+  /** The classroom pairing of each LMS user key (cleared pairings left out). */
+  pairing: Map<string, string>;
+  /** The LMS user key each user launched with in this course (course identities). */
+  courseKeyOf: Map<string, string>;
+  lmsOnly: boolean;
+}
+
+export interface MatchResult {
+  match: LtiRosterMatch;
+  matchedUserId: string | null;
+  proposedUserId: string | null;
+  candidateUserIds: string[];
+  flagged: boolean;
+}
+
+/**
+ * Each row's match, by the rules in the module comment. Pure: the course sync
+ * reads its inputs and writes what this answers.
+ */
+export function matchRows(input: MatchInput): MatchResult[] {
+  const students = new Map(input.students.map(s => [s.id, s]));
+  const byEmail = new Map<string, string>();
+  const byName = new Map<string, string[]>();
+  for (const s of input.students) {
+    if (s.email) byEmail.set(s.email.toLowerCase(), s.id);
+    const words = nameWords(s.name);
+    if (words) byName.set(words, [...(byName.get(words) ?? []), s.id]);
+  }
+  const none = (): MatchResult => ({
+    match: 'none',
+    matchedUserId: null,
+    proposedUserId: null,
+    candidateUserIds: [],
+    flagged: false,
+  });
+  const conflict = (ids: string[]): MatchResult => ({
+    ...none(),
+    match: 'conflict',
+    candidateUserIds: [...new Set(ids)],
+  });
+
+  const results = input.rows.map((row): MatchResult => {
+    if (row.confirmedUserId) {
+      return { ...none(), match: 'confirmed', matchedUserId: row.confirmedUserId };
+    }
+    const paired = input.pairing.get(row.userKey);
+    if (paired) {
+      const student = students.get(paired);
+      if (input.lmsOnly && student?.launchOnly) {
+        const others = new Set<string>();
+        const byMail = row.email ? byEmail.get(row.email.toLowerCase()) : undefined;
+        if (byMail && byMail !== paired && !students.get(byMail)?.launchOnly) others.add(byMail);
+        for (const id of byName.get(nameWords(row.name)) ?? []) {
+          if (id !== paired && !students.get(id)?.launchOnly) others.add(id);
+        }
+        if (others.size > 0) return conflict([paired, ...others]);
+      }
+      return { ...none(), match: 'launch', matchedUserId: paired };
+    }
+    const holder = row.email ? byEmail.get(row.email.toLowerCase()) : undefined;
+    const student = holder ? students.get(holder) : undefined;
+    if (!student || !student.emailVerified || student.launchOnly) return none();
+    if (!namesAgree(row.name, student.name)) return conflict([student.id]);
+    const launchedAs = input.courseKeyOf.get(student.id);
+    return {
+      ...none(),
+      match: 'proposed',
+      proposedUserId: student.id,
+      flagged: launchedAs !== undefined && launchedAs !== row.userKey,
+    };
+  });
+
+  // One row per student: a student matched by one row is proposed for no
+  // other, and a student two rows would propose is proposed for neither.
+  const matched = new Map<string, number>();
+  const proposed = new Map<string, number>();
+  results.forEach(r => {
+    if (r.matchedUserId) matched.set(r.matchedUserId, (matched.get(r.matchedUserId) ?? 0) + 1);
+    if (r.proposedUserId) {
+      proposed.set(r.proposedUserId, (proposed.get(r.proposedUserId) ?? 0) + 1);
+    }
+  });
+  return results.map((r, i) => {
+    if (r.match === 'proposed' && r.proposedUserId) {
+      if (matched.has(r.proposedUserId) || (proposed.get(r.proposedUserId) ?? 0) > 1) {
+        return conflict([r.proposedUserId]);
+      }
+    }
+    // A launch pair for a student staff confirmed on another row.
+    if (r.match === 'launch' && r.matchedUserId && (matched.get(r.matchedUserId) ?? 0) > 1) {
+      const confirmedElsewhere = input.rows.some(
+        (row, j) => j !== i && row.confirmedUserId === r.matchedUserId
+      );
+      if (confirmedElsewhere) return conflict([r.matchedUserId]);
+    }
+    return r;
+  });
+}
+
+// ─── The course sync ──────────────────────────────────────────────────────────
+
+export type CourseSyncError =
+  | 'no_roster_endpoint'
+  | 'no_lineitems_endpoint'
+  | 'refused'
+  | 'unreachable'
+  | 'no_tool_key';
+
+export interface CourseSyncReport {
+  /** Why the link was not synced at all. */
+  skipped?: 'not_found' | 'not_set_up' | 'not_canvas' | 'off';
+  /** What stopped part of the run (stored on the link for the screen). */
+  error: CourseSyncError | null;
+  roster: { read: number; added: number; updated: number; dropped: number; deleted: number };
+  complete: boolean;
+  columnsMade: number;
+  targetsMade: number;
+  targetsDeleted: number;
+  /** Pairs whose new target the caller queues. */
+  pairs: GradePair[];
+}
+
+export interface CourseSyncDeps {
+  db?: Db;
+  now?: () => Date;
+  agsSeams?: AgsFetchSeams;
+}
+
+/** An `AgsError` as the fixed code the screen shows; anything else is thrown on. */
+function syncErrorOf(error: unknown): CourseSyncError {
+  if (error instanceof AgsError) {
+    if (error.code === 'no_tool_key') return 'no_tool_key';
+    return error.retry ? 'unreachable' : 'refused';
+  }
+  throw error;
+}
+
+/**
+ * One course sync of `linkId` (the module comment says what it does). Never
+ * throws for an LMS's answer: what stopped it is the report's `error`, also
+ * stored on the link. The caller queues `pairs`.
+ */
+export async function syncCourseLink(
+  linkId: string,
+  deps: CourseSyncDeps = {}
+): Promise<CourseSyncReport> {
+  const db = deps.db ?? getPrisma();
+  const now = deps.now ?? (() => new Date());
+  const report: CourseSyncReport = {
+    error: null,
+    roster: { read: 0, added: 0, updated: 0, dropped: 0, deleted: 0 },
+    complete: false,
+    columnsMade: 0,
+    targetsMade: 0,
+    targetsDeleted: 0,
+    pairs: [],
+  };
+  const link = await db.ltiCourseLink.findUnique({ where: { id: linkId }, include: LINK_INCLUDE });
+  if (!link) return { ...report, skipped: 'not_found' };
+  const refusal = courseSyncRefusal(link);
+  if (refusal) return { ...report, skipped: refusal };
+
+  const origin = lmsApiOrigin(link.install, link.platform);
+  const install = {
+    id: link.install.id,
+    client_id: link.install.client_id,
+    token_url: link.install.token_url ?? link.platform.token_url,
+    stamp: platformStamp(link.platform),
+  };
+  const seams = deps.agsSeams ? { __testOnly: deps.agsSeams } : {};
+
+  // 1. The roster.
+  if (!link.nrps_memberships_url || !origin) {
+    report.error = 'no_roster_endpoint';
+  } else {
+    try {
+      const { members, complete } = await readMemberships(
+        { install, apiOrigin: origin, membershipsUrl: link.nrps_memberships_url },
+        { now: now(), ...seams }
+      );
+      report.complete = complete;
+      const learners = members.filter(m => {
+        const roles = readRoles(m.roles);
+        return isLearnerLaunch(roles) && !roles.testUser;
+      });
+      report.roster.read = learners.length;
+      await writeRoster(db, link, learners, complete, now(), report);
+    } catch (error) {
+      report.error = syncErrorOf(error);
+    }
+  }
+
+  // 2. Columns and their targets.
+  if (link.gradebook_sync) {
+    if (!link.ags_lineitems_url || !origin) {
+      report.error ??= 'no_lineitems_endpoint';
+    } else {
+      try {
+        report.columnsMade = await makeColumns(db, link, install, origin, seams);
+      } catch (error) {
+        report.error ??= syncErrorOf(error);
+      }
+    }
+  }
+  const targets = await syncColumnTargets(db, link.id);
+  report.targetsMade = targets.made;
+  report.targetsDeleted = targets.deleted;
+  report.pairs = targets.pairs;
+
+  await db.ltiCourseLink.update({
+    where: { id: link.id },
+    data: { roster_synced_at: now(), roster_sync_error: report.error },
+  });
+  const changed =
+    report.roster.added +
+    report.roster.updated +
+    report.roster.dropped +
+    report.roster.deleted +
+    report.columnsMade +
+    report.targetsMade +
+    report.targetsDeleted;
+  if (changed > 0) {
+    await recordSystem({
+      classroomId: link.classroom_id,
+      action: 'UPDATE',
+      resourceType: 'LTI_ROSTER',
+      resourceId: link.id,
+      source: LTI_COURSE_SYNC_TASK_ID,
+      data: {
+        course_link_id: link.id,
+        ...report.roster,
+        complete: report.complete,
+        columns_made: report.columnsMade,
+        targets_made: report.targetsMade,
+        targets_deleted: report.targetsDeleted,
+      },
+    });
+  }
+  return report;
+}
+
+/**
+ * Writes a pull: each learner's row (added or refreshed), every row's match,
+ * and, from a complete read only, drops. Under the per-link lock, in one
+ * transaction.
+ */
+async function writeRoster(
+  db: Db,
+  link: LinkRow,
+  learners: RosterEntry[],
+  complete: boolean,
+  at: Date,
+  report: CourseSyncReport
+) {
+  const keyOf = (lmsUserId: string) =>
+    ltiUserKey(link.platform, lmsUserId, link.platform.multi_tenant ? link.tenant : null);
+  const pulled = new Map(learners.map(m => [keyOf(m.lmsUserId), m]));
+  const classroomId = link.classroom_id;
+
+  await db.$transaction(
+    async (tx: Tx) => {
+      await lockRoster(tx, link.id);
+      const existing = await tx.ltiRosterMember.findMany({ where: { course_link_id: link.id } });
+      const existingByKey = new Map(existing.map(r => [r.user_key, r]));
+
+      // Drops first, from a complete read: who is no longer an active learner.
+      const dropped = new Set<string>();
+      if (complete) {
+        for (const row of existing) {
+          const entry = pulled.get(row.user_key);
+          if (!entry || !entry.active) dropped.add(row.user_key);
+        }
+      }
+      const studentRows = await tx.classroomMembership.findMany({
+        where: { classroom_id: classroomId, role: 'STUDENT' },
+        select: {
+          user_id: true,
+          user: { select: { name: true, email: true, emailVerified: true, lti_created_at: true } },
+        },
+      });
+      const studentIds = new Set(studentRows.map(s => s.user_id));
+      // A dropped row with no student to propose for removal goes.
+      const gone = existing.filter(
+        r =>
+          dropped.has(r.user_key) &&
+          (!r.matched_user_id || !studentIds.has(r.matched_user_id) || !['launch', 'confirmed'].includes(r.match))
+      );
+      if (gone.length > 0) {
+        await tx.ltiGradeTarget.deleteMany({
+          where: {
+            course_link_id: link.id,
+            column_id: { not: null },
+            user_key: { in: gone.map(r => r.user_key) },
+          },
+        });
+        await tx.ltiRosterMember.deleteMany({ where: { id: { in: gone.map(r => r.id) } } });
+        report.roster.deleted = gone.length;
+      }
+      const goneKeys = new Set(gone.map(r => r.user_key));
+
+      const keys = [...new Set([...existing.map(r => r.user_key), ...pulled.keys()])].filter(
+        key => !goneKeys.has(key)
+      );
+      const [pairings, courseIdentities] = await Promise.all([
+        tx.ltiClassroomIdentity.findMany({
+          where: { classroom_id: classroomId, user_key: { in: keys }, user_id: { not: null } },
+          select: { user_key: true, user_id: true },
+        }),
+        tx.ltiCourseIdentity.findMany({
+          where: { course_link_id: link.id },
+          select: { user_id: true, user_key: true },
+        }),
+      ]);
+      const rows = keys.map(key => {
+        const entry = pulled.get(key);
+        const row = existingByKey.get(key);
+        return {
+          userKey: key,
+          name: entry?.name ?? row?.name ?? null,
+          email: entry ? entry.email : (row?.email ?? null),
+          confirmedUserId: row?.match === 'confirmed' ? row.matched_user_id : null,
+        };
+      });
+      const results = matchRows({
+        rows,
+        students: studentRows.map(s => ({
+          id: s.user_id,
+          name: s.user.name,
+          email: s.user.email,
+          emailVerified: s.user.emailVerified,
+          launchOnly: s.user.lti_created_at !== null,
+        })),
+        pairing: new Map(pairings.map(p => [p.user_key, p.user_id!])),
+        courseKeyOf: new Map(courseIdentities.map(c => [c.user_id, c.user_key])),
+        lmsOnly: link.classroom.lti_learner_accounts !== 'classmoji',
+      });
+
+      // Clear the matches that move first, so the unique (link, matched user)
+      // never sees two rows on one student mid-write.
+      const moving = rows
+        .map((row, i) => ({ row, result: results[i]!, before: existingByKey.get(row.userKey) }))
+        .filter(({ result, before }) => before && before.matched_user_id !== result.matchedUserId);
+      if (moving.length > 0) {
+        await tx.ltiRosterMember.updateMany({
+          where: { id: { in: moving.map(m => m.before!.id) } },
+          data: { matched_user_id: null },
+        });
+      }
+
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]!;
+        const result = results[i]!;
+        const entry = pulled.get(row.userKey);
+        const before = existingByKey.get(row.userKey);
+        const matched = result.match === 'launch' || result.match === 'confirmed';
+        const fields = {
+          match: result.match,
+          matched_user_id: result.matchedUserId,
+          proposed_user_id: result.proposedUserId,
+          candidate_user_ids: result.candidateUserIds,
+          proposal_flagged: result.flagged,
+          // The LMS email is kept only while unmatched.
+          email: matched ? null : row.email,
+          ...(entry
+            ? { name: entry.name, roles: entry.roles, lms_user_id: entry.lmsUserId }
+            : {}),
+          ...(complete
+            ? { dropped_at: dropped.has(row.userKey) ? (before?.dropped_at ?? at) : null }
+            : {}),
+        };
+        if (!before) {
+          if (!entry) continue;
+          await tx.ltiRosterMember.create({
+            data: {
+              ...fields,
+              course_link_id: link.id,
+              user_key: row.userKey,
+              lms_user_id: entry.lmsUserId,
+            },
+          });
+          report.roster.added++;
+          continue;
+        }
+        const changed =
+          before.match !== fields.match ||
+          before.matched_user_id !== fields.matched_user_id ||
+          before.proposed_user_id !== fields.proposed_user_id ||
+          before.proposal_flagged !== fields.proposal_flagged ||
+          before.email !== fields.email ||
+          before.candidate_user_ids.join(',') !== fields.candidate_user_ids.join(',') ||
+          (entry &&
+            (before.name !== entry.name ||
+              before.lms_user_id !== entry.lmsUserId ||
+              before.roles.join(',') !== entry.roles.join(','))) ||
+          ('dropped_at' in fields &&
+            (before.dropped_at?.getTime() ?? null) !== (fields.dropped_at?.getTime() ?? null));
+        if (!changed) continue;
+        if (!before.dropped_at && 'dropped_at' in fields && fields.dropped_at) report.roster.dropped++;
+        await tx.ltiRosterMember.update({ where: { id: before.id }, data: fields });
+        report.roster.updated++;
+      }
+    },
+    { timeout: ROSTER_WRITE_TIMEOUT_MS, maxWait: ROSTER_WRITE_TIMEOUT_MS }
+  );
+}
+
+/**
+ * Makes the missing columns: published REPO and QUIZ assignments of the
+ * classroom with no column on this link and not placed in the course as an
+ * LMS item (no launch target on this link). Adopts the LMS's line item with
+ * the assignment's id and `COLUMN_TAG` before making one.
+ */
+async function makeColumns(
+  db: Db,
+  link: LinkRow,
+  install: { id: string; client_id: string; token_url: string; stamp: number },
+  origin: string,
+  seams: { __testOnly?: AgsFetchSeams }
+): Promise<number> {
+  const assignments = await db.assignment.findMany({
+    where: {
+      module: { classroom_id: link.classroom_id },
+      is_published: true,
+      type: { in: ['REPO', 'QUIZ'] },
+      lti_grade_columns: { none: { course_link_id: link.id } },
+      lti_grade_targets: { none: { course_link_id: link.id, resource_link_id: { not: null } } },
+    },
+    select: { id: true, title: true },
+    orderBy: { created_at: 'asc' },
+    take: COLUMNS_PER_RUN,
+  });
+  let made = 0;
+  for (const assignment of assignments) {
+    const ids = {
+      install,
+      apiOrigin: origin,
+      lineitemsUrl: link.ags_lineitems_url!,
+      resourceId: assignment.id,
+      tag: COLUMN_TAG,
+    };
+    const lineitem =
+      (await findLineItem(ids, seams)) ??
+      (await createLineItem({ ...ids, label: assignment.title }, seams));
+    const { count } = await db.ltiGradeColumn.createMany({
+      data: [{ course_link_id: link.id, assignment_id: assignment.id, lineitem_url: lineitem }],
+      skipDuplicates: true,
+    });
+    made += count;
+  }
+  return made;
+}
+
+/**
+ * Brings the link's column targets in line with its columns and roster: one
+ * per column and matched, not dropped row whose student is an accepted
+ * STUDENT of the classroom, unless that student has a launch target for the
+ * assignment on this link, and none while `gradebook_sync` is off. A target
+ * whose student, LMS user or line item changed is made again (nothing sent).
+ * Answers the pairs of the targets it made.
+ */
+export async function syncColumnTargets(
+  db: Db | Tx,
+  linkId: string
+): Promise<{ made: number; deleted: number; pairs: GradePair[] }> {
+  const link = await db.ltiCourseLink.findUnique({
+    where: { id: linkId },
+    select: { id: true, classroom_id: true, gradebook_sync: true },
+  });
+  if (!link) return { made: 0, deleted: 0, pairs: [] };
+  const existing = await db.ltiGradeTarget.findMany({
+    where: { course_link_id: link.id, column_id: { not: null } },
+    select: {
+      id: true,
+      column_id: true,
+      user_key: true,
+      user_id: true,
+      lms_user_id: true,
+      lineitem_url: true,
+    },
+  });
+  type Want = {
+    column_id: string;
+    user_key: string;
+    user_id: string;
+    lms_user_id: string;
+    lineitem_url: string;
+    assignment_id: string;
+  };
+  const want = new Map<string, Want>();
+  if (link.gradebook_sync) {
+    const [columns, members, launched] = await Promise.all([
+      db.ltiGradeColumn.findMany({
+        where: { course_link_id: link.id },
+        select: { id: true, assignment_id: true, lineitem_url: true },
+      }),
+      db.ltiRosterMember.findMany({
+        where: {
+          course_link_id: link.id,
+          match: { in: ['launch', 'confirmed'] },
+          matched_user_id: { not: null },
+          dropped_at: null,
+        },
+        select: { user_key: true, lms_user_id: true, matched_user_id: true },
+      }),
+      db.ltiGradeTarget.findMany({
+        where: { course_link_id: link.id, resource_link_id: { not: null }, assignment_id: { not: null } },
+        select: { assignment_id: true, user_id: true },
+      }),
+    ]);
+    const accepted = new Set(
+      (
+        await db.classroomMembership.findMany({
+          where: {
+            classroom_id: link.classroom_id,
+            role: 'STUDENT',
+            has_accepted_invite: true,
+            user_id: { in: members.map(m => m.matched_user_id!) },
+          },
+          select: { user_id: true },
+        })
+      ).map(m => m.user_id)
+    );
+    const placed = new Set(launched.map(t => `${t.assignment_id}:${t.user_id}`));
+    for (const column of columns) {
+      for (const member of members) {
+        const userId = member.matched_user_id!;
+        if (!accepted.has(userId) || placed.has(`${column.assignment_id}:${userId}`)) continue;
+        want.set(`${column.id}:${member.user_key}`, {
+          column_id: column.id,
+          user_key: member.user_key,
+          user_id: userId,
+          lms_user_id: member.lms_user_id,
+          lineitem_url: column.lineitem_url,
+          assignment_id: column.assignment_id,
+        });
+      }
+    }
+  }
+  const stale = existing.filter(t => {
+    const w = want.get(`${t.column_id}:${t.user_key}`);
+    return !w || w.user_id !== t.user_id || w.lms_user_id !== t.lms_user_id || w.lineitem_url !== t.lineitem_url;
+  });
+  if (stale.length > 0) {
+    await db.ltiGradeTarget.deleteMany({ where: { id: { in: stale.map(t => t.id) } } });
+  }
+  const kept = new Set(
+    existing.filter(t => !stale.includes(t)).map(t => `${t.column_id}:${t.user_key}`)
+  );
+  const toMake = [...want.entries()].filter(([key]) => !kept.has(key)).map(([, w]) => w);
+  let made = 0;
+  if (toMake.length > 0) {
+    made = (
+      await db.ltiGradeTarget.createMany({
+        data: toMake.map(w => ({ ...w, course_link_id: link.id })),
+        skipDuplicates: true,
+      })
+    ).count;
+  }
+  const pairs = new Map<string, GradePair>();
+  for (const w of toMake) {
+    pairs.set(`${w.assignment_id}:${w.user_id}`, { assignmentId: w.assignment_id, userId: w.user_id });
+  }
+  return { made, deleted: stale.length, pairs: [...pairs.values()] };
+}
+
+/** Queues each pair's sync (a request path's few pairs; the task batches its own). Never throws. */
+async function queuePairs(pairs: GradePair[]) {
+  const byAssignment = new Map<string, string[]>();
+  for (const pair of pairs) {
+    if (!('assignmentId' in pair)) continue;
+    byAssignment.set(pair.assignmentId, [...(byAssignment.get(pair.assignmentId) ?? []), pair.userId]);
+  }
+  await Promise.all(
+    [...byAssignment].map(([assignmentId, userIds]) => queueGradeSync({ assignmentId, userIds }))
+  );
+}
+
+// ─── Staff: a match ───────────────────────────────────────────────────────────
+
+/** One roster row of this classroom, or a refusal answered as missing. */
+async function memberInClassroom(db: Db | Tx, memberId: string, classroomId: string) {
+  const row = await db.ltiRosterMember.findUnique({
+    where: { id: memberId },
+    include: { course_link: { select: { id: true, classroom_id: true } } },
+  });
+  if (!row) return refuse('not_found');
+  if (row.course_link.classroom_id !== classroomId) return refuse('not_found', true);
+  return row;
+}
+
+export type MatchChange =
+  | { kind: 'confirm' }
+  | { kind: 'pick'; userId: string }
+  | { kind: 'unmatch' };
+
+/**
+ * Staff's match of one roster row: confirm its proposal, pick a STUDENT of
+ * the classroom (a conflict's candidate or any other), or undo a confirmed
+ * match. A launch's match is not changed here (undo the LMS link instead).
+ * The row's column targets follow at once (made, and queued, or deleted).
+ * Audited for `actor` (`LTI_ROSTER` UPDATE on the student, ids only).
+ */
+export async function matchRosterMember(
+  {
+    classroomId,
+    memberId,
+    change,
+    actor,
+  }: { classroomId: string; memberId: string; change: MatchChange; actor: AuditActor | null },
+  db: Db = getPrisma()
+) {
+  const outcome = await db.$transaction(async (tx: Tx) => {
+    const first = await memberInClassroom(tx, memberId, classroomId);
+    await lockRoster(tx, first.course_link_id);
+    const row = await memberInClassroom(tx, memberId, classroomId);
+    if (row.match === 'launch') return refuse('launch_match');
+    let userId: string | null;
+    if (change.kind === 'unmatch') {
+      userId = null;
+    } else {
+      userId = change.kind === 'confirm' ? row.proposed_user_id : change.userId;
+      if (change.kind === 'confirm' && (row.match !== 'proposed' || !userId)) {
+        return refuse('not_proposed');
+      }
+      const student = await tx.classroomMembership.findFirst({
+        where: { classroom_id: classroomId, user_id: userId!, role: 'STUDENT' },
+        select: { id: true },
+      });
+      if (!student) return refuse('not_a_student');
+      const other = await tx.ltiRosterMember.findFirst({
+        where: { course_link_id: row.course_link_id, matched_user_id: userId!, id: { not: row.id } },
+        select: { id: true },
+      });
+      if (other) return refuse('already_matched');
+    }
+    const before = row.matched_user_id;
+    if (before === userId && (userId === null ? row.match !== 'confirmed' : row.match === 'confirmed')) {
+      return { changed: false as const, row, before, userId, pairs: [] as GradePair[] };
+    }
+    await tx.ltiRosterMember.update({
+      where: { id: row.id },
+      data: userId
+        ? {
+            match: 'confirmed',
+            matched_user_id: userId,
+            proposed_user_id: null,
+            candidate_user_ids: [],
+            proposal_flagged: false,
+            confirmed_by: actor?.userId ?? null,
+            confirmed_at: new Date(),
+            email: null,
+          }
+        : {
+            match: 'none',
+            matched_user_id: null,
+            proposed_user_id: null,
+            candidate_user_ids: [],
+            proposal_flagged: false,
+            confirmed_by: null,
+            confirmed_at: null,
+          },
+    });
+    const targets = await syncColumnTargets(tx, row.course_link_id);
+    return { changed: true as const, row, before, userId, pairs: targets.pairs };
+  });
+  if (!outcome.changed) return { changed: false, audit: { written: 0, missed: 0 } };
+  await queuePairs(outcome.pairs);
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'LTI_ROSTER',
+    resourceId: outcome.userId ?? outcome.before,
+    action: 'UPDATE',
+    data: {
+      kind: 'roster_match',
+      course_link_id: outcome.row.course_link_id,
+      member_id: outcome.row.id,
+      change: change.kind,
+      ...(outcome.before && outcome.before !== outcome.userId ? { previous_user_id: outcome.before } : {}),
+    },
+  });
+  return { changed: true, audit };
+}
+
+// ─── Staff: reads ─────────────────────────────────────────────────────────────
+
+export const ROSTER_PAGE_MAX = 500;
+export const ROSTER_PAGE_DEFAULT = 200;
+
+const MATCHES: readonly LtiRosterMatch[] = ['none', 'proposed', 'conflict', 'launch', 'confirmed'];
+export const isRosterMatch = (value: unknown): value is LtiRosterMatch =>
+  typeof value === 'string' && (MATCHES as readonly string[]).includes(value);
+
+/** A person on the roster screen: a current member of the classroom only. */
+interface Person {
+  id: string;
+  name: string | null;
+}
+
+/**
+ * The classroom's course links that have a roster or grade targets, for the
+ * screen's heading: platform name, course key, whether gradebook sync is on,
+ * and the last sync's time and outcome.
+ */
+export async function courseLinksForStaff(classroomId: string, db: Db = getPrisma()) {
+  const links = await db.ltiCourseLink.findMany({
+    where: { classroom_id: classroomId },
+    orderBy: { created_at: 'asc' },
+    select: {
+      id: true,
+      course_key: true,
+      gradebook_sync: true,
+      approved_at: true,
+      disabled_at: true,
+      roster_synced_at: true,
+      roster_sync_error: true,
+      platform: { select: { name: true, kind: true } },
+      classroom: { select: { lti_learner_accounts: true } },
+      install: { select: { approved_at: true, disabled_at: true } },
+    },
+  });
+  return links.map(l => ({
+    id: l.id,
+    platform: l.platform.name,
+    course_key: l.course_key,
+    gradebook_sync: l.gradebook_sync,
+    syncs:
+      l.platform.kind === 'canvas' &&
+      !!l.approved_at &&
+      !l.disabled_at &&
+      !!l.install.approved_at &&
+      !l.install.disabled_at &&
+      (l.gradebook_sync || l.classroom.lti_learner_accounts === 'classmoji'),
+    synced_at: l.roster_synced_at,
+    sync_error: l.roster_sync_error,
+  }));
+}
+
+/**
+ * One page of the classroom's LMS roster (keyset on the row id), for staff:
+ * each learner's LMS name, the match and its student, a proposal's flag, a
+ * conflict's candidates, and when they dropped. Only the OWNER (`viewer`)
+ * gets the LMS email (always unverified by Classmoji) and `drop_proposed`.
+ * People are named only while they are members of this classroom.
+ */
+export async function rosterForStaff(
+  {
+    classroomId,
+    viewer,
+    courseLinkId,
+    match,
+    cursor,
+    limit = ROSTER_PAGE_DEFAULT,
+  }: {
+    classroomId: string;
+    viewer: RosterViewer;
+    courseLinkId?: string;
+    match?: LtiRosterMatch;
+    cursor?: string;
+    limit?: number;
+  },
+  db: Db = getPrisma()
+) {
+  if (!viewer.canRead) return { rows: [], next_cursor: null, count: 0 };
+  const take = Math.min(Math.max(1, Math.floor(limit)), ROSTER_PAGE_MAX);
+  const where: Prisma.LtiRosterMemberWhereInput = {
+    course_link: { classroom_id: classroomId },
+    ...(courseLinkId ? { course_link_id: courseLinkId } : {}),
+    ...(match ? { match } : {}),
+  };
+  const [rows, count] = await Promise.all([
+    db.ltiRosterMember.findMany({
+      where: { ...where, ...(cursor ? { id: { gt: cursor } } : {}) },
+      orderBy: { id: 'asc' },
+      take: take + 1,
+    }),
+    db.ltiRosterMember.count({ where }),
+  ]);
+  const page = rows.slice(0, take);
+  const ids = new Set<string>();
+  for (const r of page) {
+    if (r.matched_user_id) ids.add(r.matched_user_id);
+    if (r.proposed_user_id) ids.add(r.proposed_user_id);
+    r.candidate_user_ids.forEach(id => ids.add(id));
+  }
+  const members = await db.classroomMembership.findMany({
+    where: { classroom_id: classroomId, user_id: { in: [...ids] } },
+    select: { user_id: true, role: true, user: { select: { name: true } } },
+  });
+  const people = new Map<string, Person>();
+  const studentIds = new Set<string>();
+  for (const m of members) {
+    people.set(m.user_id, { id: m.user_id, name: m.user.name });
+    if (m.role === 'STUDENT') studentIds.add(m.user_id);
+  }
+  const person = (id: string | null) => (id ? (people.get(id) ?? null) : null);
+  return {
+    rows: page.map(r => ({
+      id: r.id,
+      course_link_id: r.course_link_id,
+      lms_name: r.name,
+      ...(viewer.isOwner ? { lms_email: r.email } : {}),
+      match: r.match,
+      student: person(r.matched_user_id),
+      proposed: person(r.proposed_user_id),
+      proposal_flagged: r.proposal_flagged,
+      candidates: r.candidate_user_ids.map(person).filter((p): p is Person => p !== null),
+      confirmed_at: r.confirmed_at,
+      dropped_at: r.dropped_at,
+      ...(viewer.isOwner
+        ? {
+            drop_proposed:
+              !!r.dropped_at &&
+              (r.match === 'launch' || r.match === 'confirmed') &&
+              !!r.matched_user_id &&
+              studentIds.has(r.matched_user_id),
+          }
+        : {}),
+    })),
+    next_cursor: rows.length > take ? page[page.length - 1]!.id : null,
+    count,
+  };
+}
+
+/**
+ * One page of the classroom's grade targets' sync state (keyset on the target
+ * id), for staff: the item, the student, where it goes (a launched item or a
+ * column), the last score sent and when it was computed, the last score the
+ * LMS refused and when, and the deadline last handled. Only targets of
+ * current accepted STUDENTs of the classroom, through its own course links.
+ */
+export async function gradeSyncStatus(
+  {
+    classroomId,
+    viewer,
+    assignmentId,
+    refusedOnly = false,
+    cursor,
+    limit = ROSTER_PAGE_DEFAULT,
+  }: {
+    classroomId: string;
+    viewer: RosterViewer;
+    assignmentId?: string;
+    refusedOnly?: boolean;
+    cursor?: string;
+    limit?: number;
+  },
+  db: Db = getPrisma()
+) {
+  if (!viewer.canRead) return { rows: [], next_cursor: null };
+  const take = Math.min(Math.max(1, Math.floor(limit)), ROSTER_PAGE_MAX);
+  const rows = await db.ltiGradeTarget.findMany({
+    where: {
+      course_link: { classroom_id: classroomId },
+      user: {
+        classroom_memberships: {
+          some: { classroom_id: classroomId, role: 'STUDENT', has_accepted_invite: true },
+        },
+      },
+      ...(assignmentId ? { assignment_id: assignmentId } : {}),
+      ...(refusedOnly ? { refused_at: { not: null } } : {}),
+      ...(cursor ? { id: { gt: cursor } } : {}),
+    },
+    orderBy: { id: 'asc' },
+    take: take + 1,
+    select: {
+      id: true,
+      course_link_id: true,
+      column_id: true,
+      assignment: { select: { id: true, title: true } },
+      page: { select: { id: true, title: true } },
+      user: { select: { id: true, name: true } },
+      last_score_sent: true,
+      last_sent_at: true,
+      refused_score: true,
+      refused_at: true,
+      deadline_handled_for: true,
+    },
+  });
+  const page = rows.slice(0, take);
+  return {
+    rows: page.map(t => ({
+      id: t.id,
+      course_link_id: t.course_link_id,
+      source: t.column_id ? ('column' as const) : ('item' as const),
+      assignment: t.assignment,
+      page: t.page,
+      student: t.user,
+      last_score_sent: t.last_score_sent,
+      last_sent_at: t.last_sent_at,
+      refused_score: t.refused_score,
+      refused_at: t.refused_at,
+      deadline_handled_for: t.deadline_handled_for,
+    })),
+    next_cursor: rows.length > take ? page[page.length - 1]!.id : null,
+  };
+}
+
+// ─── Setup: the switch ────────────────────────────────────────────────────────
+
+/**
+ * Turns a Canvas course link's gradebook sync on or off (LTI setup: the
+ * surfaces gate it as the other course link switches). Off deletes the
+ * link's column targets at once (the LMS keeps its columns and the scores
+ * they hold); on starts a course sync when the link syncs. Audited for
+ * `actor` when it changed (`LTI_CONNECTION` UPDATE).
+ */
+export async function setCourseLinkGradebookSync(
+  {
+    linkId,
+    classroomId,
+    on,
+    actor,
+  }: { linkId: string; classroomId: string; on: boolean; actor: AuditActor | null },
+  {
+    db = getPrisma(),
+    trigger = defaultTrigger,
+    configured = isTriggerConfigured,
+  }: { db?: Db; trigger?: CourseSyncTrigger; configured?: () => boolean } = {}
+) {
+  const link = await db.ltiCourseLink.findUnique({ where: { id: linkId }, include: LINK_INCLUDE });
+  if (!link) return refuse('not_found');
+  if (link.classroom_id !== classroomId) return refuse('not_found', true);
+  if (link.platform.kind !== 'canvas') return refuse('not_canvas');
+  if (link.gradebook_sync === on) return { changed: false, started: false, audit: NO_SERVICE_AUDIT };
+  const deleted = await db.$transaction(async (tx: Tx) => {
+    await lockRoster(tx, link.id);
+    await tx.ltiCourseLink.update({ where: { id: link.id }, data: { gradebook_sync: on } });
+    return on ? 0 : (await syncColumnTargets(tx, link.id)).deleted;
+  });
+  let started = false;
+  if (on && !courseSyncRefusal({ ...link, gradebook_sync: true }) && configured()) {
+    try {
+      await trigger({ courseLinkId: link.id }, courseSyncOptions(link.id));
+      started = true;
+    } catch (error) {
+      // The daily run syncs it; the switch stands.
+      reportError(error, { surface: 'lti.gradebook_sync', tags: { course_link_id: link.id } });
+    }
+  }
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'LTI_CONNECTION',
+    resourceId: link.id,
+    action: 'UPDATE',
+    data: {
+      kind: 'course_link',
+      field: 'gradebook_sync',
+      value: on,
+      ...(on ? {} : { targets_deleted: deleted }),
+    },
+  });
+  return { changed: true, started, audit };
+}
+
+// ─── Staff: sync now ──────────────────────────────────────────────────────────
+
+type CourseSyncTrigger = (
+  payload: { courseLinkId: string },
+  options: ReturnType<typeof courseSyncOptions>
+) => Promise<unknown>;
+
+const defaultTrigger: CourseSyncTrigger = (payload, options) =>
+  withTimeLimit(tasks.trigger(LTI_COURSE_SYNC_TASK_ID, payload, options), TRIGGER_CALL_LIMIT_MS);
+
+/** How long a repeated "sync now" of one link starts no second run. */
+const SYNC_REQUEST_WINDOW = '1m';
+
+/**
+ * Asks for a course sync of one of the classroom's course links now. Refused
+ * (`not_eligible`) for a link that does not sync, and answered as missing for
+ * another classroom's. The run is started once per link a minute (Trigger's
+ * idempotency key); the caller's row is written only once Trigger took it.
+ */
+export async function requestCourseSync(
+  { classroomId, courseLinkId, actor }: { classroomId: string; courseLinkId: string; actor: AuditActor | null },
+  {
+    db = getPrisma(),
+    trigger = defaultTrigger,
+    configured = isTriggerConfigured,
+  }: { db?: Db; trigger?: CourseSyncTrigger; configured?: () => boolean } = {}
+) {
+  const link = await db.ltiCourseLink.findUnique({ where: { id: courseLinkId }, include: LINK_INCLUDE });
+  if (!link) return refuse('not_found');
+  if (link.classroom_id !== classroomId) return refuse('not_found', true);
+  if (courseSyncRefusal(link) || !configured()) return refuse('not_eligible');
+  await trigger({ courseLinkId: link.id }, courseSyncOptions(link.id, true));
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'LTI_ROSTER',
+    resourceId: link.id,
+    action: 'UPDATE',
+    data: { kind: 'course_sync_requested', course_link_id: link.id },
+  });
+  return { requested: true, audit };
+}
+
+/** The trigger options of a link's course sync: one run at a time per link; a request's repeat within a minute starts nothing. */
+export const courseSyncOptions = (courseLinkId: string, requested = false) => ({
+  concurrencyKey: `lti-course:${courseLinkId}`,
+  ...(requested
+    ? {
+        idempotencyKey: `lti-course-sync:${courseLinkId}`,
+        idempotencyKeyTTL: SYNC_REQUEST_WINDOW,
+      }
+    : {}),
+});
+
+/** The course links the daily run syncs: eligible by `courseSyncRefusal`'s rule. */
+export async function eligibleCourseLinkIds(db: Db = getPrisma()): Promise<string[]> {
+  const rows = await db.ltiCourseLink.findMany({
+    where: {
+      approved_at: { not: null },
+      disabled_at: null,
+      install: { approved_at: { not: null }, disabled_at: null },
+      platform: { kind: 'canvas', disabled_at: null },
+      OR: [{ gradebook_sync: true }, { classroom: { lti_learner_accounts: 'classmoji' } }],
+    },
+    select: { id: true },
+    orderBy: { id: 'asc' },
+  });
+  return rows.map(r => r.id);
+}

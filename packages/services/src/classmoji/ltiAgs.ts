@@ -61,7 +61,7 @@ export type AgsFetchSeams = LtiFetchOptions['__testOnly'];
 
 // ─── The tool key and the client assertion ────────────────────────────────────
 
-type KeyDb = Pick<ReturnType<typeof getPrisma>, 'ltiToolKey'>;
+export type KeyDb = Pick<ReturnType<typeof getPrisma>, 'ltiToolKey'>;
 
 /**
  * The key Classmoji signs with now: one whose `signs_from` has come, that has

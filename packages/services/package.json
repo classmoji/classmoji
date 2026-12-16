@@ -72,7 +72,9 @@
     "./lti-grade-queue": "./src/classmoji/ltiGradeQueue.ts",
     "./lti-passback": "./src/classmoji/ltiPassback.service.ts",
     "./lti-link": "./src/classmoji/ltiLink.service.ts",
-    "./lti-pairing": "./src/classmoji/ltiPairing.service.ts"
+    "./lti-pairing": "./src/classmoji/ltiPairing.service.ts",
+    "./lti-gradebook": "./src/classmoji/ltiGradebook.service.ts",
+    "./lti-nrps": "./src/classmoji/ltiNrps.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1136.0",

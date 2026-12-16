@@ -18,6 +18,16 @@ export async function lockClassroomUser(tx: Tx, classroomId: string, userId: str
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
 }
 
+/**
+ * Locks a course link's LMS roster until the caller's transaction ends: the
+ * course sync's roster write, a staff match and an undo's roster clear, so
+ * none writes over another. After the user and key locks when taken together.
+ */
+export async function lockCourseRoster(tx: Tx, courseLinkId: string) {
+  const key = `lti-roster:${courseLinkId}`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+}
+
 /** Locks (classroom, LMS user key) until the caller's transaction ends. */
 export async function lockClassroomUserKey(tx: Tx, classroomId: string, userKey: string) {
   const key = `lti-classroom-key:${classroomId}:${userKey}`;
