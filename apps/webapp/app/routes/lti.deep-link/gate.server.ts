@@ -18,9 +18,7 @@ import {
   recordMemberOrNonMemberRefusal,
   type WebRefusalReason,
 } from '@classmoji/auth/refusal-audit';
-
-/** The audit tool of every deep linking row (the response, and refusals). */
-export const DEEP_LINK_TOOL = 'web:lti.deep_link';
+import { DEEP_LINK_TOOL } from './respond.server';
 
 export type DeepLinkRefusal =
   | 'signed_out'

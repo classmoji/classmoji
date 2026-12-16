@@ -10,6 +10,9 @@ import * as ltiDeepLink from '@classmoji/services/lti-deep-link';
 import { ltiToolUrls } from '@classmoji/services/lti';
 import { addClassroomAuditLog } from '~/utils/helpers';
 
+/** The audit tool of every deep linking row (the response, and refusals). */
+export const DEEP_LINK_TOOL = 'web:lti.deep_link';
+
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** The picker's form names, by kind. */
@@ -82,6 +85,7 @@ export async function respond(
       frameSources,
     });
   }
+  const ids = pickIds(picked);
   await addClassroomAuditLog({
     request,
     classroomId: state.classroomId,
@@ -91,11 +95,11 @@ export async function respond(
     resourceType: 'LTI_CONNECTION',
     resourceId: state.linkId,
     metadata: {
-      tool: 'web:lti.deep_link',
-      items: picked.pages.length + picked.decks.length + picked.quizzes.length,
-      page_ids: picked.pages.map(item => item.id),
-      deck_ids: picked.decks.map(item => item.id),
-      quiz_ids: picked.quizzes.map(item => item.id),
+      tool: DEEP_LINK_TOOL,
+      items: ids.pageIds.length + ids.deckIds.length + ids.quizIds.length,
+      page_ids: ids.pageIds,
+      deck_ids: ids.deckIds,
+      quiz_ids: ids.quizIds,
     },
   });
   return deepLinkResponsePage({

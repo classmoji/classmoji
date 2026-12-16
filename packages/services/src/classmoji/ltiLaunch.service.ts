@@ -36,6 +36,7 @@ import {
 } from './lti.service.ts';
 import { endLaunchSessions } from './sessionEpoch.ts';
 import { userHoldsStaffPowers } from './staffPowers.ts';
+import type { LtiNoticeReason } from '@classmoji/utils/lti-notices';
 
 type Db = ReturnType<typeof getPrisma>;
 type Tx = Prisma.TransactionClient;
@@ -411,7 +412,6 @@ const approvedLinkFor = (
 
 // ─── Where a launch leads ─────────────────────────────────────────────────────
 
-import type { LtiNoticeReason } from '@classmoji/utils/lti-notices';
 export type NoticeReason = LtiNoticeReason;
 
 /** Who the browser is, as the continue step sees it. */
