@@ -525,19 +525,38 @@ backlog is sized for several independent future branches, not one:
    rendered by `PageReader`) now get the same look as webapp's `TextLink`
    (accent-green at rest, underline on hover). Also found along the way:
    a dark-mode page-surface literal (`#191919`, hand-typed 19 times across
-   10 files).
-   Commit `54d8d33fb` converged it onto the shared `--panel` (`#171a25`)
-   — **caught live as a real, unintended visible color change, not a
-   side effect of removing the duplication; corrected** in a follow-up
-   commit onto its own token, `--page-surface`, keeping `#191919` exactly.
-   Pointing it at the shared `--panel` value stays a later, separate
-   decision. Also tokenized the list/bullet/checkbox marker colors
-   (`--marker-dot`, joining the existing `--list-marker-bg`/`-fg`/
-   `--check-box-edge`) without remapping them onto `--ink`/`--line` — that
-   was tried once before (`f6666ad56`) and reverted (`8a4a555d0`), not
-   reopened here. New test, `shared-token-copy.spec.ts`: the same
+   10 files). Commit `54d8d33fb` converged it onto the shared `--panel`
+   (`#171a25`) — **caught live, a session later, as a real, unintended
+   visible color change, not a side effect of removing the duplication;
+   corrected** in `f15f5427a` onto its own token, `--page-surface`,
+   keeping `#191919` exactly. Pointing it at the shared `--panel` value
+   stays a later, separate decision; `--panel` itself, now unused in this
+   app, was removed. The same commit also tokenized the list/bullet/
+   checkbox marker colors (`--marker-dot`, joining the existing
+   `--list-marker-bg`/`-fg`/`--check-box-edge`) without remapping them
+   onto `--ink`/`--line` — that was tried once before (`f6666ad56`) and
+   reverted (`8a4a555d0`), not reopened here.
+
+   New test, `shared-token-copy.spec.ts` (`e79acd345`): the same
    tokens.css-drift guard `chore/ui-color-antd-sync` added for antd's
-   hand-copied seed colors, for `blocknote-overrides.css`'s ten-name copy.
+   hand-copied seed colors, for `blocknote-overrides.css`'s ten-name copy
+   — checks both directions (a `tokens.css` change this copy mirrors, or
+   the copy itself drifting without one), each failure naming the fix.
+
+   **Review fan-out finding (Simplicity lens), fixed, `bd151da93`**: the
+   pre-existing `--color-bg-default` (outside `tailwind.css`'s `@theme`
+   block, so it generated no Tailwind utility) and the new
+   `--color-page-surface` were two names for one thing. Checking
+   `--color-bg-default`'s own 5 call sites (`page-reader.css`,
+   `page-sections.css`: a nav-grid item's hover, a checklist box's fill,
+   a locked section's stage, the hold-to-unlock button, a badge)
+   confirmed they all want the same "blend into the page" surface the
+   chrome does — not a distinct role, despite an initial claim otherwise
+   that didn't hold up once the call sites were actually read. Repointed
+   all 5 at `--color-page-surface`, removed `--color-bg-default`.
+
+   PR #1230, open, 2026-12-16; stacked on `chore/ui-color-antd-sync`
+   (PR #1229).
 4. `chore/ui-color-categorical-palette` — consolidate the 6 hash-to-color
    implementations (Section D) into one shared, token-driven utility.
 5. `chore/ui-color-quiz-chat` — the quiz-chat subsystem's inline-hex,
