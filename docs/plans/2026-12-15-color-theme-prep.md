@@ -747,6 +747,93 @@ wire a picker into the Tweaks panel.
   acknowledged-by-its-own-PR remaining work, not a false alarm. Full
   counts, the already-decided exceptions not to re-litigate, and how to
   pick it up: `docs/plans/2026-12-16-color-theme-residual-handoff.md`.
+- **Both residuals closed, 2026-12-16**, on `chore/ui-color-theme-prep-wrapup`
+  (PR #1231) itself — the handoff doc above was picked up the same session
+  it was written, not spun off into its own branch as it suggested.
+  - **Webapp gray/stone/neutral/slate**: 109 files / 442 occurrences → one
+    file, two occurrences — `root.tsx`'s own documented dev-only
+    stack-trace box, the one confirmed genuine exception. Every other file
+    was classified the same way as the earlier batches (clean mapping onto
+    an existing token, or ask before touching anything that looked
+    deliberate) and migrated across several commits (large batches of 6,
+    19 and 35 files, plus individual fixes for files that needed their own
+    read: `TweaksSection.tsx`'s selection ring/border, `root.tsx`'s
+    body/error-page backgrounds, the row-action-link idiom across 7 files,
+    admin's staff drawer, the Gitlab setup page, `ContributorBreakdown.tsx`,
+    `FeedbackAvatar.tsx`, `IconButtonSquare.tsx`, AI settings' Pro-upsell
+    boxes, `PageViewPanel.tsx`, `StepBasicInfo.tsx`/`StepReview.tsx`, the
+    student assignment page, `QuizAttemptGradePanel.tsx`, Ask Moji's
+    feedback review, the registration page). Two findings worth recording
+    on their own:
+    - `ResolveQuizRegradeModal.tsx`'s ring, reverted earlier this stack
+      (see the `ring-stone-200` correction above) specifically because
+      migrating only the ring split it from its own still-unmigrated
+      `bg-stone-50` fill — fixed in full this time, onto `bg-page-over`
+      with no separate ring at all (the same "nested recessed box" idiom
+      `ask-moji.$feedbackId`'s quoted-content box already uses), closing
+      the half-fix the revert had deliberately left open.
+    - The AGENTS.md `text-center py-12 text-gray-500` empty-state
+      convention, named throughout this stack as a *deliberate, documented*
+      exception, turned out on a fresh read of AGENTS.md's actual text to
+      never have been one — it only ever mandated the empty state's
+      *layout* (centred, `py-12`, a `font-medium` line over a `text-sm`
+      line), never its color. A direct computed-color comparison (light:
+      `text-gray-500`'s `rgb(106,114,130)` vs. `text-ink-3`'s
+      `rgb(109,112,123)`; dark: `rgb(156,163,175)` vs. `rgb(147,152,166)`)
+      confirmed migrating it is visually silent, not a risk — so the 25
+      files sharing it (the original 14 plus this residual's own fresh
+      count) are now `text-ink-3` too, and AGENTS.md's own Standard Page
+      Layout bullet states the token directly rather than leaving color
+      unsaid. The "documented exception" framing is corrected in this
+      doc's own earlier entries and in AGENTS.md itself — a genuine
+      exception needs the color itself mandated, not just the shape
+      around it.
+    - `GradeLabel.tsx` and `TableOfContents.tsx` (already-confirmed dead
+      code, previously flagged rather than fixed — see the bare-literal
+      sweep above) and a third, newly-found dead file,
+      `$class.pages.$pageId/Logo.tsx` (a wordmark SVG with zero live call
+      sites, `fill-gray-900 dark:fill-white` where every other wordmark
+      already reads `--cm-logo-ink`), all fixed outright rather than left
+      flagged — cheap, and keeps them off every future grep.
+    - AGENTS.md itself gained a real mapping table (mechanical ink-scale
+      steps; card chrome; the nested/recessed-box idiom; page backdrop;
+      modal/drawer scrims; progress-bar tracks; translucent sticky
+      headers; the row-action-link idiom; neutral "not a real identity"
+      fills; decorative "fake text" skeleton elements) under "Light and
+      dark mode," so a future pass doesn't need to re-derive any of it
+      from this stack's commit history.
+  - **Quiz-chat `isDarkMode`**: 33 → 18 occurrences, every one of the 18
+    confirmed legitimate, not unconverted drift — `QuizSandbox.tsx`'s
+    Sandpack editor `theme` prop (3) and the highlight.js stylesheet-swap
+    effect read from `useDarkMode()` in `QuizChat.tsx`/
+    `LegacyQuizTranscript.tsx` (the rest): neither is a CSS color a token
+    can replace, the same distinction this stack already drew for
+    `QuestionCard.tsx`. The two real duplicates among the 33 are fixed, the
+    same way `QuestionCard.tsx` was: `QuizMessageList.tsx`'s inline-code
+    text color (`isDarkMode ? INLINE_CODE_TEXT_COLOR.dark : .light`) onto a
+    new token, `--code-quote-inline-ink` (same hexes, `#eb5757`/`#f87171`,
+    placed beside the existing `--code-quote-*` family); and a user-bubble
+    background ternary (`isDarkMode ? '--chip-neutral-bg-strong' :
+    '--chip-neutral-bg'`) that turned out to be fully redundant —
+    `--chip-neutral-bg-strong` already resolves to plain `--chip-neutral-bg`
+    in light mode and the stronger fill in dark, so the ternary was
+    manually re-implementing what the token already does on its own.
+    `QuizChat.tsx`'s own `PartContext` also carried an `isDarkMode` field
+    no renderer anywhere read — dead weight, removed. `QuizChat.tsx`'s
+    matching `INLINE_CODE_TEXT_CLASS` usage converted the same way, onto
+    `text-[var(--code-quote-inline-ink)]`; both now-unused exports
+    (`INLINE_CODE_TEXT_COLOR`/`_CLASS`) dropped from `quizChatColors.tsx`.
+    **Caught along the way**: `QuizChat.parts.test.tsx` had 3 assertions
+    still pinned to `QuestionCard.tsx`'s literal pre-tokenization hexes
+    from an earlier commit this same branch (`91d8f1276`) — confirmed
+    pre-existing by stashing this batch's changes and re-running against
+    the prior commit, then fixed to assert the CSS-var reference instead
+    of a hardcoded hex per theme (the markup is now identical in both
+    modes, so the per-theme branching in the test itself was stale too).
+  - This closes the "334 files" item for real, not just its sequenced
+    follow-on branches — which is what "done" had quietly come to mean in
+    Section G before this pass. The UI Cleanup Tracker artifact's "Color
+    theme readiness" section and this doc are both updated to say so.
 
 ## Verification performed this branch
 
