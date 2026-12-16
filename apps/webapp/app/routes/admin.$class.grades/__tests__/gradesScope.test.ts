@@ -54,6 +54,7 @@ const mocks = vi.hoisted(() => ({
   findTeamsByClassroomId: vi.fn(),
   requestImpersonator: vi.fn(),
   recordRefusal: vi.fn(),
+  courseLinksForStaff: vi.fn(),
 }));
 
 vi.mock('@classmoji/auth/refusal-audit', () => ({
@@ -130,7 +131,9 @@ vi.mock('@classmoji/services', () => ({
     team: {
       findMemberIdsByClassroomId: (...a: unknown[]) => mocks.findTeamsByClassroomId(...a),
     },
-    ltiGradebook: { courseLinksForStaff: async () => [] },
+    ltiGradebook: {
+      courseLinksForStaff: (...a: unknown[]) => mocks.courseLinksForStaff(...a),
+    },
   },
 }));
 
@@ -254,6 +257,7 @@ beforeEach(() => {
   mocks.submittedUserIdsByFormIds.mockResolvedValue(new Map());
   mocks.openForGradebook.mockResolvedValue({ submissions: {}, quizzes: {} });
   mocks.findTeamsByClassroomId.mockResolvedValue([]);
+  mocks.courseLinksForStaff.mockResolvedValue([]);
 });
 
 // ─── Loader: exactly what leaves the server ──────────────────────────────────
@@ -277,6 +281,16 @@ describe('grades loader — the payload carries only what the table renders', ()
     if (role === 'OWNER') expected.push(...CONTACT_FIELDS);
 
     expect(Object.keys(student).sort()).toEqual(expected.sort());
+  });
+
+  it('links to Gradebook → LMS only for a class with a course link of its own', async () => {
+    grantLoader('TEACHER');
+    expect(await route.loader(loaderArgs())).toMatchObject({ hasCourseLink: false });
+    mocks.courseLinksForStaff.mockResolvedValue([{ id: 'link-1' }]);
+    expect(await route.loader(loaderArgs())).toMatchObject({ hasCourseLink: true });
+    for (const call of mocks.courseLinksForStaff.mock.calls) {
+      expect(call).toEqual([CLASSROOM.id]);
+    }
   });
 
   it('waits for its VIEW row before answering', async () => {

@@ -3,8 +3,8 @@
  * `teacher.$class_.grades_.lms`): its own staff gate on the loader and the
  * action, then the accepted roles' rule (`rosterViewer`):
  *   - an ASSISTANT or STUDENT is refused by the gate itself, which records it;
- *   - a pending invite (the gate admits the role, `rosterViewer` does not) is
- *     refused and recorded as `role`, with nothing read;
+ *   - a pending invite is refused by the accepted roles' rule and recorded as
+ *     `role`, with nothing read;
  *   - each load records one VIEW row for what it shows (the roster, or the
  *     sync state), ids and counts only, and none for a HEAD request;
  *   - View as: the screen read-only, every action refused and recorded as
@@ -327,7 +327,7 @@ describe('the reads', () => {
     expect(mocks.recordView.mock.calls[0][2]).toEqual({
       resourceType: 'LTI_GRADE',
       tool: 'web:grades.lms.sync_state',
-      data: { rows: 2, refused_only: true },
+      data: { rows: 2, refused_only: 1 },
     });
   });
 

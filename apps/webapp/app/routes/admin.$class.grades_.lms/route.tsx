@@ -116,7 +116,8 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       tool: 'web:grades.lms.sync_state',
       data: {
         rows: sync.rows.length,
-        ...(refusedOnly ? { refused_only: true } : {}),
+        // The MCP's row for the same read writes 1 (its rows take strings and numbers).
+        ...(refusedOnly ? { refused_only: 1 } : {}),
       },
     });
     return { ...base, roster: null, students: [], sync };

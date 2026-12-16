@@ -2,8 +2,8 @@
  * The LMS gradebook tools (`lti_roster_list`, `lti_grade_sync_status`,
  * `lti_roster_match`, `lti_course_sync`), through the real registry:
  *   - OWNER and TEACHER only: an ASSISTANT and a STUDENT are refused by the
- *     role gate, recorded; a pending TEACHER invite is refused by
- *     `rosterViewer` (`INVITE_NOT_ACCEPTED`), recorded as `role`;
+ *     role gate, recorded; a pending TEACHER invite is refused by the
+ *     accepted roles' rule (`INVITE_NOT_ACCEPTED`), recorded as `role`;
  *   - the reads pass the viewer the rule built (only the OWNER `isOwner`, so
  *     only the OWNER gets the LMS email) and write one VIEW row each
  *     (`LTI_ROSTER`, `LTI_GRADE`) on the classroom, with the filters given;
