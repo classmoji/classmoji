@@ -2268,19 +2268,6 @@ export const auth = betterAuth({
       applyBeforeHookRules(ctx as unknown as BeforeHookContext),
     ),
     after: createAuthMiddleware(async (ctx) => {
-      // A provider callback from the LTI link screen that was refused goes
-      // back to that screen with the refusal's code, not a bare error page.
-      // A Response, since a returned error keeps the refusal's status
-      // (better-auth 1.7.18 api/dispatch.mjs hands toResponse the endpoint's).
-      const linkRefused = await linkCallbackRefusal(
-        ctx as unknown as Parameters<typeof linkCallbackRefusal>[0],
-      );
-      if (linkRefused) {
-        return new Response(null, {
-          status: 302,
-          headers: { location: linkRefused },
-        }) as unknown as undefined;
-      }
       // Every path: a confined session never leaves with a cookie cache or
       // a lasting token cookie, and /get-session hands out its user redacted.
       const confinedCtx = ctx as unknown as Parameters<
@@ -2290,6 +2277,20 @@ export const auth = betterAuth({
       await applyAfterHookRules(
         ctx as unknown as Parameters<typeof applyAfterHookRules>[0],
       );
+      // A provider callback from the LTI link screen that was refused goes
+      // back to that screen with the refusal's code, not a bare error page.
+      // A Response, since a returned error keeps the refusal's status
+      // (better-auth 1.7.18 api/dispatch.mjs hands toResponse the endpoint's);
+      // the headers set so far are copied onto it.
+      const linkRefused = await linkCallbackRefusal(
+        ctx as unknown as Parameters<typeof linkCallbackRefusal>[0],
+      );
+      if (linkRefused) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: linkRefused },
+        }) as unknown as undefined;
+      }
       return (await redactConfinedGetSession(confinedCtx)) as undefined;
     }),
   },
