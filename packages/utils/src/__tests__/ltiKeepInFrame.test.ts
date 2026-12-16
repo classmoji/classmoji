@@ -2,14 +2,29 @@
  * A confined launch session inside the LMS page's frame: a link or
  * `window.open` to one of our hosts that would open a new tab opens in the
  * frame instead (a new tab would be signed out under Canvas's partitioned
- * cookies); any other site opens as asked; outside a frame nothing changes.
+ * cookies); any other site opens as asked. A window whose top-level page is
+ * ours (an unframed window, or the pages reader docked in a top-level webapp)
+ * is left alone; without `location.ancestorOrigins` every frame counts as
+ * inside the LMS page.
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { keepOwnLinksInFrame } from '../ltiKeepInFrame.ts';
+import { insideLmsPage, keepInFrameSettings, keepOwnLinksInFrame } from '../ltiKeepInFrame.ts';
 
 const APP = 'https://app.classmoji.test';
 const PAGES = 'https://pages.classmoji.test';
+const CANVAS = 'https://school.instructure.com';
+const SETTINGS = { own: [APP, PAGES], lms: [CANVAS] };
+
+/** `location.ancestorOrigins` as a browser gives it: a DOMStringList, nearest first. */
+const originList = (origins: string[]) => {
+  const list: Record<number, string> & { length: number; item(i: number): string | null } = {
+    length: origins.length,
+    item: (i: number) => origins[i] ?? null,
+  };
+  origins.forEach((origin, i) => (list[i] = origin));
+  return list;
+};
 
 class FakeAnchor {
   constructor(
@@ -25,11 +40,19 @@ class FakeAnchor {
   }
 }
 
-function fakeWindow({ framed = true } = {}) {
+type Ancestors = string[] | 'absent' | 'throws';
+
+function fakeWindow({
+  framed = true,
+  ancestors = [CANVAS] as Ancestors,
+}: { framed?: boolean; ancestors?: Ancestors } = {}) {
   const listeners: ((event: unknown) => void)[] = [];
   const opened: unknown[][] = [];
   const win = {
-    location: { origin: APP, href: `${APP}/student/c1`, assign: vi.fn() },
+    location: { origin: APP, href: `${APP}/student/c1`, assign: vi.fn() } as Record<
+      string,
+      unknown
+    >,
     document: {
       addEventListener: (_: string, fn: (event: unknown) => void) => listeners.push(fn),
       removeEventListener: (_: string, fn: (event: unknown) => void) =>
@@ -40,6 +63,17 @@ function fakeWindow({ framed = true } = {}) {
       return {} as Window;
     },
   } as unknown as Window & { location: { assign: ReturnType<typeof vi.fn> } };
+  if (ancestors === 'throws') {
+    Object.defineProperty(win.location, 'ancestorOrigins', {
+      get: () => {
+        throw new Error('Permission denied');
+      },
+    });
+  } else if (ancestors !== 'absent') {
+    (win.location as unknown as Record<string, unknown>).ancestorOrigins = originList(
+      framed ? ancestors : []
+    );
+  }
   (win as unknown as { self: unknown }).self = win;
   (win as unknown as { top: unknown }).top = framed ? {} : win;
   const click = (anchor: FakeAnchor, init: { button?: number } = {}) => {
@@ -61,7 +95,7 @@ function fakeWindow({ framed = true } = {}) {
 describe('keepOwnLinksInFrame', () => {
   it('opens our own hosts in the frame, from a link or window.open', () => {
     const { win, click, opened } = fakeWindow();
-    keepOwnLinksInFrame(win, [APP, PAGES]);
+    keepOwnLinksInFrame(win, SETTINGS);
     const event = click(new FakeAnchor(`${PAGES}/c1/page-1`, '_blank'));
     expect(event.defaultPrevented).toBe(true);
     expect(win.location.assign).toHaveBeenCalledWith(`${PAGES}/c1/page-1`);
@@ -72,7 +106,7 @@ describe('keepOwnLinksInFrame', () => {
 
   it('leaves another site, a download and a same-frame link alone', () => {
     const { win, click, opened } = fakeWindow();
-    keepOwnLinksInFrame(win, [APP, PAGES]);
+    keepOwnLinksInFrame(win, SETTINGS);
     expect(click(new FakeAnchor('https://github.com/org/repo', '_blank')).defaultPrevented).toBe(
       false
     );
@@ -88,16 +122,77 @@ describe('keepOwnLinksInFrame', () => {
   it('changes nothing outside a frame, and undoes itself', () => {
     const top = fakeWindow({ framed: false });
     const open = top.win.open;
-    keepOwnLinksInFrame(top.win, [APP]);
+    keepOwnLinksInFrame(top.win, SETTINGS);
     expect(top.win.open).toBe(open);
     expect(top.listeners).toHaveLength(0);
 
     const framed = fakeWindow();
     const before = framed.win.open;
-    const undo = keepOwnLinksInFrame(framed.win, [APP]);
+    const undo = keepOwnLinksInFrame(framed.win, SETTINGS);
     expect(framed.win.open).not.toBe(before);
     undo();
     expect(framed.win.open).toBe(before);
     expect(framed.listeners).toHaveLength(0);
+  });
+
+  it("leaves our own docked reader alone when the top-level page is ours", () => {
+    // The pages reader docked in the webapp opened in a tab.
+    const docked = fakeWindow({ ancestors: [APP] });
+    const open = docked.win.open;
+    keepOwnLinksInFrame(docked.win, SETTINGS);
+    expect(docked.win.open).toBe(open);
+    expect(docked.listeners).toHaveLength(0);
+    expect(docked.click(new FakeAnchor(`${PAGES}/c1/page-2`, '_blank')).defaultPrevented).toBe(
+      false
+    );
+  });
+
+  it('acts in the reader docked in the webapp inside the LMS page', () => {
+    // Nearest first: the webapp's frame, then Canvas at the top.
+    const nested = fakeWindow({ ancestors: [APP, CANVAS] });
+    keepOwnLinksInFrame(nested.win, SETTINGS);
+    expect(nested.click(new FakeAnchor(`${PAGES}/c1/page-2`, '_blank')).defaultPrevented).toBe(
+      true
+    );
+  });
+});
+
+describe('insideLmsPage', () => {
+  const inside = (opts: Parameters<typeof fakeWindow>[0]) =>
+    insideLmsPage(fakeWindow(opts).win, SETTINGS.lms);
+
+  it('reads the top-level page from location.ancestorOrigins', () => {
+    expect(inside({ ancestors: [CANVAS] })).toBe(true);
+    expect(inside({ ancestors: [APP, CANVAS] })).toBe(true);
+    expect(inside({ ancestors: [APP] })).toBe(false);
+    expect(inside({ ancestors: [CANVAS, APP] })).toBe(false);
+    // Another site at the top is not the session's LMS (its frame list would refuse it).
+    expect(inside({ ancestors: ['https://other.example'] })).toBe(false);
+    // A masked ancestor (a no-referrer frame) is not the LMS either.
+    expect(inside({ ancestors: ['null'] })).toBe(false);
+  });
+
+  it('counts every frame as inside when the browser cannot say', () => {
+    expect(inside({ ancestors: 'absent' })).toBe(true);
+    expect(inside({ ancestors: 'throws' })).toBe(true);
+    expect(inside({ ancestors: [] })).toBe(true);
+  });
+
+  it('is never inside for a top-level window', () => {
+    expect(inside({ framed: false, ancestors: 'absent' })).toBe(false);
+    expect(inside({ framed: false, ancestors: 'throws' })).toBe(false);
+  });
+});
+
+describe('keepInFrameSettings', () => {
+  const env = { WEBAPP_URL: APP, PAGES_URL: PAGES, SLIDES_URL: 'https://slides.classmoji.test' };
+
+  it('names our hosts and the LMS origins, or nothing without LMS origins', () => {
+    expect(keepInFrameSettings([CANVAS], env)).toEqual({
+      own: [APP, PAGES, 'https://slides.classmoji.test'],
+      lms: [CANVAS],
+    });
+    expect(keepInFrameSettings([], env)).toBeNull();
+    expect(keepInFrameSettings(null, env)).toBeNull();
   });
 });
