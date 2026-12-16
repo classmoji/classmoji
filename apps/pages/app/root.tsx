@@ -30,7 +30,13 @@ import { prisma, getAuthSession, GIT_IDENTITY } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
 import { isImpersonatedSession } from '~/utils/pageSections.server.ts';
 import { confinementOf, sessionInClassroom, type ReaderConfinement } from '~/utils/confined.ts';
-import { allowConfinedFrame, frameAncestorsMiddleware } from '~/utils/frameAncestors.server.ts';
+import {
+  allowConfinedFrame,
+  frameAncestorsContext,
+  frameAncestorsMiddleware,
+} from '~/utils/frameAncestors.server.ts';
+import { ownHostOrigins } from '@classmoji/utils/lti-frame';
+import { keepOwnLinksInFrame } from '@classmoji/utils/lti-keep-in-frame';
 import { classifyFormsPath } from '~/utils/formsPaths.ts';
 import { LEXICON_SEGMENT } from '~/routes/$classroomSlug/embedBridge.ts';
 import { VIEW_PENDING_ATTRIBUTE } from '@classmoji/services/render-contract';
@@ -309,7 +315,12 @@ export const loader = async (args: RootArgs) => {
   // the app documents get the browser's Sentry settings. Read from the
   // server's env at request time: runtime config, never baked into the bundle.
   if (result instanceof Response || result.isSite) return result;
-  return { ...result, sentry: sentryBrowserConfig(process.env) };
+  return {
+    ...result,
+    sentry: sentryBrowserConfig(process.env),
+    // A confined session's page: inside a frame, our own hosts open in it.
+    keepInFrame: args.context?.get(frameAncestorsContext) ? ownHostOrigins() : null,
+  };
 };
 
 /**
@@ -438,6 +449,15 @@ const App = () => {
   useEffect(() => {
     setSentryUser(userId, impersonating);
   }, [userId, impersonating]);
+
+  // A launch session inside the LMS page's frame: a new tab of ours would be
+  // signed out (Canvas partitions its cookies), so our links open in the frame.
+  const keepInFrame = (data as { keepInFrame?: string[] | null }).keepInFrame ?? null;
+  const keepKey = keepInFrame?.join(' ') ?? '';
+  useEffect(() => {
+    if (!keepKey) return;
+    return keepOwnLinksInFrame(window, keepKey.split(' '));
+  }, [keepKey]);
 
   return (
     <html lang="en" suppressHydrationWarning>

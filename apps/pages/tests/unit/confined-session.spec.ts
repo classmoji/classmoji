@@ -482,7 +482,7 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
       "frame-ancestors 'self' http://localhost:3000 http://localhost:7100 http://localhost:6500 " +
       'https://www.coursera.org https://d10o6em2qtnr4q.cloudfront.net';
 
-    test('its own classroom\'s public form and its verify page: the same list', async () => {
+    test("its own classroom's public form and its verify page: the same list", async () => {
       fakes.frameOrigins = COURSERA;
       expect(policy(await respond('/intro/forms/waitlist'))).toBe(CONFINED);
       expect(policy(await respond('/intro/forms/waitlist/verify'))).toBe(CONFINED);
@@ -499,6 +499,19 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
       expect(policy(await respond('/other/page-1'))).toBeNull();
       fakes.page = { classroom_id: Y, is_public: true, is_draft: false };
       expect(policy(await respond('/other/page-1'))).toBeNull();
+    });
+
+    test('a confined page tells the browser our hosts, to keep their links in the frame', async () => {
+      const { RouterContextProvider } = await import('react-router');
+      const loadIn = (path: string) =>
+        loader({ ...routerArgs(`http://localhost${path}`), context: new RouterContextProvider() });
+      fakes.frameOrigins = COURSERA;
+      fakes.page = { classroom_id: X, is_public: false, is_draft: false };
+      expect(await loadIn('/intro/page-1')).toMatchObject({
+        keepInFrame: ['http://localhost:3000', 'http://localhost:7100', 'http://localhost:6500'],
+      });
+      fakes.confinedTo = null;
+      expect(await loadIn('/intro/page-1')).toMatchObject({ keepInFrame: null });
     });
 
     test('a full session or none: any site may frame it (its cookie is Lax)', async () => {

@@ -289,6 +289,12 @@ describe('root loader, confined launch session', () => {
     const plain = (await load('/student/course-x/dashboard')) as Row;
     expect(plain.embedded).toBe(false);
     expect(plain.confined).toBe(true);
+    // Our own hosts, whose links a framed page keeps in the frame.
+    expect(plain.keepInFrame).toEqual(
+      [process.env.WEBAPP_URL, process.env.PAGES_URL, process.env.SLIDES_URL]
+        .filter(Boolean)
+        .map(url => new URL(url!).origin)
+    );
     getAuthSessionMock.mockResolvedValue(confinedRead({ embedded: true }));
     expect(((await load('/student/course-x/dashboard')) as Row).embedded).toBe(true);
   });

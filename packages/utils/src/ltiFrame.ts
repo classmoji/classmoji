@@ -78,10 +78,14 @@ export function confinedFrameSources(
   platformOrigins: readonly string[],
   env: Record<string, string | undefined> = process.env
 ): string[] {
-  const own = [env.WEBAPP_URL, env.PAGES_URL, env.SLIDES_URL]
+  return [...new Set(["'self'", ...ownHostOrigins(env), ...platformOrigins])];
+}
+
+/** This deployment's own hosts: the webapp, pages and slides origins from `env`. */
+export function ownHostOrigins(env: Record<string, string | undefined> = process.env): string[] {
+  return [env.WEBAPP_URL, env.PAGES_URL, env.SLIDES_URL]
     .map(originOf)
     .filter((o): o is string => o !== null);
-  return [...new Set(["'self'", ...own, ...platformOrigins])];
 }
 
 /** The `frame-ancestors` directive for `sources`; `'none'` when there are none. */

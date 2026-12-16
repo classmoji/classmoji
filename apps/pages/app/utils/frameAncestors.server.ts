@@ -42,4 +42,3 @@ export const frameAncestorsMiddleware: MiddlewareFunction<Response> = async ({ c
   const sources = context.get(frameAncestorsContext);
   return sources ? withFrameAncestors(response, sources) : response;
 };
-

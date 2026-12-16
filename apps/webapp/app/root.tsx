@@ -32,6 +32,8 @@ import OperationProgress from '~/components/features/operations/OperationProgres
 import { auth, getAuthSession } from '@classmoji/auth/server';
 import { confinedRefusal } from '~/utils/confinedSession.server';
 import { allowFrameAncestors, frameAncestorsMiddleware } from '~/utils/frameAncestors.server';
+import { ownHostOrigins } from '@classmoji/utils/lti-frame';
+import { keepOwnLinksInFrame } from '@classmoji/utils/lti-keep-in-frame';
 import { COOKIE_DOMAIN } from '@classmoji/auth/secret';
 import type { Route } from './+types/root';
 import type { MembershipWithOrganization, AppUser, Role } from '~/types';
@@ -260,6 +262,8 @@ const loadConfinedRoot = async (
     embedded: confined.embedded,
     // A launch session: no account tours (their endpoints refuse it).
     confined: true as const,
+    // Inside a frame, links to our own hosts open in it (keepOwnLinksInFrame).
+    keepInFrame: ownHostOrigins(),
   };
 };
 
@@ -520,6 +524,16 @@ const App = ({ loaderData }: Route.ComponentProps) => {
   const embed = 'askMojiEmbed' in loaderData && loaderData.askMojiEmbed === true;
   // A confined launch session (an LMS learner's): no tours, framed or not.
   const launchSession = 'confined' in loaderData && loaderData.confined === true;
+  // Inside the LMS page's frame a new tab of ours would be signed out (Canvas
+  // partitions the launch session's cookies), so our links open in the frame.
+  const keepKey =
+    'keepInFrame' in loaderData && Array.isArray(loaderData.keepInFrame)
+      ? loaderData.keepInFrame.join(' ')
+      : '';
+  useEffect(() => {
+    if (!keepKey) return;
+    return keepOwnLinksInFrame(window, keepKey.split(' '));
+  }, [keepKey]);
   const { isDarkMode, accent } = useDarkMode();
   const { pathname } = useLocation();
   const {
