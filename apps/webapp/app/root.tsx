@@ -566,7 +566,7 @@ const App = ({ loaderData }: Route.ComponentProps) => {
         <SentryConfigScript config={sentry} />
         <script dangerouslySetInnerHTML={{ __html: TWEAKS_BOOTSTRAP_SCRIPT }} />
       </head>
-      <body className={isDarkMode ? 'bg-gray-900' : 'bg-white'} suppressHydrationWarning>
+      <body className="bg-[var(--bg-page)]" suppressHydrationWarning>
         <RenderErrorBoundary>
           <ConfigProvider
             theme={
@@ -716,7 +716,7 @@ export function ErrorBoundary() {
         <SentryConfigScript config={rootData?.sentry} />
         <script dangerouslySetInnerHTML={{ __html: TWEAKS_BOOTSTRAP_SCRIPT }} />
       </head>
-      <body className={isDarkMode ? 'bg-gray-900' : 'bg-white'} suppressHydrationWarning>
+      <body className="bg-[var(--bg-page)]" suppressHydrationWarning>
         <ConfigProvider
           theme={
             {
@@ -757,7 +757,7 @@ export function ErrorBoundary() {
             algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm,
           } as ThemeConfig)}
         >
-          <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 dark:bg-[#0f1419] px-4">
+          <div className="min-h-screen flex flex-col items-center justify-center bg-[var(--bg-page)] px-4">
             <div className="max-w-2xl w-full">
               <div className="text-center mb-8">
                 <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/30 mb-4">
@@ -791,7 +791,7 @@ export function ErrorBoundary() {
 
               {isDevelopment && !!error && (
                 <div className="mt-8" key="dev-error">
-                  <pre className="p-4 bg-gray-900 dark:bg-neutral-950 rounded-lg text-xs overflow-auto max-h-80 border border-gray-200 dark:border-neutral-800">
+                  <pre className="p-4 bg-gray-900 dark:bg-neutral-950 rounded-lg text-xs overflow-auto max-h-80 border border-line">
                     <code className="text-red-400">
                       {errorStatus
                         ? `Response ${errorStatus}: ${errorMessage}`
