@@ -502,7 +502,12 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
       const { RouterContextProvider } = await import('react-router');
       for (const path of ['/_site/cs52/syllabus', '/_render/page/p1']) {
         const res = await frameAncestorsMiddleware(
-          { ...routerArgs(`http://localhost${path}`), context: new RouterContextProvider() },
+          {
+            ...routerArgs(`http://localhost${path}`),
+            params: {},
+            pattern: path,
+            context: new RouterContextProvider(),
+          },
           async () => new Response('site')
         );
         expect(policy(res as Response)).toBeNull();
