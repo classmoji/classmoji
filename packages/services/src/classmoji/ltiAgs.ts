@@ -283,9 +283,9 @@ export type PostScoreOutcome =
 
 /**
  * Whether a refusal is the LMS's answer about the score itself (a 4xx other
- * than 401 and 403: a 400, a 404 for a gone line item, a 422), so sending that
- * same score to that line item again would be refused again. An auth or
- * permission answer (401, 403) is not, nor a refusal with no HTTP status (the
+ * than 401 and 403: a 400, a 404 for a gone line item, a 422), which the
+ * target keeps for staff to see. An auth or permission answer (401, 403) is
+ * about the call, not the score, nor is a refusal with no HTTP status (the
  * URL, the address or the answer refused by `ltiFetch`).
  */
 export function refusesScore({ status }: { status?: number }): boolean {

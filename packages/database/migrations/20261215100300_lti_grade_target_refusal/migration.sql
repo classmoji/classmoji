@@ -1,6 +1,5 @@
--- The score an LMS last refused for a grade target, and when: the daily
--- reconcile run does not send that same score to it again. New nullable
--- columns only.
+-- The score an LMS last refused for a grade target, and when, for staff to
+-- see. New nullable columns only.
 BEGIN;
 
 -- First, so the change cannot wait unbounded on the previous build, which
