@@ -71,9 +71,7 @@ const TweaksSection = () => {
 
   const segBtn = (active: boolean) =>
     `inline-flex min-w-0 items-center justify-center gap-1.5 px-2 py-2 rounded-lg text-sm font-medium transition-colors @[280px]:gap-2 @[280px]:px-3 ${
-      active
-        ? 'bg-panel text-ink-0 shadow-sm'
-        : 'text-ink-2 hover:text-gray-900 dark:hover:text-gray-100'
+      active ? 'bg-panel text-ink-0 shadow-sm' : 'text-ink-2 hover:text-ink-1'
     }`;
 
   return (
@@ -141,10 +139,8 @@ const TweaksSection = () => {
                   title={a.name}
                   aria-label={`Accent ${a.name}`}
                   aria-pressed={isActive}
-                  className={`group relative h-10 w-10 rounded-full transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-900 dark:focus:ring-gray-100 focus:ring-offset-white dark:focus:ring-offset-neutral-900 ${
-                    isActive
-                      ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-neutral-900'
-                      : ''
+                  className={`group relative h-10 w-10 rounded-full transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ink-0 focus:ring-offset-panel ${
+                    isActive ? 'ring-2 ring-offset-2 ring-ink-0 ring-offset-panel' : ''
                   }`}
                   style={{ backgroundColor: a.hex }}
                 >
@@ -190,9 +186,7 @@ const TweaksSection = () => {
                   aria-label={`Background ${bg.name}`}
                   aria-pressed={isActive}
                   className={`relative overflow-hidden rounded-lg border-2 transition-all hover:-translate-y-0.5 focus:outline-none ${
-                    isActive
-                      ? 'border-gray-900 dark:border-gray-100 shadow-sm'
-                      : 'border-line hover:border-stone-400 dark:hover:border-neutral-500'
+                    isActive ? 'border-ink-0 shadow-sm' : 'border-line hover:border-line-strong'
                   }`}
                   style={{ aspectRatio: '1.35', background: preview } as CSSProperties}
                 >
@@ -226,7 +220,7 @@ const TweaksSection = () => {
                   }
                 }}
                 aria-label="UI font size in pixels"
-                className="w-16 text-center rounded-lg border border-line bg-white dark:bg-neutral-800 text-ink-0 px-2 py-1.5 text-sm focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
+                className="w-16 text-center rounded-lg border border-line bg-panel text-ink-0 px-2 py-1.5 text-sm focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
               />
               <span className="text-sm text-ink-3">px</span>
             </div>
