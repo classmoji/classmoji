@@ -7,7 +7,9 @@
  *   (off without `SENTRY_DSN`);
  * - `handleError` logs exactly as React Router's default did, then reports
  *   the error when it is a real failure (not an abort, not a 4xx);
- * - a streaming render error after the shell is logged as before and reported.
+ * - a streaming render error after the shell is logged as before and reported;
+ * - every document says who may frame it (`documentFrameAncestors`), also the
+ *   ones React Router renders without running the root middleware.
  *
  * Everything else is the default, unchanged: when React Router's default
  * changes, copy the change here.
@@ -22,6 +24,7 @@ import { isbot } from 'isbot';
 import type { RenderToPipeableStreamOptions } from 'react-dom/server';
 import { renderToPipeableStream } from 'react-dom/server';
 import { reportRenderError, reportRouteError } from '@classmoji/utils/sentry-server';
+import { documentFrameAncestors } from './utils/frameAncestors.server';
 
 export const streamTimeout = 5_000;
 
@@ -39,8 +42,12 @@ export default function handleRequest(
   responseStatusCode: number,
   responseHeaders: Headers,
   routerContext: EntryContext,
-  _loadContext: RouterContextProvider
+  loadContext: RouterContextProvider
 ) {
+  // A document React Router answers without running the root middleware (a
+  // page that matches no route) still says who may frame it.
+  documentFrameAncestors(responseHeaders, loadContext);
+
   // https://httpwg.org/specs/rfc9110.html#HEAD
   if (request.method.toUpperCase() === 'HEAD') {
     return new Response(null, {

@@ -13,7 +13,11 @@
  *    session, no session, the sign-in page, every LTI screen).
  */
 import { createContext, type MiddlewareFunction, type RouterContextProvider } from 'react-router';
-import { confinedFrameSources, withFrameAncestors } from '@classmoji/utils/lti-frame';
+import {
+  addFrameAncestors,
+  confinedFrameSources,
+  withFrameAncestors,
+} from '@classmoji/utils/lti-frame';
 
 /** The `frame-ancestors` sources the root loader allowed this request, or null (none). */
 export const frameAncestorsContext = createContext<string[] | null>(null);
@@ -37,3 +41,16 @@ export function allowFrameAncestors(
 /** The root middleware: every response leaves with a deliberate `frame-ancestors`. */
 export const frameAncestorsMiddleware: MiddlewareFunction<Response> = async ({ context }, next) =>
   withFrameAncestors(await next(), context.get(frameAncestorsContext) ?? []);
+
+/**
+ * The document entry's part (entry.server.tsx): the same rule on a document's
+ * headers, for the documents React Router renders without running the root
+ * middleware (a page that matches no route). A document the middleware does
+ * run gets the same answer from both.
+ */
+export function documentFrameAncestors(
+  headers: Headers,
+  context: Readonly<RouterContextProvider> | undefined
+) {
+  addFrameAncestors(headers, context?.get(frameAncestorsContext) ?? []);
+}

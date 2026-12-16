@@ -67,27 +67,33 @@ export const hasFrameAncestors = (policy: string | null | undefined): boolean =>
   /(^|;)\s*frame-ancestors(\s|;|$)/i.test(policy ?? '');
 
 /**
- * `response` with `frame-ancestors` for `sources` added to its
- * Content-Security-Policy, unless its route named one itself. With no sources
- * it gets `'none'` and `X-Frame-Options: DENY`. An immutable response
+ * Adds `frame-ancestors` for `sources` to `headers`' Content-Security-Policy,
+ * unless it names one already. With no sources it is `'none'`, with
+ * `X-Frame-Options: DENY`.
+ */
+export function addFrameAncestors(headers: Headers, sources: readonly string[]): void {
+  const policy = headers.get('Content-Security-Policy');
+  if (hasFrameAncestors(policy)) return;
+  const directive = frameAncestorsDirective(sources);
+  headers.set('Content-Security-Policy', policy ? `${policy}; ${directive}` : directive);
+  if (sources.length === 0 && !headers.has('X-Frame-Options')) {
+    headers.set('X-Frame-Options', 'DENY');
+  }
+}
+
+/**
+ * `response` with `frame-ancestors` for `sources` (`addFrameAncestors`),
+ * unless its route named one itself. An immutable response
  * (`Response.redirect`) is copied first.
  */
 export function withFrameAncestors(response: Response, sources: readonly string[]): Response {
-  const policy = response.headers.get('Content-Security-Policy');
-  if (hasFrameAncestors(policy)) return response;
-  const directive = frameAncestorsDirective(sources);
-  const apply = (headers: Headers) => {
-    headers.set('Content-Security-Policy', policy ? `${policy}; ${directive}` : directive);
-    if (sources.length === 0 && !headers.has('X-Frame-Options')) {
-      headers.set('X-Frame-Options', 'DENY');
-    }
-  };
+  if (hasFrameAncestors(response.headers.get('Content-Security-Policy'))) return response;
   try {
-    apply(response.headers);
+    addFrameAncestors(response.headers, sources);
     return response;
   } catch {
     const copy = new Response(response.body, response);
-    apply(copy.headers);
+    addFrameAncestors(copy.headers, sources);
     return copy;
   }
 }
