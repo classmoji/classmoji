@@ -645,6 +645,35 @@ sense: design the swap mechanism (very likely reusing admin's override-block
 shape as the template, per the Decisions table), build a second theme,
 wire a picker into the Tweaks panel.
 
+## H. Wrap-up (`chore/ui-color-theme-prep-wrapup`, step 6, stacked on #1230)
+
+- Ran a fresh 4-lens review sweep (full-context, fresh-eyes-only,
+  simplicity, consolidation — AGENTS.md's review fan-out) against the whole
+  stack's combined current state, not just this branch's own diff, then
+  fixed everything actionable that came out of it: 3 dead tokens, a dead
+  696-line file, 5 dead-code/no-longer-live `isDarkMode` branches, the Forms
+  feature's ~57 stray blue/sky occurrences (29 files), 5 duplicated
+  warning-banner color combos, 3 duplicated wordmark-ink literals, 3
+  unreconciled quiz "elevated surface" backgrounds, 3 `apps/pages` one-off
+  surface/border colors, 4 of 5 slides `prefers-color-scheme` blocks that
+  had drifted from the app's actual `.dark`-class mechanism, and
+  `root.tsx`'s duplicated Tweaks bootstrap script. Full breakdown in the
+  PR body (`chore/ui-color-theme-prep-wrapup`).
+- Left alone, confirmed on purpose, not oversights: the `--lx-*` lexicon
+  tokens' duplication with the shared hue scale; one low-severity
+  drift-guard-test duplication; Forms' broader button-style parity gap
+  (corner radius, black-vs-accent primary buttons — sized, deferred to a
+  later session); the page-comments subsystem's own separate literal-blue
+  surface (found along the way, not yet touched).
+- **This closes out Section G's backlog.** Every item in 1–7 is now `done`
+  or explicitly deferred with a reason; nothing is still open as
+  unaddressed drift. The stack as a whole (#1226–#1230 plus this wrap-up)
+  is prep only — it converges literal/duplicated colors onto the existing
+  token layer; it does not build a theme-swap mechanism. The
+  Decisions-needed table (Section E) is unchanged and still blocks that
+  next phase; so does PR #1227's `package-lock.json` gap (needs a
+  maintainer to regenerate it before the stack can merge).
+
 ## Verification performed this branch
 
 - `npx oxlint --disable-nested-config` on all 7 changed files: clean (one
