@@ -302,7 +302,7 @@ test.describe('a confined session', () => {
       {
         userId: SESSION_USER,
         classroomId: 'class-1',
-        confined: { classroomId: 'class-1', embedded: false },
+        confined: { classroomId: 'class-1', embedded: false, frameOrigins: [] },
       },
     ]);
     // Named as the STUDENT it is here.

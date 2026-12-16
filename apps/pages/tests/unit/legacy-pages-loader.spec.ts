@@ -467,7 +467,7 @@ test.describe('in-app page loader, a confined session', () => {
       expect.objectContaining({
         userId: 'u',
         classroomId: 'class-1',
-        confined: { classroomId: 'class-1', embedded: false },
+        confined: { classroomId: 'class-1', embedded: false, frameOrigins: [] },
       }),
     ]);
   });
