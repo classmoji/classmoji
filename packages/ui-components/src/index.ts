@@ -42,6 +42,9 @@ export type { RolePillProps, MembershipRole } from './RolePill/index.ts';
 export { Pill } from './Pill/index.ts';
 export type { PillProps, PillHue } from './Pill/index.ts';
 
+export { LetterGradePill, letterGradeHue } from './LetterGradePill/index.ts';
+export type { LetterGradePillProps } from './LetterGradePill/index.ts';
+
 export { Button } from './Button/index.ts';
 export type { ButtonProps, ButtonVariant } from './Button/index.ts';
 
