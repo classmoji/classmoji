@@ -130,7 +130,7 @@ export default function TeamSetsList() {
             <Separator />
             <Link
               to={`/${classroom.slug}/forms/${form.slug}/edit`}
-              className="text-gray-900 hover:text-blue-600 dark:text-white dark:hover:text-blue-400"
+              className="text-gray-900 hover:text-primary dark:text-white"
             >
               {form.title}
             </Link>
@@ -288,7 +288,7 @@ function SetRow({
       <td className="px-4 py-3">
         <Link
           to={href}
-          className="break-all font-mono text-sm font-medium text-gray-900 hover:text-blue-600 dark:text-white dark:hover:text-blue-400"
+          className="break-all font-mono text-sm font-medium text-gray-900 hover:text-primary dark:text-white"
         >
           {row.name}
         </Link>

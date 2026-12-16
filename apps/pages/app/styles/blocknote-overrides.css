@@ -1,9 +1,14 @@
 /* BlockNote theme customizations for Classmoji pages */
 
-/* The app's ink colours (packages/ui-components/styles/tokens.css), under the app's own names
-   and with its values. This app does not load that file (it would also redefine the fonts and
-   shadows set here), so the few that the pages' styles share are stated once, here: use these
-   rather than a hand-copied hex, and change them only together with tokens.css. */
+/* The app's ink/line/panel-tint colours (packages/ui-components/styles/tokens.css), under the
+   app's own names and with its values. This app does not load that file (it would also redefine
+   the fonts and shadows set here), so the few that the pages' styles share are stated once, here:
+   use these rather than a hand-copied hex, and change them only together with tokens.css.
+   tailwind.css's own Notion-palette vars (--color-bg-subtle and friends) alias these rather than
+   duplicating the values a second time. Deliberately NOT here: --panel. apps/pages' own dark-mode
+   page surface (--page-surface, below) is its own long-standing #191919, not the shared --panel
+   value (#171a25) -- pointing it there is a later, separate decision, not this token copy's
+   problem to solve. */
 :root {
   --ink-0: #14151a;
   --ink-1: #2b2d35;
@@ -14,6 +19,14 @@
   --line-2: #c9d0de;
   --line-strong: #a7afbf;
   --line-cool: #e5e7ef;
+  --panel-tint: #f4f6ff;
+
+  /* The dark-mode page surface itself: apps/pages' own long-standing #191919,
+     named as a single token here instead of the 15 places it used to be
+     hand-typed. Stated here, not alongside the rest of tailwind.css's tokens,
+     because this file (not tailwind.css, which needs its compiler) is what
+     the reader-harness test mount loads (readerHarness.ts's STYLESHEETS). */
+  --page-surface: #ffffff;
 }
 .dark {
   --ink-0: #f1f2f6;
@@ -25,6 +38,8 @@
   --line-2: #323648;
   --line-strong: #474c62;
   --line-cool: #262a38;
+  --panel-tint: #1c2030;
+  --page-surface: #191919;
 }
 
 /* Override default BlockNote font size. Body weight 400 and a 1.6 line height
@@ -91,27 +106,19 @@
   left: -6px;
 }
 
-/* Link styling - make links blue and distinguishable */
+/* Link styling - the webapp's TextLink look: accent at rest, underline only on
+   hover (--color-primary is pages' own copy of tokens.css's --accent, the same
+   value in both modes, so no dark override is needed). */
 .bn-editor a,
 .bn-editor [data-content-type="link"] {
-  color: #2563eb !important;
-  text-decoration: underline;
+  color: var(--color-primary) !important;
+  text-decoration: none;
   cursor: pointer;
 }
 
 .bn-editor a:hover,
 .bn-editor [data-content-type="link"]:hover {
-  color: #1d4ed8 !important;
-}
-
-.dark .bn-editor a,
-.dark .bn-editor [data-content-type="link"] {
-  color: #60a5fa !important;
-}
-
-.dark .bn-editor a:hover,
-.dark .bn-editor [data-content-type="link"]:hover {
-  color: #93c5fd !important;
+  text-decoration: underline;
 }
 
 /* Inline code styling - Notion-style (inline only, not code blocks).
@@ -350,36 +357,45 @@
    is BlockNote's own `--index`/`--prev-index` (`attr(data-index)`), so a
    renumbered list and the frame while a block changes type still read right.
    Position: the line is 25.6px (16px × 1.6); the dot is centred on it, the
-   circle is 20px with 2.8px above. */
-.bn-block-content[data-content-type="bulletListItem"]::before {
-  content: "" !important;
-  flex: none;
-  align-self: flex-start;
-  height: 25.6px;
-  background: radial-gradient(circle at 10px 12.8px, #c1c9d2 0 3px, transparent 3.5px);
-}
+   circle is 20px with 2.8px above.
 
-.dark .bn-block-content[data-content-type="bulletListItem"]::before {
-  background: radial-gradient(
-    circle at 10px 12.8px,
-    rgba(255, 255, 255, 0.3) 0 3px,
-    transparent 3.5px
-  );
-}
-
-/* One gray for the numbered circle and the check box. The check box also has
-   a 1px edge, so an empty box shows on the page: 3.15:1 against the white
-   page, 3.53:1 against the dark page's #191919. */
+   The dot, the circle's fill and digit, and the check box's edge are the
+   restyle's own closed palette, not drawn from --line/--ink above: a past
+   commit (f6666ad56) mapped these onto that shared scale instead, which
+   was reverted (8a4a555d0 -- "go back to the colours of the approved
+   restyle... the app's ink tokens stay on the steps [only]"). Named as
+   tokens here, not bare hexes at each use site, without reopening that
+   color decision. The check box also has a 1px edge, so an empty box
+   shows on the page: 3.15:1 against the white page, 3.53:1 against the
+   dark page's --page-surface (#191919). */
 .bn-editor {
+  --marker-dot: #c1c9d2;
   --list-marker-bg: #e3e8ee;
   --list-marker-fg: #697386;
   --check-box-edge: #8792a2;
 }
 
 .dark .bn-editor {
+  --marker-dot: rgba(255, 255, 255, 0.3);
   --list-marker-bg: rgba(255, 255, 255, 0.14);
   --list-marker-fg: rgba(255, 255, 255, 0.7);
   --check-box-edge: #6a707c;
+}
+
+.bn-block-content[data-content-type="bulletListItem"]::before {
+  content: "" !important;
+  flex: none;
+  align-self: flex-start;
+  height: 25.6px;
+  background: radial-gradient(circle at 10px 12.8px, var(--marker-dot) 0 3px, transparent 3.5px);
+}
+
+.dark .bn-block-content[data-content-type="bulletListItem"]::before {
+  background: radial-gradient(
+    circle at 10px 12.8px,
+    var(--marker-dot) 0 3px,
+    transparent 3.5px
+  );
 }
 
 .bn-block-content[data-content-type="numberedListItem"]::before {
@@ -564,6 +580,10 @@
   outline-offset: 2px;
 }
 
+/* The tick's stroke is --list-marker-fg's own value (#697386 / rgba(255, 255, 255, 0.7),
+   the latter as the SVG attribute's hex-with-alpha ffffffb3): a data URI's string content
+   cannot read a CSS variable, so it is written out again here rather than left unnamed --
+   keep it equal to --list-marker-fg by hand if that token's value ever changes. */
 .bn-block-outer .bn-block-content[data-content-type="checkListItem"] > div > input:checked {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 7.4l2.7 2.7L11 4.6' fill='none' stroke='%23697386' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
@@ -1145,8 +1165,9 @@
 }
 
 /* In dark mode #1e1e1e is the page itself (BlockNote's editor is #1f1f1f, the
-   class site #191919), so only the header showed and the next blocks read as
-   inside the terminal. A darker body and an outline make it end. */
+   class site --page-surface at #191919), so only the header showed and the next
+   blocks read as inside the terminal. A darker body and an outline make it
+   end. */
 .dark .terminal-block {
   background-color: #141414;
   border: 1px solid #333333;
@@ -1591,9 +1612,9 @@
 }
 
 
-/* Dark mode: BlockNote paints the editor column #1f1f1f on the #191919 page,
-   a lighter band down the middle. Transparent makes it flush, as on the class
-   site (site/styles.ts). `[data-color-scheme]` beats BlockNote's
+/* Dark mode: BlockNote paints the editor column #1f1f1f on the --page-surface page
+   (#191919), a lighter band down the middle. Transparent makes it flush, as
+   on the class site (site/styles.ts). `[data-color-scheme]` beats BlockNote's
    `.bn-root[data-color-scheme="dark"]` whatever the stylesheet order. */
 .dark .bn-container[data-color-scheme] {
   --bn-colors-editor-background: transparent;

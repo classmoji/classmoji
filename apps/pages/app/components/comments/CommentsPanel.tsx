@@ -435,8 +435,8 @@ export function CommentsPanel({
               // bar sets `--reader-comments-panel-top`, the class site,
               // site/styles.ts). Either way flush to the window's bottom.
               embedded
-                ? 'md:top-0 md:bottom-0'
-                : 'md:top-[var(--reader-comments-panel-top,6.5rem)] md:bottom-0'
+              ? 'md:top-0 md:bottom-0'
+              : 'md:top-[var(--reader-comments-panel-top,6.5rem)] md:bottom-0'
         }`}
       >
         <div className="flex items-center gap-2 border-b border-stone-200 px-4 py-2.5 dark:border-neutral-800">
@@ -487,7 +487,7 @@ export function CommentsPanel({
                 <button
                   type="button"
                   onClick={() => setFocusBlockId(null)}
-                  className="font-medium text-blue-600 hover:underline dark:text-blue-400"
+                  className="font-medium text-primary hover:underline"
                 >
                   Show all
                 </button>

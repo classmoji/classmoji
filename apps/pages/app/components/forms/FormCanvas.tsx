@@ -37,7 +37,7 @@
  * `body` is painted too, so the overscroll area past the end of a long form
  * matches the canvas instead of showing the app's default background. The dark
  * case is stated a second time on purpose: `tailwind.css` points `html.dark
- * body` at the editor's own #191919, which outranks a bare `body` selector, so
+ * body` at the editor's own --page-surface (#191919), which outranks a bare `body` selector, so
  * beating it needs a rule of equal specificity — this stylesheet renders after
  * that one, so the later of the two wins. Drop that line and every classroom
  * theme gets a grey overscroll that does not match its canvas.
