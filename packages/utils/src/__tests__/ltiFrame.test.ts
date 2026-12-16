@@ -23,6 +23,35 @@ describe('platformFrameOrigins', () => {
     expect(platformFrameOrigins({ kind: 'canvas' })).toEqual([]);
     expect(platformFrameOrigins({ kind: 'other' })).toEqual([]);
   });
+
+  it('lists a Canvas install’s own pinned origin, else its tenant host, and nothing else', () => {
+    expect(
+      platformFrameOrigins(
+        { kind: 'canvas' },
+        { api_origin: 'https://school.instructure.com/', tenant: 'school.instructure.com' }
+      )
+    ).toEqual(['https://school.instructure.com']);
+    expect(
+      platformFrameOrigins({ kind: 'canvas' }, { api_origin: null, tenant: 'School.Instructure.com' })
+    ).toEqual(['https://school.instructure.com']);
+    // A single-tenant Canvas: its fixed origin.
+    expect(
+      platformFrameOrigins({ kind: 'canvas' }, { api_origin: 'https://canvas.school.edu', tenant: null })
+    ).toEqual(['https://canvas.school.edu']);
+    // Never http, a path or a malformed tenant.
+    for (const install of [
+      { api_origin: 'http://canvas.school.edu', tenant: null },
+      { api_origin: null, tenant: 'evil.example/x' },
+      { api_origin: null, tenant: "x' 'unsafe-inline" },
+      { api_origin: null, tenant: null },
+    ]) {
+      expect(platformFrameOrigins({ kind: 'canvas' }, install)).toEqual([]);
+    }
+    // Another kind's install values are never read.
+    expect(
+      platformFrameOrigins({ kind: 'other' }, { api_origin: 'https://lms.example', tenant: null })
+    ).toEqual([]);
+  });
 });
 
 describe('confinedFrameSources', () => {

@@ -311,6 +311,22 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
     } finally {
       await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'other' } });
     }
+    // Canvas: its own install's pinned origin, never another install's.
+    const before = await db.ltiInstall.findUniqueOrThrow({
+      where: { id: ids.install },
+      select: { api_origin: true, tenant: true },
+    });
+    await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'canvas' } });
+    await db.ltiInstall.update({
+      where: { id: ids.install },
+      data: { api_origin: 'https://school-a.instructure.com', tenant: 'school-a.instructure.com' },
+    });
+    try {
+      expect((await read())?.confined?.frameOrigins).toEqual(['https://school-a.instructure.com']);
+    } finally {
+      await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'other' } });
+      await db.ltiInstall.update({ where: { id: ids.install }, data: before });
+    }
   });
 
   it('a full session keeps SameSite=Lax on sign-in, refresh and View as', async () => {

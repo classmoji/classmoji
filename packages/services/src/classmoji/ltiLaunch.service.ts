@@ -1862,7 +1862,9 @@ export async function liveConfinedSession(
           approved_at: true,
           disabled_at: true,
           classroom_id: true,
-          install: { select: { approved_at: true, disabled_at: true } },
+          install: {
+            select: { approved_at: true, disabled_at: true, api_origin: true, tenant: true },
+          },
           platform: { select: { disabled_at: true, kind: true, replay_checked_at: true } },
         },
       },
@@ -1945,7 +1947,7 @@ export async function liveConfinedSession(
     courseLinkId: row.lti_course_link_id!,
     userKey: row.lti_user_key,
     embedded: link.embedded,
-    frameOrigins: platformFrameOrigins(link.platform),
+    frameOrigins: platformFrameOrigins(link.platform, link.install),
     launchOnly,
   };
 }

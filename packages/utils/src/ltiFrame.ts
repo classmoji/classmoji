@@ -26,11 +26,6 @@ export const COURSERA_FRAME_ORIGINS: readonly string[] = [
   COURSERA_PLUGIN_HOST_ORIGIN,
 ];
 
-/** The origins a platform's pages frame Classmoji under, by its kind. */
-export function platformFrameOrigins(platform: { kind: string }): string[] {
-  return platform.kind === 'coursera' ? [...COURSERA_FRAME_ORIGINS] : [];
-}
-
 const originOf = (value: string | null | undefined): string | null => {
   if (!value?.trim()) return null;
   try {
@@ -40,6 +35,37 @@ const originOf = (value: string | null | undefined): string | null => {
     return null;
   }
 };
+
+/** An https origin of `value`, or null. */
+const httpsOrigin = (value: string | null | undefined): string | null => {
+  const origin = originOf(value);
+  return origin?.startsWith('https://') ? origin : null;
+};
+
+/** A bare host name (a pinned Canvas tenant), or null. */
+const HOST_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/i;
+
+/**
+ * The origins a platform's pages frame Classmoji under, by its kind:
+ *  - Coursera: its site and its plugin host;
+ *  - Canvas: the install's own origin, the API origin its proof pinned
+ *    (`install.api_origin`: the pinned tenant's host, or a single-tenant
+ *    platform's fixed origin), else the pinned tenant host itself;
+ *  - any other kind: none.
+ * Only the one install's values are read, so another school's tenant on the
+ * same platform is never listed.
+ */
+export function platformFrameOrigins(
+  platform: { kind: string },
+  install?: { api_origin?: string | null; tenant?: string | null } | null
+): string[] {
+  if (platform.kind === 'coursera') return [...COURSERA_FRAME_ORIGINS];
+  if (platform.kind !== 'canvas' || !install) return [];
+  const pinned = httpsOrigin(install.api_origin);
+  if (pinned) return [pinned];
+  const tenant = install.tenant?.trim().toLowerCase();
+  return tenant && HOST_RE.test(tenant) ? [`https://${tenant}`] : [];
+}
 
 /**
  * The `frame-ancestors` sources for a confined session's response: its
