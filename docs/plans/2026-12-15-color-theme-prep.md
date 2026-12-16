@@ -857,6 +857,27 @@ wire a picker into the Tweaks panel.
     the prior commit, then fixed to assert the CSS-var reference instead
     of a hardcoded hex per theme (the markup is now identical in both
     modes, so the per-theme branching in the test itself was stale too).
+  - **Why `QuizSandbox.tsx`'s and `QuizChat`/`LegacyQuizTranscript`'s
+    survivors are correctly out of scope, not just undertouched**: traced
+    every real call site of both libraries app-wide, not just the quiz's
+    own usage. Both are genuinely code-only, nowhere else: Sandpack
+    (`packages/ui-components/src/Sandpack/`, wrapping
+    `@codesandbox/sandpack-react`) backs exactly two real surfaces, the
+    quiz's live coding questions (`QuizSandbox.tsx`) and `apps/slides`'
+    embedded code blocks (3 routes) — a real editor, bundler and preview
+    for code the student or slide author actually runs, not a color
+    choice from classmoji's own palette; its 8-theme `THEME_MAP`
+    (`light`/`dark` plus 6 `@codesandbox/sandpack-themes` vendor presets)
+    is a third-party editor's own theming, keyed to the *deck's*
+    presentation theme in slides, unrelated to `isDarkMode` there.
+    highlight.js (a real dependency of `apps/webapp` and `apps/slides`)
+    backs exactly one job everywhere it appears — syntax-coloring
+    *already-written, read-only* code inside rendered markdown (quiz
+    chat, Ask Moji) or a slide's code block — never anything else in the
+    UI; the dynamic `github`/`github-dark` stylesheet swap it needs is a
+    third-party theme file, not a token. Neither library is under-swept
+    drift: a color-token sweep has nothing to fix in either, since the
+    colors in question were never classmoji's to choose.
   - This closes the "334 files" item for real, not just its sequenced
     follow-on branches — which is what "done" had quietly come to mean in
     Section G before this pass. The UI Cleanup Tracker artifact's "Color
