@@ -3,7 +3,8 @@
  * path, which the real-database suite can't drive (Github and Gitlab): the
  * sign-in carries the state in the OAuth state's server context only when the
  * cookie holds it; the callback is stamped only when that server context and
- * the cookie agree, and makes no new account.
+ * the cookie agree, and makes no new account; a refused callback carrying a
+ * link state goes back to the link screen with the refusal's fixed code.
  */
 
 import { describe, expect, it, vi, beforeEach } from 'vitest';
@@ -47,8 +48,18 @@ vi.mock('@classmoji/services/lti-link', () => ({
   ),
 }));
 
-const { linkSignInRule, linkStampFor, linkStateOfCallback, refusesNewLinkUser } =
-  await import('../lti/linkHooks.ts');
+const { APIError } = await import('better-auth/api');
+const {
+  LINK_CALLBACK_ERRORS,
+  LINK_EXPIRED_MESSAGE,
+  LINK_NO_SIGN_UP_MESSAGE,
+  linkCallbackMessage,
+  linkCallbackRefusal,
+  linkSignInRule,
+  linkStampFor,
+  linkStateOfCallback,
+  refusesNewLinkUser,
+} = await import('../lti/linkHooks.ts');
 
 const withCookie = (value: string) => new Headers({ cookie: `classmoji.lti_link=${value}` });
 const callbackURL = `/lti/link?state=${STATE}`;
@@ -168,5 +179,47 @@ describe('link screen rules', () => {
     // The email sign-up is the create path: it makes one.
     expect(await refusesNewLinkUser({ path: '/sign-up/email', body: { callbackURL } })).toBe(false);
     expect(await refusesNewLinkUser({ path: '/sign-in/email', body: { callbackURL } })).toBe(true);
+  });
+
+  it('a refused link-screen callback goes back to the link screen with a fixed code', async () => {
+    oauth.state = { serverContext: { ltiLink: STATE } };
+    const refused = (message: string) => ({
+      path: '/callback/:id',
+      context: { returned: new APIError('FORBIDDEN', { message }) },
+    });
+    const screen = (code: string) => `/lti/link?state=${STATE}&error=${code}`;
+    expect(await linkCallbackRefusal(refused(LINK_EXPIRED_MESSAGE))).toBe(
+      screen(LINK_CALLBACK_ERRORS.expired)
+    );
+    expect(await linkCallbackRefusal(refused(LINK_NO_SIGN_UP_MESSAGE))).toBe(
+      screen(LINK_CALLBACK_ERRORS.no_sign_up)
+    );
+    // Any other refusal: its own message never travels, only the generic code.
+    expect(
+      await linkCallbackRefusal({ ...refused('<b>x</b>'), path: '/gitlab-instance/callback' })
+    ).toBe(screen(LINK_CALLBACK_ERRORS.refused));
+    // A redirect better-auth's callback made, or a success, is left as it is.
+    const redirect = new APIError('FOUND', undefined, { location: '/elsewhere' });
+    expect(
+      await linkCallbackRefusal({ path: '/callback/:id', context: { returned: redirect } })
+    ).toBeNull();
+    expect(
+      await linkCallbackRefusal({ path: '/callback/:id', context: { returned: { ok: true } } })
+    ).toBeNull();
+    // No link state in the server context, or another path: left alone.
+    expect(
+      await linkCallbackRefusal({ ...refused(LINK_EXPIRED_MESSAGE), path: '/sign-in/social' })
+    ).toBeNull();
+    oauth.state = { serverContext: {} };
+    expect(await linkCallbackRefusal(refused(LINK_EXPIRED_MESSAGE))).toBeNull();
+  });
+
+  it('the link screen reads a message for its own codes only', () => {
+    expect(linkCallbackMessage(LINK_CALLBACK_ERRORS.expired)).toBe(LINK_EXPIRED_MESSAGE);
+    expect(linkCallbackMessage(LINK_CALLBACK_ERRORS.no_sign_up)).toBe(LINK_NO_SIGN_UP_MESSAGE);
+    expect(linkCallbackMessage(LINK_CALLBACK_ERRORS.refused)).toBeTruthy();
+    expect(linkCallbackMessage('access_denied')).toBeNull();
+    expect(linkCallbackMessage('toString')).toBeNull();
+    expect(linkCallbackMessage(null)).toBeNull();
   });
 });

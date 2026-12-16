@@ -19,12 +19,15 @@
  *  - `noteLinkSignUp` (`user.create.after`): the account that email sign-up
  *    made is recorded on the state; it is the only one the create path
  *    finishes.
+ *  - `linkCallbackRefusal` (`hooks.after`): a provider callback carrying a
+ *    link state that was refused goes back to the link screen with the
+ *    refusal's fixed code, never a bare error page.
  *
  * Never for View as, and never for the LTI helper's own sessions (written
  * through Prisma, so no hook sees them).
  */
 
-import { APIError, addOAuthServerContext, getOAuthState } from 'better-auth/api';
+import { APIError, addOAuthServerContext, getOAuthState, isAPIError } from 'better-auth/api';
 import * as ltiLink from '@classmoji/services/lti-link';
 import { GITLAB_INSTANCE_CALLBACK_PATH } from '../gitlabInstances.ts';
 import { AUTH_SECRET } from '../secret.ts';
@@ -41,6 +44,29 @@ export const LINK_CLASS_CLOSED_MESSAGE =
   "This class isn't taking new accounts. Sign in to the Classmoji account you use in it.";
 export const LINK_NO_SIGN_UP_MESSAGE =
   'No Classmoji account uses this sign-in. Sign in with the account you use, or create one with your email and a password.';
+
+/**
+ * The codes a refused provider callback brings back to the link screen
+ * (`?error=`), and what the screen says for each. Any other refusal there is
+ * `refused`; an error better-auth's own callback reports keeps its own code,
+ * which the screen answers with its generic line.
+ */
+export const LINK_CALLBACK_ERRORS = {
+  expired: 'lti_link_expired',
+  no_sign_up: 'lti_no_sign_up',
+  refused: 'lti_sign_in_refused',
+} as const;
+
+const LINK_CALLBACK_MESSAGES: Record<string, string> = {
+  [LINK_CALLBACK_ERRORS.expired]: LINK_EXPIRED_MESSAGE,
+  [LINK_CALLBACK_ERRORS.no_sign_up]: LINK_NO_SIGN_UP_MESSAGE,
+  [LINK_CALLBACK_ERRORS.refused]: "That sign-in can't be used here.",
+};
+
+/** What the link screen says for a `?error=` code a refused callback set, or null for any other. */
+export function linkCallbackMessage(code: string | null | undefined): string | null {
+  return code && Object.hasOwn(LINK_CALLBACK_MESSAGES, code) ? LINK_CALLBACK_MESSAGES[code]! : null;
+}
 
 /** The provider sign-ins a link screen offers, and the email sign-in and sign-up. */
 export const LINK_SIGN_IN_PATHS: ReadonlySet<string> = new Set([
@@ -177,4 +203,34 @@ export async function refusesNewLinkUser(ctx: HookContext | undefined): Promise<
   if (!ctx || ctx.path === '/sign-up/email') return false;
   if (ctx.path === '/sign-in/email') return linkStateOfCallback(callbackOf(ctx.body)) !== null;
   return (await callbackLinkState(ctx.path)) !== null;
+}
+
+interface AfterContext {
+  path?: string;
+  context: { returned?: unknown };
+}
+
+/**
+ * `hooks.after` on a provider callback: when the callback carries a link
+ * state (its OAuth state's server context, which only the link screen's
+ * sign-in sets) and was refused (a 4xx or 5xx `APIError`, a hook's refusal:
+ * the link expired, no account uses this sign-in, or any other), the address
+ * the browser goes to instead: the link screen with the refusal's fixed code.
+ * The refusal made no session, so none is set. Null for every other answer,
+ * a redirect better-auth's callback already made included.
+ */
+export async function linkCallbackRefusal(ctx: AfterContext): Promise<string | null> {
+  const returned = ctx.context.returned;
+  if (!isAPIError(returned) || returned.statusCode < 400) return null;
+  const stateId = await callbackLinkState(ctx.path);
+  if (stateId === null) return null;
+  const message = (returned.body as { message?: unknown } | undefined)?.message;
+  const code =
+    message === LINK_EXPIRED_MESSAGE
+      ? LINK_CALLBACK_ERRORS.expired
+      : message === LINK_NO_SIGN_UP_MESSAGE
+        ? LINK_CALLBACK_ERRORS.no_sign_up
+        : LINK_CALLBACK_ERRORS.refused;
+  const params = new URLSearchParams({ state: stateId, error: code });
+  return `${LINK_SCREEN_PATH}?${params}`;
 }

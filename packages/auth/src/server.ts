@@ -102,6 +102,7 @@ import {
 import { lti } from "./lti/plugin.ts";
 import {
   LINK_NO_SIGN_UP_MESSAGE,
+  linkCallbackRefusal,
   LINK_SIGN_IN_PATHS,
   linkSignInRule,
   linkStampFor,
@@ -2258,13 +2259,28 @@ export const auth = betterAuth({
    *
    * `after` (applyAfterHookRules) acts on a few paths only: /change-password
    * (ending app connections), the three session revokes (the session epoch)
-   * and /oauth2/consent (the audit row of an approved connection).
+   * and /oauth2/consent (the audit row of an approved connection). A refused
+   * provider callback from the LTI link screen is answered with a redirect
+   * back to that screen (linkCallbackRefusal, ./lti/linkHooks.ts).
    */
   hooks: {
     before: createAuthMiddleware(async (ctx) =>
       applyBeforeHookRules(ctx as unknown as BeforeHookContext),
     ),
     after: createAuthMiddleware(async (ctx) => {
+      // A provider callback from the LTI link screen that was refused goes
+      // back to that screen with the refusal's code, not a bare error page.
+      // A Response, since a returned error keeps the refusal's status
+      // (better-auth 1.7.18 api/dispatch.mjs hands toResponse the endpoint's).
+      const linkRefused = await linkCallbackRefusal(
+        ctx as unknown as Parameters<typeof linkCallbackRefusal>[0],
+      );
+      if (linkRefused) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: linkRefused },
+        }) as unknown as undefined;
+      }
       // Every path: a confined session never leaves with a cookie cache or
       // a lasting token cookie, and /get-session hands out its user redacted.
       const confinedCtx = ctx as unknown as Parameters<
