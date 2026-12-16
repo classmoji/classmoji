@@ -856,7 +856,7 @@ const SubmissionsTable = ({
       return (
         <div className={`analytics-slide${isOpen ? ' is-open' : ''}`}>
           <div>
-            <div className="bg-gray-50 dark:bg-gray-800/40 px-4 py-3">
+            <div className="bg-page-over px-4 py-3">
               {!entry || entry.status === 'loading' ? (
                 <Skeleton active paragraph={{ rows: 4 }} />
               ) : entry.status === 'error' ? (

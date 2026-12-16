@@ -153,7 +153,7 @@ export const RecentContentPanel = ({
             <ListRow
               key={`${item.kind}-${item.id}`}
               twoLine
-              leading={<Icon size={18} className="text-gray-400 shrink-0 mt-px" />}
+              leading={<Icon size={18} className="text-ink-3 shrink-0 mt-px" />}
               // Click the title to view it — the same row convention every
               // other table in the app uses, rather than a separate trailing
               // "View" action.

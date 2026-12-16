@@ -17,8 +17,8 @@ interface RowActionAnchorProps {
  *
  * Every colour is `!important`, deliberately: an `<a>` is styled by
  * unlayered global/antd CSS, which beats Tailwind's `utilities` layer
- * whatever the source order, so a plain `hover:text-gray-800` next to an
- * `!text-gray-600` never applies. Keep the markers.
+ * whatever the source order, so a plain `hover:text-ink-1` next to an
+ * `!text-ink-2` never applies. Keep the markers.
  */
 const RowActionAnchor = ({ href, icon, children, newTab = false }: RowActionAnchorProps) => (
   <a
