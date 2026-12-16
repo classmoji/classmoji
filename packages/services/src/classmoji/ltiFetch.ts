@@ -93,13 +93,16 @@ export class LtiFetchError extends Error {
    * The start of a non-2xx answer's body, only when the caller asked for it
    * (`errorBodyMaxBytes`): at most that many bytes, cut there. Never logged.
    */
-  declare readonly body?: string;
+  get body(): string | undefined {
+    return this.#body;
+  }
+  readonly #body: string | undefined;
   constructor(code: LtiFetchErrorCode, status?: number, body?: string) {
     super(`LMS request failed: ${code}${status ? ` (${status})` : ''}`);
     this.name = 'LtiFetchError';
     this.code = code;
     if (status !== undefined) this.status = status;
-    if (body !== undefined) Object.defineProperty(this, 'body', { value: body });
+    this.#body = body;
   }
 }
 

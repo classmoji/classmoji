@@ -106,7 +106,7 @@ describe('on Node', () => {
     expect(error).toBeInstanceOf(LtiFetchError);
     expect(error).toMatchObject({ code: 'HTTP_ERROR', status: 500 });
     expect(String((error as Error).message)).not.toContain('secret body');
-    expect(error).not.toHaveProperty('body');
+    expect((error as LtiFetchError).body).toBeUndefined();
   });
 
   it('keeps the start of a refusal’s body only when asked, cut at the bytes asked for', async () => {
@@ -116,7 +116,11 @@ describe('on Node', () => {
       ...s.opts,
       errorBodyMaxBytes: 8,
     }).catch((e: unknown) => e);
-    expect(error).toMatchObject({ code: 'HTTP_ERROR', status: 422, body: 'abcdefgh' });
+    expect(error).toMatchObject({ code: 'HTTP_ERROR', status: 422 });
+    expect((error as LtiFetchError).body).toBe('abcdefgh');
+    // Kept off the error's own properties, so a logged or serialized error never carries it.
+    expect(Object.keys(error as object)).not.toContain('body');
+    expect(JSON.stringify(error)).not.toContain('abc');
     expect(String((error as Error).message)).not.toContain('abc');
     const zipped = seams(answer(422, 'abc', { 'content-encoding': 'gzip' }));
     const unread = await ltiFetch('https://lms.example.edu/keys', {
@@ -124,7 +128,7 @@ describe('on Node', () => {
       ...zipped.opts,
       errorBodyMaxBytes: 8,
     }).catch((e: unknown) => e);
-    expect(unread).not.toHaveProperty('body');
+    expect((unread as LtiFetchError).body).toBeUndefined();
   });
 
   it('refuses a body over its cap, declared or streamed', async () => {
