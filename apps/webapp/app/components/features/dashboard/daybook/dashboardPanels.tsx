@@ -86,7 +86,7 @@ export function TabbedCardShell<K extends string>({
  * `<a>` is styled by antd's own unlayered `a { color }`, which beats a plain
  * Tailwind utility regardless of source order or specificity. */
 export const rowActionLinkClass =
-  'flex items-center gap-1 cursor-pointer !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100';
+  'flex items-center gap-1 cursor-pointer !text-ink-2 hover:!text-ink-1';
 
 /**
  * One row RecentContentPanel shows: the same shape

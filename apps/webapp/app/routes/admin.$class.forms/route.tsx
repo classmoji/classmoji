@@ -560,7 +560,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
               rel="noopener noreferrer"
               title="Preview the form as a respondent sees it"
               aria-label={`Preview ${record.title} as a respondent sees it`}
-              className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
+              className="flex items-center gap-1 !text-ink-2 hover:!text-ink-1 no-underline cursor-pointer"
             >
               <IconExternalLink size={17} />
               <span>Preview</span>

@@ -379,7 +379,7 @@ const SubmissionsTable = ({
             href={web.repo(repo.name)}
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
+            className="flex items-center gap-1 !text-ink-2 hover:!text-ink-1 no-underline cursor-pointer"
           >
             <IconEye size={17} />
             <span>View</span>
