@@ -101,6 +101,7 @@ import {
 } from "./lti/confinedHooks.ts";
 import { lti } from "./lti/plugin.ts";
 import {
+  dropSetCookies,
   LINK_NO_SIGN_UP_MESSAGE,
   linkCallbackRefusal,
   LINK_SIGN_IN_PATHS,
@@ -2280,12 +2281,14 @@ export const auth = betterAuth({
       // A provider callback from the LTI link screen that was refused goes
       // back to that screen with the refusal's code, not a bare error page.
       // A Response, since a returned error keeps the refusal's status
-      // (better-auth 1.7.18 api/dispatch.mjs hands toResponse the endpoint's);
-      // the headers set so far are copied onto it.
-      const linkRefused = await linkCallbackRefusal(
-        ctx as unknown as Parameters<typeof linkCallbackRefusal>[0],
-      );
+      // (better-auth 1.7.18 api/dispatch.mjs hands toResponse the endpoint's).
+      // toResponse copies the headers gathered so far onto it (better-call
+      // to-response.mjs), so their Set-Cookie entries go first, on purpose:
+      // no cookie goes out with a refused sign-in.
+      const linkCtx = ctx as unknown as Parameters<typeof linkCallbackRefusal>[0];
+      const linkRefused = await linkCallbackRefusal(linkCtx);
       if (linkRefused) {
+        dropSetCookies(linkCtx);
         return new Response(null, {
           status: 302,
           headers: { location: linkRefused },

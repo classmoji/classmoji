@@ -171,9 +171,6 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
 
   const json = async (response: Response) => (await response.json()) as Record<string, unknown>;
   const setCookies = (response: Response) => response.headers.getSetCookie();
-  /** A cookie that sets a session: the token or its cache, with a value. */
-  const isSessionCookie = (cookie: string) =>
-    /^classmoji\.session_(token|data)=[^;]+/.test(cookie);
 
   it.each(['github', 'gitlab'] as const)(
     '%s: the callback makes the link session, and the account links',
@@ -223,12 +220,12 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
     const callback = await signInWith('github', jar, stateId, () =>
       jar.set('classmoji.lti_link', '')
     );
-    // Back to the link screen with the refusal's code; no session cookie.
+    // Back to the link screen with the refusal's code; no cookie at all.
     expect(callback.status).toBe(302);
     expect(where(callback)).toBe(
       `/lti/link?state=${stateId}&error=${hooks.LINK_CALLBACK_ERRORS.expired}`
     );
-    expect(setCookies(callback).some(isSessionCookie)).toBe(false);
+    expect(setCookies(callback)).toEqual([]);
     expect(jar.sessionToken()).toBeNull();
     expect(await db.session.count({ where: { user_id: user.id } })).toBe(0);
   });
@@ -243,11 +240,21 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
     expect(where(callback)).toBe(
       `/lti/link?state=${stateId}&error=${hooks.LINK_CALLBACK_ERRORS.no_sign_up}`
     );
-    expect(setCookies(callback).some(isSessionCookie)).toBe(false);
+    expect(setCookies(callback)).toEqual([]);
     expect(jar.sessionToken()).toBeNull();
     expect(await db.user.count({ where: { email } })).toBe(0);
     expect(
       await db.account.count({ where: { provider_id: 'github', account_id: String(id) } })
     ).toBe(0);
+
+    // The same browser signs in again with an account that has this sign-in.
+    const otherId = id + 1;
+    const login = `gh-${randomBytes(3).toString('hex')}`;
+    const user = await providerAccount('github', String(otherId), login);
+    profiles.github = { ...profiles.github, id: otherId, login, email: user.email! };
+    const retried = await signInWith('github', jar, stateId);
+    expect(where(retried)).toBe(`/lti/link?state=${stateId}`);
+    const session = await db.session.findUniqueOrThrow({ where: { token: jar.sessionToken()! } });
+    expect(session.user_id).toBe(user.id);
   });
 });

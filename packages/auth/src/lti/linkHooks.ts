@@ -207,7 +207,8 @@ export async function refusesNewLinkUser(ctx: HookContext | undefined): Promise<
 
 interface AfterContext {
   path?: string;
-  context: { returned?: unknown };
+  responseHeaders?: Headers;
+  context: { returned?: unknown; responseHeaders?: Headers };
 }
 
 /**
@@ -216,8 +217,8 @@ interface AfterContext {
  * sign-in sets) and was refused (a 4xx or 5xx `APIError`, a hook's refusal:
  * the link expired, no account uses this sign-in, or any other), the address
  * the browser goes to instead: the link screen with the refusal's fixed code.
- * The refusal made no session, so none is set. Null for every other answer,
- * a redirect better-auth's callback already made included.
+ * Null for every other answer, a redirect better-auth's callback already
+ * made included. The caller sends it with no Set-Cookie (`dropSetCookies`).
  */
 export async function linkCallbackRefusal(ctx: AfterContext): Promise<string | null> {
   const returned = ctx.context.returned;
@@ -233,4 +234,14 @@ export async function linkCallbackRefusal(ctx: AfterContext): Promise<string | n
         : LINK_CALLBACK_ERRORS.refused;
   const params = new URLSearchParams({ state: stateId, error: code });
   return `${LINK_SCREEN_PATH}?${params}`;
+}
+
+/**
+ * Removes every Set-Cookie the response has gathered so far: the refused
+ * callback's redirect leaves with none, so no cookie a step before the
+ * refusal set (a session's included) reaches the browser.
+ */
+export function dropSetCookies(ctx: AfterContext): void {
+  ctx.responseHeaders?.delete('set-cookie');
+  ctx.context.responseHeaders?.delete('set-cookie');
 }
