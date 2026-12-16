@@ -199,6 +199,22 @@ describe('matchRows', () => {
     expect(results.map(r => r.match)).toEqual(['conflict', 'conflict', 'conflict', 'launch']);
   });
 
+  it("staff's match conflicts once a launch pairs the row's LMS user with someone else", () => {
+    const [r] = matchRows(
+      input({
+        rows: [row('k1', 'Ada', null, 'u1')],
+        students: [student('u1'), student('u2')],
+        pairing: new Map([['k1', 'u2']]),
+      })
+    );
+    expect(r).toMatchObject({ match: 'conflict', matchedUserId: null, candidateUserIds: ['u1', 'u2'] });
+  });
+
+  it("staff's match lapses once its user is no longer a STUDENT here", () => {
+    const [r] = matchRows(input({ rows: [row('k1', 'Ada', null, 'gone')], students: [student('u1')] }));
+    expect(r!.match).toBe('none');
+  });
+
   it("staff's confirmed match is kept; a launch pairing to that student elsewhere is a conflict", () => {
     const results = matchRows(
       input({

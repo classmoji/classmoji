@@ -61,6 +61,8 @@ export function readMember(value: unknown): RosterEntry | null {
       ? member.roles
           .filter((r): r is string => typeof r === 'string' && r.length <= 200)
           .slice(0, 20)
+          // Sorted, so an LMS listing them in another order changes nothing.
+          .sort()
       : [],
     active: member.status === undefined || member.status === 'Active',
   };
