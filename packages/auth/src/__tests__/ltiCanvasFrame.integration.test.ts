@@ -226,6 +226,24 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
     expect(opened.headers.get('location')).toBe(`/student/${slug}`);
   });
 
+  it("a launch with the login's state but no id_token is a notice inside the frame", async () => {
+    const { data, state } = await framedLogin();
+    const refused = await launchPost(
+      new Jar(),
+      { state, lti_storage_target: TARGET, lti_storage_state: data.value! },
+      { ...FRAMED, ...SAME_ORIGIN }
+    );
+    await expectFramedNotice(refused);
+    // Unframed, the same refusal is the notice screen.
+    const login2 = await framedLogin();
+    const unframed = await launchPost(
+      new Jar(),
+      { state: login2.state, lti_storage_state: login2.data.value! },
+      SAME_ORIGIN
+    );
+    expect(unframed.headers.get('location')).toBe('/lti/notice?reason=refused');
+  });
+
   it("refuses another login's stored state", async () => {
     const a = await framedLogin();
     const b = await framedLogin();

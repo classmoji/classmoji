@@ -391,13 +391,15 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   ) {
     return refuse('no_state', expire, await unverifiedSources());
   }
-  if (!idToken) return refuse('bad_request', expire);
-
+  // The login's own platform and client frame every refusal from here. A
+  // platform gone or switched off frames nothing: its refusal is the notice
+  // screen, which no frame shows.
   const platform = await ltiLaunch.findPlatformById(state.p);
   if (!platform || platform.disabled_at) return refuse('not_set_up', expire);
   const clientId = state.c;
   const clientSources = async () =>
     framed ? ltiLaunch.clientFrameOrigins(platform, [clientId]) : null;
+  if (!idToken) return refuse('bad_request', expire, await clientSources());
 
   // The stamp the token is verified under travels with its claims.
   const stamp = platformStamp(platform);
