@@ -66,6 +66,7 @@ function serialize(name: string, value: string, attributes: Record<string, unkno
     const s = String(attributes.sameSite);
     parts.push(`SameSite=${s.charAt(0).toUpperCase()}${s.slice(1)}`);
   }
+  if (attributes.partitioned) parts.push('Partitioned');
   return parts.join('; ');
 }
 
@@ -180,5 +181,91 @@ describe('the after-hook (fixConfinedCookies)', () => {
     await fixConfinedCookies(ctx as never);
     expect(responseHeaders.getSetCookie()).toEqual(written);
     expect(responseHeaders.getSetCookie().join('\n')).not.toMatch(/SameSite=None/);
+  });
+});
+
+describe('inside the LMS page (partitioned)', () => {
+  it('launchSessionCookieAttributes adds Partitioned only when asked, and only when Secure', () => {
+    const secure = { ...authCookies(true).sessionToken.attributes, partitioned: true };
+    expect(launchSessionCookieAttributes(secure, { partitioned: true })).toEqual({
+      path: '/',
+      httpOnly: true,
+      sameSite: 'none',
+      secure: true,
+      domain: DOMAIN,
+      partitioned: true,
+    });
+    expect(launchSessionCookieAttributes(secure)).not.toHaveProperty('partitioned');
+    expect(
+      launchSessionCookieAttributes(
+        { ...authCookies(false).sessionToken.attributes },
+        { partitioned: true }
+      )
+    ).not.toHaveProperty('partitioned');
+  });
+
+  it('the LTI helper sets both cookies Partitioned for a framed launch, not for a new tab', async () => {
+    const framed = context(true);
+    await setConfinedSessionCookies(framed.ctx as never, LAUNCH, { partitioned: true });
+    const tab = context(true);
+    await setConfinedSessionCookies(tab.ctx as never, LAUNCH);
+    for (const stem of ['session_token', 'dont_remember']) {
+      expect(entriesNamed(framed.responseHeaders, stem)[0]).toMatch(/; SameSite=None; Partitioned/);
+      expect(entriesNamed(tab.responseHeaders, stem)[0]).not.toMatch(/Partitioned/);
+    }
+  });
+
+  it("the after-hook keeps a partitioned launch session's re-set partitioned", async () => {
+    const entry = serialize(authCookies(true).sessionToken.name, `${LAUNCH}.sig`, {
+      ...authCookies(true).sessionToken.attributes,
+      sameSite: 'none',
+      partitioned: true,
+    });
+    const { ctx, responseHeaders } = context(true, [entry]);
+    await fixConfinedCookies(ctx as never);
+    for (const stem of ['session_token', 'dont_remember']) {
+      const entries = entriesNamed(responseHeaders, stem);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatch(/; Partitioned/);
+    }
+  });
+
+  it('a response that expires the session cookies (a sign-out) expires their partitioned copies too', async () => {
+    const cookies = authCookies(true);
+    const expired = [cookies.sessionToken, cookies.dontRememberToken].map(cookie =>
+      serialize(cookie.name, '', { ...cookie.attributes, maxAge: 0 })
+    );
+    const { ctx, responseHeaders } = context(true, expired);
+    await fixConfinedCookies(ctx as never);
+    for (const stem of ['session_token', 'dont_remember']) {
+      const twins = entriesNamed(responseHeaders, stem).filter(e => /; Partitioned/.test(e));
+      expect(twins).toHaveLength(1);
+      expect(twins[0]).toMatch(/Max-Age=0/);
+    }
+  });
+
+  it('adds no partitioned expiry on plain http, or when the response already wrote one', async () => {
+    const plain = serialize(authCookies(false).sessionToken.name, '', {
+      ...authCookies(false).sessionToken.attributes,
+      maxAge: 0,
+    });
+    const http = context(false, [plain]);
+    await fixConfinedCookies(http.ctx as never);
+    expect(http.responseHeaders.getSetCookie()).toEqual([plain]);
+
+    const both = [
+      serialize(authCookies(true).sessionToken.name, '', {
+        ...authCookies(true).sessionToken.attributes,
+        maxAge: 0,
+      }),
+      serialize(authCookies(true).sessionToken.name, '', {
+        ...authCookies(true).sessionToken.attributes,
+        maxAge: 0,
+        partitioned: true,
+      }),
+    ];
+    const done = context(true, both);
+    await fixConfinedCookies(done.ctx as never);
+    expect(entriesNamed(done.responseHeaders, 'session_token')).toEqual(both);
   });
 });

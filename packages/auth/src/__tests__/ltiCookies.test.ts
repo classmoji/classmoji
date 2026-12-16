@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   expiredStateCookie,
+  isFramedRequest,
   stateCookie,
   stateCookieName,
   ticketCookie,
@@ -60,5 +61,40 @@ describe('LTI cookies over plain http', () => {
     expect(attrs(state)).toContain('SameSite=Lax');
     expect(attrs(state)).not.toContain('Secure');
     expect(attrs(ticketCookie('b'.repeat(40)))).not.toContain('Secure');
+  });
+});
+
+describe('LTI cookies inside the LMS page (framed)', () => {
+  it('the login state, its expiry and the ticket binding: SameSite=None; Secure; Partitioned', () => {
+    process.env.WEBAPP_URL = 'https://app.example.test';
+    for (const cookie of [
+      stateCookie(STATE, 'signed', { framed: true }),
+      expiredStateCookie(stateCookieName(STATE), { framed: true }),
+      ticketCookie('b'.repeat(40), { framed: true }),
+    ]) {
+      expect(attrs(cookie)).toEqual(
+        expect.arrayContaining(['SameSite=None', 'Secure', 'Partitioned'])
+      );
+    }
+    expect(attrs(ticketCookie('b'.repeat(40)))).not.toContain('Partitioned');
+    expect(attrs(stateCookie(STATE, 'signed'))).not.toContain('Partitioned');
+  });
+
+  it('over plain http a framed cookie stays Lax, never Partitioned', () => {
+    process.env.WEBAPP_URL = 'http://localhost:3000';
+    const cookie = ticketCookie('b'.repeat(40), { framed: true });
+    expect(attrs(cookie)).toContain('SameSite=Lax');
+    expect(attrs(cookie)).not.toContain('Partitioned');
+  });
+
+  it('isFramedRequest reads Sec-Fetch-Dest: iframe or frame only', () => {
+    const dest = (value?: string) =>
+      isFramedRequest(new Headers(value ? { 'sec-fetch-dest': value } : {}));
+    expect(dest('iframe')).toBe(true);
+    expect(dest('frame')).toBe(true);
+    expect(dest('document')).toBe(false);
+    expect(dest('empty')).toBe(false);
+    expect(dest()).toBe(false);
+    expect(isFramedRequest(null)).toBe(false);
   });
 });

@@ -12,6 +12,17 @@
  *    launch can lead somewhere stores a 2-minute ticket bound to a Lax cookie
  *    and sends the browser to `/api/auth/lti/continue`.
  *
+ * Inside the LMS page's frame (`isFramedRequest`) the login state and ticket
+ * cookies are partitioned, and a login naming `lti_storage_target` also
+ * stores the state in the platform's storage (`storagePutPage`). A framed
+ * launch whose state cookie did not come back reads it from there
+ * (`storageGetPage`) and posts again with it; that second post is taken only
+ * from this site's own page (`sameOriginPost`), so a state from another
+ * browser's login never stands in for this browser's.
+ *
+ *  - `handleLtiResume` (POST /lti/resume): the new tab's half of a framed
+ *    launch that needs a screen a frame may not show (./handoff.ts).
+ *
  * Every refusal is a fixed reason code. The query of these paths (login hints),
  * the form, the id_token, its claims and error texts are never logged.
  */
@@ -25,6 +36,7 @@ import { AUTH_SECRET } from '../secret.ts';
 import { requestSessionTokens, requestViewingAs } from './confinedHooks.ts';
 import {
   expiredStateCookie,
+  isFramedRequest,
   linkCookieName,
   LTI_BINDING_RE,
   LTI_STATE_TTL_S,
@@ -36,6 +48,14 @@ import {
   ticketCookie,
   ticketCookieName,
 } from './cookies.ts';
+import {
+  STORAGE_TARGET_RE,
+  STORAGE_VALUE_MAX,
+  storageGetPage,
+  storageOrigin,
+  storagePutPage,
+} from './framePages.ts';
+import { takeHandoff } from './handoff.ts';
 import { IdTokenError, verifyIdToken } from './verifyIdToken.ts';
 
 /** What the link screen says for a refused provider callback's `?error=` code (./linkHooks.ts). */
@@ -185,18 +205,106 @@ export async function handleLtiLogin(request: Request): Promise<Response> {
   target.searchParams.set('state', state);
   target.searchParams.set('nonce', nonce);
 
+  const framed = isFramedRequest(request.headers);
+  const cookies: string[] = [];
+  // At most five login states: the oldest go first.
+  const existing = stateCookiesOf(request.headers);
+  for (const [name] of existing.slice(0, Math.max(0, existing.length - (MAX_LOGIN_STATES - 1)))) {
+    cookies.push(expiredStateCookie(name, { framed }));
+  }
+  cookies.push(stateCookie(state, value, { framed }));
+
+  // Framed, with a storage target the platform names: the state also goes
+  // to the platform's storage, from a page on the frame origins the
+  // platform's stored pins allow. Without one, the cookie alone.
+  const storageTarget = framed ? param(params, 'lti_storage_target', 64) : null;
+  const origin = storageOrigin(platform.auth_url);
+  if (storageTarget && STORAGE_TARGET_RE.test(storageTarget) && origin) {
+    const frameSources = await ltiLaunch.clientFrameOrigins(platform, [clientId]);
+    if (frameSources.length > 0) {
+      const response = storagePutPage({
+        target: storageTarget,
+        origin,
+        state,
+        value,
+        next: target.toString(),
+        frameSources,
+      });
+      for (const cookie of cookies) response.headers.append('set-cookie', cookie);
+      return response;
+    }
+  }
+
   const headers = new Headers({
     location: target.toString(),
     'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
   });
-  // At most five login states: the oldest go first.
-  const existing = stateCookiesOf(request.headers);
-  for (const [name] of existing.slice(0, Math.max(0, existing.length - (MAX_LOGIN_STATES - 1)))) {
-    headers.append('set-cookie', expiredStateCookie(name));
-  }
-  headers.append('set-cookie', stateCookie(state, value));
+  for (const cookie of cookies) headers.append('set-cookie', cookie);
   return new Response(null, { status: 302, headers });
+}
+
+/**
+ * Whether a POST came from a page of this site (`Sec-Fetch-Site:
+ * same-origin`, or, from a browser that does not send it, an `Origin` equal
+ * to the webapp's).
+ */
+export function sameOriginPost(request: Request): boolean {
+  const site = request.headers.get('sec-fetch-site');
+  if (site) return site === 'same-origin';
+  const origin = request.headers.get('origin');
+  if (!origin) return false;
+  const own = [process.env.WEBAPP_URL, request.url].flatMap(value => {
+    try {
+      return value ? [new URL(value).origin] : [];
+    } catch {
+      return [];
+    }
+  });
+  return own.includes(origin);
+}
+
+/** An id_token's issuer and audience, read without verifying it (only to pick a frame list). */
+function unverifiedIssuer(idToken: string): { iss: string; aud: string[] } | null {
+  const body = idToken.split('.')[1];
+  if (!body) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
+      iss?: unknown;
+      aud?: unknown;
+    };
+    if (typeof payload.iss !== 'string' || payload.iss.length > 255) return null;
+    const aud = (Array.isArray(payload.aud) ? payload.aud : [payload.aud]).filter(
+      (value): value is string => typeof value === 'string' && value.length <= 255
+    );
+    return { iss: payload.iss, aud: aud.slice(0, 5) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A framed launch with no state cookie, on a platform with storage: the page
+ * that reads the state from the platform's storage and posts the launch again
+ * (`storageGetPage`). Null when there is no such path (the launch is refused
+ * as having no state). The unverified issuer and audience only choose the
+ * platform's storage origin and frame list; the second post verifies all.
+ */
+async function storageReadPage(
+  params: URLSearchParams,
+  stateId: string
+): Promise<Response | null> {
+  const target = param(params, 'lti_storage_target', 64);
+  const idToken = param(params, 'id_token', 16_384);
+  if (!target || !STORAGE_TARGET_RE.test(target) || !idToken) return null;
+  const named = unverifiedIssuer(idToken);
+  if (!named) return null;
+  const platform = await ltiLaunch.findPlatformByIssuer(named.iss);
+  const origin = platform ? storageOrigin(platform.auth_url) : null;
+  if (!platform || platform.disabled_at || !origin) return null;
+  const frameSources = await ltiLaunch.clientFrameOrigins(platform, named.aud);
+  if (frameSources.length === 0) return null;
+  return storageGetPage({ target, origin, state: stateId, idToken, frameSources });
 }
 
 /** POST /lti/launch. */
@@ -210,10 +318,26 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
 
   const stateId = param(params, 'state', 64);
   if (!stateId || !LTI_BINDING_RE.test(stateId)) return refuse('no_state');
+  const framed = isFramedRequest(request.headers);
   const cookieName = stateCookieName(stateId);
-  const expire = [expiredStateCookie(cookieName)];
-  const raw = stateCookiesOf(request.headers).find(([name]) => name === cookieName)?.[1];
-  const state = ltiLaunch.readSignedValue(raw ? decodeURIComponent(raw) : null);
+  const expire = [expiredStateCookie(cookieName, { framed })];
+  let raw: string | null;
+  const fromStorage = params.get('lti_storage_state');
+  if (fromStorage !== null) {
+    // The platform storage's value, posted by this site's own page only.
+    if (!sameOriginPost(request) || fromStorage.length > STORAGE_VALUE_MAX) {
+      return refuse('no_state', expire);
+    }
+    raw = fromStorage;
+  } else {
+    const cookie = stateCookiesOf(request.headers).find(([name]) => name === cookieName)?.[1];
+    if (!cookie && framed) {
+      const read = await storageReadPage(params, stateId);
+      if (read) return read;
+    }
+    raw = cookie ? decodeURIComponent(cookie) : null;
+  }
+  const state = ltiLaunch.readSignedValue(raw);
   if (
     !state ||
     state.s !== stateId ||
@@ -277,6 +401,60 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
     'referrer-policy': 'no-referrer',
   });
   for (const cookie of expire) headers.append('set-cookie', cookie);
-  headers.append('set-cookie', ticketCookie(binding));
+  headers.append('set-cookie', ticketCookie(binding, { framed }));
   return new Response(null, { status: 303, headers });
+}
+
+/** The form body of a POST from this site's own page, or null. */
+async function sameOriginForm(request: Request): Promise<URLSearchParams | null> {
+  if (request.method !== 'POST' || !sameOriginPost(request)) return null;
+  const params = await readParams(request, 8 * 1024);
+  return params && params !== 'too_large' ? params : null;
+}
+
+/**
+ * POST /lti/resume: the new tab's half of a framed launch (./handoff.ts).
+ * Takes the handoff only from a same-origin post, consumes it, binds a new
+ * ticket (or deep-linking state) to a fresh first-party ticket cookie, and
+ * goes on to it. The answer is a page that moves on by itself (not a
+ * redirect), so the next request starts from this site's own top-level page
+ * and carries the browser's Lax session cookie.
+ */
+export async function handleLtiResume(request: Request): Promise<Response> {
+  if (!(await ltiLaunch.hitLimit('launch_ip', ipKey(request)))) return refuse('rate_limited');
+  const params = await sameOriginForm(request);
+  if (!params) return refuse('bad_request');
+  const data = await takeHandoff(param(params, 'handoff', 100));
+  if (!data) return refuse('expired');
+
+  const binding = ltiLaunch.randomToken(32);
+  let next: string;
+  if (data.to === 'continue') {
+    const ticket = await ltiLaunch.storeState(
+      'ticket',
+      { claims: data.claims },
+      binding,
+      ltiLaunch.TICKET_TTL_MS
+    );
+    next = `/api/auth/lti/continue?ticket=${encodeURIComponent(ticket)}`;
+  } else {
+    const state = await ltiLaunch.storeState(
+      'deep-link',
+      data.state,
+      binding,
+      ltiLaunch.STATE_TTL_MS
+    );
+    next = `/lti/deep-link?state=${encodeURIComponent(state)}`;
+  }
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=${next}"><title>Classmoji</title></head><body></body></html>`;
+  const headers = new Headers({
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    'content-security-policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    'x-frame-options': 'DENY',
+  });
+  // The new tab is first party: the ticket cookie as an unframed launch sets it.
+  headers.append('set-cookie', ticketCookie(binding));
+  return new Response(html, { status: 200, headers });
 }

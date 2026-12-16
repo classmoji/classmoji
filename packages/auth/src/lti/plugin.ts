@@ -35,7 +35,9 @@ import { isSafeRelativePath } from '../siteReturnToken.ts';
 import * as ltiLink from '@classmoji/services/lti-link';
 import { reportError } from '@classmoji/utils/error-report';
 import { requestViewingAs } from './confinedHooks.ts';
+import { openInNewTab } from './handoff.ts';
 import {
+  isFramedRequest,
   LTI_TICKET_COOKIE_TTL_S,
   ticketCookieName,
   readCookie,
@@ -135,34 +137,49 @@ async function browserSession(ctx: Ctx): Promise<BrowserSession | null> {
  * cross-subdomain Domain kept): no Max-Age, and `SameSite=None` whenever they
  * are Secure, so the session reaches Classmoji framed inside the LMS page. A
  * plain-http local webapp keeps better-auth's Lax: browsers refuse
- * `SameSite=None` without Secure. Every other session keeps better-auth's
- * attributes as they are.
+ * `SameSite=None` without Secure. A launch inside the LMS page's frame
+ * (`partitioned`) adds `Partitioned`, so the session lives only under the
+ * LMS's site; a new-tab launch's is unpartitioned. Every other session keeps
+ * better-auth's attributes as they are.
  */
 export function launchSessionCookieAttributes(
-  attributes: Record<string, unknown>
+  attributes: Record<string, unknown>,
+  { partitioned = false }: { partitioned?: boolean } = {}
 ): Record<string, unknown> {
-  const { maxAge: _maxAge, ...rest } = attributes;
-  return rest.secure ? { ...rest, sameSite: 'none' } : rest;
+  const { maxAge: _maxAge, partitioned: _partitioned, ...rest } = attributes;
+  if (!rest.secure) return rest;
+  return { ...rest, sameSite: 'none', ...(partitioned ? { partitioned: true } : {}) };
 }
 
 /**
  * Sets a confined session's cookies (`launchSessionCookieAttributes`): the
  * token cookie and `dont_remember`, with better-auth's Domain (so the pages
- * and slides hosts see them); every `session_data` chunk expired.
+ * and slides hosts see them), partitioned for a launch inside the LMS page's
+ * frame; every `session_data` chunk expired.
  */
-export async function setConfinedSessionCookies(ctx: Ctx, token: string): Promise<void> {
+export async function setConfinedSessionCookies(
+  ctx: Ctx,
+  token: string,
+  mode: { partitioned?: boolean } = {}
+): Promise<void> {
   const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
   await ctx.setSignedCookie(
     sessionToken.name,
     token,
     ctx.context.secret,
-    launchSessionCookieAttributes(sessionToken.attributes as Record<string, unknown>) as never
+    launchSessionCookieAttributes(
+      sessionToken.attributes as Record<string, unknown>,
+      mode
+    ) as never
   );
   await ctx.setSignedCookie(
     dontRememberToken.name,
     'true',
     ctx.context.secret,
-    launchSessionCookieAttributes(dontRememberToken.attributes as Record<string, unknown>) as never
+    launchSessionCookieAttributes(
+      dontRememberToken.attributes as Record<string, unknown>,
+      mode
+    ) as never
   );
   expireCookie(ctx, sessionData);
   const store = createSessionStore(sessionData.name, sessionData.attributes, ctx);
@@ -290,7 +307,7 @@ async function openForBrowser(
   claims: LaunchClaims,
   outcome: { linkId: string; test: boolean },
   current: BrowserSession | null,
-  extra: { joined?: boolean } = {}
+  extra: { joined?: boolean; partitioned?: boolean } = {}
 ): Promise<string> {
   const token = generateId(32);
   const opened = await ltiLaunch.openLaunch(claims, {
@@ -311,7 +328,7 @@ async function openForBrowser(
   // Replaces the browser's session (a launch session through
   // `endLaunchSessions`).
   if (current) await endReplacedSession(ctx, current);
-  await setConfinedSessionCookies(ctx, token);
+  await setConfinedSessionCookies(ctx, token, { partitioned: extra.partitioned });
   return path;
 }
 
@@ -501,6 +518,14 @@ export const lti = () =>
             confined: current?.confined ?? false,
             viewingAs: current?.viewingAs ?? false,
           });
+          // Inside the LMS page's frame only the learner's own launch opens
+          // (a partitioned launch session). Every other outcome is a screen
+          // a frame may not show, or a sign-in the frame cannot see: the
+          // frame offers a new tab, which reruns this launch first party.
+          const framed = isFramedRequest(ctx.headers);
+          if (framed && outcome.kind !== 'open') {
+            return openInNewTab({ to: 'continue', claims }, claims);
+          }
           switch (outcome.kind) {
             case 'notice':
               // A signed-in browser whose own user the class's status refused
@@ -568,7 +593,9 @@ export const lti = () =>
               );
             }
             case 'open':
-              throw ctx.redirect(await openForBrowser(ctx, claims, outcome, current));
+              throw ctx.redirect(
+                await openForBrowser(ctx, claims, outcome, current, { partitioned: framed })
+              );
             case 'link': {
               // No account pairs with this LMS user here: the link screen,
               // with its own state and nonce cookie (30 minutes).

@@ -349,6 +349,7 @@ const ACTIONS: Record<string, Entry> = {
   // ticket. What the launch then decides is recorded where it is decided.
   'lti.login#*': 'exempt:starts an LMS launch, stores nothing',
   'lti.launch#*': 'exempt:verifies an LMS launch and stores a one-time ticket',
+  'lti.resume#*': 'exempt:moves a verified launch from the LMS frame to a new tab (a new ticket)',
   // The learner's "This isn't my account": the pairing service records it
   // with the learner as their own actor (STUDENT, `lti:report`).
   'lti.report#*': 'service:ltiPairing.reportPairing',

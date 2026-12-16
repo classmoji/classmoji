@@ -9,6 +9,10 @@
  *    10 minutes. Its value is signed with the LTI key.
  *  - The ticket binding, `SameSite=Lax`: a random value whose HMAC every
  *    ticket and screen state stores; 10 minutes.
+ *
+ * A launch inside the LMS page's frame (`isFramedRequest`) sets both
+ * `SameSite=None; Secure; Partitioned`: a cross-site frame neither stores nor
+ * sends a Lax cookie, and a partitioned one lives only under the LMS's site.
  */
 
 import { COOKIE_PREFIX } from '../secret.ts';
@@ -52,24 +56,48 @@ export function readCookie(headers: Headers | undefined | null, name: string): s
   return null;
 }
 
-function serialize(name: string, value: string, maxAge: number, sameSite: 'None' | 'Lax') {
+/**
+ * Whether a request is a navigation inside a frame (`Sec-Fetch-Dest`, which
+ * browsers set and a page cannot). It only picks cookie attributes and which
+ * screen a launch answers with; it never decides who gets in.
+ */
+export function isFramedRequest(headers: Headers | null | undefined): boolean {
+  const dest = headers?.get('sec-fetch-dest');
+  return dest === 'iframe' || dest === 'frame';
+}
+
+/** How a launch cookie is set: framed ones are cross-site and partitioned. */
+export interface LaunchCookieMode {
+  framed?: boolean;
+}
+
+function serialize(
+  name: string,
+  value: string,
+  maxAge: number,
+  sameSite: 'None' | 'Lax',
+  { framed = false }: LaunchCookieMode = {}
+) {
   const isSecure = secure();
+  const partitioned = isSecure && framed;
   return [
     `${name}=${encodeURIComponent(value)}`,
     'Path=/',
     `Max-Age=${maxAge}`,
     'HttpOnly',
     // SameSite=None needs Secure; a plain-http local webapp falls back to Lax.
-    `SameSite=${isSecure ? sameSite : 'Lax'}`,
+    `SameSite=${isSecure ? (partitioned ? 'None' : sameSite) : 'Lax'}`,
     ...(isSecure ? ['Secure'] : []),
+    ...(partitioned ? ['Partitioned'] : []),
   ].join('; ');
 }
 
-export const stateCookie = (state: string, value: string) =>
-  serialize(stateCookieName(state), value, LTI_STATE_TTL_S, 'None');
-export const expiredStateCookie = (name: string) => serialize(name, '', 0, 'None');
-export const ticketCookie = (binding: string) =>
-  serialize(ticketCookieName(), binding, LTI_TICKET_COOKIE_TTL_S, 'Lax');
+export const stateCookie = (state: string, value: string, mode?: LaunchCookieMode) =>
+  serialize(stateCookieName(state), value, LTI_STATE_TTL_S, 'None', mode);
+export const expiredStateCookie = (name: string, mode?: LaunchCookieMode) =>
+  serialize(name, '', 0, 'None', mode);
+export const ticketCookie = (binding: string, mode?: LaunchCookieMode) =>
+  serialize(ticketCookieName(), binding, LTI_TICKET_COOKIE_TTL_S, 'Lax', mode);
 
 /**
  * The link state's cookie (Classmoji accounts): `<state id>.<nonce>`, Lax so

@@ -168,7 +168,16 @@ export async function useNonce(nonce: string, expiresAt: Date, db: Db = getPrism
 export const TICKET_TTL_MS = 2 * 60 * 1000;
 export const STATE_TTL_MS = 10 * 60 * 1000;
 
-type StateKind = 'ticket' | 'bind' | 'continue-as' | 'staff-landing' | 'link' | 'join' | 'staff';
+type StateKind =
+  | 'ticket'
+  | 'bind'
+  | 'continue-as'
+  | 'staff-landing'
+  | 'link'
+  | 'join'
+  | 'staff'
+  | 'handoff'
+  | 'deep-link';
 
 const identifierFor = (kind: StateKind, id: string) => `lti:${kind}:${ltiHmac(kind, id)}`;
 
@@ -292,6 +301,33 @@ export async function clientKnown(platformId: string, clientId: string, db: Db =
     select: { id: true },
   });
   return install !== null;
+}
+
+/**
+ * The origins that may frame a launch's pages before its id_token is
+ * verified (the login's and the launch's platform storage pages): the frame
+ * origins (`platformFrameOrigins`) of the platform's proven, switched-on
+ * installs of `clientIds`, read from their stored pins only, never from the
+ * request. These pages carry nothing but the browser's own login state.
+ */
+export async function clientFrameOrigins(
+  platform: { id: string; kind: string },
+  clientIds: readonly string[],
+  db: Db = getPrisma()
+): Promise<string[]> {
+  if (platform.kind === 'coursera') return platformFrameOrigins(platform);
+  if (platform.kind !== 'canvas' || clientIds.length === 0) return [];
+  const installs = await db.ltiInstall.findMany({
+    where: {
+      platform_id: platform.id,
+      client_id: { in: clientIds.slice(0, 5) },
+      proven_at: { not: null },
+      disabled_at: null,
+    },
+    select: { api_origin: true, tenant: true },
+    take: 50,
+  });
+  return [...new Set(installs.flatMap(install => platformFrameOrigins(platform, install)))];
 }
 
 /** The proven install for (platform, client, deployment), or the pending ones. */

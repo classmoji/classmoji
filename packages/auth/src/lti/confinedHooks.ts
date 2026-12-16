@@ -220,11 +220,32 @@ function scrubSetCookie(ctx: AfterContext, name: string) {
   }
 }
 
+const isPartitioned = (entry: string) => /;\s*partitioned(\s*;|$)/i.test(entry);
+
+/**
+ * A response that expires the session token also expires the partitioned
+ * copies of the session cookies (a launch inside the LMS page's frame sets
+ * them partitioned, and a cookie is expired only by a Set-Cookie of its own
+ * partition). Harmless where there is none.
+ */
+function expirePartitionedTwins(ctx: AfterContext) {
+  const { sessionToken, dontRememberToken } = ctx.context.authCookies;
+  const entries = setCookiesOf(ctx);
+  for (const cookie of [sessionToken, dontRememberToken]) {
+    if (!cookie || !cookie.attributes.secure) continue;
+    const own = entries.filter(e => e.startsWith(`${cookie.name}=`));
+    if (own.some(isPartitioned) || !own.some(expires)) continue;
+    ctx.setCookie(cookie.name, '', { ...cookie.attributes, maxAge: 0, partitioned: true });
+  }
+}
+
 /**
  * `hooks.after`: for the session token a response leaves (one it sets, else
  * the request's; never one it expires), when it is a confined session's and
  * the response writes session cookies, expire `session_data` and set the token
- * cookie again without Max-Age.
+ * cookie again without Max-Age, partitioned when the response's own set was
+ * (a launch inside the LMS page's frame). A response that expires the token
+ * expires its partitioned copies too (`expirePartitionedTwins`).
  */
 export async function fixConfinedCookies(ctx: AfterContext): Promise<void> {
   const { sessionToken, sessionData } = ctx.context.authCookies;
@@ -237,7 +258,10 @@ export async function fixConfinedCookies(ctx: AfterContext): Promise<void> {
       (e.startsWith(`${sessionData.name}=`) || e.startsWith(`${sessionData.name}.`)) && !expires(e)
   );
   if (!lastToken && !writesData) return;
-  if (lastToken && expires(lastToken)) return;
+  if (lastToken && expires(lastToken)) {
+    expirePartitionedTwins(ctx);
+    return;
+  }
   const token = lastToken
     ? tokenOfSignedValue(lastToken.slice(sessionToken.name.length + 1).split(';')[0])
     : ((await requestConfinedTokens(ctx.headers, ctx.context.secret))[0] ?? null);
@@ -249,9 +273,11 @@ export async function fixConfinedCookies(ctx: AfterContext): Promise<void> {
   if (lastToken) {
     // A launch session's cookies are cross-site (`SameSite=None` when
     // Secure); a link session is a sign-in on a screen that refuses frames,
-    // and keeps better-auth's attributes.
+    // and keeps better-auth's attributes. A launch session set partitioned
+    // (inside the LMS page's frame) stays partitioned.
+    const partitioned = isPartitioned(lastToken);
     const attributesOf = (attributes: Record<string, unknown>) => {
-      if (kind === 'launch') return launchSessionCookieAttributes(attributes);
+      if (kind === 'launch') return launchSessionCookieAttributes(attributes, { partitioned });
       const { maxAge: _maxAge, ...rest } = attributes;
       return rest;
     };
@@ -272,7 +298,7 @@ export async function fixConfinedCookies(ctx: AfterContext): Promise<void> {
         'true',
         ctx.context.secret,
         kind === 'launch'
-          ? launchSessionCookieAttributes(dontRememberToken.attributes)
+          ? launchSessionCookieAttributes(dontRememberToken.attributes, { partitioned })
           : dontRememberToken.attributes
       );
     }
