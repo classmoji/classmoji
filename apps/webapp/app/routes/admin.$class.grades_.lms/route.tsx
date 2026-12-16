@@ -37,6 +37,7 @@ import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-au
 import { BackNavLink, EmptyState, PageTitle } from '~/components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher } from '~/hooks';
+import { memberPickerLabels } from '~/utils/memberPickerLabels';
 import { auditActor } from '~/utils/auditActor.server';
 import { namedAction } from '~/utils/namedAction.server';
 import { recordView } from '~/utils/viewAudit.server';
@@ -135,7 +136,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       match,
       cursor,
     }),
-    ltiGradebook.matchableStudents(classroomId),
+    ltiGradebook.matchableStudents(classroomId, { withEmails: viewer.isOwner }),
   ]);
   // The MCP's row for the same read (`lti_roster_list`).
   await recordView(request, gate, {
@@ -310,6 +311,10 @@ const score = (value: number | null) =>
 const personName = (person: { name: string | null } | null) =>
   person ? person.name || 'Unnamed student' : null;
 
+/** A course link as the screen names it: the platform and the course key. */
+const courseName = (link: { platform: string; course_key: string }) =>
+  `${link.platform} · ${link.course_key}`;
+
 const TH = 'py-2 pr-4 font-medium';
 const TD = 'py-2 pr-4 align-top';
 
@@ -388,13 +393,10 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
   const pickOptions: SelectProps['options'] = (() => {
     if (!picking) return [];
     const candidateIds = new Set(picking.candidates.map(c => c.id));
-    const first = picking.candidates.map(c => ({
-      value: c.id,
-      label: personName(c)!,
-    }));
-    const rest = students
-      .filter(s => !candidateIds.has(s.id))
-      .map(s => ({ value: s.id, label: personName(s)! }));
+    const others = students.filter(s => !candidateIds.has(s.id));
+    const labels = memberPickerLabels([...picking.candidates, ...others]);
+    const first = picking.candidates.map(c => ({ value: c.id, label: labels.get(c.id)! }));
+    const rest = others.map(s => ({ value: s.id, label: labels.get(s.id)! }));
     return first.length > 0
       ? [
           { label: 'Possible matches', options: first },
@@ -406,6 +408,9 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
   const shownLinks = filters.courseLinkId
     ? courseLinks.filter(l => l.id === filters.courseLinkId)
     : courseLinks;
+  // Each sync row names its course while every course's rows are listed.
+  const courseOf = new Map(courseLinks.map(l => [l.id, courseName(l)]));
+  const namesCourse = !filters.courseLinkId && courseLinks.length > 1;
 
   return (
     <div className="min-h-full relative">
@@ -423,10 +428,7 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
               onChange={value => go({ link: value || null })}
               options={[
                 { value: '', label: 'Every course' },
-                ...courseLinks.map(l => ({
-                  value: l.id,
-                  label: `${l.platform} · ${l.course_key}`,
-                })),
+                ...courseLinks.map(l => ({ value: l.id, label: courseName(l) })),
               ]}
             />
           )}
@@ -460,9 +462,9 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
               {shownLinks.map(link => (
                 <li
                   key={link.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-paper px-4 py-3 ring-1 ring-line"
+                  className="flex items-center justify-between gap-3 rounded-xl bg-paper px-4 py-3 ring-1 ring-line"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-ink-1">{link.platform}</span>
                       <span className="font-mono text-sm text-ink-2">{link.course_key}</span>
@@ -493,6 +495,7 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                   </div>
                   {link.syncs && (
                     <Button
+                      className="shrink-0"
                       disabled={!writable}
                       onClick={() =>
                         post('sync', ActionTypes.SYNC_LTI_COURSE, 'Starting a sync…', {
@@ -565,7 +568,10 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                               </td>
                               <td className={`${TD} text-ink-2`}>
                                 {row.match === 'conflict'
-                                  ? row.candidates.map(c => personName(c)).join(', ')
+                                  ? (() => {
+                                      const labels = memberPickerLabels(row.candidates);
+                                      return row.candidates.map(c => labels.get(c.id)).join(', ');
+                                    })()
                                   : (personName(student) ?? '—')}
                               </td>
                               <td className={TD}>
@@ -695,6 +701,11 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                                 </Pill>
                                 {row.column_gone && <Pill hue="rose">Removed in Canvas</Pill>}
                               </div>
+                              {namesCourse && (
+                                <div className="mt-1 text-xs text-ink-3">
+                                  {courseOf.get(row.course_link_id)}
+                                </div>
+                              )}
                             </td>
                             <td className={`${TD} text-ink-2`}>
                               {row.last_sent_at ? (

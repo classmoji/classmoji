@@ -62,7 +62,7 @@
  * surfaces'. Nothing here logs or stores an email outside `lti_roster_members`.
  */
 
-import getPrisma from '@classmoji/database';
+import getPrisma, { GIT_IDENTITY_PUBLIC } from '@classmoji/database';
 import { Prisma, type LtiRosterMatch } from '@classmoji/database/client';
 import { tasks } from '@trigger.dev/sdk';
 import { reportError } from '@classmoji/utils/error-report';
@@ -85,8 +85,14 @@ import {
 } from './ltiGradeQueue.ts';
 import { countHit, lmsApiOrigin, releaseLimit } from './ltiLaunch.service.ts';
 import { quizzesVisible as classroomQuizzesVisible } from './entitlement.service.ts';
-import { openToStudents, scheduledForStudents } from '@classmoji/utils';
+import {
+  gitUsername,
+  openToStudents,
+  scheduledForStudents,
+  type WithGitAccounts,
+} from '@classmoji/utils';
 import { lockCourseRoster as lockRoster } from './ltiLocks.ts';
+import { maskAddress } from './ltiMask.ts';
 import { readMemberships, type RosterEntry } from './ltiNrps.ts';
 import { ltiUserKey, platformStamp } from './lti.service.ts';
 
@@ -1266,11 +1272,42 @@ export function gradebookReadAudit(
   };
 }
 
-/** A person on the roster screen: a current member of the classroom only. */
+/**
+ * A person on the roster screen: a current member of the classroom only. What
+ * tells same-named people apart comes with the name: their username on the
+ * classroom's git provider, and for the OWNER their address masked
+ * (`maskAddress`; the OWNER reads addresses on the Students page).
+ */
 interface Person {
   id: string;
   name: string | null;
+  login: string | null;
+  email?: string | null;
 }
+
+/** The user fields a `Person` is built from (read when called, not at import). */
+const personUserSelect = () => ({ name: true, email: true, ...GIT_IDENTITY_PUBLIC }) as const;
+
+/** The classroom's git provider, for the logins people are named with. */
+async function classroomProvider(db: Db, classroomId: string) {
+  const row = await db.classroom.findUnique({
+    where: { id: classroomId },
+    select: { git_organization: { select: { provider: true } } },
+  });
+  return row?.git_organization?.provider ?? null;
+}
+
+const personOf = (
+  id: string,
+  user: WithGitAccounts & { name: string | null; email: string | null },
+  provider: string | null,
+  withEmail: boolean
+): Person => ({
+  id,
+  name: user.name,
+  login: gitUsername(user, provider),
+  ...(withEmail ? { email: maskAddress(user.email) } : {}),
+});
 
 /**
  * The classroom's course links, for the screen's heading: platform name,
@@ -1326,23 +1363,32 @@ export async function gradeSyncAssignments(classroomId: string, db: Db = getPris
 
 /**
  * The classroom's STUDENTs a roster row may be matched to (the screen's pick
- * list, the same set `matchRosterMember` accepts): ids and names only, by name.
+ * list, the same set `matchRosterMember` accepts), by name: each as a
+ * `Person` (the masked address only `withEmails`, the OWNER's list).
  */
-export async function matchableStudents(classroomId: string, db: Db = getPrisma()) {
-  const rows = await db.classroomMembership.findMany({
-    where: { classroom_id: classroomId, role: 'STUDENT' },
-    select: { user: { select: { id: true, name: true } } },
-    orderBy: { user: { name: 'asc' } },
-  });
-  return rows.map((r): Person => ({ id: r.user.id, name: r.user.name }));
+export async function matchableStudents(
+  classroomId: string,
+  { withEmails = false }: { withEmails?: boolean } = {},
+  db: Db = getPrisma()
+) {
+  const [rows, provider] = await Promise.all([
+    db.classroomMembership.findMany({
+      where: { classroom_id: classroomId, role: 'STUDENT' },
+      select: { user: { select: { id: true, ...personUserSelect() } } },
+      orderBy: { user: { name: 'asc' } },
+    }),
+    classroomProvider(db, classroomId),
+  ]);
+  return rows.map(r => personOf(r.user.id, r.user, provider, withEmails));
 }
 
 /**
  * One page of the classroom's LMS roster (keyset on the row id), for staff:
  * each learner's LMS name, the match and its student, a proposal's flag, a
  * conflict's candidates, and when they dropped. Only the OWNER (`viewer`)
- * gets the LMS email (always unverified by Classmoji) and `drop_proposed`.
- * People are named only while they are members of this classroom.
+ * gets the LMS email (always unverified by Classmoji), people's masked
+ * addresses and `drop_proposed`. People are named only while they are members
+ * of this classroom.
  */
 export async function rosterForStaff(
   {
@@ -1384,14 +1430,17 @@ export async function rosterForStaff(
     if (r.proposed_user_id) ids.add(r.proposed_user_id);
     r.candidate_user_ids.forEach(id => ids.add(id));
   }
-  const members = await db.classroomMembership.findMany({
-    where: { classroom_id: classroomId, user_id: { in: [...ids] } },
-    select: { user_id: true, role: true, user: { select: { name: true } } },
-  });
+  const [members, provider] = await Promise.all([
+    db.classroomMembership.findMany({
+      where: { classroom_id: classroomId, user_id: { in: [...ids] } },
+      select: { user_id: true, role: true, user: { select: personUserSelect() } },
+    }),
+    classroomProvider(db, classroomId),
+  ]);
   const people = new Map<string, Person>();
   const studentIds = new Set<string>();
   for (const m of members) {
-    people.set(m.user_id, { id: m.user_id, name: m.user.name });
+    people.set(m.user_id, personOf(m.user_id, m.user, provider, viewer.isOwner));
     if (m.role === 'STUDENT') studentIds.add(m.user_id);
   }
   const person = (id: string | null) => (id ? (people.get(id) ?? null) : null);

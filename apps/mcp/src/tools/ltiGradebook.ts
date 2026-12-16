@@ -131,10 +131,10 @@ export const ltiRosterListTool: ToolDefinition<RosterListArgs> = {
     'confirmed (staff matched them); the matched student, a proposed student ' +
     '(proposal_flagged: that student launched as another LMS user), conflict candidates ' +
     "(with confirmed_at: staff's match set aside until staff act), when they dropped). " +
-    'Only the owner gets the LMS email (never verified by ' +
-    'Classmoji) and drop_proposed (a matched student who left the LMS course: ' +
-    'roster_remove_student removes them). Synced daily and by lti_course_sync. Owner and ' +
-    'teachers.',
+    'Each person: id, name, git login. Only the owner gets the LMS email (never verified by ' +
+    "Classmoji), each person's email masked, and drop_proposed (a matched student who left " +
+    'the LMS course: roster_remove_student removes them). Synced daily and by ' +
+    'lti_course_sync. Owner and teachers.',
   scope: 'read',
   roles: OWNER_TEACHER,
   annotations: { openWorld: false },

@@ -30,9 +30,10 @@
  *     and pick name the student set aside; another classroom's row
  *     answered as missing; a launch beats staff's match, which is set aside
  *     (held) over later syncs until staff act;
- *   - reads: TEACHER never gets the LMS email nor drop proposals; a pending
- *     invite and an ASSISTANT read nothing; X vs Y; the sync state lists only
- *     current accepted students' targets;
+ *   - reads: TEACHER never gets the LMS email nor drop proposals, nor a
+ *     person's (masked) email, while logins tell same-named people apart;
+ *     a pending invite and an ASSISTANT read nothing; X vs Y; the sync state
+ *     lists only current accepted students' targets;
  *   - sync now: refused for another classroom's or a non-syncing link, one
  *     run and one row a minute, none when Trigger failed, whose turn goes
  *     back to its own minute;
@@ -1222,6 +1223,68 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect(xRows.rows.map(r => r.lms_name)).toEqual(['Ro']);
     });
 
+    it('same-named people carry what tells them apart: a login, and a masked email for the OWNER only', async () => {
+      const c = await course();
+      const withLogin = await user('twin-a', {
+        name: 'Alan Turing',
+        email: `alan-a-${suite}@school.test`,
+      });
+      await db.account.create({
+        data: {
+          user_id: withLogin,
+          provider_id: 'github',
+          account_id: `gh-${next()}`,
+          username: `aturing-${suite}`,
+        },
+      });
+      const noLogin = await user('twin-b', {
+        name: 'Alan Turing',
+        email: `alan-b-${suite}@school.test`,
+      });
+      await enrol(c.classroomId, withLogin);
+      await enrol(c.classroomId, noLogin);
+      await sync(c, lmsFor([learner('tw-1', { name: 'Alan Turing' })]));
+      const [row] = await rosterRows(c);
+      await db.ltiRosterMember.update({
+        where: { id: row!.id },
+        data: { match: 'conflict', candidate_user_ids: [withLogin, noLogin] },
+      });
+
+      const owner = await gb.rosterForStaff({
+        classroomId: c.classroomId,
+        viewer: viewer('OWNER'),
+      });
+      expect(owner.rows[0]!.candidates).toEqual([
+        { id: withLogin, name: 'Alan Turing', login: `aturing-${suite}`, email: 'al…@school.test' },
+        { id: noLogin, name: 'Alan Turing', login: null, email: 'al…@school.test' },
+      ]);
+      const teacher = await gb.rosterForStaff({
+        classroomId: c.classroomId,
+        viewer: viewer('TEACHER'),
+      });
+      expect(teacher.rows[0]!.candidates).toEqual([
+        { id: withLogin, name: 'Alan Turing', login: `aturing-${suite}` },
+        { id: noLogin, name: 'Alan Turing', login: null },
+      ]);
+      expect(JSON.stringify(teacher)).not.toContain('@');
+
+      // The pick list carries the same.
+      const forOwner = await gb.matchableStudents(c.classroomId, { withEmails: true });
+      expect(forOwner.find(p => p.id === noLogin)).toEqual({
+        id: noLogin,
+        name: 'Alan Turing',
+        login: null,
+        email: 'al…@school.test',
+      });
+      const forTeacher = await gb.matchableStudents(c.classroomId);
+      expect(forTeacher.find(p => p.id === withLogin)).toEqual({
+        id: withLogin,
+        name: 'Alan Turing',
+        login: `aturing-${suite}`,
+      });
+      expect(JSON.stringify(forTeacher)).not.toContain('@');
+    });
+
     it('the sync state lists only current accepted students’ targets of this classroom', async () => {
       const c = await course();
       const asg = await assignment(c);
@@ -1761,7 +1824,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect((await gb.courseLinksForStaff(c.classroomId))[0]!.syncs).toBe(false);
     });
 
-    it('the pick list is the classroom’s STUDENTs only, ids and names, X vs Y', async () => {
+    it('the pick list is the classroom’s STUDENTs only, ids, names and logins, X vs Y', async () => {
       const x = await course();
       const y = await course();
       const ada = await user('ada', { name: 'Ada' });
@@ -1772,8 +1835,8 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       await enrol(x.classroomId, teacher, 'TEACHER');
       await enrol(y.classroomId, await user('other'));
       expect(await gb.matchableStudents(x.classroomId)).toEqual([
-        { id: ada, name: 'Ada' },
-        { id: bo, name: 'Bo' },
+        { id: ada, name: 'Ada', login: null },
+        { id: bo, name: 'Bo', login: null },
       ]);
     });
 

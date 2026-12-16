@@ -5,7 +5,7 @@
  * and may have no email).
  */
 import { describe, expect, it } from 'vitest';
-import { memberPickerLabels } from '../admin.$class.teams.$slug.edit/memberLabels';
+import { memberPickerLabels } from '~/utils/memberPickerLabels';
 
 describe('memberPickerLabels', () => {
   it('shows a unique name alone, and a login when there is no name', () => {
@@ -29,5 +29,16 @@ describe('memberPickerLabels', () => {
     expect(labels.get('bbbbbbbb-2222')).toBe('sam lee (sam@school.test)');
     expect(labels.get('cccccccc-3333')).toBe('Sam Lee (id cccccccc)');
     expect(new Set(labels.values()).size).toBe(3);
+  });
+
+  it('falls back to the id when two would get the same tell (masked addresses alike)', () => {
+    const labels = memberPickerLabels([
+      { id: 'aaaaaaaa-1111', name: 'Alan Turing', login: null, email: 'al…@school.test' },
+      { id: 'bbbbbbbb-2222', name: 'Alan Turing', login: null, email: 'al…@school.test' },
+      { id: 'cccccccc-3333', name: 'Alan Turing', login: 'aturing', email: 'al…@school.test' },
+    ]);
+    expect(labels.get('aaaaaaaa-1111')).toBe('Alan Turing (id aaaaaaaa)');
+    expect(labels.get('bbbbbbbb-2222')).toBe('Alan Turing (id bbbbbbbb)');
+    expect(labels.get('cccccccc-3333')).toBe('Alan Turing (aturing)');
   });
 });

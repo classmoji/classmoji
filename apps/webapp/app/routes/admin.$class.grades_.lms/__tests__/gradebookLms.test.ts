@@ -293,7 +293,7 @@ describe('the reads', () => {
       match: 'proposed',
       cursor: 'm0',
     });
-    expect(mocks.matchableStudents).toHaveBeenCalledWith('class-x');
+    expect(mocks.matchableStudents).toHaveBeenCalledWith('class-x', { withEmails: false });
     expect(mocks.gradeSyncStatus).not.toHaveBeenCalled();
     expect(page).toMatchObject({
       view: 'roster',
@@ -355,11 +355,12 @@ describe('the reads', () => {
     expect(JSON.stringify(page)).not.toContain('@');
   });
 
-  it('hands the OWNER’s viewer to the roster read', async () => {
+  it('hands the OWNER’s viewer to the roster read, and asks the pick list for emails', async () => {
     mocks.rosterViewer.mockResolvedValue(OWNER);
     mocks.requireClassroomStaff.mockResolvedValue(gate({ membership: { role: 'OWNER' } }));
     expect(await load()).toMatchObject({ isOwner: true });
     expect(mocks.rosterForStaff.mock.calls[0][0].viewer).toBe(OWNER);
+    expect(mocks.matchableStudents).toHaveBeenCalledWith('class-x', { withEmails: true });
   });
 });
 

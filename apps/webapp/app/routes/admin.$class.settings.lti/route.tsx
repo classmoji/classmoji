@@ -613,9 +613,9 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
         <p className="mt-3 text-xs text-ink-3">
           With the embedded reader on, each LMS item opens its page or quiz without
           Classmoji&rsquo;s navigation. With gradebook sync on, Classmoji reads the Canvas
-          course&rsquo;s roster and keeps a gradebook column for each published repository and quiz
-          assignment learners can see, none where a learner launched the assignment from the course:
-          see Gradebook &rarr; LMS.
+          course&rsquo;s roster and adds a gradebook column for each repository and quiz assignment
+          students can see, unless the assignment is already an item in the course. See Gradebook
+          &rarr; LMS.
         </p>
       </SettingSection>
     </div>

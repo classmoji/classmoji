@@ -9,7 +9,7 @@ import { useRouteDrawer, useGlobalFetcher } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
 import { UserThumbnailView, TableActionButtons } from '~/components';
 import { action } from './action';
-import { memberPickerLabels } from './memberLabels';
+import { memberPickerLabels } from '~/utils/memberPickerLabels';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
