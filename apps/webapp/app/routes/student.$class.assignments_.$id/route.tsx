@@ -199,7 +199,7 @@ const NotReadyNotice = ({
   opensAt: string | null;
   teamHref: string | null;
 }) => (
-  <div className="rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800 p-8 text-center">
+  <div className="rounded-2xl bg-panel ring-1 ring-line p-8 text-center">
     <div className="font-medium text-ink-1">
       {status === 'SCHEDULED' ? (opensAt ? opensLabel(opensAt) : 'Scheduled') : 'Being set up'}
     </div>
@@ -231,7 +231,7 @@ const FallbackCard = ({
   const web = useGitWeb();
   const href = issueUrl ?? repoUrl;
   return (
-    <div className="rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800 p-8 text-center">
+    <div className="rounded-2xl bg-panel ring-1 ring-line p-8 text-center">
       <div className="font-medium text-ink-1">No instructions page yet</div>
       <p className="text-sm text-ink-3 mt-1">
         {href
@@ -466,7 +466,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
           teamHref={teamHref}
         />
       ) : primaryPage ? (
-        <div className="min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+        <div className="min-h-[420px] overflow-hidden rounded-2xl bg-panel ring-1 ring-line">
           <PageViewPanel
             variant="docked"
             pagesUrl={pagesUrl}
