@@ -478,29 +478,43 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
       );
     });
 
-    const OWN_HOSTS =
-      "frame-ancestors 'self' http://localhost:3000 http://localhost:7100 http://localhost:6500";
+    const CONFINED =
+      "frame-ancestors 'self' http://localhost:3000 http://localhost:7100 http://localhost:6500 " +
+      'https://www.coursera.org https://d10o6em2qtnr4q.cloudfront.net';
 
-    test('a page of Y, private or public: our own hosts only, never its platform', async () => {
+    test('its own classroom\'s public form and its verify page: the same list', async () => {
       fakes.frameOrigins = COURSERA;
-      fakes.page = { classroom_id: Y, is_public: false, is_draft: false };
-      expect(policy(await respond('/other/page-1'))).toBe(OWN_HOSTS);
-      fakes.page = { classroom_id: Y, is_public: true, is_draft: false };
-      expect(policy(await respond('/other/page-1'))).toBe(OWN_HOSTS);
+      expect(policy(await respond('/intro/forms/waitlist'))).toBe(CONFINED);
+      expect(policy(await respond('/intro/forms/waitlist/verify'))).toBe(CONFINED);
     });
 
-    test('a full session: our own hosts (the webapp docks the reader and the editor)', async () => {
+    test('the reader API, with a confined session: the same list', async () => {
+      fakes.frameOrigins = COURSERA;
+      expect(policy(await respond('/api/page-sections'))).toBe(CONFINED);
+    });
+
+    test('a page of Y, private or public: never its platform, no list of its own', async () => {
+      fakes.frameOrigins = COURSERA;
+      fakes.page = { classroom_id: Y, is_public: false, is_draft: false };
+      expect(policy(await respond('/other/page-1'))).toBeNull();
+      fakes.page = { classroom_id: Y, is_public: true, is_draft: false };
+      expect(policy(await respond('/other/page-1'))).toBeNull();
+    });
+
+    test('a full session or none: any site may frame it (its cookie is Lax)', async () => {
       fakes.confinedTo = null;
       fakes.page = { classroom_id: X, is_public: false, is_draft: false };
       const res = await respond('/intro/page-1');
-      expect(policy(res)).toBe(OWN_HOSTS);
+      expect(policy(res)).toBeNull();
       expect(res.headers.has('X-Frame-Options')).toBe(false);
+      expect(policy(await respond('/intro/forms/waitlist'))).toBeNull();
     });
 
     test('the class site and _render/page keep the framing their routes name', async () => {
       const { frameAncestorsMiddleware } = await import('~/utils/frameAncestors.server.ts');
       const { RouterContextProvider } = await import('react-router');
       for (const path of ['/_site/cs52/syllabus', '/_render/page/p1']) {
+        const named = "frame-ancestors 'none'";
         const res = await frameAncestorsMiddleware(
           {
             ...routerArgs(`http://localhost${path}`),
@@ -508,39 +522,10 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
             pattern: path,
             context: new RouterContextProvider(),
           },
-          async () => new Response('site')
+          async () => new Response('site', { headers: { 'Content-Security-Policy': named } })
         );
-        expect(policy(res as Response)).toBeNull();
+        expect(policy(res as Response)).toBe(named);
       }
-    });
-
-    test('a document the middleware never ran for (no route matched): our own hosts', async () => {
-      const { documentFrameAncestors, frameAncestorsContext } = await import(
-        '~/utils/frameAncestors.server.ts'
-      );
-      const { RouterContextProvider } = await import('react-router');
-      const plain = new Headers();
-      documentFrameAncestors(
-        new Request('http://localhost/nowhere'),
-        plain,
-        new RouterContextProvider()
-      );
-      expect(plain.get('Content-Security-Policy')).toBe(OWN_HOSTS);
-      // A confined document's own list wins over the default.
-      const context = new RouterContextProvider();
-      context.set(frameAncestorsContext, ["'self'", ...COURSERA]);
-      const confined = new Headers();
-      documentFrameAncestors(new Request('http://localhost/intro/page-1'), confined, context);
-      expect(confined.get('Content-Security-Policy')).toBe(
-        `frame-ancestors 'self' ${COURSERA.join(' ')}`
-      );
-      const site = new Headers();
-      documentFrameAncestors(
-        new Request('http://localhost/_site/cs52'),
-        site,
-        new RouterContextProvider()
-      );
-      expect(site.get('Content-Security-Policy')).toBeNull();
     });
   });
 });

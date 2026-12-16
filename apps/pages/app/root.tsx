@@ -141,7 +141,7 @@ const rootUserFor = (authData: { userId: string } & object) =>
 
 type RootArgs = { request: Request; url: URL; context?: Readonly<RouterContextProvider> };
 
-/** Every confined reader document leaves with its platform's `frame-ancestors`. */
+/** A response a confined session is served leaves with its platform's `frame-ancestors`. */
 export const middleware: MiddlewareFunction<Response>[] = [frameAncestorsMiddleware];
 
 const loadRoot = async ({ request, url, context }: RootArgs) => {
@@ -165,9 +165,12 @@ const loadRoot = async ({ request, url, context }: RootArgs) => {
     // routes admit a confined session (each confines it to its classroom);
     // the class picker at `/` does not.
     try {
-      const authData = await getAuthSession(request, {
-        allowConfined: url.pathname.startsWith('/api/'),
-      }).catch(sessionReadFailed);
+      const authData = allowConfinedFrame(
+        context,
+        await getAuthSession(request, {
+          allowConfined: url.pathname.startsWith('/api/'),
+        }).catch(sessionReadFailed)
+      );
       if (authData) {
         const user = await rootUserFor(authData);
         return { user, impersonating: isImpersonatedSession(authData), isSite: false };
@@ -203,8 +206,9 @@ const loadRoot = async ({ request, url, context }: RootArgs) => {
     // member filling a public form should still see themselves in the chrome.
     // A confined session fills its own classroom's forms (the fill page
     // confines it).
-    const authData = await getAuthSession(request, { allowConfined: true }).catch(
-      sessionReadFailed
+    const authData = allowConfinedFrame(
+      context,
+      await getAuthSession(request, { allowConfined: true }).catch(sessionReadFailed)
     );
     let user = null;
     if (authData) {
@@ -247,14 +251,16 @@ const loadRoot = async ({ request, url, context }: RootArgs) => {
       if (page && page.is_public && !page.is_draft) {
         // Try to get auth anyway (user might be logged in). A confined
         // session of another classroom reads as none.
-        const authData = sessionInClassroom(
-          await getAuthSession(request, { allowConfined: true }).catch(sessionReadFailed),
-          page.classroom_id
+        const authData = allowConfinedFrame(
+          context,
+          sessionInClassroom(
+            await getAuthSession(request, { allowConfined: true }).catch(sessionReadFailed),
+            page.classroom_id
+          )
         );
         let user = null;
 
         if (authData) {
-          allowConfinedFrame(context, authData);
           user = await rootUserFor(authData);
         }
 
@@ -273,15 +279,16 @@ const loadRoot = async ({ request, url, context }: RootArgs) => {
   // Standard auth via Better Auth. On another classroom's page a confined
   // session is no session.
   const read = await getAuthSession(request, { allowConfined: readerPath });
-  const authData = pageClassroomId ? sessionInClassroom(read, pageClassroomId) : read;
+  const authData = allowConfinedFrame(
+    context,
+    pageClassroomId ? sessionInClassroom(read, pageClassroomId) : read
+  );
 
   if (!authData) {
     // Redirect to main app login
     const webappUrl = process.env.WEBAPP_URL || 'http://localhost:3000';
     return redirect(`${webappUrl}?redirect=${encodeURIComponent(url.href)}`);
   }
-  // Only a reader path admits a confined session (`readerPath`).
-  allowConfinedFrame(context, authData);
 
   // Get full user with classroom memberships
   let user = null;

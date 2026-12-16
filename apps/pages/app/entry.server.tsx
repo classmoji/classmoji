@@ -5,8 +5,8 @@
  * shell. Both log exactly what the default did, then report; with Sentry off
  * (no `SENTRY_DSN`) the reports do nothing.
  *
- * Every document also says who may frame it (`documentFrameAncestors`), read
- * from the load context (`server/loadContext.ts`) the root middleware wrote.
+ * The load context (`server/loadContext.ts`) passes through untouched, as in
+ * the default: `handleRequest` never reads it.
  */
 
 import { PassThrough } from 'node:stream';
@@ -18,7 +18,6 @@ import { isbot } from 'isbot';
 import type { RenderToPipeableStreamOptions } from 'react-dom/server';
 import { renderToPipeableStream } from 'react-dom/server';
 import { reportRenderError, reportRouteError } from '@classmoji/utils/sentry-server';
-import { documentFrameAncestors } from '~/utils/frameAncestors.server.ts';
 
 export const streamTimeout = 5_000;
 
@@ -35,12 +34,8 @@ export default function handleRequest(
   responseStatusCode: number,
   responseHeaders: Headers,
   routerContext: EntryContext,
-  loadContext: RouterContextProvider
+  _loadContext: RouterContextProvider
 ) {
-  // Also on a document the root middleware never ran for (a page that matches
-  // no route): every pages document names the hosts that may frame it.
-  documentFrameAncestors(request, responseHeaders, loadContext);
-
   // https://httpwg.org/specs/rfc9110.html#HEAD
   if (request.method.toUpperCase() === 'HEAD') {
     return new Response(null, {
