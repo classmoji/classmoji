@@ -293,6 +293,26 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
     expect(again?.confined?.classroomId).toBe(ids.classroom);
   });
 
+  it("names the frame origins of its own course link's platform, and only those", async () => {
+    const jar = new Jar();
+    await launch(jar);
+    const read = () =>
+      getAuthSession(
+        new Request(`${WEBAPP}/student/${slug}`, { headers: { cookie: jar.header() } }),
+        { allowConfined: true }
+      );
+    expect((await read())?.confined?.frameOrigins).toEqual([]);
+    await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'coursera' } });
+    try {
+      expect((await read())?.confined?.frameOrigins).toEqual([
+        'https://www.coursera.org',
+        'https://d10o6em2qtnr4q.cloudfront.net',
+      ]);
+    } finally {
+      await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'other' } });
+    }
+  });
+
   it('a full session keeps SameSite=Lax on sign-in, refresh and View as', async () => {
     const owner = new Jar();
     const signedIn = await signIn(owner, ownerEmail);

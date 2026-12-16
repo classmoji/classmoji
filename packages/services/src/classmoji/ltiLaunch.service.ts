@@ -19,6 +19,7 @@ import getPrisma from '@classmoji/database';
 import type { LtiPlatformKind, Prisma } from '@classmoji/database/client';
 import { openToStudents } from '@classmoji/utils';
 import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
+import { platformFrameOrigins } from '@classmoji/utils/lti-frame';
 import { reportError } from '@classmoji/utils/error-report';
 import { recordForActor, recordPlatformAudit, recordSystem } from './audit.service.ts';
 import { authSecret } from './authSecret.ts';
@@ -1796,6 +1797,8 @@ export interface ConfinedSessionInfo {
   courseLinkId: string;
   userKey: string | null;
   embedded: boolean;
+  /** The origins its course link's platform frames Classmoji under (`platformFrameOrigins`). */
+  frameOrigins: string[];
   /** Its user is a launch-only account (else a Classmoji account linked in a Classmoji-accounts classroom). */
   launchOnly: boolean;
 }
@@ -1912,6 +1915,7 @@ export async function liveConfinedSession(
     courseLinkId: row.lti_course_link_id!,
     userKey: row.lti_user_key,
     embedded: link.embedded,
+    frameOrigins: platformFrameOrigins(link.platform),
     launchOnly,
   };
 }

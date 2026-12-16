@@ -1,0 +1,93 @@
+/**
+ * Which origins may frame Classmoji (`frame-ancestors`), one rule for the
+ * webapp, the pages app and the slides app.
+ *
+ * A confined launch session (an LMS learner's) is served inside its LMS page:
+ * its responses list its course link's platform origins, plus this
+ * deployment's own hosts, since a framed Classmoji page frames another (the
+ * webapp's reader frames the pages app, a page may frame a deck) and
+ * `frame-ancestors` checks every ancestor. Another classroom's platform is
+ * never listed: the origins come from the session's own course link.
+ */
+
+/** Coursera's site: the page a Coursera plugin item sits in. */
+export const COURSERA_ORIGIN = 'https://www.coursera.org';
+
+/**
+ * The host Coursera serves an uploaded plugin's files from: the frame between
+ * Coursera's page and Classmoji in a plugin item. Seen on one course; whether
+ * every course's plugins are served from this host is not confirmed.
+ */
+export const COURSERA_PLUGIN_HOST_ORIGIN = 'https://d10o6em2qtnr4q.cloudfront.net';
+
+/** The origins a Coursera plugin item frames Classmoji under. */
+export const COURSERA_FRAME_ORIGINS: readonly string[] = [
+  COURSERA_ORIGIN,
+  COURSERA_PLUGIN_HOST_ORIGIN,
+];
+
+/** The origins a platform's pages frame Classmoji under, by its kind. */
+export function platformFrameOrigins(platform: { kind: string }): string[] {
+  return platform.kind === 'coursera' ? [...COURSERA_FRAME_ORIGINS] : [];
+}
+
+const originOf = (value: string | null | undefined): string | null => {
+  if (!value?.trim()) return null;
+  try {
+    const origin = new URL(value.trim()).origin;
+    return origin === 'null' ? null : origin;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The `frame-ancestors` sources for a confined session's response: its
+ * platform's origins plus this deployment's own hosts (`'self'`, the webapp,
+ * pages and slides origins from `env`), which frame each other's readers
+ * whether or not the platform frames them.
+ */
+export function confinedFrameSources(
+  platformOrigins: readonly string[],
+  env: Record<string, string | undefined> = process.env
+): string[] {
+  const own = [env.WEBAPP_URL, env.PAGES_URL, env.SLIDES_URL]
+    .map(originOf)
+    .filter((o): o is string => o !== null);
+  return [...new Set(["'self'", ...own, ...platformOrigins])];
+}
+
+/** The `frame-ancestors` directive for `sources`; `'none'` when there are none. */
+export function frameAncestorsDirective(sources: readonly string[]): string {
+  return `frame-ancestors ${sources.length > 0 ? sources.join(' ') : "'none'"}`;
+}
+
+/** Whether a Content-Security-Policy value already names `frame-ancestors`. */
+export const hasFrameAncestors = (policy: string | null | undefined): boolean =>
+  /(^|;)\s*frame-ancestors(\s|;|$)/i.test(policy ?? '');
+
+/**
+ * `response` with `frame-ancestors` for `sources` added to its
+ * Content-Security-Policy, unless its route named one itself. With no sources
+ * it gets `'none'` and `X-Frame-Options: DENY`. An immutable response
+ * (`Response.redirect`) is copied first.
+ */
+export function withFrameAncestors(response: Response, sources: readonly string[]): Response {
+  const policy = response.headers.get('Content-Security-Policy');
+  if (hasFrameAncestors(policy)) return response;
+  const directive = frameAncestorsDirective(sources);
+  const apply = (headers: Headers) => {
+    headers.set('Content-Security-Policy', policy ? `${policy}; ${directive}` : directive);
+    if (sources.length === 0 && !headers.has('X-Frame-Options')) {
+      headers.set('X-Frame-Options', 'DENY');
+    }
+  };
+  try {
+    apply(response.headers);
+    return response;
+  } catch {
+    const copy = new Response(response.body, response);
+    apply(copy.headers);
+    return copy;
+  }
+}
