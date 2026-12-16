@@ -454,10 +454,29 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
     const link = linkOf.get(linkId);
     return !!link && link.syncs && link.gradebook_sync;
   };
-  /** Where a refusal "unpublished" was given: Canvas, or the platform's name. */
+  /** Where an item was unpublished or removed: Canvas, or the platform's name. */
   const lmsName = (linkId: string) => {
     const link = linkOf.get(linkId);
     return !link ? 'the LMS' : link.canvas ? 'Canvas' : link.platform;
+  };
+  /** What a removed column's row says can be done, by why its link does or does not sync. */
+  const removedColumnNote = (linkId: string) => {
+    if (makesColumns(linkId)) {
+      return 'Restore it in Canvas (Settings → Restore Deleted Items, or the course address followed by /undelete) and Classmoji sends to it again, or make a new column.';
+    }
+    const link = linkOf.get(linkId);
+    const neither = 'so Classmoji can neither find the column again nor make a new one.';
+    // Gradebook sync off is the only thing between the link and a sync.
+    if (link && ((link.syncs && !link.gradebook_sync) || link.not_syncing === 'off')) {
+      return `Gradebook sync is off for this course (Settings → LTI), ${neither}`;
+    }
+    if (link?.not_syncing === 'class_not_open') {
+      return `The class is not active, ${neither}`;
+    }
+    if (link?.not_syncing === 'not_set_up') {
+      return `The course link is not approved, or its platform is turned off, ${neither}`;
+    }
+    return `This course does not sync, ${neither}`;
   };
 
   return (
@@ -736,11 +755,7 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                             </div>
                             <div className="mt-1 text-sm text-ink-3">
                               Nothing is sent to this column.{' '}
-                              {makesColumns(column.course_link_id)
-                                ? 'Restore it in Canvas (Settings → Restore Deleted Items, or the course address followed by /undelete) and Classmoji sends to it again, or make a new column.'
-                                : !linkOf.get(column.course_link_id)?.gradebook_sync
-                                  ? 'Gradebook sync is off for this course (Settings → LTI), so Classmoji can neither find the column again nor make a new one.'
-                                  : 'This course does not sync, so Classmoji can neither find the column again nor make a new one.'}
+                              {removedColumnNote(column.course_link_id)}
                             </div>
                           </div>
                           <Button
