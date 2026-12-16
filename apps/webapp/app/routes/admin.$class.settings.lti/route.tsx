@@ -46,6 +46,7 @@ import { namedAction } from '~/utils/namedAction.server';
 import { recordView } from '~/utils/viewAudit.server';
 import { assertClassroomMutationAllowed, requireClassroomAdmin } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
+import { fetchPlugin, saveZip } from './pluginDownload';
 
 /** The surface a refusal before any intent is recorded under. */
 const REFUSAL_TOOL = 'web:admin.settings.lti';
@@ -332,6 +333,24 @@ function CopyField({ label, value, hint }: { label: string; value: string; hint?
   );
 }
 
+/** The Coursera plugin's download (`fetchPlugin`): a refusal's sentence reaches the owner. */
+function PluginDownload({ href }: { href: string }) {
+  const { message } = App.useApp();
+  const [busy, setBusy] = useState(false);
+  const download = async () => {
+    setBusy(true);
+    const got = await fetchPlugin(href);
+    setBusy(false);
+    if ('error' in got) message.error(got.error);
+    else saveZip(got.zip);
+  };
+  return (
+    <Button onClick={download} disabled={busy}>
+      Coursera plugin
+    </Button>
+  );
+}
+
 const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
   const { open, viewingAs, connections } = loaderData;
   const { class: classSlug } = useParams();
@@ -598,13 +617,9 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
                     <td className="py-2 text-right">
                       <div className="flex justify-end gap-2">
                         {link.platform.kind === 'coursera' && writable && (
-                          <a
+                          <PluginDownload
                             href={`/admin/${encodeURIComponent(classSlug ?? '')}/settings/lti/plugin?link=${encodeURIComponent(link.id)}`}
-                            download
-                            className="btn no-underline"
-                          >
-                            Coursera plugin
-                          </a>
+                          />
                         )}
                         <Button
                           variant="danger"
