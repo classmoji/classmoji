@@ -1210,15 +1210,47 @@ export async function matchRosterMember(
 export const ROSTER_PAGE_MAX = 500;
 export const ROSTER_PAGE_DEFAULT = 200;
 
-export const MATCHES: readonly LtiRosterMatch[] = [
+export const MATCHES = [
   'none',
   'proposed',
   'conflict',
   'launch',
   'confirmed',
-];
+] as const satisfies readonly LtiRosterMatch[];
 export const isRosterMatch = (value: unknown): value is LtiRosterMatch =>
   typeof value === 'string' && (MATCHES as readonly string[]).includes(value);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The VIEW row of a staff read of the roster or the sync state, the same on
+ * the web and the MCP: the classroom as its resource, and the filters given
+ * as its data (ids and fixed values only: a course link or assignment id only
+ * when it is a uuid, a match only when it is one).
+ */
+export function gradebookReadAudit(
+  classroomId: string,
+  filters: {
+    courseLinkId?: unknown;
+    match?: unknown;
+    assignmentId?: unknown;
+    refusedOnly?: unknown;
+  }
+): { resourceId: string; data: Record<string, string | number> } {
+  const id = (value: unknown) => (typeof value === 'string' && UUID.test(value) ? value : null);
+  const courseLinkId = id(filters.courseLinkId);
+  const assignmentId = id(filters.assignmentId);
+  return {
+    resourceId: classroomId,
+    data: {
+      ...(courseLinkId ? { course_link_id: courseLinkId } : {}),
+      ...(isRosterMatch(filters.match) ? { match: filters.match } : {}),
+      ...(assignmentId ? { assignment_id: assignmentId } : {}),
+      // 1, not true: the MCP's audit data takes strings and numbers.
+      ...(filters.refusedOnly === true ? { refused_only: 1 } : {}),
+    },
+  };
+}
 
 /** A person on the roster screen: a current member of the classroom only. */
 interface Person {
@@ -1229,7 +1261,8 @@ interface Person {
 /**
  * The classroom's course links, for the screen's heading: platform name,
  * course key, whether gradebook sync is on, whether the link syncs at all
- * (`courseSyncRefusal`), and the last sync's time and outcome.
+ * and why not (`courseSyncRefusal`), the last complete sync's time, and the
+ * last run's failure.
  */
 export async function courseLinksForStaff(classroomId: string, db: Db = getPrisma()) {
   const links = await db.ltiCourseLink.findMany({
@@ -1244,9 +1277,37 @@ export async function courseLinksForStaff(classroomId: string, db: Db = getPrism
     course_key: l.course_key,
     gradebook_sync: l.gradebook_sync,
     syncs: courseSyncRefusal(l) === null,
+    /** Why it does not sync (`courseSyncRefusal`), or null. */
+    not_syncing: courseSyncRefusal(l),
+    /** The last complete pull with nothing failed. */
     synced_at: l.roster_synced_at,
     sync_error: l.roster_sync_error,
   }));
+}
+
+/** Whether the classroom has an LMS course link (the gradebook's link to Gradebook → LMS). */
+export async function hasCourseLink(classroomId: string, db: Db = getPrisma()) {
+  return (
+    (await db.ltiCourseLink.findFirst({
+      where: { classroom_id: classroomId },
+      select: { id: true },
+    })) !== null
+  );
+}
+
+/**
+ * The assignments with a grade target through the classroom's course links,
+ * for the sync state's filter: ids and titles only, by title.
+ */
+export async function gradeSyncAssignments(classroomId: string, db: Db = getPrisma()) {
+  return db.assignment.findMany({
+    where: {
+      module: { classroom_id: classroomId },
+      lti_grade_targets: { some: { course_link: { classroom_id: classroomId } } },
+    },
+    select: { id: true, title: true },
+    orderBy: { title: 'asc' },
+  });
 }
 
 /**
@@ -1350,15 +1411,18 @@ export async function rosterForStaff(
 
 /**
  * One page of the classroom's grade targets' sync state (keyset on the target
- * id), for staff: the item, the student, where it goes (a launched item or a
- * column), the last score sent and when it was computed, the last score the
- * LMS refused and when, and the deadline last handled. Only targets of
- * current accepted STUDENTs of the classroom, through its own course links.
+ * id), for staff, optionally of one course link or assignment: the item, the
+ * student, where it goes (a launched item or a column, and whether the LMS
+ * answered that the column is gone), the last score sent and when it was
+ * computed, the last score the LMS refused and when, and the deadline last
+ * handled. Only targets of current accepted STUDENTs of the classroom,
+ * through its own course links.
  */
 export async function gradeSyncStatus(
   {
     classroomId,
     viewer,
+    courseLinkId,
     assignmentId,
     refusedOnly = false,
     cursor,
@@ -1366,6 +1430,7 @@ export async function gradeSyncStatus(
   }: {
     classroomId: string;
     viewer: RosterViewer;
+    courseLinkId?: string;
     assignmentId?: string;
     refusedOnly?: boolean;
     cursor?: string;
@@ -1387,6 +1452,7 @@ export async function gradeSyncStatus(
           },
         },
       },
+      ...(courseLinkId ? { course_link_id: courseLinkId } : {}),
       ...(assignmentId ? { assignment_id: assignmentId } : {}),
       ...(refusedOnly ? { refused_at: { not: null } } : {}),
       ...(cursor ? { id: { gt: cursor } } : {}),
@@ -1397,6 +1463,7 @@ export async function gradeSyncStatus(
       id: true,
       course_link_id: true,
       column_id: true,
+      column: { select: { gone_at: true } },
       assignment: { select: { id: true, title: true } },
       page: { select: { id: true, title: true } },
       user: { select: { id: true, name: true } },
@@ -1413,6 +1480,8 @@ export async function gradeSyncStatus(
       id: t.id,
       course_link_id: t.course_link_id,
       source: t.column_id ? ('column' as const) : ('item' as const),
+      // The LMS answered that the column is gone: nothing is sent to it.
+      column_gone: !!t.column?.gone_at,
       assignment: t.assignment,
       page: t.page,
       student: t.user,
@@ -1427,6 +1496,26 @@ export async function gradeSyncStatus(
 }
 
 // ─── Setup: the switch ────────────────────────────────────────────────────────
+
+/**
+ * The classroom's course link whose gradebook sync may be switched, or the
+ * refusal `setCourseLinkGradebookSync` answers (another classroom's link as
+ * missing, a link not on Canvas). Writes nothing: a surface that changes
+ * several settings at once asks it before its first write.
+ */
+export async function gradebookSyncLink(
+  { linkId, classroomId }: { linkId: string; classroomId: string },
+  db: Db = getPrisma()
+) {
+  const link = await db.ltiCourseLink.findUnique({
+    where: { id: linkId },
+    include: LINK_INCLUDE,
+  });
+  if (!link) return refuse('not_found');
+  if (link.classroom_id !== classroomId) return refuse('not_found', true);
+  if (link.platform.kind !== 'canvas') return refuse('not_canvas');
+  return link;
+}
 
 /**
  * Turns a Canvas course link's gradebook sync on or off (LTI setup: the
@@ -1456,13 +1545,7 @@ export async function setCourseLinkGradebookSync(
     configured = isTriggerConfigured,
   }: { db?: Db; trigger?: CourseSyncTrigger; configured?: () => boolean } = {}
 ) {
-  const link = await db.ltiCourseLink.findUnique({
-    where: { id: linkId },
-    include: LINK_INCLUDE,
-  });
-  if (!link) return refuse('not_found');
-  if (link.classroom_id !== classroomId) return refuse('not_found', true);
-  if (link.platform.kind !== 'canvas') return refuse('not_canvas');
+  const link = await gradebookSyncLink({ linkId, classroomId }, db);
   if (link.gradebook_sync === on)
     return { changed: false, started: false, audit: NO_SERVICE_AUDIT };
   await db.$transaction(async (tx: Tx) => {

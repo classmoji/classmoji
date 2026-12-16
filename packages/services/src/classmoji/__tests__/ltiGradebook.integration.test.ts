@@ -428,6 +428,35 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect(await gb.eligibleCourseLinkIds()).not.toContain(pending.linkId);
     });
 
+    it('the link, its install and its platform each switched off alone stop it, in both rules', async () => {
+      const switches = [
+        (c: Course) =>
+          db.ltiCourseLink.update({ where: { id: c.linkId }, data: { disabled_at: new Date() } }),
+        (c: Course) =>
+          db.ltiInstall.updateMany({
+            where: { course_links: { some: { id: c.linkId } } },
+            data: { disabled_at: new Date() },
+          }),
+        (c: Course) =>
+          db.ltiInstall.updateMany({
+            where: { course_links: { some: { id: c.linkId } } },
+            data: { approved_at: null },
+          }),
+        (c: Course) =>
+          db.ltiPlatform.update({
+            where: { id: c.platform.id },
+            data: { disabled_at: new Date() },
+          }),
+      ];
+      for (const off of switches) {
+        const c = await course();
+        expect(await gb.eligibleCourseLinkIds()).toContain(c.linkId);
+        await off(c);
+        expect((await sync(c, lmsFor())).skipped).toBe('not_set_up');
+        expect(await gb.eligibleCourseLinkIds()).not.toContain(c.linkId);
+      }
+    });
+
     it('a Classmoji-accounts link with gradebook sync off pulls its roster and makes no columns', async () => {
       const c = await course({ accounts: 'classmoji', gradebook: false });
       await assignment(c);
@@ -733,6 +762,36 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const targets = await columnTargets(c);
       expect(targets.map(t => [t.user_id, t.assignment_id])).toEqual([[a, colAsg]]);
       expect(report.pairs).toEqual([{ assignmentId: colAsg, userId: a }]);
+    });
+
+    it('a retried run queues the targets nothing was sent to yet; a first run only those it made', async () => {
+      const c = await course();
+      const asg = await assignment(c);
+      const a = await user('rq-a');
+      await enrol(c.classroomId, a);
+      await pairWith(c, a, 'rq-a');
+      const lms = lmsFor([learner('rq-a')]);
+      expect((await sync(c, lms)).pairs).toEqual([{ assignmentId: asg, userId: a }]);
+      // The pairs were lost before they were queued: a plain run makes nothing new.
+      expect((await sync(c, lms)).pairs).toEqual([]);
+      const retried = await gb.syncCourseLink(c.linkId, {
+        agsSeams: fakeLms(c, lms) as never,
+        requeueUnsent: true,
+      });
+      expect(retried.pairs).toEqual([{ assignmentId: asg, userId: a }]);
+      const [t] = await columnTargets(c);
+      await db.ltiGradeTarget.update({
+        where: { id: t!.id },
+        data: { last_sent_at: new Date(), last_score_sent: 50 },
+      });
+      expect(
+        (
+          await gb.syncCourseLink(c.linkId, {
+            agsSeams: fakeLms(c, lms) as never,
+            requeueUnsent: true,
+          })
+        ).pairs
+      ).toEqual([]);
     });
 
     it('a launch after the column wins: the column target is skipped as placed_item, then deleted', async () => {

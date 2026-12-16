@@ -7,7 +7,9 @@
  * turning gradebook sync on. One run at a time per link (its concurrency
  * key on a queue of one per key). What an LMS refused or failed to answer is
  * stored on the link as a fixed code and the run ends: the next daily run is
- * the retry. The run writes one system row when it changed something.
+ * the retry. A retry of the run's own failure also queues every column
+ * target of the link nothing was sent to yet. The run writes one system row
+ * when it changed something.
  *
  * lti-roster-daily — daily: queues one `lti-course-sync` per link that syncs,
  * and clears the LMS emails kept on rosters of links that no longer do.
@@ -33,11 +35,14 @@ export const ltiCourseSync = task({
   // a retry here is for this run's own failures (the database, Trigger).
   retry: { maxAttempts: 3, minTimeoutInMs: 30_000, maxTimeoutInMs: 5 * 60_000, factor: 3 },
   maxDuration: 15 * 60,
-  run: async (payload: { courseLinkId: string }) => {
+  run: async (payload: { courseLinkId: string }, { ctx }) => {
     if (!payload || typeof payload.courseLinkId !== 'string') {
       throw new AbortTaskRunError('Invalid payload');
     }
-    const report = await syncCourseLink(payload.courseLinkId);
+    // A retry also queues what an earlier attempt made and lost before queueing.
+    const report = await syncCourseLink(payload.courseLinkId, {
+      requeueUnsent: ctx.attempt.number > 1,
+    });
     await queueCoursePairs(report.pairs, (id, items) => tasks.batchTrigger(id, items as never));
     // Ids and counts only: never a name or an email.
     const summary = {
