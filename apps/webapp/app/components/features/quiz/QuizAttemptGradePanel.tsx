@@ -191,7 +191,7 @@ export function QuizRegradeRequestBanner({
         <Pill hue="indigo">In Review</Pill>
       </div>
       {request.comment && (
-        <div className="whitespace-pre-wrap rounded-md bg-white px-3 py-2 text-sm text-gray-800 ring-1 ring-amber-200 dark:bg-neutral-900 dark:text-gray-100 dark:ring-amber-500/30">
+        <div className="whitespace-pre-wrap rounded-md bg-panel px-3 py-2 text-sm text-ink-1 ring-1 ring-amber-200 dark:ring-amber-500/30">
           {request.comment}
         </div>
       )}
@@ -280,7 +280,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
 
   const canEdit = panel.canEdit;
   const header = (
-    <div className="flex items-center justify-between border-b border-stone-200 px-4 py-2.5 dark:border-neutral-800">
+    <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
       <span className="text-sm font-semibold text-ink-0">Instructor</span>
       {canEdit && !editing && (grade?.adjusted || panel.comment) && (
         <ClassmojiButton className="btn-sm" onClick={() => setEditing(true)}>
@@ -429,7 +429,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
     waiver && (waiver.waived || lateHours > 0) ? (
       <div
         data-testid="quiz-late-waiver"
-        className="flex items-center gap-3 border-t border-stone-200 px-4 py-2 dark:border-neutral-800"
+        className="flex items-center gap-3 border-t border-line px-4 py-2"
       >
         <span className="w-24 shrink-0 text-sm text-ink-3">Late</span>
         {waiver.waived ? <LateWaivedChip /> : <LateChip hours={lateHours} />}
@@ -445,10 +445,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
     ) : null;
 
   return (
-    <div
-      data-testid="quiz-adjust-panel"
-      className="mb-4 rounded-xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800"
-    >
+    <div data-testid="quiz-adjust-panel" className="mb-4 rounded-xl bg-panel ring-1 ring-line">
       {header}
       {body}
       {waiverRow}
