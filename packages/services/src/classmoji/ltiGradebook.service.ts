@@ -1454,7 +1454,13 @@ export async function gradeSyncStatus(
       },
       ...(courseLinkId ? { course_link_id: courseLinkId } : {}),
       ...(assignmentId ? { assignment_id: assignmentId } : {}),
-      ...(refusedOnly ? { refused_at: { not: null } } : {}),
+      // A gone column's refusals are the column's, shown as removed instead.
+      ...(refusedOnly
+        ? {
+            refused_at: { not: null },
+            OR: [{ column_id: null }, { column: { gone_at: null } }],
+          }
+        : {}),
       ...(cursor ? { id: { gt: cursor } } : {}),
     },
     orderBy: { id: 'asc' },
@@ -1476,21 +1482,25 @@ export async function gradeSyncStatus(
   });
   const page = rows.slice(0, take);
   return {
-    rows: page.map(t => ({
-      id: t.id,
-      course_link_id: t.course_link_id,
-      source: t.column_id ? ('column' as const) : ('item' as const),
-      // The LMS answered that the column is gone: nothing is sent to it.
-      column_gone: !!t.column?.gone_at,
-      assignment: t.assignment,
-      page: t.page,
-      student: t.user,
-      last_score_sent: t.last_score_sent,
-      last_sent_at: t.last_sent_at,
-      refused_score: t.refused_score,
-      refused_at: t.refused_at,
-      deadline_handled_for: t.deadline_handled_for,
-    })),
+    rows: page.map(t => {
+      // The LMS answered that the column is gone: nothing is sent to it, and
+      // the 404s that told us so are not shown as refused scores.
+      const gone = !!t.column?.gone_at;
+      return {
+        id: t.id,
+        course_link_id: t.course_link_id,
+        source: t.column_id ? ('column' as const) : ('item' as const),
+        column_gone: gone,
+        assignment: t.assignment,
+        page: t.page,
+        student: t.user,
+        last_score_sent: t.last_score_sent,
+        last_sent_at: t.last_sent_at,
+        refused_score: gone ? null : t.refused_score,
+        refused_at: gone ? null : t.refused_at,
+        deadline_handled_for: t.deadline_handled_for,
+      };
+    }),
     next_cursor: rows.length > take ? page[page.length - 1]!.id : null,
   };
 }

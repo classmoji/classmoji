@@ -1768,11 +1768,36 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         }),
       });
       expect(await goneAt()).toBeNull();
-      await passback.syncGradePair(pair, {
-        post: post as never,
-        lineItemExists: vi.fn(async () => false),
-      });
+      // The run that finds it gone ends without a retry.
+      await expect(
+        passback.syncGradePair(pair, {
+          post: post as never,
+          lineItemExists: vi.fn(async () => false),
+        })
+      ).resolves.toBeDefined();
       expect(await goneAt()).not.toBeNull();
+      // Staff see the column removed, not a refused score.
+      const status = await gb.gradeSyncStatus({
+        classroomId: c.classroomId,
+        viewer: viewer('OWNER'),
+      });
+      expect(status.rows).toEqual([
+        expect.objectContaining({
+          id: t.id,
+          column_gone: true,
+          refused_score: null,
+          refused_at: null,
+        }),
+      ]);
+      expect(
+        (
+          await gb.gradeSyncStatus({
+            classroomId: c.classroomId,
+            viewer: viewer('OWNER'),
+            refusedOnly: true,
+          })
+        ).rows
+      ).toEqual([]);
       post.mockClear();
       expect(await passback.syncGradePair(pair, { post: post as never })).toEqual([
         { targetId: t.id, result: 'skipped', reason: 'column_gone' },
