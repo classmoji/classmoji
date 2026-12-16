@@ -15,6 +15,9 @@ export const ActionTypes = {
   WITHDRAW_LTI_INSTALL: 'withdraw-lti-install',
   UNBIND_LTI_COURSE: 'unbind-lti-course',
   SAVE_LTI_EMBEDDED: 'save-lti-embedded',
+  SAVE_LTI_GRADEBOOK_SYNC: 'save-lti-gradebook-sync',
+  MATCH_LTI_ROSTER: 'match-lti-roster',
+  SYNC_LTI_COURSE: 'sync-lti-course',
 
   SAVE_ASSIGNMENT: 'save-assignment',
   DELETE_ASSIGNMENT: 'delete-assignment',

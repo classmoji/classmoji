@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   recordView: vi.fn(),
   unbindCourseLink: vi.fn(),
   setCourseLinkEmbedded: vi.fn(),
+  setCourseLinkGradebookSync: vi.fn(),
   linkFindUnique: vi.fn(),
 }));
 
@@ -72,11 +73,22 @@ vi.mock('@classmoji/services/lti', async () => {
   };
 });
 
+vi.mock('@classmoji/services/lti-gradebook', async () => {
+  const real = await vi.importActual<typeof import('@classmoji/services/lti-gradebook')>(
+    '@classmoji/services/lti-gradebook'
+  );
+  return {
+    ...real,
+    setCourseLinkGradebookSync: (...a: unknown[]) => mocks.setCourseLinkGradebookSync(...a),
+  };
+});
+
 vi.mock('~/components', () => ({ SettingSection: () => null }));
 vi.mock('~/hooks', () => ({ useGlobalFetcher: () => ({ fetcher: null }) }));
 vi.mock('~/hooks/useGitWeb', () => ({ useGitWeb: () => ({ terms: {} }) }));
 
 const { LtiRefusal } = await import('@classmoji/services/lti');
+const { LtiGradebookRefusal } = await import('@classmoji/services/lti-gradebook');
 const { loader, action } = await import('../route');
 
 const ADMIN = 'admin-owner';
@@ -144,6 +156,11 @@ beforeEach(() => {
   mocks.unbindCourseLink.mockResolvedValue({ endedSessions: 0, audit: { written: 1, missed: 0 } });
   mocks.setCourseLinkEmbedded.mockResolvedValue({
     changed: true,
+    audit: { written: 1, missed: 0 },
+  });
+  mocks.setCourseLinkGradebookSync.mockResolvedValue({
+    changed: true,
+    started: false,
     audit: { written: 1, missed: 0 },
   });
   mocks.linkFindUnique.mockResolvedValue(null);
@@ -235,6 +252,7 @@ describe('the gate', () => {
       ['withdraw', { install_id: 'i1' }],
       ['unbind', { course_link_id: 'l1' }],
       ['setEmbedded', { course_link_id: 'l1', embedded: true }],
+      ['setGradebookSync', { course_link_id: 'l1', gradebook_sync: true }],
     ] as const) {
       const answer = await post(intent, body);
       expect(answer.status).toBe(403);
@@ -243,7 +261,8 @@ describe('the gate', () => {
     expect(mocks.withdrawInstall).not.toHaveBeenCalled();
     expect(mocks.unbindCourseLink).not.toHaveBeenCalled();
     expect(mocks.setCourseLinkEmbedded).not.toHaveBeenCalled();
-    expect(mocks.recordRefusal).toHaveBeenCalledTimes(4);
+    expect(mocks.setCourseLinkGradebookSync).not.toHaveBeenCalled();
+    expect(mocks.recordRefusal).toHaveBeenCalledTimes(5);
     for (const call of mocks.recordRefusal.mock.calls) {
       expect(call[1]).toMatchObject({ impersonatedBy: 'admin-9', role: 'OWNER' });
       expect(call[2]).toEqual({ tool: 'web:admin.settings.lti', reason: 'impersonating' });
@@ -409,6 +428,59 @@ describe('the actions', () => {
     const answer = await post('setEmbedded', { course_link_id: 'l1', embedded: 'no' });
     expect(answer.status).toBe(400);
     expect(mocks.setCourseLinkEmbedded).not.toHaveBeenCalled();
+  });
+
+  it('switches gradebook sync, in the gated classroom, for the actor', async () => {
+    const answer = await post('setGradebookSync', {
+      course_link_id: 'l1',
+      gradebook_sync: true,
+      classroom_id: 'class-y',
+    });
+    expect(answer.body).toEqual({
+      success: 'Gradebook sync on',
+      action: 'save-lti-gradebook-sync',
+    });
+    expect(mocks.setCourseLinkGradebookSync).toHaveBeenCalledWith({
+      linkId: 'l1',
+      classroomId: 'class-x',
+      on: true,
+      actor: actor('web:settings.lti.gradebook_sync'),
+    });
+  });
+
+  it('refuses a gradebook sync switch that is not a boolean, and answers a non-Canvas link with its sentence', async () => {
+    const bad = await post('setGradebookSync', { course_link_id: 'l1', gradebook_sync: 1 });
+    expect(bad.status).toBe(400);
+    expect(mocks.setCourseLinkGradebookSync).not.toHaveBeenCalled();
+
+    mocks.setCourseLinkGradebookSync.mockRejectedValueOnce(new LtiGradebookRefusal('not_canvas'));
+    const coursera = await post('setGradebookSync', { course_link_id: 'l1', gradebook_sync: true });
+    expect(coursera.status).toBe(400);
+    expect(coursera.body.error).toBe(new LtiGradebookRefusal('not_canvas').message);
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
+  });
+
+  it('answers a gradebook sync switch on X’s link like a missing one, recorded as other_classroom', async () => {
+    mocks.requireClassroomAdmin.mockResolvedValue(gate({}, { id: 'class-y', slug: 'y' }));
+    mocks.setCourseLinkGradebookSync.mockRejectedValueOnce(
+      new LtiGradebookRefusal('not_found', { foreign: true })
+    );
+    const foreign = await post('setGradebookSync', {
+      course_link_id: 'link-of-x',
+      gradebook_sync: true,
+    });
+    mocks.setCourseLinkGradebookSync.mockRejectedValueOnce(new LtiGradebookRefusal('not_found'));
+    const missing = await post('setGradebookSync', {
+      course_link_id: 'no-such-link',
+      gradebook_sync: true,
+    });
+    expect(foreign).toEqual(missing);
+    expect(foreign.status).toBe(404);
+    expect(mocks.recordRefusal).toHaveBeenCalledTimes(1);
+    expect(mocks.recordRefusal.mock.calls[0][2]).toEqual({
+      tool: 'web:admin.settings.lti',
+      reason: 'other_classroom',
+    });
   });
 
   it('answers the owner of Y about X’s link like a missing one, recorded as other_classroom', async () => {

@@ -332,11 +332,12 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.settings.website#removeCustomDomain': 'service:site.clearCustomDomain',
   'admin.$class.settings.danger-zone#removeClassroom': 'service:classroom.deleteById',
   // The LTI service writes the LTI_CONNECTION row for the actor: a created
-  // install, an unbind, an embedded switch that changed.
+  // install, an unbind, an embedded or gradebook sync switch that changed.
   'admin.$class.settings.lti#register': 'service:lti.registerInstall',
   'admin.$class.settings.lti#withdraw': 'service:lti.withdrawInstall',
   'admin.$class.settings.lti#unbind': 'service:lti.unbindCourseLink',
   'admin.$class.settings.lti#setEmbedded': 'service:lti.setCourseLinkEmbedded',
+  'admin.$class.settings.lti#setGradebookSync': 'service:ltiGradebook.setCourseLinkGradebookSync',
   // The LMS's own requests, before anyone is known: login sends the browser
   // to the platform, launch verifies its id_token and stores a one-time
   // ticket. What the launch then decides is recorded where it is decided.

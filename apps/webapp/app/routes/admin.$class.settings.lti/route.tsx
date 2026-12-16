@@ -4,7 +4,9 @@
  * ID their LMS gave Classmoji (an install), withdraw an install of theirs
  * that is still waiting for its first launch, see their installs and this
  * class's course links with their state, unbind a course and switch its
- * embedded reader, and copy the URLs the LMS asks for.
+ * embedded reader and (Canvas) its gradebook sync, and copy the URLs the LMS
+ * asks for. The roster and grade sync themselves are on Gradebook → LMS
+ * (`admin.$class.grades_.lms`).
  *
  * WHO: the OWNER (`requireClassroomAdmin`), then the one LTI rule both this
  * screen and the MCP's `lti_*` tools read, `ltiSetupRefusal`:
@@ -30,6 +32,7 @@ import { useState } from 'react';
 import { data, useParams } from 'react-router';
 import { App, Input, Select, Switch } from 'antd';
 import * as lti from '@classmoji/services/lti';
+import * as ltiGradebook from '@classmoji/services/lti-gradebook';
 import { Button, Pill, type PillHue } from '@classmoji/ui-components';
 import { clientIpHeader } from '@classmoji/utils';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
@@ -133,7 +136,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
   /** A refusal of the service, answered with its sentence; another error is thrown on. */
   const refused = async (error: unknown, action: string) => {
-    if (!(error instanceof lti.LtiRefusal)) throw error;
+    if (!(error instanceof lti.LtiRefusal) && !(error instanceof ltiGradebook.LtiGradebookRefusal)) {
+      throw error;
+    }
     if (error.code === 'not_found') {
       // A course link of another classroom is answered exactly like a missing one.
       if (error.foreign) {
@@ -237,6 +242,33 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         };
       } catch (error: unknown) {
         return refused(error, ActionTypes.SAVE_LTI_EMBEDDED);
+      }
+    },
+
+    async setGradebookSync() {
+      const linkId = text(body.course_link_id);
+      if (!linkId || typeof body.gradebook_sync !== 'boolean') {
+        return data(
+          {
+            error: 'Name a course link and the setting.',
+            action: ActionTypes.SAVE_LTI_GRADEBOOK_SYNC,
+          },
+          { status: 400 }
+        );
+      }
+      try {
+        await ltiGradebook.setCourseLinkGradebookSync({
+          linkId,
+          classroomId: classroom.id,
+          on: body.gradebook_sync,
+          actor: await auditActor(request, gate, 'web:settings.lti.gradebook_sync'),
+        });
+        return {
+          success: body.gradebook_sync ? 'Gradebook sync on' : 'Gradebook sync off',
+          action: ActionTypes.SAVE_LTI_GRADEBOOK_SYNC,
+        };
+      } catch (error: unknown) {
+        return refused(error, ActionTypes.SAVE_LTI_GRADEBOOK_SYNC);
       }
     },
   });
@@ -519,6 +551,7 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
                   <th className="py-2 pr-4 font-medium">Learner accounts</th>
                   <th className="py-2 pr-4 font-medium">State</th>
                   <th className="py-2 pr-4 font-medium">Embedded reader</th>
+                  <th className="py-2 pr-4 font-medium">Gradebook sync</th>
                   <th className="py-2 font-medium" aria-label="Actions" />
                 </tr>
               </thead>
@@ -544,6 +577,24 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
                         }
                       />
                     </td>
+                    <td className="py-2 pr-4">
+                      {link.platform.kind === 'canvas' ? (
+                        <Switch
+                          size="small"
+                          checked={link.gradebook_sync}
+                          disabled={!writable}
+                          aria-label="Gradebook sync"
+                          onChange={checked =>
+                            submit('setGradebookSync', {
+                              course_link_id: link.id,
+                              gradebook_sync: checked,
+                            })
+                          }
+                        />
+                      ) : (
+                        <span className="text-ink-4">Canvas only</span>
+                      )}
+                    </td>
                     <td className="py-2 text-right">
                       <Button
                         variant="danger"
@@ -561,7 +612,9 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
         )}
         <p className="mt-3 text-xs text-ink-3">
           With the embedded reader on, each LMS item opens its page or quiz without
-          Classmoji&rsquo;s navigation.
+          Classmoji&rsquo;s navigation. With gradebook sync on, Classmoji reads the Canvas
+          course&rsquo;s roster and keeps a column per published assignment in its gradebook:
+          see Gradebook &rarr; LMS.
         </p>
       </SettingSection>
     </div>
