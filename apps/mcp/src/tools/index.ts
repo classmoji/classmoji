@@ -24,6 +24,12 @@ import {
   ltiInstallWithdrawTool,
   ltiPairingUndoTool,
 } from './lti.ts';
+import {
+  ltiCourseSyncTool,
+  ltiGradeSyncStatusTool,
+  ltiRosterListTool,
+  ltiRosterMatchTool,
+} from './ltiGradebook.ts';
 import { feedbackReadTool, feedbackWriteTool, feedbackDeleteTool } from './feedback.ts';
 import { readTools } from './reads.ts';
 import { gradeAddTool, gradeRemoveTool, gradeRemoveAllTool } from './grades.ts';
@@ -183,6 +189,10 @@ export function registerAllTools(): void {
   registerToolDefinition(ltiCourseUnbindTool);
   registerToolDefinition(ltiCourseLinkUpdateTool);
   registerToolDefinition(ltiPairingUndoTool);
+  registerToolDefinition(ltiRosterListTool);
+  registerToolDefinition(ltiGradeSyncStatusTool);
+  registerToolDefinition(ltiRosterMatchTool);
+  registerToolDefinition(ltiCourseSyncTool);
 
   // The platform-wide feedback board (/feedback): any signed-in user, no
   // classroom (roles: null). No audit rows, by decision: the webapp writes

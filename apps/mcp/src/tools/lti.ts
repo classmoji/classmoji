@@ -4,7 +4,8 @@
  * installs and this classroom's course links, `lti_install_register` registers
  * a client ID + deployment ID, `lti_install_withdraw` withdraws one still
  * waiting for its first launch, `lti_course_unbind` unlinks a course and
- * `lti_course_link_update` switches its embedded reader. `lti_pairing_undo`
+ * `lti_course_link_update` switches its embedded reader and (Canvas) its
+ * gradebook sync (the roster tools: `ltiGradebook.ts`). `lti_pairing_undo`
  * undoes a student's LMS link in a Classmoji-accounts class (the web's
  * "Undo LMS link" and "Undo and remove" on the Students page).
  *
@@ -39,6 +40,7 @@ import {
   unbindCourseLink,
   withdrawInstall,
 } from '@classmoji/services/lti';
+import { setCourseLinkGradebookSync } from '@classmoji/services/lti-gradebook';
 import { LtiPairingRefusal, undoPairing } from '@classmoji/services/lti-pairing';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { z } from 'zod';
@@ -46,6 +48,7 @@ import type { ClassroomContext } from '../authz/classroomContext.ts';
 import { noteServiceAudit, serviceActor } from '../mcp/audit.ts';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
+import { gradebookToolError } from './ltiGradebook.ts';
 import { OWNER_ONLY, ok, refuseAgentOrViewAs, requireClassroomCtx } from './shared.ts';
 
 const NOT_OPEN =
@@ -273,37 +276,76 @@ export const ltiCourseUnbindTool: ToolDefinition<{ classroom: string; course_lin
 interface LinkUpdateArgs {
   classroom: string;
   course_link_id: string;
-  embedded: boolean;
+  embedded?: boolean;
+  gradebook_sync?: boolean;
 }
 
 export const ltiCourseLinkUpdateTool: ToolDefinition<LinkUpdateArgs> = {
   name: 'lti_course_link_update',
   title: 'Update an LMS course link',
   description:
-    "Switches a linked LMS course's embedded reader in a class you own: on, each LMS item " +
-    "opens its page or quiz without Classmoji's navigation. changed: false when it was " +
-    'already set. Owner only.',
+    "Switches a linked LMS course's settings in a class you own. embedded: each LMS item " +
+    "opens its page or quiz without Classmoji's navigation. gradebook_sync (Canvas only): " +
+    "Classmoji makes a column in the course's gradebook for each published repository and " +
+    'quiz assignment no learner launched there, and sends matched students their scores ' +
+    '(lti_roster_list); the LMS keeps those columns and their scores when it is turned off. ' +
+    'Give at least one. changed: false when it was already set. Owner only.',
   scope: 'write',
   roles: OWNER_ONLY,
-  annotations: { destructive: false, idempotent: true, openWorld: false },
+  // Gradebook sync makes columns in the LMS that Classmoji never deletes.
+  annotations: { destructive: true, idempotent: true, openWorld: true },
   inputSchema: {
     classroom: classroomArg,
     course_link_id: linkIdArg,
-    embedded: z.boolean().describe('Whether LMS items open without Classmoji navigation'),
+    embedded: z
+      .boolean()
+      .optional()
+      .describe('Whether LMS items open without Classmoji navigation'),
+    gradebook_sync: z
+      .boolean()
+      .optional()
+      .describe("Whether Classmoji keeps columns in the Canvas course's gradebook"),
   },
   handler: async (args, ctx) => {
     const classroom = ltiClassroom(ctx);
+    if (args.embedded === undefined && args.gradebook_sync === undefined) {
+      throw new ToolError(
+        'invalid_params',
+        'Give embedded, gradebook_sync or both.',
+        'NOTHING_TO_UPDATE'
+      );
+    }
+    const actor = serviceActor(ctx, 'lti_course_link_update');
+    let changed = false;
     try {
-      const { changed, audit } = await setCourseLinkEmbedded({
-        linkId: args.course_link_id,
-        classroomId: classroom.classroomId,
-        embedded: args.embedded,
-        actor: serviceActor(ctx, 'lti_course_link_update'),
+      if (args.embedded !== undefined) {
+        const result = await setCourseLinkEmbedded({
+          linkId: args.course_link_id,
+          classroomId: classroom.classroomId,
+          embedded: args.embedded,
+          actor,
+        });
+        noteServiceAudit(ctx, result.audit);
+        changed ||= result.changed;
+      }
+      if (args.gradebook_sync !== undefined) {
+        const result = await setCourseLinkGradebookSync({
+          linkId: args.course_link_id,
+          classroomId: classroom.classroomId,
+          on: args.gradebook_sync,
+          actor,
+        });
+        noteServiceAudit(ctx, result.audit);
+        changed ||= result.changed;
+      }
+      return ok({
+        course_link_id: args.course_link_id,
+        ...(args.embedded !== undefined ? { embedded: args.embedded } : {}),
+        ...(args.gradebook_sync !== undefined ? { gradebook_sync: args.gradebook_sync } : {}),
+        changed,
       });
-      noteServiceAudit(ctx, audit);
-      return ok({ course_link_id: args.course_link_id, embedded: args.embedded, changed });
     } catch (error) {
-      throw asToolError(error);
+      throw gradebookToolError(asToolError(error));
     }
   },
 };

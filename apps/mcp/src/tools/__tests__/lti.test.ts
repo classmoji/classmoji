@@ -35,8 +35,19 @@ const mocks = vi.hoisted(() => ({
   withdrawInstall: vi.fn(),
   unbindCourseLink: vi.fn(),
   setCourseLinkEmbedded: vi.fn(),
+  setCourseLinkGradebookSync: vi.fn(),
   undoPairing: vi.fn(),
 }));
+
+vi.mock('@classmoji/services/lti-gradebook', async () => {
+  const real = await vi.importActual<typeof import('@classmoji/services/lti-gradebook')>(
+    '@classmoji/services/lti-gradebook'
+  );
+  return {
+    ...real,
+    setCourseLinkGradebookSync: (...a: unknown[]) => mocks.setCourseLinkGradebookSync(...a),
+  };
+});
 
 vi.mock('@classmoji/database', async () =>
   (await import('../../__tests__/prismaSchemaStub.ts')).databaseModuleMock()
@@ -219,6 +230,11 @@ beforeEach(() => {
     changed: true,
     audit: { written: 1, missed: 0 },
   });
+  mocks.setCourseLinkGradebookSync.mockResolvedValue({
+    changed: true,
+    started: true,
+    audit: { written: 1, missed: 0 },
+  });
   mocks.undoPairing.mockResolvedValue({
     keys: 1,
     endedSessions: 1,
@@ -278,6 +294,7 @@ const serviceCalls = () =>
   mocks.withdrawInstall.mock.calls.length +
   mocks.unbindCourseLink.mock.calls.length +
   mocks.setCourseLinkEmbedded.mock.calls.length +
+  mocks.setCourseLinkGradebookSync.mock.calls.length +
   mocks.undoPairing.mock.calls.length;
 
 const actor = (tool: string) => ({
@@ -398,8 +415,9 @@ describe('the gate', () => {
     });
     expect(toolAnnotations(ltiCourseLinkUpdateTool as never)).toMatchObject({
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: true,
+      openWorldHint: true,
     });
     expect(toolAnnotations(ltiPairingUndoTool as never)).toMatchObject({
       readOnlyHint: false,
@@ -579,6 +597,44 @@ describe('the tools', () => {
       actor: actor('lti_course_link_update'),
     });
     expect(json).toEqual({ course_link_id: 'link-x', embedded: false, changed: true });
+    expect(mocks.setCourseLinkGradebookSync).not.toHaveBeenCalled();
+  });
+
+  it('switches gradebook sync, for the caller; refuses a call that names neither switch', async () => {
+    const { isError, json } = await call(viewer(ADMIN_OWNER), 'lti_course_link_update', {
+      classroom: 'org/x',
+      course_link_id: 'link-x',
+      gradebook_sync: true,
+    });
+    expect(isError).toBeFalsy();
+    expect(mocks.setCourseLinkGradebookSync).toHaveBeenCalledWith({
+      linkId: 'link-x',
+      classroomId: 'class-x',
+      on: true,
+      actor: actor('lti_course_link_update'),
+    });
+    expect(mocks.setCourseLinkEmbedded).not.toHaveBeenCalled();
+    expect(json).toEqual({ course_link_id: 'link-x', gradebook_sync: true, changed: true });
+
+    const neither = await call(viewer(ADMIN_OWNER), 'lti_course_link_update', {
+      classroom: 'org/x',
+      course_link_id: 'link-x',
+    });
+    expect(neither.json).toMatchObject({ error: 'invalid_params', code: 'NOTHING_TO_UPDATE' });
+  });
+
+  it('a gradebook switch on a link of another classroom answers as missing, recorded as other_classroom', async () => {
+    const { LtiGradebookRefusal } = await import('@classmoji/services/lti-gradebook');
+    mocks.setCourseLinkGradebookSync.mockRejectedValueOnce(
+      new LtiGradebookRefusal('not_found', { foreign: true })
+    );
+    const { json } = await call(viewer(ADMIN_OWNER), 'lti_course_link_update', {
+      classroom: 'org/y',
+      course_link_id: 'link-x',
+      gradebook_sync: false,
+    });
+    expect(json).toMatchObject({ error: 'not_found' });
+    expect(refusals().map(r => r.data?.reason)).toEqual(['other_classroom']);
   });
 
   it('answers the owner of Y about X’s link like a missing one, recorded as other_classroom', async () => {

@@ -398,7 +398,9 @@ export const ASK_MOJI_TOOL_PREFIX = 'ask_moji_';
  * tools (`classroom_create_options`, `classroom_create`) and its import job's
  * (`import_job_get`, `import_job_retry`) act on the person's account and
  * classes as a whole; the LTI setup tools (`lti_*`) register installs and
- * unlink courses in the owner's name, and `roster_block_lift` lets a removed
+ * unlink courses in the owner's name, and the LMS roster tools read and match
+ * people's LMS identities (`lti_roster_*`, `lti_grade_sync_status`,
+ * `lti_course_sync`); `roster_block_lift` lets a removed
  * student back in, the owner's own decision. All of them also refuse in their
  * handlers (`refuseAgentOrViewAs`).
  */
@@ -412,6 +414,10 @@ export const ASK_MOJI_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'lti_install_register',
   'lti_install_withdraw',
   'lti_course_unbind',
+  'lti_roster_list',
+  'lti_roster_match',
+  'lti_course_sync',
+  'lti_grade_sync_status',
   'lti_course_link_update',
   'lti_pairing_undo',
   'roster_block_lift',

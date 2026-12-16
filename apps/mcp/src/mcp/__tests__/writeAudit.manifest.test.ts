@@ -111,9 +111,12 @@ const WRITES: Record<string, Entry> = {
   lti_pairing_undo: { kind: 'service', fn: 'undoPairing', actor: 'serviceActor' },
   lti_course_link_update: {
     kind: 'service',
-    fn: 'setCourseLinkEmbedded',
+    fn: ['setCourseLinkEmbedded', 'setCourseLinkGradebookSync'],
     actor: 'serviceActor',
   },
+  // ── LMS gradebook sync: the gradebook service writes the LTI_ROSTER row ──
+  lti_roster_match: { kind: 'service', fn: 'matchRosterMember', actor: 'serviceActor' },
+  lti_course_sync: { kind: 'service', fn: 'requestCourseSync', actor: 'serviceActor' },
   // A submission: token.purchaseExtensionHours; a quiz: the same row from
   // token.purchaseQuizExtensionHours (pinned by extensions.test.ts).
   extension_purchase: {
