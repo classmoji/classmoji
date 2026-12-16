@@ -5,9 +5,10 @@
  *  - the sign-in from the link screen, the provider's callback, and the
  *    session it makes, stamped as the state's link session; then the code,
  *    the confirm and the class;
- *  - a callback in a browser whose cookie holds no link state makes no
- *    session;
- *  - a provider account that belongs to no one makes no new account there.
+ *  - a callback in a browser whose cookie holds no link state is refused
+ *    (the link has expired) and makes no session;
+ *  - a provider account that belongs to no one is refused (no account uses
+ *    this sign-in) and makes no new account there.
  *
  *   DATABASE_URL=postgresql://…@localhost:5432/<scratch> npx vitest run src/__tests__/ltiLinkProvider.integration.test.ts
  */
@@ -81,6 +82,7 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
   const h = makeHarness(keysByUrl);
   const { db } = await h.m();
   const ltiLink = await import('@classmoji/services/lti-link');
+  const hooks = await import('../lti/linkHooks.ts');
 
   let owner: { id: string };
   let install: FakeInstall;
@@ -212,7 +214,14 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
     profiles.github = { ...profiles.github, id, login, email: user.email! };
     const { jar, stateId } = await linkScreen();
     // The link cookie gone before the callback (another browser, or cleared).
-    await signInWith('github', jar, stateId, () => jar.set('classmoji.lti_link', ''));
+    const callback = await signInWith('github', jar, stateId, () =>
+      jar.set('classmoji.lti_link', '')
+    );
+    // Refused where it lands: no redirect onward and no session cookie.
+    expect(callback.status).toBe(403);
+    expect(where(callback)).toBe('');
+    expect(await json(callback)).toMatchObject({ message: hooks.LINK_EXPIRED_MESSAGE });
+    expect(jar.sessionToken()).toBeNull();
     expect(await db.session.count({ where: { user_id: user.id } })).toBe(0);
   });
 
@@ -221,7 +230,11 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
     const email = `nobody-${randomBytes(3).toString('hex')}@example.test`;
     profiles.github = { ...profiles.github, id, login: `nobody-${id}`, email };
     const { jar, stateId } = await linkScreen();
-    await signInWith('github', jar, stateId);
+    const callback = await signInWith('github', jar, stateId);
+    expect(callback.status).toBe(403);
+    expect(where(callback)).toBe('');
+    expect(await json(callback)).toMatchObject({ message: hooks.LINK_NO_SIGN_UP_MESSAGE });
+    expect(jar.sessionToken()).toBeNull();
     expect(await db.user.count({ where: { email } })).toBe(0);
     expect(
       await db.account.count({ where: { provider_id: 'github', account_id: String(id) } })
