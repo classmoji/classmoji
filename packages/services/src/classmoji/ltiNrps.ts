@@ -3,11 +3,12 @@
  * v2): the members of the course's `context_memberships_url`, page by page
  * (`Link: rel="next"`), with a token for the roster scope. Through `ltiFetch`
  * like every call to an LMS (`readPages` in `ltiAgs.ts`): public https only,
- * no redirects, 1 MB a page, at most `LTI_PAGE_LIMIT` pages, a bearer only to
- * the install's API origin.
+ * no redirects, 1 MB a page, at most `LTI_PAGE_LIMIT` pages and
+ * `ROSTER_READ_MAX_BYTES` in all, a bearer only to the install's API origin.
  *
- * Each member is checked and capped: one with no `user_id`, or one longer
- * than its column, is left out and makes the read incomplete (a complete read
+ * Each member is checked and capped (control characters taken out of its
+ * text): one with no `user_id`, or one longer than its column, is left out
+ * and makes the read incomplete (a complete read
  * is what a drop is decided from). Canvas sends the name and email only at
  * the tool's privacy levels that allow them; a member without them has none.
  * Nothing here is logged.
@@ -36,9 +37,18 @@ export interface RosterEntry {
   active: boolean;
 }
 
+/** Most bytes one roster read takes, over all its pages; past it the read is incomplete. */
+export const ROSTER_READ_MAX_BYTES = 16 * 1024 * 1024;
+
+/** C0 and C1 control characters (NUL included) and DEL. */
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
+// eslint-disable-next-line no-control-regex
+const HAS_CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
 const capped = (value: unknown, max: number): string | null => {
   if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
+  const trimmed = value.replace(CONTROL, '').trim();
   return trimmed && trimmed.length <= max ? trimmed : null;
 };
 
@@ -46,6 +56,8 @@ const capped = (value: unknown, max: number): string | null => {
 export function readMember(value: unknown): RosterEntry | null {
   if (!value || typeof value !== 'object') return null;
   const member = value as Record<string, unknown>;
+  // An id is used as sent, so one holding a control character is not read.
+  if (typeof member.user_id !== 'string' || HAS_CONTROL.test(member.user_id)) return null;
   const lmsUserId = capped(member.user_id, 255);
   if (!lmsUserId) return null;
   const given = capped(member.given_name, 100);
@@ -59,7 +71,9 @@ export function readMember(value: unknown): RosterEntry | null {
     email: email && email.includes('@') ? email : null,
     roles: Array.isArray(member.roles)
       ? member.roles
-          .filter((r): r is string => typeof r === 'string' && r.length <= 200)
+          .filter(
+            (r): r is string => typeof r === 'string' && r.length <= 200 && !HAS_CONTROL.test(r)
+          )
           .slice(0, 20)
           // Sorted, so an LMS listing them in another order changes nothing.
           .sort()
@@ -96,6 +110,7 @@ export async function readMemberships(
       scope: NRPS_SCOPE,
       accept: MEMBERSHIP_TYPE,
       prefix: 'roster',
+      maxTotalBytes: ROSTER_READ_MAX_BYTES,
     },
     options
   );

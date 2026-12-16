@@ -383,10 +383,11 @@ function callError(prefix: string, error: unknown): unknown {
 
 /**
  * Every page of a paged service read (`Link: rel="next"`), each with a bearer
- * for `scope`: at most `LTI_PAGE_LIMIT` pages of at most `LTI_PAGE_MAX_BYTES`.
- * A next page off the API origin is refused (`ltiFetch` sends no bearer
- * there). `complete` is false when pages were left unread at the limit.
- * A 401 drops the cached token and asks once more.
+ * for `scope`: at most `maxPages` (`LTI_PAGE_LIMIT`) pages of at most
+ * `LTI_PAGE_MAX_BYTES`, and no page once `maxTotalBytes` have been read. A
+ * next page off the API origin is refused (`ltiFetch` sends no bearer there).
+ * `complete` is false when pages were left unread at a limit. A 401 drops the
+ * cached token and asks once more.
  */
 export async function readPages(
   {
@@ -396,6 +397,8 @@ export async function readPages(
     scope,
     accept,
     prefix,
+    maxPages = LTI_PAGE_LIMIT,
+    maxTotalBytes = Infinity,
   }: {
     install: AgsInstall;
     apiOrigin: string;
@@ -404,13 +407,16 @@ export async function readPages(
     accept: string;
     /** The error codes' prefix (`roster`, `lineitems`). */
     prefix: string;
+    maxPages?: number;
+    maxTotalBytes?: number;
   },
   options: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
 ): Promise<{ pages: unknown[]; complete: boolean }> {
   const pages: unknown[] = [];
   let next: string | null = url;
   let retried = false;
-  while (next && pages.length < LTI_PAGE_LIMIT) {
+  let bytes = 0;
+  while (next && pages.length < Math.min(maxPages, LTI_PAGE_LIMIT) && bytes < maxTotalBytes) {
     const token = await serviceToken(install, { ...options, scope });
     let response;
     try {
@@ -428,6 +434,7 @@ export async function readPages(
       }
       throw callError(prefix, error);
     }
+    bytes += Buffer.byteLength(response.body);
     try {
       pages.push(JSON.parse(response.body));
     } catch {
@@ -462,8 +469,9 @@ const asLineItem = (value: unknown): LineItem | null => {
 
 /**
  * The course's line item made for `resourceId` with `tag` (AGS's `resource_id`
- * and `tag` filters; each answer checked again here), whose URL is on the API
- * origin; null when there is none.
+ * and `tag` filters, which a platform must support; each answer checked again
+ * here), whose URL is on the API origin; null when there is none. Only the
+ * first page is read: a filtered answer holds at most the one item.
  */
 export async function findLineItem(
   {
@@ -472,7 +480,13 @@ export async function findLineItem(
     lineitemsUrl,
     resourceId,
     tag,
-  }: { install: AgsInstall; apiOrigin: string; lineitemsUrl: string; resourceId: string; tag: string },
+  }: {
+    install: AgsInstall;
+    apiOrigin: string;
+    lineitemsUrl: string;
+    resourceId: string;
+    tag: string;
+  },
   options: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
 ): Promise<string | null> {
   let url: URL;
@@ -491,6 +505,7 @@ export async function findLineItem(
       scope: AGS_LINEITEM_SCOPE,
       accept: LINEITEM_CONTAINER_TYPE,
       prefix: 'lineitems',
+      maxPages: 1,
     },
     options
   );
@@ -498,7 +513,12 @@ export async function findLineItem(
     if (!Array.isArray(page)) continue;
     for (const raw of page) {
       const item = asLineItem(raw);
-      if (item && item.resourceId === resourceId && item.tag === tag && onOrigin(item.id, apiOrigin)) {
+      if (
+        item &&
+        item.resourceId === resourceId &&
+        item.tag === tag &&
+        onOrigin(item.id, apiOrigin)
+      ) {
         return item.id;
       }
     }
@@ -574,6 +594,43 @@ export async function createLineItem(
       throw new AgsError('lineitem_off_origin', { retry: false });
     }
     return item.id;
+  }
+  throw new AgsError('lineitem_unauthorized', { status: 401, retry: true });
+}
+
+/**
+ * Whether a line item is still in the LMS: a read of it answers it (true) or
+ * a 404 (false). Any other refusal or failure throws its `AgsError`, so only
+ * the LMS's own "not found" ever marks a column gone.
+ */
+export async function lineItemExists(
+  {
+    install,
+    apiOrigin,
+    lineitemUrl,
+  }: { install: AgsInstall; apiOrigin: string; lineitemUrl: string },
+  options: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
+): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await serviceToken(install, { ...options, scope: AGS_LINEITEM_SCOPE });
+    try {
+      await ltiFetch(lineitemUrl, {
+        headers: { accept: LINEITEM_TYPE },
+        bearer: { token, origin: apiOrigin },
+        maxBytes: LINEITEM_MAX_BYTES,
+        ...(options.__testOnly ? { __testOnly: options.__testOnly } : {}),
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof LtiFetchError && error.status === 401 && attempt === 0) {
+        clearTokenCache(install.id);
+        continue;
+      }
+      if (error instanceof LtiFetchError && error.code === 'HTTP_ERROR' && error.status === 404) {
+        return false;
+      }
+      throw callError('lineitem', error);
+    }
   }
   throw new AgsError('lineitem_unauthorized', { status: 401, retry: true });
 }
