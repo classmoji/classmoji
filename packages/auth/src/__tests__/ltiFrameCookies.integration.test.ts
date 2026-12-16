@@ -191,7 +191,8 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
     await db.user.deleteMany({ where: { id: { in: [ids.owner, ids.admin, ...learnerIds] } } });
   });
 
-  async function launch(jar: Jar) {
+  /** A whole learner launch; `headers` go on every request, `seen` collects each response. */
+  async function launch(jar: Jar, headers: Record<string, string> = {}, seen: Response[] = []) {
     const url = new URL(`${WEBAPP}/lti/login`);
     url.search = new URLSearchParams({
       iss: ISS,
@@ -199,8 +200,9 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
       client_id: CLIENT_ID,
     }).toString();
     const started = jar.take(
-      await handleLtiLogin(new Request(url, { headers: { cookie: jar.header() } }))
+      await handleLtiLogin(new Request(url, { headers: { cookie: jar.header(), ...headers } }))
     );
+    seen.push(started);
     const location = new URL(started.headers.get('location')!);
     const state = location.searchParams.get('state')!;
     const nonce = location.searchParams.get('nonce')!;
@@ -228,17 +230,48 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
       await handleLtiLaunch(
         new Request(`${WEBAPP}/lti/launch`, {
           method: 'POST',
-          headers: { cookie: jar.header(), 'content-type': 'application/x-www-form-urlencoded' },
+          headers: {
+            cookie: jar.header(),
+            'content-type': 'application/x-www-form-urlencoded',
+            ...headers,
+          },
           body: new URLSearchParams({ id_token: token, state }).toString(),
         })
       )
     );
+    seen.push(launched);
     const next = launched.headers.get('location')!;
     expect(next.startsWith('/api/auth/lti/continue')).toBe(true);
-    return jar.take(
-      await auth.handler(new Request(`${WEBAPP}${next}`, { headers: { cookie: jar.header() } }))
+    const done = jar.take(
+      await auth.handler(
+        new Request(`${WEBAPP}${next}`, { headers: { cookie: jar.header(), ...headers } })
+      )
     );
+    seen.push(done);
+    return done;
   }
+
+  it('inside the LMS frame every launch cookie is Partitioned; in a new tab none is', async () => {
+    const framed: Response[] = [];
+    const done = await launch(new Jar(), { 'sec-fetch-dest': 'iframe' }, framed);
+    expect(done.status).toBe(302);
+    const [login, posted] = framed;
+    const crossSitePartitioned = (entry: string | undefined) =>
+      Boolean(entry && /; SameSite=None/.test(entry) && /; Secure/.test(entry) && /; Partitioned/.test(entry));
+    const state = login!.headers.getSetCookie().filter(entry => !/;\s*max-age=0/i.test(entry));
+    expect(state).toHaveLength(1);
+    expect(crossSitePartitioned(state[0])).toBe(true);
+    expect(crossSitePartitioned(written(posted!, 'lti_ticket')[0])).toBe(true);
+    for (const stem of ['session_token', 'dont_remember']) {
+      expect(crossSitePartitioned(written(done, stem)[0]), stem).toBe(true);
+    }
+
+    const tab: Response[] = [];
+    await launch(new Jar(), {}, tab);
+    const all = tab.flatMap(response => response.headers.getSetCookie());
+    expect(all.length).toBeGreaterThan(0);
+    expect(all.filter(entry => /Partitioned/i.test(entry))).toEqual([]);
+  });
 
   async function signIn(jar: Jar, email: string) {
     return jar.take(
