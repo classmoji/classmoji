@@ -735,6 +735,18 @@ wire a picker into the Tweaks panel.
   full bg/border/text copies plus 1 separate bare-text occurrence, all
   already converted — the work was complete, only the description's
   count was off.
+- **Found after PR #1231 opened, 2026-12-16, not yet fixed**: the "334
+  files" literal-color scope note (Section G's framing) was never actually
+  closed, only its *sequenced branches* were — PR #1226's own body always
+  scoped the webapp gray/stone work to two narrow slices (the 9 dominant
+  pairings, and files with zero `dark:` pair at all), explicitly leaving
+  "the remaining ~100 files... not each individually screenshot-checked."
+  Re-measured, 2026-12-16: 109 webapp files / 442 occurrences of literal
+  `gray`/`stone`/`neutral`/`slate` utility classes remain, plus 33 still-
+  literal `isDarkMode` branches in the quiz-chat subsystem. Real,
+  acknowledged-by-its-own-PR remaining work, not a false alarm. Full
+  counts, the already-decided exceptions not to re-litigate, and how to
+  pick it up: `docs/plans/2026-12-16-color-theme-residual-handoff.md`.
 
 ## Verification performed this branch
 
