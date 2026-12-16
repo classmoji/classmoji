@@ -426,8 +426,8 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
           >
             {title}
           </RowTitleLink>
-          {/* `text-ink-3`, not `text-gray-400`: the slug has to stay legible on
-              the dark card too, and a fixed grey is only ever tuned for one of
+          {/* `text-ink-3`, not a literal gray: the slug has to stay legible on
+              the dark card too, and a fixed shade is only ever tuned for one of
               the two themes. */}
           <span className="text-xs text-ink-3 truncate">/{record.slug}</span>
         </div>
