@@ -2,8 +2,9 @@
  * Gradebook → LMS: the class's LMS course links, the LMS roster with each
  * learner's match to a student, and each grade target's sync state (the last
  * score sent and when, and any score the LMS refused, "Unpublished in Canvas"
- * when Canvas said so, the platform's name for another LMS) with the columns
- * removed in Canvas. Staff confirm a
+ * when Canvas said so and "Removed in Canvas" for a launched item the LMS
+ * removed, the platform's name for another LMS) with the columns removed in
+ * Canvas. Staff confirm a
  * proposed match, pick a student, undo a match, ask for a course sync now and
  * have a removed column made again.
  *

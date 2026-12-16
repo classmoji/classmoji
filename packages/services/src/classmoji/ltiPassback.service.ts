@@ -30,9 +30,10 @@
  * other than 401 and 403, `refusesScore`) is stored on the target for staff
  * to see, and the daily reconcile run sends it again; an auth or permission
  * answer is not stored. A 404 whose line item a read answers 404 too means
- * the LMS removed it: a column is marked gone, a launch target's refusal is
- * stored as `gone`, and nothing is sent to either again (`column_gone`,
- * `line_item_gone`) until a relaunch names a line item again.
+ * the LMS removed it, and nothing is sent to it: a column is marked gone
+ * (`column_gone`) until a course sync finds it again or staff have it made
+ * again; a launch target's refusal is stored as `gone` (`line_item_gone`)
+ * until a launch names a line item again.
  */
 
 import { randomUUID } from 'node:crypto';

@@ -11,7 +11,8 @@
  * failed, throw and are retried; a
  * refusal no retry changes (an auditor who cannot be graded, a gone line
  * item) is logged and dropped; a refusal of the score itself is kept on the
- * target for staff to see, and the reconcile run sends it again. The run writes one
+ * target for staff to see, and the reconcile run sends it again unless the
+ * LMS removed the line item (`line_item_gone`). The run writes one
  * system audit row per score it posted (`syncGradePair`).
  *
  * lti-grade-sync-fanout — queue the sync of every pair a wide change touches
