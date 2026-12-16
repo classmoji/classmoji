@@ -9,7 +9,6 @@ import {
   ReferenceLine,
 } from 'recharts';
 import { useDarkMode } from '~/hooks';
-import theme from '~/config/theme';
 
 export type CommitRecord = {
   sha: string;
@@ -73,8 +72,8 @@ const CommitTimeline = ({ commits, deadline }: CommitTimelineProps) => {
         <AreaChart data={data} margin={{ top: 12, right: 24, left: 0, bottom: 8 }}>
           <defs>
             <linearGradient id="commitTimelineFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={theme.PRIMARY} stopOpacity={0.45} />
-              <stop offset="100%" stopColor={theme.PRIMARY} stopOpacity={0.05} />
+              <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.45} />
+              <stop offset="100%" stopColor="var(--accent)" stopOpacity={0.05} />
             </linearGradient>
           </defs>
           <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? '#374151' : '#f0f0f0'} />
@@ -92,7 +91,7 @@ const CommitTimeline = ({ commits, deadline }: CommitTimelineProps) => {
           <Area
             type="monotone"
             dataKey="count"
-            stroke={theme.PRIMARY}
+            stroke="var(--accent)"
             strokeWidth={2}
             fill="url(#commitTimelineFill)"
           />

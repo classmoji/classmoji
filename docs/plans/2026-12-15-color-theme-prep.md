@@ -116,6 +116,33 @@ after.
    `theme.PRIMARY` from the whole default export. Likely safe to shrink
    drastically in a later pass; flagged, not touched here (bigger than a
    zero-risk delete without re-confirming every import path).
+
+   **Resolved, 2026-12-16**: `theme.ts` deleted outright, not shrunk — a
+   full live-import trace (every named export, not just "is the file
+   imported") found exactly 3 real consumers: `antd.ts`, `antdDark.ts`, and
+   `CommitTimeline.tsx`. `CommitTimeline.tsx`'s `theme.PRIMARY` wasn't a
+   seed color at all (a plain SVG/recharts `stroke`/`stopColor` prop, not
+   fed through antd's ramp derivation) — confirmed live that a bare SVG
+   attribute resolves `var(--accent)` correctly in this browser (three
+   isolated DOM cases: a `stroke` attribute, a `style.stroke`, and a
+   `stop-color` attribute all resolved to the same `rgb(33, 136, 61)`), so
+   it now reads `var(--accent)` directly, dropping the config import
+   entirely. `antd.ts`/`antdDark.ts`'s own `PRIMARY`/`BRAND`/`BRAND_LIGHT`/
+   `BRAND_BG` *do* need to stay literal hex, not `var()` — `colorPrimary`/
+   `colorSuccess` are two more of antd's own ramp-derived "seed" colors
+   (same failure mode as `colorLink`/`colorWarning`/`colorError`/
+   `colorInfo`, already documented in `antd.ts`) — so rather than shrink
+   `theme.ts`, its live subset moved directly into `antd.ts` (the one
+   value, `#21883d`, defined once; `antdDark.ts` imports it from `antd.ts`,
+   the same cross-file pattern `ANTD_V5_BOX_SHADOW_TERTIARY` already used),
+   consolidating onto the one hand-copy site item 2 below already is and
+   already guards. `antdSeedColors.test.ts` extended to cover `colorPrimary`/
+   `colorSuccess` against `tokens.css`'s `--accent` line, the same way it
+   already guarded the other four — closing the one genuine duplication gap
+   this doc flagged without a guard. Verified live (`--ant-color-primary`
+   via `getComputedStyle`, light and dark) and via the extended test suite
+   (14/14 pass): the rendered color is unchanged, confirmed identical
+   before and after on the unmodified code too.
 2. **`antdDark.ts`** (497 lines) hand-copies dozens of `tokens.css`'s dark
    values as literals, many with a comment naming the token they match
    (`'#d9dbe3', // --ink-1 (dark)`). The single largest duplication surface
