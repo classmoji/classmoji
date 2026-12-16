@@ -22,9 +22,11 @@
   /* Colors: alias the shared ink/line/panel scale (packages/ui-components/styles/tokens.css),
      copied under its own names in blocknote-overrides.css, rather than hand-duplicating its
      values a second time here. Each already switches mode along with its own copy, so no
-     separate dark override is needed below. --page-surface (also blocknote-overrides.css) is
-     NOT part of that shared scale -- see its own comment there. */
-  --color-bg-default: var(--page-surface);
+     separate dark override is needed below. There was a --color-bg-default here too, for the
+     same "blend into the page" background page-reader.css/page-sections.css's own elements
+     want -- the same role --page-surface (also blocknote-overrides.css) already serves for the
+     chrome below, so it was retired in favour of --color-page-surface (the @theme block, below)
+     rather than kept as a second name for one thing. */
   --color-bg-subtle: var(--panel-tint);
   --color-border-default: var(--line);
   --color-border-medium: var(--line-strong);
@@ -112,8 +114,11 @@
   --radius-lg: 8px;
 
   /* The page surface (--page-surface, blocknote-overrides.css), exposed as
-     a utility for the chrome that matches it (page/editor backgrounds, a
-     ring meant to blend into the page). */
+     a utility for anything that means to blend into the page: the chrome
+     (page/editor backgrounds, a ring), and the reader's own elements that
+     want the same look (page-reader.css/page-sections.css's `var()` calls
+     -- a nav-grid item's hover, a checklist box's fill, a locked section's
+     stage, the hold-to-unlock button, a badge). One name, not two. */
   --color-page-surface: var(--page-surface);
 
   /* Primary color palette (matching webapp) */
