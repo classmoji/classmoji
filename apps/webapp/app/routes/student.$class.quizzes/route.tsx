@@ -785,7 +785,7 @@ export default function StudentQuizzes({ loaderData }: Route.ComponentProps) {
         okText="Start Quiz"
         okButtonProps={{ disabled: !selectedRepo }}
       >
-        <p className="mb-4 text-gray-600">
+        <p className="mb-4 text-ink-2">
           Select a {terms.repo} to use for testing this code-aware quiz:
         </p>
         {loadingRepos ? (
