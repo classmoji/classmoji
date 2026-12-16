@@ -63,8 +63,13 @@ const CommitTimeline = ({ commits, deadline }: CommitTimelineProps) => {
   const data = bucketCommitsByDay(commits);
   const deadlineDay = deadline ? deadline.slice(0, 10) : null;
 
-  const axisTick = { fontSize: 12, fill: isDarkMode ? '#9ca3af' : '#666' };
-  const axisLine = { stroke: isDarkMode ? '#4b5563' : '#e0e0e0' };
+  const axisTick = { fontSize: 12, fill: 'var(--ink-2)' };
+  // The axis line and grid lines were tuned to different relative
+  // visibility in dark mode (the axis line more prominent than the grid),
+  // so each needs its own token per mode rather than one flat token.
+  const axisLine = { stroke: isDarkMode ? 'var(--line-strong)' : 'var(--line)' };
+  const gridStroke = isDarkMode ? 'var(--line-2)' : 'var(--line)';
+  const tooltipBorder = isDarkMode ? 'var(--line-2)' : 'var(--line)';
 
   return (
     <div style={{ width: '100%', height: 220 }} data-testid="commit-timeline">
@@ -76,17 +81,17 @@ const CommitTimeline = ({ commits, deadline }: CommitTimelineProps) => {
               <stop offset="100%" stopColor="var(--accent)" stopOpacity={0.05} />
             </linearGradient>
           </defs>
-          <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? '#374151' : '#f0f0f0'} />
+          <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
           <XAxis dataKey="day" tick={axisTick} axisLine={axisLine} />
           <YAxis allowDecimals={false} tick={axisTick} axisLine={axisLine} />
           <Tooltip
             contentStyle={{
-              backgroundColor: isDarkMode ? '#111827' : '#ffffff',
-              border: `1px solid ${isDarkMode ? '#374151' : '#e5e7eb'}`,
+              backgroundColor: 'var(--panel)',
+              border: `1px solid ${tooltipBorder}`,
               borderRadius: 8,
-              color: isDarkMode ? '#f3f4f6' : '#111827',
+              color: 'var(--ink-0)',
             }}
-            labelStyle={{ color: isDarkMode ? '#f3f4f6' : '#111827' }}
+            labelStyle={{ color: 'var(--ink-0)' }}
           />
           <Area
             type="monotone"
@@ -98,6 +103,9 @@ const CommitTimeline = ({ commits, deadline }: CommitTimelineProps) => {
           {deadlineDay && (
             <ReferenceLine
               x={deadlineDay}
+              // Same value in both modes already (not an isDarkMode ternary),
+              // and not close enough to --danger (#ff4d4f) to alias onto it
+              // without changing how this reads — left literal on purpose.
               stroke="#dc2626"
               strokeDasharray="4 4"
               label={{
