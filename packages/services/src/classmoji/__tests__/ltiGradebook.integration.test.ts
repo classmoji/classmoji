@@ -735,6 +735,27 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect(lms.posts).toHaveLength(1);
     });
 
+    it('gradebook sync turned off while a run is under way makes no more columns', async () => {
+      const c = await course();
+      await assignment(c);
+      await assignment(c, { type: 'QUIZ' });
+      const lms = lmsFor();
+      const report = await gb.syncCourseLink(c.linkId, {
+        agsSeams: fakeLms(c, lms) as never,
+        __testOnly: {
+          afterRoster: async () => {
+            await db.ltiCourseLink.update({
+              where: { id: c.linkId },
+              data: { gradebook_sync: false },
+            });
+          },
+        },
+      });
+      expect(report.columnsMade).toBe(0);
+      expect(lms.posts).toHaveLength(0);
+      expect(await db.ltiGradeColumn.count({ where: { course_link_id: c.linkId } })).toBe(0);
+    });
+
     it('no column for an assignment a learner launched there; targets for matched accepted students', async () => {
       const c = await course();
       const placedAsg = await assignment(c);
