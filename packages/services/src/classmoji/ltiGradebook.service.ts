@@ -75,7 +75,14 @@ import {
 import { isTriggerConfigured } from '../helper/triggerConfig.ts';
 import { AgsError, createLineItem, findLineItem, type AgsFetchSeams } from './ltiAgs.ts';
 import { readRoles, isLearnerLaunch } from './ltiClaims.ts';
-import { queueGradeSync, withTimeLimit, TRIGGER_CALL_LIMIT_MS, type GradePair } from './ltiGradeQueue.ts';
+import {
+  LTI_GRADE_SYNC_TASK_ID,
+  queueGradeSync,
+  syncTriggerOptions,
+  withTimeLimit,
+  TRIGGER_CALL_LIMIT_MS,
+  type GradePair,
+} from './ltiGradeQueue.ts';
 import { lmsApiOrigin } from './ltiLaunch.service.ts';
 import { lockCourseRoster as lockRoster } from './ltiLocks.ts';
 import { readMemberships, type RosterEntry } from './ltiNrps.ts';
@@ -1256,6 +1263,46 @@ export async function clearIdleRosterEmails(
     data: { email: null },
   });
   return count;
+}
+
+type BatchTrigger = (
+  id: string,
+  items: { payload: unknown; options: Record<string, unknown> }[]
+) => Promise<unknown>;
+
+/** Items in one `batchTrigger` call (Trigger.dev's own cap is higher). */
+const QUEUE_BATCH = 500;
+
+/** Queues the grade sync of each pair a course sync made a target for, in batches. */
+export async function queueCoursePairs(pairs: GradePair[], batchTrigger: BatchTrigger) {
+  for (let i = 0; i < pairs.length; i += QUEUE_BATCH) {
+    await batchTrigger(
+      LTI_GRADE_SYNC_TASK_ID,
+      pairs.slice(i, i + QUEUE_BATCH).map(pair => ({ payload: pair, options: syncTriggerOptions(pair) }))
+    );
+  }
+}
+
+/**
+ * The daily run: one course sync queued per link that syncs (each its own
+ * run, one at a time per link), and the LMS emails of links that no longer
+ * sync cleared. Answers the counts.
+ */
+export async function queueDailyCourseSyncs(
+  batchTrigger: BatchTrigger,
+  db: Db = getPrisma()
+): Promise<{ links: number; emailsCleared: number }> {
+  const ids = await eligibleCourseLinkIds(db);
+  for (let i = 0; i < ids.length; i += QUEUE_BATCH) {
+    await batchTrigger(
+      LTI_COURSE_SYNC_TASK_ID,
+      ids.slice(i, i + QUEUE_BATCH).map(courseLinkId => ({
+        payload: { courseLinkId },
+        options: courseSyncOptions(courseLinkId),
+      }))
+    );
+  }
+  return { links: ids.length, emailsCleared: await clearIdleRosterEmails({}, db) };
 }
 
 /** The course links the daily run syncs: eligible by `courseSyncRefusal`'s rule. */

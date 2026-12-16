@@ -1,0 +1,78 @@
+/**
+ * lti-course-sync — one LMS course link's gradebook sync (Canvas): its roster
+ * pulled and matched to the class's students, its gradebook columns made, and
+ * its column targets brought in line (`syncCourseLink`). Each new target's
+ * pair is queued to `lti-grade-sync`, which posts the score. Started by the
+ * daily run, by "Sync now" (Gradebook → LMS, MCP `lti_course_sync`) and by
+ * turning gradebook sync on. One run at a time per link (its concurrency
+ * key on a queue of one per key). What an LMS refused or failed to answer is
+ * stored on the link as a fixed code and the run ends: the next daily run is
+ * the retry. The run writes one system row when it changed something.
+ *
+ * lti-roster-daily — daily: queues one `lti-course-sync` per link that syncs,
+ * and clears the LMS emails kept on rosters of links that no longer do.
+ *
+ * NOT in `src/index.ts`: the services trigger the first by id, and the second
+ * runs on its schedule.
+ */
+
+import { AbortTaskRunError, logger, schedules, task, tasks } from '@trigger.dev/sdk';
+import {
+  LTI_COURSE_SYNC_TASK_ID,
+  LTI_ROSTER_DAILY_TASK_ID,
+  queueCoursePairs,
+  queueDailyCourseSyncs,
+  syncCourseLink,
+} from '@classmoji/services/lti-gradebook';
+
+export const ltiCourseSync = task({
+  id: LTI_COURSE_SYNC_TASK_ID,
+  // One run per link at a time (the trigger's concurrency key is the link).
+  queue: { name: 'lti-course-sync', concurrencyLimit: 1 },
+  // An LMS's failure is stored on the link and the daily run tries again;
+  // a retry here is for this run's own failures (the database, Trigger).
+  retry: { maxAttempts: 3, minTimeoutInMs: 30_000, maxTimeoutInMs: 5 * 60_000, factor: 3 },
+  maxDuration: 15 * 60,
+  run: async (payload: { courseLinkId: string }) => {
+    if (!payload || typeof payload.courseLinkId !== 'string') {
+      throw new AbortTaskRunError('Invalid payload');
+    }
+    const report = await syncCourseLink(payload.courseLinkId);
+    await queueCoursePairs(report.pairs, (id, items) => tasks.batchTrigger(id, items as never));
+    // Ids and counts only: never a name or an email.
+    const summary = {
+      source: LTI_COURSE_SYNC_TASK_ID,
+      course_link_id: payload.courseLinkId,
+      skipped: report.skipped ?? null,
+      error: report.error,
+      complete: report.complete,
+      ...report.roster,
+      columns_made: report.columnsMade,
+      targets_made: report.targetsMade,
+      targets_deleted: report.targetsDeleted,
+      queued: report.pairs.length,
+    };
+    logger.info('Synced an LMS course link', summary);
+    return summary;
+  },
+});
+
+export const ltiRosterDaily = schedules.task({
+  id: LTI_ROSTER_DAILY_TASK_ID,
+  // The next day's run is the retry.
+  retry: { maxAttempts: 1 },
+  queue: { concurrencyLimit: 1 },
+  // Daily at 02:20 UTC, before the reconcile run (02:50) and clear of the
+  // hourly runs (:01, :17, :35).
+  cron: '20 2 * * *',
+  run: async () => {
+    const result = await queueDailyCourseSyncs((id, items) =>
+      tasks.batchTrigger(id, items as never)
+    );
+    logger.info('Queued the daily LMS course syncs', {
+      source: LTI_ROSTER_DAILY_TASK_ID,
+      ...result,
+    });
+    return result;
+  },
+});

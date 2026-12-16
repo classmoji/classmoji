@@ -948,6 +948,33 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect((await rosterRows(c))[0]!.email).toBeNull();
     });
 
+    it('the daily run queues one sync per syncing link and clears idle LMS emails', async () => {
+      const syncing = await course();
+      const idle = await course();
+      await sync(idle, lmsFor([learner('id-1', { email: `idle-${suite}@lms.test` })]));
+      await db.ltiCourseLink.update({ where: { id: idle.linkId }, data: { disabled_at: new Date() } });
+      const batchTrigger = vi.fn(async (_id: string, _items: unknown[]) => ({}));
+      const result = await gb.queueDailyCourseSyncs(batchTrigger);
+      const items = batchTrigger.mock.calls.flatMap(call => call[1]) as {
+        payload: { courseLinkId: string };
+        options: Record<string, unknown>;
+      }[];
+      expect(batchTrigger.mock.calls.every(call => call[0] === gb.LTI_COURSE_SYNC_TASK_ID)).toBe(true);
+      const mine = items.find(i => i.payload.courseLinkId === syncing.linkId);
+      expect(mine?.options).toEqual({ concurrencyKey: `lti-course:${syncing.linkId}` });
+      expect(items.some(i => i.payload.courseLinkId === idle.linkId)).toBe(false);
+      expect(result.emailsCleared).toBeGreaterThanOrEqual(1);
+      expect((await rosterRows(idle))[0]!.email).toBeNull();
+    });
+
+    it('queues a run’s pairs in batches of 500 with the grade sync’s options', async () => {
+      const batchTrigger = vi.fn(async (_id: string, _items: unknown[]) => ({}));
+      const pairs = Array.from({ length: 1001 }, (_, i) => ({ assignmentId: 'a', userId: `u${i}` }));
+      await gb.queueCoursePairs(pairs, batchTrigger);
+      expect(batchTrigger.mock.calls.map(call => (call[1] as unknown[]).length)).toEqual([500, 500, 1]);
+      expect(batchTrigger.mock.calls[0]![0]).toBe('lti-grade-sync');
+    });
+
     it('a repeated sync now that Trigger answers from its key writes no second row', async () => {
       const c = await course();
       const ask = (isCached: boolean) =>
