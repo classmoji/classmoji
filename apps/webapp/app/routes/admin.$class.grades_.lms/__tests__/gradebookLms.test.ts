@@ -6,7 +6,7 @@
  *   - a pending invite is refused by the accepted roles' rule and recorded as
  *     `role`, with nothing read;
  *   - each load records one VIEW row for what it shows (the roster, or the
- *     sync state), ids and counts only, and none for a HEAD request;
+ *     sync state), ids only, and none for a HEAD request;
  *   - View as: the screen read-only, every action refused and recorded as
  *     `impersonating`;
  *   - the mutation gate's recorder runs before the gate (a LOCKED classroom);
@@ -267,7 +267,11 @@ describe('the gate', () => {
       ['sync', { course_link_id: 'l1' }],
       ['remake', { course_link_id: 'l1', column_id: 'c1' }],
     ] as const) {
-      expect((await post(intent, body)).status).toBe(403);
+      const answer = await post(intent, body);
+      expect(answer.status).toBe(403);
+      // Each action's refusal names View as, not one action.
+      expect(answer.body.error).toMatch(/viewing as another user/);
+      expect(answer.body.error).not.toMatch(/matches/i);
     }
     expect(mocks.matchRosterMember).not.toHaveBeenCalled();
     expect(mocks.requestCourseSync).not.toHaveBeenCalled();
@@ -474,9 +478,9 @@ describe('the actions', () => {
     expect((await post('sync', {})).status).toBe(400);
   });
 
-  it('makes a removed column again in the gated classroom, for the actor, saying whether the sync started', async () => {
+  it('makes a removed column again in the gated classroom, for the actor', async () => {
     expect((await post('remake', { course_link_id: 'l1', column_id: 'c1' })).body).toEqual({
-      success: 'The column is made again at the sync just started',
+      success: 'The column will be made again',
       action: 'remake-lti-column',
     });
     expect(mocks.remakeColumns).toHaveBeenCalledWith({
@@ -487,7 +491,7 @@ describe('the actions', () => {
     });
     mocks.remakeColumns.mockResolvedValueOnce({ remade: 1, syncStarted: false });
     expect((await post('remake', { course_link_id: 'l1', column_id: 'c1' })).body.success).toBe(
-      'The column is made again at the next daily sync'
+      'The column will be made again'
     );
     expect((await post('remake', { course_link_id: 'l1' })).status).toBe(400);
     expect((await post('remake', { column_id: 'c1' })).status).toBe(400);
@@ -507,6 +511,17 @@ describe('the actions', () => {
     expect(mocks.recordRefusal.mock.calls.map(c => c[2])).toEqual([
       { tool: 'web:grades.lms', reason: 'other_classroom' },
     ]);
+  });
+
+  it('refuses a column made again with gradebook sync off, in its own words, recorded as feature_off', async () => {
+    mocks.remakeColumns.mockRejectedValueOnce(new LtiGradebookRefusal('gradebook_off'));
+    const answer = await post('remake', { course_link_id: 'l1', column_id: 'c1' });
+    expect(answer.status).toBe(403);
+    expect(answer.body.error).toBe(new LtiGradebookRefusal('gradebook_off').message);
+    expect(mocks.recordRefusal.mock.calls[0][2]).toEqual({
+      tool: 'web:grades.lms',
+      reason: 'feature_off',
+    });
   });
 
   it('refuses a sync of a course that does not sync, recorded as feature_off', async () => {

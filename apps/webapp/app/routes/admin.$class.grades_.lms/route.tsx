@@ -2,7 +2,8 @@
  * Gradebook → LMS: the class's LMS course links, the LMS roster with each
  * learner's match to a student, and each grade target's sync state (the last
  * score sent and when, and any score the LMS refused, "Unpublished in Canvas"
- * when Canvas said so) with the columns removed in Canvas. Staff confirm a
+ * when Canvas said so, the platform's name for another LMS) with the columns
+ * removed in Canvas. Staff confirm a
  * proposed match, pick a student, undo a match, ask for a course sync now and
  * have a removed column made again.
  *
@@ -21,8 +22,8 @@
  * read-only for a TEACHER (the mutation gate, recorded before it).
  *
  * Audit: each load records one VIEW row for the data it shows (the roster as
- * `LTI_ROSTER`, the sync state as `LTI_GRADE`: other people's data, ids and
- * counts only), none for a HEAD request. A match, a sync request and a
+ * `LTI_ROSTER`, the sync state as `LTI_GRADE`: other people's data, ids
+ * only), none for a HEAD request. A match, a sync request and a
  * column made again are recorded by the service for the actor the action
  * passes; the route writes none. A row or course link of another classroom answers like a missing
  * one and is recorded as `other_classroom`.
@@ -161,15 +162,15 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     });
     return data({ error: NOT_STAFF }, { status: 403 });
   }
-  // A match decides whose grades reach the LMS: never made by a platform
-  // admin viewing as staff.
+  // A match decides whose grades reach the LMS: no change here is made by a
+  // platform admin viewing as staff.
   if (gate.impersonatedBy) {
     await recordRefusal(request, caller, {
       tool: REFUSAL_TOOL,
       reason: 'impersonating',
     });
     return data(
-      { error: "LMS matches aren't available while viewing as another user." },
+      { error: "Changes aren't available while viewing as another user." },
       { status: 403 }
     );
   }
@@ -193,7 +194,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
       return data({ error: error.message, action }, { status: 404 });
     }
-    if (error.code === 'not_eligible') {
+    if (error.code === 'not_eligible' || error.code === 'gradebook_off') {
       await recordRefusal(request, caller, {
         tool: REFUSAL_TOOL,
         reason: 'feature_off',
@@ -280,18 +281,13 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       }
       try {
-        const { syncStarted } = await ltiGradebook.remakeColumns({
+        await ltiGradebook.remakeColumns({
           classroomId: classroom.id,
           courseLinkId,
           columnIds: [columnId],
           actor: await auditActor(request, gate, 'web:grades.lms.remake'),
         });
-        return {
-          success: syncStarted
-            ? 'The column is made again at the sync just started'
-            : 'The column is made again at the next daily sync',
-          action: ActionTypes.REMAKE_LTI_COLUMN,
-        };
+        return { success: 'The column will be made again', action: ActionTypes.REMAKE_LTI_COLUMN };
       } catch (error: unknown) {
         return refused(error, ActionTypes.REMAKE_LTI_COLUMN);
       }
@@ -406,7 +402,7 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
   const confirmRemake = (column: NonNullable<typeof sync>['removed_columns'][number]) =>
     modal.confirm({
       title: 'Make this column again?',
-      content: `Classmoji makes a new gradebook column for ${column.assignment.title} in the Canvas course at a sync started now, and sends its scores there. If the removed column is restored in Canvas later, Classmoji sends it nothing.`,
+      content: `Classmoji makes a new gradebook column for ${column.assignment.title} in the Canvas course and sends its scores there. If the removed column is restored in Canvas later, Classmoji sends it nothing.`,
       okText: 'Make again',
       onOk: () =>
         post('remake', ActionTypes.REMAKE_LTI_COLUMN, 'Making the column again…', {
@@ -452,8 +448,17 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
   // Each sync row names its course while every course's rows are listed.
   const courseOf = new Map(courseLinks.map(l => [l.id, courseName(l)]));
   const namesCourse = !filters.courseLinkId && courseLinks.length > 1;
-  // A column is made only on a link that syncs with gradebook sync on.
-  const makesColumns = new Set(courseLinks.filter(l => l.syncs && l.gradebook_sync).map(l => l.id));
+  const linkOf = new Map(courseLinks.map(l => [l.id, l]));
+  // A column is found again or made only on a link that syncs with gradebook sync on.
+  const makesColumns = (linkId: string) => {
+    const link = linkOf.get(linkId);
+    return !!link && link.syncs && link.gradebook_sync;
+  };
+  /** Where a refusal "unpublished" was given: Canvas, or the platform's name. */
+  const lmsName = (linkId: string) => {
+    const link = linkOf.get(linkId);
+    return !link ? 'the LMS' : link.canvas ? 'Canvas' : link.platform;
+  };
 
   return (
     <div className="min-h-full relative">
@@ -730,14 +735,17 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                               )}
                             </div>
                             <div className="mt-1 text-sm text-ink-3">
-                              Nothing is sent to this column. Restore it in Canvas (Settings →
-                              Restore Deleted Items, or the course address followed by /undelete)
-                              and the next sync finds it again, or make a new column.
+                              Nothing is sent to this column.{' '}
+                              {makesColumns(column.course_link_id)
+                                ? 'Restore it in Canvas (Settings → Restore Deleted Items, or the course address followed by /undelete) and Classmoji sends to it again, or make a new column.'
+                                : !linkOf.get(column.course_link_id)?.gradebook_sync
+                                  ? 'Gradebook sync is off for this course (Settings → LTI), so Classmoji can neither find the column again nor make a new one.'
+                                  : 'This course does not sync, so Classmoji can neither find the column again nor make a new one.'}
                             </div>
                           </div>
                           <Button
                             className="shrink-0"
-                            disabled={!writable || !makesColumns.has(column.course_link_id)}
+                            disabled={!writable || !makesColumns(column.course_link_id)}
                             onClick={() => confirmRemake(column)}
                           >
                             Make again
@@ -801,7 +809,9 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                             <td className="py-2 align-top">
                               {row.refused_at && row.refused_reason === 'unpublished' ? (
                                 <>
-                                  <Pill hue="amber">Unpublished in Canvas</Pill>
+                                  <Pill hue="amber">
+                                    Unpublished in {lmsName(row.course_link_id)}
+                                  </Pill>
                                   <div className="text-xs text-ink-3">
                                     {score(row.refused_score)} · {when(row.refused_at)}
                                   </div>
@@ -823,10 +833,9 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                 )}
                 <Pager cursor={sync.next_cursor} withParams={withParams} />
                 <p className="mt-3 text-xs text-ink-3">
-                  Scores are out of 100. A score the LMS refused is not sent again until the grade
-                  changes, the learner launches the item, or a week passes; one refused as
-                  unpublished goes once the assignment is published in Canvas, by the same rule.
-                  Nothing is sent to a column removed in Canvas.
+                  Scores are out of 100. A score the LMS refused is sent again until the LMS accepts
+                  it; one refused as unpublished goes through once the assignment is published
+                  there. Nothing is sent to a column removed in Canvas.
                 </p>
               </>
             )}
