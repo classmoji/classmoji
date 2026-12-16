@@ -33,7 +33,7 @@ export function FeedbackAvatar({
       <span
         aria-hidden
         style={style}
-        className="grid shrink-0 place-items-center rounded-full bg-stone-200 text-stone-500 dark:bg-neutral-700 dark:text-neutral-300"
+        className="grid shrink-0 place-items-center rounded-full bg-chip-neutral-bg text-chip-neutral-ink"
       >
         <UserRoundIcon style={{ width: size * 0.6, height: size * 0.6 }} />
       </span>
@@ -55,7 +55,7 @@ export function FeedbackAvatar({
     <span
       aria-hidden
       style={{ ...style, fontSize: Math.max(9, Math.round(size * 0.4)) }}
-      className="grid shrink-0 place-items-center rounded-full bg-stone-200 font-semibold text-stone-600 dark:bg-neutral-700 dark:text-neutral-200"
+      className="grid shrink-0 place-items-center rounded-full bg-chip-neutral-bg font-semibold text-chip-neutral-ink"
     >
       {initials}
     </span>
