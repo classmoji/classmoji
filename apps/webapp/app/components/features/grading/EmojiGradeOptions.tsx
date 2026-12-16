@@ -146,7 +146,7 @@ const EmojiGradeOptions = ({
             <motion.button
               type="button"
               disabled={disabled}
-              className="cursor-pointer px-2 py-1 rounded-md hover:bg-slate-200 dark:hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="cursor-pointer px-2 py-1 rounded-md hover:bg-panel-hover disabled:cursor-not-allowed disabled:opacity-50"
               style={{
                 backgroundColor: isSelected ? 'var(--amber-bg-strong)' : 'transparent',
               }}

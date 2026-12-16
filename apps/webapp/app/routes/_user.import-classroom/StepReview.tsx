@@ -107,7 +107,7 @@ export default function StepReview({
           const taken = st && !st.checking && !st.available && !st.unknown;
           return (
             <div key={c.githubId} className="rounded-xl ring-1 ring-line p-4">
-              <div className="font-medium dark:text-gray-100">{c.name}</div>
+              <div className="font-medium text-ink-0">{c.name}</div>
               <div className="text-xs text-ink-3 mb-2">
                 {c.organization.login} · {c.assignmentCount} assignments · {c.studentCount} students
                 {c.grades.length ? ` · ${c.grades.length} grades` : ''}

@@ -508,9 +508,7 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
   return (
     <div className="min-h-[60vh] flex items-center justify-center">
       <div className="w-full max-w-sm flex flex-col items-center text-center">
-        <h1 className="text-xl font-semibold text-gray-900 dark:text-white mb-2">
-          Connect your Github account
-        </h1>
+        <h1 className="text-xl font-semibold text-ink-0 mb-2">Connect your Github account</h1>
         <p className="text-sm text-ink-2 mb-6">
           Classmoji classrooms run on Github or Gitlab, where course repositories and assignments
           live. Connect your account to create or join a classroom.

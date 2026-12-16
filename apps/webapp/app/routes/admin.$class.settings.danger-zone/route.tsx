@@ -175,7 +175,7 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
             </div>
           </Checkbox>
           {deleteGitHub && (
-            <div className="mt-2 rounded-md border border-gray-200 bg-gray-50 p-3 text-xs dark:border-neutral-700 dark:bg-neutral-800">
+            <div className="mt-2 rounded-md border border-line bg-page-over p-3 text-xs">
               {artifacts.length === 0 ? (
                 <p className="text-ink-2">
                   Nothing to delete on {isGitLab ? 'Gitlab' : 'Github'} for this classroom.

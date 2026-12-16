@@ -43,7 +43,7 @@ const LinkedPages = ({ classSlug, pages }: LinkedPagesProps) => {
         </button>
       </div>
 
-      <div className="divide-y divide-stone-100 dark:divide-neutral-800">
+      <div className="divide-y divide-line">
         {pages.map(p => (
           <div key={p.id} className="flex items-center justify-between py-3">
             <div className="flex items-center gap-3 min-w-0">

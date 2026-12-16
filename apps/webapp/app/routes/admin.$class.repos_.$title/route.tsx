@@ -110,7 +110,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
           className="!mt-0 !mb-0"
           onBack={() => navigate(`/${rolePrefix}/${classSlug}/repos`)}
           backLabel={`Back to ${terms.repos}`}
-          icon={<IconFolder size={18} className="text-gray-400" />}
+          icon={<IconFolder size={18} className="text-ink-3" />}
           items={[
             { key: 'root', label: terms.Repos, to: `/${rolePrefix}/${classSlug}/repos` },
             { key: 'current', label: repository!.title },

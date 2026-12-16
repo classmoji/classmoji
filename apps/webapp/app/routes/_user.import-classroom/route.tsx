@@ -119,9 +119,7 @@ const ImportClassroom = () => {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <h1 className="text-xl font-semibold mb-6 dark:text-gray-100">
-        Import from Github Classroom
-      </h1>
+      <h1 className="text-xl font-semibold mb-6 text-ink-0">Import from Github Classroom</h1>
 
       <Card>
         <Steps current={currentStep} items={STEPS} size="small" style={{ marginBottom: 24 }} />

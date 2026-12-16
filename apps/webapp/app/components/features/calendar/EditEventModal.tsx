@@ -731,7 +731,7 @@ const EditEventModal = ({
         cancelText="Cancel"
       >
         <div className="py-4">
-          <p className="text-gray-600 mb-4">
+          <p className="text-ink-2 mb-4">
             This is a recurring event. Which occurrences do you want to{' '}
             {scopeAction === 'delete' ? 'delete' : 'update'}?
           </p>

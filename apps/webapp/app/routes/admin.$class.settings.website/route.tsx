@@ -1026,7 +1026,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                               {problem.message}
                             </span>
                             {problem.code && (
-                              <span className="rounded px-1.5 py-0.5 font-mono text-xs text-gray-700 bg-gray-100 dark:bg-neutral-800 dark:text-neutral-300">
+                              <span className="rounded px-1.5 py-0.5 font-mono text-xs text-ink-1 bg-page-over">
                                 {problem.code}
                               </span>
                             )}
