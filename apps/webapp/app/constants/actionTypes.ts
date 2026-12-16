@@ -18,6 +18,7 @@ export const ActionTypes = {
   SAVE_LTI_GRADEBOOK_SYNC: 'save-lti-gradebook-sync',
   MATCH_LTI_ROSTER: 'match-lti-roster',
   SYNC_LTI_COURSE: 'sync-lti-course',
+  REMAKE_LTI_COLUMN: 'remake-lti-column',
 
   SAVE_ASSIGNMENT: 'save-assignment',
   DELETE_ASSIGNMENT: 'delete-assignment',

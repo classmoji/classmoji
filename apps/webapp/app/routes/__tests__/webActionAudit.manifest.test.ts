@@ -267,9 +267,11 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.grades#*': 'route:web:grades.update_letter_grade',
   'admin.$class.grades#update-comment': 'route:web:grades.update_comment',
   // The LTI gradebook service writes the LTI_ROSTER row for the actor: a
-  // match that changed, a sync request Trigger took.
+  // match that changed, a sync request Trigger took, a removed column made
+  // again.
   'admin.$class.grades_.lms#match': 'service:ltiGradebook.matchRosterMember',
   'admin.$class.grades_.lms#sync': 'service:ltiGradebook.requestCourseSync',
+  'admin.$class.grades_.lms#remake': 'service:ltiGradebook.remakeColumns',
   'admin.$class.students_.$login#update-comment': 'route:web:student.update_comment',
   'admin.$class.students_.$login#update-letter-grade': 'route:web:student.update_letter_grade',
   'admin.$class.students_.$login#update-school-id': 'route:web:student.update_school_id',

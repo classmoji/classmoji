@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   matchableStudents: vi.fn(),
   matchRosterMember: vi.fn(),
   requestCourseSync: vi.fn(),
+  remakeColumns: vi.fn(),
 }));
 
 vi.mock('~/utils/routeAuth.server', () => ({
@@ -63,6 +64,7 @@ vi.mock('@classmoji/services/lti-gradebook', async () => {
     matchableStudents: (...a: unknown[]) => mocks.matchableStudents(...a),
     matchRosterMember: (...a: unknown[]) => mocks.matchRosterMember(...a),
     requestCourseSync: (...a: unknown[]) => mocks.requestCourseSync(...a),
+    remakeColumns: (...a: unknown[]) => mocks.remakeColumns(...a),
   };
 });
 vi.mock('~/components', () => ({
@@ -177,6 +179,7 @@ beforeEach(() => {
     requested: true,
     repeated: false,
   });
+  mocks.remakeColumns.mockResolvedValue({ remade: 1, syncStarted: true });
 });
 
 const actor = (tool: string) => ({
@@ -244,18 +247,33 @@ describe('the gate', () => {
   });
 
   it('shows the screen read-only under View as, recording the read; refuses every action', async () => {
-    mocks.requireClassroomStaff.mockResolvedValue(gate({ impersonatedBy: 'admin-9' }));
-    expect(await load()).toMatchObject({ writable: false });
-    expect(mocks.recordView).toHaveBeenCalledTimes(1);
+    const viewed = gate({ userId: 'owner-1', impersonatedBy: 'admin-9' });
+    mocks.requireClassroomStaff.mockResolvedValue(viewed);
+    mocks.rosterViewer.mockResolvedValue(OWNER);
+    expect(await load()).toMatchObject({ writable: false, isOwner: true });
+    expect(await load('?view=sync')).toMatchObject({ writable: false, view: 'sync' });
+    // The viewed person's own rule, and each read recorded with the gate that
+    // names the admin viewing (the funnel writes it as `impersonated_by`).
+    expect(mocks.rosterViewer).toHaveBeenCalledWith({
+      classroomId: 'class-x',
+      userId: 'owner-1',
+    });
+    expect(mocks.recordView.mock.calls.map(c => [c[1].impersonatedBy, c[2].resourceType])).toEqual([
+      ['admin-9', 'LTI_ROSTER'],
+      ['admin-9', 'LTI_GRADE'],
+    ]);
     for (const [intent, body] of [
       ['match', { member_id: 'm1', change: 'unmatch' }],
       ['sync', { course_link_id: 'l1' }],
+      ['remake', { course_link_id: 'l1', column_id: 'c1' }],
     ] as const) {
       expect((await post(intent, body)).status).toBe(403);
     }
     expect(mocks.matchRosterMember).not.toHaveBeenCalled();
     expect(mocks.requestCourseSync).not.toHaveBeenCalled();
+    expect(mocks.remakeColumns).not.toHaveBeenCalled();
     expect(mocks.recordRefusal.mock.calls.map(c => c[2])).toEqual([
+      { tool: 'web:grades.lms', reason: 'impersonating' },
       { tool: 'web:grades.lms', reason: 'impersonating' },
       { tool: 'web:grades.lms', reason: 'impersonating' },
     ]);
@@ -454,6 +472,41 @@ describe('the actions', () => {
       'A sync of this course already started'
     );
     expect((await post('sync', {})).status).toBe(400);
+  });
+
+  it('makes a removed column again in the gated classroom, for the actor, saying whether the sync started', async () => {
+    expect((await post('remake', { course_link_id: 'l1', column_id: 'c1' })).body).toEqual({
+      success: 'The column is made again at the sync just started',
+      action: 'remake-lti-column',
+    });
+    expect(mocks.remakeColumns).toHaveBeenCalledWith({
+      classroomId: 'class-x',
+      courseLinkId: 'l1',
+      columnIds: ['c1'],
+      actor: actor('web:grades.lms.remake'),
+    });
+    mocks.remakeColumns.mockResolvedValueOnce({ remade: 1, syncStarted: false });
+    expect((await post('remake', { course_link_id: 'l1', column_id: 'c1' })).body.success).toBe(
+      'The column is made again at the next daily sync'
+    );
+    expect((await post('remake', { course_link_id: 'l1' })).status).toBe(400);
+    expect((await post('remake', { column_id: 'c1' })).status).toBe(400);
+    mocks.remakeColumns.mockRejectedValueOnce(new LtiGradebookRefusal('column_not_gone'));
+    const live = await post('remake', { course_link_id: 'l1', column_id: 'c1' });
+    expect(live).toEqual({
+      status: 400,
+      body: {
+        error: new LtiGradebookRefusal('column_not_gone').message,
+        action: 'remake-lti-column',
+      },
+    });
+    mocks.remakeColumns.mockRejectedValueOnce(
+      new LtiGradebookRefusal('not_found', { foreign: true })
+    );
+    expect((await post('remake', { course_link_id: 'l1', column_id: 'c-of-y' })).status).toBe(404);
+    expect(mocks.recordRefusal.mock.calls.map(c => c[2])).toEqual([
+      { tool: 'web:grades.lms', reason: 'other_classroom' },
+    ]);
   });
 
   it('refuses a sync of a course that does not sync, recorded as feature_off', async () => {

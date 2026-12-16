@@ -1,8 +1,10 @@
 /**
  * Gradebook → LMS: the class's LMS course links, the LMS roster with each
  * learner's match to a student, and each grade target's sync state (the last
- * score sent and when, and any score the LMS refused). Staff confirm a
- * proposed match, pick a student, undo a match and ask for a course sync now.
+ * score sent and when, and any score the LMS refused, "Unpublished in Canvas"
+ * when Canvas said so) with the columns removed in Canvas. Staff confirm a
+ * proposed match, pick a student, undo a match, ask for a course sync now and
+ * have a removed column made again.
  *
  * WHO: the accepted OWNER and TEACHERs of the class. The gate is
  * `requireClassroomStaff`, then `rosterViewer`, the one rule the MCP's
@@ -20,9 +22,9 @@
  *
  * Audit: each load records one VIEW row for the data it shows (the roster as
  * `LTI_ROSTER`, the sync state as `LTI_GRADE`: other people's data, ids and
- * counts only), none for a HEAD request. A match and a sync request are
- * recorded by the service for the actor the action passes; the route writes
- * none. A row or course link of another classroom answers like a missing
+ * counts only), none for a HEAD request. A match, a sync request and a
+ * column made again are recorded by the service for the actor the action
+ * passes; the route writes none. A row or course link of another classroom answers like a missing
  * one and is recorded as `other_classroom`.
  */
 
@@ -267,6 +269,33 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         return refused(error, ActionTypes.SYNC_LTI_COURSE);
       }
     },
+
+    async remake() {
+      const courseLinkId = text(body.course_link_id);
+      const columnId = text(body.column_id);
+      if (!courseLinkId || !columnId) {
+        return data(
+          { error: 'Name a removed column.', action: ActionTypes.REMAKE_LTI_COLUMN },
+          { status: 400 }
+        );
+      }
+      try {
+        const { syncStarted } = await ltiGradebook.remakeColumns({
+          classroomId: classroom.id,
+          courseLinkId,
+          columnIds: [columnId],
+          actor: await auditActor(request, gate, 'web:grades.lms.remake'),
+        });
+        return {
+          success: syncStarted
+            ? 'The column is made again at the sync just started'
+            : 'The column is made again at the next daily sync',
+          action: ActionTypes.REMAKE_LTI_COLUMN,
+        };
+      } catch (error: unknown) {
+        return refused(error, ActionTypes.REMAKE_LTI_COLUMN);
+      }
+    },
   });
 };
 
@@ -374,6 +403,18 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
         }),
     });
 
+  const confirmRemake = (column: NonNullable<typeof sync>['removed_columns'][number]) =>
+    modal.confirm({
+      title: 'Make this column again?',
+      content: `Classmoji makes a new gradebook column for ${column.assignment.title} in the Canvas course at a sync started now, and sends its scores there. If the removed column is restored in Canvas later, Classmoji sends it nothing.`,
+      okText: 'Make again',
+      onOk: () =>
+        post('remake', ActionTypes.REMAKE_LTI_COLUMN, 'Making the column again…', {
+          course_link_id: column.course_link_id,
+          column_id: column.id,
+        }),
+    });
+
   const confirmRemove = (row: NonNullable<typeof roster>['rows'][number]) =>
     modal.confirm({
       title: 'Remove this student from the class?',
@@ -411,6 +452,8 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
   // Each sync row names its course while every course's rows are listed.
   const courseOf = new Map(courseLinks.map(l => [l.id, courseName(l)]));
   const namesCourse = !filters.courseLinkId && courseLinks.length > 1;
+  // A column is made only on a link that syncs with gradebook sync on.
+  const makesColumns = new Set(courseLinks.filter(l => l.syncs && l.gradebook_sync).map(l => l.id));
 
   return (
     <div className="min-h-full relative">
@@ -666,6 +709,44 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                     Refused by the LMS only
                   </span>
                 </div>
+                {sync.removed_columns.length > 0 && (
+                  <section aria-label="Columns removed in Canvas" className="mb-6">
+                    <ul className="space-y-3">
+                      {sync.removed_columns.map(column => (
+                        <li
+                          key={column.id}
+                          className="flex items-center justify-between gap-3 rounded-xl bg-paper px-4 py-3 ring-1 ring-line"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-medium text-ink-1">
+                                {column.assignment.title}
+                              </span>
+                              <Pill hue="rose">Removed in Canvas</Pill>
+                              {namesCourse && (
+                                <span className="text-xs text-ink-3">
+                                  {courseOf.get(column.course_link_id)}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1 text-sm text-ink-3">
+                              Nothing is sent to this column. Restore it in Canvas (Course Settings
+                              → Restore deleted items) and the next sync finds it again, or make a
+                              new column.
+                            </div>
+                          </div>
+                          <Button
+                            className="shrink-0"
+                            disabled={!writable || !makesColumns.has(column.course_link_id)}
+                            onClick={() => confirmRemake(column)}
+                          >
+                            Make again
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
                 {sync.rows.length === 0 ? (
                   <EmptyState
                     title="Nothing to show"
@@ -718,7 +799,14 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                               )}
                             </td>
                             <td className="py-2 align-top">
-                              {row.refused_at ? (
+                              {row.refused_at && row.refused_reason === 'unpublished' ? (
+                                <>
+                                  <Pill hue="amber">Unpublished in Canvas</Pill>
+                                  <div className="text-xs text-ink-3">
+                                    {score(row.refused_score)} · {when(row.refused_at)}
+                                  </div>
+                                </>
+                              ) : row.refused_at ? (
                                 <>
                                   <Pill hue="rose">{score(row.refused_score)}</Pill>
                                   <div className="text-xs text-ink-3">{when(row.refused_at)}</div>
@@ -736,8 +824,9 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                 <Pager cursor={sync.next_cursor} withParams={withParams} />
                 <p className="mt-3 text-xs text-ink-3">
                   Scores are out of 100. A score the LMS refused is not sent again until the grade
-                  changes, the learner launches the item, or a week passes. Nothing is sent to a
-                  column removed in Canvas.
+                  changes, the learner launches the item, or a week passes; one refused as
+                  unpublished goes once the assignment is published in Canvas, by the same rule.
+                  Nothing is sent to a column removed in Canvas.
                 </p>
               </>
             )}
