@@ -822,7 +822,14 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                               )}
                             </td>
                             <td className="py-2 align-top">
-                              {row.refused_at && row.refused_reason === 'unpublished' ? (
+                              {row.refused_at && row.refused_reason === 'gone' ? (
+                                <>
+                                  <Pill hue="rose">Removed in {lmsName(row.course_link_id)}</Pill>
+                                  <div className="text-xs text-ink-3">
+                                    {score(row.refused_score)} · {when(row.refused_at)}
+                                  </div>
+                                </>
+                              ) : row.refused_at && row.refused_reason === 'unpublished' ? (
                                 <>
                                   <Pill hue="amber">
                                     Unpublished in {lmsName(row.course_link_id)}
@@ -850,7 +857,8 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                 <p className="mt-3 text-xs text-ink-3">
                   Scores are out of 100. A score the LMS refused is sent again until the LMS accepts
                   it; one refused as unpublished goes through once the assignment is published
-                  there. Nothing is sent to a column removed in Canvas.
+                  there. Nothing is sent to a column or launched item removed in the LMS; a
+                  student’s scores go to a launched item again once they open it from the LMS.
                 </p>
               </>
             )}

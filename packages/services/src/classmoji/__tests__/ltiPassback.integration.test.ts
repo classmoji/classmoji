@@ -29,6 +29,8 @@
  *     a target behind a closed gate left unmarked until it opens, marks put
  *     back when queueing fails, A vs B and X vs Y;
  *   - a refused score stored on its target, cleared by the next stored one;
+ *     a launch target's 404 that a read of its line item confirms stored as
+ *     `gone`, and skipped by every run until a relaunch moves it;
  *   - the daily reconcile run: queues what the sync would post (a score that
  *     moved with nothing queued), never a gated target or a refused score,
  *     each pair once, from any start id, within its budget, past an item it
@@ -306,8 +308,16 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
   const loadBlocks = vi.fn(async (p: { id: string }) => blocksByPage.get(p.id) ?? []);
   type PostArgs = Parameters<typeof ags.postScore>[0];
   let post = vi.fn(async (_args: PostArgs, _options?: unknown) => ({ posted: true as const }));
+  /** The read of a line item after a 404 (`lineItemExists`): there, unless a case says otherwise. */
+  type ReadArgs = Parameters<typeof ags.lineItemExists>[0];
+  let lineItemExists = vi.fn(async (_args: ReadArgs, _options?: unknown) => true);
   const run = (pair: Parameters<typeof passback.syncGradePair>[0], deps = {}) =>
-    passback.syncGradePair(pair, { post: post as never, loadBlocks: loadBlocks as never, ...deps });
+    passback.syncGradePair(pair, {
+      post: post as never,
+      lineItemExists: lineItemExists as never,
+      loadBlocks: loadBlocks as never,
+      ...deps,
+    });
   const stored = async (id: string) =>
     db.ltiGradeTarget.findUniqueOrThrow({
       where: { id },
@@ -321,6 +331,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
 
   beforeEach(() => {
     post = vi.fn(async (_args: PostArgs, _options?: unknown) => ({ posted: true as const }));
+    lineItemExists = vi.fn(async (_args: ReadArgs, _options?: unknown) => true);
     loadBlocks.mockClear();
   });
 
@@ -2113,6 +2124,19 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(subB).toBeTruthy();
     });
 
+    it('a launch target whose line item the LMS removed is neither queued nor marked', async () => {
+      const repo = await lab(z, { deadline: ago(2) });
+      const a = await student('dl-item-gone', [z.classroomId]);
+      await openSub(z, repo, a);
+      const t = await target(a, repo, { linkId: z.linkId });
+      await db.ltiGradeTarget.update({
+        where: { id: t.id },
+        data: { refused_score: 0, refused_at: ago(1), refused_reason: 'gone' },
+      });
+      expect(await deadlineRun()).toEqual({ handled: 0, queued: 0 });
+      expect(await marked(t.id)).toBeNull();
+    });
+
     it('X vs Y: a target through another classroom’s link is never handled, and one run is scoped to its classrooms', async () => {
       const repoZ = await lab(z, { deadline: ago(2) });
       const repoW = await lab(w, { deadline: ago(2) });
@@ -2469,6 +2493,97 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
         })
       ).rejects.toThrow('Trigger.dev is down');
       expect(await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).toEqual(before);
+    });
+
+    describe('a launch target whose line item answers 404', () => {
+      const refuse404 = () => {
+        post = vi.fn(async (_args: PostArgs) => ({
+          posted: false as const,
+          refused: 'http_error',
+          status: 404,
+        })) as never;
+      };
+      const refusal = (id: string) =>
+        db.ltiGradeTarget.findUniqueOrThrow({
+          where: { id },
+          select: { refused_score: true, refused_reason: true, refused_at: true },
+        });
+      /** A launch target of A on a graded lab in R, and its 404'd send. */
+      async function refused404(tag: string) {
+        const a = await student(tag, [r.classroomId]);
+        const lab = await gradedLab(r, a);
+        const t = await target(a, lab, { linkId: r.linkId });
+        const pair = { assignmentId: lab.assignmentId, userId: a };
+        refuse404();
+        expect(await run(pair)).toEqual([
+          { targetId: t.id, result: 'refused', reason: 'http_error', status: 404 },
+        ]);
+        // The line item of the 404 was read again.
+        expect(lineItemExists).toHaveBeenCalledTimes(1);
+        expect(lineItemExists.mock.calls[0]![0]).toMatchObject({ lineitemUrl: t.lineitem_url });
+        return { a, lab, t, pair };
+      }
+
+      it('a read that answers gone stores the refusal as gone; neither run sends to it again', async () => {
+        lineItemExists = vi.fn(async (_args: ReadArgs) => false);
+        const { t, pair } = await refused404('rc-item-gone');
+        expect(await refusal(t.id)).toMatchObject({ refused_score: 80, refused_reason: 'gone' });
+
+        post = vi.fn(async (_args: PostArgs) => ({ posted: true as const })) as never;
+        expect(await run(pair)).toEqual([
+          { targetId: t.id, result: 'skipped', reason: 'line_item_gone' },
+        ]);
+        expect(post).not.toHaveBeenCalled();
+        expect(await sweep()).toMatchObject({ queued: 0, skipped: { line_item_gone: 1 } });
+        // Staff see it removed in the LMS (`refused_reason` gone).
+        const { gradeSyncStatus } = await import('../ltiGradebook.service.ts');
+        const status = await gradeSyncStatus({
+          classroomId: r.classroomId,
+          viewer: { role: 'OWNER', canRead: true, isOwner: true },
+        });
+        expect(status.rows).toEqual([
+          expect.objectContaining({ id: t.id, source: 'item', refused_reason: 'gone' }),
+        ]);
+      });
+
+      it('a read that finds the line item is not gone: kept as a refusal, sent again the next day', async () => {
+        const { t } = await refused404('rc-item-there');
+        expect(await refusal(t.id)).toMatchObject({ refused_score: 80, refused_reason: null });
+        expect(await sweep()).toMatchObject({ queued: 1, skipped: {} });
+      });
+
+      it('a read that fails marks nothing gone, and the score is sent again the next day', async () => {
+        lineItemExists = vi.fn(async (_args: ReadArgs) => {
+          throw new ags.AgsError('lineitem_unreachable', { retry: true });
+        });
+        const { t } = await refused404('rc-item-unread');
+        expect(await refusal(t.id)).toMatchObject({ refused_score: 80, refused_reason: null });
+        expect(await sweep()).toMatchObject({ queued: 1, skipped: {} });
+      });
+
+      it('a relaunch onto another line item drops the gone refusal, and the score is sent there', async () => {
+        lineItemExists = vi.fn(async (_args: ReadArgs) => false);
+        const { t, pair } = await refused404('rc-item-moved');
+        expect(await refusal(t.id)).toMatchObject({ refused_reason: 'gone' });
+        // What a relaunch that moved the target writes (`recordGradeTarget`,
+        // tested on the launch in auth's ltiGradeTarget suite).
+        const moved = `${base.issuer}/api/lti/courses/1/line_items/moved-${next()}`;
+        await db.ltiGradeTarget.update({
+          where: { id: t.id },
+          data: {
+            lineitem_url: moved,
+            last_score_sent: null,
+            last_sent_at: null,
+            refused_score: null,
+            refused_at: null,
+            refused_reason: null,
+          },
+        });
+        expect(await sweep()).toMatchObject({ queued: 1, skipped: {} });
+        post = vi.fn(async (_args: PostArgs) => ({ posted: true as const })) as never;
+        expect(await run(pair)).toEqual([{ targetId: t.id, result: 'posted' }]);
+        expect(posted()).toEqual([expect.objectContaining({ lineitemUrl: moved, score: 80 })]);
+      });
     });
 
     it('X vs Y: one run is scoped to its classrooms', async () => {

@@ -1569,8 +1569,10 @@ async function enrolOnce(
  * scope and the line item is on the install's API origin), for an item the
  * launch resolved in the classroom. A target that moved (another user, line
  * item, item or course link) forgets what was last sent to it, refused and
- * handled at a deadline. Answers the
- * pair to queue, or null. A failure here never fails the launch.
+ * handled at a deadline. One that did not move forgets only a refusal stored
+ * as `gone`: the launch names that line item, so the LMS has it again (Canvas
+ * keeps a restored assignment's line item). Answers the pair to queue, or
+ * null. A failure here never fails the launch.
  */
 async function recordGradeTarget(
   userId: string,
@@ -1620,6 +1622,11 @@ async function recordGradeTarget(
           refused_reason: null,
           deadline_handled_for: null,
         },
+      });
+    } else if (existing.refused_reason === 'gone') {
+      await db.ltiGradeTarget.update({
+        where,
+        data: { refused_score: null, refused_at: null, refused_reason: null },
       });
     }
   } catch (error) {

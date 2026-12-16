@@ -201,7 +201,9 @@ export const ltiGradeSyncStatusTool: ToolDefinition<SyncStatusArgs> = {
     'Canvas, nothing is sent to it), the last score sent (out of 100, null for a cleared ' +
     'score) and when it was computed, the last score the LMS refused and when (sent again ' +
     'until the LMS accepts it; refused_reason unpublished: the LMS assignment is not ' +
-    'published), and the deadline last handled for missing work. refused_only: only targets ' +
+    'published; gone: the LMS removed the launched item, nothing is sent to it until the ' +
+    'student opens it from the LMS again), and the deadline last handled for missing work. ' +
+    'refused_only: only targets ' +
     'with a refusal. removed_columns, on the first page: columns removed in Canvas (id, ' +
     'course link, assignment); one restored in Canvas (Settings, Restore Deleted Items, or ' +
     'the course /undelete page) is found again by a course sync, or lti_course_sync ' +

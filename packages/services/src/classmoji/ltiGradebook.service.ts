@@ -1701,7 +1701,11 @@ export async function gradeSyncStatus(
         last_sent_at: t.last_sent_at,
         refused_score: gone ? null : t.refused_score,
         refused_at: gone ? null : t.refused_at,
-        /** `unpublished`: the LMS assignment is not published (Canvas's 422 says so). */
+        /**
+         * `unpublished`: the LMS assignment is not published (Canvas's 422 says
+         * so); `gone`: the LMS removed a launched item's line item, and nothing
+         * is sent to it.
+         */
         refused_reason: gone ? null : t.refused_reason,
         deadline_handled_for: t.deadline_handled_for,
       };

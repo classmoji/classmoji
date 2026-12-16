@@ -9,7 +9,8 @@
  *   - no target without the score scope, with a line item off the API origin,
  *     with no resource link, or when no item was resolved (the class home);
  *   - a second launch with another line item forgets what was last sent; the
- *     same line item keeps it;
+ *     same line item keeps it, dropping only a refusal stored as `gone` (the
+ *     line item answered again);
  *   - the launch never fails because of the target.
  *
  * Most cases call `openLaunch` directly with claims built as the harness's
@@ -70,7 +71,19 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
   let pageId = '';
   let assignmentId = '';
   let assignmentSlug = '';
-  const subs = ['ada', 'bea', 'cal', 'dee', 'eve', 'fay', 'gus', 'hal', 'ivy', 'jon'] as const;
+  const subs = [
+    'ada',
+    'bea',
+    'cal',
+    'dee',
+    'eve',
+    'fay',
+    'gus',
+    'hal',
+    'ivy',
+    'jon',
+    'kim',
+  ] as const;
 
   beforeAll(async () => {
     process.env.TRIGGER_SECRET_KEY = 'tr_dev_grade_target_test';
@@ -318,6 +331,56 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
         refused_score: null,
         refused_at: null,
         deadline_handled_for: null,
+      }),
+    ]);
+  });
+
+  it('a launch naming a line item the LMS had answered gone drops that refusal; what was sent stays', async () => {
+    const launch = (n: number) =>
+      open(
+        claimsWith(
+          { sub: 'kim', custom: { page_id: pageId } },
+          { ...agsClaim({ lineitem: lineitem(n) }), [`${LTI}resource_link`]: { id: 'rl-gone' } }
+        )
+      );
+    const first = await launch(20);
+    const [t] = await targetsOf(first.userId);
+    const sentAt = new Date('2026-12-14T12:00:00Z');
+    const gone = {
+      last_score_sent: 100,
+      last_sent_at: sentAt,
+      refused_score: 90,
+      refused_at: sentAt,
+      refused_reason: 'gone',
+    };
+    await db.ltiGradeTarget.update({ where: { id: t!.id }, data: gone });
+
+    // The same line item again (restored in the LMS, keeping its id).
+    await launch(20);
+    expect(await targetsOf(first.userId)).toEqual([
+      expect.objectContaining({
+        id: t!.id,
+        lineitem_url: lineitem(20),
+        last_score_sent: 100,
+        last_sent_at: sentAt,
+        refused_score: null,
+        refused_at: null,
+        refused_reason: null,
+      }),
+    ]);
+
+    // Another line item: everything about the old one is forgotten.
+    await db.ltiGradeTarget.update({ where: { id: t!.id }, data: gone });
+    await launch(21);
+    expect(await targetsOf(first.userId)).toEqual([
+      expect.objectContaining({
+        id: t!.id,
+        lineitem_url: lineitem(21),
+        last_score_sent: null,
+        last_sent_at: null,
+        refused_score: null,
+        refused_at: null,
+        refused_reason: null,
       }),
     ]);
   });

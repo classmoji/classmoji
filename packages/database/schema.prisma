@@ -3876,13 +3876,15 @@ model LtiGradeTarget {
   /// hourly deadline run last handled for this target: it never queues the same one twice.
   deadline_handled_for DateTime?
   /// The score (null: a clear) the LMS last refused for this target, and when
-  /// it was computed. The daily reconcile run does not send that score again;
-  /// a stored score, or a move to another line item, clears both.
+  /// it was computed, shown to staff. The daily reconcile run sends that score
+  /// again unless the refusal is `gone`; a stored score, or a move to another
+  /// line item, clears both.
   refused_score        Float?
   refused_at           DateTime?
-  /// Why the LMS refused it, when its answer said so in a way Classmoji
-  /// knows (a fixed code: `unpublished`, the LMS assignment is not
-  /// published); null otherwise. Set and cleared with `refused_at`.
+  /// Why the LMS refused it, when Classmoji knows (a fixed code: `unpublished`,
+  /// the LMS assignment is not published; `gone`, a launch target's line item
+  /// answered 404 to a read, so nothing is sent to it until a launch names a
+  /// line item again); null otherwise. Set and cleared with `refused_at`.
   refused_reason       String?
   created_at           DateTime        @default(now())
   updated_at           DateTime        @default(now()) @updatedAt

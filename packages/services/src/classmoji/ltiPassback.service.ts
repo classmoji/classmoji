@@ -27,9 +27,12 @@
  * again. A posted score is stored with its computation time under a
  * conditional write (an older computation never overwrites a newer one) and
  * recorded as a system audit row. A score the LMS refused as such (a 4xx
- * other than 401 and 403, `refusesScore`) is stored on the target, so the
- * daily reconcile run does not send it again; an auth or permission answer is
- * not stored, and the next run tries again.
+ * other than 401 and 403, `refusesScore`) is stored on the target for staff
+ * to see, and the daily reconcile run sends it again; an auth or permission
+ * answer is not stored. A 404 whose line item a read answers 404 too means
+ * the LMS removed it: a column is marked gone, a launch target's refusal is
+ * stored as `gone`, and nothing is sent to either again (`column_gone`,
+ * `line_item_gone`) until a relaunch names a line item again.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -86,6 +89,7 @@ export type SkipReason =
   | 'placed_item'
   | 'unmatched'
   | 'column_gone'
+  | 'line_item_gone'
   | 'same_score'
   | 'stale';
 
@@ -98,7 +102,7 @@ export interface PassbackDeps {
   /** The page's BlockNote blocks (`pageBlocks`): null when it has none; a failed read rejects. */
   loadBlocks?: (page: PageWithContentRepo) => Promise<unknown>;
   post?: typeof postScore;
-  /** Whether a column's line item is still in the LMS (`lineItemExists`). */
+  /** Whether a target's line item is still in the LMS (`lineItemExists`), read after a 404. */
   lineItemExists?: typeof lineItemExists;
   agsSeams?: AgsFetchSeams;
 }
@@ -318,8 +322,9 @@ const TARGET_INCLUDE = {
 /**
  * Why a target posts nothing whatever its score: its course link, install or
  * platform not approved or switched off (`not_set_up`), a gradebook column's
- * target while its link's gradebook sync is off (`sync_off`), or its line
- * item off the install's API origin (`off_origin`, recorded by the sync
+ * target while its link's gradebook sync is off (`sync_off`), its refusal
+ * stored as `gone` (`line_item_gone`: the LMS removed its line item), or its
+ * line item off the install's API origin (`off_origin`, recorded by the sync
  * task's log and counted by the reconcile run). Null when it is open.
  */
 function targetGate(target: TargetWithLink): SkipReason | null {
@@ -334,6 +339,7 @@ function targetGate(target: TargetWithLink): SkipReason | null {
     return 'not_set_up';
   }
   if (target.column_id && !link.gradebook_sync) return 'sync_off';
+  if (target.refused_reason === 'gone') return 'line_item_gone';
   return onLmsApiOrigin(target.lineitem_url, lmsApiOrigin(link.install, link.platform))
     ? null
     : 'off_origin';
@@ -345,7 +351,7 @@ function targetGate(target: TargetWithLink): SkipReason | null {
  * - `placed_item`: the student launched that assignment as an LMS item of
  *   the same course link (a launch target), so the item gets the score;
  * - `column_gone`: the LMS answered that the column's line item is gone;
- * - `unmatched`: the roster no longer pairs the target's LMS user with its
+ * - `unmatched`: the roster does not pair the target's LMS user with its
  *   student. Its row (the link, the target's user key) is not matched by a
  *   launch or staff to that student, is dropped, or names another LMS user;
  *   or a launch in the course paired the student with another LMS user; or a
@@ -449,16 +455,15 @@ const closedBy = (target: TargetWithLink, closed: Map<string, SkipReason>): Skip
   targetGate(target) ?? closed.get(target.id) ?? null;
 
 /**
- * Marks a column's line item gone when a read of it answers 404 (nothing is
- * sent to it again; the column stays). A read that fails otherwise marks
- * nothing: the next send asks again.
+ * Whether the LMS removed the target's line item: a read of it answers 404.
+ * Asked after a send answered 404. A read that fails otherwise answers false,
+ * so nothing is marked and the next send asks again.
  */
-async function markColumnGone(target: TargetWithLink, deps: PassbackDeps, at: Date) {
+async function lineItemGone(target: TargetWithLink, deps: PassbackDeps, at: Date) {
   const link = target.course_link;
   const db = deps.db ?? getPrisma();
-  let exists: boolean;
   try {
-    exists = await (deps.lineItemExists ?? lineItemExists)(
+    return !(await (deps.lineItemExists ?? lineItemExists)(
       {
         install: {
           id: link.install.id,
@@ -470,11 +475,14 @@ async function markColumnGone(target: TargetWithLink, deps: PassbackDeps, at: Da
         lineitemUrl: target.lineitem_url,
       },
       { now: at, db, ...(deps.agsSeams ? { __testOnly: deps.agsSeams } : {}) }
-    );
+    ));
   } catch {
-    return;
+    return false;
   }
-  if (exists) return;
+}
+
+/** Marks a column gone (`lineItemGone`): nothing is sent to it again; the column stays. */
+async function markColumnGone(target: TargetWithLink, db: Db, at: Date) {
   await db.ltiGradeColumn.updateMany({
     where: { id: target.column_id!, lineitem_url: target.lineitem_url, gone_at: null },
     data: { gone_at: at },
@@ -544,8 +552,9 @@ export interface TargetOutcome {
  * refusal (an auditor who cannot be graded, a gone line item) is answered as
  * `refused` and not retried. A refusal of the score itself (`refusesScore`) is
  * stored on the target (`refused_score`), for staff to see; the daily
- * reconcile run sends that score again. A page body read that fails throws
- * `PageReadError`, so the task is retried.
+ * reconcile run sends that score again, unless the refusal is a removed line
+ * item (`refused_reason: 'gone'`, `line_item_gone`). A page body read that
+ * fails throws `PageReadError`, so the task is retried.
  */
 export async function syncGradePair(
   pair: GradePair,
@@ -645,16 +654,16 @@ export async function syncGradePair(
       throw error;
     }
     if (!outcome.posted) {
-      // A column's 404: the column is marked gone once a read of its line
-      // item answers 404 too (Canvas answers a score for an unknown user
-      // with 422, so a 404 means the line item or the course).
-      if (outcome.status === 404 && target.column_id) {
-        await markColumnGone(target, deps, computed.at);
-      }
+      // A 404 means the line item or the course (Canvas answers a score for
+      // an unknown user with 422): the line item is gone once a read of it
+      // answers 404 too. A column is marked gone; a launch target keeps the
+      // refusal as `gone`.
+      const gone = outcome.status === 404 && (await lineItemGone(target, deps, computed.at));
+      if (gone && target.column_id) await markColumnGone(target, db, computed.at);
       // The LMS refused this score for this user (an auditor, a gone line
-      // item): remembered, so the reconcile run does not send it again. An
-      // auth or permission answer is about the call, not the score: the next
-      // run tries again.
+      // item): stored for staff to see; the reconcile run sends it again
+      // unless the line item is gone. An auth or permission answer is about
+      // the call, not the score, and is not stored.
       if (refusesScore(outcome)) {
         await db.ltiGradeTarget.updateMany({
           where: {
@@ -664,8 +673,14 @@ export async function syncGradePair(
           data: {
             refused_score: score,
             refused_at: computed.at,
-            // The reason the LMS named, when it is one the screen shows.
-            refused_reason: outcome.refused === 'unpublished' ? 'unpublished' : null,
+            // Why, when it is one the screen shows: a removed line item (a
+            // column's shows on the column instead), or the reason the LMS named.
+            refused_reason:
+              gone && !target.column_id
+                ? 'gone'
+                : outcome.refused === 'unpublished'
+                  ? 'unpublished'
+                  : null,
           },
         });
       }
@@ -873,6 +888,8 @@ export async function queueDeadlineSyncs({
         JOIN lti_installs i ON i.id = l.install_id
              AND i.approved_at IS NOT NULL AND i.disabled_at IS NULL
         JOIN lti_platforms p ON p.id = l.platform_id AND p.disabled_at IS NULL
+        -- A target whose line item the LMS removed (refused as gone) gets nothing.
+        AND t.refused_reason IS DISTINCT FROM 'gone'
         -- A gradebook column's target: only while gradebook sync is on, and
         -- open by the rule of closedColumnTargets: not where the student
         -- launched the assignment in that course, its column not gone, and
@@ -1031,7 +1048,8 @@ export interface ReconcileReport {
  * It reads each target through the sync's own rules (`targetGate`, the
  * accepted-STUDENT check, `itemScores`, `targetScore`), so it queues what the
  * sync would post, a score the LMS refused included (an assignment published
- * in the LMS since, an auditor who upgraded). A page body that cannot be read
+ * in the LMS since, an auditor who upgraded), but not one whose line item the
+ * LMS removed (`line_item_gone`). A page body that cannot be read
  * counts as `unreadable`. It writes
  * nothing: queueing twice is harmless (the sync skips a score the LMS has),
  * so a run cut short or failed is done again the next day. An item it cannot
