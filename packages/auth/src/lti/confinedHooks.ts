@@ -10,7 +10,8 @@
  *  - `fixConfinedCookies` (`hooks.after`, every path, a thrown one included):
  *    when a response writes session cookies for a confined session, its
  *    `session_data` is expired and its token cookie set again without
- *    Max-Age, so it never gets a cookie cache or a lasting cookie.
+ *    Max-Age, so it never gets a cookie cache or a lasting cookie; a launch
+ *    session's again `SameSite=None` when Secure, as the LTI helper sets it.
  *  - `redactConfinedGetSession` (`hooks.after` on /get-session): a confined
  *    session's user is handed out as id, name and image only.
  *
@@ -26,7 +27,7 @@ import { endSessionByToken } from '@classmoji/services/lti-launch';
 import { isLinkSession } from '@classmoji/services/lti-link';
 import { AUTH_SECRET, COOKIE_PREFIX } from '../secret.ts';
 import { parseCookieHeader } from './cookies.ts';
-import { LTI_ENDPOINT_PATHS } from './plugin.ts';
+import { LTI_ENDPOINT_PATHS, launchSessionCookieAttributes } from './plugin.ts';
 
 export const CONFINED_REFUSED_MESSAGE = 'Open this class from your LMS, or sign in.';
 
@@ -121,14 +122,19 @@ export async function requestViewingAs(
   return viewing > 0;
 }
 
-/** Whether `token` names a confined session row. */
-export async function isConfinedToken(token: string | null): Promise<boolean> {
-  if (!token) return false;
+/**
+ * What kind of confined session row `token` names: a launch session (the
+ * confined session a launch opens), a link session (the LTI link screen's
+ * sign-in, stamped with its nonce), or none.
+ */
+export async function confinedTokenKind(token: string | null): Promise<'launch' | 'link' | null> {
+  if (!token) return null;
   const row = await getPrisma().session.findUnique({
     where: { token },
-    select: { lti_classroom_id: true },
+    select: { lti_classroom_id: true, lti_link_nonce: true },
   });
-  return Boolean(row?.lti_classroom_id);
+  if (!row?.lti_classroom_id) return null;
+  return row.lti_link_nonce ? 'link' : 'launch';
 }
 
 /** Those of a request's session tokens that name a confined session row, in header order. */
@@ -235,14 +241,27 @@ export async function fixConfinedCookies(ctx: AfterContext): Promise<void> {
   const token = lastToken
     ? tokenOfSignedValue(lastToken.slice(sessionToken.name.length + 1).split(';')[0])
     : ((await requestConfinedTokens(ctx.headers, ctx.context.secret))[0] ?? null);
-  if (!(await isConfinedToken(token))) return;
+  const kind = await confinedTokenKind(token);
+  if (!kind) return;
 
   scrubSetCookie(ctx, sessionData.name);
   ctx.setCookie(sessionData.name, '', { ...sessionData.attributes, maxAge: 0 });
   if (lastToken) {
+    // A launch session's cookies are cross-site (`SameSite=None` when
+    // Secure); a link session is a sign-in on a screen that refuses frames,
+    // and keeps better-auth's attributes.
+    const attributesOf = (attributes: Record<string, unknown>) => {
+      if (kind === 'launch') return launchSessionCookieAttributes(attributes);
+      const { maxAge: _maxAge, ...rest } = attributes;
+      return rest;
+    };
     scrubSetCookie(ctx, sessionToken.name);
-    const { maxAge: _maxAge, ...attributes } = sessionToken.attributes;
-    await ctx.setSignedCookie(sessionToken.name, token!, ctx.context.secret, attributes);
+    await ctx.setSignedCookie(
+      sessionToken.name,
+      token!,
+      ctx.context.secret,
+      attributesOf(sessionToken.attributes)
+    );
     // A sign-in's session stamped as a link session gets `dont_remember`
     // too, so no read refreshes it (the LTI helper sets it on its own).
     const { dontRememberToken } = ctx.context.authCookies;
@@ -252,7 +271,9 @@ export async function fixConfinedCookies(ctx: AfterContext): Promise<void> {
         dontRememberToken.name,
         'true',
         ctx.context.secret,
-        dontRememberToken.attributes
+        kind === 'launch'
+          ? launchSessionCookieAttributes(dontRememberToken.attributes)
+          : dontRememberToken.attributes
       );
     }
   }

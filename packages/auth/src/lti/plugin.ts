@@ -15,8 +15,8 @@
  * endpoints set their `__Host-` cookies themselves (no Domain), and the
  * confined session's cookies through `setConfinedSessionCookies`: a token
  * cookie with better-auth's attributes but no Max-Age, the `dont_remember`
- * cookie (so no read refreshes it or writes a cookie cache), and any
- * `session_data` expired.
+ * cookie (so no read refreshes it or writes a cookie cache), both
+ * `SameSite=None` when Secure, and any `session_data` expired.
  */
 
 import { APIError, createAuthEndpoint } from 'better-auth/api';
@@ -131,21 +131,38 @@ async function browserSession(ctx: Ctx): Promise<BrowserSession | null> {
 }
 
 /**
- * Sets a confined session's cookies: the token cookie with better-auth's own
- * attributes (its cross-subdomain Domain, so the pages and slides hosts see
- * it) and no Max-Age; `dont_remember`; every `session_data` chunk expired.
+ * A launch session's cookie attributes, from better-auth's own (its
+ * cross-subdomain Domain kept): no Max-Age, and `SameSite=None` whenever they
+ * are Secure, so the session reaches Classmoji framed inside the LMS page. A
+ * plain-http local webapp keeps better-auth's Lax: browsers refuse
+ * `SameSite=None` without Secure. Every other session keeps better-auth's
+ * attributes as they are.
+ */
+export function launchSessionCookieAttributes(
+  attributes: Record<string, unknown>
+): Record<string, unknown> {
+  const { maxAge: _maxAge, ...rest } = attributes;
+  return rest.secure ? { ...rest, sameSite: 'none' } : rest;
+}
+
+/**
+ * Sets a confined session's cookies (`launchSessionCookieAttributes`): the
+ * token cookie and `dont_remember`, with better-auth's Domain (so the pages
+ * and slides hosts see them); every `session_data` chunk expired.
  */
 export async function setConfinedSessionCookies(ctx: Ctx, token: string): Promise<void> {
   const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
-  const { maxAge: _maxAge, ...attributes } = sessionToken.attributes as Record<string, unknown> & {
-    maxAge?: number;
-  };
-  await ctx.setSignedCookie(sessionToken.name, token, ctx.context.secret, attributes as never);
+  await ctx.setSignedCookie(
+    sessionToken.name,
+    token,
+    ctx.context.secret,
+    launchSessionCookieAttributes(sessionToken.attributes as Record<string, unknown>) as never
+  );
   await ctx.setSignedCookie(
     dontRememberToken.name,
     'true',
     ctx.context.secret,
-    dontRememberToken.attributes
+    launchSessionCookieAttributes(dontRememberToken.attributes as Record<string, unknown>) as never
   );
   expireCookie(ctx, sessionData);
   const store = createSessionStore(sessionData.name, sessionData.attributes, ctx);

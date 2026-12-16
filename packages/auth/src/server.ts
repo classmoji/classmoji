@@ -100,6 +100,7 @@ import {
   redactConfinedGetSession,
 } from "./lti/confinedHooks.ts";
 import { lti } from "./lti/plugin.ts";
+import { crossSiteRefusesConfined } from "./lti/crossSite.ts";
 import {
   dropSetCookies,
   LINK_NO_SIGN_UP_MESSAGE,
@@ -2485,7 +2486,9 @@ async function githubUsernameFor(userId: string): Promise<string> {
  * A confined launch session (an LTI learner's) is returned only to callers
  * that pass `allowConfined` (the classroom gates, which confine it to its
  * classroom as STUDENT, and the allowlisted routes); every other caller gets
- * null, "signed out". Returned, it is checked live (`liveConfinedSession`:
+ * null, "signed out", and so does a request another site started that is
+ * not a page or frame navigation (`crossSiteRefusesConfined`: its cookies are
+ * `SameSite=None`). Returned, it is checked live (`liveConfinedSession`:
  * its link, install, platform and classroom on, its user holding no staff
  * powers; a session that fails is deleted), with no Github token and its user
  * redacted to id, name and image.
@@ -2495,7 +2498,9 @@ export async function getAuthSession(
   { allowConfined = false }: { allowConfined?: boolean } = {},
 ): Promise<AuthSessionResult | null> {
   const read = await readAuthSession(request);
-  const authData = read ? await confineAuthSession(read, allowConfined) : null;
+  const authData = read
+    ? await confineAuthSession(read, allowConfined && !crossSiteRefusesConfined(request))
+    : null;
   rememberSessionImpersonator(request, authData);
   return authData;
 }
