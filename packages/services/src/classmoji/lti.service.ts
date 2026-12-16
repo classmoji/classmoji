@@ -1191,6 +1191,25 @@ async function linkInClassroom(linkId: string, classroomId: string, db: Db) {
 }
 
 /**
+ * A Coursera course link of this classroom, for its plugin download (the
+ * course link screen): its id, or a refusal answered as missing (another
+ * classroom's link recorded apart, `foreign`). A link of another platform
+ * kind has no plugin.
+ */
+export async function courseraPluginLink(
+  { linkId, classroomId }: { linkId: string; classroomId: string },
+  db: Db = getPrisma()
+): Promise<{ id: string }> {
+  const link = await linkInClassroom(linkId, classroomId, db);
+  const platform = await db.ltiPlatform.findUnique({
+    where: { id: link.platform_id },
+    select: { kind: true },
+  });
+  if (platform?.kind !== 'coursera') refuse('not_found');
+  return { id: link.id };
+}
+
+/**
  * Unbinds a course: deletes its link (its course identities with it; memberships
  * and work stay) and ends its confined sessions. Audited for `actor`.
  */

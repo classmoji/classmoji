@@ -147,6 +147,9 @@ const LOADERS: Record<string, Entry> = {
   // The caller's own installs and the classroom's course links; under View as
   // the owner's, read by a platform admin: a VIEW row.
   'admin.$class.settings.lti#loader': 'view:web:settings.lti.view',
+  // The Coursera plugin's zip: this webapp's origin and a course link id the
+  // screen shows already; refused under View as.
+  'admin.$class.settings.lti.plugin#loader': SETTINGS,
   'student.$class.settings#loader': "own:the caller's own settings",
 
   // ── API ──
