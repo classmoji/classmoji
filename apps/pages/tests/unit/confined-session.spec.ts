@@ -42,6 +42,8 @@ type Fakes = {
   roleCalls: unknown[];
   sharedRole: string | null;
   page: { classroom_id: string; is_public: boolean; is_draft: boolean } | null;
+  /** The confined session's platform frame origins. */
+  frameOrigins: string[];
 };
 const fakes: Fakes = {
   confinedTo: X,
@@ -53,6 +55,7 @@ const fakes: Fakes = {
   roleCalls: [],
   sharedRole: null,
   page: null,
+  frameOrigins: [],
 };
 const g = globalThis as unknown as {
   __confinedFakes: Fakes;
@@ -71,6 +74,7 @@ test.beforeEach(() => {
   fakes.roleCalls = [];
   fakes.sharedRole = null;
   fakes.page = null;
+  fakes.frameOrigins = [];
 });
 
 /** A session reader that admits the confined session only when asked to. */
@@ -83,7 +87,9 @@ export const getAuthSession = async (_request, options) => {
   return {
     userId: '${USER}',
     session: { session: {} },
-    confined: f().confinedTo ? { classroomId: f().confinedTo, embedded: false } : null,
+    confined: f().confinedTo
+      ? { classroomId: f().confinedTo, embedded: false, frameOrigins: f().frameOrigins }
+      : null,
   };
 };`;
 
@@ -102,7 +108,13 @@ test.describe('the helpers', () => {
     expect(confinementOf({ confined: { classroomId: X, embedded: true } })).toEqual({
       classroomId: X,
       embedded: true,
+      frameOrigins: [],
     });
+    expect(
+      confinementOf({
+        confined: { classroomId: X, frameOrigins: ['https://www.coursera.org', 7], other: 'x' },
+      })
+    ).toEqual({ classroomId: X, embedded: false, frameOrigins: ['https://www.coursera.org'] });
     expect(confinementOf({ confined: null })).toBeNull();
     expect(confinementOf({ userId: USER })).toBeNull();
     expect(confinementOf(null)).toBeNull();
@@ -237,7 +249,10 @@ export const findClassroomRole = async args => {
     const access = await view(X, true);
     expect(access).toMatchObject({ userId: USER, membership: { role: 'STUDENT' } });
     expect(fakes.roleCalls).toEqual([
-      expect.objectContaining({ classroomId: X, confined: { classroomId: X, embedded: false } }),
+      expect.objectContaining({
+        classroomId: X,
+        confined: { classroomId: X, embedded: false, frameOrigins: [] },
+      }),
     ]);
   });
 
@@ -342,12 +357,14 @@ export const GIT_IDENTITY = {};`);
 
 test.describe('the root loader', () => {
   type Loader = (args: { request: Request; url: URL }) => Promise<unknown>;
+  type Middleware = (args: unknown, next: () => Promise<Response>) => Promise<Response>;
   let loader: Loader;
+  let middleware: Middleware[];
   const savedWebapp = process.env.WEBAPP_URL;
 
   test.beforeAll(async () => {
     process.env.WEBAPP_URL = 'http://localhost:3000';
-    ({ loader } = await importWithStubs<{ loader: Loader }>(
+    ({ loader, middleware } = await importWithStubs<{ loader: Loader; middleware: Middleware[] }>(
       new URL('../../app/root.tsx?confined', import.meta.url),
       {
         '.css': stubModule(''),
@@ -423,6 +440,59 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
   test('the reader API admits it', async () => {
     await load('/api/page-sections');
     expect(fakes.sessionOptions).toEqual([{ allowConfined: true }]);
+  });
+
+  test.describe('frame-ancestors', () => {
+    const COURSERA = ['https://www.coursera.org', 'https://d10o6em2qtnr4q.cloudfront.net'];
+    const saved = { PAGES_URL: process.env.PAGES_URL, SLIDES_URL: process.env.SLIDES_URL };
+    test.beforeAll(() => {
+      process.env.PAGES_URL = 'http://localhost:7100';
+      process.env.SLIDES_URL = 'http://localhost:6500';
+    });
+    test.afterAll(() => {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+
+    /** The response the root middleware sends for `path`, after the loader ran in its context. */
+    const respond = async (path: string) => {
+      const { RouterContextProvider } = await import('react-router');
+      const context = new RouterContextProvider();
+      const args = { ...routerArgs(`http://localhost${path}`), context };
+      expect(middleware).toHaveLength(1);
+      return middleware[0]({ ...args, params: {} }, async () => {
+        const result = await loader(args).catch((thrown: unknown) => thrown);
+        return result instanceof Response ? result : new Response('page');
+      });
+    };
+    const policy = (res: Response) => res.headers.get('Content-Security-Policy');
+
+    test("a page of its own classroom: its platform's origins, with our hosts", async () => {
+      fakes.frameOrigins = COURSERA;
+      fakes.page = { classroom_id: X, is_public: false, is_draft: false };
+      expect(policy(await respond('/intro/page-1'))).toBe(
+        "frame-ancestors 'self' http://localhost:3000 http://localhost:7100 http://localhost:6500 " +
+          'https://www.coursera.org https://d10o6em2qtnr4q.cloudfront.net'
+      );
+    });
+
+    test('a page of Y, private or public: framing left as it is', async () => {
+      fakes.frameOrigins = COURSERA;
+      fakes.page = { classroom_id: Y, is_public: false, is_draft: false };
+      expect(policy(await respond('/other/page-1'))).toBeNull();
+      fakes.page = { classroom_id: Y, is_public: true, is_draft: false };
+      expect(policy(await respond('/other/page-1'))).toBeNull();
+    });
+
+    test('a full session: framing left as it is (the webapp frames the reader)', async () => {
+      fakes.confinedTo = null;
+      fakes.page = { classroom_id: X, is_public: false, is_draft: false };
+      const res = await respond('/intro/page-1');
+      expect(policy(res)).toBeNull();
+      expect(res.headers.has('X-Frame-Options')).toBe(false);
+    });
   });
 });
 

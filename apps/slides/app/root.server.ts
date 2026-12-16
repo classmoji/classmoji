@@ -4,7 +4,8 @@ import { reportError } from '@classmoji/utils/error-report';
 import { sentryBrowserConfig } from '@classmoji/utils/sentry';
 import { getAuthSession } from '@classmoji/auth/server';
 import type { Prisma } from '@classmoji/database/client';
-import { redirect } from 'react-router';
+import { redirect, type RouterContextProvider } from 'react-router';
+import { allowConfinedFrame } from '~/utils/frameAncestors.server';
 
 /**
  * The user the root loader returns: each membership as the client reads it,
@@ -64,7 +65,9 @@ const isImpersonated = (authData: { session?: unknown }): boolean =>
       ?.impersonatedBy
   );
 
-const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
+type RootArgs = { request: Request; url: URL; context?: Readonly<RouterContextProvider> };
+
+const loadRoot = async ({ request, url, context }: RootArgs) => {
   // Allow public access to /follow routes with valid shareCode
   // These routes handle their own authorization via shareCode validation
   const isFollowRoute = url.pathname.match(/^\/[^/]+\/follow$/);
@@ -111,6 +114,8 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
   let authData = await getAuthSession(request, { allowConfined: Boolean(slideIdMatch) });
   const confinedTo = authData ? confinedClassroomOf(authData) : null;
   if (confinedTo && confinedTo !== slideClassroomId) authData = null;
+  // Its own classroom's deck: its course link's platform may frame it.
+  if (confinedTo && authData) allowConfinedFrame(context, authData.confined);
 
   if (!authData) {
     // Redirect to main app login
@@ -141,7 +146,7 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
   return { user, impersonating: isImpersonated(authData) };
 };
 
-export const loader = async (args: { request: Request; url: URL }) => {
+export const loader = async (args: RootArgs) => {
   const result = await loadRoot(args);
   if (result instanceof Response) return result;
   // Browser error tracking (DSN + environment), read from the server's env at

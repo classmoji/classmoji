@@ -10,6 +10,8 @@ import {
   useRouteError,
   useLoaderData,
   useRouteLoaderData,
+  type MiddlewareFunction,
+  type RouterContextProvider,
 } from 'react-router';
 import React, { useEffect } from 'react';
 import { ToastContainer } from 'react-toastify';
@@ -28,6 +30,7 @@ import { prisma, getAuthSession, GIT_IDENTITY } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
 import { isImpersonatedSession } from '~/utils/pageSections.server.ts';
 import { confinementOf, sessionInClassroom, type ReaderConfinement } from '~/utils/confined.ts';
+import { allowConfinedFrame, frameAncestorsMiddleware } from '~/utils/frameAncestors.server.ts';
 import { classifyFormsPath } from '~/utils/formsPaths.ts';
 import { LEXICON_SEGMENT } from '~/routes/$classroomSlug/embedBridge.ts';
 import { VIEW_PENDING_ATTRIBUTE } from '@classmoji/services/render-contract';
@@ -136,7 +139,12 @@ const findRootUser = async (userId: string, confined: ReaderConfinement | null =
 const rootUserFor = (authData: { userId: string } & object) =>
   findRootUser(authData.userId, confinementOf(authData));
 
-const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
+type RootArgs = { request: Request; url: URL; context?: Readonly<RouterContextProvider> };
+
+/** Every confined reader document leaves with its platform's `frame-ancestors`. */
+export const middleware: MiddlewareFunction<Response>[] = [frameAncestorsMiddleware];
+
+const loadRoot = async ({ request, url, context }: RootArgs) => {
   // Class websites are public, anonymous and script-less. This MUST come before
   // any auth work: the redirect below would otherwise bounce every visitor to
   // the webapp login. These paths are only reachable via the host middleware's
@@ -246,6 +254,7 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
         let user = null;
 
         if (authData) {
+          allowConfinedFrame(context, authData);
           user = await rootUserFor(authData);
         }
 
@@ -271,6 +280,8 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
     const webappUrl = process.env.WEBAPP_URL || 'http://localhost:3000';
     return redirect(`${webappUrl}?redirect=${encodeURIComponent(url.href)}`);
   }
+  // Only a reader path admits a confined session (`readerPath`).
+  allowConfinedFrame(context, authData);
 
   // Get full user with classroom memberships
   let user = null;
@@ -285,7 +296,7 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
   return { user, impersonating: isImpersonatedSession(authData), isSite: false };
 };
 
-export const loader = async (args: { request: Request; url: URL }) => {
+export const loader = async (args: RootArgs) => {
   const result = await loadRoot(args);
   // Class sites ship no bundle (and their CSP allows no other script), so only
   // the app documents get the browser's Sentry settings. Read from the

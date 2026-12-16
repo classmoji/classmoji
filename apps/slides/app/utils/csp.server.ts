@@ -7,7 +7,9 @@
  * browsers without nonce / strict-dynamic support and are ignored by those
  * that have it. The editor, presenter and speaker documents may only be framed
  * by the slides origin itself; the viewer and follow documents stay
- * embeddable.
+ * embeddable, except that a confined launch session's deck may be framed only
+ * by its course link's platform and this deployment's hosts
+ * (`frameAncestors`, utils/frameAncestors.server.ts).
  *
  * Generated deck documents (`render-view`, `thumbnail-source`) have a fixed
  * set of inline scripts, so their policy allows those by hash and Reveal from
@@ -82,11 +84,18 @@ export interface AppCspInput {
   nonce: string;
   /** The document's URL (decides `frame-ancestors`). */
   url: URL;
+  /** A confined launch session's `frame-ancestors` sources, when the root loader named them. */
+  frameAncestors?: readonly string[] | null;
   env?: Env;
 }
 
 /** The policy for an app document. */
-export function appContentSecurityPolicy({ nonce, url, env = process.env }: AppCspInput): string {
+export function appContentSecurityPolicy({
+  nonce,
+  url,
+  frameAncestors = null,
+  env = process.env,
+}: AppCspInput): string {
   const dev = !isProduction(env);
   const webapp = originOf(env.WEBAPP_URL);
   const content = contentDeliveryOrigin(env);
@@ -123,6 +132,9 @@ export function appContentSecurityPolicy({ nonce, url, env = process.env }: AppC
     ['font-src', ["'self'", 'data:', 'https:', dev && DEV_HTTP]],
   ];
   if (framedBySelfOnly(url)) entries.push(['frame-ancestors', ["'self'"]]);
+  else if (frameAncestors) {
+    entries.push(['frame-ancestors', frameAncestors.length ? [...frameAncestors] : ["'none'"]]);
+  }
   return directives(entries);
 }
 

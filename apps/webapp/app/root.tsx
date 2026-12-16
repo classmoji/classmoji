@@ -31,6 +31,7 @@ import { Button, CalloutProvider, CalloutSlot } from '@classmoji/ui-components';
 import OperationProgress from '~/components/features/operations/OperationProgress';
 import { auth, getAuthSession } from '@classmoji/auth/server';
 import { confinedRefusal } from '~/utils/confinedSession.server';
+import { allowFrameAncestors, frameAncestorsMiddleware } from '~/utils/frameAncestors.server';
 import { COOKIE_DOMAIN } from '@classmoji/auth/secret';
 import type { Route } from './+types/root';
 import type { MembershipWithOrganization, AppUser, Role } from '~/types';
@@ -180,13 +181,22 @@ type ConfinedAuth = AuthRead & { confined: NonNullable<AuthRead['confined']> };
  * and image only (no email, school id, role, subscription or git identity),
  * the account masked as the launch chrome shows it (`launchAccount`), its one
  * STUDENT membership in its own classroom and no setup redirects. Ask Moji
- * follows that classroom's switch, as for any student there.
+ * follows that classroom's switch, as for any student there. Its student
+ * pages may be framed by its course link's platform (`allowFrameAncestors`);
+ * the LTI screens and sign-out may not.
  */
-const loadConfinedRoot = async (authData: ConfinedAuth, url: URL) => {
+const loadConfinedRoot = async (
+  authData: ConfinedAuth,
+  url: URL,
+  context: Route.LoaderArgs['context'] | undefined
+) => {
   const { confined } = authData;
   const rule = confinedPathRule(url.pathname, confined.classroomSlug);
   if (rule === 'home') throw redirect(`/student/${confined.classroomSlug}`);
   if (rule === 'refused') throw confinedRefusal();
+  if (isUnder(url.pathname, [`/student/${confined.classroomSlug}`])) {
+    allowFrameAncestors(context, confined.frameOrigins);
+  }
 
   const membership = await getPrisma().classroomMembership.findFirst({
     where: { classroom_id: confined.classroomId, user_id: confined.userId, role: 'STUDENT' },
@@ -259,6 +269,9 @@ const classroomSlugOf = (pathname: string): string | null => {
   return ['admin', 'student', 'assistant', 'teacher'].includes(prefix ?? '') && slug ? slug : null;
 };
 
+/** Every response leaves with a deliberate `frame-ancestors` (utils/frameAncestors.server.ts). */
+export const middleware: Route.MiddlewareFunction[] = [frameAncestorsMiddleware];
+
 /**
  * The user's username follows the classroom (Github in a Github class, Gitlab
  * in a Gitlab one), so moving between classrooms re-runs the loader even when
@@ -298,7 +311,7 @@ const askMojiRootConfig = async (
   };
 };
 
-const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
+const loadRoot = async ({ request, url, context }: Route.LoaderArgs) => {
   // While the setup wizard is on, every page leads to it and its own pages
   // need no session. While it is off, its paths are like any other.
   if (setupWizardEnabled()) {
@@ -366,7 +379,7 @@ const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
   setRequestUser(authData);
 
   if (authData?.confined) {
-    return loadConfinedRoot(authData as ConfinedAuth, url);
+    return loadConfinedRoot(authData as ConfinedAuth, url, context);
   }
 
   // Also try Better Auth's session for impersonation detection

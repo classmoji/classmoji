@@ -8,7 +8,10 @@
  */
 import { test, expect } from '@playwright/test';
 
+import { RouterContextProvider } from 'react-router';
+
 import { importWithStubs, routerArgs, stubModule } from '../helpers/dataRequest.helpers.ts';
+import { frameAncestorsContext } from '../../app/utils/frameAncestors.server.ts';
 
 type Captured = { args: unknown[] };
 const captured: Captured = { args: [] };
@@ -91,16 +94,21 @@ test.describe('a confined session', () => {
     userQueries: unknown[];
     slideClassroom: string;
     confinedTo: string | null;
+    frameOrigins?: string[];
   };
   const load = async (
     instance: string,
     path: string,
     state: Omit<State, 'options' | 'userQueries'>
   ) => {
-    const shared: State = { ...state, options: [], userQueries: [] };
+    const shared: State = { frameOrigins: [], ...state, options: [], userQueries: [] };
     (globalThis as unknown as { __rootConfined: State }).__rootConfined = shared;
     const { loader } = await importWithStubs<{
-      loader: (args: { request: Request; url: URL }) => Promise<unknown>;
+      loader: (args: {
+        request: Request;
+        url: URL;
+        context: RouterContextProvider;
+      }) => Promise<unknown>;
     }>(new URL(`../../app/root.server.ts?${instance}`, import.meta.url), {
       '@classmoji/auth/server': stubModule(`
 export const getAuthSession = async (_request, options) => {
@@ -110,7 +118,7 @@ export const getAuthSession = async (_request, options) => {
   return {
     userId: 'learner',
     session: {},
-    confined: s.confinedTo ? { classroomId: s.confinedTo } : null,
+    confined: s.confinedTo ? { classroomId: s.confinedTo, frameOrigins: s.frameOrigins } : null,
   };
 };`),
       '@classmoji/database': stubModule(`
@@ -133,10 +141,11 @@ const prisma = {
 export default () => prisma;
 `),
     });
-    const result = await loader(routerArgs(`http://localhost${path}`)).catch(
+    const context = new RouterContextProvider();
+    const result = await loader({ ...routerArgs(`http://localhost${path}`), context }).catch(
       (thrown: unknown) => thrown
     );
-    return { result, state: shared };
+    return { result, state: shared, frameAncestors: context.get(frameAncestorsContext) };
   };
 
   test('on a slide of its own classroom: a narrow user, its STUDENT rows there only', async () => {
@@ -188,5 +197,54 @@ export default () => prisma;
       confinedTo: null,
     });
     expect((state.userQueries[0] as { include?: unknown }).include).toBeTruthy();
+  });
+
+  test.describe('frame-ancestors', () => {
+    const COURSERA = ['https://www.coursera.org', 'https://d10o6em2qtnr4q.cloudfront.net'];
+    const saved = {
+      WEBAPP_URL: process.env.WEBAPP_URL,
+      PAGES_URL: process.env.PAGES_URL,
+      SLIDES_URL: process.env.SLIDES_URL,
+    };
+    test.beforeAll(() => {
+      process.env.WEBAPP_URL = 'https://app.classmoji.example';
+      process.env.PAGES_URL = 'https://pages.classmoji.example';
+      process.env.SLIDES_URL = 'https://slides.classmoji.example';
+    });
+    test.afterAll(() => {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+
+    test("a deck of its own classroom: its platform's origins, with our hosts", async () => {
+      const { frameAncestors } = await load('frameOwn', `/${SLIDE}`, {
+        slideClassroom: 'class-x',
+        confinedTo: 'class-x',
+        frameOrigins: COURSERA,
+      });
+      expect(frameAncestors).toEqual([
+        "'self'",
+        'https://app.classmoji.example',
+        'https://pages.classmoji.example',
+        'https://slides.classmoji.example',
+        ...COURSERA,
+      ]);
+    });
+
+    test("another classroom's deck, or a full session: framing left as it is", async () => {
+      const other = await load('frameOther', `/${SLIDE}`, {
+        slideClassroom: 'class-y',
+        confinedTo: 'class-x',
+        frameOrigins: COURSERA,
+      });
+      expect(other.frameAncestors).toBeNull();
+      const full = await load('frameFull', `/${SLIDE}`, {
+        slideClassroom: 'class-x',
+        confinedTo: null,
+      });
+      expect(full.frameAncestors).toBeNull();
+    });
   });
 });

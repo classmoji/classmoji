@@ -351,3 +351,111 @@ describe('root loader, LTI screens without a session', () => {
     expect(await load('/lti/notice?reason=expired')).toMatchObject({ user: null });
   });
 });
+
+describe('frame-ancestors', () => {
+  const COURSERA = ['https://www.coursera.org', 'https://d10o6em2qtnr4q.cloudfront.net'];
+  const courseraRead = () => ({
+    ...confinedRead({ embedded: true }),
+    confined: { ...confinedRead({ embedded: true }).confined, frameOrigins: COURSERA },
+  });
+
+  /** The response the root middleware sends for `path`, after the loader ran in its context. */
+  const respond = async (path: string) => {
+    const { RouterContextProvider } = await import('react-router');
+    const { frameAncestorsMiddleware } = await import('../utils/frameAncestors.server.ts');
+    const context = new RouterContextProvider();
+    const args = { ...routerArgs(`http://localhost${path}`), context };
+    const next = async () => {
+      try {
+        await loader(args as unknown as Parameters<typeof loader>[0]);
+        return new Response('page');
+      } catch (error) {
+        if (error instanceof Response) return error;
+        throw error;
+      }
+    };
+    return (await frameAncestorsMiddleware(
+      { ...args, params: {}, pattern: '' } as never,
+      next as never
+    )) as Response;
+  };
+  const policy = (res: Response) => res.headers.get('Content-Security-Policy');
+
+  beforeEach(() => {
+    vi.stubEnv('WEBAPP_URL', 'https://app.classmoji.example');
+    vi.stubEnv('PAGES_URL', 'https://pages.classmoji.example');
+    vi.stubEnv('SLIDES_URL', 'https://slides.classmoji.example');
+  });
+
+  it("lets its course link's platform frame its own classroom's student pages, with our hosts", async () => {
+    getAuthSessionMock.mockResolvedValue(courseraRead());
+    const res = await respond('/student/course-x/pages/p-1');
+    expect(policy(res)).toBe(
+      "frame-ancestors 'self' https://app.classmoji.example https://pages.classmoji.example " +
+        'https://slides.classmoji.example https://www.coursera.org https://d10o6em2qtnr4q.cloudfront.net'
+    );
+    expect(res.headers.has('X-Frame-Options')).toBe(false);
+  });
+
+  it('lists only our own hosts for a platform that names no origins', async () => {
+    getAuthSessionMock.mockResolvedValue({
+      ...confinedRead(),
+      confined: { ...confinedRead().confined, frameOrigins: [] },
+    });
+    expect(policy(await respond('/student/course-x'))).toBe(
+      "frame-ancestors 'self' https://app.classmoji.example https://pages.classmoji.example " +
+        'https://slides.classmoji.example'
+    );
+  });
+
+  it.each([
+    '/student/course-y/dashboard',
+    '/admin/course-x/dashboard',
+    '/lti/notice?reason=expired',
+    '/logout',
+  ])("answers %s 'none' for a confined session", async path => {
+    getAuthSessionMock.mockResolvedValue(courseraRead());
+    const res = await respond(path);
+    expect(policy(res)).toBe("frame-ancestors 'none'");
+    expect(res.headers.get('X-Frame-Options')).toBe('DENY');
+  });
+
+  it("answers 'none' with no session", async () => {
+    getAuthSessionMock.mockResolvedValue(null);
+    const res = await respond('/lti/notice?reason=expired');
+    expect(policy(res)).toBe("frame-ancestors 'none'");
+    expect(res.headers.get('X-Frame-Options')).toBe('DENY');
+  });
+
+  it('never lists a platform for a full session, whatever its read carries', async () => {
+    getAuthSessionMock.mockResolvedValue({ ...courseraRead(), confined: null });
+    getSessionMock.mockResolvedValue(null);
+    userFindUnique.mockResolvedValue(null);
+    const res = await respond('/student/course-x/pages/p-1');
+    expect(policy(res)).toBe("frame-ancestors 'none'");
+  });
+
+  it('keeps a frame-ancestors its route named (the Ask Moji embed)', async () => {
+    const { frameAncestorsMiddleware } = await import('../utils/frameAncestors.server.ts');
+    const { RouterContextProvider } = await import('react-router');
+    const own = 'frame-ancestors https://pages.classmoji.example';
+    const res = (await frameAncestorsMiddleware(
+      {
+        ...routerArgs('http://localhost/ask-moji/c/embed'),
+        context: new RouterContextProvider(),
+        params: {},
+      } as never,
+      (async () => new Response('x', { headers: { 'Content-Security-Policy': own } })) as never
+    )) as Response;
+    expect(policy(res)).toBe(own);
+    expect(res.headers.has('X-Frame-Options')).toBe(false);
+  });
+});
+
+describe('root middleware', () => {
+  it('runs the frame-ancestors middleware on every response', async () => {
+    const root = await import('../root.tsx');
+    const { frameAncestorsMiddleware } = await import('../utils/frameAncestors.server.ts');
+    expect(root.middleware).toContain(frameAncestorsMiddleware);
+  });
+});

@@ -24,16 +24,21 @@ export interface ReaderConfinement {
   classroomId: string;
   /** The course link shows the reader without Classmoji's navigation. */
   embedded?: boolean;
+  /** The origins its course link's platform frames Classmoji under. */
+  frameOrigins?: string[];
 }
 
 /** The confinement a session result carries, or null for a full session or none. */
 export function confinementOf(authData: unknown): ReaderConfinement | null {
   const confined = (authData as { confined?: unknown } | null | undefined)?.confined as
-    | { classroomId?: unknown; embedded?: unknown }
+    | { classroomId?: unknown; embedded?: unknown; frameOrigins?: unknown }
     | null
     | undefined;
   if (!confined || typeof confined.classroomId !== 'string' || !confined.classroomId) return null;
-  return { classroomId: confined.classroomId, embedded: confined.embedded === true };
+  const frameOrigins = Array.isArray(confined.frameOrigins)
+    ? confined.frameOrigins.filter((o): o is string => typeof o === 'string')
+    : [];
+  return { classroomId: confined.classroomId, embedded: confined.embedded === true, frameOrigins };
 }
 
 /**
