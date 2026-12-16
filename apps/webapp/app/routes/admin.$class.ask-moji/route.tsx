@@ -102,7 +102,7 @@ const UsageTable = ({ usage }: { usage: UsageView }) => {
     <div className="overflow-x-auto">
       <table className="w-full text-sm" data-testid="ask-moji-usage">
         <thead>
-          <tr className="border-b border-stone-200 dark:border-neutral-800">
+          <tr className="border-b border-line">
             <th className={head}>Week of</th>
             <th className={head}>Questions</th>
             <th className={`${head} text-right`}>Conversations</th>
@@ -114,10 +114,7 @@ const UsageTable = ({ usage }: { usage: UsageView }) => {
         </thead>
         <tbody>
           {usage.weeks.map(week => (
-            <tr
-              key={week.weekStart}
-              className="border-b border-stone-100 dark:border-neutral-800/60 last:border-0"
-            >
+            <tr key={week.weekStart} className="border-b border-line last:border-0">
               <td className="px-3 py-2 whitespace-nowrap text-ink-1">{week.label}</td>
               <td className="px-3 py-2 min-w-40">
                 <div className="flex items-center gap-2">
