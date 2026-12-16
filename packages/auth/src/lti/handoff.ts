@@ -65,11 +65,18 @@ export async function verifiedLaunchFrameOrigins(claims: FrameClaims): Promise<s
   return platformFrameOrigins(platform, { api_origin: null, tenant: claims.returnHost });
 }
 
-/** The frame's answer for a launch that continues in a new tab. */
-export async function openInNewTab(data: HandoffData, claims: FrameClaims): Promise<Response> {
+/**
+ * The frame's answer for a launch that continues in a new tab; `finish` (a
+ * deep linking request's frame state id) adds the frame's "Finish".
+ */
+export async function openInNewTab(
+  data: HandoffData,
+  claims: FrameClaims,
+  { finish }: { finish?: string } = {}
+): Promise<Response> {
   const [handoff, frameSources] = await Promise.all([
     mintHandoff(data),
     verifiedLaunchFrameOrigins(claims),
   ]);
-  return openTabPage({ handoff, frameSources });
+  return openTabPage({ handoff, frameSources, ...(finish ? { finish } : {}) });
 }

@@ -13,7 +13,10 @@
  *  - `openTabPage`: a launch that needs a screen a frame may not show (a
  *    sign-in, bind, "Continue as", linking, deep linking) offers "Open in a
  *    new tab", a form post of a single-use handoff to `/lti/resume`, never a
- *    URL carrying it.
+ *    URL carrying it; for deep linking, also "Finish", which posts the picks
+ *    back from inside the frame.
+ *  - `deepLinkResponsePage`: the signed deep linking response, posted to the
+ *    request's own return URL; `noticePage`: one line of text.
  *
  * The storage messages go to the frame `lti_storage_target` names (or the
  * parent for `_parent`), addressed to the platform's OIDC auth origin, never
@@ -161,13 +164,17 @@ const ancestors = (sources: readonly string[]) =>
 
 function page(
   body: string,
-  { frameSources, script }: { frameSources: readonly string[]; script?: string }
+  {
+    frameSources,
+    script,
+    formAction = "'self'",
+  }: { frameSources: readonly string[]; script?: string; formAction?: string }
 ): Response {
   const csp = [
     "default-src 'none'",
     `script-src ${script ? sha256(script) : "'none'"}`,
     `style-src ${sha256(STYLE)}`,
-    "form-action 'self'",
+    `form-action ${formAction}`,
     "base-uri 'none'",
     `frame-ancestors ${ancestors(frameSources)}`,
   ].join('; ');
@@ -195,6 +202,7 @@ ${body}
       'X-Robots-Tag': 'noindex',
       // `same-origin`, not `no-referrer`: the page's own posts keep their Origin.
       'Referrer-Policy': 'same-origin',
+      ...(frameSources.length === 0 ? { 'X-Frame-Options': 'DENY' } : {}),
     },
   });
 }
@@ -264,24 +272,83 @@ export function storageGetPage(input: {
 /** The path the new-tab handoff is posted to (the webapp's `/lti/resume`). */
 export const LTI_RESUME_PATH = '/lti/resume';
 
+/** Where the frame posts a deep linking request's finish (the webapp's `/lti/deep-link-finish`). */
+export const LTI_DEEP_LINK_FINISH_PATH = '/lti/deep-link-finish';
+
 /**
  * "Open in a new tab": a form post of the handoff (`<id>.<binding>`) to
  * `/lti/resume` in a new top-level tab, where the launch's cookies are first
  * party. The handoff is in the page body only, never in a URL.
+ *
+ * A deep linking request (`finish`, the frame's own state id) also gets
+ * "Finish": once the items are picked in the tab, the frame posts its state
+ * (bound to the frame's own ticket cookie) to `/lti/deep-link-finish`, which
+ * answers the response form inside the frame, where the LMS reads it.
  */
 export function openTabPage({
   handoff,
   frameSources,
+  finish,
 }: {
   handoff: string;
   frameSources: readonly string[];
+  finish?: string;
 }): Response {
+  const finishForm = finish
+    ? `
+<p>Pick what to add in the new tab, then come back here.</p>
+<form method="post" action="${LTI_DEEP_LINK_FINISH_PATH}">
+<input type="hidden" name="state" value="${escapeHtml(finish)}">
+<p><button type="submit">Finish</button></p>
+</form>`
+    : `
+<p>This step of Classmoji can't open inside your LMS. It opens in a new tab.</p>`;
   return page(
     `<form method="post" action="${LTI_RESUME_PATH}" target="_blank" rel="noopener">
 <input type="hidden" name="handoff" value="${escapeHtml(handoff)}">
 <button type="submit">Open in a new tab</button>
-</form>
-<p>This step of Classmoji can't open inside your LMS. It opens in a new tab.</p>`,
+</form>${finishForm}`,
     { frameSources }
+  );
+}
+
+/** A line of text, framed where `frameSources` allow (a screen inside the LMS's frame). */
+export function noticePage({
+  text,
+  frameSources,
+  status = 200,
+}: {
+  text: string;
+  frameSources: readonly string[];
+  status?: number;
+}): Response {
+  const response = page(`<p>${escapeHtml(text)}</p>`, { frameSources });
+  return status === 200 ? response : new Response(response.body, { status, headers: response.headers });
+}
+
+/** The deep linking response form's script: it posts itself. */
+export const DEEP_LINK_SUBMIT_SCRIPT = `document.getElementById('deep-link-response').submit();`;
+
+/**
+ * The deep linking response: a form of the signed `JWT` posted to the
+ * request's own return URL (the only place `form-action` allows), by itself,
+ * with a button where scripts do not run.
+ */
+export function deepLinkResponsePage({
+  jwt,
+  returnUrl,
+  frameSources,
+}: {
+  jwt: string;
+  returnUrl: string;
+  frameSources: readonly string[];
+}): Response {
+  const target = new URL(returnUrl);
+  return page(
+    `<form id="deep-link-response" method="post" action="${escapeHtml(target.toString())}">
+<input type="hidden" name="JWT" value="${escapeHtml(jwt)}">
+<button type="submit">Continue to your LMS</button>
+</form>`,
+    { frameSources, script: DEEP_LINK_SUBMIT_SCRIPT, formAction: target.origin }
   );
 }

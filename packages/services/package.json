@@ -67,6 +67,7 @@
     "./lti-claims": "./src/classmoji/ltiClaims.ts",
     "./public-address": "./src/net/publicAddress.ts",
     "./lti-launch": "./src/classmoji/ltiLaunch.service.ts",
+    "./lti-deep-link": "./src/classmoji/ltiDeepLink.service.ts",
     "./lti-tool-key-seal": "./src/classmoji/ltiToolKeySeal.ts",
     "./lti-ags": "./src/classmoji/ltiAgs.ts",
     "./lti-grade-queue": "./src/classmoji/ltiGradeQueue.ts",

@@ -28,7 +28,13 @@
  */
 
 import * as ltiLaunch from '@classmoji/services/lti-launch';
-import { readLaunchClaims } from '@classmoji/services/lti-claims';
+import {
+  hostOf,
+  readDeepLinkingClaims,
+  readLaunchClaims,
+  type DeepLinkClaims,
+} from '@classmoji/services/lti-claims';
+import * as ltiDeepLink from '@classmoji/services/lti-deep-link';
 import { ltiToolUrls, platformStamp } from '@classmoji/services/lti';
 import * as ltiLink from '@classmoji/services/lti-link';
 import { clientIp } from '../clientIp.ts';
@@ -55,11 +61,17 @@ import {
   storageOrigin,
   storagePutPage,
 } from './framePages.ts';
-import { takeHandoff } from './handoff.ts';
+import { openInNewTab, takeHandoff, verifiedLaunchFrameOrigins } from './handoff.ts';
 import { IdTokenError, verifyIdToken } from './verifyIdToken.ts';
 
 /** What the link screen says for a refused provider callback's `?error=` code (./linkHooks.ts). */
 export { linkCallbackMessage } from './linkHooks.ts';
+/** The deep linking screens' pages (the webapp's picker, response and finish routes). */
+export { deepLinkResponsePage, noticePage } from './framePages.ts';
+
+/** The origins that may frame a deep linking request's pages (its own platform's). */
+export const deepLinkFrameOrigins = (claims: DeepLinkClaims) =>
+  verifiedLaunchFrameOrigins({ ...claims, returnHost: hostOf(claims.returnUrl) });
 
 /** The launch form's size limit. */
 export const LTI_LAUNCH_MAX_BYTES = 64 * 1024;
@@ -374,6 +386,12 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
 
   const urls = ltiToolUrls();
   if (!urls) return refuse('not_set_up', expire);
+  if (payload[MESSAGE_TYPE] === 'LtiDeepLinkingRequest') {
+    return deepLinkLaunch(payload, platform, { nonce: state.n, clientId: state.c, stamp }, {
+      framed,
+      expire,
+    });
+  }
   const claims = readLaunchClaims(payload, platform, {
     clientId: state.c,
     launchUrl: urls.targetLinkUrl,
@@ -402,6 +420,65 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   });
   for (const cookie of expire) headers.append('set-cookie', cookie);
   headers.append('set-cookie', ticketCookie(binding, { framed }));
+  return new Response(null, { status: 303, headers });
+}
+
+const MESSAGE_TYPE = 'https://purl.imsglobal.org/spec/lti/claim/message_type';
+
+/**
+ * A verified deep linking request (`LtiDeepLinkingRequest`): read on its own
+ * path (`readDeepLinkingClaims`), its nonce used once, rate limited per
+ * install like a launch, and led only where `deepLinkTarget` allows. Then the
+ * picker, bound to this browser's ticket cookie. Inside the LMS page's frame
+ * the picker opens in a new tab, and the frame keeps its own state (bound to
+ * its partitioned ticket cookie) for "Finish".
+ */
+async function deepLinkLaunch(
+  payload: Record<string, unknown>,
+  platform: NonNullable<Awaited<ReturnType<typeof ltiLaunch.findPlatformById>>>,
+  verified: { nonce: string; clientId: string; stamp: number },
+  { framed, expire }: { framed: boolean; expire: string[] }
+): Promise<Response> {
+  const claims = readDeepLinkingClaims(payload, platform, {
+    clientId: verified.clientId,
+    platformStamp: verified.stamp,
+  });
+  if ('refused' in claims) return refuse(claims.refused, expire);
+  const expiresAt = new Date(((payload.exp as number) + 60) * 1000);
+  if (!(await ltiLaunch.useNonce(verified.nonce, expiresAt))) return refuse('replayed', expire);
+  const installKey = `${claims.platformId}|${claims.clientId}|${claims.deploymentId}`;
+  if (!(await ltiLaunch.hitLimit('launch_install', ltiLaunch.ltiHmac('install', installKey)))) {
+    return refuse('rate_limited', expire);
+  }
+  const target = await ltiDeepLink.deepLinkTarget(claims);
+  if (!target) return refuse('not_set_up', expire);
+
+  const state: ltiDeepLink.DeepLinkState = { claims, ...target };
+  const binding = ltiLaunch.randomToken(32);
+  if (framed) {
+    const frameStateId = await ltiLaunch.storeState(
+      'deep-link',
+      state,
+      binding,
+      ltiLaunch.STATE_TTL_MS
+    );
+    const response = await openInNewTab(
+      { to: 'deep-link', state: { ...state, frameStateId } },
+      { ...claims, returnHost: hostOf(claims.returnUrl) },
+      { finish: frameStateId }
+    );
+    for (const cookie of expire) response.headers.append('set-cookie', cookie);
+    response.headers.append('set-cookie', ticketCookie(binding, { framed: true }));
+    return response;
+  }
+  const id = await ltiLaunch.storeState('deep-link', state, binding, ltiLaunch.STATE_TTL_MS);
+  const headers = new Headers({
+    location: `/lti/deep-link?state=${encodeURIComponent(id)}`,
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+  });
+  for (const cookie of expire) headers.append('set-cookie', cookie);
+  headers.append('set-cookie', ticketCookie(binding));
   return new Response(null, { status: 303, headers });
 }
 

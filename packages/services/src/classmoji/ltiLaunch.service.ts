@@ -177,7 +177,8 @@ type StateKind =
   | 'join'
   | 'staff'
   | 'handoff'
-  | 'deep-link';
+  | 'deep-link'
+  | 'deep-link-picks';
 
 const identifierFor = (kind: StateKind, id: string) => `lti:${kind}:${ltiHmac(kind, id)}`;
 
@@ -194,8 +195,29 @@ export async function storeState(
   db: Db = getPrisma()
 ): Promise<string> {
   const id = randomToken(24);
+  await storeStateAt(kind, id, data, binding, ttlMs, db);
+  return id;
+}
+
+/**
+ * Stores `data` under the given `id` (replacing what it held), as
+ * `storeState` does: for a row whose id another state already names.
+ */
+export async function storeStateAt(
+  kind: StateKind,
+  id: string,
+  data: Record<string, unknown>,
+  binding: string,
+  ttlMs: number,
+  db: Db = getPrisma()
+): Promise<void> {
   await db.verification.deleteMany({
-    where: { identifier: { startsWith: 'lti:' }, expires_at: { lt: new Date() } },
+    where: {
+      OR: [
+        { identifier: { startsWith: 'lti:' }, expires_at: { lt: new Date() } },
+        { identifier: identifierFor(kind, id) },
+      ],
+    },
   });
   await db.verification.create({
     data: {
@@ -204,7 +226,6 @@ export async function storeState(
       expires_at: new Date(Date.now() + ttlMs),
     },
   });
-  return id;
 }
 
 /**

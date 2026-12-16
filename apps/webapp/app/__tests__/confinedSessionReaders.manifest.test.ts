@@ -113,6 +113,8 @@ const SIGNED_OUT: Record<string, string> = {
   'routes/api.unsplash/route.ts': 'staff image search',
   'routes/feedback/route.tsx': 'the public feedback board, read as signed out',
   'routes/lti.bind/route.tsx': 'an LTI screen that needs a whole session',
+  'routes/lti.deep-link/gate.server.ts':
+    'the deep linking picker and its response: an OWNER or TEACHER with a whole session',
   'routes/registration/route.tsx': 'a first address (refused for a launch-only account too)',
   'routes/site-return/route.tsx': 'the class-site return',
   'utils/feedbackViewer.server.ts': 'the public feedback board, read as signed out',

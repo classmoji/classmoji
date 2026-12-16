@@ -42,6 +42,18 @@ const LTI_ROUTES: Record<string, { binding: Binding; why: string }> = {
     binding: 'session',
     why: 'a Coursera plugin item’s frame: its course link’s launch session, else one card',
   },
+  'lti.deep-link/route.tsx': {
+    binding: 'ticket cookie',
+    why: 'the deep linking picker’s state; the class’s OWNER or TEACHER, full session',
+  },
+  'lti.deep-link-response/route.ts': {
+    binding: 'ticket cookie',
+    why: 'the picker’s picks: its state, a same-origin post, the picker’s gate again',
+  },
+  'lti.deep-link-finish/route.ts': {
+    binding: 'ticket cookie',
+    why: 'the LMS frame’s "Finish": the frame’s own state, a same-origin post',
+  },
 };
 
 const BINDING_CALL: Record<Exclude<Binding, 'none'>, RegExp> = {

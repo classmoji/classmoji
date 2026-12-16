@@ -188,7 +188,8 @@ export function courseKeyFor(kind: LtiPlatformKind, contextId: string): string {
   return match ? match[1]! : contextId;
 }
 
-const hostOf = (value: string | null): string | null => {
+/** The lowercased host of an https URL, else null. */
+export const hostOf = (value: string | null): string | null => {
   if (!value) return null;
   try {
     const url = new URL(value);
@@ -295,5 +296,118 @@ export function readLaunchClaims(
         ? text(ags.lineitem, 2048)
         : null,
     nrpsMemberships: text(nrps.context_memberships_url, 2048),
+  };
+}
+
+// ─── Deep linking ─────────────────────────────────────────────────────────────
+
+/** The deep linking settings claim (LTI Deep Linking 2.0). */
+export const DEEP_LINKING_SETTINGS = 'https://purl.imsglobal.org/spec/lti-dl/claim/deep_linking_settings';
+
+/** The longest `data` a deep linking request may carry (echoed back unchanged). */
+export const DEEP_LINK_DATA_MAX = 4096;
+
+/** What a verified deep linking request carries forward, every field capped. */
+export interface DeepLinkClaims {
+  platformId: string;
+  platformStamp: number;
+  clientId: string;
+  deploymentId: string;
+  /** The tenant (multi-tenant platforms): the pinned host or guid. */
+  tenant: string | null;
+  contextId: string;
+  courseKey: string;
+  contextTitle: string | null;
+  roles: LaunchRoles;
+  /** Where the response is posted: the request's own `deep_link_return_url` (https). */
+  returnUrl: string;
+  acceptMultiple: boolean;
+  /** The request's opaque `data`, echoed in the response; null when it sent none. */
+  data: string | null;
+}
+
+export type DeepLinkRefusal =
+  | 'bad_message'
+  | 'bad_version'
+  | 'no_context'
+  | 'no_deployment'
+  | 'product_family'
+  | 'no_tenant'
+  | 'key_too_long'
+  | 'learner'
+  | 'bad_settings';
+
+/**
+ * Reads a verified deep linking request for `platform` (its own path: a
+ * resource link launch is never read here, nor this one by
+ * `readLaunchClaims`): message type `LtiDeepLinkingRequest`, version,
+ * deployment id, context id, `product_family_code` matching the platform's
+ * kind, a tenant on a multi-tenant platform, a staff role (no Learner-only
+ * request), and settings that accept `ltiResourceLink` with an https return
+ * URL. `data` must be a string when present (it is echoed unchanged).
+ */
+export function readDeepLinkingClaims(
+  payload: Record<string, unknown>,
+  platform: { id: string; kind: LtiPlatformKind; multi_tenant: boolean },
+  { clientId, platformStamp }: { clientId: string; platformStamp: number }
+): DeepLinkClaims | { refused: DeepLinkRefusal } {
+  if (payload[CLAIM.messageType] !== 'LtiDeepLinkingRequest') return { refused: 'bad_message' };
+  if (payload[CLAIM.version] !== '1.3.0') return { refused: 'bad_version' };
+  const context = record(payload[CLAIM.context]);
+  const contextId = keyText(context.id, 255);
+  if (!contextId) return { refused: 'no_context' };
+  const deploymentId = keyText(payload[CLAIM.deploymentId], 255);
+  if (!deploymentId) return { refused: 'no_deployment' };
+  if (contextId === 'too_long' || deploymentId === 'too_long') return { refused: 'key_too_long' };
+  const toolPlatform = record(payload[CLAIM.toolPlatform]);
+  if (!productFamilyMatches(platform.kind, toolPlatform.product_family_code)) {
+    return { refused: 'product_family' };
+  }
+  const roles = readRoles(payload[CLAIM.roles]);
+  if (roles.context.length === 0 || isLearnerLaunch(roles)) return { refused: 'learner' };
+
+  const settings = record(payload[DEEP_LINKING_SETTINGS]);
+  // A return URL too long is refused, never cut.
+  const rawReturn = settings.deep_link_return_url;
+  const returnUrl = typeof rawReturn === 'string' && rawReturn.length <= 2048 ? rawReturn : null;
+  const returnHost = hostOf(returnUrl);
+  if (!returnUrl || !returnHost) return { refused: 'bad_settings' };
+  const acceptTypes = Array.isArray(settings.accept_types) ? settings.accept_types.slice(0, 20) : [];
+  if (!acceptTypes.includes('ltiResourceLink')) return { refused: 'bad_settings' };
+  let data: string | null = null;
+  if (settings.data !== undefined && settings.data !== null) {
+    if (typeof settings.data !== 'string' || settings.data.length > DEEP_LINK_DATA_MAX) {
+      return { refused: 'bad_settings' };
+    }
+    data = settings.data;
+  }
+
+  let tenant: string | null = null;
+  if (platform.multi_tenant) {
+    // Canvas: the host of a signed return URL (the launch's, else the deep
+    // link's own), never Origin or Referer.
+    const presentation = record(payload[CLAIM.launchPresentation]);
+    const guid =
+      platform.kind === 'canvas'
+        ? (hostOf(text(presentation.return_url, 2048)) ?? returnHost)
+        : keyText(toolPlatform.guid, 255);
+    if (guid === 'too_long') return { refused: 'key_too_long' };
+    tenant = guid;
+    if (!tenant) return { refused: 'no_tenant' };
+  }
+
+  return {
+    platformId: platform.id,
+    platformStamp,
+    clientId,
+    deploymentId,
+    tenant,
+    contextId,
+    courseKey: courseKeyFor(platform.kind, contextId),
+    contextTitle: text(context.title, 200),
+    roles,
+    returnUrl,
+    acceptMultiple: settings.accept_multiple === true,
+    data,
   };
 }

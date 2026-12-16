@@ -350,6 +350,11 @@ const ACTIONS: Record<string, Entry> = {
   'lti.login#*': 'exempt:starts an LMS launch, stores nothing',
   'lti.launch#*': 'exempt:verifies an LMS launch and stores a one-time ticket',
   'lti.resume#*': 'exempt:moves a verified launch from the LMS frame to a new tab (a new ticket)',
+  // Deep linking: the signed response posted to the LMS is the change, one
+  // row for whoever picked. Picks made in a tab for a request made in the
+  // LMS frame are recorded when the frame's "Finish" posts them.
+  'lti.deep-link-response#*': 'route:web:lti.deep_link',
+  'lti.deep-link-finish#*': 'route:web:lti.deep_link',
   // The learner's "This isn't my account": the pairing service records it
   // with the learner as their own actor (STUDENT, `lti:report`).
   'lti.report#*': 'service:ltiPairing.reportPairing',
