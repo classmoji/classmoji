@@ -220,7 +220,7 @@ const ImportProgressBanner = ({ job: initialJob, sourceName }: ImportProgressBan
           type="button"
           onClick={() => setDismissed(true)}
           aria-label="Hide import progress"
-          className="shrink-0 rounded p-1 text-gray-400 hover:bg-black/5 hover:text-gray-600 dark:hover:bg-white/10 dark:hover:text-gray-200"
+          className="shrink-0 rounded p-1 text-ink-3 hover:bg-black/5 hover:text-ink-1 dark:hover:bg-white/10"
         >
           ✕
         </button>

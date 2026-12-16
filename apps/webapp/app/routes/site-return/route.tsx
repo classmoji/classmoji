@@ -85,7 +85,7 @@ const SiteReturn = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] p-6">
-      <div className="max-w-md rounded-2xl bg-white p-8 text-center ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+      <div className="max-w-md rounded-2xl bg-panel p-8 text-center ring-1 ring-line">
         <h1 className="text-base font-semibold text-ink-1">{message.title}</h1>
         <p className="mt-2 text-sm text-ink-3">{message.body}</p>
       </div>

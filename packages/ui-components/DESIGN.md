@@ -71,7 +71,7 @@ token/class/utility, never the literal hex, so dark mode comes free.
   family below.
 - **Neutral surfaces & text**: `--paper`/`-panel`/`-sidebar`, `--line`/`-2`/`-strong`/`-cool`,
   `--ink-0`…`-4` (strongest, body text, to dimmest, still required to meet contrast). Tailwind:
-  `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-3`. **`--paper` is not the page
+  `bg-panel`, `text-ink-2`, `border-line`, `bg-bg-0`…`bg-bg-2`. **`--paper` is not the page
   background** despite the name — it's a lighter content-area tint (`bg-bg-0`; tables, dashboard
   panels, `SurveyPrompt`). The real `<body>` background is `--bg-page` (flat, no gradient).
   `apps/admin`'s own `tailwind.css` deliberately re-overrides `--bg-page`/`--paper`/`--nav-hover`/

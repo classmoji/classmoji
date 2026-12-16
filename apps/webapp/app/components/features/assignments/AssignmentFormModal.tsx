@@ -97,7 +97,7 @@ const WhoSubmits = ({
           } ${
             selected
               ? 'border-[#D97757] bg-[#FDF1EC] dark:border-amber-700 dark:bg-amber-900/20'
-              : 'border-line bg-white dark:bg-neutral-900 hover:border-[#E0A98F] dark:hover:border-amber-700'
+              : 'border-line bg-panel hover:border-[#E0A98F] dark:hover:border-amber-700'
           }`}
         >
           <span className="flex items-center gap-2">
@@ -291,7 +291,7 @@ const AssignmentFormModal = ({
     <div className="mt-2 flex w-fit flex-wrap items-center gap-2 rounded-lg bg-page-over px-3 py-2">
       <IconArrowRight size={14} className="text-ink-3" aria-hidden />
       <span className="text-sm text-ink-3">{isTeam ? 'Each team gets' : 'Each student gets'}</span>
-      <code className="rounded-md bg-stone-200/70 dark:bg-neutral-700 px-2 py-0.5 text-sm text-ink-1">
+      <code className="rounded-md bg-chip-neutral-bg-strong px-2 py-0.5 text-sm text-ink-1">
         {repoSlug}-&lt;
         {isTeam ? 'team' : web.isGitLab ? 'gitlab-username' : 'github-login'}&gt;
       </code>

@@ -25,7 +25,6 @@ interface QuestionData {
 
 interface QuestionCardProps {
   questionData: QuestionData;
-  isDarkMode?: boolean;
   /** Rendered under the question text: a sandbox question's code sandbox (QuizChat). */
   children?: ReactNode;
 }
@@ -41,13 +40,7 @@ const formatQuotedLines = (lines: string): string => {
 };
 
 /** The file and lines a quoted card's code comes from. */
-const CodeSource = ({
-  source,
-  isDarkMode,
-}: {
-  source: NonNullable<QuestionData['source']>;
-  isDarkMode: boolean;
-}) => (
+const CodeSource = ({ source }: { source: NonNullable<QuestionData['source']> }) => (
   <div
     data-testid="quiz-code-source"
     style={{
@@ -58,7 +51,7 @@ const CodeSource = ({
       marginBottom: '4px',
       fontSize: '12px',
       lineHeight: '18px',
-      color: isDarkMode ? '#9ca3af' : '#4b5563',
+      color: 'var(--ink-2)',
     }}
   >
     <span
@@ -78,7 +71,7 @@ const CodeSource = ({
   </div>
 );
 
-const QuestionCard = ({ questionData, isDarkMode = false, children }: QuestionCardProps) => {
+const QuestionCard = ({ questionData, children }: QuestionCardProps) => {
   const {
     question_number,
     total_questions,
@@ -93,8 +86,8 @@ const QuestionCard = ({ questionData, isDarkMode = false, children }: QuestionCa
     <Card
       size="small"
       style={{
-        backgroundColor: isDarkMode ? '#1e3a5f' : '#e6f4ff',
-        border: isDarkMode ? '1px solid #2d4a6f' : '1px solid #91caff',
+        backgroundColor: 'var(--indigo-bg)',
+        border: '1px solid var(--indigo-bord)',
         borderRadius: '8px',
         marginBottom: '8px',
       }}
@@ -110,20 +103,20 @@ const QuestionCard = ({ questionData, isDarkMode = false, children }: QuestionCa
           gap: '8px',
           marginBottom: '12px',
           paddingBottom: '8px',
-          borderBottom: isDarkMode ? '1px solid #2d4a6f' : '1px solid #91caff',
+          borderBottom: '1px solid var(--indigo-bord)',
         }}
       >
         <QuestionCircleOutlined
           style={{
             fontSize: '20px',
-            color: isDarkMode ? '#69b1ff' : '#1890ff',
+            color: 'var(--indigo-ink)',
           }}
         />
         <Title
           level={5}
           style={{
             margin: 0,
-            color: isDarkMode ? '#69b1ff' : '#0958d9',
+            color: 'var(--indigo-ink)',
             fontWeight: 600,
           }}
         >
@@ -139,7 +132,7 @@ const QuestionCard = ({ questionData, isDarkMode = false, children }: QuestionCa
             display: 'block',
             marginBottom: '8px',
             fontSize: '13px',
-            color: isDarkMode ? '#9ca3af' : '#666',
+            color: 'var(--ink-2)',
             fontStyle: 'italic',
           }}
         >
@@ -150,22 +143,22 @@ const QuestionCard = ({ questionData, isDarkMode = false, children }: QuestionCa
       {/* Code Snippet (optional) - rendered via ReactMarkdown for syntax highlighting */}
       {code_snippet && (
         <div style={{ marginBottom: '12px' }}>
-          {source ? <CodeSource source={source} isDarkMode={isDarkMode} /> : null}
+          {source ? <CodeSource source={source} /> : null}
           <ReactMarkdown
             rehypePlugins={[rehypeHighlight]}
             components={{
               pre: ({ children, ...props }) => (
                 <pre
                   style={{
-                    backgroundColor: isDarkMode ? '#0d1117' : '#f6f8fa',
-                    color: isDarkMode ? '#e5e7eb' : 'inherit',
+                    backgroundColor: 'var(--code-quote-bg)',
+                    color: 'var(--code-quote-ink)',
                     padding: '12px',
                     borderRadius: '6px',
                     overflow: 'auto',
                     margin: 0,
                     fontFamily: 'monospace',
                     fontSize: '14px',
-                    border: isDarkMode ? '1px solid #30363d' : '1px solid #d0d7de',
+                    border: '1px solid var(--code-quote-border)',
                   }}
                   {...props}
                 >
@@ -189,7 +182,7 @@ const QuestionCard = ({ questionData, isDarkMode = false, children }: QuestionCa
         style={{
           fontSize: '15px',
           lineHeight: '1.6',
-          color: isDarkMode ? '#e5e7eb' : '#1f2937',
+          color: 'var(--question-body-ink)',
         }}
       >
         <ReactMarkdown
@@ -200,8 +193,8 @@ const QuestionCard = ({ questionData, isDarkMode = false, children }: QuestionCa
               inline ? (
                 <code
                   style={{
-                    backgroundColor: isDarkMode ? '#374151' : '#f0f2f5',
-                    color: isDarkMode ? '#e5e7eb' : 'inherit',
+                    backgroundColor: 'var(--code-quote-inline-bg)',
+                    color: 'var(--code-quote-ink)',
                     padding: '2px 4px',
                     borderRadius: '3px',
                     fontFamily: 'monospace',

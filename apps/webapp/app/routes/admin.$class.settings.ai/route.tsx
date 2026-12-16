@@ -319,7 +319,7 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
   );
 
   const proUpsell = (feature: string) => (
-    <div className="mb-6 flex items-start gap-2 rounded-lg bg-stone-50 p-3 text-sm text-gray-600 dark:bg-neutral-800 dark:text-gray-400">
+    <div className="mb-6 flex items-start gap-2 rounded-lg bg-page-over p-3 text-sm text-ink-2">
       <IconInfoCircle size={16} className="mt-0.5 shrink-0" />
       <span>
         {feature} is available on the Pro plan.{' '}
@@ -459,7 +459,7 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
           {askMojiProRequired && proUpsell('Ask Moji')}
 
           {askMojiUnavailableLine && (
-            <div className="mb-6 flex items-start gap-2 rounded-lg bg-stone-50 p-3 text-sm text-gray-600 dark:bg-neutral-800 dark:text-gray-400">
+            <div className="mb-6 flex items-start gap-2 rounded-lg bg-page-over p-3 text-sm text-ink-2">
               <IconInfoCircle size={16} className="mt-0.5 shrink-0" />
               <span>{askMojiUnavailableLine}</span>
             </div>

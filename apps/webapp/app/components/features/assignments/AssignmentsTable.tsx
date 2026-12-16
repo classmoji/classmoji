@@ -126,7 +126,7 @@ const AssignmentsTable = ({
       ellipsis: true,
       render: (_: unknown, a: AssignmentRowData) => (
         <div className="flex items-center gap-2 min-w-0">
-          <IconFileText size={16} className="text-gray-400 shrink-0" />
+          <IconFileText size={16} className="text-ink-3 shrink-0" />
           {a.type === 'REPO' ? (
             <RowTitleLink
               to={withNavFrom(`/admin/${classSlug}/assignments/${a.id}`, 'modules')}
@@ -283,7 +283,7 @@ const AssignmentsTable = ({
       pagination={false}
       locale={{
         emptyText: (
-          <div className="text-center py-12 text-gray-500">
+          <div className="text-center py-12 text-ink-3">
             <div className="font-medium">{emptyText}</div>
             <div className="text-sm">
               {`An assignment is a repo issue${

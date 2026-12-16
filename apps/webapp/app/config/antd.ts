@@ -1,4 +1,26 @@
-import { BRAND, BRAND_LIGHT, BRAND_BG, PRIMARY, PRIMARY_600 } from './theme.ts';
+/**
+ * Brand/primary seed, mirroring tokens.css's --accent (#21883d — the same
+ * hex in both light and dark mode, so defined once here; antdDark.ts
+ * imports these rather than redefining them, the same cross-file pattern
+ * ANTD_V5_BOX_SHADOW_TERTIARY below already uses). Literal, not
+ * var(--accent): colorPrimary/colorSuccess are two of the "status/seed
+ * colors" antd always runs through its own color-ramp derivation (see the
+ * colorLink comment below) — a var() string there fails silently and
+ * renders near-black, confirmed live. Guarded against tokens.css drift by
+ * antdSeedColors.test.ts, the same as colorWarning/colorError/colorInfo
+ * below. BRAND_LIGHT/BRAND_BG collapse to the same flat value as PRIMARY
+ * today (there's no real tint ramp behind the names) — unchanged here, a
+ * separate design question from this consolidation.
+ */
+export const PRIMARY = '#21883d'; // --accent
+export const BRAND = PRIMARY;
+export const BRAND_LIGHT = PRIMARY;
+export const BRAND_BG = PRIMARY;
+// Button's `algorithm: true` derives --ant-color-primary-hover/-active
+// straight from colorPrimary with antd's own lighten/darken, ignoring this
+// key entirely (confirmed live below) — kept only for parity with PRIMARY
+// above, not load-bearing.
+export const PRIMARY_600 = PRIMARY;
 
 // Keep in sync with --font-sans in styles/tailwind.css & global.css. Ant Design
 // components don't inherit the body font; without this token they fall back to

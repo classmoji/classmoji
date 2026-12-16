@@ -196,21 +196,21 @@ function ConsoleSummary({ lines }: { lines: CodeSubmissionData['console'] }) {
             <CountBadge
               n={errors}
               label={consoleCountLabel(errors, 'error', 'errors')}
-              className="bg-[#fee2e2] text-[#dc2626] dark:bg-[rgba(220,38,38,0.18)] dark:text-[#f87171]"
+              className="bg-rose-bg text-rose-ink"
             />
           )}
           {warns > 0 && (
             <CountBadge
               n={warns}
               label={consoleCountLabel(warns, 'warning', 'warnings')}
-              className="bg-[#fef3c7] text-[#d97706] dark:bg-[rgba(217,119,6,0.2)] dark:text-[#fbbf24]"
+              className="bg-amber-bg text-amber-ink"
             />
           )}
           {logs > 0 && (
             <CountBadge
               n={logs}
               label={consoleCountLabel(logs, 'log line', 'log lines')}
-              className="bg-[#e0e7ff] text-[#4f46e5] dark:bg-[rgba(99,102,241,0.2)] dark:text-[#a5b4fc]"
+              className="bg-indigo-bg text-indigo-ink"
             />
           )}
           {lines.length === 0 && (

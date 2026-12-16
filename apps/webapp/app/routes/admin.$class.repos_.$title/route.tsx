@@ -110,7 +110,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
           className="!mt-0 !mb-0"
           onBack={() => navigate(`/${rolePrefix}/${classSlug}/repos`)}
           backLabel={`Back to ${terms.repos}`}
-          icon={<IconFolder size={18} className="text-gray-400" />}
+          icon={<IconFolder size={18} className="text-ink-3" />}
           items={[
             { key: 'root', label: terms.Repos, to: `/${rolePrefix}/${classSlug}/repos` },
             { key: 'current', label: repository!.title },
@@ -213,7 +213,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
 
       <div className="flex flex-col gap-4">
         {assignmentRows.length === 0 && (
-          <div className="rounded-xl border border-[#F4D8C5] dark:border-amber-800/40 bg-[#FEF3EC] dark:bg-amber-900/20 px-4 py-3 text-sm text-[#8a5b3a] dark:text-amber-200">
+          <div className="cm-banner cm-banner-amber rounded-xl px-4 py-3 text-sm">
             No assignment submits through this {terms.repo} yet, so pushes to it are recorded but
             count as nothing. Add a REPO assignment pointing at it to start collecting submissions.
           </div>

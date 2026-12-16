@@ -35,7 +35,7 @@ function RoadmapCard({ post, signedIn }: { post: FeedbackPostSummary; signedIn: 
     signedIn
   );
   return (
-    <li className="relative rounded-xl bg-panel p-[14px] ring-1 ring-stone-200 transition-[box-shadow] duration-150 hover:ring-line-strong dark:ring-neutral-800">
+    <li className="relative rounded-xl bg-panel p-[14px] ring-1 ring-line transition-[box-shadow] duration-150 hover:ring-line-strong">
       <div className="flex items-start justify-between gap-3">
         <CategoryLabel category={post.category} className="pt-1" />
         <VoteButton
@@ -82,7 +82,7 @@ export default function Roadmap() {
   return (
     <div className="xl:flex xl:h-[calc(100dvh-3rem-1px)] xl:flex-col xl:overflow-hidden">
       {/* A full-width search strip under the header, like the board's own. */}
-      <div className="border-b border-line bg-stone-100/70 dark:bg-neutral-900">
+      <div className="border-b border-line bg-page-over">
         <div className="relative mx-auto max-w-[1396px] px-6">
           <SearchIcon
             className="pointer-events-none absolute left-6 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-4"

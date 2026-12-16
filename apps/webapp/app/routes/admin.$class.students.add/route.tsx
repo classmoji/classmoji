@@ -230,7 +230,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
                   scroll={{ x: 'max-content' }}
                   rowKey="key"
                   pagination={false}
-                  rowClassName="bg-gray-50 dark:bg-neutral-800/40 opacity-70"
+                  rowClassName="bg-page-over opacity-70"
                 />
               </>
             )}

@@ -50,8 +50,8 @@ const SEGMENT_BASE: Record<'tabs' | 'toggle', string> = {
 };
 
 const SEGMENT_ACTIVE: Record<'tabs' | 'toggle', string> = {
-  tabs: 'bg-white dark:bg-neutral-900 text-ink-1 ring-1 ring-line',
-  toggle: 'bg-white dark:bg-neutral-800 text-ink-0 shadow-sm',
+  tabs: 'bg-panel text-ink-1 ring-1 ring-line',
+  toggle: 'bg-panel text-ink-0 shadow-sm',
 };
 
 const SEGMENT_INACTIVE: Record<'tabs' | 'toggle', string> = {

@@ -1,5 +1,9 @@
-import { BRAND, BRAND_LIGHT, BRAND_TEXT, PRIMARY } from './theme.ts';
-import { ANTD_V5_BOX_SHADOW_TERTIARY } from './antd.ts';
+import { BRAND, BRAND_LIGHT, PRIMARY, ANTD_V5_BOX_SHADOW_TERTIARY } from './antd.ts';
+
+// Primary button text/icon colour on the green fill — pure black, dark-mode
+// only (antd.ts's light theme uses 'var(--btn-primary-text)' for the same
+// role instead). Not a --accent derivative, so no matching export there.
+const BRAND_TEXT = '#000000';
 
 // Keep in sync with --font-sans (see config/antd.ts). Ant components otherwise
 // fall back to the default system font stack instead of Mona Sans.

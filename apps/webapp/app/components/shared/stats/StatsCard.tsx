@@ -11,7 +11,7 @@ const StatsCard = ({ title, children, icon }: StatsCardProps) => {
   const Icon = icon!;
 
   return (
-    <Card className="hover:shadow-lg transition-all duration-200 shadow-sm border border-gray-100 dark:border-neutral-700 hover:border-primary/40! border-t-2 border-t-primary">
+    <Card className="hover:shadow-lg transition-all duration-200 shadow-sm border border-line hover:border-primary/40! border-t-2 border-t-primary">
       <div className="flex justify-between items-start gap-4">
         <div className="flex-1 min-w-0">
           <Eyebrow className="mb-2">{title}</Eyebrow>

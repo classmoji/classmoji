@@ -273,7 +273,7 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
 
 const Shell = ({ children }: { children: React.ReactNode }) => (
   <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] p-4">
-    <div className="w-full max-w-sm rounded-2xl bg-white p-8 text-center ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+    <div className="w-full max-w-sm rounded-2xl bg-panel p-8 text-center ring-1 ring-line">
       {children}
     </div>
   </div>

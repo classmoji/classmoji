@@ -205,7 +205,7 @@ const TokenExtensionPopover = ({
       <button
         type="button"
         aria-label="Buy extension hours"
-        className="flex items-center gap-1 text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+        className="flex items-center gap-1 text-ink-2 hover:text-ink-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
       >
         <IconCalendarPlus size={17} aria-hidden="true" />
         <span>Extend</span>

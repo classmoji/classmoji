@@ -35,8 +35,6 @@
   --color-bg-0: var(--bg-0);
   --color-bg-1: var(--bg-1);
   --color-bg-2: var(--bg-2);
-  --color-bg-3: var(--bg-3);
-  --color-bg-ink: var(--bg-ink);
 
   --color-ink-0: var(--ink-0);
   --color-ink-1: var(--ink-1);
@@ -91,7 +89,6 @@
 
   /* Accent palettes — exposed as Tailwind utilities (bg-mint, text-amber-ink, etc.) */
   --color-mint: var(--mint);
-  --color-mint-soft: var(--mint-soft);
   --color-mint-ink: var(--mint-ink);
   --color-mint-bg: var(--mint-bg);
   --color-mint-bord: var(--mint-bord);
@@ -113,13 +110,11 @@
   --color-teal-ink: var(--teal-ink);
 
   --color-rose: var(--rose);
-  --color-rose-soft: var(--rose-soft);
   --color-rose-ink: var(--rose-ink);
   --color-rose-bg: var(--rose-bg);
   --color-rose-bord: var(--rose-bord);
 
   --color-amber: var(--amber);
-  --color-amber-soft: var(--amber-soft);
   --color-amber-ink: var(--amber-ink);
   --color-amber-bg: var(--amber-bg);
   --color-amber-bord: var(--amber-bord);
@@ -131,6 +126,9 @@
   --color-cat-rose: var(--cat-rose);
   --color-cat-indigo: var(--cat-indigo);
   --color-cat-orchid: var(--cat-orchid);
+
+  /* The wordmark/logo ink role: black in light mode, white in dark. */
+  --color-cm-logo-ink: var(--cm-logo-ink);
 
   /* Adjusted text sizes */
   --text-xs: 0.6875rem; /* 11px */

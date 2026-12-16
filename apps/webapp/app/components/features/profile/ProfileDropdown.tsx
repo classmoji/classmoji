@@ -19,7 +19,7 @@ const ProfileDropdown = ({ children, placement = 'bottomRight' }: ProfileDropdow
   const MenuItem = ({ label, path }: { label: string; path: string }) => (
     <Link
       to={path}
-      className="block w-full text-sm text-ink-1 hover:text-gray-900 dark:hover:text-gray-100 hover:bg-gray-100 dark:hover:bg-neutral-700 rounded-md py-1.5 px-2.5 no-underline transition-colors"
+      className="block w-full text-sm text-ink-1 hover:text-ink-0 hover:bg-nav-hover rounded-md py-1.5 px-2.5 no-underline transition-colors"
     >
       {label}
     </Link>
@@ -28,11 +28,7 @@ const ProfileDropdown = ({ children, placement = 'bottomRight' }: ProfileDropdow
   const dropdownContent = (
     <div className="w-[220px]">
       <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-line">
-        <Avatar
-          src={user?.avatar_url}
-          className="border border-gray-300 dark:border-gray-600 flex-shrink-0"
-          size={40}
-        />
+        <Avatar src={user?.avatar_url} className="border border-line flex-shrink-0" size={40} />
         <div className="flex-1 min-w-0">
           <div className="font-semibold text-sm text-ink-0 truncate">{user?.name}</div>
         </div>

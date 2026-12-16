@@ -268,7 +268,7 @@ const RepositoriesTable = ({
           const a = record.assignment!;
           return (
             <span className={NAME_CELL}>
-              <IconFileText size={16} className="text-gray-400 shrink-0" />
+              <IconFileText size={16} className="text-ink-3 shrink-0" />
               <span className="text-ink-1">{record.name}</span>
               {record.showMode && (
                 <Pill hue={a.submission_mode === 'REPO' ? 'indigo' : 'orchid'}>
@@ -288,7 +288,7 @@ const RepositoriesTable = ({
         const hasPush = (r.assignments ?? []).some(a => a.submission_mode === 'REPO');
         return (
           <span className={NAME_CELL}>
-            <IconFolder size={18} className="text-gray-400 shrink-0" />
+            <IconFolder size={18} className="text-ink-3 shrink-0" />
             <RowTitleLink
               onClick={() =>
                 navigate(`/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(r.title)}`)
@@ -447,7 +447,7 @@ const RepositoriesTable = ({
         }}
         locale={{
           emptyText: (
-            <div className="text-center py-12 text-gray-500">
+            <div className="text-center py-12 text-ink-3">
               <div className="font-medium">No {terms.repos} created yet</div>
               <div className="text-sm">Create your first {terms.repo} to get started!</div>
             </div>

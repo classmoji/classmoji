@@ -317,7 +317,7 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
       {activeClassAllowance && <ActiveClassLimitNotice allowance={activeClassAllowance} />}
 
       {showReposBanner && (
-        <div className="flex items-start gap-3 rounded-xl bg-[#FEF3EC] dark:bg-amber-900/20 border border-[#F4D8C5] dark:border-amber-800/40 px-4 py-3 text-sm text-[#8a5b3a] dark:text-amber-200">
+        <div className="cm-banner cm-banner-amber items-start gap-3 rounded-xl px-4 py-3 text-sm">
           <IconAlertCircle size={18} className="shrink-0 mt-0.5" />
           <div className="flex-1">
             Students can see each other&apos;s repositories.{' '}
@@ -329,7 +329,10 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
             </Link>{' '}
             to disable.
           </div>
-          <BannerDismissButton onClick={() => setBannerDismissed(true)} className="hover:bg-black/5 dark:hover:bg-white/10" />
+          <BannerDismissButton
+            onClick={() => setBannerDismissed(true)}
+            className="hover:bg-black/5 dark:hover:bg-white/10"
+          />
         </div>
       )}
 
@@ -346,9 +349,10 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                     d.needsAttentionCount,
                     d.regradeRequests.length,
                     isOwner
-                      ? d.unpublishedSoon.map(
-                          (u): UnpublishedSoonItem => ({ assignmentId: u.assignmentId, title: u.title })
-                        )
+                      ? d.unpublishedSoon.map((u): UnpublishedSoonItem => ({
+                          assignmentId: u.assignmentId,
+                          title: u.title,
+                        }))
                       : null,
                     d.weekEvents,
                     d.daybookEvents,

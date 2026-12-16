@@ -114,7 +114,7 @@ function SortableInnerField({
       ref={setNodeRef}
       style={style}
       className={`rounded-md border p-2.5 ${
-        isDragging ? 'border-blue-400 opacity-80' : 'border-gray-200 dark:border-gray-700'
+        isDragging ? 'border-gray-400 opacity-80' : 'border-gray-200 dark:border-gray-700'
       }`}
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -135,7 +135,7 @@ function SortableInnerField({
           onClick={onRemove}
           disabled={!canRemove}
           aria-label="Remove inner field"
-          className="text-gray-400 hover:text-red-600 disabled:opacity-30"
+          className="cursor-pointer text-gray-400 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-30"
         >
           <IconTrash size={14} />
         </button>
@@ -323,7 +323,7 @@ function DropdownOptions({
             <button
               type="button"
               onClick={unlink}
-              className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+              className="cursor-pointer text-xs font-medium text-primary hover:underline"
             >
               Unlink
             </button>

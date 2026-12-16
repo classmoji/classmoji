@@ -856,7 +856,7 @@ const SubmissionsTable = ({
       return (
         <div className={`analytics-slide${isOpen ? ' is-open' : ''}`}>
           <div>
-            <div className="bg-gray-50 dark:bg-gray-800/40 px-4 py-3">
+            <div className="bg-page-over px-4 py-3">
               {!entry || entry.status === 'loading' ? (
                 <Skeleton active paragraph={{ rows: 4 }} />
               ) : entry.status === 'error' ? (
@@ -909,7 +909,7 @@ const SubmissionsTable = ({
         )}
         locale={{
           emptyText: (
-            <div className="text-center py-12 text-gray-500">
+            <div className="text-center py-12 text-ink-3">
               <div className="font-medium">
                 {total === 0 ? `No student ${terms.repos} yet` : 'Nothing matches this filter'}
               </div>

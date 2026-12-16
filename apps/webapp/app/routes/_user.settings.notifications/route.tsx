@@ -74,7 +74,7 @@ const Toggle = ({
     fetcher.formData?.get('key') === prefKey ? fetcher.formData?.get('value') === 'true' : checked;
 
   return (
-    <label className="flex items-center justify-between py-3 cursor-pointer border-b border-stone-100 dark:border-neutral-800 last:border-b-0">
+    <label className="flex items-center justify-between py-3 cursor-pointer border-b border-line last:border-b-0">
       <span className="text-sm text-ink-1">{label}</span>
       <Switch
         size="small"

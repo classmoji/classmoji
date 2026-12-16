@@ -62,28 +62,18 @@ const markdown: Components = {
     ),
   img: ({ alt }) => <Pill hue="neutral">{alt}</Pill>,
   pre: ({ children }) => (
-    <pre className="my-2 overflow-x-auto rounded-lg bg-stone-100 p-3 text-xs dark:bg-neutral-800">
-      {children}
-    </pre>
+    <pre className="my-2 overflow-x-auto rounded-lg bg-page-over p-3 text-xs">{children}</pre>
   ),
   code: ({ children }) => (
-    <code className="rounded-sm bg-stone-100 px-1 py-0.5 text-[0.85em] dark:bg-neutral-800">
-      {children}
-    </code>
+    <code className="rounded-sm bg-page-over px-1 py-0.5 text-[0.85em]">{children}</code>
   ),
   table: ({ children }) => (
     <div className="my-2 overflow-x-auto">
       <table className="text-sm">{children}</table>
     </div>
   ),
-  th: ({ children }) => (
-    <th className="border border-stone-200 px-2 py-1 text-left dark:border-neutral-700">
-      {children}
-    </th>
-  ),
-  td: ({ children }) => (
-    <td className="border border-stone-200 px-2 py-1 dark:border-neutral-700">{children}</td>
-  ),
+  th: ({ children }) => <th className="border border-line px-2 py-1 text-left">{children}</th>,
+  td: ({ children }) => <td className="border border-line px-2 py-1">{children}</td>,
 };
 
 const Block = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -122,9 +112,7 @@ const AskMojiExchange = ({ loaderData }: Route.ComponentProps) => {
       >
         <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-3">
           {exchange.askerRole !== ROLE_LABEL.STUDENT && (
-            <span className="rounded-sm bg-stone-100 px-1.5 py-0.5 dark:bg-neutral-800">
-              {exchange.askerRole}
-            </span>
+            <span className="rounded-sm bg-page-over px-1.5 py-0.5">{exchange.askerRole}</span>
           )}
           <span>{exchange.when}</span>
           {exchange.viewing && (
@@ -136,7 +124,7 @@ const AskMojiExchange = ({ loaderData }: Route.ComponentProps) => {
         </div>
 
         <Block label="Question">
-          <div className="whitespace-pre-wrap rounded-lg bg-stone-50 p-3 text-sm text-gray-800 dark:bg-neutral-800/60 dark:text-gray-200">
+          <div className="whitespace-pre-wrap rounded-lg bg-page-over p-3 text-sm text-ink-1">
             {exchange.question}
           </div>
         </Block>

@@ -109,7 +109,7 @@ const StepBasicInfo = ({
                         <Avatar src={org.avatar_url} size={20} />
                         <span>{org.login}</span>
                         {org.classrooms.length > 0 && (
-                          <span className="text-gray-400">
+                          <span className="text-ink-3">
                             ({org.classrooms.length} classroom
                             {org.classrooms.length !== 1 ? 's' : ''})
                           </span>
@@ -197,7 +197,7 @@ const StepBasicInfo = ({
                   <button
                     type="button"
                     onClick={() => setEditingSlug(true)}
-                    className="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                    className="text-xs text-ink-3 hover:text-ink-1"
                     aria-label="Edit slug"
                   >
                     <EditOutlined /> edit
@@ -288,7 +288,7 @@ const StepBasicInfo = ({
                   <button
                     type="button"
                     onClick={() => setEditingContentRepo(true)}
-                    className="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                    className="text-xs text-ink-3 hover:text-ink-1"
                     aria-label="Edit content repo name"
                   >
                     <EditOutlined /> edit

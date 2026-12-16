@@ -177,25 +177,25 @@ const StepReview = ({
       >
         <div className="space-y-3">
           <div className="flex justify-between">
-            <span className="text-gray-500">Organization</span>
+            <span className="text-ink-3">Organization</span>
             <div className="flex items-center gap-2">
               {selectedOrg?.avatar_url && <Avatar src={selectedOrg.avatar_url} size={20} />}
               <span>{selectedOrg?.login}</span>
             </div>
           </div>
           <div className="flex justify-between">
-            <span className="text-gray-500">Name</span>
+            <span className="text-ink-3">Name</span>
             <span className="font-medium">{name}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-gray-500">Slug</span>
+            <span className="text-ink-3">Slug</span>
             <code className="bg-yellow-100 dark:bg-yellow-900/30 text-yellow-800 dark:text-yellow-200 px-2 py-0.5 rounded text-sm">
               {slugPreview}
             </code>
           </div>
           {contentRepoName && (
             <div className="flex justify-between">
-              <span className="text-gray-500">Content repo</span>
+              <span className="text-ink-3">Content repo</span>
               <code className="bg-page-over text-ink-1 px-2 py-0.5 rounded text-sm">
                 {contentRepoName}
               </code>
@@ -239,7 +239,7 @@ const StepReview = ({
             return parts.length > 0 ? (
               <div className="text-sm text-ink-1">
                 Copying from {sourceClassroom.name}: {parts.join(', ')}.
-                <div className="mt-1 text-xs text-gray-500">
+                <div className="mt-1 text-xs text-ink-3">
                   Pages, slide decks, forms and modules arrive as drafts.
                   {importSelections.forms &&
                     (sourceClassroom._count?.forms ?? 0) > 0 &&
@@ -247,7 +247,7 @@ const StepReview = ({
                 </div>
               </div>
             ) : (
-              <div className="text-gray-500">No settings or content selected.</div>
+              <div className="text-ink-3">No settings or content selected.</div>
             );
           })()}
         </Card>
@@ -265,7 +265,7 @@ const StepReview = ({
         >
           <div className="space-y-3">
             <div className="flex justify-between">
-              <span className="text-gray-500">Source</span>
+              <span className="text-ink-3">Source</span>
               <div className="flex items-center gap-2">
                 {sourceClassroom?.git_organization?.avatar_url && (
                   <Avatar src={sourceClassroom.git_organization.avatar_url} size={16} />
@@ -274,14 +274,14 @@ const StepReview = ({
               </div>
             </div>
             <div className="flex justify-between items-center">
-              <span className="text-gray-500">Repositories</span>
+              <span className="text-ink-3">Repositories</span>
               <Pill hue="indigo">
                 <BookOutlined />
                 {selectedModules.size}
               </Pill>
             </div>
             <div className="flex justify-between items-center">
-              <span className="text-gray-500">Assignments</span>
+              <span className="text-ink-3">Assignments</span>
               <Pill hue="mint">
                 <FileTextOutlined />
                 {totalAssignments}
@@ -289,14 +289,14 @@ const StepReview = ({
             </div>
             {quizzesOffered && (
               <div className="flex justify-between items-center">
-                <span className="text-gray-500">Quizzes</span>
+                <span className="text-ink-3">Quizzes</span>
                 <Pill hue="orchid">
                   <QuestionCircleOutlined />
                   {totalQuizzes}
                 </Pill>
               </div>
             )}
-            <div className="pt-2 border-t border-line text-sm text-gray-500">
+            <div className="pt-2 border-t border-line text-sm text-ink-3">
               All deadlines will be cleared.{' '}
               {quizzesOffered ? 'Repositories and quizzes' : 'Repositories'} will start unpublished.
             </div>
@@ -306,20 +306,20 @@ const StepReview = ({
         <Card
           title={
             <div className="flex items-center gap-2">
-              <BookOutlined className="text-gray-400" />
+              <BookOutlined className="text-ink-3" />
               <span>Import</span>
             </div>
           }
           size="small"
         >
-          <div className="text-gray-500">
+          <div className="text-ink-3">
             No repositories will be imported. You can add repositories later.
           </div>
           {/* The modules bring quizzes without any repository (none when quiz
               import is not offered: quizzesToImport counts 0 then). */}
           {totalQuizzes > 0 && (
             <div className="flex justify-between items-center mt-3">
-              <span className="text-gray-500">Quizzes</span>
+              <span className="text-ink-3">Quizzes</span>
               <Pill hue="orchid">
                 <QuestionCircleOutlined />
                 {totalQuizzes}

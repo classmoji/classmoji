@@ -220,7 +220,7 @@ const EventCard = ({
           show. */}
       {compact && showMeta && (
         <div className="flex items-center gap-1.5 text-xs text-ink-2 min-w-0">
-          <ClockCircleOutlined aria-hidden className="text-gray-400 shrink-0" />
+          <ClockCircleOutlined aria-hidden className="text-ink-3 shrink-0" />
           <span className="truncate" title={metaText}>
             {formatTimeRange(event.start_time, event.end_time)}
             {place && (
@@ -241,7 +241,7 @@ const EventCard = ({
           has the room the block does not. */}
       {!compact && (
         <div className="flex items-center gap-1.5 text-xs text-ink-2">
-          <ClockCircleOutlined aria-hidden className="text-gray-400" />
+          <ClockCircleOutlined aria-hidden className="text-ink-3" />
           <span className="truncate">
             {formatTime(event.start_time)} - {formatTime(event.end_time)}
           </span>
@@ -255,7 +255,7 @@ const EventCard = ({
           {/* Location */}
           {event.location && (
             <div className="flex items-center gap-1.5 text-xs text-ink-2">
-              <EnvironmentOutlined aria-hidden className="text-gray-400" />
+              <EnvironmentOutlined aria-hidden className="text-ink-3" />
               <span className="truncate">{event.location}</span>
             </div>
           )}
@@ -289,7 +289,7 @@ const EventCard = ({
 
           {/* Creator */}
           {showCreator && event.creator && (
-            <div className="text-xs text-gray-500 dark:text-gray-500 pt-1 border-t border-line">
+            <div className="text-xs text-ink-3 pt-1 border-t border-line">
               Created by {event.creator.name || event.creator.login}
             </div>
           )}

@@ -122,7 +122,7 @@ const emptyCopy: Record<TabKey, string> = {
   all: 'No assignments yet.',
 };
 
-const Dash = () => <span className="text-gray-400 dark:text-gray-600">—</span>;
+const Dash = () => <span className="text-ink-3">—</span>;
 
 const attemptsLine = (row: CourseworkRow) => {
   if (row.attemptsUsed === null) return null;
@@ -365,7 +365,7 @@ const AssignmentsTabsCard = ({
                     <tr
                       key={row.assignmentId}
                       ref={isFocused ? focusedRow : undefined}
-                      className={`border-b last:border-b-0 border-stone-100 dark:border-neutral-800/70 row-hover align-middle ${
+                      className={`border-b last:border-b-0 border-line row-hover align-middle ${
                         isFocused ? 'bg-indigo-50/70 dark:bg-indigo-500/10' : ''
                       }`}
                     >
@@ -376,7 +376,7 @@ const AssignmentsTabsCard = ({
                               {(() => {
                                 const TypeIcon =
                                   ASSIGNMENT_TYPE_META[row.type]?.icon ?? IconClipboardList;
-                                return <TypeIcon size={18} className="text-gray-400 shrink-0" />;
+                                return <TypeIcon size={18} className="text-ink-3 shrink-0" />;
                               })()}
                               <TitleLink row={row} />
                             </div>

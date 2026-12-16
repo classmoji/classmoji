@@ -55,7 +55,7 @@ color, not two.
 | Misc surfaces | `--nav-hover`, `--bar-track`, `--bg-page` | 3 |
 | Neutral chip hue | `--chip-neutral-bg/-border/-ink` | 3 |
 | 7 semantic hues + Teal | `--{mint,honey,amber,rose,indigo,orchid,teal}-{bg,bord,ink}` | 21 |
-| Amber's emphasized fill | `--amber-bg-strong` (light-only literal; dark is an alias — see Decisions) | 1 |
+| Amber's emphasized fill | `--amber-bg-strong` (light-only literal; dark is an alias — deliberately, see below) | 1 |
 | **Total** | | **49** |
 
 **Explicitly not counted as base** (derived): `--accent-hover/-soft/-soft-2/-ink`,
@@ -71,10 +71,15 @@ the 5 `--bg-0…3/-ink` surface aliases, `--shadow-sm/-md/-lg` (alias
   rays read against the button's own fill — arguably their own small base
   set, arguably a derived accommodation of accent/danger. Either reading
   only moves the final count by a few.
-- `--amber-bg-strong` is architecturally inconsistent with itself: a real
-  literal in light mode, a plain alias (`var(--amber-bord)`) in dark — same
-  token, two different "kinds" of value depending on mode. Counted once
-  above; worth resolving before a theme file has to represent it.
+- `--amber-bg-strong` is a real literal in light mode, a plain alias
+  (`var(--amber-bord)`) in dark — same token, two different "kinds" of
+  value depending on mode. Counted once above. **Resolved, 2026-12-16**:
+  not drift — there is no existing light-mode value this could alias onto
+  without changing the pixel (confirmed: `#ffebc2` matches nothing else in
+  `tokens.css`, and the light comment already states it's deliberately
+  kept distinct from `--amber-bg`'s paler value), so the asymmetry is
+  correct as-is. Documented with a comment next to the dark alias
+  (`tokens.css`) rather than changed.
 
 **Outside `tokens.css` entirely** (not counted in the 49, because they
 aren't part of the documented token system at all):
@@ -111,6 +116,33 @@ after.
    `theme.PRIMARY` from the whole default export. Likely safe to shrink
    drastically in a later pass; flagged, not touched here (bigger than a
    zero-risk delete without re-confirming every import path).
+
+   **Resolved, 2026-12-16**: `theme.ts` deleted outright, not shrunk — a
+   full live-import trace (every named export, not just "is the file
+   imported") found exactly 3 real consumers: `antd.ts`, `antdDark.ts`, and
+   `CommitTimeline.tsx`. `CommitTimeline.tsx`'s `theme.PRIMARY` wasn't a
+   seed color at all (a plain SVG/recharts `stroke`/`stopColor` prop, not
+   fed through antd's ramp derivation) — confirmed live that a bare SVG
+   attribute resolves `var(--accent)` correctly in this browser (three
+   isolated DOM cases: a `stroke` attribute, a `style.stroke`, and a
+   `stop-color` attribute all resolved to the same `rgb(33, 136, 61)`), so
+   it now reads `var(--accent)` directly, dropping the config import
+   entirely. `antd.ts`/`antdDark.ts`'s own `PRIMARY`/`BRAND`/`BRAND_LIGHT`/
+   `BRAND_BG` *do* need to stay literal hex, not `var()` — `colorPrimary`/
+   `colorSuccess` are two more of antd's own ramp-derived "seed" colors
+   (same failure mode as `colorLink`/`colorWarning`/`colorError`/
+   `colorInfo`, already documented in `antd.ts`) — so rather than shrink
+   `theme.ts`, its live subset moved directly into `antd.ts` (the one
+   value, `#21883d`, defined once; `antdDark.ts` imports it from `antd.ts`,
+   the same cross-file pattern `ANTD_V5_BOX_SHADOW_TERTIARY` already used),
+   consolidating onto the one hand-copy site item 2 below already is and
+   already guards. `antdSeedColors.test.ts` extended to cover `colorPrimary`/
+   `colorSuccess` against `tokens.css`'s `--accent` line, the same way it
+   already guarded the other four — closing the one genuine duplication gap
+   this doc flagged without a guard. Verified live (`--ant-color-primary`
+   via `getComputedStyle`, light and dark) and via the extended test suite
+   (14/14 pass): the rendered color is unchanged, confirmed identical
+   before and after on the unmodified code too.
 2. **`antdDark.ts`** (497 lines) hand-copies dozens of `tokens.css`'s dark
    values as literals, many with a comment naming the token they match
    (`'#d9dbe3', // --ink-1 (dark)`). The single largest duplication surface
@@ -241,10 +273,43 @@ component-unification plan's own "Decisions needed before code" table:
 | --- | --- |
 | **What a theme actually swaps** — accent + neutrals only (today's Tweaks panel, widened), or the full 21-value hue system too? | Changes what "base color count" needs to mean for an eventual theme-file shape, and how much of Section C's migration backlog is actually in scope. |
 | **Is `apps/admin`'s gray override the *mechanism*?** | Structurally it's already "a `:root`/`html.dark` block overriding a named token subset" — arguably a working preview of what a theme file would look like, not just an admin-specific exception. Worth deciding whether to build on that shape directly. |
-| **Should `antd.ts`/`antdDark.ts` be generated from `tokens.css`** at build time instead of hand-synced? | A second (future) palette doubles today's already-large hand-sync surface (497 lines); a generator removes the double-maintenance risk entirely, but is a bigger, separate piece of engineering. |
-| **Does `apps/pages`' duplicate hue copy need a lint/test guard?** | The stakes just rose from "one color could drift" to "a whole theme switch could silently not apply to apps/pages." |
-| **Bring antd's `colorWarning`/`colorError`/`colorInfo` into the token system, or leave them as antd's own stock defaults?** | They're currently outside `tokens.css` entirely — untouched by any theme swap either way, which may or may not be acceptable. |
-| **`--amber-bg-strong`'s mode inconsistency** (literal in light, alias in dark) | Small, but worth resolving before a theme file has to represent it one way or the other. |
+
+**Resolved, 2026-12-16** (correctness sweep against current code — these
+three rows had either already been decided by a later branch without this
+table catching up, or were never an accurate premise to begin with):
+
+- **`antd.ts`/`antdDark.ts` generated from `tokens.css`, or hand-synced?**
+  Already decided, in PR #1229 (Section G item 6): hand-synced stays,
+  rejected a build-time generator "for this scope" (real tooling exists for
+  parts of it, but it's a lot of new machinery for 5 rarely-changing
+  values). Not open.
+- **antd's `colorWarning`/`colorError`/`colorInfo`**: already brought into
+  the token system, also in PR #1229. `apps/webapp/app/config/antd.ts` and
+  `antdDark.ts` set them to literal hex annotated as mirroring
+  `--amber-ink`/`--danger`/`--indigo-ink` (literal, not `var()`, because
+  antd's internal color-ramp derivation silently breaks on a CSS variable
+  string — confirmed live and in antd's own RFC), drift-guarded against
+  `tokens.css` by `antdSeedColors.test.ts`. Not outside the token system.
+- **`apps/pages`' "duplicate hue copy"**: the premise doesn't hold up.
+  Checked directly: `apps/pages` has no hue-copy at all —
+  `SectionActivityChip.tsx` imports `CATEGORICAL_HEX`/`categoricalHue`
+  straight from `@classmoji/utils`, no local literals. The actual "own
+  literal values" case `chore/ui-color-categorical-palette` (Section G item
+  4) describes is `apps/slides`' `PLACEHOLDER_ACCENTS`
+  (`app/routes/_index/route.tsx`) — and that's a *deliberately distinct*
+  Tailwind-class palette for classroom-card placeholders (its own comment
+  explains why), reusing only the shared hash function
+  (`categoricalIndex`), not a drifting copy of the categorical hues. A
+  theme swap not reaching it isn't a bug; it was never meant to track the
+  hue system. No guard needed — this was a mix-up between two different
+  hand-copy surfaces (this one, and `shared-token-copy.spec.ts`'s actual
+  target: the `blocknote-overrides.css`/`tailwind.css` ink/line/indigo
+  copy, which that test does guard).
+
+**Resolved, 2026-12-16**: `--amber-bg-strong`'s mode inconsistency (was in
+this table) — not drift, see Section A's entry for the reasoning. No code
+change needed beyond a comment explaining the asymmetry
+(`tokens.css`).
 
 ## F. What this branch actually changed
 
@@ -644,6 +709,179 @@ Only once that backlog converges does a real "second palette" branch make
 sense: design the swap mechanism (very likely reusing admin's override-block
 shape as the template, per the Decisions table), build a second theme,
 wire a picker into the Tweaks panel.
+
+## H. Wrap-up (`chore/ui-color-theme-prep-wrapup`, step 6, stacked on #1230)
+
+- Ran a fresh 4-lens review sweep (full-context, fresh-eyes-only,
+  simplicity, consolidation — AGENTS.md's review fan-out) against the whole
+  stack's combined current state, not just this branch's own diff, then
+  fixed everything actionable that came out of it: 3 dead tokens, a dead
+  696-line file, 5 dead-code/no-longer-live `isDarkMode` branches, the Forms
+  feature's ~57 stray blue/sky occurrences (29 files), 5 duplicated
+  warning-banner color combos, 3 duplicated wordmark-ink literals, 3
+  unreconciled quiz "elevated surface" backgrounds, 3 `apps/pages` one-off
+  surface/border colors, 4 of 5 slides `prefers-color-scheme` blocks that
+  had drifted from the app's actual `.dark`-class mechanism, and
+  `root.tsx`'s duplicated Tweaks bootstrap script. Full breakdown in the
+  PR body (`chore/ui-color-theme-prep-wrapup`).
+- Left alone, confirmed on purpose, not oversights: the `--lx-*` lexicon
+  tokens' duplication with the shared hue scale; one low-severity
+  drift-guard-test duplication; Forms' broader button-style parity gap
+  (corner radius, black-vs-accent primary buttons — sized, deferred to a
+  later session); the page-comments subsystem's own separate literal-blue
+  surface (found along the way, not yet touched).
+- **This closes out Section G's backlog.** Every item in 1–7 is now `done`
+  or explicitly deferred with a reason; nothing is still open as
+  unaddressed drift. The stack as a whole (#1226–#1230 plus this wrap-up)
+  is prep only — it converges literal/duplicated colors onto the existing
+  token layer; it does not build a theme-swap mechanism. The
+  Decisions-needed table (Section E) blocks that next phase, apart from
+  three rows resolved below; so does PR #1227's `package-lock.json` gap
+  (needs a maintainer to regenerate it before the stack can merge).
+- **Follow-up correctness sweep, 2026-12-16**: re-checked this doc's own
+  claims against the current code rather than assuming they're still
+  accurate, since multiple branches' worth of later work had resolved
+  three of Section E's five rows without this table catching up:
+  `--amber-bg-strong`'s mode inconsistency (not drift, see Section A),
+  the antd generator-vs-hand-sync decision (already made, PR #1229), and
+  antd's `colorWarning`/`colorError`/`colorInfo` (already brought into the
+  token system, same PR). A fourth row's premise was simply wrong —
+  `apps/pages` has no "duplicate hue copy" at all; the actual case
+  (`apps/slides`' `PLACEHOLDER_ACCENTS`) is a deliberately separate
+  palette, not a drifting copy of anything. All four corrected in Section
+  E; only two rows are now genuinely open.
+- **Also found by the claim-against-code review lens**: this branch's own
+  PR description overclaimed in two places, now fixed in the PR body (not
+  this doc, since the PR body isn't duplicated here). The "3 unreconciled
+  quiz 'elevated surface' backgrounds" item had actually missed 2 sibling
+  instances of the identical pattern
+  (`admin.$class.quizzes.form/route.tsx`,
+  `admin.$class.quizzes_.$quizId.attempt.$attemptId/route.tsx`) —
+  converted those too, so the real, now-complete count is 5. The "5
+  hand-typed copies" of the amber warning-banner combo was a miscount: 4
+  full bg/border/text copies plus 1 separate bare-text occurrence, all
+  already converted — the work was complete, only the description's
+  count was off.
+- **Found after PR #1231 opened, 2026-12-16, not yet fixed**: the "334
+  files" literal-color scope note (Section G's framing) was never actually
+  closed, only its *sequenced branches* were — PR #1226's own body always
+  scoped the webapp gray/stone work to two narrow slices (the 9 dominant
+  pairings, and files with zero `dark:` pair at all), explicitly leaving
+  "the remaining ~100 files... not each individually screenshot-checked."
+  Re-measured, 2026-12-16: 109 webapp files / 442 occurrences of literal
+  `gray`/`stone`/`neutral`/`slate` utility classes remain, plus 33 still-
+  literal `isDarkMode` branches in the quiz-chat subsystem. Real,
+  acknowledged-by-its-own-PR remaining work, not a false alarm. Full
+  counts, the already-decided exceptions not to re-litigate, and how to
+  pick it up: `docs/plans/2026-12-16-color-theme-residual-handoff.md`.
+- **Both residuals closed, 2026-12-16**, on `chore/ui-color-theme-prep-wrapup`
+  (PR #1231) itself — the handoff doc above was picked up the same session
+  it was written, not spun off into its own branch as it suggested.
+  - **Webapp gray/stone/neutral/slate**: 109 files / 442 occurrences → one
+    file, two occurrences — `root.tsx`'s own documented dev-only
+    stack-trace box, the one confirmed genuine exception. Every other file
+    was classified the same way as the earlier batches (clean mapping onto
+    an existing token, or ask before touching anything that looked
+    deliberate) and migrated across several commits (large batches of 6,
+    19 and 35 files, plus individual fixes for files that needed their own
+    read: `TweaksSection.tsx`'s selection ring/border, `root.tsx`'s
+    body/error-page backgrounds, the row-action-link idiom across 7 files,
+    admin's staff drawer, the Gitlab setup page, `ContributorBreakdown.tsx`,
+    `FeedbackAvatar.tsx`, `IconButtonSquare.tsx`, AI settings' Pro-upsell
+    boxes, `PageViewPanel.tsx`, `StepBasicInfo.tsx`/`StepReview.tsx`, the
+    student assignment page, `QuizAttemptGradePanel.tsx`, Ask Moji's
+    feedback review, the registration page). Two findings worth recording
+    on their own:
+    - `ResolveQuizRegradeModal.tsx`'s ring, reverted earlier this stack
+      (see the `ring-stone-200` correction above) specifically because
+      migrating only the ring split it from its own still-unmigrated
+      `bg-stone-50` fill — fixed in full this time, onto `bg-page-over`
+      with no separate ring at all (the same "nested recessed box" idiom
+      `ask-moji.$feedbackId`'s quoted-content box already uses), closing
+      the half-fix the revert had deliberately left open.
+    - The AGENTS.md `text-center py-12 text-gray-500` empty-state
+      convention, named throughout this stack as a *deliberate, documented*
+      exception, turned out on a fresh read of AGENTS.md's actual text to
+      never have been one — it only ever mandated the empty state's
+      *layout* (centred, `py-12`, a `font-medium` line over a `text-sm`
+      line), never its color. A direct computed-color comparison (light:
+      `text-gray-500`'s `rgb(106,114,130)` vs. `text-ink-3`'s
+      `rgb(109,112,123)`; dark: `rgb(156,163,175)` vs. `rgb(147,152,166)`)
+      confirmed migrating it is visually silent, not a risk — so the 25
+      files sharing it (the original 14 plus this residual's own fresh
+      count) are now `text-ink-3` too, and AGENTS.md's own Standard Page
+      Layout bullet states the token directly rather than leaving color
+      unsaid. The "documented exception" framing is corrected in this
+      doc's own earlier entries and in AGENTS.md itself — a genuine
+      exception needs the color itself mandated, not just the shape
+      around it.
+    - `GradeLabel.tsx` and `TableOfContents.tsx` (already-confirmed dead
+      code, previously flagged rather than fixed — see the bare-literal
+      sweep above) and a third, newly-found dead file,
+      `$class.pages.$pageId/Logo.tsx` (a wordmark SVG with zero live call
+      sites, `fill-gray-900 dark:fill-white` where every other wordmark
+      already reads `--cm-logo-ink`), all fixed outright rather than left
+      flagged — cheap, and keeps them off every future grep.
+    - AGENTS.md itself gained a real mapping table (mechanical ink-scale
+      steps; card chrome; the nested/recessed-box idiom; page backdrop;
+      modal/drawer scrims; progress-bar tracks; translucent sticky
+      headers; the row-action-link idiom; neutral "not a real identity"
+      fills; decorative "fake text" skeleton elements) under "Light and
+      dark mode," so a future pass doesn't need to re-derive any of it
+      from this stack's commit history.
+  - **Quiz-chat `isDarkMode`**: 33 → 18 occurrences, every one of the 18
+    confirmed legitimate, not unconverted drift — `QuizSandbox.tsx`'s
+    Sandpack editor `theme` prop (3) and the highlight.js stylesheet-swap
+    effect read from `useDarkMode()` in `QuizChat.tsx`/
+    `LegacyQuizTranscript.tsx` (the rest): neither is a CSS color a token
+    can replace, the same distinction this stack already drew for
+    `QuestionCard.tsx`. The two real duplicates among the 33 are fixed, the
+    same way `QuestionCard.tsx` was: `QuizMessageList.tsx`'s inline-code
+    text color (`isDarkMode ? INLINE_CODE_TEXT_COLOR.dark : .light`) onto a
+    new token, `--code-quote-inline-ink` (same hexes, `#eb5757`/`#f87171`,
+    placed beside the existing `--code-quote-*` family); and a user-bubble
+    background ternary (`isDarkMode ? '--chip-neutral-bg-strong' :
+    '--chip-neutral-bg'`) that turned out to be fully redundant —
+    `--chip-neutral-bg-strong` already resolves to plain `--chip-neutral-bg`
+    in light mode and the stronger fill in dark, so the ternary was
+    manually re-implementing what the token already does on its own.
+    `QuizChat.tsx`'s own `PartContext` also carried an `isDarkMode` field
+    no renderer anywhere read — dead weight, removed. `QuizChat.tsx`'s
+    matching `INLINE_CODE_TEXT_CLASS` usage converted the same way, onto
+    `text-[var(--code-quote-inline-ink)]`; both now-unused exports
+    (`INLINE_CODE_TEXT_COLOR`/`_CLASS`) dropped from `quizChatColors.tsx`.
+    **Caught along the way**: `QuizChat.parts.test.tsx` had 3 assertions
+    still pinned to `QuestionCard.tsx`'s literal pre-tokenization hexes
+    from an earlier commit this same branch (`91d8f1276`) — confirmed
+    pre-existing by stashing this batch's changes and re-running against
+    the prior commit, then fixed to assert the CSS-var reference instead
+    of a hardcoded hex per theme (the markup is now identical in both
+    modes, so the per-theme branching in the test itself was stale too).
+  - **Why `QuizSandbox.tsx`'s and `QuizChat`/`LegacyQuizTranscript`'s
+    survivors are correctly out of scope, not just undertouched**: traced
+    every real call site of both libraries app-wide, not just the quiz's
+    own usage. Both are genuinely code-only, nowhere else: Sandpack
+    (`packages/ui-components/src/Sandpack/`, wrapping
+    `@codesandbox/sandpack-react`) backs exactly two real surfaces, the
+    quiz's live coding questions (`QuizSandbox.tsx`) and `apps/slides`'
+    embedded code blocks (3 routes) — a real editor, bundler and preview
+    for code the student or slide author actually runs, not a color
+    choice from classmoji's own palette; its 8-theme `THEME_MAP`
+    (`light`/`dark` plus 6 `@codesandbox/sandpack-themes` vendor presets)
+    is a third-party editor's own theming, keyed to the *deck's*
+    presentation theme in slides, unrelated to `isDarkMode` there.
+    highlight.js (a real dependency of `apps/webapp` and `apps/slides`)
+    backs exactly one job everywhere it appears — syntax-coloring
+    *already-written, read-only* code inside rendered markdown (quiz
+    chat, Ask Moji) or a slide's code block — never anything else in the
+    UI; the dynamic `github`/`github-dark` stylesheet swap it needs is a
+    third-party theme file, not a token. Neither library is under-swept
+    drift: a color-token sweep has nothing to fix in either, since the
+    colors in question were never classmoji's to choose.
+  - This closes the "334 files" item for real, not just its sequenced
+    follow-on branches — which is what "done" had quietly come to mean in
+    Section G before this pass. The UI Cleanup Tracker artifact's "Color
+    theme readiness" section and this doc are both updated to say so.
 
 ## Verification performed this branch
 

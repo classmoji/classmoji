@@ -152,7 +152,7 @@ export function QuizStudentGradeNotes({
       {resolved && (
         <div
           data-testid="quiz-regrade-resolved"
-          className="rounded-xl bg-white px-4 py-3 ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800"
+          className="rounded-xl bg-panel px-4 py-3 ring-1 ring-line"
         >
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-semibold text-ink-0">Regrade/resubmit request:</span>

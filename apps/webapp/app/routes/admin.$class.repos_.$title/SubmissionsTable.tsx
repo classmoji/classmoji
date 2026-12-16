@@ -379,7 +379,7 @@ const SubmissionsTable = ({
             href={web.repo(repo.name)}
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
+            className="flex items-center gap-1 !text-ink-2 hover:!text-ink-1 no-underline cursor-pointer"
           >
             <IconEye size={17} />
             <span>View</span>
@@ -547,7 +547,7 @@ const SubmissionsTable = ({
       pagination={{ pageSize: 100, hideOnSinglePage: true }}
       locale={{
         emptyText: (
-          <div className="text-center py-12 text-gray-500">
+          <div className="text-center py-12 text-ink-3">
             <div className="font-medium">No student {web.terms.repos} yet</div>
             <div className="text-sm">Publish the {web.terms.repo} to create one per student.</div>
           </div>

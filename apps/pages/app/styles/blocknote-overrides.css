@@ -18,7 +18,10 @@
   --line: #dfe4ee;
   --line-2: #c9d0de;
   --line-strong: #a7afbf;
-  --line-cool: #e5e7ef;
+  /* Alias, not a second hand-copied value: tokens.css's own --line-cool is now
+     var(--line) too (the two had drifted to imperceptibly-close separate
+     values). */
+  --line-cool: var(--line);
   --panel-tint: #f4f6ff;
 
   /* The dark-mode page surface itself: apps/pages' own long-standing #191919,
@@ -37,7 +40,7 @@
   --line: #262a38;
   --line-2: #323648;
   --line-strong: #474c62;
-  --line-cool: #262a38;
+  --line-cool: var(--line);
   --panel-tint: #1c2030;
   --page-surface: #191919;
 }

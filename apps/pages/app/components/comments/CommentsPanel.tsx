@@ -393,7 +393,7 @@ export function CommentsPanel({
             closePanel();
           }
         }}
-        className={`fixed z-[45] flex flex-col overflow-hidden bg-gray-100 dark:bg-[#141414] max-md:inset-x-0 max-md:bottom-0 max-md:h-[72dvh] max-md:rounded-t-2xl max-md:shadow-xl max-md:ring-1 max-md:ring-stone-200 dark:max-md:ring-neutral-800 md:right-0 md:w-[min(380px,100vw)] md:border-l md:border-stone-200 dark:md:border-neutral-800 md:transition-transform md:duration-[260ms] md:ease-out ${
+        className={`fixed z-[45] flex flex-col overflow-hidden bg-gray-100 dark:bg-neutral-900 max-md:inset-x-0 max-md:bottom-0 max-md:h-[72dvh] max-md:rounded-t-2xl max-md:shadow-xl max-md:ring-1 max-md:ring-stone-200 dark:max-md:ring-neutral-800 md:right-0 md:w-[min(380px,100vw)] md:border-l md:border-stone-200 dark:md:border-neutral-800 md:transition-transform md:duration-[260ms] md:ease-out ${
           // The panel's own slide, desktop only: off-screen (translated by
           // its own width, whatever that resolves to) until `entered`, which
           // a `requestAnimationFrame` flips true one paint after mount so

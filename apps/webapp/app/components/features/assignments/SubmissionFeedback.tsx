@@ -56,10 +56,9 @@ const byline = (authorName: string | null, updatedAt: string | null, format = 'M
 // Assignment form: where feedback goes
 // ---------------------------------------------------------------------------
 
-const bar = 'h-1 rounded-full bg-stone-300 dark:bg-neutral-600';
-const dot = 'h-2.5 w-2.5 shrink-0 rounded-full bg-stone-300 dark:bg-neutral-600';
-const paper =
-  'rounded border border-stone-300 dark:border-neutral-600 bg-white dark:bg-neutral-900';
+const bar = 'h-1 rounded-full bg-ink-ghost';
+const dot = 'h-2.5 w-2.5 shrink-0 rounded-full bg-ink-ghost';
+const paper = 'rounded border border-line bg-panel';
 
 const Thumb = ({ children }: { children: React.ReactNode }) => (
   <div

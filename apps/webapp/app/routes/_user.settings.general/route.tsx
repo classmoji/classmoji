@@ -323,7 +323,7 @@ const SettingsGeneral = () => {
                 readOnly
                 variant="filled"
                 value={user?.name ?? ''}
-                prefix={<UserOutlined className="text-gray-400" />}
+                prefix={<UserOutlined className="text-ink-3" />}
                 className={readOnlyInput}
               />
             </FieldRow>
@@ -344,7 +344,7 @@ const SettingsGeneral = () => {
                 readOnly
                 variant="filled"
                 value={user?.email ?? ''}
-                prefix={<MailOutlined className="text-gray-400" />}
+                prefix={<MailOutlined className="text-ink-3" />}
                 className={readOnlyInput}
               />
             </FieldRow>
@@ -368,7 +368,7 @@ const SettingsGeneral = () => {
             >
               <Input
                 id="school-id"
-                prefix={<IconId size={16} className="text-gray-400" />}
+                prefix={<IconId size={16} className="text-ink-3" />}
                 placeholder="Your student ID"
                 maxLength={SCHOOL_ID_MAX_LENGTH}
                 value={schoolId}
@@ -400,7 +400,7 @@ const SettingsGeneral = () => {
                   <Input
                     type="email"
                     autoFocus
-                    prefix={<MailOutlined className="text-gray-400" />}
+                    prefix={<MailOutlined className="text-ink-3" />}
                     placeholder="new.email@university.edu"
                     value={newEmail}
                     readOnly={codeSent}

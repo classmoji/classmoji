@@ -146,7 +146,7 @@ const GitLabClassroomForm = ({
         data={data as ActiveClassLimitData | undefined}
         onArchiveAndContinue={archiveAndContinue}
       />
-      <h1 className="text-xl font-semibold mb-6 dark:text-gray-100">Create New Classroom</h1>
+      <h1 className="text-xl font-semibold mb-6 text-ink-0">Create New Classroom</h1>
       {providerSwitch}
 
       {outcome && (

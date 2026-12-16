@@ -261,7 +261,7 @@ const ContributorBreakdown = ({
             </div>
           )}
           <div
-            className="max-h-72 overflow-y-auto rounded-lg border border-gray-100 dark:border-gray-700 divide-y divide-gray-100 dark:divide-gray-700"
+            className="max-h-72 overflow-y-auto rounded-lg border border-line divide-y divide-line"
             data-testid="link-contributor-student-list"
           >
             {filteredStudents.length === 0 ? (
@@ -300,7 +300,7 @@ const ContributorBreakdown = ({
           <Eyebrow className="mb-2">
             Unmatched {web.isGitLab ? 'commit authors' : 'Github logins'}
           </Eyebrow>
-          <div className="rounded-lg border border-gray-100 dark:border-gray-700 divide-y divide-gray-100 dark:divide-gray-700">
+          <div className="rounded-lg border border-line divide-y divide-line">
             {unmatched.map(u => (
               <div
                 key={u.login}

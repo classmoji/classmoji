@@ -329,8 +329,8 @@ const VARIANT_CLASS: Record<ResourceLinkVariant, string> = {
   // pointer, so a chip is only pressable because it asks to be.
   chip:
     'pointer-events-auto inline-flex items-center gap-1 min-w-0 max-w-full rounded px-1 py-px ' +
-    'leading-none text-ink-2! no-underline! bg-white/70 dark:bg-neutral-900/40 ' +
-    'hover:text-ink-0! hover:bg-white dark:hover:bg-neutral-900/80 transition-colors ' +
+    'leading-none text-ink-2! no-underline! bg-white/70 dark:bg-black/40 ' +
+    'hover:text-ink-0! hover:bg-white dark:hover:bg-black/80 transition-colors ' +
     'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
 };
 
@@ -344,7 +344,7 @@ const LABEL_CLASS: Record<ResourceLinkVariant, string> = {
   row: 'flex items-center gap-1 pl-2 pr-1 w-full min-w-0 text-ink-2',
   chip:
     'pointer-events-auto inline-flex items-center gap-1 min-w-0 max-w-full rounded px-1 py-px ' +
-    'leading-none text-ink-2 bg-white/70 dark:bg-neutral-900/40',
+    'leading-none text-ink-2 bg-white/70 dark:bg-black/40',
 };
 
 const ICON_SIZE: Record<ResourceLinkVariant, number> = { list: 18, row: 12, chip: 12 };

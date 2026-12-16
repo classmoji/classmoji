@@ -234,7 +234,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
       ),
       children:
         items.length === 0 ? (
-          <div className="text-center py-12 text-gray-500">
+          <div className="text-center py-12 text-ink-3">
             <div className="font-medium">No content in this module</div>
             <div className="text-sm">
               Use “Add item” to place pages, slides or forms in reading order.
@@ -254,7 +254,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                       aria-label="Move up"
                       disabled={index === 0 || busy}
                       onClick={() => move(index, -1)}
-                      className="text-gray-400 hover:text-ink-1 disabled:opacity-30 disabled:hover:text-gray-400"
+                      className="text-ink-3 hover:text-ink-1 disabled:opacity-30 disabled:hover:text-ink-3"
                     >
                       <IconArrowUp size={15} />
                     </button>
@@ -263,13 +263,13 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                       aria-label="Move down"
                       disabled={index === items.length - 1 || busy}
                       onClick={() => move(index, 1)}
-                      className="text-gray-400 hover:text-ink-1 disabled:opacity-30 disabled:hover:text-gray-400"
+                      className="text-ink-3 hover:text-ink-1 disabled:opacity-30 disabled:hover:text-ink-3"
                     >
                       <IconArrowDown size={15} />
                     </button>
                   </div>
 
-                  <ItemIcon size={18} className="text-gray-400 shrink-0" />
+                  <ItemIcon size={18} className="text-ink-3 shrink-0" />
                   <span className="min-w-0 flex-1 truncate text-ink-1">{label}</span>
 
                   {note && (
@@ -319,7 +319,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
           className="!mt-0 !mb-0"
           onBack={() => navigate(`/admin/${classSlug}/modules`)}
           backLabel="Back to modules"
-          icon={<IconStack2 size={18} className="text-gray-400" />}
+          icon={<IconStack2 size={18} className="text-ink-3" />}
           items={[
             { key: 'root', label: 'Modules', to: `/admin/${classSlug}/modules` },
             { key: 'current', label: module.title },

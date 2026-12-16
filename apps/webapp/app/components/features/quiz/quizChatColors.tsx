@@ -53,12 +53,6 @@ export const gradeIcon = (score: number | undefined) => {
 export const NOTE_AVATAR_BG = '#fffdf5';
 export const NOTE_AVATAR_BORDER = '#ffd66b';
 
-/** Inline-code text color inside the transcript, identical in meaning (not an alert) in both themes. */
-export const INLINE_CODE_TEXT_COLOR = { light: '#eb5757', dark: '#f87171' };
-/** Same pair as a Tailwind className, for a call site that renders it via markdown-component
- * classNames (QuizChat) rather than a JS-computed inline style (QuizMessageList). */
-export const INLINE_CODE_TEXT_CLASS = 'text-[#eb5757] dark:text-[#f87171]';
-
 /**
  * The quiz-results banners (message-limit notice, "Quiz Complete!", "Learning
  * Journey"): QuizResults and QuizEvaluation render the same three, so the

@@ -174,7 +174,7 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
           { key: 'current', label: lexiconTitle ?? current.title },
         ]}
       />
-      <div className="min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+      <div className="min-h-[420px] overflow-hidden rounded-2xl bg-panel ring-1 ring-line">
         <PageViewPanel
           variant="docked"
           pagesUrl={pagesUrl}

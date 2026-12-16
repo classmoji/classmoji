@@ -646,9 +646,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
           className={`relative z-10 min-h-[420px] overflow-hidden rounded-2xl ring-1 ring-inset cm-cover-fade-card ${
             // Over a cover it is the lower part of the one window (clear, so the glass
             // layer shows through); otherwise its own white card.
-            cover
-              ? 'bg-transparent ring-transparent'
-              : 'bg-white ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800'
+            cover ? 'bg-transparent ring-transparent' : 'bg-panel ring-line'
           }`}
         >
           {(!loaded || frameHeight === null) && <PageFramePlaceholder lines={2} />}

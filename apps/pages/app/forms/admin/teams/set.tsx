@@ -355,7 +355,7 @@ function ChangesChip({ layout }: { layout: TeamSetLayoutData }) {
           {...props}
           type="button"
           data-testid="team-set-changes"
-          className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-800 hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200 dark:hover:bg-blue-900"
+          className="rounded-full border border-[var(--indigo-bord)] bg-[var(--indigo-bg)] px-2.5 py-1 text-xs font-medium text-[var(--indigo-ink)]"
         >
           {changesSinceRunText(items.length, sinceRun)}
           <span aria-hidden="true" className="ml-1 opacity-60">
@@ -447,7 +447,7 @@ function RunButton({ layout, creating }: { layout: TeamSetLayoutData; creating: 
             <Link
               to={{ pathname: layout.paths.set, hash: `#${SETUP_ROW_IDS.checks}` }}
               onClick={() => setOpen(false)}
-              className="text-blue-700 hover:underline dark:text-blue-300"
+              className="text-primary hover:underline"
             >
               {TEAMS_LABELS.checks}
             </Link>
@@ -472,17 +472,15 @@ function CreatingBanner({
       role="status"
       aria-live="polite"
       data-testid="team-set-creating"
-      className="mb-5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 dark:border-blue-900 dark:bg-blue-950"
+      className="mb-5 rounded-xl border border-[var(--indigo-bord)] bg-[var(--indigo-bg)] px-4 py-3"
     >
-      <p className="text-sm font-medium text-blue-900 dark:text-blue-100">
-        {creatingBannerText(create)}
-      </p>
+      <p className="text-sm font-medium text-[var(--indigo-ink)]">{creatingBannerText(create)}</p>
       <div
         aria-hidden="true"
-        className="mt-2 h-1.5 overflow-hidden rounded-full bg-blue-100 dark:bg-blue-900"
+        className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--indigo-bord)]/40"
       >
         <div
-          className="h-full rounded-full bg-blue-600 transition-[width] dark:bg-blue-400"
+          className="h-full rounded-full bg-[var(--indigo-ink)] transition-[width]"
           style={{ width: `${Math.round(share * 100)}%` }}
         />
       </div>

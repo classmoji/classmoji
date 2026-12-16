@@ -51,6 +51,17 @@
   --radius-md: 4px;
   --radius-lg: 8px;
 
+  /* The shared indigo hue (packages/ui-components/styles/tokens.css:
+     --indigo-bg/-bord/-ink), hand-copied under its own names for the same
+     reason as --color-bg-subtle and friends above (Service Isolation: this
+     app cannot import that package). Used for an informational callout or
+     an in-progress/active indicator in the Forms teams-matching UI, in
+     place of a stray literal blue -- never hand-type the oklch() values
+     below a second time at a call site; reference these instead. */
+  --indigo-bg: oklch(96.49% 0.017 286.1);
+  --indigo-bord: oklch(82.79% 0.089 285);
+  --indigo-ink: oklch(45.7% 0.24 277.023);
+
   /* Alert Colors - Muted palette */
   --alert-info-bg: #e7f3ff;
   --alert-info-border: #d0e7ff;
@@ -75,6 +86,10 @@
 }
 
 .dark {
+  --indigo-bg: oklch(67.3% 0.182 276.935 / 13%);
+  --indigo-bord: oklch(67.3% 0.182 276.935 / 45%);
+  --indigo-ink: oklch(78.5% 0.115 274.713);
+
   /* Alert Colors - Dark Mode */
   --alert-info-bg: #203855;
   --alert-info-border: #2a4a6f;
@@ -453,7 +468,7 @@ html[data-cover-host] .bn-container {
   --po-line: #dfe4ee;
   --po-ink-0: #14151a;
   --po-ink-2: #5b5f69;
-  --po-hover: #eef1f8;
+  --po-hover: #f7f9fd;
   --po-bar: rgba(10, 10, 10, 0.15); /* a step darker than the scrollbar thumb (0.08) */
   --po-bar-active: #8f97a9; /* a step darker than --line-strong */
 }
@@ -462,7 +477,7 @@ html[data-cover-host] .bn-container {
   --po-line: #262a38;
   --po-ink-0: #f1f2f6;
   --po-ink-2: #a4a9b8;
-  --po-hover: #1f2333;
+  --po-hover: #1e2232;
   --po-bar: rgba(255, 255, 255, 0.22);
   --po-bar-active: #5d637b;
 }

@@ -547,7 +547,7 @@ export default function SlidesAdmin({ loaderData }: Route.ComponentProps) {
           }}
           locale={{
             emptyText: (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">No slides created yet</div>
                 <div className="text-sm">Start a deck, upload a file, or add a link.</div>
               </div>

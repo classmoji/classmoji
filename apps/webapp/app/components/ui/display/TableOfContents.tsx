@@ -52,7 +52,7 @@ const TableOfContents = ({
               className={`h-[3px] rounded-full transition-all duration-200 ${
                 isActive
                   ? 'bg-primary-600 dark:bg-primary-400'
-                  : 'bg-gray-300 dark:bg-gray-500 hover:bg-gray-400 dark:hover:bg-gray-400 group-hover:bg-gray-400 dark:group-hover:bg-gray-400'
+                  : 'bg-ink-ghost hover:bg-ink-ghost-hover group-hover:bg-ink-ghost-hover'
               }`}
               style={{ width: barWidth }}
               title={heading.text}
@@ -63,7 +63,7 @@ const TableOfContents = ({
             {isHovered && (
               <div
                 className={`absolute ${position === 'right' ? 'right-full mr-3' : 'left-full ml-3'}
-                  whitespace-nowrap px-2 py-1 text-xs bg-gray-900 dark:bg-neutral-700 text-white rounded
+                  whitespace-nowrap px-2 py-1 text-xs bg-black text-white rounded
                   opacity-0 group-hover:opacity-100 transition-opacity duration-150 pointer-events-none`}
               >
                 {heading.text || `Heading ${heading.level}`}
