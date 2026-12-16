@@ -25,10 +25,12 @@ const finder = (rows: Array<Record<string, unknown>>) =>
     const row = rows.find(r => Object.entries(where).every(([k, v]) => r[k] === v));
     return row ? { id: row.id } : null;
   });
-const fakeDb = () => {
-  const db = { page: { findFirst: finder(ROWS.page) }, slide: { findFirst: finder(ROWS.slide) } };
-  return db as typeof db & never;
-};
+const fakeDb = () => ({
+  page: { findFirst: finder(ROWS.page) },
+  slide: { findFirst: finder(ROWS.slide) },
+});
+type EmbedDb = Parameters<typeof resolveEmbedItem>[2];
+const asDb = (db: ReturnType<typeof fakeDb>) => db as unknown as EmbedDb;
 
 const CONFINED = { classroomId: 'class-x', classroomSlug: 'course-x' };
 const HOME = { path: '/student/course-x' };
@@ -36,7 +38,7 @@ const HOME = { path: '/student/course-x' };
 describe('resolveEmbedItem', () => {
   it('sends a page slug to its page in the session’s classroom', async () => {
     const db = fakeDb();
-    expect(await resolveEmbedItem(CONFINED, { page: 'intro', deck: null }, db)).toEqual({
+    expect(await resolveEmbedItem(CONFINED, { page: 'intro', deck: null }, asDb(db))).toEqual({
       path: '/student/course-x/pages/page-x',
     });
     expect(db.page.findFirst).toHaveBeenCalledWith(
@@ -48,7 +50,7 @@ describe('resolveEmbedItem', () => {
 
   it('sends a deck slug to its deck in the session’s classroom', async () => {
     const db = fakeDb();
-    expect(await resolveEmbedItem(CONFINED, { page: null, deck: 'week-1' }, db)).toEqual({
+    expect(await resolveEmbedItem(CONFINED, { page: null, deck: 'week-1' }, asDb(db))).toEqual({
       slideId: 'slide-x',
     });
     expect(db.slide.findFirst).toHaveBeenCalledWith(
@@ -65,6 +67,6 @@ describe('resolveEmbedItem', () => {
     ['another classroom’s deck', { page: null, deck: 'only-y' }],
     ['nothing named', { page: null, deck: null }],
   ])('sends %s to the class home', async (_name, item) => {
-    expect(await resolveEmbedItem(CONFINED, item, fakeDb())).toEqual(HOME);
+    expect(await resolveEmbedItem(CONFINED, item, asDb(fakeDb()))).toEqual(HOME);
   });
 });
