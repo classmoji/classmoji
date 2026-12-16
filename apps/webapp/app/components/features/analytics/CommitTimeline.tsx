@@ -103,15 +103,12 @@ const CommitTimeline = ({ commits, deadline }: CommitTimelineProps) => {
           {deadlineDay && (
             <ReferenceLine
               x={deadlineDay}
-              // Same value in both modes already (not an isDarkMode ternary),
-              // and not close enough to --danger (#ff4d4f) to alias onto it
-              // without changing how this reads — left literal on purpose.
-              stroke="#dc2626"
+              stroke="var(--danger)"
               strokeDasharray="4 4"
               label={{
                 value: 'Deadline',
                 position: 'top',
-                fill: '#dc2626',
+                fill: 'var(--danger)',
                 fontSize: 12,
               }}
             />
