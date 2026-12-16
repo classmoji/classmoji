@@ -1199,6 +1199,13 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       });
       expect(refused.rows).toHaveLength(1);
       const y = await course();
+      // The course link filter applies to the rows.
+      const byLink = (courseLinkId: string) =>
+        gb
+          .gradeSyncStatus({ classroomId: c.classroomId, viewer: viewer('OWNER'), courseLinkId })
+          .then(r => r.rows.length);
+      expect(await byLink(c.linkId)).toBe(1);
+      expect(await byLink(y.linkId)).toBe(0);
       expect(
         (
           await gb.gradeSyncStatus({
@@ -1636,6 +1643,52 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         { trigger: vi.fn(), configured: () => true }
       );
       expect((await rosterRows(c))[0]!.email).toBeNull();
+    });
+
+    it('the switch stands and its row is written when clearing the kept LMS emails fails', async () => {
+      const c = await course();
+      await sync(c, lmsFor([learner('ef-1', { email: `ef-${suite}@lms.test` })]));
+      // The database refuses this link's roster updates.
+      const fn = `refuse_upd_${suite}`;
+      await db.$executeRawUnsafe(
+        `CREATE FUNCTION ${fn}() RETURNS trigger AS $$ BEGIN
+           IF NEW.course_link_id = '${c.linkId}' THEN RAISE EXCEPTION 'refused'; END IF;
+           RETURN NEW; END $$ LANGUAGE plpgsql`
+      );
+      await db.$executeRawUnsafe(
+        `CREATE TRIGGER ${fn} BEFORE UPDATE ON lti_roster_members
+           FOR EACH ROW EXECUTE FUNCTION ${fn}()`
+      );
+      let result;
+      try {
+        result = await gb.setCourseLinkGradebookSync(
+          {
+            linkId: c.linkId,
+            classroomId: c.classroomId,
+            on: false,
+            actor: actor(c.ownerId),
+          },
+          { trigger: vi.fn(), configured: () => true }
+        );
+      } finally {
+        await db.$executeRawUnsafe(`DROP TRIGGER ${fn} ON lti_roster_members`);
+        await db.$executeRawUnsafe(`DROP FUNCTION ${fn}()`);
+      }
+      expect(result).toMatchObject({ changed: true });
+      // The clear failed: the daily run clears it later.
+      expect((await rosterRows(c))[0]!.email).not.toBeNull();
+      expect(
+        (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } })).gradebook_sync
+      ).toBe(false);
+      expect(
+        await db.auditLog.count({
+          where: {
+            classroom_id: c.classroomId,
+            resource_type: 'LTI_CONNECTION',
+            resource_id: c.linkId,
+          },
+        })
+      ).toBe(1);
     });
 
     it('the daily run queues one sync per syncing link and clears idle LMS emails', async () => {
