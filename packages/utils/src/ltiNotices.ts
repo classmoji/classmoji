@@ -48,7 +48,7 @@ export const LTI_NOTICES = {
   },
   staff_account: {
     title: "This account can't open the class here",
-    body: 'Ask your instructor.',
+    body: 'An account with a staff role opens its classes in Classmoji itself.',
   },
   not_joined: {
     title: "You didn't join",
