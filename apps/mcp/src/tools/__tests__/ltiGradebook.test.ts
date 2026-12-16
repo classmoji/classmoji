@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   gradeSyncStatus: vi.fn(),
   matchRosterMember: vi.fn(),
   requestCourseSync: vi.fn(),
+  remakeColumns: vi.fn(),
 }));
 
 vi.mock('@classmoji/database', async () =>
@@ -52,6 +53,7 @@ vi.mock('@classmoji/services/lti-gradebook', async () => {
     gradeSyncStatus: (...a: unknown[]) => mocks.gradeSyncStatus(...a),
     matchRosterMember: (...a: unknown[]) => mocks.matchRosterMember(...a),
     requestCourseSync: (...a: unknown[]) => mocks.requestCourseSync(...a),
+    remakeColumns: (...a: unknown[]) => mocks.remakeColumns(...a),
   };
 });
 
@@ -92,6 +94,7 @@ const MEMBER = '22222222-2222-4222-8222-222222222222';
 const STUDENT = '33333333-3333-4333-8333-333333333333';
 const ASG = '44444444-4444-4444-8444-444444444444';
 const LINK = '55555555-5555-4555-8555-555555555555';
+const COLUMN = '66666666-6666-4666-8666-666666666666';
 
 const classroomRow = (id: string, slug: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -126,6 +129,10 @@ const CALLS = (slug = 'x'): Array<[string, Record<string, unknown>]> => [
   ['lti_grade_sync_status', { classroom: `org/${slug}` }],
   ['lti_roster_match', { classroom: `org/${slug}`, member_id: MEMBER, action: 'confirm' }],
   ['lti_course_sync', { classroom: `org/${slug}`, course_link_id: 'link-x' }],
+  [
+    'lti_course_sync',
+    { classroom: `org/${slug}`, course_link_id: 'link-x', remake_column_ids: [COLUMN] },
+  ],
 ];
 const WRITES = ['lti_roster_match', 'lti_course_sync'];
 
@@ -177,6 +184,11 @@ beforeEach(() => {
     repeated: false,
     audit: { written: 1, missed: 0 },
   });
+  mocks.remakeColumns.mockResolvedValue({
+    remade: 1,
+    syncStarted: true,
+    audit: { written: 1, missed: 0 },
+  });
 });
 
 const viewer = (userId: string, overrides: Partial<Viewer> = {}): Viewer => ({
@@ -196,7 +208,10 @@ async function call(v: Viewer, name: string, args: Record<string, unknown>) {
       isError?: boolean;
       content: Array<{ text: string }>;
     };
-    return { isError: result.isError, json: JSON.parse(result.content[0].text) };
+    const text = result.content[0].text;
+    // Input the schema refuses is answered as plain text.
+    const json = text.startsWith('{') ? JSON.parse(text) : { text };
+    return { isError: result.isError, json };
   } finally {
     await client.close();
   }
@@ -215,7 +230,8 @@ const serviceCalls = () =>
   mocks.rosterForStaff.mock.calls.length +
   mocks.gradeSyncStatus.mock.calls.length +
   mocks.matchRosterMember.mock.calls.length +
-  mocks.requestCourseSync.mock.calls.length;
+  mocks.requestCourseSync.mock.calls.length +
+  mocks.remakeColumns.mock.calls.length;
 
 describe('the gate', () => {
   it.each(CALLS())('refuses an ASSISTANT and a STUDENT (%s), recorded', async (name, args) => {
@@ -244,27 +260,94 @@ describe('the gate', () => {
     }
   );
 
-  it.each(CALLS())('refuses under View as (%s), recorded', async (name, args) => {
-    const { isError, json } = await call(
-      viewer('owner-x', { impersonatedBy: 'admin-1' }),
-      name,
-      args
-    );
-    expect(isError).toBe(true);
-    expect(json).toMatchObject({ error: 'forbidden', code: 'IMPERSONATED' });
+  it.each(CALLS().filter(([name]) => WRITES.includes(name)))(
+    'refuses a write under View as (%s), recorded as impersonating',
+    async (name, args) => {
+      const { isError, json } = await call(
+        viewer('owner-x', { impersonatedBy: 'admin-1' }),
+        name,
+        args
+      );
+      expect(isError).toBe(true);
+      expect(json).toMatchObject({ error: 'forbidden', code: 'IMPERSONATED' });
+      expect(serviceCalls()).toBe(0);
+      expect(refusals()).toEqual([
+        expect.objectContaining({
+          role: 'OWNER',
+          data: expect.objectContaining({
+            tool: name,
+            reason: 'impersonating',
+            impersonated_by: 'admin-1',
+          }),
+        }),
+      ]);
+    }
+  );
+
+  it('answers the reads under View as, as the viewed person, each VIEW row marked', async () => {
+    for (const [who, isOwner] of [
+      ['owner-x', true],
+      ['teacher-x', false],
+    ] as const) {
+      for (const [name, args] of CALLS().filter(([n]) => !WRITES.includes(n))) {
+        const { isError } = await call(viewer(who, { impersonatedBy: 'admin-1' }), name, args);
+        expect(isError, `${who} ${name}`).toBeFalsy();
+      }
+      // The viewed person's own rule: a viewed TEACHER gets no owner fields.
+      expect(mocks.rosterViewer).toHaveBeenLastCalledWith(
+        expect.objectContaining({ classroomId: 'class-x', userId: who })
+      );
+      expect(mocks.rosterForStaff.mock.lastCall![0].viewer.isOwner).toBe(isOwner);
+      expect(mocks.gradeSyncStatus.mock.lastCall![0].viewer.isOwner).toBe(isOwner);
+    }
+    const views = rows().filter(r => r.action === 'VIEW');
+    expect(views.map(r => [r.resource_type, r.role, r.data?.impersonated_by])).toEqual([
+      ['LTI_ROSTER', 'OWNER', 'admin-1'],
+      ['LTI_GRADE', 'OWNER', 'admin-1'],
+      ['LTI_ROSTER', 'TEACHER', 'admin-1'],
+      ['LTI_GRADE', 'TEACHER', 'admin-1'],
+    ]);
+    expect(refusals()).toEqual([]);
+  });
+
+  it('a viewed person who is not accepted staff reads nothing under View as either', async () => {
+    for (const [name, args] of CALLS().filter(([n]) => !WRITES.includes(n))) {
+      const { isError } = await call(
+        viewer('pending-teacher', { impersonatedBy: 'admin-1' }),
+        name,
+        args
+      );
+      expect(isError).toBe(true);
+    }
     expect(serviceCalls()).toBe(0);
   });
 
-  it('is never offered to Ask Moji, and refuses it', async () => {
+  it('is never offered to Ask Moji, and refuses it, under View as too', async () => {
     for (const tool of TOOLS) {
       expect(hiddenFromClient(tool.name, { clientId: ASK_MOJI_CLIENT_ID })).toBe(true);
     }
     // Not even registered for its client: the call has no method to reach.
-    await expect(
-      call(viewer('owner-x', { clientId: ASK_MOJI_CLIENT_ID }), 'lti_roster_list', {
-        classroom: 'org/x',
-      })
-    ).rejects.toThrow();
+    for (const impersonatedBy of [undefined, 'admin-1']) {
+      await expect(
+        call(
+          viewer('owner-x', { clientId: ASK_MOJI_CLIENT_ID, impersonatedBy }),
+          'lti_roster_list',
+          { classroom: 'org/x' }
+        )
+      ).rejects.toThrow();
+    }
+    // And each handler refuses it on its own (`NOT_ALLOWED`), reads included.
+    for (const [index, tool] of TOOLS.entries()) {
+      const [, args] = CALLS()[index]!;
+      for (const impersonatedBy of [undefined, 'admin-1']) {
+        await expect(
+          (tool.handler as (a: unknown, c: unknown) => Promise<unknown>)(args, {
+            viewer: viewer('owner-x', { clientId: ASK_MOJI_CLIENT_ID, impersonatedBy }),
+            classroom: { classroomId: 'class-x', role: 'OWNER' },
+          })
+        ).rejects.toMatchObject({ code: 'NOT_ALLOWED' });
+      }
+    }
     expect(serviceCalls()).toBe(0);
   });
 
@@ -281,8 +364,11 @@ describe('the gate', () => {
     }
     expect(mocks.matchRosterMember).not.toHaveBeenCalled();
     expect(mocks.requestCourseSync).not.toHaveBeenCalled();
+    expect(mocks.remakeColumns).not.toHaveBeenCalled();
     expect(refusals().map(r => [r.data?.tool, r.data?.reason])).toEqual(
-      WRITES.map(name => [name, 'classroom_locked'])
+      CALLS()
+        .filter(([name]) => WRITES.includes(name))
+        .map(([name]) => [name, 'classroom_locked'])
     );
   });
 
@@ -436,5 +522,66 @@ describe('the writes', () => {
     });
     expect(off.json).toMatchObject({ error: 'forbidden', code: 'LTI_NOT_SYNCING' });
     expect(refusals().map(r => r.data?.reason)).toEqual(['feature_off']);
+  });
+
+  it('makes removed columns again through the service, which starts the sync', async () => {
+    const { isError, json } = await call(viewer('teacher-x'), 'lti_course_sync', {
+      classroom: 'org/x',
+      course_link_id: LINK,
+      remake_column_ids: [COLUMN],
+    });
+    expect(isError).toBeFalsy();
+    expect(mocks.remakeColumns).toHaveBeenCalledWith({
+      classroomId: 'class-x',
+      courseLinkId: LINK,
+      columnIds: [COLUMN],
+      actor: actor('teacher-x', 'TEACHER', 'lti_course_sync'),
+    });
+    expect(mocks.requestCourseSync).not.toHaveBeenCalled();
+    expect(json).toEqual({
+      course_link_id: LINK,
+      requested: true,
+      columns_remade: 1,
+    });
+    mocks.remakeColumns.mockResolvedValueOnce({
+      remade: 1,
+      syncStarted: false,
+      audit: { written: 1, missed: 0 },
+    });
+    const notStarted = await call(viewer('teacher-x'), 'lti_course_sync', {
+      classroom: 'org/x',
+      course_link_id: LINK,
+      remake_column_ids: [COLUMN],
+    });
+    expect(notStarted.json).toMatchObject({ requested: false, columns_remade: 1 });
+    mocks.remakeColumns.mockRejectedValueOnce(new LtiGradebookRefusal('column_not_gone'));
+    const live = await call(viewer('teacher-x'), 'lti_course_sync', {
+      classroom: 'org/x',
+      course_link_id: LINK,
+      remake_column_ids: [COLUMN],
+    });
+    expect(live.json).toMatchObject({ error: 'invalid_params', code: 'COLUMN_NOT_GONE' });
+    const bad = await call(viewer('teacher-x'), 'lti_course_sync', {
+      classroom: 'org/x',
+      course_link_id: LINK,
+      remake_column_ids: ['not-a-column'],
+    });
+    expect(bad.isError).toBe(true);
+    expect(mocks.remakeColumns).toHaveBeenCalledTimes(3);
+  });
+
+  it('passes the sync state’s removed columns and refusal reasons through', async () => {
+    const state = {
+      rows: [{ id: 't1', column_id: COLUMN, refused_reason: 'unpublished' }],
+      next_cursor: null,
+      removed_columns: [
+        { id: COLUMN, course_link_id: LINK, assignment: { id: ASG, title: 'Lab' } },
+      ],
+    };
+    mocks.gradeSyncStatus.mockResolvedValueOnce(state);
+    const { json } = await call(viewer('teacher-x'), 'lti_grade_sync_status', {
+      classroom: 'org/x',
+    });
+    expect(json).toEqual({ classroom: 'org/x', ...state });
   });
 });

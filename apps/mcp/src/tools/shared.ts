@@ -184,6 +184,16 @@ export function assertRowInClassroom<T>(
  * there (`not_allowed`, `impersonating`); without one it writes nothing.
  */
 export function refuseAgentOrViewAs(ctx: ToolContext): void {
+  refuseAgent(ctx);
+  refuseViewAs(ctx);
+}
+
+/**
+ * Refuse the Ask Moji client (`NOT_ALLOWED`), for a tool hidden from it
+ * (`ASK_MOJI_HIDDEN_TOOLS`) whose reads a token minted under View as may
+ * still make.
+ */
+export function refuseAgent(ctx: ToolContext): void {
   if (ctx.viewer.clientId === ASK_MOJI_CLIENT_ID) {
     throw new ToolError(
       'forbidden',
@@ -195,7 +205,6 @@ export function refuseAgentOrViewAs(ctx: ToolContext): void {
       }
     );
   }
-  refuseViewAs(ctx);
 }
 
 /**
