@@ -102,6 +102,18 @@ export type LtiLimitKind = keyof typeof LTI_LIMITS;
  * within the limit. `key` is hashed for IPs by the caller (`ltiHmac`).
  */
 export async function hitLimit(kind: LtiLimitKind, key: string, db: Db = getPrisma()) {
+  return (await countHit(kind, key, db)).within;
+}
+
+/**
+ * `hitLimit`, also answering the window the hit was counted in, for a caller
+ * that may take it back (`releaseLimit`).
+ */
+export async function countHit(
+  kind: LtiLimitKind,
+  key: string,
+  db: Db = getPrisma()
+): Promise<{ within: boolean; windowStart: Date }> {
   const { windowSeconds, max } = LTI_LIMITS[kind];
   const now = Date.now();
   const windowStart = new Date(now - (now % (windowSeconds * 1000)));
@@ -116,14 +128,20 @@ export async function hitLimit(kind: LtiLimitKind, key: string, db: Db = getPris
       .deleteMany({ where: { window_start: { lt: new Date(now - 24 * 3600 * 1000) } } })
       .catch(() => {});
   }
-  return (rows[0]?.count ?? 1) <= max;
+  return { within: (rows[0]?.count ?? 1) <= max, windowStart };
 }
 
-/** Takes back one hit of the current window (what it counted did not happen). */
-export async function releaseLimit(kind: LtiLimitKind, key: string, db: Db = getPrisma()) {
-  const { windowSeconds } = LTI_LIMITS[kind];
-  const now = Date.now();
-  const windowStart = new Date(now - (now % (windowSeconds * 1000)));
+/**
+ * Takes back one hit of the window it was counted in (`countHit`'s
+ * `windowStart`: what it counted did not happen). A release that comes after
+ * that window ended leaves the next window's count alone.
+ */
+export async function releaseLimit(
+  kind: LtiLimitKind,
+  key: string,
+  windowStart: Date,
+  db: Db = getPrisma()
+) {
   await db.ltiCounter.updateMany({
     where: { kind, key, window_start: windowStart, count: { gt: 0 } },
     data: { count: { decrement: 1 } },

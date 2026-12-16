@@ -350,10 +350,10 @@ function targetGate(target: TargetWithLink): SkipReason | null {
  *   launch or staff to that student, is dropped, or names another LMS user;
  *   or a launch in the course paired the student with another LMS user; or a
  *   launch in the class paired the LMS user with another student.
- * Read when a score is sent and by the reconcile run (the deadline run's
- * query holds the same rule), so a score never reaches an LMS user a newer
- * launch or match moved away from before the next course sync deletes the
- * target.
+ * Read when a pair's targets are read and again for each column target just
+ * before its post, and by the reconcile run (the deadline run's query holds
+ * the same rule), so a score never reaches an LMS user a newer launch or
+ * match moved away from before the next course sync deletes the target.
  */
 async function closedColumnTargets(
   db: Pick<Db, 'ltiGradeTarget' | 'ltiRosterMember' | 'ltiCourseIdentity' | 'ltiClassroomIdentity'>,
@@ -596,6 +596,15 @@ export async function syncGradePair(
       continue;
     }
     const score = decided.score;
+    // A column target is checked again just before its post, so a match
+    // changed while the score was worked out sends nothing.
+    if (target.column_id) {
+      const reason = (await closedColumnTargets(db, [target])).get(target.id);
+      if (reason) {
+        skip(reason);
+        continue;
+      }
+    }
 
     let outcome;
     try {
