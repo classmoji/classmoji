@@ -34,7 +34,7 @@ import * as ltiGradebook from '@classmoji/services/lti-gradebook';
 import { Button, Panel, Pill, type PillHue } from '@classmoji/ui-components';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
-import { BackNavLink, PageTitle } from '~/components';
+import { BackNavLink, EmptyState, PageTitle } from '~/components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher } from '~/hooks';
 import { auditActor } from '~/utils/auditActor.server';
@@ -88,6 +88,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   const courseLinkId = param(search.get('link'));
   const matchParam = search.get('match');
   const match = ltiGradebook.isRosterMatch(matchParam) ? matchParam : undefined;
+  const assignmentId = param(search.get('assignment'));
   const cursor = param(search.get('cursor'));
   const refusedOnly = search.get('refused') === '1';
 
@@ -98,6 +99,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     filters: {
       courseLinkId: courseLinkId ?? null,
       match: match ?? null,
+      assignmentId: assignmentId ?? null,
       refusedOnly,
     },
     isOwner: viewer.isOwner,
@@ -105,22 +107,24 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   };
 
   if (view === 'sync') {
-    const sync = await ltiGradebook.gradeSyncStatus({
-      classroomId,
-      viewer,
-      refusedOnly,
-      cursor,
-    });
+    const [sync, assignments] = await Promise.all([
+      ltiGradebook.gradeSyncStatus({
+        classroomId,
+        viewer,
+        courseLinkId,
+        assignmentId,
+        refusedOnly,
+        cursor,
+      }),
+      ltiGradebook.gradeSyncAssignments(classroomId),
+    ]);
+    // The MCP's row for the same read (`lti_grade_sync_status`).
     await recordView(request, gate, {
       resourceType: 'LTI_GRADE',
       tool: 'web:grades.lms.sync_state',
-      data: {
-        rows: sync.rows.length,
-        // The MCP's row for the same read writes 1 (its rows take strings and numbers).
-        ...(refusedOnly ? { refused_only: 1 } : {}),
-      },
+      ...ltiGradebook.gradebookReadAudit(classroomId, { courseLinkId, assignmentId, refusedOnly }),
     });
-    return { ...base, roster: null, students: [], sync };
+    return { ...base, roster: null, students: [], sync, assignments };
   }
 
   const [roster, students] = await Promise.all([
@@ -133,16 +137,13 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     }),
     ltiGradebook.matchableStudents(classroomId),
   ]);
+  // The MCP's row for the same read (`lti_roster_list`).
   await recordView(request, gate, {
     resourceType: 'LTI_ROSTER',
     tool: 'web:grades.lms.roster',
-    data: {
-      rows: roster.rows.length,
-      ...(courseLinkId ? { course_link_id: courseLinkId } : {}),
-      ...(match ? { match } : {}),
-    },
+    ...ltiGradebook.gradebookReadAudit(classroomId, { courseLinkId, match }),
   });
-  return { ...base, roster, students, sync: null };
+  return { ...base, roster, students, sync: null, assignments: [] };
 };
 
 const text = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : null);
@@ -196,6 +197,10 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       });
       return data({ error: error.message, action }, { status: 403 });
     }
+    if (error.code === 'self') {
+      await recordRefusal(request, caller, { tool: REFUSAL_TOOL, reason: 'self' });
+      return data({ error: error.message, action }, { status: 403 });
+    }
     return data({ error: error.message, action }, { status: 400 });
   };
 
@@ -224,6 +229,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           classroomId: classroom.id,
           memberId,
           change,
+          callerId: gate.userId,
           actor: await auditActor(request, gate, 'web:grades.lms.match'),
         });
         return {
@@ -269,9 +275,15 @@ const MATCHES: Record<string, { label: string; hue: PillHue }> = {
   launch: { label: 'Launched', hue: 'mint' },
   confirmed: { label: 'Confirmed', hue: 'mint' },
   proposed: { label: 'Proposed', hue: 'indigo' },
-  conflict: { label: 'Several matches', hue: 'amber' },
+  conflict: { label: 'Needs review', hue: 'amber' },
   none: { label: 'Not matched', hue: 'neutral' },
 };
+
+/** A row's match pill: a conflict with several candidates says so. */
+const matchPill = (row: { match: string; candidates: unknown[] }) =>
+  row.match === 'conflict' && row.candidates.length > 1
+    ? { label: 'Several matches', hue: 'amber' as const }
+    : (MATCHES[row.match] ?? MATCHES.none!);
 
 const SYNC_ERRORS: Record<string, string> = {
   no_roster_endpoint: 'The LMS offers no roster for this course.',
@@ -279,13 +291,14 @@ const SYNC_ERRORS: Record<string, string> = {
   refused: 'The LMS refused the last sync.',
   unreachable: 'The LMS could not be reached at the last sync.',
   no_tool_key: 'Classmoji has no signing key set up.',
+  roster_write_failed: 'The roster read at the last sync could not be saved.',
 };
 
 const MATCH_FILTERS = [
   { value: '', label: 'Every learner' },
   { value: 'none', label: 'Not matched' },
   { value: 'proposed', label: 'Proposed' },
-  { value: 'conflict', label: 'Several matches' },
+  { value: 'conflict', label: 'Needs review' },
   { value: 'confirmed', label: 'Confirmed' },
   { value: 'launch', label: 'Launched' },
 ];
@@ -297,20 +310,12 @@ const score = (value: number | null) =>
 const personName = (person: { name: string | null } | null) =>
   person ? person.name || 'Unnamed student' : null;
 
-function EmptyState({ title, line }: { title: string; line: string }) {
-  return (
-    <div className="py-12 text-center">
-      <div className="font-medium text-ink-1">{title}</div>
-      <div className="text-sm text-ink-3">{line}</div>
-    </div>
-  );
-}
-
 const TH = 'py-2 pr-4 font-medium';
 const TD = 'py-2 pr-4 align-top';
 
 const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
-  const { courseLinks, view, filters, roster, students, sync, isOwner, writable } = loaderData;
+  const { courseLinks, view, filters, roster, students, sync, assignments, isOwner, writable } =
+    loaderData;
   const { class: classSlug } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const { fetcher, notify } = useGlobalFetcher();
@@ -354,7 +359,7 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
   const confirmUnmatch = (row: NonNullable<typeof roster>['rows'][number]) =>
     modal.confirm({
       title: 'Undo this match?',
-      content: `${row.lms_name || 'This learner'} is no longer matched to ${personName(row.student)}. Their grades stop going to this course's gradebook columns.`,
+      content: `${row.lms_name || 'This learner'} is no longer matched to ${personName(row.student ?? row.candidates[0] ?? null) ?? 'a student'}. Their grades stop going to this course's gradebook columns; scores already sent stay in the LMS.`,
       okText: 'Undo match',
       okButtonProps: { danger: true },
       onOk: () =>
@@ -473,13 +478,15 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                           : 'Roster only.'
                         : !link.canvas
                           ? 'Roster sync is for Canvas courses; grades still go to items launched from the LMS.'
-                          : !link.gradebook_sync
-                            ? 'Gradebook sync is off for this course (Settings → LTI).'
-                            : 'The course link is not approved, or its platform is turned off.'}{' '}
+                          : link.not_syncing === 'class_not_open'
+                            ? 'The class is not active, so its LMS course does not sync.'
+                            : !link.gradebook_sync
+                              ? 'Gradebook sync is off for this course (Settings → LTI).'
+                              : 'The course link is not approved, or its platform is turned off.'}{' '}
                       {link.synced_at
-                        ? `Last synced ${when(link.synced_at)}.`
+                        ? `Last complete sync ${when(link.synced_at)}.`
                         : link.syncs
-                          ? 'Not synced yet.'
+                          ? 'No complete sync yet.'
                           : ''}
                       {link.sync_error && ` ${SYNC_ERRORS[link.sync_error] ?? ''}`}
                     </div>
@@ -533,21 +540,26 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                       </thead>
                       <tbody>
                         {roster.rows.map(row => {
-                          const shown = MATCHES[row.match] ?? MATCHES.none!;
+                          const shown = matchPill(row);
                           const student = row.student ?? row.proposed;
+                          // Staff's match a launch or a role change set aside.
+                          const held = row.match === 'conflict' && !!row.confirmed_at;
                           return (
                             <tr key={row.id} className="border-b border-line last:border-0">
                               <td className={TD}>
                                 <div className="text-ink-1">{row.lms_name || 'No name'}</div>
                                 {'lms_email' in row && row.lms_email && (
-                                  <div className="text-xs text-ink-3">{row.lms_email}</div>
+                                  <div className="text-xs text-ink-3">
+                                    {row.lms_email}
+                                    {row.match === 'proposed' && ' (unverified)'}
+                                  </div>
                                 )}
                               </td>
                               <td className={TD}>
                                 <div className="flex flex-wrap gap-1.5">
                                   <Pill hue={shown.hue}>{shown.label}</Pill>
                                   {row.match === 'proposed' && row.proposal_flagged && (
-                                    <Pill hue="amber">Names differ</Pill>
+                                    <Pill hue="amber">Launched as another learner</Pill>
                                   )}
                                 </div>
                               </td>
@@ -588,7 +600,7 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                                       Pick student
                                     </Button>
                                   )}
-                                  {row.match === 'confirmed' && (
+                                  {(row.match === 'confirmed' || held) && (
                                     <Button
                                       disabled={!writable}
                                       onClick={() => confirmUnmatch(row)}
@@ -625,14 +637,28 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
 
             {view === 'sync' && sync && (
               <>
-                <div className="mb-3 flex items-center justify-end gap-2 text-sm text-ink-2">
-                  <Switch
-                    size="small"
-                    checked={filters.refusedOnly}
-                    aria-label="Refused only"
-                    onChange={checked => go({ refused: checked ? '1' : null })}
-                  />
-                  Refused by the LMS only
+                <div className="mb-3 flex flex-wrap items-center justify-end gap-3 text-sm text-ink-2">
+                  {assignments.length > 0 && (
+                    <Select
+                      aria-label="Assignment"
+                      className="w-64"
+                      value={filters.assignmentId ?? ''}
+                      onChange={value => go({ assignment: value || null })}
+                      options={[
+                        { value: '', label: 'Every assignment' },
+                        ...assignments.map(a => ({ value: a.id, label: a.title })),
+                      ]}
+                    />
+                  )}
+                  <span className="flex items-center gap-2">
+                    <Switch
+                      size="small"
+                      checked={filters.refusedOnly}
+                      aria-label="Refused only"
+                      onChange={checked => go({ refused: checked ? '1' : null })}
+                    />
+                    Refused by the LMS only
+                  </span>
                 </div>
                 {sync.rows.length === 0 ? (
                   <EmptyState
@@ -663,9 +689,12 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                             </td>
                             <td className={`${TD} text-ink-2`}>{personName(row.student)}</td>
                             <td className={TD}>
-                              <Pill hue={row.source === 'column' ? 'indigo' : 'neutral'}>
-                                {row.source === 'column' ? 'Gradebook column' : 'Launched item'}
-                              </Pill>
+                              <div className="flex flex-wrap gap-1.5">
+                                <Pill hue={row.source === 'column' ? 'indigo' : 'neutral'}>
+                                  {row.source === 'column' ? 'Gradebook column' : 'Launched item'}
+                                </Pill>
+                                {row.column_gone && <Pill hue="rose">Removed in Canvas</Pill>}
+                              </div>
                             </td>
                             <td className={`${TD} text-ink-2`}>
                               {row.last_sent_at ? (
@@ -696,7 +725,8 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                 <Pager cursor={sync.next_cursor} withParams={withParams} />
                 <p className="mt-3 text-xs text-ink-3">
                   Scores are out of 100. A score the LMS refused is not sent again until the grade
-                  changes.
+                  changes, the learner launches the item, or a week passes. Nothing is sent to a
+                  column removed in Canvas.
                 </p>
               </>
             )}

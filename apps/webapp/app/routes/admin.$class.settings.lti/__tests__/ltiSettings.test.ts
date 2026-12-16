@@ -83,7 +83,7 @@ vi.mock('@classmoji/services/lti-gradebook', async () => {
   };
 });
 
-vi.mock('~/components', () => ({ SettingSection: () => null }));
+vi.mock('~/components', () => ({ SettingSection: () => null, EmptyState: () => null }));
 vi.mock('~/hooks', () => ({ useGlobalFetcher: () => ({ fetcher: null }) }));
 vi.mock('~/hooks/useGitWeb', () => ({ useGitWeb: () => ({ terms: {} }) }));
 
@@ -437,7 +437,7 @@ describe('the actions', () => {
       classroom_id: 'class-y',
     });
     expect(answer.body).toEqual({
-      success: 'Gradebook sync on',
+      success: 'Gradebook sync on: the first sync runs within a day',
       action: 'save-lti-gradebook-sync',
     });
     expect(mocks.setCourseLinkGradebookSync).toHaveBeenCalledWith({
@@ -446,6 +446,13 @@ describe('the actions', () => {
       on: true,
       actor: actor('web:settings.lti.gradebook_sync'),
     });
+    mocks.setCourseLinkGradebookSync.mockResolvedValueOnce({
+      changed: true,
+      started: true,
+      audit: { written: 1, missed: 0 },
+    });
+    const started = await post('setGradebookSync', { course_link_id: 'l1', gradebook_sync: true });
+    expect(started.body.success).toBe('Gradebook sync on: syncing now');
   });
 
   it('refuses a gradebook sync switch that is not a boolean, and answers a non-Canvas link with its sentence', async () => {

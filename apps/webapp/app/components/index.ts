@@ -33,6 +33,7 @@ import SegmentedControl from './ui/SegmentedControl';
 import AvatarStack from './ui/display/AvatarStack';
 import Countdown from './ui/display/Countdown';
 import Emoji from './ui/display/Emoji';
+import EmptyState from './ui/display/EmptyState';
 import Eyebrow from './ui/display/Eyebrow';
 import InfoTooltip from './ui/display/InfoTooltip';
 import RepositoryAssignmentStatus from './ui/display/RepositoryAssignmentStatus';
@@ -125,6 +126,7 @@ export {
   AvatarStack,
   Countdown,
   Emoji,
+  EmptyState,
   Eyebrow,
   InfoTooltip,
   RepositoryAssignmentStatus,

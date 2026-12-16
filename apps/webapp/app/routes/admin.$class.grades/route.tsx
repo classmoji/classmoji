@@ -293,11 +293,11 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   });
 
   // The header's link to Gradebook → LMS, for a class with an LMS course link.
-  const courseLinks = await ClassmojiService.ltiGradebook.courseLinksForStaff(classroom.id);
+  const hasCourseLink = await ClassmojiService.ltiGradebook.hasCourseLink(classroom.id);
 
   return {
     allData: Promise.all([...Object.values(promises), activity]),
-    hasCourseLink: courseLinks.length > 0,
+    hasCourseLink,
     // Whether students see their final grade, and whether this viewer may
     // release or hide it (the action holds the owner gate itself).
     finalGradesReleased: classroom.settings?.final_grades_released === true,

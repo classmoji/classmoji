@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   courseLinksForStaff: vi.fn(),
   rosterForStaff: vi.fn(),
   gradeSyncStatus: vi.fn(),
+  gradeSyncAssignments: vi.fn(),
   matchableStudents: vi.fn(),
   matchRosterMember: vi.fn(),
   requestCourseSync: vi.fn(),
@@ -58,6 +59,7 @@ vi.mock('@classmoji/services/lti-gradebook', async () => {
     courseLinksForStaff: (...a: unknown[]) => mocks.courseLinksForStaff(...a),
     rosterForStaff: (...a: unknown[]) => mocks.rosterForStaff(...a),
     gradeSyncStatus: (...a: unknown[]) => mocks.gradeSyncStatus(...a),
+    gradeSyncAssignments: (...a: unknown[]) => mocks.gradeSyncAssignments(...a),
     matchableStudents: (...a: unknown[]) => mocks.matchableStudents(...a),
     matchRosterMember: (...a: unknown[]) => mocks.matchRosterMember(...a),
     requestCourseSync: (...a: unknown[]) => mocks.requestCourseSync(...a),
@@ -65,6 +67,7 @@ vi.mock('@classmoji/services/lti-gradebook', async () => {
 });
 vi.mock('~/components', () => ({
   BackNavLink: () => null,
+  EmptyState: () => null,
   PageTitle: () => null,
 }));
 vi.mock('~/hooks', () => ({
@@ -78,6 +81,9 @@ const teacherRoute = await import('../../teacher.$class_.grades_.lms/route');
 const OWNER = { role: 'OWNER', canRead: true, isOwner: true };
 const TEACHER = { role: 'TEACHER', canRead: true, isOwner: false };
 const PENDING = { role: null, canRead: false, isOwner: false };
+
+const LINK = '55555555-5555-4555-8555-555555555555';
+const ASG = '44444444-4444-4444-8444-444444444444';
 
 const gate = (over: Record<string, unknown> = {}, classroom: Record<string, unknown> = {}) => ({
   userId: 'teacher-1',
@@ -156,6 +162,7 @@ beforeEach(() => {
   mocks.recordRefusal.mockResolvedValue(undefined);
   mocks.recordMutationRefusal.mockResolvedValue(undefined);
   mocks.recordView.mockResolvedValue(undefined);
+  mocks.gradeSyncAssignments.mockResolvedValue([{ id: ASG, title: 'Lab 1' }]);
   mocks.courseLinksForStaff.mockResolvedValue([{ id: 'l1', syncs: true }]);
   mocks.rosterForStaff.mockResolvedValue(TEACHER_ROSTER);
   mocks.gradeSyncStatus.mockResolvedValue({
@@ -301,33 +308,45 @@ describe('the reads', () => {
     expect(mocks.rosterForStaff.mock.calls[0][0].match).toBeUndefined();
   });
 
-  it('records the roster read as one LTI_ROSTER VIEW row, ids and counts only', async () => {
+  it('records the roster read as one LTI_ROSTER VIEW row on the classroom, as the MCP does', async () => {
     const viewed = gate();
     mocks.requireClassroomStaff.mockResolvedValue(viewed);
-    await load('?link=l1&match=proposed');
+    await load(`?link=${LINK}&match=proposed`);
     expect(mocks.recordView).toHaveBeenCalledTimes(1);
     expect(mocks.recordView.mock.calls[0][1]).toBe(viewed);
     expect(mocks.recordView.mock.calls[0][2]).toEqual({
       resourceType: 'LTI_ROSTER',
       tool: 'web:grades.lms.roster',
-      data: { rows: 1, course_link_id: 'l1', match: 'proposed' },
+      resourceId: 'class-x',
+      data: { course_link_id: LINK, match: 'proposed' },
     });
+    // A course link that is not an id is never written to the row.
+    await load('?link=not-a-link');
+    expect(mocks.recordView.mock.calls[1][2].data).toEqual({});
   });
 
-  it('reads and records the sync state on its own view', async () => {
-    const page = await load('?view=sync&refused=1');
+  it('reads and records the sync state on its own view, filtered by course and assignment', async () => {
+    const page = await load(`?view=sync&refused=1&link=${LINK}&assignment=${ASG}`);
     expect(mocks.gradeSyncStatus).toHaveBeenCalledWith({
       classroomId: 'class-x',
       viewer: TEACHER,
+      courseLinkId: LINK,
+      assignmentId: ASG,
       refusedOnly: true,
       cursor: undefined,
     });
+    expect(mocks.gradeSyncAssignments).toHaveBeenCalledWith('class-x');
     expect(mocks.rosterForStaff).not.toHaveBeenCalled();
-    expect(page).toMatchObject({ view: 'sync', roster: null });
+    expect(page).toMatchObject({
+      view: 'sync',
+      roster: null,
+      assignments: [{ id: ASG, title: 'Lab 1' }],
+    });
     expect(mocks.recordView.mock.calls[0][2]).toEqual({
       resourceType: 'LTI_GRADE',
       tool: 'web:grades.lms.sync_state',
-      data: { rows: 2, refused_only: 1 },
+      resourceId: 'class-x',
+      data: { course_link_id: LINK, assignment_id: ASG, refused_only: 1 },
     });
   });
 
@@ -364,18 +383,21 @@ describe('the actions', () => {
         classroomId: 'class-x',
         memberId: 'm1',
         change: { kind: 'confirm' },
+        callerId: 'teacher-1',
         actor: actor('web:grades.lms.match'),
       },
       {
         classroomId: 'class-x',
         memberId: 'm1',
         change: { kind: 'pick', userId: 'u1' },
+        callerId: 'teacher-1',
         actor: actor('web:grades.lms.match'),
       },
       {
         classroomId: 'class-x',
         memberId: 'm1',
         change: { kind: 'unmatch' },
+        callerId: 'teacher-1',
         actor: actor('web:grades.lms.match'),
       },
     ]);
@@ -400,6 +422,17 @@ describe('the actions', () => {
     expect(answer.status).toBe(400);
     expect(answer.body.error).toBe(new LtiGradebookRefusal('launch_match').message);
     expect(mocks.recordRefusal).not.toHaveBeenCalled();
+  });
+
+  it('refuses a match of the caller’s own account, recorded as self', async () => {
+    mocks.matchRosterMember.mockRejectedValueOnce(new LtiGradebookRefusal('self'));
+    const answer = await post('match', { member_id: 'm1', change: 'unmatch' });
+    expect(answer.status).toBe(403);
+    expect(answer.body.error).toBe(new LtiGradebookRefusal('self').message);
+    expect(mocks.recordRefusal.mock.calls[0][2]).toEqual({
+      tool: 'web:grades.lms',
+      reason: 'self',
+    });
   });
 
   it('starts a course sync for the actor, and says so when one already started', async () => {

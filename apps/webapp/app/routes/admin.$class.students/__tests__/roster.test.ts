@@ -827,6 +827,20 @@ describe('students action — the removal block', () => {
     );
   });
 
+  it('a drop confirmed on Gradebook → LMS (the body that screen posts here) writes the block first', async () => {
+    // admin.$class.grades_.lms posts `{ user: { id } }` to `?/removeStudent`.
+    await action(actionArgs({ user: { id: 'student-1' } }, 'removeStudent'));
+    expect(mocks.writeBlockForRemoval).toHaveBeenCalledWith(expect.anything(), {
+      classroomId: 'class-1',
+      userId: 'student-1',
+      writtenBy: 'owner-1',
+    });
+    expect(mocks.taskTrigger).toHaveBeenCalledTimes(1);
+    expect(mocks.writeBlockForRemoval.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.taskTrigger.mock.invocationCallOrder[0]
+    );
+  });
+
   it('starts no removal when the block cannot be written, and says so', async () => {
     mocks.writeBlockForRemoval.mockRejectedValue(new Error('db down'));
     vi.spyOn(console, 'error').mockImplementation(() => {});

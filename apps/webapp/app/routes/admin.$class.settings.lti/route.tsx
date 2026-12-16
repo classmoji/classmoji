@@ -37,7 +37,7 @@ import { Button, Pill, type PillHue } from '@classmoji/ui-components';
 import { clientIpHeader } from '@classmoji/utils';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
-import { SettingSection } from '~/components';
+import { EmptyState, SettingSection } from '~/components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -136,7 +136,10 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
   /** A refusal of the service, answered with its sentence; another error is thrown on. */
   const refused = async (error: unknown, action: string) => {
-    if (!(error instanceof lti.LtiRefusal) && !(error instanceof ltiGradebook.LtiGradebookRefusal)) {
+    if (
+      !(error instanceof lti.LtiRefusal) &&
+      !(error instanceof ltiGradebook.LtiGradebookRefusal)
+    ) {
       throw error;
     }
     if (error.code === 'not_found') {
@@ -257,14 +260,20 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       }
       try {
-        await ltiGradebook.setCourseLinkGradebookSync({
+        const { changed, started } = await ltiGradebook.setCourseLinkGradebookSync({
           linkId,
           classroomId: classroom.id,
           on: body.gradebook_sync,
           actor: await auditActor(request, gate, 'web:settings.lti.gradebook_sync'),
         });
         return {
-          success: body.gradebook_sync ? 'Gradebook sync on' : 'Gradebook sync off',
+          success: !body.gradebook_sync
+            ? 'Gradebook sync off'
+            : !changed
+              ? 'Gradebook sync on'
+              : started
+                ? 'Gradebook sync on: syncing now'
+                : 'Gradebook sync on: the first sync runs within a day',
           action: ActionTypes.SAVE_LTI_GRADEBOOK_SYNC,
         };
       } catch (error: unknown) {
@@ -319,15 +328,6 @@ function CopyField({ label, value, hint }: { label: string; value: string; hint?
         </Button>
       </div>
       {hint && <div className="mt-1 text-xs text-ink-3">{hint}</div>}
-    </div>
-  );
-}
-
-function EmptyState({ title, line }: { title: string; line: string }) {
-  return (
-    <div className="py-12 text-center">
-      <div className="font-medium text-ink-1">{title}</div>
-      <div className="text-sm text-ink-3">{line}</div>
     </div>
   );
 }
@@ -613,7 +613,8 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
         <p className="mt-3 text-xs text-ink-3">
           With the embedded reader on, each LMS item opens its page or quiz without
           Classmoji&rsquo;s navigation. With gradebook sync on, Classmoji reads the Canvas
-          course&rsquo;s roster and keeps a column per published assignment in its gradebook:
+          course&rsquo;s roster and keeps a gradebook column for each published repository and quiz
+          assignment learners can see, none where a learner launched the assignment from the course:
           see Gradebook &rarr; LMS.
         </p>
       </SettingSection>
