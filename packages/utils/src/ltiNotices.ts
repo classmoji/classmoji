@@ -82,6 +82,10 @@ export const LTI_NOTICES = {
     title: "Classmoji isn't on for this LMS",
     body: 'Items can be added once Classmoji approves this connection and turns it on.',
   },
+  deep_link_not_proven: {
+    title: 'Open Classmoji from this course first',
+    body: 'Whoever set up Classmoji for this LMS opens it once from this course. Items can be added once Classmoji approves this connection and turns it on.',
+  },
   deep_link_wrong_address: {
     title: "Classmoji isn't approved for this LMS address",
     body: 'Add the items from the LMS address Classmoji was approved for.',

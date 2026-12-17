@@ -5,12 +5,13 @@
  *
  *  - `deepLinkTarget`: where a verified deep linking request may lead. Its
  *    platform enabled and checked and its install proven, approved and
- *    enabled (else `not_approved`); the platform unchanged since the request
- *    was verified (else `changed`); its tenant the install's and its return
- *    URL on the host the install pinned (`returnUrlPinned`; else
- *    `wrong_address`); its course linked to a class (approved, not disabled,
- *    through that install; else `no_link`). Each refusal has its own notice
- *    (`DEEP_LINK_TARGET_NOTICES`).
+ *    enabled (else `not_approved`, or `not_proven` for an enabled install
+ *    whose registrant has not yet opened Classmoji from the LMS); the
+ *    platform unchanged since the request was verified (else `changed`); its
+ *    tenant the install's and its return URL on the host the install pinned
+ *    (`returnUrlPinned`; else `wrong_address`); its course linked to a class
+ *    (approved, not disabled, through that install; else `no_link`). Each
+ *    refusal has its own notice (`DEEP_LINK_TARGET_NOTICES`).
  *  - `deepLinkItems`: what the picker lists (the class's pages and slides,
  *    and its quiz assignments where quizzes show), drafts marked. Only the
  *    class's OWNER and TEACHER reach the picker, and both may see drafts.
@@ -93,11 +94,17 @@ export function returnUrlPinned(
 }
 
 /** Why a verified deep linking request leads nowhere (`deepLinkTarget`). */
-export type DeepLinkTargetRefusal = 'not_approved' | 'changed' | 'wrong_address' | 'no_link';
+export type DeepLinkTargetRefusal =
+  | 'not_approved'
+  | 'not_proven'
+  | 'changed'
+  | 'wrong_address'
+  | 'no_link';
 
 /** What the instructor is told for each refusal of `deepLinkTarget`. */
 export const DEEP_LINK_TARGET_NOTICES: Record<DeepLinkTargetRefusal, LtiNoticeReason> = {
   not_approved: 'deep_link_not_approved',
+  not_proven: 'deep_link_not_proven',
   changed: 'deep_link_refused',
   wrong_address: 'deep_link_wrong_address',
   no_link: 'deep_link_not_set_up',
@@ -113,7 +120,8 @@ export async function deepLinkTarget(
     return { refused: 'not_approved' };
   }
   if (platformStamp(platform) !== claims.platformStamp) return { refused: 'changed' };
-  const { proven } = await installsFor(claims, db);
+  const { proven, pending } = await installsFor(claims, db);
+  if (!proven && pending.some(install => !install.disabled_at)) return { refused: 'not_proven' };
   if (!proven || proven.disabled_at || !proven.approved_at) return { refused: 'not_approved' };
   if (platform.multi_tenant && proven.tenant !== claims.tenant) {
     return { refused: 'wrong_address' };

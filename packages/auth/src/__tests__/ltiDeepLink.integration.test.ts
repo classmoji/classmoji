@@ -273,6 +273,35 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     }
   });
 
+  it('an install not yet proven asks for Classmoji to be opened from the course; one switched off does not', async () => {
+    const { jar, response } = await deepLinkLaunch();
+    const state = (await launch.readState<
+      import('@classmoji/services/lti-deep-link').DeepLinkState
+    >(
+      'deep-link',
+      new URL(where(response), WEBAPP).searchParams.get('state'),
+      decodeURIComponent(jar.get('classmoji.lti_ticket')!),
+      { consume: false }
+    ))!;
+    const before = await db.ltiInstall.findUniqueOrThrow({ where: { id: install.id } });
+    await db.ltiInstall.update({ where: { id: install.id }, data: { proven_at: null } });
+    try {
+      expect(await deepLink.deepLinkTarget(state.claims)).toEqual({ refused: 'not_proven' });
+      expect(deepLink.DEEP_LINK_TARGET_NOTICES.not_proven).toBe('deep_link_not_proven');
+      await db.ltiInstall.update({ where: { id: install.id }, data: { disabled_at: new Date() } });
+      expect(await deepLink.deepLinkTarget(state.claims)).toEqual({ refused: 'not_approved' });
+    } finally {
+      await db.ltiInstall.update({
+        where: { id: install.id },
+        data: { proven_at: before.proven_at, disabled_at: before.disabled_at },
+      });
+    }
+    // No install at all for the deployment: not on, with nothing to open.
+    expect(await deepLink.deepLinkTarget({ ...state.claims, deploymentId: 'dep-none' })).toEqual({
+      refused: 'not_approved',
+    });
+  });
+
   it("inside the frame, a refusal is a notice the platform's frame shows", async () => {
     const framed = { 'sec-fetch-dest': 'iframe' };
     for (const [o, title] of [

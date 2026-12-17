@@ -56,6 +56,7 @@ vi.mock('@classmoji/services/lti-deep-link', () => ({
   DEEP_LINK_MAX_ITEMS: 20,
   DEEP_LINK_TARGET_NOTICES: {
     not_approved: 'deep_link_not_approved',
+    not_proven: 'deep_link_not_proven',
     changed: 'deep_link_refused',
     wrong_address: 'deep_link_wrong_address',
     no_link: 'deep_link_not_set_up',

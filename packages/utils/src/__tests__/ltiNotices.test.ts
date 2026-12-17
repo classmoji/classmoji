@@ -20,6 +20,7 @@ describe('LTI notices', () => {
       'deep_link_unreadable',
       'deep_link_not_set_up',
       'deep_link_not_approved',
+      'deep_link_not_proven',
       'deep_link_wrong_address',
       'deep_link_refused',
     ] as const;
