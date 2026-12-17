@@ -1,7 +1,7 @@
 /**
- * The LMS notices say the true thing for each case: a rate limit answers a
- * launch and a deep linking request alike (it fires before the message type is
- * read), and each deep linking refusal has its own sentence.
+ * The LMS notices say the true thing for each case: one rate limit sentence
+ * answers every limited request, a launch and a deep linking request alike,
+ * and each deep linking refusal has its own sentence.
  */
 
 import { describe, expect, it } from 'vitest';
