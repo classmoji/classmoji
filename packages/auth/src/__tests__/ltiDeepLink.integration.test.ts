@@ -235,13 +235,16 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     expect(where((await deepLinkLaunch({ acceptTypes: ['file'] })).response)).toBe(
       '/lti/notice?reason=deep_link_unsupported'
     );
-    // A request Classmoji cannot read: no return URL, or a `data` it cannot echo.
+    // A request Classmoji cannot read: a return URL missing, not https or over
+    // 2048 characters, or a `data` it cannot echo.
     expect(where((await deepLinkLaunch({ data: { not: 'a string' } })).response)).toBe(
       '/lti/notice?reason=deep_link_unreadable'
     );
-    expect(where((await deepLinkLaunch({ returnUrl: '' })).response)).toBe(
-      '/lti/notice?reason=deep_link_unreadable'
-    );
+    for (const returnUrl of ['', `http://${TENANT}/dl`, `${RETURN_URL}?${'a'.repeat(2048)}`]) {
+      expect(where((await deepLinkLaunch({ returnUrl })).response)).toBe(
+        '/lti/notice?reason=deep_link_unreadable'
+      );
+    }
   });
 
   it('an install not approved or switched off leads nowhere, said as such', async () => {

@@ -72,7 +72,7 @@ export const LTI_NOTICES = {
   },
   deep_link_unreadable: {
     title: "Classmoji couldn't read this request",
-    body: 'Add the items again from your LMS.',
+    body: "Your LMS sent a request Classmoji can't use. Ask whoever set up Classmoji in your LMS to check its settings.",
   },
   deep_link_not_set_up: {
     title: "This course isn't linked to a class",

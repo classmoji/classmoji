@@ -350,8 +350,8 @@ export type DeepLinkRefusal =
  * deployment id, context id, `product_family_code` matching the platform's
  * kind, a tenant on a multi-tenant platform, a staff role (no Learner-only
  * request), and settings that accept `ltiResourceLink` (`bad_settings`) with
- * an https return URL (`no_return_url`). `data` must be a string when present
- * (`bad_data`; it is echoed unchanged).
+ * an https return URL of at most 2048 characters (`no_return_url`). `data`
+ * must be a string when present (`bad_data`; it is echoed unchanged).
  */
 export function readDeepLinkingClaims(
   payload: Record<string, unknown>,
