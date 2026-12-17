@@ -3,8 +3,9 @@
  * a real database:
  *
  *  - a deep linking request is read on its own path: a Learner's is refused,
- *    one on a course no class is linked to, or whose return URL is on another
- *    host than the install pinned, leads nowhere; its nonce is used once;
+ *    one on a course no class is linked to, from another tenant than the
+ *    install's, or whose return URL is on another host than the install
+ *    pinned, leads nowhere; its nonce is used once;
  *  - in a top-level window it opens the picker bound to the browser's ticket
  *    cookie; inside the LMS page's frame it offers a new tab plus "Finish",
  *    keeping the frame's own state, and the new tab gets the picker's state
@@ -525,7 +526,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     expect(Object.keys(header).sort()).toEqual(['alg', 'kid', 'typ']);
   });
 
-  it('leads nowhere once the course link is disabled, or for a platform changed since', async () => {
+  it('leads nowhere once the course link is disabled, for a platform changed since, or another tenant', async () => {
     const { jar, response } = await deepLinkLaunch();
     const state = (await launch.readState<
       import('@classmoji/services/lti-deep-link').DeepLinkState
@@ -542,6 +543,11 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
         platformStamp: state.claims.platformStamp + 1,
       })
     ).toEqual({ refused: 'changed' });
+    // Another tenant of the multi-tenant platform, its return URL still on the
+    // install's pinned API origin: the tenant alone refuses it.
+    expect(
+      await deepLink.deepLinkTarget({ ...state.claims, tenant: 'other.instructure.com' })
+    ).toEqual({ refused: 'wrong_address' });
     expect(
       await deepLink.signDeepLinkResponse({
         claims: { ...state.claims, platformStamp: state.claims.platformStamp + 1 },
