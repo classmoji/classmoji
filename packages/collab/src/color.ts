@@ -1,28 +1,16 @@
+import { CATEGORICAL_HEX, CATEGORICAL_HUES, categoricalHash } from '@classmoji/utils';
+
 /**
- * Cursor/avatar colours: mid-saturation hues readable on both light and dark
- * backgrounds.
+ * Cursor/avatar colours: the app's own identity-color hues (`CATEGORICAL_HEX`
+ * in `@classmoji/utils` — the same ones an `Avatar` or a contributor's bar
+ * segment use), in their fixed order. One hex per hue, not light/dark aware
+ * on purpose: a cursor label must read against whatever client each peer
+ * happens to have open, not just its own author's theme.
  */
-export const USER_COLORS = [
-  '#e5484d', // red
-  '#f76b15', // orange
-  '#d6a000', // amber
-  '#30a46c', // green
-  '#12a594', // teal
-  '#0090ff', // blue
-  '#6e56cf', // violet
-  '#d6409f', // pink
-  '#8e4ec6', // purple
-  '#3e63dd', // indigo
-] as const;
+export const USER_COLORS = CATEGORICAL_HUES.map(hue => CATEGORICAL_HEX[hue]);
 
 /** The 31-hash both colour pickers start from. */
-export function colorHash(value: string): number {
-  let hash = 0;
-  for (let i = 0; i < value.length; i++) {
-    hash = (hash * 31 + value.charCodeAt(i)) | 0;
-  }
-  return Math.abs(hash);
-}
+export const colorHash = categoricalHash;
 
 /**
  * A deterministic cursor/avatar colour for a user id, so every client shows

@@ -152,6 +152,21 @@
   --teal-bord: oklch(86.76% 0.075 187.5); /* was 40% alpha */
   --teal-ink: oklch(51.1% 0.096 186.391);
 
+  /* Categorical identity colors (an avatar, a contributor's bar segment, a
+     live cursor): one fixed hex per hue, deliberately not swapped in dark
+     mode below — a solid fill needs to read against whatever is behind it
+     without tracking the viewer's theme. Same 6 hues as the chip system
+     above (no neutral, no teal), each this hue's light-mode `-ink` value
+     above rendered to sRGB by the browser. Mirrored in `@classmoji/utils`'
+     `CATEGORICAL_HEX` for apps that cannot load this file (Service
+     Isolation: apps/slides, apps/pages) — change both together. */
+  --cat-mint: #287e01;
+  --cat-honey: #b26a00;
+  --cat-amber: #ca3500;
+  --cat-rose: #c70036;
+  --cat-indigo: #432dd7;
+  --cat-orchid: #8500e3;
+
   /* Legacy aliases for chips that referenced *-soft/*-ink */
   --mint: var(--mint-ink);
   --mint-soft: var(--mint-bg);

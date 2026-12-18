@@ -1,5 +1,6 @@
 import { Popover, Tooltip } from 'antd';
 import dayjs from 'dayjs';
+import { CATEGORICAL_FILL_BG, CATEGORICAL_HUES } from '@classmoji/ui-components';
 import {
   lineShare,
   type RepoContributionAuthor,
@@ -9,13 +10,7 @@ import {
 export type ContributorNames = Record<string, { name: string | null; login: string | null }>;
 
 /** Flat fills, one per author in order; the rest share the last one. */
-const SEGMENT_COLORS = [
-  'bg-sky-500 dark:bg-sky-400',
-  'bg-amber-500 dark:bg-amber-400',
-  'bg-emerald-500 dark:bg-emerald-400',
-  'bg-violet-500 dark:bg-violet-400',
-  'bg-rose-500 dark:bg-rose-400',
-];
+const SEGMENT_COLORS = CATEGORICAL_HUES.map(hue => CATEGORICAL_FILL_BG[hue]);
 const OTHER_COLOR = 'bg-gray-400 dark:bg-neutral-500';
 const colorFor = (i: number) => SEGMENT_COLORS[i] ?? OTHER_COLOR;
 
