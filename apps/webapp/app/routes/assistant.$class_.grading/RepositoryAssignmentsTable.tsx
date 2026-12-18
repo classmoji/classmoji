@@ -47,6 +47,7 @@ import GradingStatsRow, { type ClassGradeSummary } from './GradingStatsRow';
 import GradingStatsDrawer from './GradingStatsDrawer';
 import type { TaOpsRow } from '~/components/features/dashboard/TAOpsTable';
 import type { AssignmentHealthRow } from '~/components/features/dashboard/AssignmentHeatmap';
+import { needsAttention } from '~/utils/gradingNeedsAttention';
 
 interface GradeEntry {
   id: string;
@@ -454,14 +455,7 @@ const RepositoryAssignmentsTable = ({
     const ungraded = queried.filter(a => !a.grades || a.grades.length === 0);
     const graded = queried.filter(a => a.grades?.length > 0);
     const late = queried.filter(a => Boolean(a.is_late) && !a.is_late_override);
-    const overview = queried
-      .filter(
-        a =>
-          (a.status === 'CLOSED' && (!a.grades || a.grades.length === 0)) ||
-          (dayjs().isAfter(dayjs(a.assignment.grader_deadline)) &&
-            (!a.grades || a.grades.length === 0))
-      )
-      .slice(0, 10);
+    const overview = queried.filter(needsAttention).slice(0, 10);
     return {
       overview: overview.length,
       submitted: submitted.length,
@@ -489,14 +483,7 @@ const RepositoryAssignmentsTable = ({
         return queried;
       case 'overview':
       default:
-        return queried
-          .filter(
-            a =>
-              (a.status === 'CLOSED' && (!a.grades || a.grades.length === 0)) ||
-              (dayjs().isAfter(dayjs(a.assignment.grader_deadline)) &&
-                (!a.grades || a.grades.length === 0))
-          )
-          .slice(0, 10);
+        return queried.filter(needsAttention).slice(0, 10);
     }
   }, [active, queried]);
 

@@ -11,6 +11,14 @@ import dayjs, { type Dayjs } from 'dayjs';
 export const startOfWeek = (now: Dayjs = dayjs()) => now.day(0).startOf('day');
 
 /**
+ * Which calendar `EventType`s (packages/database/schema.prisma) count as a
+ * class meeting — shared by the daybook spine and the weekly-summary clause
+ * generators, which each need the same answer to "is this a meeting". Not
+ * `SECTION`: that is not a value of the `EventType` enum today.
+ */
+export const MEETING_TYPES = new Set(['LECTURE', 'LAB']);
+
+/**
  * The span of events the loader fetches. The server cannot know the browser's
  * time zone, and the browser's date is at most a day either side of the
  * server's, so its week is this week or, across a Saturday/Sunday boundary, the
@@ -45,4 +53,20 @@ export const groupByDay = <T extends { start_time: string | Date }>(
     day.sort((a, b) => dayjs(a.start_time).valueOf() - dayjs(b.start_time).valueOf())
   );
   return grid;
+};
+
+/** Start-of-day for an arbitrary value, for same-day comparisons. */
+export const dayOf = (value: string | Date) => dayjs(value).startOf('day');
+
+/**
+ * "today" / "tomorrow" / the weekday name within six days / "next {weekday}"
+ * beyond that — shared by the weekly summary and the daybook spine, both of
+ * which need the same relative-day wording for a due/opens date.
+ */
+export const relativeDayPhrase = (day: Dayjs, today: Dayjs): string => {
+  const diff = day.diff(today, 'day');
+  if (diff <= 0) return 'today';
+  if (diff === 1) return 'tomorrow';
+  if (diff <= 6) return day.format('dddd');
+  return `next ${day.format('dddd')}`;
 };

@@ -115,6 +115,9 @@ html.dark .pill-button:hover {
 .event-ink-orchid {
   color: var(--orchid-ink);
 }
+.event-ink-mint {
+  color: var(--mint-ink);
+}
 .event-border-neutral {
   border-left-color: var(--chip-neutral-ink);
 }
@@ -481,13 +484,19 @@ html[data-theme='dark'] .evt:hover {
   border-top: 1px solid var(--line-cool);
 }
 
-/* Row hover */
+/* Row hover — the one hover fill for a clickable table/list row, app-wide
+   (DESIGN.md's decision order names this class directly). Stone/neutral at
+   low alpha rather than a solid token color, so it reads the same subtle
+   weight over any row background, light or dark, with one declaration each. */
 .row-hover {
   transition: background 100ms;
   border-radius: 8px;
 }
 .row-hover:hover {
-  background: rgba(10, 10, 10, 0.035);
+  background: rgb(250 250 249 / 0.8); /* stone-50/80 */
+}
+html.dark .row-hover:hover {
+  background: rgb(38 38 38 / 0.4); /* neutral-800/40 */
 }
 
 /* Dot */

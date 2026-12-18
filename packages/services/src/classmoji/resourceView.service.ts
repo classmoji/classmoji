@@ -1,6 +1,7 @@
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { displayUsername } from '@classmoji/utils';
+import { displayUsername, isReleased, openToStudents } from '@classmoji/utils';
 import type { Prisma, Role } from '@classmoji/database/client';
+import * as entitlementService from './entitlement.service.ts';
 
 /**
  * Resource View Service
@@ -8,6 +9,24 @@ import type { Prisma, Role } from '@classmoji/database/client';
  */
 
 const HISTORY_WINDOW_DAYS = 7;
+
+/** The settings columns {@link resourceViewFlags} reads. */
+export interface ResourceViewSettings {
+  recent_viewers_enabled?: boolean | null;
+  recently_viewed_enabled?: boolean | null;
+}
+
+/**
+ * Two independent gates over the same `resource_views` table: `recentViewers`
+ * for the "who else is viewing this page" presence read, `recentlyViewed` for
+ * the dashboard's own "what did I open recently" read. The single place every
+ * caller reads both from, so the `?? true` default can't drift between call
+ * sites.
+ */
+export const resourceViewFlags = (settings: ResourceViewSettings | null | undefined) => ({
+  recentViewers: settings?.recent_viewers_enabled ?? true,
+  recentlyViewed: settings?.recently_viewed_enabled ?? true,
+});
 
 /**
  * Normalize a URL pathname by stripping the role prefix and classroom slug.
@@ -347,6 +366,378 @@ export async function getRecentViewersForPaths({
     );
     return result;
   }
+}
+
+export type RecentlyViewedKind = 'page' | 'slide' | 'assignment' | 'quiz' | 'form';
+
+export interface RecentlyViewedItem {
+  kind: RecentlyViewedKind;
+  id: string;
+  title: string;
+  href: string;
+  /** Another app's own origin (slides, the pages app's form fill page) — open in a new tab. */
+  external: boolean;
+  viewedAt: Date;
+  /** `kind: 'assignment'` only — REPO/QUIZ/FORM, so the card can draw the same per-type icon `ASSIGNMENT_TYPE_META` does elsewhere. */
+  assignmentType?: string;
+}
+
+/** `resource_path`'s own first segment (see `normalizePath`) for each kind this card shows. */
+const PATH_PREFIX_TO_KIND: Record<string, RecentlyViewedKind> = {
+  pages: 'page',
+  slides: 'slide',
+  assignments: 'assignment',
+  quizzes: 'quiz',
+  forms: 'form',
+};
+
+const hrefFor = (
+  kind: RecentlyViewedKind,
+  id: string,
+  ctx: { rolePrefix: string; classSlug: string; pagesUrl: string; slidesUrl: string }
+): { href: string; external: boolean } => {
+  switch (kind) {
+    case 'page':
+      // `?from=dashboard`: the page/assignment/quiz detail screens each read
+      // this (`~/utils/navFrom.ts`, a webapp-local convention this shared
+      // package can't import) to breadcrumb back to the dashboard instead of
+      // their own default (the Pages/Assignments/Quizzes list).
+      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/pages/${id}?from=dashboard`, external: false };
+    case 'slide':
+      // Slides is a separate app/origin; it records its own views directly
+      // as `slides/<id>` (see apps/slides/app/routes/$slideId/route.tsx).
+      return { href: `${ctx.slidesUrl}/${id}`, external: true };
+    case 'assignment':
+      return {
+        href: `/${ctx.rolePrefix}/${ctx.classSlug}/assignments/${id}?from=dashboard`,
+        external: false,
+      };
+    case 'quiz':
+      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/quizzes/${id}?from=dashboard`, external: false };
+    case 'form':
+      // Forms live entirely on the pages app's own origin, keyed by slug, not
+      // id (see apps/pages/app/forms/fill/fill.tsx's own recordView call).
+      return { href: `${ctx.pagesUrl}/${ctx.classSlug}/forms/${id}`, external: true };
+  }
+};
+
+/**
+ * This user's own recently-viewed content in this classroom — individual
+ * pages, slide decks, assignment pages, quizzes and forms, newest first.
+ * Never a "high-level" list/tab page (the bare Pages/Modules/Assignments/
+ * Quizzes/Slides lists, Grading, Calendar, the dashboard itself, …): those
+ * normalize to a `resource_path` with no second segment (`dashboard`,
+ * `pages`, `modules`, …), which the `kind && id` check below excludes.
+ *
+ * Oversamples the raw rows (there is no row-level way to express "has a
+ * second path segment" in a `where`) and stops once `limit` distinct
+ * (kind, id) pairs are found — rows arrive newest first, so a (kind, id)
+ * pair's FIRST row is its most recent view; a duplicate (a quiz's own
+ * `quizzes/<id>/attempt/<attemptId>` sub-path, visited after the quiz's own
+ * page) is simply skipped, not counted again.
+ *
+ * A row whose content no longer resolves (deleted since the view) is
+ * dropped rather than shown with no title.
+ */
+interface RecentContentRow {
+  kind: RecentlyViewedKind;
+  id: string;
+  title: string;
+  href: string;
+  external: boolean;
+  at: Date;
+  assignmentType?: string;
+}
+
+/**
+ * Resolves a `(kind, id) -> at` map (the caller's own recency source, be it
+ * `resource_views` or the audit log) into titled, linkable rows: the shared
+ * part of `getRecentlyViewedByUser` and `getRecentlyEditedByUser`, which
+ * differ only in where `seen` comes from. `includeDrafts` false also hides a
+ * SCHEDULED assignment/quiz, same as `openToStudents` everywhere else.
+ */
+async function resolveRecentContentRows(
+  seen: Map<string, { kind: RecentlyViewedKind; id: string; at: Date }>,
+  {
+    classroomId,
+    includeDrafts,
+    rolePrefix,
+    classSlug,
+    pagesUrl,
+    slidesUrl,
+  }: {
+    classroomId: string;
+    includeDrafts: boolean;
+    rolePrefix: string;
+    classSlug: string;
+    pagesUrl: string;
+    slidesUrl: string;
+  }
+): Promise<RecentContentRow[]> {
+  if (seen.size === 0) return [];
+
+  const idsByKind: Record<RecentlyViewedKind, string[]> = {
+    page: [],
+    slide: [],
+    assignment: [],
+    quiz: [],
+    form: [],
+  };
+  for (const { kind, id } of seen.values()) idsByKind[kind].push(id);
+
+  const [pages, slides, assignments, quizzes, forms] = await Promise.all([
+    idsByKind.page.length
+      ? getPrisma().page.findMany({
+          where: {
+            id: { in: idsByKind.page },
+            classroom_id: classroomId,
+            is_draft: includeDrafts ? undefined : false,
+          },
+          select: { id: true, title: true },
+        })
+      : [],
+    idsByKind.slide.length
+      ? getPrisma().slide.findMany({
+          where: {
+            id: { in: idsByKind.slide },
+            classroom_id: classroomId,
+            is_draft: includeDrafts ? undefined : false,
+          },
+          select: { id: true, title: true },
+        })
+      : [],
+    idsByKind.assignment.length
+      ? getPrisma().assignment.findMany({
+          where: {
+            id: { in: idsByKind.assignment },
+            module: { classroom_id: classroomId },
+            is_published: includeDrafts ? undefined : true,
+          },
+          select: {
+            id: true,
+            title: true,
+            type: true,
+            is_published: true,
+            release_at: true,
+            repository: { select: { is_published: true } },
+            form: { select: { status: true } },
+          },
+        })
+      : [],
+    idsByKind.quiz.length
+      ? getPrisma().quiz.findMany({
+          where: {
+            id: { in: idsByKind.quiz },
+            classroom_id: classroomId,
+            status: includeDrafts ? undefined : { not: 'DRAFT' },
+          },
+          select: {
+            id: true,
+            name: true,
+            assignment: { select: { is_published: true, release_at: true } },
+          },
+        })
+      : [],
+    idsByKind.form.length
+      ? getPrisma().form.findMany({
+          where: {
+            slug: { in: idsByKind.form },
+            classroom_id: classroomId,
+            status: includeDrafts ? undefined : { not: 'DRAFT' },
+          },
+          select: { slug: true, title: true },
+        })
+      : [],
+  ]);
+
+  // A student never sees a SCHEDULED assignment or quiz as a live, clickable
+  // card — the draft check above (is_published) is not the whole rule: an
+  // assignment released later than now, or a quiz whose owning assignment
+  // is, stays hidden here the same way openToStudents hides it everywhere
+  // else (Assignments page, Modules page, calendar).
+  const quizzesVisibleAnswer =
+    !includeDrafts && (assignments.length > 0 || quizzes.length > 0)
+      ? await entitlementService.quizzesVisible(classroomId)
+      : true;
+  const now = new Date();
+  const visibleAssignments = includeDrafts
+    ? assignments
+    : assignments.filter(a => openToStudents(a, now, { quizzesVisible: quizzesVisibleAnswer }));
+  const visibleQuizzes = includeDrafts
+    ? quizzes
+    : quizzes.filter(
+        q => quizzesVisibleAnswer && !!q.assignment?.is_published && isReleased(q.assignment.release_at, now)
+      );
+
+  const titleByKey = new Map<string, string>();
+  const assignmentTypeById = new Map<string, string>();
+  for (const p of pages) titleByKey.set(`page:${p.id}`, p.title);
+  for (const s of slides) titleByKey.set(`slide:${s.id}`, s.title);
+  for (const a of visibleAssignments) {
+    titleByKey.set(`assignment:${a.id}`, a.title);
+    assignmentTypeById.set(a.id, a.type);
+  }
+  for (const q of visibleQuizzes) titleByKey.set(`quiz:${q.id}`, q.name);
+  for (const f of forms) titleByKey.set(`form:${f.slug}`, f.title);
+
+  const ctx = { rolePrefix, classSlug, pagesUrl, slidesUrl };
+  const rows: RecentContentRow[] = [];
+  for (const { kind, id, at } of seen.values()) {
+    const title = titleByKey.get(`${kind}:${id}`);
+    if (!title) continue;
+    const { href, external } = hrefFor(kind, id, ctx);
+    rows.push({
+      kind,
+      id,
+      title,
+      href,
+      external,
+      at,
+      assignmentType: kind === 'assignment' ? assignmentTypeById.get(id) : undefined,
+    });
+  }
+  return rows;
+}
+
+export async function getRecentlyViewedByUser({
+  userId,
+  classroomId,
+  rolePrefix,
+  classSlug,
+  pagesUrl,
+  slidesUrl,
+  includeDrafts,
+  limit = 6,
+}: {
+  userId: string;
+  classroomId: string;
+  rolePrefix: string;
+  classSlug: string;
+  pagesUrl: string;
+  slidesUrl: string;
+  /**
+   * Whether this viewer's own role may see draft/unpublished content (the
+   * teaching team) — required, no default, so a caller must decide it from
+   * its own gate rather than risk a student seeing a title that's since been
+   * taken back to draft. A STUDENT never does, even for something they
+   * genuinely opened before it was pulled back.
+   */
+  includeDrafts: boolean;
+  limit?: number;
+}): Promise<RecentlyViewedItem[]> {
+  const rows = await getPrisma().resourceView.findMany({
+    where: { user_id: userId, classroom_id: classroomId },
+    orderBy: { last_viewed_at: 'desc' },
+    select: { resource_path: true, last_viewed_at: true },
+    // Oversample: most of a person's page views are the high-level lists
+    // this filters out, and a duplicate (kind, id) sub-path costs a row too.
+    take: limit * 8,
+  });
+
+  const seen = new Map<string, { kind: RecentlyViewedKind; id: string; at: Date }>();
+  for (const row of rows) {
+    if (seen.size >= limit) break;
+    const [prefix, id] = row.resource_path.split('/');
+    const kind = PATH_PREFIX_TO_KIND[prefix];
+    if (!kind || !id) continue;
+    const key = `${kind}:${id}`;
+    if (!seen.has(key)) seen.set(key, { kind, id, at: row.last_viewed_at });
+  }
+
+  const resolved = await resolveRecentContentRows(seen, {
+    classroomId,
+    includeDrafts,
+    rolePrefix,
+    classSlug,
+    pagesUrl,
+    slidesUrl,
+  });
+  return resolved.map(({ at, ...rest }) => ({ ...rest, viewedAt: at }));
+}
+
+export type RecentlyEditedKind = RecentlyViewedKind;
+
+export interface RecentlyEditedItem {
+  kind: RecentlyViewedKind;
+  id: string;
+  title: string;
+  href: string;
+  external: boolean;
+  editedAt: Date;
+  assignmentType?: string;
+}
+
+/** `audit_logs.resource_type` for each kind {@link getRecentlyEditedByUser} shows. */
+const AUDIT_RESOURCE_TYPE_TO_KIND: Record<string, RecentlyViewedKind> = {
+  PAGES: 'page',
+  SLIDES: 'slide',
+  ASSIGNMENT: 'assignment',
+  QUIZ: 'quiz',
+  FORMS: 'form',
+};
+
+/**
+ * This user's own recent edits to this classroom's content — the same five
+ * kinds {@link getRecentlyViewedByUser} shows (pages, slide decks, assignment
+ * pages, quizzes and forms), newest first, sourced from the audit log's own
+ * CREATE/UPDATE rows for this user instead of `resource_views`.
+ *
+ * Owner-only today (the dashboard's "Recently Edited" card, beside its
+ * existing "Recently Viewed" one): always `includeDrafts`, since an owner
+ * sees their own drafts regardless of who last viewed them.
+ */
+export async function getRecentlyEditedByUser({
+  userId,
+  classroomId,
+  rolePrefix,
+  classSlug,
+  pagesUrl,
+  slidesUrl,
+  limit = 6,
+}: {
+  userId: string;
+  classroomId: string;
+  rolePrefix: string;
+  classSlug: string;
+  pagesUrl: string;
+  slidesUrl: string;
+  limit?: number;
+}): Promise<RecentlyEditedItem[]> {
+  const rows = await getPrisma().auditLog.findMany({
+    where: {
+      user_id: userId,
+      classroom_id: classroomId,
+      resource_type: { in: Object.keys(AUDIT_RESOURCE_TYPE_TO_KIND) },
+      action: { in: ['CREATE', 'UPDATE'] },
+      resource_id: { not: null },
+    },
+    // `updated_at` is the LAST occurrence a row stands for (`AuditLog`'s own
+    // doc comment: repeat identical actions merge into one row), the real
+    // "most recently edited" timestamp — `timestamp` is only the first.
+    orderBy: { updated_at: 'desc' },
+    select: { resource_type: true, resource_id: true, updated_at: true },
+    take: limit * 8,
+  });
+
+  const seen = new Map<string, { kind: RecentlyViewedKind; id: string; at: Date }>();
+  for (const row of rows) {
+    if (seen.size >= limit) break;
+    const kind = AUDIT_RESOURCE_TYPE_TO_KIND[row.resource_type];
+    const id = row.resource_id;
+    if (!kind || !id) continue;
+    const key = `${kind}:${id}`;
+    if (!seen.has(key)) seen.set(key, { kind, id, at: row.updated_at });
+  }
+
+  const resolved = await resolveRecentContentRows(seen, {
+    classroomId,
+    includeDrafts: true,
+    rolePrefix,
+    classSlug,
+    pagesUrl,
+    slidesUrl,
+  });
+  return resolved.map(({ at, ...rest }) => ({ ...rest, editedAt: at }));
 }
 
 /**

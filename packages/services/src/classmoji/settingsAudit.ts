@@ -86,6 +86,7 @@ export const SETTINGS_AUDIT_FIELDS: Readonly<
     slides_enabled: value(),
     syllabus_bot_enabled: value(),
     recent_viewers_enabled: value(),
+    recently_viewed_enabled: value(),
     show_modules: value(),
     show_pages: value(),
     show_repos: value(),
