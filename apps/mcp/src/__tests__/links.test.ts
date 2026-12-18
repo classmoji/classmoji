@@ -10,6 +10,7 @@ import {
   classroomUrl,
   deckUrls,
   deckUrlsFor,
+  editorSlideLinksHold,
   formStaffUrls,
   formUrl,
   revealHash,
@@ -276,5 +277,22 @@ describe('slidePositions', () => {
     expect(at.get('mixed')).toBeNull();
     expect(at.get('kept')).toEqual({ h: 0, v: 0 });
     expect(at.get('last')).toEqual({ h: 1, v: 0 });
+  });
+
+  it('keeps an emptied stack whose only content is its notes', () => {
+    const at = slidePositions([
+      { id: 'noted', notes: '<p>say this</p>', children: [slide('n1', { hidden: true })] },
+      slide('last'),
+    ]);
+    expect(at.get('noted')).toEqual({ h: 0, v: 0 });
+    expect(at.get('last')).toEqual({ h: 1, v: 0 });
+  });
+
+  it('has editor slide links only in a deck using one hidden-slide syntax', () => {
+    const app = slide('a', { hidden: true });
+    const reveal = slide('r', { attrs: { 'data-visibility': 'hidden' } });
+    expect(editorSlideLinksHold([app, slide('b')])).toBe(true);
+    expect(editorSlideLinksHold([reveal, slide('b')])).toBe(true);
+    expect(editorSlideLinksHold([reveal, { id: 's', children: [app] }])).toBe(false);
   });
 });

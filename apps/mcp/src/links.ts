@@ -71,7 +71,7 @@ export function pageUrl(role: Role | string, classroomSlug: string, pageId: stri
 }
 
 /** A quiz (every role's tree has `quizzes/:quizId`). */
-export function quizUrl(role: Role | string, classroomSlug: string, quizId: string): string {
+function quizUrl(role: Role | string, classroomSlug: string, quizId: string): string {
   return sectionUrl(role, classroomSlug, `quizzes/${seg(quizId)}`);
 }
 
@@ -95,7 +95,7 @@ export interface LinkedAssignment {
  *   sends a form one on to the form. An assistant has no forms screen, so a
  *   form assignment gets no link.
  */
-export function assignmentUrl(
+function assignmentUrl(
   role: Role | string,
   classroomSlug: string,
   assignment: LinkedAssignment
@@ -114,7 +114,7 @@ export function assignmentUrl(
 }
 
 /** A module: its own page for an owner (`/admin` only), else the modules list. */
-export function moduleUrl(
+function moduleUrl(
   role: Role | string,
   classroomSlug: string,
   moduleSlug: string | null | undefined
@@ -129,7 +129,7 @@ export function moduleUrl(
  * owner or assistant (`repos/:title`), else the repositories list (a teacher's
  * and a student's tree have none).
  */
-export function repositoryUrl(role: Role | string, classroomSlug: string, title: string): string {
+function repositoryUrl(role: Role | string, classroomSlug: string, title: string): string {
   const prefix = webappRolePrefix(role);
   return prefix === 'admin' || prefix === 'assistant'
     ? sectionUrl(role, classroomSlug, `repos/${seg(title)}`)
@@ -187,7 +187,7 @@ export function linksFor(ctx: ToolContext): ClassroomLinks {
 export interface DeckLinkRights {
   /** The slides gate's edit rule (assertSlideEditable / assertSlideAccess). */
   canEdit: boolean;
-  /** The teaching team: presenter and speaker-notes views. */
+  /** The teaching team: the presenter view, and speaker notes on any deck. */
   isStaff: boolean;
 }
 
@@ -201,7 +201,9 @@ export interface DeckUrls {
 /**
  * A deck's addresses in the slides app: `url` (the deck as this caller sees
  * it) for everyone; the editor (`?mode=edit`) for whoever may edit it; the
- * presenter and speaker-notes views for the teaching team. A file or link
+ * presenter and speaker-notes views for the teaching team, and the
+ * speaker-notes view for anyone else when the deck shares its notes
+ * (`show_speaker_notes`). A file or link
  * "deck" downloads or redirects at `url`, and has no other view.
  *
  * Presenting a draft is the editors' only (assertSlideAccess), so a staff
@@ -279,9 +281,24 @@ export function revealHash({ h, v }: RevealPosition): string {
 interface PositionedSlide {
   id: string;
   html?: string | null;
+  notes?: string | null;
   hidden?: boolean;
   attrs?: Record<string, string> | null;
   children?: PositionedSlide[];
+}
+
+/**
+ * Whether an editor link can carry a slide's place. The slides app maps a
+ * link's hash into the editor's numbering over the deck as loaded, with its
+ * `data-visibility="hidden"` sections still in it, and reveal.js removes them
+ * only afterwards; so in a deck that also has `data-hidden` slides the hash
+ * can land on another slide. Such a deck gets the editor link without a slide.
+ */
+export function editorSlideLinksHold(slides: readonly PositionedSlide[]): boolean {
+  const all = slides.flatMap(slide => [slide, ...(slide.children ?? [])]);
+  const hiddenByApp = all.some(slide => slide.hidden === true);
+  const hiddenByReveal = all.some(slide => slide.attrs?.['data-visibility'] === 'hidden');
+  return !(hiddenByApp && hiddenByReveal);
 }
 
 /**
@@ -299,7 +316,7 @@ interface PositionedSlide {
  * - reveal.js then removes each `data-visibility="hidden"` section
  *   (`showHiddenSlides` is never set).
  * - A stack left with no child goes in both steps unless it has content of
- *   its own; with content it shows as one flat slide.
+ *   its own (its notes count); with content it shows as one flat slide.
  */
 export function slidePositions(
   slides: readonly PositionedSlide[]
@@ -321,7 +338,9 @@ export function slidePositions(
     }
     if (children.every(dropped)) {
       for (const child of children) out.set(child.id, null);
-      out.set(top.id, top.html?.trim() ? { h: h++, v: 0 } : null);
+      // Its notes are content too (an <aside> in the section): it stays.
+      const ownContent = Boolean(top.html?.trim()) || top.notes != null;
+      out.set(top.id, ownContent ? { h: h++, v: 0 } : null);
       continue;
     }
     out.set(top.id, { h, v: 0 });

@@ -111,7 +111,14 @@ import {
   writeAudit,
   type SlideWithRepoRecord,
 } from './shared.ts';
-import { deckUrlsFor, revealHash, slidePositions, slidesOrigin, type DeckUrls } from '../links.ts';
+import {
+  deckUrlsFor,
+  editorSlideLinksHold,
+  revealHash,
+  slidePositions,
+  slidesOrigin,
+  type DeckUrls,
+} from '../links.ts';
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -418,16 +425,20 @@ function outlineSlides(slides: DeckSlide[], links?: SlideLinks): DeckOutlineEntr
  * Each slide's own address on main, at its position in the deck's view, and
  * for a caller who may edit the deck the same position in the editor (the
  * slides app reads an editor link's hash in the view's numbering too). A slide
- * the view does not show gets null for both (`slidePositions`).
+ * the view does not show gets null for both (`slidePositions`), and so does
+ * every editor link in a deck mixing the two hidden-slide syntaxes
+ * (`editorSlideLinksHold`).
  */
 function slideLinksFor(deckLinks: DeckUrls, slides: DeckSlide[]): SlideLinks {
   const positions = slidePositions(slides);
+  const editorHolds = editorSlideLinksHold(slides);
   return id => {
     const at = positions.get(id);
     const hash = at ? revealHash(at) : null;
     const view = hash && deckLinks.url ? `${deckLinks.url}${hash}` : null;
     if (deckLinks.editor_url === undefined) return { url: view };
-    const editor = hash && deckLinks.editor_url ? `${deckLinks.editor_url}${hash}` : null;
+    const editor =
+      hash && editorHolds && deckLinks.editor_url ? `${deckLinks.editor_url}${hash}` : null;
     return { url: view, editor_url: editor };
   };
 }
