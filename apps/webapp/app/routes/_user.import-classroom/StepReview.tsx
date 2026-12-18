@@ -79,7 +79,7 @@ export default function StepReview({
 
   return (
     <div>
-      <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">
+      <p className="text-sm text-ink-2 mb-4">
         Review and confirm. Each classroom&apos;s Github organization must have the Classmoji Github
         app installed, and you must be one of its owners.
       </p>
@@ -106,17 +106,14 @@ export default function StepReview({
           const st = status.get(c.githubId);
           const taken = st && !st.checking && !st.available && !st.unknown;
           return (
-            <div
-              key={c.githubId}
-              className="rounded-xl ring-1 ring-stone-200 dark:ring-neutral-800 p-4"
-            >
+            <div key={c.githubId} className="rounded-xl ring-1 ring-line p-4">
               <div className="font-medium dark:text-gray-100">{c.name}</div>
-              <div className="text-xs text-gray-500 dark:text-gray-400 mb-2">
+              <div className="text-xs text-ink-3 mb-2">
                 {c.organization.login} · {c.assignmentCount} assignments · {c.studentCount} students
                 {c.grades.length ? ` · ${c.grades.length} grades` : ''}
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-xs text-gray-500 dark:text-gray-400">/admin/</span>
+                <span className="text-xs text-ink-3">/admin/</span>
                 <Input
                   size="small"
                   value={slug}
@@ -146,7 +143,7 @@ export default function StepReview({
                 </div>
               )}
               {st?.unknown && !st.checking && (
-                <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                <div className="text-xs text-ink-3 mt-1">
                   Couldn&apos;t check this slug. The import will pick a variation if it turns out to
                   be taken.
                 </div>

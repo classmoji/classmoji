@@ -107,7 +107,7 @@ const CalendarShell = ({
         <button
           type="button"
           onClick={onToday}
-          className="px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300 rounded-full hover:bg-nav-hover transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
+          className="px-2.5 py-1 text-xs font-medium text-ink-2 rounded-full hover:bg-nav-hover transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
         >
           Today
         </button>

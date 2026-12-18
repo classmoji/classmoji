@@ -164,7 +164,7 @@ const TitleLink = ({ row }: { row: CourseworkRow }) => {
   return (
     <a href={row.href} target="_blank" rel="noreferrer" title={title} className={className}>
       <span>{row.title}</span>
-      <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
+      <IconExternalLink size={13} className="shrink-0 text-ink-3" />
     </a>
   );
 };
@@ -481,7 +481,7 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showGraders && (
-                        <td className="px-4 py-3 hidden lg:table-cell text-gray-600 dark:text-gray-300">
+                        <td className="px-4 py-3 hidden lg:table-cell text-ink-2">
                           {repo?.gradersSummary ? (
                             <span className="block truncate max-w-[10rem]">
                               {repo.gradersSummary}
@@ -491,7 +491,7 @@ const AssignmentsTabsCard = ({
                           )}
                         </td>
                       )}
-                      <td className="px-4 py-3 hidden sm:table-cell text-gray-600 dark:text-gray-300">
+                      <td className="px-4 py-3 hidden sm:table-cell text-ink-2">
                         {row.deadline ? (
                           <div className="flex flex-col items-start gap-1">
                             <span>

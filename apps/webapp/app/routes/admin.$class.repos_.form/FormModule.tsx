@@ -572,7 +572,7 @@ const FormModule = ({
               {/* Github Project template: Github Projects have no Gitlab
                   counterpart, so Gitlab classrooms don't get the section. */}
               {!isGitLab && (
-                <div className="mt-4 pt-4 border-t border-gray-200 dark:border-neutral-700">
+                <div className="mt-4 pt-4 border-t border-line">
                   <SectionHeader
                     title="Github Project"
                     subtitle="Optionally create a Github Project board for each team"
@@ -694,7 +694,7 @@ const FormModule = ({
             />
 
             <div className="mb-4">
-              <p className="block text-sm font-medium text-gray-700 mb-2">Pages</p>
+              <p className="block text-sm font-medium text-ink-1 mb-2">Pages</p>
               <Select
                 mode="multiple"
                 placeholder={pages.length > 0 ? 'Select pages to link' : 'No pages available'}
@@ -711,7 +711,7 @@ const FormModule = ({
             </div>
 
             <div>
-              <p className="block text-sm font-medium text-gray-700 mb-2">Slides</p>
+              <p className="block text-sm font-medium text-ink-1 mb-2">Slides</p>
               <Select
                 mode="multiple"
                 placeholder={slides.length > 0 ? 'Select slides to link' : 'No slides available'}
@@ -744,7 +744,7 @@ const FormModule = ({
             container: { padding: 0, borderRadius: 16, overflow: 'hidden', maxWidth: '90vw' },
           }}
         >
-          <div className="flex items-center justify-between gap-3 px-5 py-3 bg-stone-50 dark:bg-neutral-800/60 border-b border-line">
+          <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-line">
             <span className="text-sm font-semibold text-ink-0">
               {editingTestIndex === null ? 'Add autograding test' : 'Edit autograding test'}
             </span>
@@ -755,7 +755,7 @@ const FormModule = ({
             <FormAutogradingTest value={editingTest} onChange={setEditingTest} />
           </div>
 
-          <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-stone-50/60 dark:bg-neutral-800/40">
+          <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line">
             <AntButton type="text" onClick={closeAgModal}>
               Discard
             </AntButton>

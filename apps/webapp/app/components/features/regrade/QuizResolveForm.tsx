@@ -171,7 +171,7 @@ export function QuizResolveFields({
             {counted ? (
               <Emoji emoji={counted} fontSize={20} />
             ) : (
-              <span className="text-gray-400 dark:text-gray-500">—</span>
+              <span className="text-ink-3">—</span>
             )}
             <LateNote hours={lateNote} />
           </span>

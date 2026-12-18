@@ -167,7 +167,7 @@ const ImportClassroom = () => {
                 : `${refused.length} classrooms were not imported`
             }
             description={
-              <ul className="list-disc ml-5 text-gray-700 dark:text-gray-300">
+              <ul className="list-disc ml-5 text-ink-1">
                 {refused.map((e, i) => (
                   <li key={i}>
                     <span className="font-medium">{e.classroomName}</span>: {e.message}
@@ -185,7 +185,7 @@ const ImportClassroom = () => {
             showIcon
             title={data?.success}
             description={
-              <ul className="ml-0 space-y-2 text-gray-700 dark:text-gray-300">
+              <ul className="ml-0 space-y-2 text-ink-1">
                 {imported.map(r => {
                   const warnings = r.warnings ?? [];
                   return (

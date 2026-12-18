@@ -137,9 +137,7 @@ const RegradeRequestsTable = ({
       align: 'center' as const,
       hidden: isStudent,
       render: (student: RegradeRequestRowData['student']) => (
-        <span className="font-semibold text-gray-700 dark:text-gray-300">
-          {student._count.regrade_requests}
-        </span>
+        <span className="font-semibold text-ink-1">{student._count.regrade_requests}</span>
       ),
     },
     {
@@ -198,7 +196,7 @@ const RegradeRequestsTable = ({
                 <Emoji emoji={request.quiz.resolvedEmoji} fontSize={18} className="block" />
               </div>
             ) : (
-              <span className="text-gray-400 dark:text-gray-500">—</span>
+              <span className="text-ink-3">—</span>
             )}
           </div>
         ) : (
@@ -223,7 +221,7 @@ const RegradeRequestsTable = ({
             {previousGrade[0] ? (
               <Emoji emoji={previousGrade[0]} size="lg" />
             ) : (
-              <span className="text-gray-400 dark:text-gray-500">—</span>
+              <span className="text-ink-3">—</span>
             )}
           </div>
         ) : (
@@ -245,7 +243,7 @@ const RegradeRequestsTable = ({
           .filter(Boolean)
           .join(' · ');
         return (
-          <div className="text-gray-700 dark:text-gray-300 max-w-md">
+          <div className="text-ink-1 max-w-md">
             {comment ? (
               <div className={isStudent ? 'whitespace-pre-wrap break-words' : 'truncate'}>
                 {comment}

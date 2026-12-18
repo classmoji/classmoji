@@ -37,7 +37,7 @@ const LinkedPages = ({ classSlug, pages }: LinkedPagesProps) => {
         <button
           type="button"
           onClick={goToPages}
-          className="flex items-center gap-1 text-sm font-medium text-ink-2 hover:text-ink-1 rounded-lg ring-1 ring-stone-200 dark:ring-neutral-700 px-3 py-1.5"
+          className="flex items-center gap-1 text-sm font-medium text-ink-2 hover:text-ink-1 rounded-lg ring-1 ring-line px-3 py-1.5"
         >
           <IconArrowRight size={15} /> Go to Pages
         </button>

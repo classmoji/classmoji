@@ -46,7 +46,7 @@ const ProgressCell = ({ pct, color }: { pct: number; color: string }) => (
     <div className="flex-1 h-1.5 rounded-full bg-nav-hover overflow-hidden">
       <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: color }} />
     </div>
-    <span className="text-xs font-medium text-gray-600 dark:text-gray-300 tabular-nums min-w-[36px] text-right">
+    <span className="text-xs font-medium text-ink-2 tabular-nums min-w-[36px] text-right">
       {pct}%
     </span>
   </div>

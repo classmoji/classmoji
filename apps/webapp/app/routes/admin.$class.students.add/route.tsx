@@ -101,9 +101,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
     {
       title: 'Name',
       dataIndex: 'name',
-      render: (name: string) => (
-        <span className="font-medium text-gray-800 dark:text-gray-100">{name || '-'}</span>
-      ),
+      render: (name: string) => <span className="font-medium text-ink-0">{name || '-'}</span>,
     },
     {
       title: 'Email',
@@ -162,7 +160,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       }}
     >
       {/* Gmail-style header */}
-      <div className="flex items-center justify-between gap-3 px-5 py-3 bg-stone-50 dark:bg-neutral-800/60 border-b border-line">
+      <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-line">
         <div className="flex items-center gap-2.5 min-w-0">
           <IconUserPlus size={18} strokeWidth={1.75} className="shrink-0 text-ink-3" />
           <div className="min-w-0">
@@ -250,7 +248,7 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line bg-stone-50/60 dark:bg-neutral-800/40">
+      <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line">
         {parsed !== null && (
           <Button onClick={handleReset} type="text">
             Start over

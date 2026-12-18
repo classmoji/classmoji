@@ -164,7 +164,7 @@ export default function ContributionsCell({
       content={<Details stats={stats} names={names} calculatedAt={calculatedAt} />}
     >
       <button type="button" className="block w-full text-left cursor-pointer group">
-        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-neutral-800">
+        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-bar-track">
           {stats.authors.map((author, i) => {
             const share = lineShare(author, stats.total_lines);
             return share > 0 ? (

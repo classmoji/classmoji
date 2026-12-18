@@ -55,7 +55,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
 };
 
 const inputClass =
-  'w-full rounded-md px-2.5 py-1.5 text-sm bg-white dark:bg-neutral-950 text-gray-900 dark:text-white ring-1 ring-stone-200 dark:ring-neutral-700 focus:outline-none focus:ring-2 focus:ring-primary';
+  'w-full rounded-md px-2.5 py-1.5 text-sm bg-white dark:bg-neutral-950 text-gray-900 dark:text-white ring-1 ring-line focus:outline-none focus:ring-2 focus:ring-primary';
 
 function CopyField({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
@@ -141,7 +141,7 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
             <h1 className="text-lg font-semibold text-gray-900 dark:text-white">
               Request sent{loaderData.host ? ` for ${new URL(loaderData.host).host}` : ''}
             </h1>
-            <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
+            <p className="mt-2 text-sm text-ink-2">
               Your credentials work. The Classmoji team reviews every new Gitlab before anyone can
               sign in through it, usually within a day. We&apos;ll email you at the address on your
               Gitlab account as soon as it is approved, with a sign-in link to share with your
@@ -153,17 +153,17 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
             <h1 className="text-lg font-semibold text-gray-900 dark:text-white">
               Connect your school&apos;s Gitlab
             </h1>
-            <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
+            <p className="mt-1 text-sm text-ink-2">
               A one-time step per Gitlab server. After this, instructors and students on it sign in
               with one click. Best done by your Gitlab admin, so the application belongs to the
               school rather than one person; any instructor can request it too. The Classmoji team
               approves each new Gitlab before it can be used.
             </p>
 
-            <ol className="mt-5 space-y-5 text-sm text-gray-800 dark:text-gray-200">
+            <ol className="mt-5 space-y-5 text-sm text-ink-1">
               <li>
                 <p className="font-medium">1. Create an application on your Gitlab</p>
-                <p className="mt-1 text-gray-600 dark:text-gray-400">
+                <p className="mt-1 text-ink-2">
                   Use a group you own: <em>Group &gt; Settings &gt; Applications</em>. It keeps
                   working when people leave. Gitlab admins can use <em>Admin &gt; Applications</em>{' '}
                   and tick <em>Trusted</em> so students skip the approval screen.
@@ -186,7 +186,7 @@ export default function GitLabSetup({ loaderData }: Route.ComponentProps) {
                       ))}
                     </div>
                   </div>
-                  <p className="text-xs text-gray-600 dark:text-gray-400">
+                  <p className="text-xs text-ink-2">
                     Keep <em>Confidential</em> ticked. Scopes:{' '}
                     {scopes.map((s, i) => (
                       <span key={s}>

@@ -57,15 +57,15 @@ const MultiSelect = ({ options, defaultValue = [], onSelect, onDeselect }: Multi
   return (
     <div className="w-[150px]">
       <Popover content={<Choices />} trigger="hover" placement="right">
-        <div className="cursor-pointer px-3 py-2 mb-3 border rounded-md bg-gray-50 hover:bg-gray-100 transition-colors">
+        <div className="cursor-pointer px-3 py-2 mb-3 border rounded-md bg-panel hover:bg-panel-hover transition-colors">
           {selected.length > 0 ? (
             <div className="space-y-1">
-              <div className="text-xs font-medium text-gray-600 mb-2">
+              <div className="text-xs font-medium text-ink-2 mb-2">
                 Selected ({selected.length})
               </div>
               <div className="flex flex-col gap-1 max-h-20 overflow-y-auto">
                 {selected.map((s: string) => (
-                  <div key={s} className="flex items-center gap-2 text-sm text-gray-800">
+                  <div key={s} className="flex items-center gap-2 text-sm text-ink-1">
                     <div className="w-1.5 h-1.5 bg-blue-500 rounded-full shrink-0"></div>
                     <span className="truncate">
                       {options.find((o: SelectOption) => o.value === s)?.label}
@@ -75,7 +75,7 @@ const MultiSelect = ({ options, defaultValue = [], onSelect, onDeselect }: Multi
               </div>
             </div>
           ) : (
-            <div className="text-gray-500 text-sm">Select graders...</div>
+            <div className="text-ink-3 text-sm">Select graders...</div>
           )}
         </div>
       </Popover>

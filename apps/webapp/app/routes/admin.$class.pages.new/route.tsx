@@ -530,7 +530,7 @@ function NewPageForm({ loaderData }: Route.ComponentProps) {
       }}
     >
       {/* Gmail-style header */}
-      <div className="flex items-center justify-between gap-3 px-5 py-3 bg-stone-50 dark:bg-neutral-800/60 border-b border-line">
+      <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-line">
         <div className="flex flex-col">
           <span className="text-sm font-semibold text-ink-0">New page</span>
           <span className="text-xs font-normal text-ink-3">

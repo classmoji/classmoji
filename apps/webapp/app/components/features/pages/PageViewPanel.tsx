@@ -324,17 +324,12 @@ const PageViewPanel = ({
               <span aria-hidden="true" className="flex-none text-gray-400 dark:text-gray-600">
                 ›
               </span>
-              <span
-                aria-current="page"
-                className="truncate font-semibold text-gray-700 dark:text-gray-200"
-              >
+              <span aria-current="page" className="truncate font-semibold text-ink-1">
                 {shownTitle}
               </span>
             </nav>
           ) : (
-            <h2 className="truncate text-sm font-semibold text-gray-700 dark:text-gray-200">
-              {shownTitle}
-            </h2>
+            <h2 className="truncate text-sm font-semibold text-ink-1">{shownTitle}</h2>
           )}
 
           <div className="ml-auto flex flex-none items-center gap-1.5">

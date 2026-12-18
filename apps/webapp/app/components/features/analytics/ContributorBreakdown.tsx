@@ -274,7 +274,7 @@ const ContributorBreakdown = ({
                   data-testid={`link-student-row-${s.id}`}
                 >
                   <div className="min-w-0">
-                    <div className="font-medium text-gray-800 dark:text-gray-100 truncate">
+                    <div className="font-medium text-ink-0 truncate">
                       {s.name ?? s.login ?? 'Unknown student'}
                     </div>
                     {s.login && <div className="text-xs text-ink-3 truncate">@{s.login}</div>}
@@ -312,7 +312,7 @@ const ContributorBreakdown = ({
                     className="inline-block h-2.5 w-2.5 rounded-full"
                     style={{ backgroundColor: loginToColor(u.login) }}
                   />
-                  <span className="font-medium text-gray-800 dark:text-gray-100">{u.login}</span>
+                  <span className="font-medium text-ink-0">{u.login}</span>
                   <span className="text-ink-3">
                     · {u.commits} commit{u.commits === 1 ? '' : 's'}
                   </span>

@@ -733,7 +733,7 @@ describe('QuizTranscript — the feedback offer_next_step carries', () => {
           'data-testid="quiz-try-again"',
         ]);
         const line = html.slice(html.lastIndexOf('<p', html.indexOf('quiz-expected-answer')));
-        expect(line).toMatch(/^<p class="[^"]*text-xs text-gray-500 dark:text-gray-400[^"]*"/);
+        expect(line).toMatch(/^<p class="[^"]*text-xs text-ink-3[^"]*"/);
       });
 
       it("shows no expected answer in a student's copy of the same reply, only in staff's", () => {

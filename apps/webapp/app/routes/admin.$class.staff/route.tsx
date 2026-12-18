@@ -331,14 +331,10 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
         // refuses the flag on an OWNER membership (grader_flag_invalid). So the
         // toggle simply does not exist on an owner row.
         if (member.role === 'OWNER') {
-          return <span className="text-gray-400 dark:text-gray-500">—</span>;
+          return <span className="text-ink-3">—</span>;
         }
         if (!canManage) {
-          return (
-            <span className="text-gray-600 dark:text-gray-300">
-              {member.is_grader ? 'Yes' : 'No'}
-            </span>
-          );
+          return <span className="text-ink-2">{member.is_grader ? 'Yes' : 'No'}</span>;
         }
         return (
           <Radio.Group
@@ -466,9 +462,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
         >
           {pendingRemoval && (
             <div className="space-y-4">
-              <p className="text-sm text-gray-600 dark:text-gray-300">
-                {removalDescription(pendingRemoval.member)}
-              </p>
+              <p className="text-sm text-ink-2">{removalDescription(pendingRemoval.member)}</p>
               <UngradedChoice
                 name={pendingRemoval.member.name || pendingRemoval.member.login || 'This person'}
                 count={pendingRemoval.count}

@@ -84,7 +84,7 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
     >
       <Alert title="Explain your regrade/resubmit request below." type="info" showIcon banner />
 
-      <p className="my-4 text-sm text-gray-500">
+      <p className="my-4 text-sm text-ink-3">
         If you want a regrade or to resubmit your assignment, you can use this form to contact the
         TA responsible. Make sure to review your course regrade/resubmit policy before submitting.
       </p>

@@ -42,7 +42,7 @@ const TeamThumbnailView = ({ team, onClick }: TeamThumbnailViewProps) => {
       ) : (
         <div
           aria-hidden
-          className="w-[37px] h-[37px] rounded-full shrink-0 flex items-center justify-center bg-stone-100 text-stone-600 ring-1 ring-stone-200 dark:bg-neutral-800 dark:text-neutral-300 dark:ring-neutral-700 text-sm font-semibold"
+          className="w-[37px] h-[37px] rounded-full shrink-0 flex items-center justify-center bg-chip-neutral-bg text-chip-neutral-ink ring-1 ring-chip-neutral-border text-sm font-semibold"
         >
           {name.trim().charAt(0).toUpperCase()}
         </div>

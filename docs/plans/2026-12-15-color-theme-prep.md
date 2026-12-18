@@ -1,0 +1,585 @@
+# Color-theme prep: audit & base-color inventory
+
+**What this document is:** an audit, following the same comprehensive-sweep
+methodology as
+[`2026-12-10-ui-component-layer-cleanup-plan.md`](./2026-12-10-ui-component-layer-cleanup-plan.md)
+(chip-unification → button-unification → component-unification), but for
+colors instead of components. It exists to answer two questions before a
+real swappable color-theme system (the way a code IDE lets you pick a
+theme, not just today's single accent-color knob) gets designed:
+
+1. How many *independent* base colors does the app actually have today?
+2. How much of the app's real color usage actually flows through the token
+   layer — the precondition for a theme swap to work at all?
+
+This doubles as the dark-mode color cleanup already tracked in the UI
+Cleanup Tracker artifact's "Color tokens" section (mostly closed out, not
+fully) — same literal-color problem, audited now for theme-readiness
+specifically.
+
+**Branch:** `chore/ui-color-theme-prep`, off `chore/ui-cleanup-misc-batch3`.
+
+**Scope:** `apps/webapp`, `apps/admin`, `apps/slides`, `apps/pages`. Not
+`apps/site` (marketing, separate design system).
+
+## Today's actual customization surface
+
+The Tweaks panel (`apps/webapp/app/components/features/tweaks/TweaksSection.tsx`)
+is the *entire* current theme system: light/dark/system appearance, plus one
+user-chosen accent color (swatches or a custom hex, stored per classroom).
+Nothing else is swappable. A "true color theme" means promoting this from
+"one accent knob" to "a named palette of everything" — which is a much
+bigger surface than it looks from the Tweaks UI alone.
+
+## A. Base color inventory
+
+Counted directly against `packages/ui-components/styles/tokens.css`
+(the canonical source; `theme.css` only maps these onto Tailwind utility
+names, adding no new values; `apps/admin`'s `tailwind.css` overrides values
+of existing tokens, adding no new tokens). A **base** color is one nothing
+else derives mechanically; a **derived** one is a `-hover`/`-soft`/`-ink`
+step of a base, a plain alias, or (most commonly) just that base's own
+dark-mode value — light/dark pairs of the *same* token are **one** base
+color, not two.
+
+**49 true base colors in `tokens.css` itself:**
+
+| Category | Tokens | Count |
+| --- | --- | --- |
+| Brand/status | `--accent`, `--danger` | 2 |
+| Non-palette | `--cm-logo-ink` (Logo wordmark, deliberately off-system) | 1 |
+| Neutral surfaces | `--paper`, `--paper-2`, `--panel`, `--panel-tint`, `--panel-hover`, `--sidebar` | 6 |
+| Neutral lines | `--line`, `--line-2`, `--line-strong`, `--line-cool` | 4 |
+| Button chrome | `--btn-bg`, `--btn-border`, `--btn-text` | 3 |
+| Ink scale | `--ink-0` … `--ink-4` | 5 |
+| Misc surfaces | `--nav-hover`, `--bar-track`, `--bg-page` | 3 |
+| Neutral chip hue | `--chip-neutral-bg/-border/-ink` | 3 |
+| 7 semantic hues + Teal | `--{mint,honey,amber,rose,indigo,orchid,teal}-{bg,bord,ink}` | 21 |
+| Amber's emphasized fill | `--amber-bg-strong` (light-only literal; dark is an alias — see Decisions) | 1 |
+| **Total** | | **49** |
+
+**Explicitly not counted as base** (derived): `--accent-hover/-soft/-soft-2/-ink`,
+`--danger-hover`, `--burst-color` (aliases `--accent`), `--sidebar-hover`
+(an alpha wash of `--ink-0`'s own RGB), the 6 legacy aliases
+(`--mint`/`--mint-soft`/`--rose`/`--rose-soft`/`--amber`/`--amber-soft`),
+the 5 `--bg-0…3/-ink` surface aliases, `--shadow-sm/-md/-lg` (alias
+`--shadow-card`/`--shadow-float` — not colors anyway).
+
+**Genuinely ambiguous, flagged rather than silently bucketed:**
+- `.btn-primary`/`.btn-danger`'s own `--burst-color` overrides (4 literal
+  hex values, one pair per mode) are hand-tuned specifically so click-burst
+  rays read against the button's own fill — arguably their own small base
+  set, arguably a derived accommodation of accent/danger. Either reading
+  only moves the final count by a few.
+- `--amber-bg-strong` is architecturally inconsistent with itself: a real
+  literal in light mode, a plain alias (`var(--amber-bord)`) in dark — same
+  token, two different "kinds" of value depending on mode. Counted once
+  above; worth resolving before a theme file has to represent it.
+
+**Outside `tokens.css` entirely** (not counted in the 49, because they
+aren't part of the documented token system at all):
+- antd's own `colorWarning`/`colorError`/`colorInfo` (`antdDark.ts`) — **3
+  more bases**, untethered to any `tokens.css` value, a wholly separate
+  status-color set a future theme would currently miss entirely.
+- 6 independent "hash an identity string → pick a color from my own fixed
+  array" implementations (Section D) — **~43 more raw hex/Tailwind-class
+  values**, decorative/identifying rather than status-communicating, each
+  its own closed palette.
+
+**Headline number:** **49 true base colors inside the documented token
+system**, not the "9ish hues + accent" the DESIGN.md hue table suggests at
+a glance — the neutral ink/surface/line scale alone is 21 of those 49. Add
+3 more if antd's untethered status colors are brought into scope, and the
+count climbs past 90 raw values if every hash-palette system is included
+too (see Section D) — though those shouldn't be read as "a theme needs 90
+curated values": most of that is decorative variety, not semantic color,
+and doesn't need per-theme curation the way the 49 documented tokens would.
+
+## B. Duplication across source files (double-maintenance risk)
+
+A future second palette multiplies every one of these by the number of
+themes — each is worth resolving *before* that multiplication happens, not
+after.
+
+1. **`apps/webapp/app/config/theme.ts`** hand-copies `--accent`'s hex
+   (`#21883d`) as a literal across `PRIMARY_100`–`_900`/`BRAND_*`. Its own
+   comment names this as required workflow ("update BOTH: this file...
+   and tailwind.css"), not an oversight — but it's a second sync point a
+   theme mechanism would need to know about. **Also found**: almost the
+   entire rest of this file (`SECONDARY_*`, most of `PRIMARY_200`–`_900`)
+   has **zero live call sites** — only `CommitTimeline.tsx` reads
+   `theme.PRIMARY` from the whole default export. Likely safe to shrink
+   drastically in a later pass; flagged, not touched here (bigger than a
+   zero-risk delete without re-confirming every import path).
+2. **`antdDark.ts`** (497 lines) hand-copies dozens of `tokens.css`'s dark
+   values as literals, many with a comment naming the token they match
+   (`'#d9dbe3', // --ink-1 (dark)`). The single largest duplication surface
+   in the codebase — every dark neutral antd needs is a hand-synced
+   literal, not a `var()`. `antd.ts`'s light-mode neutrals carry the same
+   duplicate-literal pattern, uncommented (easier to silently drift).
+3. **`apps/pages/app/styles/tailwind.css`** (lines ~367–439) is a
+   byte-for-byte `oklch()` copy of 6 of the 7 pill hues (Teal excluded,
+   calendar-only), in both modes, because `apps/pages` can't import
+   `packages/ui-components` (Service Isolation, AGENTS.md). Its own
+   comment: "change both together." A real, structural second source of
+   truth — not a bug, but a drift risk a lint/test guard could close.
+4. **`apps/admin/app/styles/tailwind.css`**'s neutral-gray override (6
+   tokens, both modes) is correctly self-documented as deliberate, not
+   drift — and it's also a working precedent: structurally, it's already
+   "a block that overrides a known token subset," which is roughly the
+   shape a real theme mechanism would need. Worth treating as a template,
+   not just an exception (see Decisions).
+
+## C. Literal (non-token) color sweep
+
+**Scope correction from the first pass**: a first grep (`bg-` only) found
+216 files; the full sweep (`bg-`/`text-`/`border-`/`ring-`/`fill-` × every
+Tailwind default-palette name) found **334 files** — webapp 199, admin 7,
+slides 41, pages 87 — and the *occurrence* volume dwarfs the file count:
+`text-gray-400` alone appears 605 times, `text-gray-500` 499×,
+`text-gray-900` 225×, spread thin across 150–200 files each. This is an
+order of magnitude bigger than anything the chip/button/component sweeps
+found (chips: ~50 treatments total). **Per-file classification of all 334
+files isn't feasible in one pass** — it needs to become its own sequence of
+follow-on branches (Section F), not one sweep this doc finishes.
+
+**What is classifiable now:**
+
+- **Deliberately non-themeable, confirmed not drift**: `apps/slides`'
+  presenter-mode surfaces (`SpeakerView.tsx`, `SlideOverview`/`DropZone`/
+  `NewStackDropZone`) are fixed-dark by design (`bg-gray-900 text-white`
+  hardcoded, no light variant needed). `apps/admin/app/components/ui.tsx`'s
+  one `text-gray-500` sits inside admin's already-documented gray reskin.
+- **Cleanest "3+ reinvention, adopt an existing token" finding, fixed this
+  branch**: all 6 of admin's *other* files (`CommandPalette.tsx`,
+  `ViewAsButton.tsx`, `_shell.ops.delivery`, `_shell.classrooms_.$slug`,
+  `_shell.feedback`, `_shell.ops.gitlab`) shared the byte-identical
+  `text-red-600 dark:text-red-400` for error/danger text — 11 occurrences,
+  reinventing `tokens.css`'s existing `--danger` token, which had no
+  Tailwind utility to point to. **Done**: exposed `--color-danger`/
+  `-danger-hover` in `theme.css` (mirroring how `--accent` is exposed) and
+  migrated all 11 onto `text-danger` (single class — `--danger` is the same
+  value in both modes, so no `dark:` pair is needed). Commit `1b0fa375c`.
+- **Correction, 2026-12-15**: `_shell.ops.gitlab`'s own
+  `text-amber-400`/`text-amber-700` warning state was first classified here
+  as a REAL_GAP ("no admin-reachable warning token today"). That was wrong —
+  admin's gray override only touches `--bg-page`/`--paper`/`--nav-hover`/
+  `--line`/`--line-cool`/`--line-strong`; the hue system itself (including
+  `--amber-ink`, DESIGN.md's own "warning" hue) is untouched and already
+  available to admin via `theme.css`. **Done**: migrated both occurrences
+  onto `text-amber-ink` — a real existing-token adoption, not a new token.
+  Commit `96c6b83e1`.
+- **Already known, re-confirmed still open**: `apps/pages`' own literal-blue
+  link family (`forms/admin/list.tsx`, `forms/admin/teams/list.tsx`,
+  `forms/fill/fill.tsx`) and its comments subsystem (`LinkedText.tsx`/
+  `CommentsPanel.tsx`/`CommentItem.tsx`) — both already named in the
+  Tracker's "apps/admin, apps/slides & apps/pages gaps" callout as
+  button-unification's scope boundary, still untouched.
+- **Likely-clean mappings, not yet migrated** (volume too large to migrate
+  wholesale here): the bulk of `gray-*`/`neutral-*`/`stone-*` usage across
+  webapp/pages/slides almost certainly maps to the existing `ink-0…4`/
+  `line`/`line-2` neutral scale; `amber-*` occurrences likely map to
+  `--amber-*`. `blue-*`/`sky-*` and `ring-blue-500` (a ~30-occurrence
+  focus-ring/selected-state convention) have no clean existing-hue match —
+  lean real gap or a case for extending Indigo, not decided here.
+- **A large, previously-unswept area**: 55 of 69 inline
+  `style={{ color }}`/`style={{ backgroundColor }}` usages across the app
+  are literal hex, not `var(--...)`, concentrated almost entirely in the
+  **quiz-chat subsystem** (`QuizEvaluation.tsx`, `QuizResults.tsx`,
+  `QuizMessageList.tsx`, `StepList.tsx`, `ProgressDivider.tsx`,
+  `QuizChat.tsx`) — manual `isDarkMode ? '#374151' : '#9ca3af'` branching,
+  duplicated per call site, never touched by the chip/button/component
+  work (out of that work's scope, never this one's problem until now).
+
+## D. JS-side theme-breaking patterns
+
+Distinct from Section C: a color chosen by *JS logic* rather than a static
+className. These silently keep their current colors under a theme swap even
+if every other literal-color rule gets fixed, because the color choice is
+baked into data/logic, not CSS.
+
+**Good news first**: every documented role/status/content-type lookup
+(`PillHue`-typed, `AssignmentsTable.tsx`, `CourseworkTags.tsx`,
+`feedback.ts`, admin's `_shell.ops.activity` `ACTION_CHIP` map, admin's
+`ui.tsx` `RolePill`) resolves through the shared `Pill`/token system —
+theme-safe already. Chip-unification's work holds. `landing/ClassMark.tsx`'s
+unused `hue: number` prop is dead weight, not a live issue.
+
+**The real finding**: **6 independent "hash an identity string → index into
+my own fixed color array" implementations**, each its own small closed
+palette, none sharing logic or a token with any other:
+
+| File | Keys on | Palette | Theme-safe? |
+| --- | --- | --- | --- |
+| `packages/ui-components/src/Avatar/Avatar.tsx` | login/name/seed | 8 literal Tailwind classes (pink/orange/teal/indigo/fuchsia/green/blue/rose-500) | No — no dark variant, no CSS var |
+| `apps/webapp/.../ContributionsCell.tsx` | contributor index | 5 literal Tailwind classes + `dark:` pairs, + gray "other" | Has dark pairs, still literal |
+| `apps/webapp/.../TAGradingLeaderboard.tsx` | index | 5 literal 100/700 tint pairs, each with `dark:` | Has dark pairs, still literal |
+| `apps/slides/app/routes/_index/route.tsx` | seed hash | 6 literal 100/900 pairs | Landing-page only, still literal |
+| `apps/pages/.../SectionActivityChip.tsx` | char-sum hash | 8 raw hex values | No dark variant at all |
+| `packages/collab/src/color.ts` | hash | 10 raw hex, deliberately "readable on both backgrounds" | Mode-agnostic by design, not theme-driven |
+
+(`apps/webapp/.../ContributorBreakdown.tsx`'s `loginToColor` uses a
+continuous HSL hash, not a discrete palette — a different shape of
+problem, not counted among the 6.)
+
+**Judgment call, not yet acted on**: these are decorative/identifying, not
+status-communicating — getting them consistent across light/dark matters
+more than per-theme curation. Worth consolidating into one shared
+`categoricalColorFor(seed, n)` utility using CSS-var-backed classes, rather
+than curating all 6 per future theme. Flagged for its own future branch.
+
+**antd's competing color system**: fully migrated, nothing left. Zero
+`<Tag color="...">` call sites, zero `type="danger"` usages — the
+Tracker's claim of full migration holds up under re-verification.
+
+## E. Decisions needed before any theme mechanism gets built
+
+Flagged for Kate, not resolved solo — same discipline as the
+component-unification plan's own "Decisions needed before code" table:
+
+| Decision | Why it needs a human call |
+| --- | --- |
+| **What a theme actually swaps** — accent + neutrals only (today's Tweaks panel, widened), or the full 21-value hue system too? | Changes what "base color count" needs to mean for an eventual theme-file shape, and how much of Section C's migration backlog is actually in scope. |
+| **Is `apps/admin`'s gray override the *mechanism*?** | Structurally it's already "a `:root`/`html.dark` block overriding a named token subset" — arguably a working preview of what a theme file would look like, not just an admin-specific exception. Worth deciding whether to build on that shape directly. |
+| **Should `antd.ts`/`antdDark.ts` be generated from `tokens.css`** at build time instead of hand-synced? | A second (future) palette doubles today's already-large hand-sync surface (497 lines); a generator removes the double-maintenance risk entirely, but is a bigger, separate piece of engineering. |
+| **Does `apps/pages`' duplicate hue copy need a lint/test guard?** | The stakes just rose from "one color could drift" to "a whole theme switch could silently not apply to apps/pages." |
+| **Bring antd's `colorWarning`/`colorError`/`colorInfo` into the token system, or leave them as antd's own stock defaults?** | They're currently outside `tokens.css` entirely — untouched by any theme swap either way, which may or may not be acceptable. |
+| **`--amber-bg-strong`'s mode inconsistency** (literal in light, alias in dark) | Small, but worth resolving before a theme file has to represent it one way or the other. |
+
+## F. What this branch actually changed
+
+- Exposed `--color-danger`/`--color-danger-hover` as Tailwind utilities in
+  `theme.css` (an existing token, not a new color) and migrated admin's
+  6-file, 11-occurrence `text-red-600 dark:text-red-400` reinvention onto
+  `text-danger`. Commit `1b0fa375c`.
+- **Follow-up, 2026-12-15**: re-swept `apps/admin` after the above and found
+  only 2 files left with any literal color: `ui.tsx`'s one `text-gray-500`
+  (confirmed to be AGENTS.md's own documented, intentional, app-wide
+  empty-state convention — already matching 25+ other files on purpose per
+  the Tracker — not admin-specific drift, left alone) and
+  `_shell.ops.gitlab`'s 2-occurrence amber warning (corrected above from
+  REAL_GAP to an existing-token adoption, `text-amber-ink`, commit
+  `96c6b83e1`). **This retires `chore/ui-color-admin-neutral` from Section
+  G's sequencing below** — there was no admin-specific neutral-gray cleanup
+  left to do once the danger-token fix landed; what looked like "admin's
+  smallest surface" was actually two already-resolved findings.
+
+- **`chore/ui-color-neutral-sweep`, batch 1 (webapp), 2026-12-15**: a
+  mapping table (Tailwind's real OKLCH lightness values against
+  `tokens.css`'s own ink/line ladder), shared for sign-off before applying.
+  9 dominant literal gray/stone text and border pairings migrated onto
+  `ink-0…3`/`border-line`/`ring-line` — a single token class, not a
+  literal+`dark:` pair, since the CSS variable already switches per mode.
+  74 files, pure class swaps. One real test regression (`UngradedChoice`'s
+  test asserted the literal `dark:` class by name) fixed in the same pass.
+  Three other pre-existing, unrelated test failures confirmed present on
+  the clean base commit too (`pagesAudit.test.ts`, `quizVisibility.test.ts`,
+  the student-dashboard `loader.test.ts`'s date-boundary assertion) — not
+  caused by this work.
+
+  **Correction, caught live**: asked whether any of the 9 pairings should
+  have gone onto `--bg-page-over` instead of `ink`/`line` — the 7 text
+  pairings don't apply (`bg-page-over` is a background token, a different
+  CSS property entirely) and `border-gray-200` was clean (none paired with
+  a stone fill), but `ring-stone-200 dark:ring-neutral-700/800` (7 files)
+  needed a real check: is the ring the border of the *same* nested warm
+  box its fill belongs to? 6 of 7 were fine (ring sat on `bg-panel`/
+  `bg-white`, or no background nearby). One wasn't:
+  `ResolveQuizRegradeModal.tsx`'s ring was the border of its own
+  `bg-stone-50` box — already on the 36-file "needs individual review"
+  list, left with its fill unmigrated. Converting only the ring split a
+  previously-consistent warm pair into an inconsistent one. Reverted
+  (commit `4f3f5cb6d`) — stays on that list, whole, pending the broader
+  review.
+- **New token, `--bg-page-over`, 2026-12-15**: `SegmentedControl`'s track
+  (`bg-stone-100 dark:bg-neutral-800/900`) turned out, live, to be a real,
+  liked effect — a recessed surface echoing `--bg-page`'s own established
+  warmth (light mode) — not incidental stone/gray drift like the rest of
+  Section C. Rather than erase it into the cool `ink`/`line` scale or leave
+  it an unlinked literal, gave it a token explicitly tied to the `--bg-page`
+  family: light value pixel-identical to today's `stone-100` look; dark
+  value (`#1c2030`) eyeballed live against two other already-vetted
+  candidates (`--sidebar` dark, `--panel-hover` dark) before picking
+  `--panel-tint`'s dark value — not invented math. Exposed as `bg-page-over`
+  in `theme.css`. `SegmentedControl.tsx` migrated (both variants now share
+  one track color, previously inconsistent between them); its one other
+  stray literal (`hover:text-gray-900 dark:hover:text-gray-100`, never
+  updated when the sibling `tabs` variant's hover already moved to
+  `hover:text-ink-1`) fixed in the same commit.
+
+- **The "~35 other files" question, answered, 2026-12-15**: went through
+  every file sharing `SegmentedControl`'s pattern individually rather than
+  assuming they all share its idiom. They didn't — six distinct roles:
+  - **Modal header/footer bars** (6 files, byte-identical markup) and
+    **nested content/info boxes** (4 files) really are the same
+    "echoes page warmth" idiom → `bg-page-over`. 17 occurrences, 10 files.
+  - **Progress-bar tracks** (`ContributionsCell`, admin's `ask-moji`
+    route) are a different thing — migrated onto the already-existing
+    `--bar-track` token instead (now exposed as `bg-bar-track`; also
+    unified `OperationPanel`'s own `bg-[var(--bar-track)]` onto the same
+    utility, so all three real progress bars share one mechanism).
+  - **Inline code/badge backgrounds** (`StepReview`, `StepBasicInfo`,
+    one spot in `SubmissionFeedback`) → `bg-page-over` too, reusing what's
+    established rather than inventing a third neutral token.
+  - **Icon-button hovers** (`SubmissionFeedback` ×3) → `hover:bg-nav-hover`,
+    matching `NavIconButton`'s existing convention. A row-link hover and
+    its sibling `divide-stone-100` (admin's `ask-moji` route) turned out
+    to already have a real home neither had adopted: the existing
+    `.row-hover` CSS class (itself documented as "stone-50/80"/
+    "neutral-800/40" — the exact values being hand-duplicated) and
+    `border-line`.
+  - **`TeamThumbnailView`'s initials-fallback circle**: flagged rather
+    than silently decided — adopting the shared `Avatar` component would
+    visibly change every team's circle from neutral to hash-colored
+    (`Avatar`'s "no image" state picks from 8 rotating colors). Kept as a
+    plain neutral circle per instruction; recolored onto
+    `--chip-neutral-bg/-border/-ink` (DESIGN.md's own "not active/
+    default" meaning) rather than `bg-page-over`, which doesn't fit an
+    avatar badge's role — exposed as Tailwind utilities for the first
+    time, since nothing used them outside the raw `.chip-neutral` CSS
+    class before.
+  - **A likely-missed component adoption, found along the way**:
+    `RepositoryAssignmentsTable.tsx`'s own filter tabs hand-rolled the
+    *exact* markup shape of `SegmentedControl`'s `tabs` variant — same
+    `role="tablist"`/`"tab"`, same count-badge layout, same literal track
+    color. Migrated onto the shared component instead of color-matching
+    the duplicate; extended `SegmentedControlItem` with an optional
+    `dataTestId` (same precedent as `FolderTabBar`'s per-tab `dataTour`)
+    since the Playwright specs (`tests/assistant/grading*.spec.ts`)
+    depend on it. **Not verified against those E2E specs themselves** —
+    this worktree's dev server was started directly rather than through
+    `npm run dev`, so its OAuth redirect lands on the wrong port; verified
+    instead by comparing the rendered output against the original markup
+    line-by-line (`vitest`/`tsc` both clean).
+  - **One real mistake caught and reverted mid-pass**: batch 1's
+    `ring-stone-200 dark:ring-neutral-700/800 → ring-line` swap (7 files)
+    hadn't checked whether each ring was paired with a stone fill in the
+    same element. 6 of 7 were fine; `ResolveQuizRegradeModal.tsx` wasn't —
+    its ring was the border of its own `bg-stone-50` box, left unmigrated.
+    Reverted that one file's ring back to literal stone, restoring
+    consistency; it stays whole on this review, not half-done.
+  - **Left alone, flagged for later**: `AssignmentFormModal`'s nested
+    `<code>` chip (`bg-stone-200/70`), deliberately a shade darker than
+    the box it now sits inside (`bg-page-over`) — needs its own contrast
+    decision, not a blind extension of this fix. `Avatar.tsx`'s own
+    default `ringClassName` (`'ring-1 ring-gray-200 dark:ring-gray-700'`)
+    is itself a literal, affecting every image-avatar app-wide — flagged,
+    not fixed: `gray-700`'s dark-mode lightness doesn't track `--line`'s
+    dark value cleanly, so this needs a live visual check before any
+    swap, the same lesson as `--bg-page`/`--paper`.
+
+  Webapp's literal gray/stone footprint: ~897 occurrences at the start of
+  this branch → 553 now.
+
+- **"Bare literal, no `dark:` pair" sweep, 2026-12-15**: the other half of
+  batch 1's original flag — files using a literal gray/stone class with
+  *zero* `dark:` variant anywhere in the file, meaning dark mode silently
+  fell back to the light-mode literal rather than just being an unmigrated
+  pair. Grepped fresh (39 files matched); excluded 14 already covered by
+  AGENTS.md's own documented `text-center py-12 text-gray-500` empty-state
+  convention (resolved above, a deliberate literal, not drift) and
+  `ChatEditor.tsx` (quiz-chat subsystem, already out of scope — item 5 in
+  Section G). **One more exclusion found along the way**: `GradeLabel.tsx`
+  turned out to have zero real call sites anywhere in the app (only
+  barrel-exported, nothing imports it) — dead code, not worth recoloring;
+  flagged, not deleted (deletion is a separate decision from this sweep).
+  Remaining 24 files migrated with the exact same mapping as batch 1
+  (`text-gray-400/500` → `text-ink-3`, `text-gray-600` → `text-ink-2`,
+  `text-gray-700/800` → `text-ink-1`, `border-gray-300`/
+  `hover:border-gray-400` → `border-line`/`hover:border-line-strong`,
+  one `bg-gray-50 hover:bg-gray-100` → `bg-panel hover:bg-panel-hover`, one
+  `hover:text-red-600` → `hover:text-danger`). `BatchImportTab.tsx` and
+  `ImportTab.tsx`'s dropzone blue/green/red active/success/error states left
+  untouched — a different, semantic category, not plain gray drift.
+  `quizImportVisibility.test.tsx`'s literal HTML-string assertion updated to
+  match. Commit `f2f840773`.
+
+  Verification: `oxlint --disable-nested-config` clean (only pre-existing
+  warnings — non-null assertions, exhaustive-deps, a duplicate import — none
+  at a touched line); `oxfmt --check` clean after one auto-fix pass; `tsc
+  --noEmit -p apps/webapp/tsconfig.json` clean; full `vitest run` showed the
+  same 3 known pre-existing failures (`pagesAudit.test.ts`,
+  `quizVisibility.test.ts`, the student-dashboard loader's date-boundary
+  assertion) plus one new-looking failure in `QuizChat.begin.test.tsx` that
+  turned out to be a timing-sensitive flake under full-suite parallelism,
+  not a regression — confirmed by running that file alone, which passed
+  both before and after this change.
+
+  Webapp's literal gray/stone footprint: 553 → 495 now.
+
+- **"Inverted pairings" category, resolved, 2026-12-15**: 5 files flagged by
+  the original audit as `text-gray-300 dark:text-gray-600`-shaped (a lighter
+  shade in light mode, a darker one in dark — the opposite of the dominant
+  pattern, worth individual review rather than blind migration). All 5
+  turned out to share one deliberate pattern, not drift: a "ghost" treatment
+  for decorative/barely-visible icons — `EmojiGrader.tsx`'s `IconGhost`
+  trigger, `ModuleCard.tsx`'s drag handle, two tables' "no grader assigned"
+  placeholder icon, and a decorative dot separator in
+  `ClassroomsLandingScreen.tsx`. Confirmed via direct OKLCH lightness math
+  (not guessed): `gray-300` is ~87% lightness, far paler than even `ink-4`
+  (~55–60% in both modes) — migrating onto the ink scale would have made
+  every one of these elements much more visible, a real regression, not a
+  cleanup. `tokens.css`'s own comment confirms this is deliberate: `ink-3`/
+  `ink-4` were already darkened/lightened once, specifically because their
+  original, paler values fell below readable-text contrast — this "ghost"
+  tier sits intentionally below that floor, valid only for decoration, never
+  real text.
+
+  **New token, `--ink-ghost`/`--ink-ghost-hover`**: asked live rather than
+  silently left as a literal exception or silently migrated — the call was
+  to give it a real token. Light/dark values are Tailwind's own `gray-300`/
+  `-400`/`-500`/`-600` OKLCH values converted to hex directly (no new color
+  invented), matching 4 of the 5 call sites exactly; the 5th
+  (`ModuleCard.tsx`'s `dark:text-neutral-600`) was a one-off naming slip —
+  same lightness as `gray-600`, now reads the identical token instead of a
+  near-but-not-quite-matching literal. Exposed as `text-ink-ghost`/
+  `hover:text-ink-ghost-hover` in `theme.css`. Commit `5557b097e`.
+
+- **Correction, caught live during PR prep, 2026-12-15**: the "Modal
+  header/footer bars" line item above (6 files) carried the pre-existing
+  stone coloring forward onto `bg-page-over` without questioning whether a
+  header/footer should have its own background color at all. A live check
+  against every other modal in the app (antd's own `Modal`/`Drawer`,
+  `NewPostDialog`'s hand-rolled one) found none of them do — one flat
+  background throughout, a `border-b`/`border-t` the only separator.
+  Flattened all 6 (`EditEventModal`, `AddEventModal`,
+  `admin.$class.tokens.new`, `admin.$class.students.add`,
+  `admin.$class.pages.new`, `admin.$class.repos_.form/FormModule`): removed
+  `bg-page-over` from the 6 header and 6 footer bars, keeping it only on
+  the 2 nested "preview" info boxes inside `EditEventModal`/`AddEventModal`
+  (a different idiom — an inset box within the body, not chrome). Verified
+  live in both modes against the running dev server. Commit `988da6be1`.
+
+- **Correction, caught by an adversarial review fan-out, 2026-12-15**: the
+  admin danger-token dedupe above was wrong about what `--danger` is for.
+  Kate's actual standing call: `--danger` is `Button`'s danger-variant
+  color alone (a solid-fill button), never a general error/alert color —
+  that role is `rose`/`rose-ink`, already documented (DESIGN.md) and
+  already used for inline `role="alert"` text elsewhere in the app. The
+  dedupe above wrongly pointed all 11 admin occurrences, plus 3 more in
+  `apps/webapp`'s page-import tabs (not mentioned in the original count),
+  at `text-danger` instead. Net effect before this correction: two
+  different reds for the same "error" meaning in one file
+  (`_shell.classrooms_.$slug/route.tsx`'s `rose-*` critical banner next to
+  a `text-danger` alert span). Reverted all 14 call sites to `rose-ink`;
+  dropped the now-unused `--color-danger`/`-danger-hover` Tailwind
+  exposure in `theme.css` (`.btn-danger` itself reads `--danger` directly,
+  never through that utility, so nothing legitimate used it). `--danger`/
+  `--danger-hover` and `.btn-danger` itself are untouched. Commit
+  `b324cbf22`.
+
+Everything else in Sections C and D is **logged, not executed** — the
+volume (334 files, thousands of occurrences; 6 separate hash-palette
+systems; a 497-line antd duplication surface) is well past what "bundle
+obvious quick fixes into an audit branch" should attempt. Forcing a
+wholesale migration here risks exactly the kind of half-finished,
+undiscriminated change the component-unification plan's own methodology
+warns against ("classify before touching code").
+
+## G. Suggested follow-on sequencing
+
+Mirroring the proven chip → button → component lineage, this audit's
+backlog is sized for several independent future branches, not one:
+
+1. ~~`chore/ui-color-admin-neutral`~~ — **retired, 2026-12-15** (see Section
+   F): nothing admin-specific was left once the danger-token fix landed.
+2. `chore/ui-color-neutral-sweep` — the dominant `gray-*`/`neutral-*`/
+   `stone-*` → `ink-*`/`line-*` migration. **Scope corrected, 2026-12-15,
+   caught before any file was touched**: this was wrongly framed as
+   spanning webapp/slides/pages. It only ever applies cleanly to
+   **webapp** (and the already-done admin): `apps/slides`' own
+   `tailwind.css` states, in its own words, that it deliberately imports
+   neither `theme.css` nor `fonts.css` ("Slides is built on stock Tailwind
+   utilities... adding those would restyle the whole app") — confirmed,
+   zero `ink-*`/`line-*`/`panel`/`paper` utility usage anywhere in that
+   app. Its gray/stone usage (670 occurrences) is the app's own documented
+   house style, not token-bypassing drift — **left out of this sweep
+   entirely**, on purpose. `apps/pages` turned out to have its own,
+   separate, Notion-styled neutral/surface palette (`--color-bg-default`,
+   `--color-text-default: #37352f`, warm by its own design) — not the
+   `ink`/`line` system at all, and not just the already-known pill/hue
+   copy. **Batch 1 is webapp only.** See the new pages item below for what
+   happens there instead.
+
+   Decide first whether AGENTS.md's own `text-center py-12 text-gray-500`
+   empty-state convention (25+ intentional call sites) becomes a real
+   token here, or stays a documented literal exception — it's the one
+   deliberate, house-style literal this audit found, not drift, so it
+   needs its own call rather than being swept in by default.
+   **Resolved, 2026-12-15**: stone (185 occurrences, 71 files) is NOT a
+   deliberate warm/cool split against gray (3,583 occurrences, 287 files)
+   — confirmed incidental drift: 36 of 51 webapp files using `stone` also
+   use `gray`, often on different utility types of the *same* component
+   (`SegmentedControl.tsx`: `bg-stone-100` for the track, `text-gray-500`
+   for the label) with no semantic logic separating them. Separately,
+   `tokens.css`'s own `--line`/`--ink-0…4` scale (what literal gray/stone
+   text and border utilities actually migrate onto) is cool/blue-toned in
+   both modes. Asked live: **converge every literal gray/stone/neutral/
+   slate family onto `ink-*`/`line-*` as they currently stand.** A
+   warm/stone brand shift is separate, bigger, deliberate future work.
+
+   **Correction, 2026-12-15, caught live**: my first pass at this claimed
+   *no* part of the existing system is warm — wrong, and the exact
+   conflation DESIGN.md itself warns against ("`--paper` is not the page
+   background despite the name"). The real `<body>` background,
+   `--bg-page`, is genuinely **warm** in light mode (`#fafaf9`, hue 60°) —
+   a subtle warm cream, not neutral. It flips to **cool** in dark mode
+   (`#0a0d17`, hue 226°, 39% saturation — not subtle). `--paper`/`--line`/
+   `--ink-0` are cool in both modes, confirmed. **Logged as a notable
+   exception, not fixed**: `--bg-page` is internally inconsistent across
+   its own light/dark pair (warm → cool), independent of the gray/stone
+   migration decision above, which still stands on its own terms since
+   literal gray utilities map onto `ink`/`line`, not `--bg-page` directly.
+3. `chore/ui-color-pages-tokens` — **scope decided live, 2026-12-15, bigger
+   than this audit originally proposed**: Kate opted to finally bring
+   `apps/pages`' own Notion-styled palette in line with classmoji's shared
+   `ink`/`line`/`paper`/`panel` values — same numbers, in pages' own
+   `tailwind.css`, the same "copy the values, never the import" pattern
+   chip-unification already used for the hue/pill tokens (AGENTS.md's
+   Service Isolation rule stays intact: no import of
+   `packages/ui-components`). Bundled into the same branch: the page
+   content body's own inline links (what a teacher/student writes into a
+   page, rendered by `PageReader`) get the same look as webapp's
+   `TextLink` (accent-green at rest, underline on hover) — explicitly
+   *not* the page-comments subsystem's or the Forms feature's own
+   literal-blue-link families, both already flagged separately and left
+   alone here, still open from button-unification's scope boundary.
+4. ~~`chore/ui-color-categorical-palette`~~ — **done, 2026-12-15**: PR
+   [#1227](https://github.com/classmoji/classmoji/pull/1227), stacked on
+   this PR. Consolidated the 6 hash-to-color implementations (Section D)
+   onto one shared hue list/hash in `@classmoji/utils` plus new `--cat-*`
+   tokens; `apps/slides`/`apps/pages` share only the hash function (Service
+   Isolation keeps their own literal values); `packages/collab`'s palette
+   now sources from the same 6 hues (10 → 6 colors). Known blocker before
+   merge: `packages/collab`'s new `@classmoji/utils` dependency needs a
+   maintainer to regenerate `package-lock.json` (no `ai-agent` submodule
+   access in that session).
+5. `chore/ui-color-quiz-chat` — the quiz-chat subsystem's inline-hex,
+   manual dark-mode branching (Section C, 55 of 69 inline-style usages).
+6. `chore/ui-color-antd-sync` — decide and build the antd-config
+   duplication fix (generate from tokens vs. keep hand-synced), and settle
+   `colorWarning`/`colorError`/`colorInfo`'s scope.
+7. `chore/ui-color-pages-remaining-links` — `apps/pages`' *other* two
+   literal-blue-link families (the comments subsystem — `LinkedText.tsx`/
+   `CommentsPanel.tsx`/`CommentItem.tsx` — and the Forms feature), both
+   explicitly excluded from item 3's page-content-body link fix above, not
+   a new finding, still open from button-unification's scope boundary.
+
+Only once that backlog converges does a real "second palette" branch make
+sense: design the swap mechanism (very likely reusing admin's override-block
+shape as the template, per the Decisions table), build a second theme,
+wire a picker into the Tweaks panel.
+
+## Verification performed this branch
+
+- `npx oxlint --disable-nested-config` on all 7 changed files: clean (one
+  pre-existing, unrelated warning in `_shell.classrooms_.$slug/route.tsx`
+  at a line untouched by this change).
+- `npx oxfmt --check`: one formatting fix applied and re-verified clean.
+- `npx tsc --noEmit -p apps/admin/tsconfig.json`: clean.
+- Grepped for test coverage of the literal class being removed
+  (`text-red-600` in any `apps/admin` test file): none found.
+- Visual QA (light/dark, devport) **not yet done** for the danger-color
+  swap — `--danger` (`#ff4d4f`) is close to but not identical to the
+  replaced `red-600`/`red-400` pair; offering to seed/trigger each of the 6
+  error states live before this is considered fully verified.

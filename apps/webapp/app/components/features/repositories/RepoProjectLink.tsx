@@ -13,7 +13,7 @@ const RepoProjectLink = ({ projectUrl }: { projectUrl: string | null }) => {
       <Button
         type="text"
         size="small"
-        icon={<IconLayoutKanban size={16} className="text-gray-600 dark:text-gray-300" />}
+        icon={<IconLayoutKanban size={16} className="text-ink-2" />}
         href={projectUrl}
         target="_blank"
       />

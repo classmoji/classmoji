@@ -196,7 +196,7 @@ const TweaksSection = () => {
                   }`}
                   style={{ aspectRatio: '1.35', background: preview } as CSSProperties}
                 >
-                  <span className="absolute inset-x-0 bottom-0 px-2 py-1 text-xs font-medium text-center text-gray-800 dark:text-gray-100 bg-white/70 dark:bg-black/40 backdrop-blur-sm">
+                  <span className="absolute inset-x-0 bottom-0 px-2 py-1 text-xs font-medium text-center text-ink-0 bg-white/70 dark:bg-black/40 backdrop-blur-sm">
                     {bg.name}
                   </span>
                 </button>
@@ -235,7 +235,7 @@ const TweaksSection = () => {
 
         {/* Translucent sidebar toggle */}
         <div className="flex items-center justify-between gap-4">
-          <div className="text-sm text-gray-700 dark:text-gray-200">Translucent sidebar</div>
+          <div className="text-sm text-ink-1">Translucent sidebar</div>
           <Switch
             data-tour="settings-translucent-sidebar"
             aria-label="Translucent sidebar"
@@ -247,7 +247,7 @@ const TweaksSection = () => {
         {/* Pointer cursors toggle */}
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <div className="text-sm text-gray-700 dark:text-gray-200">Use pointer cursors</div>
+            <div className="text-sm text-ink-1">Use pointer cursors</div>
             <div className="text-sm text-ink-3 mt-0.5">
               Use a pointer cursor on hover for clickable elements.
             </div>
@@ -274,9 +274,7 @@ const TweaksSection = () => {
               aria-label="UI contrast"
               className="flex-1 accent-[var(--accent)]"
             />
-            <span className="w-8 text-right tabular-nums text-sm text-gray-600 dark:text-gray-300">
-              {uiContrast}
-            </span>
+            <span className="w-8 text-right tabular-nums text-sm text-ink-2">{uiContrast}</span>
           </div>
         </div>
       </div>

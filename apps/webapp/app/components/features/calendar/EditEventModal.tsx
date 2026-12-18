@@ -445,7 +445,7 @@ const EditEventModal = ({
     >
       <Form form={form} layout="vertical" requiredMark={false}>
         {/* Gmail-style header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3 bg-stone-50 dark:bg-neutral-800/60 border-b border-line">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-line">
           <span className="text-sm font-semibold text-ink-0">Edit event</span>
           <ModalCloseButton onClick={handleCancel} />
         </div>
@@ -535,7 +535,7 @@ const EditEventModal = ({
               <span className="text-sm">Repeat</span>
             </Checkbox>
             {isRecurring && (
-              <div className="mt-2 rounded-lg bg-stone-50 dark:bg-neutral-800/40 border border-line px-3 py-3 space-y-3">
+              <div className="mt-2 rounded-lg bg-page-over border border-line px-3 py-3 space-y-3">
                 <Form.Item
                   name="recurrence_days"
                   label="Repeat on"
@@ -695,7 +695,7 @@ const EditEventModal = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-line bg-stone-50/60 dark:bg-neutral-800/40">
+        <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-line">
           <Button
             type="text"
             danger

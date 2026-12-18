@@ -261,7 +261,7 @@ const ProviderSwitch = ({ current }: { current: 'github' | 'gitlab' }) => {
           key: 'github',
           label: (
             <>
-              <GithubOutlined className="text-gray-900 dark:text-gray-100" /> Github
+              <GithubOutlined className="text-ink-0" /> Github
             </>
           ),
         },

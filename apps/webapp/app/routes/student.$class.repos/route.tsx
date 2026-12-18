@@ -89,17 +89,14 @@ const StudentRepositories = ({ loaderData, params }: Route.ComponentProps) => {
                       title={`Open on ${platform}`}
                       className="inline-flex items-center gap-1.5 max-w-[18rem] text-gray-700! dark:text-gray-200! hover:text-ink-0! hover:underline underline-offset-2"
                     >
-                      <span className="shrink-0 inline-flex text-gray-900 dark:text-gray-100">
+                      <span className="shrink-0 inline-flex text-ink-0">
                         {isGitLab ? <GitlabLogo size={14} /> : <IconGithub size={14} />}
                       </span>
                       <span className="truncate">{repo.name}</span>
-                      <IconExternalLink
-                        size={13}
-                        className="shrink-0 text-gray-400 dark:text-gray-500"
-                      />
+                      <IconExternalLink size={13} className="shrink-0 text-ink-3" />
                     </a>
                   </td>
-                  <td className="py-3 text-gray-600 dark:text-gray-300 hidden md:table-cell">
+                  <td className="py-3 text-ink-2 hidden md:table-cell">
                     {repo.lastPushAt ? dayjs(repo.lastPushAt).fromNow() : 'No push yet'}
                   </td>
                 </tr>
@@ -115,7 +112,7 @@ const StudentRepositories = ({ loaderData, params }: Route.ComponentProps) => {
                       Join a team
                     </Link>
                   </td>
-                  <td className="py-3 text-gray-600 dark:text-gray-300 hidden md:table-cell">
+                  <td className="py-3 text-ink-2 hidden md:table-cell">
                     {item.deadline
                       ? `Teams close ${dayjs(item.deadline).format('MMM D, h:mm A')}`
                       : 'No team yet'}

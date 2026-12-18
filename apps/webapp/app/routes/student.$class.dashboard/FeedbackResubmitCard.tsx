@@ -124,7 +124,7 @@ const FeedbackPanel = ({ items }: { items: FeedbackItem[] }) => {
               // title's own line-box center (text-sm's 1.25rem line-height
               // vs. this 18px icon) — same size/color as ItemRow's RowIcon
               // on Modules/Assignments.
-              leading={<TypeIcon size={18} className="text-gray-400 shrink-0 mt-px" />}
+              leading={<TypeIcon size={18} className="text-ink-3 shrink-0 mt-px" />}
               title={item.assignmentTitle}
               caption={caption}
               action={
@@ -177,7 +177,7 @@ const ResubmitsPanel = ({ items }: { items: ResubmitItem[] }) => {
             <ListRow
               key={item.id}
               twoLine
-              leading={<TypeIcon size={18} className="text-gray-400 shrink-0 mt-px" />}
+              leading={<TypeIcon size={18} className="text-ink-3 shrink-0 mt-px" />}
               title={item.assignmentTitle}
               caption={caption}
               action={

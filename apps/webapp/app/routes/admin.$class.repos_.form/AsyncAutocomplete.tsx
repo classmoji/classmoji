@@ -112,7 +112,7 @@ const AsyncAutocomplete = ({
                     <span className="font-medium">{d.full_name}</span>
                     {d.private && <Pill hue="honey">Private</Pill>}
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-gray-400">
+                  <div className="flex items-center gap-2 text-xs text-ink-3">
                     {Number(d.stargazers_count) > 0 && <span>⭐{String(d.stargazers_count)}</span>}
                     {Boolean(d.language) && <span>{String(d.language)}</span>}
                   </div>

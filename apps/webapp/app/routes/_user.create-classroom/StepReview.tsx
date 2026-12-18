@@ -196,7 +196,7 @@ const StepReview = ({
           {contentRepoName && (
             <div className="flex justify-between">
               <span className="text-gray-500">Content repo</span>
-              <code className="bg-stone-100 dark:bg-neutral-800 text-gray-700 dark:text-gray-300 px-2 py-0.5 rounded text-sm">
+              <code className="bg-page-over text-ink-1 px-2 py-0.5 rounded text-sm">
                 {contentRepoName}
               </code>
             </div>
@@ -237,7 +237,7 @@ const StepReview = ({
               sourceClassroom.is_owner
             );
             return parts.length > 0 ? (
-              <div className="text-sm text-gray-700 dark:text-gray-300">
+              <div className="text-sm text-ink-1">
                 Copying from {sourceClassroom.name}: {parts.join(', ')}.
                 <div className="mt-1 text-xs text-gray-500">
                   Pages, slide decks, forms and modules arrive as drafts.

@@ -76,6 +76,12 @@
   --ink-3: #6d707b;
   --ink-4: #8a8d97;
 
+  /* Below the ink scale's accessible-text floor on purpose: for a decorative
+     or ghost-state icon (a drag handle, a placeholder, a barely-visible
+     toggle), never for real text content. */
+  --ink-ghost: #d1d5dc;
+  --ink-ghost-hover: #99a1af;
+
   --nav-hover: #eef1f8;
   /* Sidebar item hover. --nav-hover is ~3% off the white sidebar and reads as
      no hover at all. A translucent ink wash instead sits on whatever --sidebar
@@ -88,6 +94,11 @@
 
   /* Flat page background (no gradients). */
   --bg-page: #fafaf9;
+  /* A sunken/nested step of --bg-page, for a recessed surface that should
+     echo the page's own warmth rather than read as plain gray (e.g.
+     SegmentedControl's track). Light: exactly today's bg-stone-100 look.
+     Dark: see .dark below — eyeballed live against two other candidates. */
+  --bg-page-over: #f5f5f4;
 
   /* 2026-12-08: matched exactly to antd's own green Tag preset (outlined
      variant — green-1/green-3/green-6 from @ant-design/colors), per the
@@ -210,6 +221,8 @@ html[data-theme='dark'] {
   /* ink-3/4 lightened for legibility on dark panels (were ~4.0:1 and ~2.0:1). */
   --ink-3: #9398a6;
   --ink-4: #767c8c;
+  --ink-ghost: #4a5565;
+  --ink-ghost-hover: #6a7282;
   --nav-hover: #1f2333;
   --sidebar-hover: rgba(241, 242, 246, 0.08);
   --bar-track: #252a3b;
@@ -218,6 +231,11 @@ html[data-theme='dark'] {
   --chip-neutral-ink: #a4a9b8;
   /* Flat page background (no gradients). */
   --bg-page: #0a0d17;
+  /* Same value as --panel-tint dark — eyeballed live against the other two
+     candidates (--sidebar dark #121521, --panel-hover dark #1e2232) and
+     picked on purpose, reusing an already-vetted dark value rather than
+     inventing one. */
+  --bg-page-over: #1c2030;
   --accent-soft: #23204a;
   --accent-soft-2: #2e2a5e;
   --accent-ink: #b7b0ff;

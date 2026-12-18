@@ -120,7 +120,7 @@ const AskMojiExchange = ({ loaderData }: Route.ComponentProps) => {
           </span>
         }
       >
-        <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+        <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-3">
           {exchange.askerRole !== ROLE_LABEL.STUDENT && (
             <span className="rounded-sm bg-stone-100 px-1.5 py-0.5 dark:bg-neutral-800">
               {exchange.askerRole}
@@ -142,7 +142,7 @@ const AskMojiExchange = ({ loaderData }: Route.ComponentProps) => {
         </Block>
 
         <Block label="Answer">
-          <div className="text-sm text-gray-800 dark:text-gray-200" data-testid="ask-moji-answer">
+          <div className="text-sm text-ink-1" data-testid="ask-moji-answer">
             <ReactMarkdown skipHtml components={markdown}>
               {exchange.answer}
             </ReactMarkdown>
@@ -159,7 +159,7 @@ const AskMojiExchange = ({ loaderData }: Route.ComponentProps) => {
                       {source.title}
                     </TextLink>
                   ) : (
-                    <span className="text-gray-700 dark:text-gray-300">{source.title}</span>
+                    <span className="text-ink-1">{source.title}</span>
                   )}
                 </li>
               ))}
@@ -171,7 +171,7 @@ const AskMojiExchange = ({ loaderData }: Route.ComponentProps) => {
           <Block
             label={`Looked at ${exchange.steps.length} ${exchange.steps.length === 1 ? 'thing' : 'things'}`}
           >
-            <ul className="space-y-1 text-sm text-gray-600 dark:text-gray-400">
+            <ul className="space-y-1 text-sm text-ink-2">
               {exchange.steps.map((step, i) => (
                 <li key={`${i}:${step}`}>{step}</li>
               ))}

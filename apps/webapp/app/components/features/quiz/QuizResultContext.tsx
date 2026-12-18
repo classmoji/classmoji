@@ -99,7 +99,7 @@ export function QuizGradeHero({ band }: { band: string | null }) {
       {grade?.adjusted && grade.originalEmoji && (
         <div
           data-testid="quiz-grade-hero-adjusted"
-          className="flex items-center gap-1.5 text-sm text-gray-600 dark:text-gray-300"
+          className="flex items-center gap-1.5 text-sm text-ink-2"
         >
           <Emoji emoji={grade.emoji ?? ''} fontSize={16} />
           <span>adjusted from</span>
@@ -109,7 +109,7 @@ export function QuizGradeHero({ band }: { band: string | null }) {
       {grade?.countedEmoji && (
         <div
           data-testid="quiz-grade-hero-counted"
-          className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400"
+          className="flex items-center gap-1.5 text-xs text-ink-3"
         >
           <span>Counted</span>
           <Emoji emoji={grade.countedEmoji} fontSize={16} />
@@ -119,7 +119,7 @@ export function QuizGradeHero({ band }: { band: string | null }) {
         </div>
       )}
       {!grade?.countedEmoji && typeof grade?.lateHours === 'number' && grade.lateHours > 0 && (
-        <div className="text-xs text-gray-500 dark:text-gray-400">{grade.lateHours}h late</div>
+        <div className="text-xs text-ink-3">{grade.lateHours}h late</div>
       )}
       {grade?.countsTowardGrade === false && <NotCountingNote />}
     </div>

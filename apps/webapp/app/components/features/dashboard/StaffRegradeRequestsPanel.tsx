@@ -70,7 +70,7 @@ const StaffRegradeRequestsPanel = ({
             <ListRow
               key={item.id}
               twoLine
-              leading={<TypeIcon size={18} className="text-gray-400 shrink-0 mt-px" />}
+              leading={<TypeIcon size={18} className="text-ink-3 shrink-0 mt-px" />}
               title={item.assignmentTitle}
               caption={caption}
               action={

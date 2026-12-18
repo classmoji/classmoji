@@ -159,9 +159,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       key: 'assignment',
       width: 300,
       render: (_: unknown, record: TokenTransaction) =>
-        transactionAssignmentTitle(record) ?? (
-          <span className="text-gray-400 dark:text-gray-500">—</span>
-        ),
+        transactionAssignmentTitle(record) ?? <span className="text-ink-3">—</span>,
     },
     {
       title: 'Description',

@@ -75,10 +75,7 @@ export function QuestionCounts({ result }: { result: QuestionResultView }) {
   ].filter((item): item is [string, number] => typeof item[1] === 'number');
   if (items.length === 0) return null;
   return (
-    <div
-      className="mt-1 text-xs text-gray-500 dark:text-gray-400"
-      data-testid="quiz-result-question-counts"
-    >
+    <div className="mt-1 text-xs text-ink-3" data-testid="quiz-result-question-counts">
       {/* One count per line, with no separators: a question card is about
           140px wide, too narrow for two counts side by side. */}
       {items.map(([label, value]) => (
@@ -221,7 +218,7 @@ function QuizResults({
               <Space
                 size="small"
                 wrap
-                className="cursor-help rounded-md border border-stone-100 bg-stone-50 px-3 py-2 dark:border-neutral-700 dark:bg-neutral-800"
+                className="cursor-help rounded-md border border-line bg-page-over px-3 py-2"
               >
                 <Text type="secondary" style={{ fontSize: 13, marginRight: 4 }}>
                   <ClockCircleOutlined style={{ marginRight: 4 }} />
@@ -266,15 +263,13 @@ function QuizResults({
                       : undefined
                   }
                 >
-                  <div className="font-bold text-gray-900 dark:text-gray-100">
+                  <div className="font-bold text-ink-0">
                     Q{result.question_num}
                     {result.revised ? (
-                      <span className="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">
-                        (revised)
-                      </span>
+                      <span className="ml-1 text-xs font-normal text-ink-3">(revised)</span>
                     ) : null}
                   </div>
-                  <div className="text-xs text-gray-500 dark:text-gray-400">
+                  <div className="text-xs text-ink-3">
                     {result.attempts} attempt{result.attempts !== 1 ? 's' : ''}
                   </div>
                   <div className="my-1">
@@ -282,9 +277,7 @@ function QuizResults({
                   </div>
                   <QuestionCounts result={result} />
                   {result.brief_feedback && (
-                    <div className="text-xs text-gray-600 dark:text-gray-400">
-                      {result.brief_feedback}
-                    </div>
+                    <div className="text-xs text-ink-2">{result.brief_feedback}</div>
                   )}
                 </div>
               ))}

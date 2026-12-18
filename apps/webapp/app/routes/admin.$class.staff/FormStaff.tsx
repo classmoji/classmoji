@@ -196,7 +196,7 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
             web.isGitLab ? (
               <GitlabLogo size={16} />
             ) : (
-              <IconBrandGithubCopilot size={16} className="text-gray-900 dark:text-gray-100" />
+              <IconBrandGithubCopilot size={16} className="text-ink-0" />
             )
           }
         />
