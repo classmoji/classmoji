@@ -308,6 +308,8 @@ describe('list_slides', () => {
       title: 'Published',
       slug: 'intro-week',
       updated_at: expect.anything(),
+      // The deck's view only: no editor, presenter or speaker-notes link.
+      url: 'http://localhost:6500/s-1',
     });
     // No draft/visibility internals reach a student.
     expect('is_draft' in payload.slides[0]).toBe(false);

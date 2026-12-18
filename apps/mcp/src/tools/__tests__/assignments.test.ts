@@ -89,9 +89,12 @@ const CTX: ToolContext = {
     role: 'OWNER',
     status: 'ACTIVE',
     membership: { id: 'm-1', role: 'OWNER' },
-    classroom: { settings: {} },
+    classroom: { slug: 'cs52', settings: {} },
   },
 } as unknown as ToolContext;
+
+/** The owner's assignment page for `asg-1`. */
+const ASG_URL = 'http://localhost:3000/admin/cs52/assignments/asg-1';
 
 // A TEACHER whose gate resolved as TEACHER; holdsRole(['OWNER']) then asks
 // classroomMembership, which the tests answer per case.
@@ -349,6 +352,7 @@ describe('assignment_update: grader_deadline and release_at', () => {
       assignment: {
         id: 'asg-1',
         title: 'Lab 3',
+        url: ASG_URL,
         module_id: 'mod-1',
         module_title: 'Week 1',
         student_deadline: new Date('2026-07-20T23:59:00-04:00').toISOString(),
@@ -645,6 +649,7 @@ describe('assignment_update: module_id (moving an assignment to another module)'
       assignment: {
         id: 'asg-1',
         title: 'Lab 3',
+        url: ASG_URL,
         module_id: 'mod-2',
         module_title: 'Week 2',
         student_deadline: NOW.student_deadline.toISOString(),

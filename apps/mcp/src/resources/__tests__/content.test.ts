@@ -386,8 +386,22 @@ describe('quizzes resource source_material (quiz source material)', () => {
     expect(result.quizzes[0].course_search_enabled).toBe(true);
     // Allow-listed field by field: `extra` does not survive.
     expect(result.quizzes[0].source_material).toEqual([
-      { kind: 'slide', id: 's1', title: 'Forms', is_draft: false, order: 0 },
-      { kind: 'page', id: 'p1', title: 'Next week', is_draft: true, order: 1 },
+      {
+        kind: 'slide',
+        id: 's1',
+        title: 'Forms',
+        url: 'http://localhost:6500/s1',
+        is_draft: false,
+        order: 0,
+      },
+      {
+        kind: 'page',
+        id: 'p1',
+        title: 'Next week',
+        url: 'http://localhost:3000/admin/authorized-slug/pages/p1',
+        is_draft: true,
+        order: 1,
+      },
     ]);
   });
 
@@ -417,7 +431,14 @@ describe('quizzes resource source_material (quiz source material)', () => {
       includeClosed: true,
     });
     expect(result.quizzes[0].source_material).toEqual([
-      { kind: 'slide', id: 's1', title: 'Forms', is_draft: false, order: 0 },
+      {
+        kind: 'slide',
+        id: 's1',
+        title: 'Forms',
+        url: 'http://localhost:6500/s1',
+        is_draft: false,
+        order: 0,
+      },
     ]);
     expect(result.quizzes[0].course_search_enabled).toBe(false);
     expect(result.quizzes[0]).not.toHaveProperty('system_prompt');

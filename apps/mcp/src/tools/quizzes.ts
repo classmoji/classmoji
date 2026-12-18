@@ -71,6 +71,7 @@ import {
 import { z } from 'zod';
 import { isoDateTime, uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
+import { linksFor } from '../links.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import { assertProTier } from '../authz/proTier.ts';
 import { quizPlacement, sanitizedSettings, type QuizPlacementSource } from '../resources/shape.ts';
@@ -232,10 +233,11 @@ interface QuizPublishRow extends QuizRow {
  * published, Opens, due and close dates, weight) is its assignment's, as of
  * now.
  */
-function quizSummary(quiz: QuizRow) {
+function quizSummary(quiz: QuizRow, ctx: ToolContext) {
   return {
     id: quiz.id,
     name: quiz.name,
+    url: linksFor(ctx).quiz(quiz.id),
     ...quizPlacement(quiz),
     // Null = the classroom's default_tokens_per_hour.
     tokens_per_hour: quiz.assignment?.tokens_per_hour ?? null,
@@ -521,7 +523,7 @@ export const quizCreateTool: ToolDefinition<QuizCreateArgs> = {
       },
     });
 
-    return ok({ success: true, quiz: quizSummary(created) });
+    return ok({ success: true, quiz: quizSummary(created, ctx) });
   },
 };
 
@@ -804,7 +806,7 @@ export const quizUpdateTool: ToolDefinition<QuizUpdateArgs> = {
       },
     });
 
-    return ok({ success: true, quiz: quizSummary(updated) });
+    return ok({ success: true, quiz: quizSummary(updated, ctx) });
   },
 };
 
@@ -877,7 +879,7 @@ export const quizPublishTool: ToolDefinition<QuizPublishArgs> = {
 
     return ok({
       success: true,
-      quiz: quizSummary(published),
+      quiz: quizSummary(published, ctx),
       previous_status: previousStatus,
       students_notified: notified,
       ...(warning ? { warning } : {}),

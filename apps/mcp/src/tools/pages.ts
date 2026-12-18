@@ -27,6 +27,7 @@ import { z } from 'zod';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { closeLiveDocBeforeDelete, notifyLiveMetaChanged } from '../collab/lifecycle.ts';
 import { ToolError } from '../mcp/errors.ts';
+import { linksFor } from '../links.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
 import { writableConvertedBlocks } from './pageContentRules.ts';
 import {
@@ -153,6 +154,7 @@ export const pageCreateTool: ToolDefinition<PageCreateArgs> = {
           content_path: page.content_path,
           is_draft: page.is_draft,
           is_public: page.is_public,
+          url: linksFor(ctx).page(page.id),
         },
       });
     } catch (error) {
@@ -257,6 +259,7 @@ export const pageUpdateTool: ToolDefinition<PageUpdateArgs> = {
           is_draft: updated.is_draft,
           is_public: updated.is_public,
           width: updated.width,
+          url: linksFor(ctx).page(updated.id),
         },
       });
     } catch (error) {

@@ -34,6 +34,8 @@ describe('summarizeMemberships', () => {
         roles: ['OWNER', 'ASSISTANT', 'STUDENT'],
         status: 'ACTIVE',
         is_archived: false,
+        // The home of the highest role held: the owner's dashboard.
+        url: 'http://localhost:3000/admin/c1/dashboard',
       },
       {
         classroom: 'org/c2',
@@ -42,7 +44,21 @@ describe('summarizeMemberships', () => {
         roles: ['STUDENT'],
         status: 'ACTIVE',
         is_archived: false,
+        // A student's classroom index (it opens the class's landing page).
+        url: 'http://localhost:3000/student/c2',
       },
+    ]);
+  });
+
+  it('links each classroom in the tree of the highest role within the role ceiling', () => {
+    const out = summarizeMemberships(
+      [row('c1', 'OWNER'), row('c1', 'STUDENT'), row('c2', 'TEACHER')],
+      'STUDENT'
+    );
+    expect(out.map(m => [m.role, m.url])).toEqual([
+      ['OWNER', 'http://localhost:3000/student/c1'],
+      // The ceiling leaves no role here: no link rather than one past it.
+      ['TEACHER', null],
     ]);
   });
 
