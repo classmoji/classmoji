@@ -285,12 +285,6 @@ function liveDeckHead(slide: SlideWithRepoRecord, snapshot: SnapshotResponse<'de
   };
 }
 
-/** The edited deck's view and editor, for deck_apply's answer. */
-function editedDeckLinks(slide: SlideWithRepoRecord, ctx: ToolContext) {
-  const { url, editor_url } = deckLinksFor(slide, ctx);
-  return { url, ...(editor_url !== undefined ? { editor_url } : {}) };
-}
-
 /** The deck's addresses in the slides app for this caller (links.ts `deckUrls`). */
 function deckLinksFor(slide: SlideWithRepoRecord, ctx: ToolContext): DeckUrls {
   return deckUrlsFor(requireClassroomCtx(ctx), ctx.viewer.userId, slide);
@@ -421,18 +415,19 @@ function outlineSlides(slides: DeckSlide[], links?: SlideLinks): DeckOutlineEntr
 }
 
 /**
- * Each slide's own address on main: `url` at its position in the deck's view,
- * and, for a caller who may edit the deck, `editor_url` at its position in
- * the editor. The two differ once a slide is hidden (`slidePositions`).
+ * Each slide's own address on main, at its position in the deck's view, and
+ * for a caller who may edit the deck the same position in the editor (the
+ * slides app reads an editor link's hash in the view's numbering too). A slide
+ * the view does not show gets null for both (`slidePositions`).
  */
 function slideLinksFor(deckLinks: DeckUrls, slides: DeckSlide[]): SlideLinks {
   const positions = slidePositions(slides);
   return id => {
     const at = positions.get(id);
-    const view = at?.view && deckLinks.url ? `${deckLinks.url}${revealHash(at.view)}` : null;
+    const hash = at ? revealHash(at) : null;
+    const view = hash && deckLinks.url ? `${deckLinks.url}${hash}` : null;
     if (deckLinks.editor_url === undefined) return { url: view };
-    const editor =
-      at?.editor && deckLinks.editor_url ? `${deckLinks.editor_url}${revealHash(at.editor)}` : null;
+    const editor = hash && deckLinks.editor_url ? `${deckLinks.editor_url}${hash}` : null;
     return { url: view, editor_url: editor };
   };
 }
@@ -470,8 +465,8 @@ export const deckOutlineTool: ToolDefinition<DeckOutlineArgs> = {
     "In a classroom with live editing, main is the live deck and sha is its version ('live:E.V'). " +
     "The deck's `url` opens it in the slides app; you also get `present_url` and " +
     '`speaker_notes_url` (a draft: its editors only), and `editor_url` if you may edit it. On ' +
-    "main each slide has `url`, the deck opened at that slide (null for a slide students don't " +
-    'see), and for editors `editor_url`, the editor at that slide.',
+    'main each slide has `url`, the deck opened at that slide, and for editors `editor_url`, ' +
+    'the editor at that slide; both are null for a hidden slide, which has no address.',
   scope: 'read',
   roles: TEACHING_TEAM,
   inputSchema: {
@@ -573,7 +568,7 @@ export const deckGetTool: ToolDefinition<DeckGetArgs> = {
     "Pass at: 'preview' to read the pending preview branch. In a classroom with live editing, " +
     "main is the live deck and sha is its version ('live:E.V', sha_source 'live'). A slide's " +
     'blocks list its html/svg/iframe blocks: svg decoded, iframe src, html src + rev (its file) ' +
-    'and source (the code of a blocks/ file). The deck links are as in deck_outline.',
+    'and source (the code of a blocks/ file). The deck-level links are as in deck_outline (no per-slide links here).',
   scope: 'read',
   roles: TEACHING_TEAM,
   inputSchema: {
@@ -820,7 +815,7 @@ async function applyDeckLive(
 
   return ok({
     success: true,
-    ...editedDeckLinks(slide, ctx),
+    ...deckLinksFor(slide, ctx),
     new_sha: liveSha(epoch, version),
     sha_source: 'live',
     version,
@@ -1133,7 +1128,7 @@ async function applyDeckEdits(args: DeckApplyArgs, ctx: ToolContext): Promise<To
   const previewUrl = committedTo === 'preview' ? deckPreviewUrl(slide) : null;
   return ok({
     success: true,
-    ...editedDeckLinks(slide, ctx),
+    ...deckLinksFor(slide, ctx),
     new_sha: saved.sha,
     // deck.json now exists on the written branch — future applies key on it.
     sha_source: 'deck',

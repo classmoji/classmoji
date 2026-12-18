@@ -75,13 +75,42 @@ export function quizUrl(role: Role | string, classroomSlug: string, quizId: stri
   return sectionUrl(role, classroomSlug, `quizzes/${seg(quizId)}`);
 }
 
-/** An assignment (every role's tree has `assignments/:id`). */
+/** What an assignment's link needs to know about it. */
+export interface LinkedAssignment {
+  id: string;
+  type: string;
+  /** The quiz of a QUIZ assignment, when the row carries it (staff links only). */
+  quizId?: string | null;
+}
+
+/**
+ * An assignment where the caller's tree opens it, or null where it has none.
+ *
+ * - A student: `assignments/:id` serves repository assignments only; any
+ *   other opens on the Assignments list (`?assignment=`), as the app's
+ *   notices link it. Never the quiz's own address: a student's row does not
+ *   name its target.
+ * - Staff: a quiz assignment opens its quiz (`quizzes/:quizId`); any other
+ *   `assignments/:id`, which opens a repository assignment's grading page and
+ *   sends a form one on to the form. An assistant has no forms screen, so a
+ *   form assignment gets no link.
+ */
 export function assignmentUrl(
   role: Role | string,
   classroomSlug: string,
-  assignmentId: string
-): string {
-  return sectionUrl(role, classroomSlug, `assignments/${seg(assignmentId)}`);
+  assignment: LinkedAssignment
+): string | null {
+  const prefix = webappRolePrefix(role);
+  if (prefix === 'student') {
+    return assignment.type === 'REPO'
+      ? sectionUrl(role, classroomSlug, `assignments/${seg(assignment.id)}`)
+      : `${sectionUrl(role, classroomSlug, 'assignments')}?assignment=${seg(assignment.id)}`;
+  }
+  if (assignment.type === 'QUIZ' && assignment.quizId) {
+    return quizUrl(role, classroomSlug, assignment.quizId);
+  }
+  if (prefix === 'assistant' && assignment.type === 'FORM') return null;
+  return sectionUrl(role, classroomSlug, `assignments/${seg(assignment.id)}`);
 }
 
 /** A module: its own page for an owner (`/admin` only), else the modules list. */
@@ -141,7 +170,7 @@ export function classroomLinks(role: Role | string, classroomSlug: string) {
     repository: (title: string) => repositoryUrl(role, classroomSlug, title),
     form: (slug: string) => formUrl(classroomSlug, slug),
     module: (slug: string | null | undefined) => moduleUrl(role, classroomSlug, slug),
-    assignment: (id: string) => assignmentUrl(role, classroomSlug, id),
+    assignment: (assignment: LinkedAssignment) => assignmentUrl(role, classroomSlug, assignment),
   };
 }
 
@@ -179,11 +208,23 @@ export interface DeckUrls {
  * member who cannot edit a draft gets no presenter link for it.
  */
 export function deckUrls(
-  slide: { id: string; kind?: string | null; is_draft?: boolean | null },
+  slide: {
+    id: string;
+    kind?: string | null;
+    is_draft?: boolean | null;
+    show_speaker_notes?: boolean | null;
+  },
   rights: DeckLinkRights
 ): DeckUrls {
   const url = deckViewUrl(slide.id);
-  if (!rights.isStaff || (slide.kind && slide.kind !== 'DECK')) return { url };
+  if (slide.kind && slide.kind !== 'DECK') return { url };
+  if (!rights.isStaff) {
+    // A deck that shares its speaker notes opens them to everyone who may
+    // view it (assertSlideAccess's canViewSpeakerNotes).
+    return slide.show_speaker_notes
+      ? { url, speaker_notes_url: url ? `${url}/speaker` : null }
+      : { url };
+  }
   const canPresent = slide.is_draft ? rights.canEdit : true;
   return {
     url,
@@ -212,6 +253,7 @@ export function deckUrlsFor(
     id: string;
     kind?: string | null;
     is_draft?: boolean | null;
+    show_speaker_notes?: boolean | null;
     created_by?: string | null;
     allow_team_edit?: boolean | null;
   }
@@ -243,60 +285,49 @@ interface PositionedSlide {
 }
 
 /**
- * Where each slide sits in the deck as the viewer and the editor number it
- * (null: not shown there). A stack's own entry is the stack's first slide.
+ * Where each slide sits in the deck as the viewer numbers it (null: the viewer
+ * does not show it). A stack's own entry is the stack's first slide.
  *
- * - reveal.js removes a section with `data-visibility="hidden"` in every
- *   view, the editor's included (`showHiddenSlides` is never set);
- * - the viewer also loses `data-hidden` slides, by the slides app's rule
+ * Every link's hash is read in this numbering, the editor's too: `?mode=edit`
+ * mounts the view first, and the slides app carries the hash into the
+ * editor's numbering when it switches (`carryHashAcrossModes`). So a slide the
+ * viewer does not show cannot be linked at all.
+ *
+ * - the slides app drops `data-hidden` slides for the viewer
  *   (`withoutHiddenSlides`, @classmoji/services/slides/hidden): a hidden
- *   stack goes whole, a hidden child goes alone, and a stack whose children
- *   are all hidden goes too unless it has content of its own. A stack that
- *   reaches reveal.js with no child left shows as one flat slide.
+ *   stack goes whole, a hidden child goes alone;
+ * - reveal.js then removes each `data-visibility="hidden"` section
+ *   (`showHiddenSlides` is never set).
+ * - A stack left with no child goes in both steps unless it has content of
+ *   its own; with content it shows as one flat slide.
  */
 export function slidePositions(
   slides: readonly PositionedSlide[]
-): Map<string, { view: RevealPosition | null; editor: RevealPosition | null }> {
-  const out = new Map<string, { view: RevealPosition | null; editor: RevealPosition | null }>();
-  const removed = (s: PositionedSlide) => s.attrs?.['data-visibility'] === 'hidden';
-  const set = (id: string, key: 'view' | 'editor', at: RevealPosition | null) => {
-    const entry = out.get(id) ?? { view: null, editor: null };
-    entry[key] = at;
-    out.set(id, entry);
-  };
-
-  const number = (key: 'view' | 'editor', dropped: (s: PositionedSlide) => boolean) => {
-    let h = 0;
-    for (const top of slides) {
-      const children = top.children ?? [];
-      if (dropped(top)) {
-        set(top.id, key, null);
-        for (const child of children) set(child.id, key, null);
-        continue;
-      }
-      if (children.length === 0) {
-        set(top.id, key, { h: h++, v: 0 });
-        continue;
-      }
-      const kept = children.filter(child => !dropped(child));
-      if (kept.length === 0) {
-        for (const child of children) set(child.id, key, null);
-        // The server drops a stack whose children are all data-hidden and
-        // that has no content of its own; any other stack reaches reveal.js,
-        // which keeps the emptied section as one flat slide.
-        const gone =
-          key === 'view' && children.every(child => child.hidden === true) && !top.html?.trim();
-        set(top.id, key, gone ? null : { h: h++, v: 0 });
-        continue;
-      }
-      set(top.id, key, { h, v: 0 });
-      let v = 0;
-      for (const child of children) set(child.id, key, dropped(child) ? null : { h, v: v++ });
-      h++;
+): Map<string, RevealPosition | null> {
+  const out = new Map<string, RevealPosition | null>();
+  const dropped = (s: PositionedSlide) =>
+    s.hidden === true || s.attrs?.['data-visibility'] === 'hidden';
+  let h = 0;
+  for (const top of slides) {
+    const children = top.children ?? [];
+    if (dropped(top)) {
+      out.set(top.id, null);
+      for (const child of children) out.set(child.id, null);
+      continue;
     }
-  };
-
-  number('editor', removed);
-  number('view', s => removed(s) || s.hidden === true);
+    if (children.length === 0) {
+      out.set(top.id, { h: h++, v: 0 });
+      continue;
+    }
+    if (children.every(dropped)) {
+      for (const child of children) out.set(child.id, null);
+      out.set(top.id, top.html?.trim() ? { h: h++, v: 0 } : null);
+      continue;
+    }
+    out.set(top.id, { h, v: 0 });
+    let v = 0;
+    for (const child of children) out.set(child.id, dropped(child) ? null : { h, v: v++ });
+    h++;
+  }
   return out;
 }

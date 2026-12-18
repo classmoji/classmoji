@@ -772,7 +772,11 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       assignment: {
         id: updated.id,
         title: updated.title,
-        url: linksFor(ctx).assignment(updated.id),
+        url: linksFor(ctx).assignment({
+          id: updated.id,
+          type: assignment.type,
+          quizId: assignment.quiz?.id,
+        }),
         is_published: updated.is_published,
         module_id: module.id,
         module_title: module.title,
@@ -963,7 +967,7 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
       assignment: {
         id: created.id,
         title: created.title,
-        url: linksFor(ctx).assignment(created.id),
+        url: linksFor(ctx).assignment({ ...created, quizId: created.quiz_id }),
         module_id: created.module_id,
         type: created.type,
         submission_mode: created.submission_mode,

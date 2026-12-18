@@ -9,6 +9,7 @@
  */
 
 import type { Role } from '@classmoji/database/client';
+import { withinRoleCeiling } from './authz/pure.ts';
 import { classroomUrl } from './links.ts';
 
 export interface MembershipSummary {
@@ -20,8 +21,11 @@ export interface MembershipSummary {
   roles: Role[];
   status: string;
   is_archived: boolean;
-  /** The classroom's home in the app, in the tree of the highest role held. */
-  url: string;
+  /**
+   * The classroom's home in the app, in the tree of the highest role held
+   * within the role ceiling; null when the ceiling leaves no role here.
+   */
+  url: string | null;
 }
 
 const ROLE_ORDER: readonly Role[] = ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'];
@@ -40,8 +44,15 @@ interface MembershipRow {
   membership: { role: Role };
 }
 
-/** Group membership rows by classroom, keeping the first-seen classroom order. */
-export function summarizeMemberships(rows: readonly MembershipRow[]): MembershipSummary[] {
+/**
+ * Group membership rows by classroom, keeping the first-seen classroom order.
+ * `roleCeiling` (the viewer's) only picks the tree each `url` opens in, as
+ * every classroom tool's links do; `role` and `roles` stay what is held.
+ */
+export function summarizeMemberships(
+  rows: readonly MembershipRow[],
+  roleCeiling?: Role | null
+): MembershipSummary[] {
   const byClassroom = new Map<string, Omit<MembershipSummary, 'url'> & { slug: string }>();
   for (const row of rows) {
     const existing = byClassroom.get(row.id);
@@ -61,6 +72,7 @@ export function summarizeMemberships(rows: readonly MembershipRow[]): Membership
   }
   return [...byClassroom.values()].map(({ slug, ...m }) => {
     const roles = [...m.roles].sort((a, b) => rank(a) - rank(b));
-    return { ...m, roles, role: roles[0], url: classroomUrl(roles[0], slug) };
+    const linkRole = roles.find(role => withinRoleCeiling(role, roleCeiling));
+    return { ...m, roles, role: roles[0], url: linkRole ? classroomUrl(linkRole, slug) : null };
   });
 }

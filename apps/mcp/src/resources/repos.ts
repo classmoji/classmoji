@@ -285,7 +285,7 @@ export const reposResource: ResourceDefinition = {
             id: a.id,
             title: a.title,
             slug: a.slug ?? null,
-            url: links.assignment(a.id),
+            url: links.assignment({ id: a.id, type: 'REPO' }),
             // The module the assignment lives in (see list_modules);
             // assignment_update with module_id moves it.
             module_id: a.module_id ?? null,
@@ -341,7 +341,7 @@ export const reposResource: ResourceDefinition = {
               title: a.title,
               slug: a.slug ?? null,
               // Scheduled work shows its title and dates only, never a link.
-              url: scheduled ? null : links.assignment(a.id),
+              url: scheduled ? null : links.assignment({ id: a.id, type: 'REPO' }),
               weight: a.weight,
               is_extra_credit: a.is_extra_credit ?? false,
               student_deadline: a.student_deadline ?? null,

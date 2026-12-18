@@ -46,8 +46,30 @@ describe('classroomLinks', () => {
       const links = classroomLinks(role, 'cs52');
       expect(links.page('p1')).toBe(`${WEBAPP}/${prefix}/cs52/pages/p1`);
       expect(links.quiz('q1')).toBe(`${WEBAPP}/${prefix}/cs52/quizzes/q1`);
-      expect(links.assignment('a1')).toBe(`${WEBAPP}/${prefix}/cs52/assignments/a1`);
+      expect(links.assignment({ id: 'a1', type: 'REPO' })).toBe(
+        `${WEBAPP}/${prefix}/cs52/assignments/a1`
+      );
+      expect(links.assignment({ id: 'a2', type: 'QUIZ', quizId: 'q2' })).toBe(
+        prefix === 'student'
+          ? `${WEBAPP}/student/cs52/assignments?assignment=a2`
+          : `${WEBAPP}/${prefix}/cs52/quizzes/q2`
+      );
     }
+  });
+
+  it('links a form assignment where each tree opens it, and none for an assistant', () => {
+    const form = { id: 'a3', type: 'FORM' };
+    expect(classroomLinks('OWNER', 'cs52').assignment(form)).toBe(
+      `${WEBAPP}/admin/cs52/assignments/a3`
+    );
+    expect(classroomLinks('TEACHER', 'cs52').assignment(form)).toBe(
+      `${WEBAPP}/teacher/cs52/assignments/a3`
+    );
+    expect(classroomLinks('ASSISTANT', 'cs52').assignment(form)).toBeNull();
+    // A student's assignments/:id serves repository work only.
+    expect(classroomLinks('STUDENT', 'cs52').assignment(form)).toBe(
+      `${WEBAPP}/student/cs52/assignments?assignment=a3`
+    );
   });
 
   it("gives a module's own page to the owner only, the list to everyone else", () => {
@@ -118,10 +140,13 @@ describe('deck links', () => {
   const deck = { id: 'd1', kind: 'DECK', is_draft: false };
   const base = 'http://localhost:6500/d1';
 
-  it('gives a student the view only', () => {
+  it('gives a student the view, and the speaker view only when the deck shares its notes', () => {
     expect(deckUrls(deck, { isStaff: false, canEdit: false })).toEqual({
       url: base,
     });
+    expect(
+      deckUrls({ ...deck, show_speaker_notes: true }, { isStaff: false, canEdit: false })
+    ).toEqual({ url: base, speaker_notes_url: `${base}/speaker` });
   });
 
   it('gives staff the presenter and notes, and editors the editor', () => {
@@ -196,35 +221,25 @@ describe('slidePositions', () => {
     ...over,
   });
 
-  it('numbers a plain deck the same in the view and the editor', () => {
+  it('numbers a plain deck in order', () => {
     const at = slidePositions([slide('a'), slide('b')]);
-    expect(at.get('b')).toEqual({
-      view: { h: 1, v: 0 },
-      editor: { h: 1, v: 0 },
-    });
+    expect(at.get('b')).toEqual({ h: 1, v: 0 });
     expect(revealHash({ h: 1, v: 0 })).toBe('#/1');
     expect(revealHash({ h: 2, v: 1 })).toBe('#/2/1');
   });
 
-  it('leaves a hidden slide out of the view only', () => {
-    const at = slidePositions([slide('a', { hidden: true }), slide('b')]);
-    expect(at.get('a')).toEqual({ view: null, editor: { h: 0, v: 0 } });
-    expect(at.get('b')).toEqual({
-      view: { h: 0, v: 0 },
-      editor: { h: 1, v: 0 },
-    });
+  it('leaves out a data-hidden slide and a data-visibility hidden one', () => {
+    const at = slidePositions([
+      slide('a', { hidden: true }),
+      slide('b', { attrs: { 'data-visibility': 'hidden' } }),
+      slide('c'),
+    ]);
+    expect(at.get('a')).toBeNull();
+    expect(at.get('b')).toBeNull();
+    expect(at.get('c')).toEqual({ h: 0, v: 0 });
   });
 
-  it("leaves data-visibility 'hidden' out of both: reveal.js removes it everywhere", () => {
-    const at = slidePositions([slide('a', { attrs: { 'data-visibility': 'hidden' } }), slide('b')]);
-    expect(at.get('a')).toEqual({ view: null, editor: null });
-    expect(at.get('b')).toEqual({
-      view: { h: 0, v: 0 },
-      editor: { h: 0, v: 0 },
-    });
-  });
-
-  it('numbers a stack’s children, skipping a hidden one in the view', () => {
+  it('numbers a stack’s children, skipping a hidden one', () => {
     const at = slidePositions([
       slide('top'),
       {
@@ -232,34 +247,34 @@ describe('slidePositions', () => {
         children: [slide('c1'), slide('c2', { hidden: true }), slide('c3')],
       },
     ]);
-    expect(at.get('stack')).toEqual({
-      view: { h: 1, v: 0 },
-      editor: { h: 1, v: 0 },
-    });
-    expect(at.get('c2')).toEqual({ view: null, editor: { h: 1, v: 1 } });
-    expect(at.get('c3')).toEqual({
-      view: { h: 1, v: 1 },
-      editor: { h: 1, v: 2 },
-    });
+    expect(at.get('stack')).toEqual({ h: 1, v: 0 });
+    expect(at.get('c2')).toBeNull();
+    expect(at.get('c3')).toEqual({ h: 1, v: 1 });
   });
 
   it('drops a hidden stack whole, and an emptied stack unless it has content of its own', () => {
     const at = slidePositions([
       { id: 'gone', hidden: true, children: [slide('g1')] },
       { id: 'empty', children: [slide('e1', { hidden: true })] },
+      // reveal.js removes the stack with its last data-visibility hidden child.
+      {
+        id: 'mixed',
+        children: [
+          slide('m1', { hidden: true }),
+          slide('m2', { attrs: { 'data-visibility': 'hidden' } }),
+        ],
+      },
       {
         id: 'kept',
         html: '<h1>Title</h1>',
-        children: [slide('k1', { hidden: true })],
+        children: [slide('k1', { attrs: { 'data-visibility': 'hidden' } })],
       },
       slide('last'),
     ]);
-    expect(at.get('g1')).toEqual({ view: null, editor: { h: 0, v: 0 } });
-    expect(at.get('empty')?.view).toBeNull();
-    expect(at.get('kept')?.view).toEqual({ h: 0, v: 0 });
-    expect(at.get('last')).toEqual({
-      view: { h: 1, v: 0 },
-      editor: { h: 3, v: 0 },
-    });
+    expect(at.get('g1')).toBeNull();
+    expect(at.get('empty')).toBeNull();
+    expect(at.get('mixed')).toBeNull();
+    expect(at.get('kept')).toEqual({ h: 0, v: 0 });
+    expect(at.get('last')).toEqual({ h: 1, v: 0 });
   });
 });

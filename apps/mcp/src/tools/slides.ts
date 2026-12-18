@@ -74,7 +74,8 @@ export const listSlidesTool: ToolDefinition<ListSlidesArgs> = {
     "Lists the classroom's slide decks. The teaching team (OWNER/TEACHER/ASSISTANT) sees every " +
     'deck incl. drafts (with visibility flags); students see the published list. Each deck has ' +
     '`url`, where it opens in the slides app; the teaching team also gets `present_url` and ' +
-    '`speaker_notes_url` (a draft is presented by its editors only), and editors `editor_url` ' +
+    '`speaker_notes_url` (a draft is presented by its editors only; students get ' +
+    '`speaker_notes_url` when the deck shares its notes), and editors `editor_url` ' +
     "(none for an uploaded file or a link). Use deck_outline/deck_get to read a deck's content.",
   scope: 'read',
   roles: MEMBER,

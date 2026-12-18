@@ -375,7 +375,7 @@ describe('deck_outline', () => {
     expect(mocks.loadDeck.mock.calls[0][1]).toMatchObject({ skipCache: true });
   });
 
-  it('links the deck and each slide: view hashes skip hidden slides, editor hashes keep them', async () => {
+  it('links the deck and each slide at its place in the view (the editor reads the same hash)', async () => {
     const base = `http://localhost:6500/${SLIDE_ID}`;
     const payload = parse(
       await deckOutlineTool.handler({ classroom: 'org/x', slide_id: SLIDE_ID }, CTX)
@@ -389,15 +389,17 @@ describe('deck_outline', () => {
     });
     const [first, second, stack] = payload.slides;
     expect(first).toMatchObject({ url: `${base}#/0`, editor_url: `${base}?mode=edit#/0` });
-    expect(second).toMatchObject({ url: null, editor_url: `${base}?mode=edit#/1` });
-    expect(stack).toMatchObject({ url: `${base}#/1`, editor_url: `${base}?mode=edit#/2` });
+    // Hidden: the viewer does not show it, and an editor link's hash is read
+    // in the viewer's numbering, so it has no address.
+    expect(second).toMatchObject({ url: null, editor_url: null });
+    expect(stack).toMatchObject({ url: `${base}#/1`, editor_url: `${base}?mode=edit#/1` });
     expect(stack.children[0]).toMatchObject({
       url: `${base}#/1`,
-      editor_url: `${base}?mode=edit#/2`,
+      editor_url: `${base}?mode=edit#/1`,
     });
     expect(stack.children[1]).toMatchObject({
       url: `${base}#/1/1`,
-      editor_url: `${base}?mode=edit#/2/1`,
+      editor_url: `${base}?mode=edit#/1/1`,
     });
   });
 

@@ -93,7 +93,7 @@ import {
   type QuizPlacementSource,
 } from './shape.ts';
 import { findMySubmissions } from './repos.ts';
-import { classroomLinks, pageUrl, quizUrl, type ClassroomLinks } from '../links.ts';
+import { classroomLinks, pageUrl, type ClassroomLinks } from '../links.ts';
 
 // ─── pages ───────────────────────────────────────────────────────────────────
 
@@ -389,7 +389,7 @@ function moduleAssignmentSummary(
     }
     return {
       ...base,
-      url: links.assignment(assignment.id),
+      url: links.assignment({ ...assignment, quizId: assignment.quiz?.id }),
       availability:
         assignment.type === 'REPO' && !inRepo ? ('PREPARING' as const) : ('OPEN' as const),
       opens_at: null,
@@ -398,7 +398,7 @@ function moduleAssignmentSummary(
   }
   const staffBase = {
     ...base,
-    url: links.assignment(assignment.id),
+    url: links.assignment({ ...assignment, quizId: assignment.quiz?.id }),
     materials: assignmentMaterials(assignment, staff, classroomId, links),
   };
 
@@ -736,10 +736,11 @@ export const QUIZZES_DESCRIPTION =
   'quizzes_enabled and a server with quizzes set up.';
 
 /** What every viewer of a quiz reads (students and staff, list and detail). */
-function quizBase(q: QuizRow, now: Date) {
+function quizBase(q: QuizRow, now: Date, links: ClassroomLinks) {
   return {
     id: q.id,
     name: q.name,
+    url: links.quiz(q.id),
     ...quizPlacement(q, now),
     question_count: q.question_count,
     max_attempts: q.max_attempts,
@@ -760,6 +761,7 @@ function quizBase(q: QuizRow, now: Date) {
       kind: doc.kind,
       id: doc.id,
       title: doc.title,
+      url: doc.kind === 'slide' ? links.deck(doc.id) : links.page(doc.id),
       is_draft: doc.is_draft,
       order: doc.order,
     })),
@@ -794,10 +796,8 @@ export const quizzesResource: ResourceDefinition = {
     // close dates, weight) is read from its assignment, as of now; a quiz in
     // no module keeps its own (as on the web).
     const now = new Date();
-    const base = (q: QuizRow) => ({
-      ...quizBase(q, now),
-      url: quizUrl(role, classroomSlug, q.id),
-    });
+    const links = classroomLinks(role, classroomSlug);
+    const base = (q: QuizRow) => quizBase(q, now, links);
 
     if (role === 'STUDENT') {
       // A student sees quizzes where the classroom's pages show them: the same
@@ -938,8 +938,11 @@ export const quizResource: ResourceDefinition = {
     if (!quiz) throw new ToolError('not_found', `Quiz '${vars.quizId}' not found`);
     return {
       quiz: {
-        ...quizBase(quiz, new Date()),
-        url: quizUrl(role, (classroom as unknown as { slug: string }).slug, quiz.id),
+        ...quizBase(
+          quiz,
+          new Date(),
+          classroomLinks(role, (classroom as unknown as { slug: string }).slug)
+        ),
         ...staffQuizFields(quiz, scale),
         system_prompt: quiz.system_prompt ?? null,
         rubric_prompt: quiz.rubric_prompt ?? null,

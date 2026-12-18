@@ -50,6 +50,18 @@ describe('summarizeMemberships', () => {
     ]);
   });
 
+  it('links each classroom in the tree of the highest role within the role ceiling', () => {
+    const out = summarizeMemberships(
+      [row('c1', 'OWNER'), row('c1', 'STUDENT'), row('c2', 'TEACHER')],
+      'STUDENT'
+    );
+    expect(out.map(m => [m.role, m.url])).toEqual([
+      ['OWNER', 'http://localhost:3000/student/c1'],
+      // The ceiling leaves no role here: no link rather than one past it.
+      ['TEACHER', null],
+    ]);
+  });
+
   it('keeps two classrooms with the same slug apart (by id)', () => {
     const out = summarizeMemberships([row('a', 'OWNER', 'cs1'), row('b', 'STUDENT', 'cs1')]);
     expect(out).toHaveLength(2);

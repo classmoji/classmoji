@@ -29,7 +29,7 @@ export const whoamiTool: ToolDefinition<Record<string, never>> = {
   handler: async (_args, { viewer }) => {
     const user = await ClassmojiService.user.findById(viewer.userId);
     const classrooms = await ClassmojiService.classroom.findByUserId(viewer.userId);
-    const memberships = summarizeMemberships(classrooms);
+    const memberships = summarizeMemberships(classrooms, viewer.roleCeiling);
 
     const result = {
       userId: viewer.userId,
