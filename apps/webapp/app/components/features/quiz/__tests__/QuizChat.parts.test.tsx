@@ -174,8 +174,8 @@ describe('QuizTranscript — parts', () => {
         expect(html).toContain('<h2 class="mt-2.5 mb-1.5 text-[1.3em] font-semibold">Middle</h2>');
         expect(html).toContain('<h3 class="mt-2 mb-1 text-[1.1em] font-semibold">Small</h3>');
         expect(html).toMatch(/<blockquote class="[^"]*border-l-\[3px\][^"]*">/);
-        expect(html).toContain('dark:border-[#4b5563]');
-        expect(html).toContain('dark:text-[#9ca3af]');
+        expect(html).toContain('border-line-strong');
+        expect(html).toContain('text-ink-3');
         expect(html).toContain('<em class="italic">leaning</em>');
         expect(html).toContain('<strong class="font-semibold">bold</strong>');
       });
@@ -399,7 +399,7 @@ describe('QuizTranscript — parts', () => {
         expect(html).toContain('Couldn&#x27;t read src/missing.css');
         // Collapsed once the reply is done, the paths still in the page.
         expect(html).not.toContain('ant-collapse-item-active');
-        expect(html).toContain(theme === 'dark' ? '#111827' : '#fafafa');
+        expect(html).toContain('background-color:var(--panel-hover)');
       });
 
       it('says one step for one file', () => {
@@ -463,7 +463,7 @@ describe('QuizTranscript — parts', () => {
         expect(closing).toBeGreaterThan(html.indexOf('completed question 8:'));
         expect(closing).toBeLessThan(html.indexOf('data-testid="quiz-results"'));
         expect(html.match(/All done!/g)).toHaveLength(1);
-        expect(html).toContain(theme === 'dark' ? 'dark:bg-gray-800' : 'bg-white');
+        expect(html).toContain('bg-panel');
 
         // Text of its own after the last marker comes first: no second closing line.
         const ownWords = renderTranscript([
@@ -604,9 +604,9 @@ describe('QuizTranscript — parts', () => {
         expect(html).toContain('That reply couldn&#x27;t be finished.');
       });
 
-      it('uses dark variants on its own surfaces', () => {
+      it('uses token-backed surfaces that switch by themselves in both modes', () => {
         const html = renderTranscript([msg('a1', 'assistant', [{ type: 'text', text: 'Hi' }])]);
-        expect(html).toContain('dark:bg-gray-800');
+        expect(html).toContain('bg-panel');
       });
     });
   }

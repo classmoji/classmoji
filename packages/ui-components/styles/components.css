@@ -645,3 +645,13 @@ html[data-theme='dark'] .cm-callout-fill {
   border-color: var(--rose-bord);
   color: var(--rose-ink);
 }
+.cm-banner-mint {
+  background: var(--mint-bg);
+  border-color: var(--mint-bord);
+  color: var(--mint-ink);
+}
+.cm-banner-indigo {
+  background: var(--indigo-bg);
+  border-color: var(--indigo-bord);
+  color: var(--indigo-ink);
+}

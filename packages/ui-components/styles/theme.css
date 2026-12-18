@@ -87,6 +87,7 @@
   --color-chip-neutral-bg: var(--chip-neutral-bg);
   --color-chip-neutral-border: var(--chip-neutral-border);
   --color-chip-neutral-ink: var(--chip-neutral-ink);
+  --color-chip-neutral-bg-strong: var(--chip-neutral-bg-strong);
 
   /* Accent palettes — exposed as Tailwind utilities (bg-mint, text-amber-ink, etc.) */
   --color-mint: var(--mint);

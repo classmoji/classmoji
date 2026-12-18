@@ -1,10 +1,11 @@
-import { Alert, Card, Space, Tooltip, Typography } from 'antd';
+import { Card, Space, Tooltip, Typography } from 'antd';
 import {
   BulbOutlined,
+  CheckCircleFilled,
   CheckCircleOutlined,
   ClockCircleOutlined,
+  InfoCircleFilled,
   RocketOutlined,
-  TrophyOutlined,
 } from '@ant-design/icons';
 import {
   QUIZ_MESSAGE_LIMIT_COPY,
@@ -14,6 +15,7 @@ import { Pill } from '@classmoji/ui-components';
 import Emoji from '~/components/ui/display/Emoji';
 import { formatDuration } from '~/utils/quizUtils';
 import { QuizGradeHero, effectiveBand, useQuizResultSlots } from './QuizResultContext';
+import { scoreColor, gradeIcon, QuizBanner } from './quizChatColors';
 
 const { Title, Text } = Typography;
 
@@ -42,21 +44,6 @@ interface QuizResultsProps {
   /** The server submitted the attempt at its message limit (its journal says so). */
   submittedAtLimit?: boolean;
 }
-
-/** The same five bands the legacy evaluation card uses. */
-const scoreColor = (percentage: number) => {
-  if (percentage >= 90) return '#52c41a';
-  if (percentage >= 70) return '#1890ff';
-  if (percentage >= 50) return '#faad14';
-  if (percentage >= 30) return '#fa8c16';
-  return '#f5222d';
-};
-
-const gradeIcon = (score: number | undefined) => {
-  if ((score ?? 0) >= 3) return <TrophyOutlined style={{ fontSize: 24, color: '#52c41a' }} />;
-  if ((score ?? 0) >= 2) return <BulbOutlined style={{ fontSize: 24, color: '#1890ff' }} />;
-  return <RocketOutlined style={{ fontSize: 24, color: '#faad14' }} />;
-};
 
 type QuestionResultView = QuizEvaluationRecordView['question_results'][number];
 
@@ -109,20 +96,20 @@ function QuizResults({
     <div className="mt-5" data-testid="quiz-results">
       {slots?.beforeResults}
       {submittedAtLimit && (
-        <Alert
-          data-testid="quiz-results-limit"
+        <QuizBanner
+          dataTestId="quiz-results-limit"
+          hue="indigo"
+          icon={<InfoCircleFilled className="!text-indigo-ink" />}
           title={QUIZ_MESSAGE_LIMIT_COPY.submittedAtLimit}
-          type="info"
-          showIcon
-          style={{ marginBottom: 12 }}
+          className="mb-3"
         />
       )}
-      <Alert
+      <QuizBanner
+        hue="mint"
+        icon={<CheckCircleFilled className="!text-mint-ink" />}
         title="Quiz Complete!"
         description="Your responses have been evaluated. Here are your results:"
-        type="success"
-        showIcon
-        style={{ marginBottom: 20 }}
+        className="mb-5"
       />
 
       <Card
@@ -160,7 +147,7 @@ function QuizResults({
         {feedback && feedback.feedback_strengths.length > 0 && (
           <div className="mb-5">
             <Title level={5}>
-              <CheckCircleOutlined style={{ color: '#52c41a', marginRight: 8 }} />
+              <CheckCircleOutlined className="!text-mint-ink" style={{ marginRight: 8 }} />
               Strengths
             </Title>
             <ul className="list-disc pl-5">
@@ -176,7 +163,7 @@ function QuizResults({
         {feedback && feedback.feedback_improvements.length > 0 && (
           <div className="mb-5">
             <Title level={5}>
-              <BulbOutlined style={{ color: '#faad14', marginRight: 8 }} />
+              <BulbOutlined className="!text-amber-ink" style={{ marginRight: 8 }} />
               Areas for Improvement
             </Title>
             <ul className="list-disc pl-5">
@@ -192,7 +179,7 @@ function QuizResults({
         {feedback?.feedback_recommendation && (
           <div className="mb-5">
             <Title level={5}>
-              <RocketOutlined style={{ color: '#1890ff', marginRight: 8 }} />
+              <RocketOutlined className="!text-indigo-ink" style={{ marginRight: 8 }} />
               Next Steps
             </Title>
             <Text>{feedback.feedback_recommendation}</Text>
@@ -200,12 +187,11 @@ function QuizResults({
         )}
 
         {feedback?.feedback_effort_note && (
-          <Alert
+          <QuizBanner
+            hue="indigo"
             title="Learning Journey"
             description={feedback.feedback_effort_note}
-            type="info"
-            showIcon={false}
-            style={{ marginTop: 16 }}
+            className="mt-4"
           />
         )}
 
@@ -252,10 +238,8 @@ function QuizResults({
                   data-testid="quiz-result-question"
                   // Coloured by the question's credit where the viewer has it
                   // (staff); a student's record carries none (E1).
-                  className={`rounded-lg border-2 bg-white p-2 text-center dark:bg-neutral-900${
-                    typeof result.credit_earned === 'number'
-                      ? ''
-                      : ' border-stone-200 dark:border-neutral-700'
+                  className={`rounded-lg border-2 bg-panel p-2 text-center${
+                    typeof result.credit_earned === 'number' ? '' : ' border-line'
                   }`}
                   style={
                     typeof result.credit_earned === 'number'

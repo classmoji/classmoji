@@ -30,6 +30,12 @@ import ProgressDivider from './ProgressDivider';
 import { QuizResultSlotsFallback } from './QuizResultContext';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
+import {
+  TOOL_ICON_COLORS,
+  NOTE_AVATAR_BG,
+  NOTE_AVATAR_BORDER,
+  INLINE_CODE_TEXT_COLOR,
+} from './quizChatColors';
 
 const { Text } = Typography;
 
@@ -92,8 +98,8 @@ const createMarkdownComponents = (
   pre: ({ children, ...props }: MarkdownElementProps) => (
     <pre
       style={{
-        backgroundColor: isDarkMode ? '#0d1117' : '#f6f8fa',
-        color: isDarkMode ? '#e5e7eb' : 'inherit',
+        backgroundColor: 'var(--panel-hover)',
+        color: 'var(--ink-0)',
         padding: '12px',
         borderRadius: '6px',
         overflow: 'auto',
@@ -133,16 +139,16 @@ const createMarkdownComponents = (
       );
     }
 
-    // Inline code styling - match the editor's look with darker bg and red text
-    // User messages have gray backgrounds, so use even darker bg for contrast
-    const userCodeBg = isDarkMode ? '#111827' : '#e5e7eb';
-    const assistantCodeBg = isDarkMode ? '#374151' : '#f1f1ef';
-    const codeTextColor = isDarkMode ? '#f87171' : '#eb5757';
+    // Inline code styling - match the editor's look with darker bg and red
+    // text. Each message's own bubble uses chip-neutral-bg (user) / panel
+    // (assistant) — the inline-code chip here uses the other surface, so it
+    // always reads against its own bubble.
+    const codeTextColor = isDarkMode ? INLINE_CODE_TEXT_COLOR.dark : INLINE_CODE_TEXT_COLOR.light;
 
     return (
       <code
         style={{
-          backgroundColor: isAssistant ? assistantCodeBg : userCodeBg,
+          backgroundColor: isAssistant ? 'var(--chip-neutral-bg)' : 'var(--panel)',
           color: codeTextColor,
           padding: '2px 6px',
           borderRadius: '4px',
@@ -181,10 +187,10 @@ const createMarkdownComponents = (
   blockquote: ({ children }: MarkdownElementProps) => (
     <blockquote
       style={{
-        borderLeft: isDarkMode ? '3px solid #4b5563' : '3px solid #d9d9d9',
+        borderLeft: '3px solid var(--line-strong)',
         paddingLeft: '12px',
         margin: '8px 0',
-        color: isDarkMode ? '#9ca3af' : '#666',
+        color: 'var(--ink-3)',
       }}
     >
       {children}
@@ -195,10 +201,7 @@ const createMarkdownComponents = (
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      style={{
-        color: isDarkMode ? '#10b981' : isAssistant ? '#10b981' : '#52c41a',
-        textDecoration: 'none',
-      }}
+      className="!text-accent hover:underline!"
     >
       {children}
     </a>
@@ -211,28 +214,30 @@ const getToolIcon = (toolName: string | undefined, isGitLab = false) => {
   const name = shortToolName(toolName);
 
   // Course material (classmoji MCP content tools)
-  if (name && CONTENT_TOOLS.has(name)) return <BookOutlined style={{ color: '#0d9488' }} />;
+  if (name && CONTENT_TOOLS.has(name)) return <BookOutlined className="!text-teal-ink" />;
 
   // Trigger-mode tool names
-  if (name === 'explore_codebase') return <RocketOutlined style={{ color: '#3b82f6' }} />;
-  if (name === 'github_tree') return <BranchesOutlined style={{ color: '#06b6d4' }} />;
+  if (name === 'explore_codebase') return <RocketOutlined className="!text-indigo-ink" />;
+  if (name === 'github_tree')
+    return <BranchesOutlined style={{ color: TOOL_ICON_COLORS.githubTree }} />;
   if (name === 'github_read')
-    return isGitLab ? <GitlabLogo size={14} /> : <GithubOutlined className="text-ink-0" />;
-  if (name === 'synthesize') return <ExperimentOutlined style={{ color: '#8b5cf6' }} />;
+    return isGitLab ? <GitlabLogo size={14} /> : <GithubOutlined className="!text-ink-0" />;
+  if (name === 'synthesize')
+    return <ExperimentOutlined style={{ color: TOOL_ICON_COLORS.synthesize }} />;
 
   // Local/sandbox-mode tool names
   if (name === 'Read' || name === 'secure_read')
-    return <FileTextOutlined style={{ color: '#10b981' }} />;
-  if (name === 'Bash') return <CodeOutlined style={{ color: '#f59e0b' }} />;
+    return <FileTextOutlined className="!text-mint-ink" />;
+  if (name === 'Bash') return <CodeOutlined style={{ color: TOOL_ICON_COLORS.bash }} />;
   if (name === 'Grep' || name === 'secure_grep')
-    return <SearchOutlined style={{ color: '#f97316' }} />;
+    return <SearchOutlined style={{ color: TOOL_ICON_COLORS.grep }} />;
   if (name === 'Glob' || name === 'secure_glob')
-    return <FolderOpenOutlined style={{ color: '#6366f1' }} />;
-  return <CodeOutlined style={{ color: '#8c8c8c' }} />;
+    return <FolderOpenOutlined style={{ color: TOOL_ICON_COLORS.glob }} />;
+  return <CodeOutlined style={{ color: TOOL_ICON_COLORS.default }} />;
 };
 
 // Render exploration steps collapse
-const renderExplorationSteps = (message: ChatMessage, isDarkMode: boolean, isGitLab: boolean) => {
+const renderExplorationSteps = (message: ChatMessage, isGitLab: boolean) => {
   if (message.role?.toUpperCase() !== 'ASSISTANT' || !message.metadata?.explorationSteps?.length) {
     return null;
   }
@@ -250,12 +255,12 @@ const renderExplorationSteps = (message: ChatMessage, isDarkMode: boolean, isGit
               <Text type="secondary" style={{ fontSize: '12px' }}>
                 {onlyContentSteps(steps) ? (
                   <>
-                    <BookOutlined style={{ color: '#0d9488' }} /> Checked course material (
+                    <BookOutlined className="!text-teal-ink" /> Checked course material (
                     {steps.length} {steps.length === 1 ? 'step' : 'steps'})
                   </>
                 ) : (
                   <>
-                    <RocketOutlined style={{ color: '#3b82f6' }} /> Code Analysis ({steps.length}{' '}
+                    <RocketOutlined className="!text-indigo-ink" /> Code Analysis ({steps.length}{' '}
                     steps)
                   </>
                 )}
@@ -286,7 +291,7 @@ const renderExplorationSteps = (message: ChatMessage, isDarkMode: boolean, isGit
         ]}
         style={{
           width: '100%',
-          backgroundColor: isDarkMode ? '#111827' : '#fafafa',
+          backgroundColor: 'var(--panel-hover)',
         }}
       />
     </div>
@@ -427,7 +432,6 @@ const QuizMessageList = ({
         emoji={questionCompleteData.emoji}
         briefFeedback={questionCompleteData.brief_feedback}
         questionNum={questionCompleteData.question_num}
-        isDarkMode={isDarkMode}
       />
     ) : null;
 
@@ -447,19 +451,19 @@ const QuizMessageList = ({
             <Space align="start">
               <Avatar
                 style={{
-                  backgroundColor: '#fffdf5',
+                  backgroundColor: NOTE_AVATAR_BG,
                   fontSize: '20px',
-                  border: '1px solid #ffd66b',
+                  border: `1px solid ${NOTE_AVATAR_BORDER}`,
                 }}
               >
                 📝
               </Avatar>
               <div
                 style={{
-                  backgroundColor: isDarkMode ? '#1f2937' : '#fff',
+                  backgroundColor: 'var(--panel)',
                   padding: '12px 16px',
                   borderRadius: '8px',
-                  border: isDarkMode ? '1px solid #4b5563' : '1px solid #d9d9d9',
+                  border: '1px solid var(--line)',
                 }}
               >
                 {progressDividerElement}
@@ -469,12 +473,16 @@ const QuizMessageList = ({
         )}
 
         {/* Show exploration steps if this is an assistant message with metadata */}
-        {renderExplorationSteps(message, isDarkMode, isGitLab)}
+        {renderExplorationSteps(message, isGitLab)}
 
         <Space align="start">
           {role === 'ASSISTANT' && (
             <Avatar
-              style={{ backgroundColor: '#fffdf5', fontSize: '20px', border: '1px solid #ffd66b' }}
+              style={{
+                backgroundColor: NOTE_AVATAR_BG,
+                fontSize: '20px',
+                border: `1px solid ${NOTE_AVATAR_BORDER}`,
+              }}
             >
               📝
             </Avatar>
@@ -486,19 +494,12 @@ const QuizMessageList = ({
               backgroundColor:
                 role === 'USER'
                   ? isDarkMode
-                    ? '#374151'
-                    : '#f0f2f5'
-                  : isDarkMode
-                    ? '#1f2937'
-                    : '#fff',
+                    ? 'var(--chip-neutral-bg-strong)'
+                    : 'var(--chip-neutral-bg)'
+                  : 'var(--panel)',
               padding: '12px 16px',
               borderRadius: '8px',
-              border:
-                role === 'ASSISTANT'
-                  ? isDarkMode
-                    ? '1px solid #4b5563'
-                    : '1px solid #d9d9d9'
-                  : 'none',
+              border: role === 'ASSISTANT' ? '1px solid var(--line)' : 'none',
               wordBreak: 'break-word',
             }}
           >
@@ -508,11 +509,11 @@ const QuizMessageList = ({
           </div>
           {role === 'USER' &&
             (userLogin ? (
-              <Avatar src={userImage ?? undefined} style={{ backgroundColor: '#52c41a' }}>
+              <Avatar src={userImage ?? undefined} style={{ backgroundColor: 'var(--mint-ink)' }}>
                 {userLogin[0]?.toUpperCase()}
               </Avatar>
             ) : (
-              <Avatar icon={<UserOutlined />} style={{ backgroundColor: '#52c41a' }} />
+              <Avatar icon={<UserOutlined />} style={{ backgroundColor: 'var(--mint-ink)' }} />
             ))}
         </Space>
       </div>
@@ -537,11 +538,7 @@ const QuizMessageList = ({
       {/* Quiz evaluation - rendered in same scroll area as messages */}
       {evaluationData ? (
         <div ref={evaluationRef}>
-          <QuizEvaluation
-            evaluationData={evaluationData}
-            focusMetrics={focusMetrics}
-            isDarkMode={isDarkMode}
-          />
+          <QuizEvaluation evaluationData={evaluationData} focusMetrics={focusMetrics} />
         </div>
       ) : (
         // No evaluation record: the drawer's blocks (the staff adjust panel)
