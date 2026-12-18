@@ -71,6 +71,7 @@ import { isoDateTime, uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import { assertProTier } from '../authz/proTier.ts';
+import { formStaffUrls, formUrl } from '../links.ts';
 import {
   FORMS_STAFF,
   loadFormInClassroom as loadSharedFormInClassroom,
@@ -261,11 +262,22 @@ const iso = (value: Date | string | null | undefined): string | null => {
 };
 
 /** Explicit form allowlist. `draft_fields` is returned only by form_get. */
-function formSummary(form: FormRow) {
+/**
+ * Where the form opens: `url` its fill page, `edit_url` the builder and
+ * `responses_url` its responses, in the pages app. These tools are the
+ * owner's and teacher's, the roles the builder and responses admit.
+ */
+function formLinks(form: FormRow, ctx: ToolContext) {
+  const classroomSlug = (requireClassroomCtx(ctx).classroom as unknown as { slug: string }).slug;
+  return { url: formUrl(classroomSlug, form.slug), ...formStaffUrls(classroomSlug, form.slug) };
+}
+
+function formSummary(form: FormRow, ctx: ToolContext) {
   return {
     id: form.id,
     title: form.title,
     slug: form.slug,
+    ...formLinks(form, ctx),
     description: form.description ?? null,
     access: form.access,
     status: form.status,
@@ -469,7 +481,8 @@ export const listFormsTool: ToolDefinition<ListFormsArgs> = {
   title: 'List forms',
   description:
     'Lists every form in the classroom — waitlists, surveys, team bidding, peer reviews — with ' +
-    'its access mode, status, verified response count, close date and last edit. Staff only ' +
+    'its access mode, status, verified response count, close date, last edit, and its links in ' +
+    'the pages app: `url` (the fill page), `edit_url` (the builder), `responses_url`. Staff only ' +
     '(owner or teacher); requires a Pro subscription. Returns no response data: use ' +
     'list_form_responses for that.',
   scope: 'read',
@@ -486,7 +499,7 @@ export const listFormsTool: ToolDefinition<ListFormsArgs> = {
 
     return ok({
       forms: forms.map(form => ({
-        ...formSummary(form),
+        ...formSummary(form, ctx),
         // SUBMITTED rows only — the count the service selects, and the one that
         // means "responses", not "half-filled drafts".
         response_count: form._count?.responses ?? 0,
@@ -529,7 +542,7 @@ export const formGetTool: ToolDefinition<FormGetArgs> = {
     ]);
 
     return ok({
-      form: formSummary(form),
+      form: formSummary(form, ctx),
       // Both envelopes are echoed exactly as stored — never re-parsed, which
       // would re-mint field ids and orphan every answer keyed on the old ones.
       definition,
@@ -628,7 +641,7 @@ export const formCreateTool: ToolDefinition<FormCreateArgs> = {
 
     return ok({
       success: true,
-      form: formSummary(created),
+      form: formSummary(created, ctx),
       // The normalized definition the contract produced (ids minted), straight
       // off the stored row — this is what form_update would edit next.
       draft_definition: created.draft_fields ?? null,
@@ -796,7 +809,7 @@ export const formUpdateTool: ToolDefinition<FormUpdateArgs> = {
 
     return ok({
       success: true,
-      form: formSummary(updated),
+      form: formSummary(updated, ctx),
       draft_definition: updated.draft_fields ?? null,
     });
   },
@@ -869,7 +882,7 @@ export const formPublishTool: ToolDefinition<FormPublishArgs> = {
 
       return ok({
         success: true,
-        form: formSummary(updated),
+        form: formSummary(updated, ctx),
         previous_status: form.status,
       });
     }
@@ -894,7 +907,7 @@ export const formPublishTool: ToolDefinition<FormPublishArgs> = {
 
     return ok({
       success: true,
-      form: formSummary(published),
+      form: formSummary(published, ctx),
       previous_status: form.status,
       revision: { id: revision.id, version: revision.version },
       // The published envelope as stored, roster-sourced options materialized.
@@ -1099,7 +1112,7 @@ export const listFormResponsesTool: ToolDefinition<ListFormResponsesArgs> = {
     });
 
     return ok({
-      form: formSummary(form),
+      form: formSummary(form, ctx),
       definition,
       staff_status_labels: labels,
       responses: rows.map(row => responseSummary(row, { hidden: identity.hidden, names })),
@@ -1170,7 +1183,7 @@ export const formResponseGetTool: ToolDefinition<FormResponseGetArgs> = {
     });
 
     return ok({
-      form: formSummary(form),
+      form: formSummary(form, ctx),
       definition,
       response: responseSummary(row, { hidden: identity.hidden, names }),
       ...identity.payload,

@@ -27,6 +27,7 @@ import { notifyMetaChanged } from '../collab/client.ts';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
 import { MEMBER, isStaff } from '../resources/shape.ts';
+import { deckUrlsFor } from '../links.ts';
 import {
   assertSlideEditable,
   loadSlideInClassroom,
@@ -51,6 +52,7 @@ interface SlideRow {
   id: string;
   title: string;
   slug: string;
+  kind?: string | null;
   is_draft: boolean;
   is_public: boolean;
   allow_team_edit: boolean;
@@ -70,15 +72,19 @@ export const listSlidesTool: ToolDefinition<ListSlidesArgs> = {
   title: 'List slide decks',
   description:
     "Lists the classroom's slide decks. The teaching team (OWNER/TEACHER/ASSISTANT) sees every " +
-    'deck incl. drafts (with visibility flags); students see the published list. Use ' +
-    "deck_outline/deck_get to read a deck's content.",
+    'deck incl. drafts (with visibility flags); students see the published list. Each deck has ' +
+    '`url`, where it opens in the slides app; the teaching team also gets `present_url` and ' +
+    '`speaker_notes_url` (a draft is presented by its editors only; students get ' +
+    '`speaker_notes_url` when the deck shares its notes), and editors `editor_url` ' +
+    "(none for an uploaded file or a link). Use deck_outline/deck_get to read a deck's content.",
   scope: 'read',
   roles: MEMBER,
   inputSchema: {
     classroom: z.string().describe("Classroom reference as 'org/slug'"),
   },
   handler: async (_args, ctx) => {
-    const { classroomId, role } = requireClassroomCtx(ctx);
+    const classroom = requireClassroomCtx(ctx);
+    const { classroomId, role } = classroom;
 
     // Full listing = the teaching team, matching the view tier of the shared
     // slide gate and the slides app's own list. Keeping the listing in step
@@ -99,6 +105,7 @@ export const listSlidesTool: ToolDefinition<ListSlidesArgs> = {
           show_speaker_notes: s.show_speaker_notes,
           created_by: s.created_by,
           updated_at: s.updated_at,
+          ...deckUrlsFor(classroom, ctx.viewer.userId, s),
         })),
       });
     }
@@ -112,6 +119,7 @@ export const listSlidesTool: ToolDefinition<ListSlidesArgs> = {
         title: s.title,
         slug: s.slug,
         updated_at: s.updated_at,
+        ...deckUrlsFor(classroom, ctx.viewer.userId, s),
       })),
     });
   },
@@ -161,6 +169,7 @@ export const slideCreateTool: ToolDefinition<SlideCreateArgs> = {
           content_path: slide.content_path,
           is_draft: slide.is_draft,
           is_public: slide.is_public,
+          ...deckUrlsFor(classroom, ctx.viewer.userId, slide),
         },
         // The starter deck's sha — the expected_sha for an immediate deck_apply.
         sha,
@@ -278,6 +287,11 @@ export const slideUpdateTool: ToolDefinition<SlideUpdateArgs> = {
         is_public: updated.is_public,
         allow_team_edit: updated.allow_team_edit,
         show_speaker_notes: updated.show_speaker_notes,
+        ...deckUrlsFor(requireClassroomCtx(ctx), ctx.viewer.userId, {
+          ...slide,
+          ...updated,
+          id: slide.id,
+        }),
       },
     });
   },

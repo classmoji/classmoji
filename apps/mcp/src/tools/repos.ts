@@ -81,6 +81,7 @@ import { z } from 'zod';
 import { isoDateTime, uuidString } from '@classmoji/utils/zod-formats';
 import { reportError } from '@classmoji/utils/error-report';
 import { ToolError } from '../mcp/errors.ts';
+import { linksFor } from '../links.ts';
 import type { ToolDefinition, ToolContext } from '../mcp/registry.ts';
 import { orgProvider } from '../resources/shape.ts';
 import {
@@ -714,6 +715,7 @@ export const repoCreateTool: ToolDefinition<RepoCreateArgs> = {
         id: created.id,
         title: created.title,
         slug: created.slug,
+        url: linksFor(ctx).repository(created.title),
         type: created.type,
         is_published: created.is_published,
       },
@@ -1030,6 +1032,7 @@ export const repoUpdateTool: ToolDefinition<RepoUpdateArgs> = {
         id: updated.id,
         title: updated.title,
         slug: updated.slug,
+        url: linksFor(ctx).repository(updated.title),
         type: updated.type,
         is_published: updated.is_published,
         template: updated.template,

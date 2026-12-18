@@ -93,6 +93,7 @@ import {
   type QuizPlacementSource,
 } from './shape.ts';
 import { findMySubmissions } from './repos.ts';
+import { classroomLinks, pageUrl, type ClassroomLinks } from '../links.ts';
 
 // ─── pages ───────────────────────────────────────────────────────────────────
 
@@ -111,10 +112,11 @@ export const pagesResource: ResourceDefinition = {
   uriTemplate: 'classmoji://{org}/{slug}/pages',
   title: 'Pages',
   description:
-    'Course pages. OWNER/TEACHER see every page incl. drafts, each with `share_url`, the ' +
-    "address the editor's Copy link gives (the class site's when it is live, else the pages " +
-    "app's; members-only for a private page; null for a draft). Assistants and students see " +
-    'the published pages (id and title, by title).',
+    'Course pages, each with `url`, where it opens in the app for your role. OWNER/TEACHER see ' +
+    "every page incl. drafts, each also with `share_url`, the address the editor's Copy link " +
+    "gives (the class site's when it is live, else the pages app's; members-only for a private " +
+    'page; null for a draft). Assistants and students see the published pages (id, title and ' +
+    'url, by title).',
   scope: 'read',
   roles: MEMBER,
   handler: async (_vars, ctx) => {
@@ -143,6 +145,7 @@ export const pagesResource: ResourceDefinition = {
           is_draft: p.is_draft ?? false,
           is_public: p.is_public ?? false,
           updated_at: p.updated_at ?? null,
+          url: classroomSlug ? pageUrl(role, classroomSlug, p.id) : null,
           share_url: shareUrlFor
             ? shareUrlFor({
                 id: p.id,
@@ -160,9 +163,14 @@ export const pagesResource: ResourceDefinition = {
     }
     // Students + assistants: the published pages (id and title, by title).
     const pages = await ClassmojiService.page.findPublishedForClassroom(classroomId);
+    const { slug: memberClassroomSlug } = classroom as unknown as { slug?: string | null };
     return {
       enabled: true,
-      pages: pages.map(p => ({ id: p.id, title: p.title })),
+      pages: pages.map(p => ({
+        id: p.id,
+        title: p.title,
+        url: memberClassroomSlug ? pageUrl(role, memberClassroomSlug, p.id) : null,
+      })),
     };
   },
 };
@@ -178,7 +186,13 @@ interface ModuleItemRow {
   quiz?: { id: string; name?: string | null; status?: string } | null;
   repository?: { id: string; title?: string | null; is_published?: boolean } | null;
   /** Form is the fifth item type. It carries `title`, not `name`. */
-  form?: { id: string; title?: string | null; status?: string; access?: string } | null;
+  form?: {
+    id: string;
+    title?: string | null;
+    slug?: string | null;
+    status?: string;
+    access?: string;
+  } | null;
 }
 
 /** An assignment as `module.listForClassroom` loads it, with its target resolved. */
@@ -234,7 +248,7 @@ interface ModuleRow {
  * quiz items are hidden a gap would say one sits there (exactly so after a
  * reorder, which renumbers 0..n-1 over the full list).
  */
-function moduleItemSummary(item: ModuleItemRow, position: number) {
+function moduleItemSummary(item: ModuleItemRow, position: number, links: ClassroomLinks) {
   const target = item.page ?? item.slide ?? item.quiz ?? item.repository ?? item.form ?? null;
   const title =
     item.page?.title ??
@@ -249,7 +263,18 @@ function moduleItemSummary(item: ModuleItemRow, position: number) {
     position,
     target_id: target?.id ?? null,
     title,
+    url: moduleItemUrl(item, links),
   };
+}
+
+/** Where a module item's target opens for this caller (null when it has none). */
+function moduleItemUrl(item: ModuleItemRow, links: ClassroomLinks): string | null {
+  if (item.page) return links.page(item.page.id);
+  if (item.slide) return links.deck(item.slide.id);
+  if (item.quiz) return links.quiz(item.quiz.id);
+  if (item.repository?.title) return links.repository(item.repository.title);
+  if (item.form?.slug) return links.form(item.form.slug);
+  return null;
 }
 
 /**
@@ -274,7 +299,12 @@ function moduleItemSummary(item: ModuleItemRow, position: number) {
  * REPO-only, and a flag here would wrongly imply such a screen exists for
  * those too.
  */
-function assignmentMaterials(assignment: ModuleAssignmentRow, staff: boolean, classroomId: string) {
+function assignmentMaterials(
+  assignment: ModuleAssignmentRow,
+  staff: boolean,
+  classroomId: string,
+  links: ClassroomLinks
+) {
   const shown = (doc: LinkedDoc | null): doc is LinkedDoc =>
     doc !== null && doc.classroom_id === classroomId && (staff || !doc.is_draft);
   const primaryPageId =
@@ -290,6 +320,7 @@ function assignmentMaterials(assignment: ModuleAssignmentRow, staff: boolean, cl
     title: doc.title,
     ...(staff ? { is_draft: doc.is_draft } : {}),
     ...(type === 'PAGE' && doc.id === primaryPageId ? { primary: true } : {}),
+    url: type === 'PAGE' ? links.page(doc.id) : links.deck(doc.id),
   });
   return [
     ...(assignment.pages ?? [])
@@ -332,6 +363,7 @@ function moduleAssignmentSummary(
   assignment: ModuleAssignmentRow,
   staff: boolean,
   classroomId: string,
+  links: ClassroomLinks,
   /** STUDENT only: the assignments already in the caller's own (or team's) repository. */
   inMyRepo: ReadonlySet<string> = new Set(),
   now: Date = new Date()
@@ -346,8 +378,10 @@ function moduleAssignmentSummary(
     const inRepo = assignment.type === 'REPO' && inMyRepo.has(assignment.id);
     const released = isReleased(assignment.release_at, now);
     if (!released && !inRepo) {
+      // Scheduled work shows its title and dates only, never a link.
       return {
         ...base,
+        url: null,
         availability: 'SCHEDULED' as const,
         opens_at: assignment.release_at ?? null,
         materials: [],
@@ -355,15 +389,17 @@ function moduleAssignmentSummary(
     }
     return {
       ...base,
+      url: links.assignment({ ...assignment, quizId: assignment.quiz?.id }),
       availability:
         assignment.type === 'REPO' && !inRepo ? ('PREPARING' as const) : ('OPEN' as const),
       opens_at: null,
-      materials: assignmentMaterials(assignment, staff, classroomId),
+      materials: assignmentMaterials(assignment, staff, classroomId, links),
     };
   }
   const staffBase = {
     ...base,
-    materials: assignmentMaterials(assignment, staff, classroomId),
+    url: links.assignment({ ...assignment, quizId: assignment.quiz?.id }),
+    materials: assignmentMaterials(assignment, staff, classroomId, links),
   };
 
   const target = assignment.repository ?? assignment.quiz ?? assignment.form ?? null;
@@ -391,11 +427,13 @@ export const modulesResource: ResourceDefinition = {
     '(published, opens at `opens_at`; no materials yet), PREPARING (a released repo ' +
     'assignment not in their repository yet) or OPEN; staff also see unpublished, ' +
     'with each assignment’s target, grading fields and draft materials flagged is_draft. ' +
+    'Modules, items, assignments and materials carry `url`, where each opens in the app for ' +
+    'your role (null for a scheduled assignment). ' +
     'Returns {enabled:false} when the classroom hides modules (show_modules).',
   scope: 'read',
   roles: MEMBER,
   handler: async (vars, ctx) => {
-    const { classroomId, role } = classroomCtx(ctx);
+    const { classroomId, role, classroom } = classroomCtx(ctx);
     // The web route returns {enabled:false} for every role when the flag is off.
     if (sanitizedSettings(ctx).show_modules === false) {
       return { enabled: false, modules: [] };
@@ -440,12 +478,14 @@ export const modulesResource: ResourceDefinition = {
       );
     }
 
+    const links = classroomLinks(role, (classroom as unknown as { slug: string }).slug);
     return {
       enabled: true,
       modules: modules.map(m => ({
         id: m.id,
         title: m.title,
         slug: m.slug ?? null,
+        url: links.module(m.slug),
         description: m.description ?? null,
         position: m.position,
         ...(staff ? { is_published: m.is_published } : {}),
@@ -453,10 +493,10 @@ export const modulesResource: ResourceDefinition = {
         // listed for nobody (listForClassroom leaves them out too).
         items: m.items
           .filter(item => item.item_type !== 'QUIZ')
-          .map((item, index) => moduleItemSummary(item, index)),
+          .map((item, index) => moduleItemSummary(item, index, links)),
         assignments: (m.assignments ?? [])
           .filter(a => quizzesVisible || a.type !== 'QUIZ')
-          .map(a => moduleAssignmentSummary(a, staff, classroomId, inMyRepo, now)),
+          .map(a => moduleAssignmentSummary(a, staff, classroomId, links, inMyRepo, now)),
       })),
     };
   },
@@ -677,7 +717,8 @@ async function studentQuizExtensions(ctx: ToolContext, quizzes: QuizRow[], scale
 
 /** The quizzes resource's description; list_quizzes (tools/reads.ts) carries the same text. */
 export const QUIZZES_DESCRIPTION =
-  'AI-graded quizzes with their source material (linked pages and decks, in order). Staff ' +
+  'AI-graded quizzes with their source material (linked pages and decks, in order), each ' +
+  'with `url`, where it opens in the app for your role. Staff ' +
   '(OWNER/TEACHER/ASSISTANT) see all quizzes incl. drafts, with has_system_prompt; ' +
   "a quiz's system_prompt and rubric_prompt are in quiz_get. Students see " +
   'published quizzes (closed ones too, as CLOSED), published material and their own attempt ' +
@@ -695,10 +736,11 @@ export const QUIZZES_DESCRIPTION =
   'quizzes_enabled and a server with quizzes set up.';
 
 /** What every viewer of a quiz reads (students and staff, list and detail). */
-function quizBase(q: QuizRow, now: Date) {
+function quizBase(q: QuizRow, now: Date, links: ClassroomLinks) {
   return {
     id: q.id,
     name: q.name,
+    url: links.quiz(q.id),
     ...quizPlacement(q, now),
     question_count: q.question_count,
     max_attempts: q.max_attempts,
@@ -719,6 +761,7 @@ function quizBase(q: QuizRow, now: Date) {
       kind: doc.kind,
       id: doc.id,
       title: doc.title,
+      url: doc.kind === 'slide' ? links.deck(doc.id) : links.page(doc.id),
       is_draft: doc.is_draft,
       order: doc.order,
     })),
@@ -733,7 +776,8 @@ export const quizzesResource: ResourceDefinition = {
   scope: 'read',
   roles: QUIZ_ROLES,
   handler: async (vars, ctx) => {
-    const { classroomId, role, membership } = classroomCtx(ctx);
+    const { classroomId, role, membership, classroom } = classroomCtx(ctx);
+    const classroomSlug = (classroom as unknown as { slug: string }).slug;
 
     // Gate order mirrors the routes: access (done) → Pro tier → quizzes_enabled,
     // then the quiz runtime (below, per branch).
@@ -752,7 +796,8 @@ export const quizzesResource: ResourceDefinition = {
     // close dates, weight) is read from its assignment, as of now; a quiz in
     // no module keeps its own (as on the web).
     const now = new Date();
-    const base = (q: QuizRow) => quizBase(q, now);
+    const links = classroomLinks(role, classroomSlug);
+    const base = (q: QuizRow) => quizBase(q, now, links);
 
     if (role === 'STUDENT') {
       // A student sees quizzes where the classroom's pages show them: the same
@@ -840,7 +885,7 @@ function staffQuizFields(q: QuizRow, scale: EmojiScale) {
 export const QUIZ_DESCRIPTION =
   'One quiz with everything list_quizzes shows staff, plus its prompts: system_prompt (the ' +
   "instructor's guidance to the quiz agent) and rubric_prompt (what the questions assess, " +
-  'which quiz_update changes). Staff (OWNER/TEACHER/ASSISTANT) only, drafts included. quiz_id ' +
+  'which quiz_update changes), and its `url` in the app. Staff (OWNER/TEACHER/ASSISTANT) only, drafts included. quiz_id ' +
   'comes from list_quizzes. Requires a Pro subscription, quizzes_enabled and a server with ' +
   'quizzes set up.';
 
@@ -860,7 +905,7 @@ export const quizResource: ResourceDefinition = {
   scope: 'read',
   roles: TEACHING_TEAM,
   handler: async (vars, ctx) => {
-    const { classroomId, membership } = classroomCtx(ctx);
+    const { classroomId, membership, role, classroom } = classroomCtx(ctx);
     await assertProTier(ctx);
     if (sanitizedSettings(ctx).quizzes_enabled === false) {
       throw new ToolError(
@@ -893,7 +938,11 @@ export const quizResource: ResourceDefinition = {
     if (!quiz) throw new ToolError('not_found', `Quiz '${vars.quizId}' not found`);
     return {
       quiz: {
-        ...quizBase(quiz, new Date()),
+        ...quizBase(
+          quiz,
+          new Date(),
+          classroomLinks(role, (classroom as unknown as { slug: string }).slug)
+        ),
         ...staffQuizFields(quiz, scale),
         system_prompt: quiz.system_prompt ?? null,
         rubric_prompt: quiz.rubric_prompt ?? null,

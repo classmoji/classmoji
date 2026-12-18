@@ -82,6 +82,7 @@ import {
   type StoredSubmissionFeedback,
 } from '@classmoji/utils';
 import type { ResourceDefinition, ToolContext } from '../mcp/registry.ts';
+import { classroomLinks } from '../links.ts';
 import { emojiFor, loadQuizEmojiScale, studentQuizGradeView } from '../tools/quizGradeEmoji.ts';
 import {
   MEMBER,
@@ -225,12 +226,14 @@ export const reposResource: ResourceDefinition = {
     'feedback_place; students see published-only ' +
     'containers they have a git repo for, with their own submission status per assignment ' +
     '(grades and feedback only after release) and its `availability` (OPEN, SCHEDULED with ' +
-    '`opens_at`, or PREPARING: released, not in their repository yet).',
+    '`opens_at`, or PREPARING: released, not in their repository yet). Repos and assignments ' +
+    'carry `url`, where each opens in the app for your role (null for a scheduled assignment).',
   scope: 'read',
   roles: MEMBER,
   handler: async (_vars, ctx) => {
     const { classroomId, role, classroom } = classroomCtx(ctx);
     const staff = isStaff(role);
+    const links = classroomLinks(role, (classroom as unknown as { slug: string }).slug);
     // An assignment without its own extension price pays the classroom's.
     // tokens_per_hour stays the assignment's own value (null = follows the
     // classroom), the same as every other tool reports and assignment_update
@@ -263,6 +266,7 @@ export const reposResource: ResourceDefinition = {
           id: r.id,
           title: r.title,
           slug: r.slug ?? null,
+          url: links.repository(r.title),
           description: r.description ?? null,
           type: r.type,
           is_published: r.is_published,
@@ -281,6 +285,7 @@ export const reposResource: ResourceDefinition = {
             id: a.id,
             title: a.title,
             slug: a.slug ?? null,
+            url: links.assignment({ id: a.id, type: 'REPO' }),
             // The module the assignment lives in (see list_modules);
             // assignment_update with module_id moves it.
             module_id: a.module_id ?? null,
@@ -325,14 +330,18 @@ export const reposResource: ResourceDefinition = {
           id: r.id,
           title: r.title,
           slug: r.slug ?? null,
+          url: links.repository(r.title),
           description: r.description ?? null,
           type: r.type,
           assignments: r.assignments.map(a => {
             const mine = byAssignment.get(a.id);
+            const scheduled = !mine && !isReleased(a.release_at, now);
             return {
               id: a.id,
               title: a.title,
               slug: a.slug ?? null,
+              // Scheduled work shows its title and dates only, never a link.
+              url: scheduled ? null : links.assignment({ id: a.id, type: 'REPO' }),
               weight: a.weight,
               is_extra_credit: a.is_extra_credit ?? false,
               student_deadline: a.student_deadline ?? null,
