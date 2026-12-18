@@ -9,6 +9,7 @@
  */
 
 import type { Role } from '@classmoji/database/client';
+import { classroomUrl } from './links.ts';
 
 export interface MembershipSummary {
   classroom: string;
@@ -19,6 +20,8 @@ export interface MembershipSummary {
   roles: Role[];
   status: string;
   is_archived: boolean;
+  /** The classroom's home in the app, in the tree of the highest role held. */
+  url: string;
 }
 
 const ROLE_ORDER: readonly Role[] = ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'];
@@ -39,7 +42,7 @@ interface MembershipRow {
 
 /** Group membership rows by classroom, keeping the first-seen classroom order. */
 export function summarizeMemberships(rows: readonly MembershipRow[]): MembershipSummary[] {
-  const byClassroom = new Map<string, MembershipSummary>();
+  const byClassroom = new Map<string, Omit<MembershipSummary, 'url'> & { slug: string }>();
   for (const row of rows) {
     const existing = byClassroom.get(row.id);
     if (existing) {
@@ -53,10 +56,11 @@ export function summarizeMemberships(rows: readonly MembershipRow[]): Membership
       roles: [row.membership.role],
       status: row.status,
       is_archived: row.is_archived,
+      slug: row.slug,
     });
   }
-  return [...byClassroom.values()].map(m => {
+  return [...byClassroom.values()].map(({ slug, ...m }) => {
     const roles = [...m.roles].sort((a, b) => rank(a) - rank(b));
-    return { ...m, roles, role: roles[0] };
+    return { ...m, roles, role: roles[0], url: classroomUrl(roles[0], slug) };
   });
 }

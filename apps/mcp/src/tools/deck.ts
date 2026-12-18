@@ -105,11 +105,13 @@ import {
   mapSemanticMergeError,
   noteServiceAudit,
   ok,
+  requireClassroomCtx,
   serviceActor,
   TEACHING_TEAM,
   writeAudit,
   type SlideWithRepoRecord,
 } from './shared.ts';
+import { deckUrlsFor, revealHash, slidePositions, slidesOrigin, type DeckUrls } from '../links.ts';
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -283,6 +285,17 @@ function liveDeckHead(slide: SlideWithRepoRecord, snapshot: SnapshotResponse<'de
   };
 }
 
+/** The edited deck's view and editor, for deck_apply's answer. */
+function editedDeckLinks(slide: SlideWithRepoRecord, ctx: ToolContext) {
+  const { url, editor_url } = deckLinksFor(slide, ctx);
+  return { url, ...(editor_url !== undefined ? { editor_url } : {}) };
+}
+
+/** The deck's addresses in the slides app for this caller (links.ts `deckUrls`). */
+function deckLinksFor(slide: SlideWithRepoRecord, ctx: ToolContext): DeckUrls {
+  return deckUrlsFor(requireClassroomCtx(ctx), ctx.viewer.userId, slide);
+}
+
 // ─── Slide text previews ─────────────────────────────────────────────────────
 
 const ENTITY_MAP: Record<string, string> = {
@@ -374,10 +387,17 @@ interface DeckOutlineEntry {
   has_notes: boolean;
   /** html / svg / iframe blocks (and any block with an id): id, type, box. */
   blocks?: SlideBlockInfo[];
+  /** The slide in the deck's view (null: viewers don't see it). */
+  url?: string | null;
+  /** The slide in the editor, for a caller who may edit the deck. */
+  editor_url?: string | null;
   children?: DeckOutlineEntry[];
 }
 
-function outlineEntry(slide: DeckSlide, index: string): DeckOutlineEntry {
+/** Per-slide addresses for an outline: the slide's id to its `url` (and `editor_url`). */
+type SlideLinks = (id: string) => Pick<DeckOutlineEntry, 'url' | 'editor_url'>;
+
+function outlineEntry(slide: DeckSlide, index: string, links?: SlideLinks): DeckOutlineEntry {
   const blocks = agentBlocks(slide.html, false);
   const entry: DeckOutlineEntry = {
     id: slide.id,
@@ -386,15 +406,35 @@ function outlineEntry(slide: DeckSlide, index: string): DeckOutlineEntry {
     hidden: slideHiddenFromStudents(slide),
     has_notes: slide.notes != null && slide.notes !== '',
     ...(blocks.length > 0 ? { blocks } : {}),
+    ...(links ? links(slide.id) : {}),
   };
   if (slide.children && slide.children.length > 0) {
-    entry.children = slide.children.map((child, j) => outlineEntry(child, `${index}.${j + 1}`));
+    entry.children = slide.children.map((child, j) =>
+      outlineEntry(child, `${index}.${j + 1}`, links)
+    );
   }
   return entry;
 }
 
-function outlineSlides(slides: DeckSlide[]): DeckOutlineEntry[] {
-  return slides.map((slide, i) => outlineEntry(slide, String(i + 1)));
+function outlineSlides(slides: DeckSlide[], links?: SlideLinks): DeckOutlineEntry[] {
+  return slides.map((slide, i) => outlineEntry(slide, String(i + 1), links));
+}
+
+/**
+ * Each slide's own address on main: `url` at its position in the deck's view,
+ * and, for a caller who may edit the deck, `editor_url` at its position in
+ * the editor. The two differ once a slide is hidden (`slidePositions`).
+ */
+function slideLinksFor(deckLinks: DeckUrls, slides: DeckSlide[]): SlideLinks {
+  const positions = slidePositions(slides);
+  return id => {
+    const at = positions.get(id);
+    const view = at?.view && deckLinks.url ? `${deckLinks.url}${revealHash(at.view)}` : null;
+    if (deckLinks.editor_url === undefined) return { url: view };
+    const editor =
+      at?.editor && deckLinks.editor_url ? `${deckLinks.editor_url}${revealHash(at.editor)}` : null;
+    return { url: view, editor_url: editor };
+  };
 }
 
 /** Total slide count, stack children included. */
@@ -427,7 +467,11 @@ export const deckOutlineTool: ToolDefinition<DeckOutlineArgs> = {
     'content sha + sha_source, and pending-preview status. Start here, then fetch only the ' +
     'slides you need with deck_get (slide_ids) and edit them with deck_apply — never ' +
     "round-trip whole decks. Pass at: 'preview' to outline the pending preview instead of main. " +
-    "In a classroom with live editing, main is the live deck and sha is its version ('live:E.V').",
+    "In a classroom with live editing, main is the live deck and sha is its version ('live:E.V'). " +
+    "The deck's `url` opens it in the slides app; you also get `present_url` and " +
+    '`speaker_notes_url` (a draft: its editors only), and `editor_url` if you may edit it. On ' +
+    "main each slide has `url`, the deck opened at that slide (null for a slide students don't " +
+    'see), and for editors `editor_url`, the editor at that slide.',
   scope: 'read',
   roles: TEACHING_TEAM,
   inputSchema: {
@@ -445,6 +489,7 @@ export const deckOutlineTool: ToolDefinition<DeckOutlineArgs> = {
     const slide = await loadSlideInClassroom(args.slide_id, ctx);
     const status = await getDeckPreviewStatus(slide);
     const ref = previewReadRef(slide, args.at ?? 'main', status);
+    const deckLinks = deckLinksFor(slide, ctx);
 
     // Live editing: 'main' is the live deck, read from the collab server.
     const liveState = liveStateFor(slide.classroom);
@@ -453,12 +498,14 @@ export const deckOutlineTool: ToolDefinition<DeckOutlineArgs> = {
       const live = await readLiveDeck(liveState.env, slide, ctx.viewer);
       if ('snapshot' in live) {
         const { slide_id, ...head } = liveDeckHead(slide, live.snapshot);
+        const slides = live.snapshot.content.slides;
         return ok({
           slide_id,
           title: slide.title,
+          ...deckLinks,
           ...head,
           preview: previewPayload(status),
-          slides: outlineSlides(live.snapshot.content.slides),
+          slides: outlineSlides(slides, slideLinksFor(deckLinks, slides)),
         });
       }
       if (live.fallbackNote) fallback = { live_unavailable: true, note: live.fallbackNote };
@@ -469,6 +516,7 @@ export const deckOutlineTool: ToolDefinition<DeckOutlineArgs> = {
       return ok({
         slide_id: slide.id,
         title: slide.title,
+        ...deckLinks,
         format: 'legacy_html',
         sha: null,
         parse_error: loaded.parseError,
@@ -484,6 +532,7 @@ export const deckOutlineTool: ToolDefinition<DeckOutlineArgs> = {
     return ok({
       slide_id: slide.id,
       title: slide.title,
+      ...deckLinks,
       format: loaded.sha_source === 'deck' ? 'deck' : 'legacy_html',
       sha: loaded.sha,
       sha_source: loaded.sha_source,
@@ -494,7 +543,8 @@ export const deckOutlineTool: ToolDefinition<DeckOutlineArgs> = {
       ...(deck.codeThemeDark ? { code_theme_dark: deck.codeThemeDark } : {}),
       slide_count: countSlides(deck.slides),
       preview: previewPayload(status),
-      slides: outlineSlides(deck.slides),
+      // Per-slide links name positions on main; a preview has no view of its own.
+      slides: outlineSlides(deck.slides, ref ? undefined : slideLinksFor(deckLinks, deck.slides)),
       ...(loaded.warnings?.length ? { warnings: loaded.warnings } : {}),
       ...fallback,
     });
@@ -523,7 +573,7 @@ export const deckGetTool: ToolDefinition<DeckGetArgs> = {
     "Pass at: 'preview' to read the pending preview branch. In a classroom with live editing, " +
     "main is the live deck and sha is its version ('live:E.V', sha_source 'live'). A slide's " +
     'blocks list its html/svg/iframe blocks: svg decoded, iframe src, html src + rev (its file) ' +
-    'and source (the code of a blocks/ file).',
+    'and source (the code of a blocks/ file). The deck links are as in deck_outline.',
   scope: 'read',
   roles: TEACHING_TEAM,
   inputSchema: {
@@ -555,7 +605,7 @@ export const deckGetTool: ToolDefinition<DeckGetArgs> = {
       const live = await readLiveDeck(liveState.env, slide, ctx.viewer);
       if ('snapshot' in live) {
         const payload = selectSlides(
-          liveDeckHead(slide, live.snapshot),
+          { ...liveDeckHead(slide, live.snapshot), ...deckLinksFor(slide, ctx) },
           live.snapshot.content,
           args.slide_ids
         );
@@ -569,6 +619,7 @@ export const deckGetTool: ToolDefinition<DeckGetArgs> = {
     if ('parseError' in loaded) {
       return ok({
         slide_id: slide.id,
+        ...deckLinksFor(slide, ctx),
         format: 'legacy_html',
         sha: null,
         parse_error: loaded.parseError,
@@ -580,6 +631,7 @@ export const deckGetTool: ToolDefinition<DeckGetArgs> = {
     const { deck } = loaded;
     const base = {
       slide_id: slide.id,
+      ...deckLinksFor(slide, ctx),
       format: loaded.sha_source === 'deck' ? 'deck' : 'legacy_html',
       sha: loaded.sha,
       sha_source: loaded.sha_source,
@@ -768,6 +820,7 @@ async function applyDeckLive(
 
   return ok({
     success: true,
+    ...editedDeckLinks(slide, ctx),
     new_sha: liveSha(epoch, version),
     sha_source: 'live',
     version,
@@ -790,11 +843,9 @@ async function applyDeckLive(
  * local slides app. Null in production without SLIDES_URL (no link then).
  */
 function deckPreviewUrl(slide: SlideWithRepoRecord): string | null {
-  const base =
-    process.env.SLIDES_URL?.trim() ||
-    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:6500');
+  const base = slidesOrigin();
   if (!base) return null;
-  return `${base.replace(/\/+$/, '')}/${encodeURIComponent(slide.id)}?preview=1`;
+  return `${base}/${encodeURIComponent(slide.id)}?preview=1`;
 }
 
 export const deckApplyTool: ToolDefinition<DeckApplyArgs> = {
@@ -1082,6 +1133,7 @@ async function applyDeckEdits(args: DeckApplyArgs, ctx: ToolContext): Promise<To
   const previewUrl = committedTo === 'preview' ? deckPreviewUrl(slide) : null;
   return ok({
     success: true,
+    ...editedDeckLinks(slide, ctx),
     new_sha: saved.sha,
     // deck.json now exists on the written branch — future applies key on it.
     sha_source: 'deck',

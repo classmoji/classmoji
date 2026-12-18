@@ -35,6 +35,7 @@ import { canonicalTimeZone, scopeGitlabId } from '@classmoji/utils';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { z } from 'zod';
 import { WEBAPP_URL } from '../config.ts';
+import { classroomUrl } from '../links.ts';
 import { creatorActor, noteServiceAudit } from '../mcp/audit.ts';
 import { ToolError, type ToolErrorKind } from '../mcp/errors.ts';
 import { giveBack, tryConsume, type RateLimitConfig } from '../mcp/rateLimit.ts';
@@ -635,7 +636,8 @@ async function classroomAnswer(classroomId: string) {
     slug: row.slug,
     provider: row.git_organization?.provider ?? null,
     status: row.status,
-    url: `${WEBAPP_URL}/admin/${row.slug}/dashboard`,
+    // The creator is its owner.
+    url: classroomUrl('OWNER', row.slug),
   };
 }
 

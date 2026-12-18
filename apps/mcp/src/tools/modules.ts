@@ -57,6 +57,7 @@ import type { ServiceAudit } from '@classmoji/services/audit';
 import { z } from 'zod';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
+import { linksFor } from '../links.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
 import { assertProTier } from '../authz/proTier.ts';
 import {
@@ -141,6 +142,7 @@ export const moduleCreateTool: ToolDefinition<ModuleCreateArgs> = {
           title: module.title,
           slug: module.slug,
           is_published: module.is_published,
+          url: linksFor(ctx).module(module.slug),
         },
       });
     } catch (error) {
@@ -183,7 +185,12 @@ export const moduleUpdateTool: ToolDefinition<ModuleUpdateArgs> = {
 
       return ok({
         success: true,
-        module: { id: module.id, title: module.title, description: module.description },
+        module: {
+          id: module.id,
+          title: module.title,
+          description: module.description,
+          url: linksFor(ctx).module((module as { slug?: string | null }).slug),
+        },
       });
     } catch (error) {
       translateModuleError(error);
@@ -225,7 +232,12 @@ export const modulePublishTool: ToolDefinition<ModulePublishArgs> = {
 
       return ok({
         success: true,
-        module: { id: module.id, title: module.title, is_published: module.is_published },
+        module: {
+          id: module.id,
+          title: module.title,
+          is_published: module.is_published,
+          url: linksFor(ctx).module((module as { slug?: string | null }).slug),
+        },
       });
     } catch (error) {
       translateModuleError(error);

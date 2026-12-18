@@ -34,6 +34,8 @@ describe('summarizeMemberships', () => {
         roles: ['OWNER', 'ASSISTANT', 'STUDENT'],
         status: 'ACTIVE',
         is_archived: false,
+        // The home of the highest role held: the owner's dashboard.
+        url: 'http://localhost:3000/admin/c1/dashboard',
       },
       {
         classroom: 'org/c2',
@@ -42,6 +44,8 @@ describe('summarizeMemberships', () => {
         roles: ['STUDENT'],
         status: 'ACTIVE',
         is_archived: false,
+        // A student's classroom index (it opens the class's landing page).
+        url: 'http://localhost:3000/student/c2',
       },
     ]);
   });

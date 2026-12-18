@@ -18,7 +18,8 @@ export const whoamiTool: ToolDefinition<Record<string, never>> = {
   title: 'Who am I',
   description:
     'Returns the authenticated user (id, login, name), the scopes granted to this token, their ' +
-    'classrooms (one entry per classroom, every role held there in `roles`), and ' +
+    'classrooms (one entry per classroom, every role held there in `roles`, and `url`, its home ' +
+    'in the app), and ' +
     'role-tailored example questions to offer the user. my_classrooms returns the same ' +
     'identity and classrooms without the example questions. Classrooms are addressed as ' +
     "'org/slug' — use those references with other tools.",

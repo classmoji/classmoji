@@ -159,6 +159,13 @@ type Payload = {
 
 const URI = new URL('classmoji://org/w26/modules');
 
+// Links (links.ts) on the test defaults: WEBAPP_URL and SLIDES_URL unset.
+const WEBAPP = 'http://localhost:3000';
+const SLIDES = 'http://localhost:6500';
+const PREFIX = { OWNER: 'admin', TEACHER: 'teacher', ASSISTANT: 'assistant', STUDENT: 'student' };
+const OWNER_BASE = `${WEBAPP}/admin/w26`;
+const STUDENT_BASE = `${WEBAPP}/student/w26`;
+
 const read = async (role: Role) =>
   (await modulesResource.handler({ org: 'org', slug: 'w26' }, ctxAs(role), URI)) as Payload;
 
@@ -183,6 +190,7 @@ describe('modules read — assignments', () => {
       id: 'a-lab',
       title: 'Starterpack: Getting started with Vite',
       type: 'REPO',
+      url: `${OWNER_BASE}/assignments/a-lab`,
       target_id: 'repo-1',
       target_title: 'starterpack',
       submission_mode: 'REPO',
@@ -198,6 +206,7 @@ describe('modules read — assignments', () => {
       id: 'a-quiz',
       title: 'React quiz',
       type: 'QUIZ',
+      url: `${OWNER_BASE}/assignments/a-quiz`,
       target_id: 'q1',
       target_title: 'React basics',
       weight: 100,
@@ -210,6 +219,7 @@ describe('modules read — assignments', () => {
       id: 'a-form',
       title: 'Team preferences',
       type: 'FORM',
+      url: `${OWNER_BASE}/assignments/a-form`,
       target_id: 'f1',
       target_title: 'Team prefs form',
       weight: 100,
@@ -277,6 +287,7 @@ describe('modules read — assignments', () => {
         title: 'Starterpack: Getting started with Vite',
         type: 'REPO',
         student_deadline: DEADLINE,
+        url: `${STUDENT_BASE}/assignments/a-lab`,
         availability: 'OPEN',
         opens_at: null,
         materials: [],
@@ -286,6 +297,7 @@ describe('modules read — assignments', () => {
         title: 'React quiz',
         type: 'QUIZ',
         student_deadline: DEADLINE,
+        url: `${STUDENT_BASE}/assignments/a-quiz`,
         availability: 'OPEN',
         opens_at: null,
         materials: [],
@@ -295,6 +307,7 @@ describe('modules read — assignments', () => {
         title: 'Team preferences',
         type: 'FORM',
         student_deadline: DEADLINE,
+        url: `${STUDENT_BASE}/assignments/a-form`,
         availability: 'OPEN',
         opens_at: null,
         materials: [],
@@ -326,13 +339,21 @@ describe('modules read — assignments', () => {
   it('leaves the content items as they were, legacy REPOSITORY rows included', async () => {
     const payload = await read('OWNER');
     expect(payload.modules[0].items).toEqual([
-      { id: 'i-page', type: 'PAGE', position: 0, target_id: 'p1', title: 'Intro' },
+      {
+        id: 'i-page',
+        type: 'PAGE',
+        position: 0,
+        target_id: 'p1',
+        title: 'Intro',
+        url: `${OWNER_BASE}/pages/p1`,
+      },
       {
         id: 'i-legacy',
         type: 'REPOSITORY',
         position: 1,
         target_id: 'repo-1',
         title: 'starterpack',
+        url: `${OWNER_BASE}/repos/starterpack`,
       },
     ]);
   });
@@ -376,8 +397,14 @@ describe('modules read — linked pages and decks', () => {
     const [lab] = (await read('STUDENT')).modules[0].assignments;
 
     expect(lab.materials).toEqual([
-      { type: 'PAGE', id: 'p-spec', title: 'Lab spec', primary: true },
-      { type: 'SLIDE', id: 's-lec', title: 'Lecture 3' },
+      {
+        type: 'PAGE',
+        id: 'p-spec',
+        title: 'Lab spec',
+        primary: true,
+        url: `${STUDENT_BASE}/pages/p-spec`,
+      },
+      { type: 'SLIDE', id: 's-lec', title: 'Lecture 3', url: `${SLIDES}/s-lec` },
     ]);
     const text = JSON.stringify(lab);
     for (const leak of ['UNRELEASED', 'is_draft', 'private/path']) {
@@ -388,11 +415,31 @@ describe('modules read — linked pages and decks', () => {
   it('gives staff every one, each flagged whether it is a draft', async () => {
     for (const role of ['OWNER', 'TEACHER', 'ASSISTANT'] as const) {
       const [lab] = (await read(role)).modules[0].assignments;
+      const pages = `${WEBAPP}/${PREFIX[role]}/w26/pages`;
       expect(lab.materials, role).toEqual([
-        { type: 'PAGE', id: 'p-spec', title: 'Lab spec', is_draft: false, primary: true },
-        { type: 'PAGE', id: 'p-draft', title: 'UNRELEASED solutions', is_draft: true },
-        { type: 'SLIDE', id: 's-lec', title: 'Lecture 3', is_draft: false },
-        { type: 'SLIDE', id: 's-draft', title: 'UNRELEASED deck', is_draft: true },
+        {
+          type: 'PAGE',
+          id: 'p-spec',
+          title: 'Lab spec',
+          is_draft: false,
+          primary: true,
+          url: `${pages}/p-spec`,
+        },
+        {
+          type: 'PAGE',
+          id: 'p-draft',
+          title: 'UNRELEASED solutions',
+          is_draft: true,
+          url: `${pages}/p-draft`,
+        },
+        { type: 'SLIDE', id: 's-lec', title: 'Lecture 3', is_draft: false, url: `${SLIDES}/s-lec` },
+        {
+          type: 'SLIDE',
+          id: 's-draft',
+          title: 'UNRELEASED deck',
+          is_draft: true,
+          url: `${SLIDES}/s-draft`,
+        },
       ]);
     }
   });
@@ -426,8 +473,21 @@ describe('modules read — linked pages and decks', () => {
     // assignment page itself resolves to (draft-inclusive, no fallthrough).
     const [ownerLab] = (await read('OWNER')).modules[0].assignments;
     expect(ownerLab.materials).toEqual([
-      { type: 'PAGE', id: 'p-draft-first', title: 'Draft, linked first', is_draft: true, primary: true },
-      { type: 'PAGE', id: 'p-pub-second', title: 'Published, linked second', is_draft: false },
+      {
+        type: 'PAGE',
+        id: 'p-draft-first',
+        title: 'Draft, linked first',
+        is_draft: true,
+        primary: true,
+        url: `${OWNER_BASE}/pages/p-draft-first`,
+      },
+      {
+        type: 'PAGE',
+        id: 'p-pub-second',
+        title: 'Published, linked second',
+        is_draft: false,
+        url: `${OWNER_BASE}/pages/p-pub-second`,
+      },
     ]);
     // A student's own materials list never includes a draft page at all, so
     // nothing in it can carry `primary` — never the draft itself, and never
@@ -479,9 +539,24 @@ describe('modules read — what has not reached the student yet', () => {
     const { assignments } = (await read('STUDENT')).modules[0];
 
     for (const a of assignments) {
-      expect(a, a.id).toMatchObject({ availability: 'SCHEDULED', opens_at: LATER, materials: [] });
+      // Never a link: `url` is there, and null.
+      expect(a, a.id).toMatchObject({
+        availability: 'SCHEDULED',
+        opens_at: LATER,
+        materials: [],
+        url: null,
+      });
       expect(Object.keys(a).sort(), a.id).toEqual(
-        ['availability', 'id', 'materials', 'opens_at', 'student_deadline', 'title', 'type'].sort()
+        [
+          'availability',
+          'id',
+          'materials',
+          'opens_at',
+          'student_deadline',
+          'title',
+          'type',
+          'url',
+        ].sort()
       );
     }
     expect(JSON.stringify(assignments)).not.toContain('p-spec');
@@ -495,7 +570,13 @@ describe('modules read — what has not reached the student yet', () => {
 
     expect(lab).toMatchObject({ availability: 'OPEN', opens_at: null });
     expect(lab.materials).toEqual([
-      { type: 'PAGE', id: 'p-spec', title: 'Lab spec', primary: true },
+      {
+        type: 'PAGE',
+        id: 'p-spec',
+        title: 'Lab spec',
+        primary: true,
+        url: `${STUDENT_BASE}/pages/p-spec`,
+      },
     ]);
   });
 

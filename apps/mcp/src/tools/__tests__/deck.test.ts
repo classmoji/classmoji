@@ -375,6 +375,42 @@ describe('deck_outline', () => {
     expect(mocks.loadDeck.mock.calls[0][1]).toMatchObject({ skipCache: true });
   });
 
+  it('links the deck and each slide: view hashes skip hidden slides, editor hashes keep them', async () => {
+    const base = `http://localhost:6500/${SLIDE_ID}`;
+    const payload = parse(
+      await deckOutlineTool.handler({ classroom: 'org/x', slide_id: SLIDE_ID }, CTX)
+    );
+
+    expect(payload).toMatchObject({
+      url: base,
+      editor_url: `${base}?mode=edit`,
+      present_url: `${base}/present`,
+      speaker_notes_url: `${base}/speaker`,
+    });
+    const [first, second, stack] = payload.slides;
+    expect(first).toMatchObject({ url: `${base}#/0`, editor_url: `${base}?mode=edit#/0` });
+    expect(second).toMatchObject({ url: null, editor_url: `${base}?mode=edit#/1` });
+    expect(stack).toMatchObject({ url: `${base}#/1`, editor_url: `${base}?mode=edit#/2` });
+    expect(stack.children[0]).toMatchObject({
+      url: `${base}#/1`,
+      editor_url: `${base}?mode=edit#/2`,
+    });
+    expect(stack.children[1]).toMatchObject({
+      url: `${base}#/1/1`,
+      editor_url: `${base}?mode=edit#/2/1`,
+    });
+  });
+
+  it('a preview read links the deck but not each slide', async () => {
+    mocks.getDeckPreviewStatus.mockResolvedValue({ exists: true, commits_ahead: 1 });
+    const payload = parse(
+      await deckOutlineTool.handler({ classroom: 'org/x', slide_id: SLIDE_ID, at: 'preview' }, CTX)
+    );
+    expect(payload.url).toBe(`http://localhost:6500/${SLIDE_ID}`);
+    expect(payload.slides[0].url).toBeUndefined();
+    expect(payload.slides[0].editor_url).toBeUndefined();
+  });
+
   it("reports a slide hidden with reveal.js's data-visibility as hidden (#1125)", async () => {
     mocks.loadDeck.mockResolvedValue(
       loadedDeck({
