@@ -215,7 +215,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
 
       <div className="flex flex-col gap-4">
         {assignmentRows.length === 0 && (
-          <div className="cm-banner cm-banner-amber rounded-xl px-4 py-3 text-sm">
+          <div className="cm-banner cm-banner-amber rounded-xl! px-4! py-3! text-sm!">
             No assignment submits through this {terms.repo} yet, so pushes to it are recorded but
             count as nothing. Add a REPO assignment pointing at it to start collecting submissions.
           </div>

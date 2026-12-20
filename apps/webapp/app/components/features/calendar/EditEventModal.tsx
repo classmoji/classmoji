@@ -602,7 +602,7 @@ const EditEventModal = ({
 
               <InlineRow icon={IconLink}>
                 {isRecurringOccurrence && (
-                  <div className="cm-banner cm-banner-amber items-start gap-2 rounded-lg px-3 py-2 text-xs mb-2">
+                  <div className="cm-banner cm-banner-amber items-start! gap-2! rounded-lg! px-3! py-2! text-xs! mb-2">
                     <IconInfoCircle size={14} className="shrink-0 mt-0.5" />
                     <div>
                       Resource links are specific to this occurrence. They won&apos;t affect other

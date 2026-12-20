@@ -381,7 +381,7 @@ const AddEventModal = ({
 
               <InlineRow icon={IconLink}>
                 {isRecurring ? (
-                  <div className="cm-banner cm-banner-amber items-start gap-2 rounded-lg px-3 py-2 text-xs">
+                  <div className="cm-banner cm-banner-amber items-start! gap-2! rounded-lg! px-3! py-2! text-xs!">
                     <IconInfoCircle size={14} className="shrink-0 mt-0.5" />
                     <div>
                       For recurring events, link resources to individual dates after creation.

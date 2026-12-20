@@ -90,10 +90,10 @@
   --ink-ghost: #d1d5dc;
   --ink-ghost-hover: #99a1af;
 
-  /* Same icon-button hover fill as --panel-hover (the two had drifted to
-     separate, imperceptibly-close values picked by different authors) —
-     --nav-hover is the name components outside a panel reach for. */
-  --nav-hover: var(--panel-hover);
+  /* Its own value in light mode, not --panel-hover (#f7f9fd): this one also
+     fills static tracks, badges and inactive tabs on white, where the
+     fainter panel hover reads as nothing. Dark mode aliases --panel-hover. */
+  --nav-hover: #eef1f8;
   /* Sidebar item hover. --nav-hover is ~3% off the white sidebar and reads as
      no hover at all. A translucent ink wash instead sits on whatever --sidebar
      is, so it stays visible under the background presets and glass mode. */
