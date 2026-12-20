@@ -10,7 +10,6 @@ import type { GraderRepositoryAssignment } from './EmojiGradeOptions';
 
 interface SubmissionGradeCellGrade {
   emoji: string;
-  [key: string]: unknown;
 }
 
 /** The submission fields this cell itself reads; a caller's own, wider row

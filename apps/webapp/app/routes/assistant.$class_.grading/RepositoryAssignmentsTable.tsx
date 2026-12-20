@@ -18,6 +18,8 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconBrandGithub,
+  IconCircleDot,
+  IconExternalLink,
   IconAlertTriangle,
   IconUserCircle,
 } from '@tabler/icons-react';
@@ -27,10 +29,6 @@ import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import { withNavFrom } from '~/utils/navFrom';
-import {
-  IssueFeedbackIcon,
-  SubmissionFeedbackButton,
-} from '~/components/features/assignments/SubmissionFeedback';
 import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import type { StaffFeedbackView } from '~/utils/submissionFeedback';
 import {
@@ -40,20 +38,12 @@ import {
   type EligibleStudent,
 } from '~/components/features/analytics';
 import dayjs from 'dayjs';
-import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import useStore from '~/store';
-import {
-  EmojiGrader,
-  SearchInput,
-  SegmentedControl,
-  UserThumbnailView,
-  PageTitle,
-} from '~/components';
-import GradeBadges from '~/components/features/grading/GradeBadges';
-import RegradeRequestedButton from '~/components/features/grading/RegradeRequestedButton';
-import RegradeAdjustedGrade from '~/components/features/grading/RegradeAdjustedGrade';
+import { SearchInput, SegmentedControl, UserThumbnailView, PageTitle, TextLink } from '~/components';
+import SubmissionGradeCell from '~/components/features/grading/SubmissionGradeCell';
+import SubmissionFeedbackCell from '~/components/features/grading/SubmissionFeedbackCell';
 import type { RegradeSummary } from '@classmoji/services';
-import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
+import { LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
 import GradingStatsRow, { type ClassGradeSummary } from './GradingStatsRow';
 import GradingStatsDrawer from './GradingStatsDrawer';
@@ -713,21 +703,48 @@ const RepositoryAssignmentsTable = ({
           cacheEntry?.status === 'ready' && cacheEntry.data.snapshot
             ? hasAnomalies(cacheEntry.data.snapshot, cacheEntry.data.deadline)
             : false;
+        const issueNumber = record.provider_issue_number;
+        // Same inline fold as the per-assignment roster's own Repo column
+        // (SubmissionsTable): the issue number sits beside the repo name,
+        // not in a column of its own.
         const main = (
-          // Opens the actual repo, not the repository template.
-          <a
-            href={web.repo(record.git_repo.name)}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1.5 min-w-0 max-w-full text-ink-1 hover:underline underline-offset-2"
-          >
-            {web.isGitLab ? (
-              <GitlabLogo size={14} className="shrink-0" />
-            ) : (
-              <IconBrandGithub size={14} className="shrink-0 text-ink-0" />
+          <div className="flex items-center gap-1 min-w-0">
+            <TextLink
+              href={web.repo(record.git_repo.name)}
+              target="_blank"
+              rel="noreferrer"
+              important
+              className="inline-flex items-center gap-1.5 min-w-0"
+            >
+              {web.isGitLab ? (
+                <GitlabLogo size={14} />
+              ) : (
+                <IconBrandGithub size={14} className="shrink-0 text-ink-0" />
+              )}
+              <span className="truncate">{record.git_repo.name}</span>
+            </TextLink>
+            {issueNumber != null && (
+              <span className="inline-flex shrink-0 items-center gap-1">
+                <span className="text-ink-3">·</span>
+                <IconCircleDot
+                  size={13}
+                  strokeWidth={2.5}
+                  className="shrink-0 text-ink-1"
+                  aria-hidden
+                />
+                <TextLink
+                  href={web.issue(record.git_repo.name, issueNumber)}
+                  target="_blank"
+                  rel="noreferrer"
+                  important
+                  className="inline-flex items-center gap-1 tabular-nums"
+                >
+                  #{issueNumber}
+                  <IconExternalLink size={12} className="shrink-0 text-ink-4" aria-hidden />
+                </TextLink>
+              </span>
             )}
-            <span className="truncate">{record.git_repo.name}</span>
-          </a>
+          </div>
         );
         const extra = classSlug && (
           <div className="flex items-center gap-1.5">
@@ -761,28 +778,6 @@ const RepositoryAssignmentsTable = ({
           </div>
         );
       },
-    },
-    {
-      title: 'Issue',
-      key: 'issue',
-      render: (_: unknown, record: RepoAssignment) => (
-        <CenteredCell
-          main={
-            record.provider_issue_number == null ? (
-              <span className="text-ink-3">—</span>
-            ) : (
-              <a
-                href={web.issue(record.git_repo.name, record.provider_issue_number)}
-                target="_blank"
-                rel="noreferrer"
-                className="text-ink-1 hover:underline underline-offset-2 tabular-nums"
-              >
-                #{record.provider_issue_number}
-              </a>
-            )
-          }
-        />
-      ),
     },
     {
       // Same submitted/not submitted pill a student sees on their own
@@ -854,103 +849,45 @@ const RepositoryAssignmentsTable = ({
     {
       title: 'Grade',
       key: 'grades',
-      dataIndex: ['grades'],
-      render: (grades: GradeEntry[], record: RepoAssignment) => {
-        const grader = {
-          id: record.id,
-          assignment_id: record.assignment_id,
-          studentId: record.git_repo.student_id ?? undefined,
-          grades: record.grades,
-          repository: record.git_repo,
-        };
-        const isGraded = Boolean(grades && grades.length > 0);
-        const hasLateHours = (record.num_late_hours ?? 0) > 0;
-        const isExcused = Boolean(record.is_late_override);
-        // Counts against the grade only while not waived — same condition the Late column's shield button reads.
-        const finalGrade =
-          hasLateHours && !isExcused && isGraded
-            ? applyLatePenalty(
-                calculateNumericGrade(
-                  grades.map(g => g.emoji),
-                  emojiMappings as Record<string, number>
-                ),
-                {
-                  id: record.id,
-                  num_late_hours: record.num_late_hours,
-                  is_late_override: record.is_late_override,
-                  assignment: { weight: 0 },
-                },
-                { late_penalty_points_per_hour: latePenaltyPointsPerHour }
-              )
-            : null;
-        const countedEmoji =
-          finalGrade !== null
-            ? gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)
-            : null;
+      render: (_: unknown, record: RepoAssignment) => {
         const owner = resolveOwner(record.git_repo);
         const name = owner?.name || owner?.login || record.git_repo.name;
-        // Same In Classmoji/on-the-issue split as the per-assignment roster's
-        // Grade column: an icon only, beside the grade, no second column.
-        const feedback =
-          record.assignment.feedback_place === 'IN_APP' && record.staff_feedback ? (
-            <SubmissionFeedbackButton
-              submissionId={record.id}
-              name={name}
-              feedback={record.staff_feedback}
-              editable={canWriteFeedback}
-            />
-          ) : record.assignment.feedback_place === 'ISSUE' &&
-            record.provider_issue_number != null ? (
-            <IssueFeedbackIcon
-              href={web.issue(record.git_repo.name, record.provider_issue_number)}
-              ariaLabel={`Feedback on ${web.terms.issue} #${record.provider_issue_number}`}
-            />
-          ) : null;
-        // Graded: the badges themselves are the re-grade trigger.
-        const newGrade = (
-          <>
-            <GradeBadges
-              grades={grades}
-              emojiMappings={emojiMappings as Record<string, unknown>}
-              showGraderTooltip={false}
-              repositoryAssignment={grader}
-              regradeOpen={record.regrade?.status === 'IN_REVIEW'}
-            />
-            {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
-          </>
-        );
-        const main = (
-          <div className="flex items-center gap-1">
-            <div className="flex items-center gap-1.5">
-              {!isGraded ? (
-                <EmojiGrader
-                  repositoryAssignment={grader}
-                  emojiMappings={emojiMappings as Record<string, unknown>}
-                />
-              ) : record.regrade?.status === 'APPROVED' ? (
-                <RegradeAdjustedGrade
-                  previousGrade={record.regrade.previous_grade}
-                  currentEmojis={grades.map(g => g.emoji)}
-                >
-                  {newGrade}
-                </RegradeAdjustedGrade>
-              ) : (
-                newGrade
-              )}
-            </div>
-            {feedback && <span className="inline-flex shrink-0">{feedback}</span>}
-          </div>
-        );
-        const extra = record.regrade && (
-          <RegradeRequestedButton
-            submissionId={record.id}
-            open={record.regrade.status === 'IN_REVIEW'}
+        return (
+          <SubmissionGradeCell
+            submission={record}
+            repositoryAssignment={{
+              id: record.id,
+              assignment_id: record.assignment_id,
+              studentId: record.git_repo.student_id ?? undefined,
+              grades: record.grades,
+              repository: record.git_repo,
+            }}
             name={name}
             assignmentTitle={record.assignment.title}
             emojiMappings={emojiMappings as Record<string, unknown>}
+            latePenaltyPointsPerHour={latePenaltyPointsPerHour}
           />
         );
-        return <CenteredCell main={main} extra={extra} />;
+      },
+    },
+    {
+      title: 'Feedback',
+      key: 'feedback',
+      render: (_: unknown, record: RepoAssignment) => {
+        const owner = resolveOwner(record.git_repo);
+        const name = owner?.name || owner?.login || record.git_repo.name;
+        return (
+          <SubmissionFeedbackCell
+            submissionId={record.id}
+            name={name}
+            feedbackPlace={record.assignment.feedback_place}
+            staffFeedback={record.staff_feedback}
+            providerIssueNumber={record.provider_issue_number}
+            issueHref={web.issue(record.git_repo.name, record.provider_issue_number ?? 0)}
+            issueTerm={web.terms.issue}
+            editable={canWriteFeedback}
+          />
+        );
       },
     },
     {
