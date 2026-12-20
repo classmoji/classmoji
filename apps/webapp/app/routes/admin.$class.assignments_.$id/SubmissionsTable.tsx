@@ -658,7 +658,9 @@ const SubmissionsTable = ({
         return (
           <SubmissionGradeCell
             submission={s}
-            repositoryAssignment={s as Parameters<typeof SubmissionGradeCell>[0]['repositoryAssignment']}
+            repositoryAssignment={
+              s as Parameters<typeof SubmissionGradeCell>[0]['repositoryAssignment']
+            }
             name={name}
             emojiMappings={emojiMappings}
             latePenaltyPointsPerHour={latePenaltyPointsPerHour}

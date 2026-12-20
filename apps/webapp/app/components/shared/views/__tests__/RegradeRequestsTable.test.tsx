@@ -227,14 +227,26 @@ describe('RegradeRequestsTable, staff', () => {
     expect(html).not.toContain('emoji-grade-trigger');
   });
 
-  it('keeps the repo row: its title, the picker and Resolve', () => {
+  it('keeps the repo row: its title, the Grade cell and Resolve', () => {
     const html = render([repoRow()], '/admin/cs1/regrade-requests');
     const flat = text(html);
 
     expect(flat).toContain('Linked lists');
-    expect(html).toContain('emoji-grade-trigger');
+    // Already graded, with an open regrade request (this row IS one): the
+    // open-regrade grading gate's own tooltip shows in place of an editable
+    // picker (SubmissionGradeCell → GradeBadges → EmojisDisplay).
+    expect(html).toContain('emoji-grade-open-regrade-tooltip');
     expect(flat).toContain('Resolve');
     expect(html).not.toContain('regrade-quiz-view');
+  });
+
+  it('shows the editable grader on an ungraded repo row', () => {
+    const html = render(
+      [{ ...repoRow(), git_repo_assignment: { ...repoRow().git_repo_assignment!, grades: [] } }],
+      '/admin/cs1/regrade-requests'
+    );
+    expect(html).toContain('emoji-grade-trigger');
+    expect(html).not.toContain('emoji-grade-open-regrade-tooltip');
   });
 });
 

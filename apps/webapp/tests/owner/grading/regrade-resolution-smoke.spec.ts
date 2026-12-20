@@ -137,12 +137,10 @@ test.describe('Regrade resolution smoke — grading queue parity', () => {
     const later = new Date(Date.now() - 60 * 60 * 1000);
     await seedAssignmentGradeAt(setup.gitRepoAssignmentId, '⭐', ta.id, earlier);
     await seedAssignmentGradeAt(setup.gitRepoAssignmentId, '🟡', otherGrader.id, later);
-    await seedRegradeRequest(
-      setup.gitRepoAssignmentId,
-      setup.classroomId,
-      setup.studentId,
-      ['⭐', '🟡']
-    );
+    await seedRegradeRequest(setup.gitRepoAssignmentId, setup.classroomId, setup.studentId, [
+      '⭐',
+      '🟡',
+    ]);
 
     try {
       await openResolveDrawerFromQueue(page, testOrg, `${setup.title}-repo`);
@@ -158,19 +156,14 @@ test.describe('Regrade resolution smoke — grading queue parity', () => {
     }
   });
 
-  test('case 10a: the row\'s grade badge shows the open-regrade refusal tooltip, no popover', async ({
+  test("case 10a: the row's grade badge shows the open-regrade refusal tooltip, no popover", async ({
     authenticatedPage: page,
     testOrg,
   }) => {
     const setup = await seedSubmission('qa-queue-regrade-case10a');
     const owner = await getUserByLogin('ksalesin');
     await seedAssignmentGrade(setup.gitRepoAssignmentId, '⭐', owner.id);
-    await seedRegradeRequest(
-      setup.gitRepoAssignmentId,
-      setup.classroomId,
-      setup.studentId,
-      ['⭐']
-    );
+    await seedRegradeRequest(setup.gitRepoAssignmentId, setup.classroomId, setup.studentId, ['⭐']);
 
     try {
       await page.goto(GRADING_QUEUE_PATH(testOrg));
@@ -197,12 +190,7 @@ test.describe('Regrade resolution smoke — grading queue parity', () => {
     const setup = await seedSubmission('qa-queue-regrade-case15');
     const owner = await getUserByLogin('ksalesin');
     await seedAssignmentGrade(setup.gitRepoAssignmentId, '⭐', owner.id);
-    await seedRegradeRequest(
-      setup.gitRepoAssignmentId,
-      setup.classroomId,
-      setup.studentId,
-      ['⭐']
-    );
+    await seedRegradeRequest(setup.gitRepoAssignmentId, setup.classroomId, setup.studentId, ['⭐']);
 
     try {
       await openResolveDrawerFromQueue(page, testOrg, `${setup.title}-repo`);

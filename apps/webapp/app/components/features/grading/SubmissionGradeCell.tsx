@@ -1,5 +1,4 @@
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
-import type { RegradeSummary } from '@classmoji/services';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import EmojiGrader from './EmojiGrader';
 import GradeBadges from './GradeBadges';
@@ -12,6 +11,16 @@ interface SubmissionGradeCellGrade {
   emoji: string;
 }
 
+/** Only the fields this cell itself reads off a regrade request
+ * (`RegradeSummary`'s own shape, widened or narrowed as a caller's own row
+ * shapes it — the regrade/resubmit tab's row IS the request, so it builds
+ * this straight off its own fields rather than a separately-fetched
+ * `RegradeSummary`). */
+interface SubmissionGradeCellRegrade {
+  status: string;
+  previous_grade: string[];
+}
+
 /** The submission fields this cell itself reads; a caller's own, wider row
  * shape satisfies this structurally. */
 export interface SubmissionGradeCellSubmission {
@@ -20,7 +29,7 @@ export interface SubmissionGradeCellSubmission {
   num_late_hours?: number;
   is_late_override?: boolean;
   /** The submission's latest regrade request, open or already resolved, if any. */
-  regrade?: RegradeSummary | null;
+  regrade?: SubmissionGradeCellRegrade | null;
 }
 
 export interface SubmissionGradeCellProps {
@@ -37,6 +46,15 @@ export interface SubmissionGradeCellProps {
   emojiMappings: Record<string, unknown>;
   /** Points docked per hour late, for the counted-grade gap shown beside a late grade. */
   latePenaltyPointsPerHour: number;
+  /**
+   * The regrade drawer's own "Resolve regrade" / "Regrade resolved" caption
+   * (`CenteredCell`'s `extra`). On by default. Off on the regrade/resubmit
+   * tab's own repo rows: there, the row already IS that regrade request —
+   * its Status column and its Actions column's own one-click Resolve cover
+   * the same ground, so the caption would only repeat it and open a second,
+   * fuller way to do the same thing.
+   */
+  showRegradeCaption?: boolean;
 }
 
 /**
@@ -58,6 +76,7 @@ const SubmissionGradeCell = ({
   assignmentTitle,
   emojiMappings,
   latePenaltyPointsPerHour,
+  showRegradeCaption = true,
 }: SubmissionGradeCellProps) => {
   const grades = submission.grades ?? [];
   const isGraded = grades.length > 0;
@@ -113,7 +132,7 @@ const SubmissionGradeCell = ({
     </div>
   );
 
-  const extra = submission.regrade && (
+  const extra = showRegradeCaption && submission.regrade && (
     <RegradeRequestedButton
       submissionId={submission.id}
       open={submission.regrade.status === 'IN_REVIEW'}

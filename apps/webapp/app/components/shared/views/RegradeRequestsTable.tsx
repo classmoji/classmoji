@@ -5,10 +5,10 @@ import dayjs from 'dayjs';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { IconCheck, IconEye } from '@tabler/icons-react';
 import { useGitContext } from '~/hooks/useGitWeb';
+import { gitWeb } from '~/utils/gitWeb';
 import { useGlobalFetcher, useRole, useProportionalTable } from '~/hooks';
 import { pickActiveColumns } from '~/utils/proportionalColumns';
 import Emoji from '~/components/ui/display/Emoji';
-import EmojiGrader from '~/components/features/grading/EmojiGrader';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import { ROW_ACTION_COLOR_CLASSES } from '~/components/ui/buttons/rowActionColors';
@@ -16,6 +16,8 @@ import UserThumbnailView from '~/components/features/profile/UserThumbnailView';
 import PageTitle from '~/components/ui/display/PageTitle';
 import { openRepositoryAssignmentInGithub } from '~/utils/helpers.client';
 import GradeBadges from '~/components/features/grading/GradeBadges';
+import SubmissionGradeCell from '~/components/features/grading/SubmissionGradeCell';
+import SubmissionFeedbackCell from '~/components/features/grading/SubmissionFeedbackCell';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import ResolveQuizRegradeModal from '~/components/features/regrade/ResolveQuizRegradeModal';
 import { quizRequestLabel, type RegradeRequestRowData } from '~/components/features/regrade/types';
@@ -113,6 +115,7 @@ const RegradeRequestsTable = ({
   canResolve = true,
 }: RegradeRequestsTableProps) => {
   const gitCtx = useGitContext();
+  const web = gitWeb(gitCtx);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { role } = useRole();
@@ -249,26 +252,87 @@ const RegradeRequestsTable = ({
       key: 'new_grade',
       width: columnWidths.new_grade,
       align: 'center' as const,
-      render: (_: unknown, request: RegradeRequestRowData) =>
-        request.quiz ? (
-          <div className="flex justify-center">
-            {request.status === 'APPROVED' && request.quiz.resolvedEmoji ? (
-              // The repo row's GradeBadges size, so both rows read alike.
-              <div className="p-0.5">
-                <Emoji emoji={request.quiz.resolvedEmoji} fontSize={18} className="block" />
-              </div>
-            ) : (
-              <span className="text-ink-3">—</span>
-            )}
-          </div>
-        ) : (
-          <div className="flex justify-center">
-            <GradeBadges
-              grades={request.git_repo_assignment?.grades}
-              emojiMappings={emojiMappings ?? {}}
-            />
-          </div>
-        ),
+      render: (_: unknown, request: RegradeRequestRowData) => {
+        if (request.quiz) {
+          return (
+            <div className="flex justify-center">
+              {request.status === 'APPROVED' && request.quiz.resolvedEmoji ? (
+                // The repo row's GradeBadges size, so both rows read alike.
+                <div className="p-0.5">
+                  <Emoji emoji={request.quiz.resolvedEmoji} fontSize={18} className="block" />
+                </div>
+              ) : (
+                <span className="text-ink-3">—</span>
+              )}
+            </div>
+          );
+        }
+        const submission = request.git_repo_assignment;
+        if (!submission) return null;
+        // Read-only badges for a student (their own request) or staff who
+        // can't resolve here — no edit affordance, matching the mutate rule
+        // the Actions column's own grader already enforces for this table.
+        if (!staffCanResolve) {
+          return (
+            <div className="flex justify-center">
+              <GradeBadges grades={submission.grades} emojiMappings={emojiMappings ?? {}} />
+            </div>
+          );
+        }
+        const name =
+          request.student.name || request.student.login || submission.git_repo?.name || '';
+        return (
+          <SubmissionGradeCell
+            submission={{
+              id: submission.id,
+              grades: submission.grades,
+              regrade: { status: request.status, previous_grade: request.previous_grade },
+            }}
+            repositoryAssignment={{
+              id: submission.id,
+              studentId: submission.git_repo?.student_id ?? undefined,
+              teamId: submission.git_repo?.team_id ?? undefined,
+              grades: submission.grades,
+              repository: submission.git_repo,
+            }}
+            name={name}
+            emojiMappings={emojiMappings ?? {}}
+            latePenaltyPointsPerHour={latePenaltyPerHour}
+            // This row already IS the regrade request (the Status column,
+            // and the Actions column's own one-click Resolve); the drawer's
+            // caption would only repeat that, not add a second surface.
+            showRegradeCaption={false}
+          />
+        );
+      },
+    },
+    {
+      title: 'Feedback',
+      key: 'feedback',
+      hidden: isStudent,
+      render: (_: unknown, request: RegradeRequestRowData) => {
+        if (request.quiz) return null;
+        const submission = request.git_repo_assignment;
+        if (!submission) return null;
+        const name =
+          request.student.name || request.student.login || submission.git_repo?.name || '';
+        return (
+          <SubmissionFeedbackCell
+            submissionId={submission.id}
+            name={name}
+            feedbackPlace={submission.assignment.feedback_place}
+            staffFeedback={submission.staff_feedback}
+            providerIssueNumber={submission.provider_issue_number}
+            issueHref={
+              submission.git_repo
+                ? web.issue(submission.git_repo.name, submission.provider_issue_number ?? 0)
+                : ''
+            }
+            issueTerm={web.terms.issue}
+            editable={staffCanResolve}
+          />
+        );
+      },
     },
     {
       title: 'Previous Grade',
@@ -398,15 +462,9 @@ const RegradeRequestsTable = ({
                 : undefined
             }
           >
-            {staffCanResolve && submission && (
-              <EmojiGrader
-                repositoryAssignment={{
-                  ...submission,
-                  studentId: request.student_id,
-                }}
-                emojiMappings={emojiMappings ?? {}}
-              />
-            )}
+            {/* Grading itself now lives in the Grade cell (SubmissionGradeCell),
+                same as the per-assignment roster and the grading queue — no
+                second grader icon here. */}
             {request.status === 'IN_REVIEW' && staffCanResolve && submission && (
               <RowActionButton
                 icon={IconCheck}
