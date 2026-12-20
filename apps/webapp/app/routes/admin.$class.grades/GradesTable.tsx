@@ -781,6 +781,7 @@ const GradesTable = (props: GradesTableProps) => {
             repository: { name: hit.repo.name ?? null },
           }}
           emojiMappings={emojiMappings as Record<string, unknown>}
+          disabled={regradeOpen}
         />
       ) : null;
 

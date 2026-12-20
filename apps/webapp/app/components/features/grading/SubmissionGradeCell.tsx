@@ -118,7 +118,11 @@ const SubmissionGradeCell = ({
   const main = (
     <div className="flex items-center gap-1.5">
       {!isGraded ? (
-        <EmojiGrader repositoryAssignment={repositoryAssignment} emojiMappings={emojiMappings} />
+        <EmojiGrader
+          repositoryAssignment={repositoryAssignment}
+          emojiMappings={emojiMappings}
+          disabled={submission.regrade?.status === 'IN_REVIEW'}
+        />
       ) : submission.regrade?.status === 'APPROVED' ? (
         <RegradeAdjustedGrade
           previousGrade={submission.regrade.previous_grade}

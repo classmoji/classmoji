@@ -59,6 +59,20 @@ export const buildLoader =
       ...r,
       autograding_result: latestAutograding.get(r.id) ?? null,
     }));
+
+    // Every submission's latest regrade request (open or resolved), so the
+    // Grade cell's "add a grade" icon can gate itself shut while one is
+    // IN_REVIEW, matching the assignment page and the grading queue.
+    const regrades = await ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentIds(
+      reposWithAutograding.flatMap(r => (r.assignments ?? []).map((a: { id: string }) => a.id))
+    );
+    const reposWithRegrades = reposWithAutograding.map(r => ({
+      ...r,
+      assignments: (r.assignments ?? []).map((a: { id: string; [key: string]: unknown }) => ({
+        ...a,
+        regrade: regrades.get(a.id) ?? null,
+      })),
+    }));
     const autogradingTestCount = (
       await ClassmojiService.autogradingTest.findByRepositoryId(repository!.id)
     ).length;
@@ -106,7 +120,7 @@ export const buildLoader =
       gitRepoAssignmentIds: allRaIds,
       viewerId: userId,
     });
-    const reposWithFeedback = reposWithAutograding.map(r => ({
+    const reposWithFeedback = reposWithRegrades.map(r => ({
       ...r,
       assignments: (r.assignments ?? []).map(a => ({
         ...a,
