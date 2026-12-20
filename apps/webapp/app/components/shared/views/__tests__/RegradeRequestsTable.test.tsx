@@ -38,7 +38,6 @@ vi.mock('~/hooks', () => ({
     overlayProps: { className: '', 'aria-hidden': true },
   }),
 }));
-vi.mock('~/hooks/useGitWeb', () => ({ useGitContext: () => ({}) }));
 vi.mock('~/components/ui/display/Emoji', () => ({
   default: ({ emoji }: { emoji: string }) => <span data-emoji={emoji} />,
 }));
@@ -47,6 +46,32 @@ vi.mock('~/components/features/grading/EmojiGrader', () => ({
 }));
 vi.mock('~/components/features/profile/UserThumbnailView', () => ({
   default: ({ user }: { user: { name: string | null } }) => <span>{user.name}</span>,
+}));
+// The shared drawer's own internals (fetch, staging, Approve/Deny) are
+// RegradeRequestedButton.test.tsx's job; here only the wiring matters —
+// which submission it opens on, and that the caller's own trigger (now a
+// RowActionButton in Actions, not the Grade cell's caption) still renders.
+vi.mock('~/components/features/grading/RegradeRequestedButton', () => ({
+  default: ({
+    submissionId,
+    open,
+    name,
+    trigger,
+  }: {
+    submissionId: string;
+    open: boolean;
+    name: string;
+    trigger: (open: () => void) => React.ReactNode;
+  }) => (
+    <span
+      data-testid="regrade-requested-button-stub"
+      data-submission-id={submissionId}
+      data-open={open}
+      data-name={name}
+    >
+      {trigger(() => {})}
+    </span>
+  ),
 }));
 vi.mock('@classmoji/ui-components', async importOriginal => ({
   ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
@@ -125,7 +150,16 @@ const repoRow = (): RegradeRequestRowData => ({
 });
 
 // A data router: the resolve modal posts through `useFetcher`.
-const render = (requests: RegradeRequestRowData[], path: string, canResolve = true) =>
+// 'all' by default: most of this file's tests assert on a mix of open and
+// resolved rows regardless of which status tab happens to be selected first
+// — the default-filter tests below pass their own override to exercise that
+// specifically.
+const render = (
+  requests: RegradeRequestRowData[],
+  path: string,
+  canResolve = true,
+  initialStatusFilter: 'in_review' | 'resolved' | 'all' = 'all'
+) =>
   renderToStaticMarkup(
     <RouterProvider
       router={createMemoryRouter(
@@ -136,8 +170,8 @@ const render = (requests: RegradeRequestRowData[], path: string, canResolve = tr
               <RegradeRequestsTable
                 requests={requests}
                 emojiMappings={{ 'score-90': 90, 'score-60': 60, 'score-0': 0 }}
-                org="test-org"
                 canResolve={canResolve}
+                initialStatusFilter={initialStatusFilter}
               />
             ),
           },
@@ -176,7 +210,11 @@ describe('RegradeRequestsTable, staff', () => {
     expect(flat).toContain('Recursion check-in · Attempt 1');
     // The attempt drawer under the viewer's own prefix.
     expect(html).toContain('href="/assistant/cs1/quizzes/quiz-1/attempt/att-1"');
-    // Previous grade on both; the new one only once resolved.
+    // score-60 is the resolved quiz row's own previous grade and the repo
+    // row's current (open-regrade) grade; score-90 is its resolved one —
+    // staff get no standalone "Previous Grade" column (that's student-only
+    // now), so both come from elsewhere: QuizRemedy's "Score adjusted A → B"
+    // under Status, and the repo row's own Grade cell.
     expect(html).toContain('data-emoji="score-60"');
     expect(html).toContain('data-emoji="score-90"');
     expect(flat).toContain('Score adjusted');
@@ -238,6 +276,59 @@ describe('RegradeRequestsTable, staff', () => {
     expect(html).toContain('emoji-grade-open-regrade-tooltip');
     expect(flat).toContain('Resolve');
     expect(html).not.toContain('regrade-quiz-view');
+    // The Resolve action opens the exact same shared drawer as the other
+    // two surfaces (RegradeRequestedButton), not a one-click immediate
+    // approve: the stub records what it was wired with.
+    expect(html).toContain('data-submission-id="gra-1"');
+    expect(html).toContain('data-open="true"');
+    expect(html).toContain('data-name="Maya Johnson"');
+    // A gavel, not a checkmark, and no longer accent green.
+    expect(html).toContain('tabler-icon-gavel');
+    expect(html).not.toContain('tabler-icon-check');
+    expect(html).not.toContain('text-green-600');
+  });
+
+  it('shows Grade, not New Grade, and drops Feedback/Previous Grade/Student Comment for staff', () => {
+    const html = render([repoRow()], '/admin/cs1/regrade-requests');
+    expect(html).toContain('>Grade<');
+    expect(html).not.toContain('New Grade');
+    expect(html).not.toContain('Previous Grade');
+    expect(html).not.toContain('Student Comment');
+    expect(html).not.toContain('Feedback');
+  });
+
+  it('the In Review filter hides an already-resolved row', () => {
+    const html = render(
+      [repoRow(), { ...repoRow(), id: 'req-repo-done', status: 'APPROVED' }],
+      '/admin/cs1/regrade-requests',
+      true,
+      'in_review'
+    );
+    expect(html.match(/data-submission-id="gra-1"/g)?.length).toBe(1);
+    expect(html).toContain('In Review');
+    expect(html).toContain('Resolved');
+  });
+
+  it('defaults to In Review when no filter is given at all', () => {
+    const html = renderToStaticMarkup(
+      <RouterProvider
+        router={createMemoryRouter(
+          [
+            {
+              path: '/:prefix/:class/regrade-requests',
+              element: (
+                <RegradeRequestsTable
+                  requests={[repoRow(), { ...repoRow(), id: 'req-repo-done', status: 'APPROVED' }]}
+                  emojiMappings={{ 'score-90': 90, 'score-60': 60, 'score-0': 0 }}
+                />
+              ),
+            },
+          ],
+          { initialEntries: ['/admin/cs1/regrade-requests'] }
+        )}
+      />
+    );
+    expect(html.match(/data-submission-id="gra-1"/g)?.length).toBe(1);
   });
 
   it('shows the editable grader on an ungraded repo row', () => {

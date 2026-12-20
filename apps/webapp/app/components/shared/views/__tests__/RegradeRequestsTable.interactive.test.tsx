@@ -25,7 +25,6 @@ vi.mock('~/hooks', () => ({
     overlayProps: { className: '', 'aria-hidden': true },
   }),
 }));
-vi.mock('~/hooks/useGitWeb', () => ({ useGitContext: () => ({}) }));
 vi.mock('~/components/ui/display/Emoji', () => ({
   default: ({ emoji }: { emoji: string }) => <span data-emoji={emoji} />,
 }));
@@ -37,6 +36,20 @@ vi.mock('~/components/features/regrade/ResolveQuizRegradeModal', () => ({
   default: ({ request }: { request: { id: string } | null }) => (
     <div data-testid="resolve-modal" data-request={request?.id ?? ''} />
   ),
+}));
+// The shared drawer's own internals belong to RegradeRequestedButton.test.tsx;
+// here only "does the repo row's Resolve open it, on the right submission"
+// matters — so the stub renders the real trigger (the RowActionButton under
+// test) and records which submission its open-callback was called with.
+const regradeDrawerOpens = vi.hoisted(() => [] as string[]);
+vi.mock('~/components/features/grading/RegradeRequestedButton', () => ({
+  default: ({
+    submissionId,
+    trigger,
+  }: {
+    submissionId: string;
+    trigger: (open: () => void) => React.ReactNode;
+  }) => trigger(() => regradeDrawerOpens.push(submissionId)),
 }));
 
 const { default: RegradeRequestsTable } = await import('../RegradeRequestsTable');
@@ -84,6 +97,7 @@ let root: Root;
 
 beforeEach(() => {
   submit.mockClear();
+  regradeDrawerOpens.length = 0;
   window.matchMedia ??= ((query: string) => ({
     matches: false,
     media: query,
@@ -174,15 +188,15 @@ describe('Resolve from the keyboard', () => {
     expect(modalRequest()).toBe('req-open');
   });
 
-  it('resolves a repo request on Enter', async () => {
+  it('opens the shared regrade drawer on a repo request on Enter, not an immediate submit', async () => {
     await mount([repoRow()], '/admin/cs1/regrade-requests');
     const resolve = container.querySelector('[data-testid="regrade-repo-resolve"]')!;
     const enter = await press(resolve, 'Enter');
     expect(enter.defaultPrevented).toBe(true);
-    expect(submit).toHaveBeenCalledTimes(1);
-    expect(submit.mock.calls[0][0]).toMatchObject({
-      request: { id: 'req-repo' },
-      status: 'APPROVED',
-    });
+    expect(regradeDrawerOpens).toEqual(['gra-1']);
+    // The old one-click immediate approve is gone: Resolve now opens the
+    // same shared drawer the other two surfaces use, nothing is submitted
+    // on its own.
+    expect(submit).not.toHaveBeenCalled();
   });
 });

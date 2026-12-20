@@ -32,6 +32,14 @@ export interface RegradeRequestedButtonProps {
   assignmentTitle?: string;
   /** For the drawer's grade picker: the classroom's emoji-to-score mapping, the table's own. */
   emojiMappings: Record<string, unknown>;
+  /**
+   * Replaces the default "Resolve regrade" / "Regrade resolved" text-link
+   * trigger with a caller-built one (e.g. the Regrade/Resubmit tab's own
+   * Actions-column button) — the drawer itself, and everything that opens
+   * it, stay exactly the same; only the clickable entry point's look
+   * changes. Called with the function that opens the drawer.
+   */
+  trigger?: (open: () => void) => React.ReactNode;
 }
 
 /**
@@ -90,6 +98,7 @@ const RegradeRequestedButton = ({
   name,
   assignmentTitle,
   emojiMappings,
+  trigger,
 }: RegradeRequestedButtonProps) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [detail, setDetail] = useState<DetailState>({ status: 'loading' });
@@ -438,25 +447,29 @@ const RegradeRequestedButton = ({
 
   return (
     <>
-      {/* A flex wrapper, like the Repo column's own "Show analytics" extra:
-          without it, the bare button sits in a block line box that inherits
-          the table's ambient (larger) line-height, leaving visible empty
-          space above the text that a margin can't correct. The small
-          negative margin closes the rest: the feedback icon's own h-7 w-7
-          tap target is taller than its glyph, so items-center leaves a couple
-          more invisible pixels above the caption than the Repo column's main
-          row (whose content has no such oversized tap target) ever has. */}
-      <div className="-mt-0.5 flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          className={`${linkClass(requestOpen)} inline-flex items-center gap-1`}
-          data-testid="regrade-requested-button"
-        >
-          {!requestOpen && <IconCheck size={12} stroke={3} />}
-          {requestOpen ? 'Resolve regrade' : 'Regrade resolved'}
-        </button>
-      </div>
+      {trigger ? (
+        trigger(() => setDrawerOpen(true))
+      ) : (
+        /* A flex wrapper, like the Repo column's own "Show analytics" extra:
+           without it, the bare button sits in a block line box that inherits
+           the table's ambient (larger) line-height, leaving visible empty
+           space above the text that a margin can't correct. The small
+           negative margin closes the rest: the feedback icon's own h-7 w-7
+           tap target is taller than its glyph, so items-center leaves a couple
+           more invisible pixels above the caption than the Repo column's main
+           row (whose content has no such oversized tap target) ever has. */
+        <div className="-mt-0.5 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className={`${linkClass(requestOpen)} inline-flex items-center gap-1`}
+            data-testid="regrade-requested-button"
+          >
+            {!requestOpen && <IconCheck size={12} stroke={3} />}
+            {requestOpen ? 'Resolve regrade' : 'Regrade resolved'}
+          </button>
+        </div>
+      )}
       <ConfigProvider
         theme={{ algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm }}
       >
@@ -483,7 +496,9 @@ const RegradeRequestedButton = ({
                 >
                   <span>was</span>
                   {wasEmojis.length > 0 ? (
-                    wasEmojis.map((emoji, i) => <Emoji key={`was-${i}`} emoji={emoji} fontSize={14} />)
+                    wasEmojis.map((emoji, i) => (
+                      <Emoji key={`was-${i}`} emoji={emoji} fontSize={14} />
+                    ))
                   ) : (
                     // No prior grade at all (`previous_grade: []`): the same
                     // light-gray "no grade yet" convention EmojiGrader uses,

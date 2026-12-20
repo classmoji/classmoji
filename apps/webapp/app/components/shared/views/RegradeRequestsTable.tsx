@@ -1,27 +1,39 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Table } from 'antd';
 import { Button, Panel, Pill, type PillHue } from '@classmoji/ui-components';
 import dayjs from 'dayjs';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { IconCheck, IconEye } from '@tabler/icons-react';
-import { useGitContext } from '~/hooks/useGitWeb';
-import { gitWeb } from '~/utils/gitWeb';
-import { useGlobalFetcher, useRole, useProportionalTable } from '~/hooks';
+import { IconEye, IconGavel } from '@tabler/icons-react';
+import { useRole, useProportionalTable } from '~/hooks';
 import { pickActiveColumns } from '~/utils/proportionalColumns';
 import Emoji from '~/components/ui/display/Emoji';
+import SegmentedControl from '~/components/ui/SegmentedControl';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import { ROW_ACTION_COLOR_CLASSES } from '~/components/ui/buttons/rowActionColors';
 import UserThumbnailView from '~/components/features/profile/UserThumbnailView';
 import PageTitle from '~/components/ui/display/PageTitle';
-import { openRepositoryAssignmentInGithub } from '~/utils/helpers.client';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import SubmissionGradeCell from '~/components/features/grading/SubmissionGradeCell';
-import SubmissionFeedbackCell from '~/components/features/grading/SubmissionFeedbackCell';
+import RegradeRequestedButton from '~/components/features/grading/RegradeRequestedButton';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import ResolveQuizRegradeModal from '~/components/features/regrade/ResolveQuizRegradeModal';
 import { quizRequestLabel, type RegradeRequestRowData } from '~/components/features/regrade/types';
 import { QUIZ_STATUS_LABEL, QuizRemedy } from '~/components/features/regrade/QuizRemedy';
+
+type StatusFilter = 'in_review' | 'resolved' | 'all';
+
+const STATUS_FILTERS: Array<{ key: StatusFilter; label: string }> = [
+  { key: 'in_review', label: 'In Review' },
+  { key: 'resolved', label: 'Resolved' },
+  { key: 'all', label: 'All' },
+];
+
+const matchesStatusFilter = (request: RegradeRequestRowData, filter: StatusFilter): boolean => {
+  if (filter === 'all') return true;
+  if (filter === 'in_review') return request.status === 'IN_REVIEW';
+  return request.status !== 'IN_REVIEW';
+};
 
 export type { RegradeRequestRowData } from '~/components/features/regrade/types';
 
@@ -31,12 +43,15 @@ interface RegradeRequestsTableProps {
   emojiMappings?: Record<string, number>;
   /** `late_penalty_points_per_hour`, for the resolve modal's Counted line. */
   latePenaltyPerHour?: number;
-  org?: string | null;
   /**
    * Staff: the classroom takes changes from this viewer (not LOCKED or
    * UNPUBLISHED for a non-owner). False hides Resolve and the grade picker.
    */
   canResolve?: boolean;
+  /** Which status tab is selected when the table first renders. Defaults to
+   * 'in_review' (the common case: most visits are here to work through open
+   * requests, not browse history). */
+  initialStatusFilter?: StatusFilter;
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -111,39 +126,33 @@ const RegradeRequestsTable = ({
   requests,
   emojiMappings,
   latePenaltyPerHour = 0,
-  org,
   canResolve = true,
+  initialStatusFilter = 'in_review',
 }: RegradeRequestsTableProps) => {
-  const gitCtx = useGitContext();
-  const web = gitWeb(gitCtx);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { role } = useRole();
   const { class: classSlug } = useParams();
-  const { fetcher } = useGlobalFetcher();
   const [resolving, setResolving] = useState<RegradeRequestRowData | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  // The repo request whose Resolve is in flight: its link stays disabled
-  // until the global fetcher settles, so a double click submits once.
-  const [repoResolving, setRepoResolving] = useState<string | null>(null);
-  const fetcherBusy = Boolean(fetcher && fetcher.state !== 'idle');
-  const repoBusy = repoResolving !== null || fetcherBusy;
-  const sawBusy = useRef(false);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialStatusFilter);
 
   const isStudent = role === 'STUDENT';
   const staffCanResolve = !isStudent && canResolve;
 
-  // Student and Requests are a staff-only view of who else is asking —
-  // left out entirely for a student's own list (pickActiveColumns drops
-  // them below), so their width goes back to the rest instead of a column
-  // rendering as 0px.
+  // Student and Requests are a staff-only view of who else is asking;
+  // Previous Grade and Student Comment are a student's own view of their
+  // grade and comment history, now that staff get the before/after grade in
+  // the Grade cell and the comment/reply in the shared drawer instead — each
+  // left out entirely for the role that doesn't get it (pickActiveColumns
+  // drops them below), so their width goes back to the rest instead of a
+  // column rendering as 0px.
   const activeRegradeColumnKeys: RegradeColumnKey[] = [
     ...(isStudent ? [] : (['student', 'student_count'] as const)),
     'assignment',
     'status',
     'new_grade',
-    'previous_grade',
-    'student_comment',
+    ...(isStudent ? (['previous_grade', 'student_comment'] as const) : []),
     'actions',
   ];
   const { columnWidths, containerProps, overlayProps } = useProportionalTable({
@@ -171,14 +180,21 @@ const RegradeRequestsTable = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resolveParam]);
 
-  // Clear the in-flight Resolve once the submission has run and settled.
-  useEffect(() => {
-    if (fetcherBusy) sawBusy.current = true;
-    else if (sawBusy.current) {
-      sawBusy.current = false;
-      setRepoResolving(null);
+  // The status filter's own tabs, counted independent of each other (every
+  // request against every filter), same pattern as the assignment page's own
+  // submission filter.
+  const statusFilterCounts = useMemo(() => {
+    const counts = {} as Record<StatusFilter, number>;
+    for (const f of STATUS_FILTERS) {
+      counts[f.key] = requests.filter(r => matchesStatusFilter(r, f.key)).length;
     }
-  }, [fetcherBusy]);
+    return counts;
+  }, [requests]);
+  const visibleRequests = useMemo(
+    () => requests.filter(r => matchesStatusFilter(r, statusFilter)),
+    [requests, statusFilter]
+  );
+
   // The attempt drawer on the quiz results page, under the viewer's own
   // prefix (/admin, /teacher or /assistant); a student opens their attempt.
   const rolePrefix = isStudent ? 'student' : pathname.split('/')[1] || 'admin';
@@ -200,7 +216,6 @@ const RegradeRequestsTable = ({
       dataIndex: 'student',
       key: 'student_count',
       width: columnWidths.student_count,
-      align: 'center' as const,
       render: (student: RegradeRequestRowData['student']) => (
         <span className="font-semibold text-ink-1">{student._count.regrade_requests}</span>
       ),
@@ -248,10 +263,9 @@ const RegradeRequestsTable = ({
       },
     },
     {
-      title: 'New Grade',
+      title: 'Grade',
       key: 'new_grade',
       width: columnWidths.new_grade,
-      align: 'center' as const,
       render: (_: unknown, request: RegradeRequestRowData) => {
         if (request.quiz) {
           return (
@@ -307,34 +321,10 @@ const RegradeRequestsTable = ({
       },
     },
     {
-      title: 'Feedback',
-      key: 'feedback',
-      hidden: isStudent,
-      render: (_: unknown, request: RegradeRequestRowData) => {
-        if (request.quiz) return null;
-        const submission = request.git_repo_assignment;
-        if (!submission) return null;
-        const name =
-          request.student.name || request.student.login || submission.git_repo?.name || '';
-        return (
-          <SubmissionFeedbackCell
-            submissionId={submission.id}
-            name={name}
-            feedbackPlace={submission.assignment.feedback_place}
-            staffFeedback={submission.staff_feedback}
-            providerIssueNumber={submission.provider_issue_number}
-            issueHref={
-              submission.git_repo
-                ? web.issue(submission.git_repo.name, submission.provider_issue_number ?? 0)
-                : ''
-            }
-            issueTerm={web.terms.issue}
-            editable={staffCanResolve}
-          />
-        );
-      },
-    },
-    {
+      // Staff get the before/after grade right in the Grade cell (and a repo
+      // request's own comment/reply in the shared drawer); a student has
+      // neither — Resolve is staff-only, so this is their only place to see
+      // what the grade was.
       title: 'Previous Grade',
       dataIndex: 'previous_grade',
       key: 'previous_grade',
@@ -359,6 +349,10 @@ const RegradeRequestsTable = ({
         ),
     },
     {
+      // Same reasoning as Previous Grade: a repo request's comment and the
+      // staff reply both live in the shared drawer now (RegradeBox), and a
+      // quiz request's reply has nowhere else to go — staff-only hidden,
+      // a student's own view (which has no drawer to open) keeps it.
       title: 'Student Comment',
       dataIndex: 'student_comment',
       key: 'student_comment',
@@ -417,9 +411,8 @@ const RegradeRequestsTable = ({
               </Link>
               {staffCanResolve && request.status === 'IN_REVIEW' && (
                 <RowActionButton
-                  icon={IconCheck}
+                  icon={IconGavel}
                   label="Resolve"
-                  color="positive"
                   onClick={() => setResolving(request)}
                   testId="regrade-quiz-resolve"
                 />
@@ -429,52 +422,33 @@ const RegradeRequestsTable = ({
         }
 
         const submission = request.git_repo_assignment;
-        const resolveRepo = () => {
-          if (repoBusy || !submission) return;
-          setRepoResolving(request.id);
-          fetcher!.submit(
-            {
-              request: {
-                id: request.id,
-                student_id: request.student_id,
-                git_repo_assignment: {
-                  id: submission.id,
-                },
-              },
-              status: 'APPROVED',
-            },
-            {
-              method: 'post',
-              action: `/api/operation/?action=updateRegradeRequest`,
-              encType: 'application/json',
-            }
-          );
-        };
+        if (!staffCanResolve || !submission) return null;
+        const name =
+          request.student.name || request.student.login || submission.git_repo?.name || '';
         return (
-          <TableActionButtons
-            onView={
-              org && submission?.git_repo
-                ? () =>
-                    openRepositoryAssignmentInGithub(gitCtx, {
-                      ...submission,
-                      provider_issue_number: submission.provider_issue_number ?? undefined,
-                    })
-                : undefined
-            }
-          >
-            {/* Grading itself now lives in the Grade cell (SubmissionGradeCell),
-                same as the per-assignment roster and the grading queue — no
-                second grader icon here. */}
-            {request.status === 'IN_REVIEW' && staffCanResolve && submission && (
-              <RowActionButton
-                icon={IconCheck}
-                label={repoResolving === request.id && repoBusy ? 'Resolving…' : 'Resolve'}
-                color="positive"
-                onClick={resolveRepo}
-                testId="regrade-repo-resolve"
-                disabled={repoBusy}
-              />
-            )}
+          <TableActionButtons>
+            {/* The same shared drawer the per-assignment roster and the
+                grading queue open (RegradeRequestedButton) — grading, the
+                comment/reply and the before/after history all live there
+                now, not in this table's own columns; the Grade cell's own
+                caption stays off (showRegradeCaption={false} above) so this
+                is the one entry point, whether the request is still open or
+                already resolved. */}
+            <RegradeRequestedButton
+              submissionId={submission.id}
+              open={request.status === 'IN_REVIEW'}
+              name={name}
+              assignmentTitle={submission.assignment.title}
+              emojiMappings={emojiMappings ?? {}}
+              trigger={open => (
+                <RowActionButton
+                  icon={IconGavel}
+                  label="Resolve"
+                  onClick={open}
+                  testId="regrade-repo-resolve"
+                />
+              )}
+            />
           </TableActionButtons>
         );
       },
@@ -496,11 +470,24 @@ const RegradeRequestsTable = ({
         )}
       </div>
 
+      <div className="mb-3">
+        <SegmentedControl
+          items={STATUS_FILTERS.map(f => ({
+            key: f.key,
+            label: f.label,
+            count: statusFilterCounts[f.key],
+          }))}
+          activeKey={statusFilter}
+          onChange={setStatusFilter}
+          ariaLabel="Filter regrade/resubmit requests"
+        />
+      </div>
+
       <Panel className="overflow-hidden min-h-[calc(100vh-10rem)] p-5 sm:p-6">
         <div {...containerProps}>
           <Table
             rowKey="id"
-            dataSource={requests}
+            dataSource={visibleRequests}
             columns={pickActiveColumns(columns, activeRegradeColumnKeys)}
             size="middle"
             rowHoverable={false}
@@ -514,11 +501,17 @@ const RegradeRequestsTable = ({
             locale={{
               emptyText: (
                 <div className="text-center py-12 text-ink-3">
-                  <div className="font-medium">No regrade/resubmit requests yet</div>
+                  <div className="font-medium">
+                    {requests.length === 0
+                      ? 'No regrade/resubmit requests yet'
+                      : 'Nothing matches this filter'}
+                  </div>
                   <div className="text-sm">
-                    {isStudent
-                      ? 'Submit your first request to get started.'
-                      : "Students haven't submitted any requests yet."}
+                    {requests.length === 0
+                      ? isStudent
+                        ? 'Submit your first request to get started.'
+                        : "Students haven't submitted any requests yet."
+                      : 'Pick another filter.'}
                   </div>
                 </div>
               ),
