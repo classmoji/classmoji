@@ -18,6 +18,7 @@
 
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CONTENT_TYPES, contentTypesFor } from '~/components/features/modules/moduleItemMeta';
 
@@ -218,26 +219,31 @@ const renderPage = (
   },
   quizzesVisible = false
 ) =>
+  // The breadcrumb's crumbs are router links, which need a router above them.
   renderToStaticMarkup(
-    createElement(ModuleDetail, {
-      loaderData: {
-        module: {
-          id: 'mod-1',
-          title: 'Week 1',
-          slug: 'week-1',
-          description: null,
-          position: 0,
-          is_published: true,
-          items: [],
-          ...module,
+    createElement(
+      MemoryRouter,
+      null,
+      createElement(ModuleDetail, {
+        loaderData: {
+          module: {
+            id: 'mod-1',
+            title: 'Week 1',
+            slug: 'week-1',
+            description: null,
+            position: 0,
+            is_published: true,
+            items: [],
+            ...module,
+          },
+          candidates: { pages: [], slides: [], quizzes: [], forms: [] },
+          repositories: [],
+          boundFormIds: [],
+          tags: [],
+          quizzesVisible,
         },
-        candidates: { pages: [], slides: [], quizzes: [], forms: [] },
-        repositories: [],
-        boundFormIds: [],
-        tags: [],
-        quizzesVisible,
-      },
-    } as never)
+      } as never)
+    )
   );
 
 describe('the module detail page’s Delete button', () => {

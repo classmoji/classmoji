@@ -86,12 +86,10 @@ vi.mock('antd', () => ({
   Input: () => null,
   Select: () => null,
 }));
-vi.mock('@tabler/icons-react', () => ({
-  IconPlus: () => null,
-  IconEyeOff: () => null,
-  IconLock: () => null,
-  IconWorld: () => null,
-  IconSearch: () => null,
+// The real icons: `~/constants/routes` (imported by the page) builds its own
+// with `createReactComponent` and names many more than this page renders.
+vi.mock('@tabler/icons-react', async importOriginal => ({
+  ...(await importOriginal<typeof import('@tabler/icons-react')>()),
 }));
 vi.mock('react-router', () => ({
   useFetcher: () => ({ submit: vi.fn() }),
