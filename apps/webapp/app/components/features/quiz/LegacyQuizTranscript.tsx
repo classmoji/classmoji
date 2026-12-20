@@ -156,7 +156,6 @@ function LegacyQuizTranscript({
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
         <QuizMessageList
           messages={displayMessages.map(m => ({ ...m, metadata: getMetadata(m.metadata) }))}
-          isDarkMode={isDarkMode}
           userLogin={userLogin}
           userImage={userImage}
           evaluationData={evaluationData}
@@ -166,7 +165,7 @@ function LegacyQuizTranscript({
 
       {!completed && (
         <div
-          className="mt-4 border-t border-line pt-4 text-sm text-gray-500 dark:text-gray-400"
+          className="mt-4 border-t border-line pt-4 text-sm text-ink-3"
           data-testid="legacy-quiz-closed"
         >
           {LEGACY_ATTEMPT_CLOSED_LINE}

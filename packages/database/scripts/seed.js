@@ -285,10 +285,31 @@ async function main() {
   }
 
   // ── Calendar Events ─────────────────────────────────────────────────────
+  // "Week 1 Lecture" lands on the next Tuesday (a realistic lecture day)
+  // rather than a fixed offset from "now" — otherwise it drifts onto a
+  // weekend whenever the seed happens to run on a Friday or Saturday.
+  const TUESDAY = 2;
+  const offsetToWeekday = targetDow => (targetDow - new Date().getDay() + 7) % 7;
+
   const calendarDefs = [
-    { title: 'Week 1 Lecture', event_type: 'LECTURE', offsetDays: 1, location: 'Room 101' },
-    { title: 'Week 1 Lab', event_type: 'LAB', offsetDays: 2, location: 'Room 101' },
-    { title: 'TA Office Hours', event_type: 'OFFICE_HOURS', offsetDays: 3, location: 'Online' },
+    {
+      title: 'Week 1 Lecture',
+      event_type: 'LECTURE',
+      offsetDays: offsetToWeekday(TUESDAY),
+      hour: 10,
+      location: 'Room 101',
+    },
+    { title: 'Week 1 Lab', event_type: 'LAB', offsetDays: 2, hour: 10, location: 'Room 101' },
+    // 3pm, not the 10am lecture/lab slot — "Week 1 Lecture"'s offset now
+    // tracks the weekday rather than a fixed day count, so it can land on the
+    // same day as this one; a distinct hour keeps the two from overlapping.
+    {
+      title: 'TA Office Hours',
+      event_type: 'OFFICE_HOURS',
+      offsetDays: 3,
+      hour: 15,
+      location: 'Online',
+    },
   ];
   /**
    * A day close to today that is still inside THIS month.
@@ -313,7 +334,7 @@ async function main() {
 
   for (const ev of calendarDefs) {
     const start = nearbyDayInThisMonth(ev.offsetDays);
-    start.setHours(10, 0, 0, 0);
+    start.setHours(ev.hour, 0, 0, 0);
     const end = new Date(start.getTime() + 90 * 60 * 1000);
 
     const existing = await prisma.calendarEvent.findFirst({

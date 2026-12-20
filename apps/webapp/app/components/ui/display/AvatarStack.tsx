@@ -38,14 +38,14 @@ const AvatarStack = ({ users, overflow = 0, size = 28 }: AvatarStackProps) => (
             name={user.name}
             image={user.avatarUrl}
             size={size}
-            className="border-2 border-white dark:border-gray-900 shadow-sm"
+            className="shadow-sm"
           />
         </div>
       </Tooltip>
     ))}
     {overflow > 0 && (
       <div
-        className="rounded-full bg-gray-200 dark:bg-neutral-700 text-gray-600 dark:text-gray-300 flex items-center justify-center text-xs font-medium border-2 border-white dark:border-gray-900"
+        className="rounded-full bg-chip-neutral-bg text-ink-2 flex items-center justify-center text-xs font-medium ring-1 ring-black/5 dark:ring-white/10"
         style={{ width: size, height: size, zIndex: 0 }}
       >
         +{overflow}

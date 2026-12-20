@@ -11,7 +11,6 @@ import { createLowlight } from 'lowlight';
 import { Button as AntdButton, Select } from 'antd';
 import { CodeOutlined, SendOutlined } from '@ant-design/icons';
 import { Button } from '@classmoji/ui-components';
-import { useDarkMode } from '~/hooks';
 import './ChatEditor.css';
 
 // Import common language syntaxes
@@ -72,7 +71,6 @@ const ChatEditor = ({
 }: ChatEditorProps) => {
   const [selectedLanguage, setSelectedLanguage] = useState('javascript');
   const [hasContent, setHasContent] = useState(false);
-  const { isDarkMode } = useDarkMode();
   // Read by the Placeholder extension each time it draws, so a new
   // placeholder (the quiz's answer counter changes it) shows without
   // recreating the editor.
@@ -186,10 +184,10 @@ const ChatEditor = ({
   ];
 
   return (
-    <div className={`border rounded-lg overflow-hidden ${isDarkMode ? 'border-gray-700' : ''}`}>
+    <div className="border border-line rounded-lg overflow-hidden">
       {/* Minimal toolbar: editing chrome, so no click burst (Send keeps its own). */}
       <div
-        className={`border-b px-2 py-1 flex gap-2 items-center ${isDarkMode ? 'bg-gray-800 border-gray-700' : 'bg-gray-50'}`}
+        className="border-b border-line bg-panel-hover px-2 py-1 flex gap-2 items-center"
         data-no-burst=""
       >
         <Select
@@ -200,58 +198,33 @@ const ChatEditor = ({
           onChange={setSelectedLanguage}
         />
         <Button
+          variant="primary"
           className="btn-sm"
           onClick={() => insertCodeBlock(selectedLanguage)}
-          style={{
-            backgroundColor: editor?.isActive('codeBlock') ? '#ffc53d' : '#fadb14',
-            borderColor: editor?.isActive('codeBlock') ? '#ffc53d' : '#fadb14',
-            color: '#000',
-          }}
-          onMouseEnter={e => {
-            e.currentTarget.style.backgroundColor = '#ffc53d';
-            e.currentTarget.style.borderColor = '#ffc53d';
-          }}
-          onMouseLeave={e => {
-            e.currentTarget.style.backgroundColor = editor?.isActive('codeBlock')
-              ? '#ffc53d'
-              : '#fadb14';
-            e.currentTarget.style.borderColor = editor?.isActive('codeBlock')
-              ? '#ffc53d'
-              : '#fadb14';
-          }}
+          style={
+            editor?.isActive('codeBlock')
+              ? { backgroundColor: 'var(--accent-hover)', borderColor: 'var(--accent-hover)' }
+              : undefined
+          }
         >
           <CodeOutlined />
           Insert Code
         </Button>
-        <span className={`text-xs ml-auto ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-          Click Send to submit your message
-        </span>
+        <span className="text-xs ml-auto text-ink-3">Click Send to submit your message</span>
       </div>
 
       {/* Editor content */}
-      <EditorContent editor={editor} className={isDarkMode ? 'dark-editor' : ''} />
+      <EditorContent editor={editor} />
 
       {/* Send button */}
-      <div className={`border-t px-2 py-1 flex justify-end ${isDarkMode ? 'border-gray-700' : ''}`}>
+      <div className="border-t border-line px-2 py-1 flex justify-end">
         <AntdButton
+          type="primary"
           icon={<SendOutlined />}
           {...(sendButtonTestId ? { 'data-testid': sendButtonTestId } : {})}
           onClick={handleSend}
           loading={loading}
           disabled={!hasContent || loading || disabled}
-          style={{
-            backgroundColor: '#fadb14',
-            borderColor: '#fadb14',
-            color: '#000',
-          }}
-          onMouseEnter={e => {
-            e.currentTarget.style.backgroundColor = '#ffc53d';
-            e.currentTarget.style.borderColor = '#ffc53d';
-          }}
-          onMouseLeave={e => {
-            e.currentTarget.style.backgroundColor = '#fadb14';
-            e.currentTarget.style.borderColor = '#fadb14';
-          }}
         >
           Send
         </AntdButton>

@@ -36,7 +36,13 @@ import {
  */
 
 interface PagePeekContextValue {
-  openPeek: (page: { pageId: string; title: string }) => void;
+  /**
+   * `from` is the nav section (`~/constants/routes.ts`) this open happened
+   * from — e.g. `'calendar'`, `'modules'`, `'dashboard'` — carried to "Open
+   * full page"'s fallback URL so it leads back there instead of a generic
+   * Pages crumb. Omit where the caller has nothing more specific to name.
+   */
+  openPeek: (page: { pageId: string; title: string; from?: string | null }) => void;
   closePeek: () => void;
   isOpen: boolean;
 }
@@ -73,9 +79,9 @@ const PagePeekProvider = ({
   // Where focus was before the drawer stole it, so Esc/✕ can put it back.
   const restoreFocusRef = useRef<HTMLElement | null>(null);
 
-  const openPeek = useCallback((page: { pageId: string; title: string }) => {
+  const openPeek = useCallback((page: { pageId: string; title: string; from?: string | null }) => {
     restoreFocusRef.current = (document.activeElement as HTMLElement) ?? null;
-    dispatch({ type: 'open', pageId: page.pageId, title: page.title });
+    dispatch({ type: 'open', pageId: page.pageId, title: page.title, from: page.from ?? null });
   }, []);
 
   const closePeek = useCallback(() => {
@@ -140,7 +146,7 @@ const PagePeekProvider = ({
         siteOrigin,
         siteSlugByPageId,
         pageId: state.currentPageId,
-        fallbackUrl: inAppPageUrl(rolePath, classSlug, state.currentPageId),
+        fallbackUrl: inAppPageUrl(rolePath, classSlug, state.currentPageId, state.from),
       })
     : null;
 
@@ -159,7 +165,7 @@ const PagePeekProvider = ({
                 type="button"
                 aria-label="Close page preview"
                 onClick={closePeek}
-                className={`absolute inset-0 cursor-default bg-gray-900/35 transition-opacity duration-200 motion-reduce:transition-none dark:bg-black/60 ${
+                className={`absolute inset-0 cursor-default bg-black/35 transition-opacity duration-200 motion-reduce:transition-none dark:bg-black/60 ${
                   entered ? 'opacity-100' : 'opacity-0'
                 }`}
               />
@@ -169,7 +175,7 @@ const PagePeekProvider = ({
                 aria-modal="true"
                 aria-label={state.title || 'Page preview'}
                 tabIndex={-1}
-                className={`absolute inset-y-0 right-0 flex w-[min(90vw,max(720px,50vw))] flex-col overflow-hidden rounded-l-2xl bg-white shadow-2xl outline-none ring-1 ring-stone-200 transition-transform duration-200 ease-out motion-reduce:transition-none dark:bg-neutral-900 dark:ring-neutral-800 ${
+                className={`absolute inset-y-0 right-0 flex w-[min(90vw,max(720px,50vw))] flex-col overflow-hidden rounded-l-2xl bg-panel shadow-2xl outline-none ring-1 ring-line transition-transform duration-200 ease-out motion-reduce:transition-none ${
                   entered ? 'translate-x-0' : 'translate-x-full'
                 }`}
               >

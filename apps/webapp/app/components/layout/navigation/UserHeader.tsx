@@ -44,7 +44,7 @@ const UserHeader = () => {
         <div className="flex items-center justify-between h-[52px] px-3 sm:px-6 rounded-2xl bg-panel/80 backdrop-blur-xl ring-1 ring-line shadow-sm">
           <Link
             to="/select-organization"
-            className="flex items-center gap-2 no-underline text-[#0d0d10] dark:text-white"
+            className="flex items-center gap-2 no-underline text-cm-logo-ink"
           >
             <Logo variant="full" size={28} theme="current" />
           </Link>

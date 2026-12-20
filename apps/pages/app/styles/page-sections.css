@@ -125,7 +125,7 @@
   display: grid;
   place-items: center;
   border: 1.5px solid var(--pg-check-border);
-  background: var(--color-bg-default, #fff);
+  background: var(--color-page-surface, #fff);
   transition:
     background-color 160ms ease,
     border-color 160ms ease,
@@ -557,7 +557,7 @@
   margin-top: 10px;
   border-radius: 6px;
   overflow: hidden;
-  background: var(--color-bg-default);
+  background: var(--color-page-surface);
   box-shadow: inset 0 0 0 1px var(--color-border-default);
   font-weight: 400;
   user-select: none;
@@ -801,7 +801,7 @@
   cursor: pointer;
   display: grid;
   place-items: center;
-  background: var(--color-bg-default);
+  background: var(--color-page-surface);
   color: var(--color-text-default);
   box-shadow:
     var(--shadow-md),
@@ -971,7 +971,7 @@
     BlinkMacSystemFont,
     sans-serif;
   color: var(--color-text-subtle);
-  background: var(--color-bg-default);
+  background: var(--color-page-surface);
   border: 1px solid var(--color-border-medium);
   cursor: pointer;
   user-select: none;

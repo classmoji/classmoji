@@ -52,6 +52,7 @@ import QuizSandbox, {
 } from './QuizSandbox';
 import CodeSubmissionCard from './CodeSubmissionCard';
 import { QuizResultSlotsFallback } from './QuizResultContext';
+import { NOTE_AVATAR_BG, NOTE_AVATAR_BORDER } from './quizChatColors';
 import {
   cardSandboxOf,
   hintSandboxesOf,
@@ -1089,7 +1090,7 @@ export const messageBlocks = (
 
 const markdownComponents = (isAssistant: boolean) => ({
   pre: ({ children }: { children?: ReactNode }) => (
-    <pre className="my-2 overflow-auto rounded-md bg-[#f6f8fa] p-3 font-mono text-sm dark:bg-[#0d1117] dark:text-gray-200">
+    <pre className="my-2 overflow-auto rounded-md bg-panel-hover p-3 font-mono text-sm text-ink-0">
       {children}
     </pre>
   ),
@@ -1100,8 +1101,8 @@ const markdownComponents = (isAssistant: boolean) => ({
       <code
         className={
           isAssistant
-            ? 'rounded bg-[#f1f1ef] px-1.5 py-0.5 text-[0.9em] text-[#eb5757] dark:bg-gray-700 dark:text-red-400'
-            : 'rounded bg-gray-200 px-1.5 py-0.5 text-[0.9em] text-[#eb5757] dark:bg-gray-900 dark:text-red-400'
+            ? 'rounded bg-chip-neutral-bg px-1.5 py-0.5 text-[0.9em] text-[var(--code-quote-inline-ink)]'
+            : 'rounded bg-panel px-1.5 py-0.5 text-[0.9em] text-[var(--code-quote-inline-ink)]'
         }
       >
         {children}
@@ -1131,7 +1132,7 @@ const markdownComponents = (isAssistant: boolean) => ({
     <h3 className="mt-2 mb-1 text-[1.1em] font-semibold">{children}</h3>
   ),
   blockquote: ({ children }: { children?: ReactNode }) => (
-    <blockquote className="my-2 border-l-[3px] border-[#d9d9d9] pl-3 text-[#666] dark:border-[#4b5563] dark:text-[#9ca3af]">
+    <blockquote className="my-2 border-l-[3px] border-line-strong pl-3 text-ink-3">
       {children}
     </blockquote>
   ),
@@ -1140,7 +1141,7 @@ const markdownComponents = (isAssistant: boolean) => ({
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="text-emerald-600 no-underline dark:text-emerald-400"
+      className="!text-accent hover:underline!"
     >
       {children}
     </a>
@@ -1158,21 +1159,27 @@ const Markdown = ({ text, isAssistant }: { text: string; isAssistant: boolean })
 );
 
 const AssistantAvatar = () => (
-  <Avatar style={{ backgroundColor: '#fffdf5', fontSize: '20px', border: '1px solid #ffd66b' }}>
+  <Avatar
+    style={{
+      backgroundColor: NOTE_AVATAR_BG,
+      fontSize: '20px',
+      border: `1px solid ${NOTE_AVATAR_BORDER}`,
+    }}
+  >
     📝
   </Avatar>
 );
 
 const BUBBLE_CLASS = {
   assistant:
-    'min-w-fit max-w-[70%] break-words rounded-lg border border-[#d9d9d9] bg-white px-4 py-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100',
-  user: 'min-w-fit max-w-[70%] break-words rounded-lg bg-[#f0f2f5] px-4 py-3 text-gray-900 dark:bg-gray-700 dark:text-gray-100',
+    'min-w-fit max-w-[70%] break-words rounded-lg border border-line bg-panel px-4 py-3 text-ink-0',
+  user: 'min-w-fit max-w-[70%] break-words rounded-lg bg-chip-neutral-bg dark:bg-chip-neutral-bg-strong px-4 py-3 text-ink-0',
   /** An assistant bubble holding a code sandbox: the column's width, up to a cap. */
   'assistant-wide':
-    'min-w-0 max-w-[980px] flex-1 break-words rounded-lg border border-[#d9d9d9] bg-white px-4 py-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100',
+    'min-w-0 max-w-[980px] flex-1 break-words rounded-lg border border-line bg-panel px-4 py-3 text-ink-0',
   /** A student's code submission: never wider than the column (`min-w-fit` would spill a long line). */
   'user-submission':
-    'min-w-0 break-words rounded-lg bg-[#f0f2f5] px-4 py-3 text-gray-900 dark:bg-gray-700 dark:text-gray-100',
+    'min-w-0 break-words rounded-lg bg-chip-neutral-bg dark:bg-chip-neutral-bg-strong px-4 py-3 text-ink-0',
 } as const;
 
 const Bubble = ({
@@ -1225,7 +1232,7 @@ const AssistantRow = ({
   );
 
 const QuestionCardSkeleton = () => (
-  <div className="mb-2 min-w-[280px] rounded-lg border border-[#91caff] bg-[#e6f4ff] p-3 dark:border-[#2d4a6f] dark:bg-[#1e3a5f]">
+  <div className="mb-2 min-w-[280px] rounded-lg border border-indigo-bord bg-indigo-bg p-3">
     <Skeleton active title={false} paragraph={{ rows: 2 }} />
   </div>
 );
@@ -1240,10 +1247,10 @@ const RevisedResult = ({
   briefFeedback?: string;
 }) => (
   <div className="flex flex-col gap-0.5">
-    <span className="text-gray-700 dark:text-gray-300">
+    <span className="text-ink-1">
       question {questionNum} revised: <Emoji emoji={emoji} fontSize={16} />
     </span>
-    {briefFeedback && <span className="text-gray-500 dark:text-gray-400">{briefFeedback}</span>}
+    {briefFeedback && <span className="text-ink-3">{briefFeedback}</span>}
   </div>
 );
 
@@ -1266,7 +1273,6 @@ const ClosingAcknowledgment = ({ text, spaced }: { text: string; spaced: boolean
 );
 
 interface PartContext {
-  isDarkMode: boolean;
   /** This part's message is the reply streaming now. */
   streaming: boolean;
   /** No button can be used: a turn is running, the attempt is complete, or read-only. */
@@ -1315,7 +1321,6 @@ export function AssistantPart({
               emoji={emoji}
               briefFeedback={brief_feedback}
               questionNum={question_num}
-              isDarkMode={ctx.isDarkMode}
             />
           )}
         </div>
@@ -1323,7 +1328,7 @@ export function AssistantPart({
     }
     case 'data-notice':
       return (
-        <p className="my-1 text-gray-600 dark:text-gray-400" data-testid="quiz-notice">
+        <p className="my-1 text-ink-2" data-testid="quiz-notice">
           {NOTICE_COPY[part.data.code] ?? REPLY_FAILED_LINE}
         </p>
       );
@@ -1336,10 +1341,7 @@ export function AssistantPart({
         return (
           <div data-testid="quiz-question-card">
             {card.preamble?.trim() ? <Markdown text={card.preamble} isAssistant /> : null}
-            <QuestionCard
-              questionData={{ ...card, question_number, total_questions }}
-              isDarkMode={ctx.isDarkMode}
-            >
+            <QuestionCard questionData={{ ...card, question_number, total_questions }}>
               {card.sandbox ? (ctx.cardSandbox?.(index) ?? null) : null}
             </QuestionCard>
           </div>
@@ -1364,10 +1366,7 @@ export function AssistantPart({
         <>
           {feedback ? <Markdown text={feedback} isAssistant /> : null}
           {expected ? (
-            <p
-              className="mt-1 mb-2 text-xs text-gray-500 dark:text-gray-400"
-              data-testid="quiz-expected-answer"
-            >
+            <p className="mt-1 mb-2 text-xs text-ink-3" data-testid="quiz-expected-answer">
               <span className="font-medium">Expected:</span> {expected}
             </p>
           ) : null}
@@ -1506,11 +1505,11 @@ interface TranscriptProps {
 
 const UserAvatar = ({ login, image }: { login: string | null; image: string | null }) =>
   login ? (
-    <Avatar src={image ?? undefined} style={{ backgroundColor: '#52c41a' }}>
+    <Avatar src={image ?? undefined} style={{ backgroundColor: 'var(--mint-ink)' }}>
       {login[0]?.toUpperCase()}
     </Avatar>
   ) : (
-    <Avatar icon={<UserOutlined />} style={{ backgroundColor: '#52c41a' }} />
+    <Avatar icon={<UserOutlined />} style={{ backgroundColor: 'var(--mint-ink)' }} />
   );
 
 /** The transcript: messages, the typing indicator, the results panel. */
@@ -1657,10 +1656,7 @@ export function QuizTranscript({
       className="flex-1 overflow-y-auto px-4 pb-4 outline-none"
     >
       {rulesLine && (
-        <p
-          className="mb-4 text-center text-xs text-gray-500 dark:text-gray-400"
-          data-testid="quiz-answer-rules"
-        >
+        <p className="mb-4 text-center text-xs text-ink-3" data-testid="quiz-answer-rules">
           {rulesLine}
         </p>
       )}
@@ -1720,7 +1716,6 @@ export function QuizTranscript({
           furthestCard(cardsAtStart[index] ?? null, parts.slice(0, partAt));
         const ctx: PartContext = {
           cardAt,
-          isDarkMode,
           streaming: isStreamingThis,
           buttonsDisabled: busy || status === 'complete' || !onButton,
           liveOffer: live?.message === index && 'part' in live ? live.part : null,
@@ -1799,7 +1794,7 @@ export function QuizTranscript({
                   >
                     <Space align="start">
                       <AssistantAvatar />
-                      <div className="rounded-lg border border-[#d9d9d9] bg-white px-4 py-3 text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100">
+                      <div className="rounded-lg border border-line bg-panel px-4 py-3 text-ink-0">
                         {block.entries.map(({ part, index }) => (
                           <AssistantPart key={index} part={part} index={index} ctx={ctx} />
                         ))}
@@ -1831,7 +1826,6 @@ export function QuizTranscript({
                         !followed &&
                         !block.entries.some(e => endsTheWait(e.part))
                       }
-                      isDarkMode={isDarkMode}
                     />
                   )}
                   {inBubble.length > 0 && (
@@ -1880,10 +1874,7 @@ export function QuizTranscript({
       })}
 
       {messagesLeftLine && (
-        <p
-          className="-mt-2 mb-4 pl-10 text-xs text-gray-500 dark:text-gray-400"
-          data-testid="quiz-messages-left"
-        >
+        <p className="-mt-2 mb-4 pl-10 text-xs text-ink-3" data-testid="quiz-messages-left">
           {messagesLeftLine}
         </p>
       )}
@@ -1892,7 +1883,7 @@ export function QuizTranscript({
         <div className="mb-4 flex justify-start" data-testid="quiz-typing">
           <Space>
             <AssistantAvatar />
-            <div className="flex items-center gap-2 rounded-lg border border-[#d9d9d9] bg-white px-4 py-3 dark:border-gray-600 dark:bg-gray-800">
+            <div className="flex items-center gap-2 rounded-lg border border-line bg-panel px-4 py-3">
               <TypingIndicator color="#10b981" />
               <Text type="secondary" style={{ marginLeft: 4 }}>
                 {activity}
@@ -2741,7 +2732,7 @@ function LiveQuizChat({
       {/* Gone once the attempt is complete, as in the legacy chat; a closed
           session without an evaluation leaves it in place, inert. */}
       {!complete && (
-        <div className="mt-4 border-t border-[#f0f0f0] pt-4 dark:border-gray-700">
+        <div className="mt-4 border-t border-line pt-4">
           {counter?.label && (
             <div className="mb-2 flex justify-end">
               <span
@@ -2749,8 +2740,8 @@ function LiveQuizChat({
                 data-state={counter.state}
                 className={
                   counter.state === 'last'
-                    ? 'text-xs font-medium text-amber-600 dark:text-amber-400'
-                    : 'text-xs text-gray-500 dark:text-gray-400'
+                    ? 'text-xs font-medium text-amber-ink'
+                    : 'text-xs text-ink-3'
                 }
               >
                 {counter.label}

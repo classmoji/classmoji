@@ -102,7 +102,7 @@ export function QuizRegradeButton({
         <Form layout="vertical" className="mt-4">
           <Form.Item label="Assignment">
             <span className="inline-flex flex-wrap items-center gap-2">
-              <span data-testid="quiz-regrade-target" className="text-gray-800 dark:text-gray-100">
+              <span data-testid="quiz-regrade-target" className="text-ink-0">
                 {label}
               </span>
               {countsTowardGrade === false && <NotCountingNote />}
@@ -142,13 +142,9 @@ export function QuizStudentGradeNotes({
           data-testid="quiz-instructor-comment"
           className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 dark:border-sky-500/30 dark:bg-sky-500/10"
         >
-          <div className="mb-1 text-sm font-semibold text-gray-800 dark:text-gray-100">
-            Instructor comment
-          </div>
-          <div className="whitespace-pre-wrap text-sm text-gray-800 dark:text-gray-100">
-            {comment.text}
-          </div>
-          <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+          <div className="mb-1 text-sm font-semibold text-ink-0">Instructor comment</div>
+          <div className="whitespace-pre-wrap text-sm text-ink-0">{comment.text}</div>
+          <div className="mt-1 text-xs text-ink-3">
             {[comment.byName, formatDate(comment.at)].filter(Boolean).join(' · ')}
           </div>
         </div>
@@ -156,19 +152,17 @@ export function QuizStudentGradeNotes({
       {resolved && (
         <div
           data-testid="quiz-regrade-resolved"
-          className="rounded-xl bg-white px-4 py-3 ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800"
+          className="rounded-xl bg-panel px-4 py-3 ring-1 ring-line"
         >
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="font-semibold text-gray-800 dark:text-gray-100">
-              Regrade/resubmit request:
-            </span>
+            <span className="font-semibold text-ink-0">Regrade/resubmit request:</span>
             <Pill
               data-testid="quiz-regrade-resolved-status"
               hue={resolved.status === 'APPROVED' ? 'mint' : 'rose'}
             >
               {QUIZ_STATUS_LABEL[resolved.status]}
             </Pill>
-            <span className="text-gray-600 dark:text-gray-300">
+            <span className="text-ink-2">
               <QuizRemedy
                 status={resolved.status}
                 previousEmoji={resolved.previousEmoji}
@@ -177,15 +171,10 @@ export function QuizStudentGradeNotes({
             </span>
           </div>
           {resolved.reply && (
-            <div className="mt-2 whitespace-pre-wrap text-sm text-gray-800 dark:text-gray-100">
-              {resolved.reply}
-            </div>
+            <div className="mt-2 whitespace-pre-wrap text-sm text-ink-0">{resolved.reply}</div>
           )}
           {(resolved.resolvedByName || resolved.resolvedAt) && (
-            <div
-              data-testid="quiz-regrade-resolved-by"
-              className="mt-1 text-xs text-gray-500 dark:text-gray-400"
-            >
+            <div data-testid="quiz-regrade-resolved-by" className="mt-1 text-xs text-ink-3">
               {[resolved.resolvedByName, formatDate(resolved.resolvedAt)]
                 .filter(Boolean)
                 .join(' · ')}

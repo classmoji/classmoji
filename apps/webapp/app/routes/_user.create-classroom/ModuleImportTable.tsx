@@ -51,7 +51,7 @@ const ModuleImportTable = ({
       render: (title: string, record: ImportModule) => (
         <div>
           <div className="font-medium">{title}</div>
-          <div className="text-xs text-gray-500">{record.template}</div>
+          <div className="text-xs text-ink-3">{record.template}</div>
         </div>
       ),
     },
@@ -112,7 +112,7 @@ const ModuleImportTable = ({
       pagination={false}
       size="small"
       scroll={{ x: 'max-content' }}
-      className="border border-gray-200 dark:border-neutral-700 rounded-lg"
+      className="border border-line rounded-lg"
     />
   );
 };

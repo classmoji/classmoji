@@ -13,6 +13,7 @@
  * `message` listener would let ANY page in ANY frame retitle the drawer and
  * repoint its outbound link.
  */
+import { withNavFrom } from '~/utils/navFrom';
 
 /** The nav ping the embedded pages app sends on every route change. */
 export interface PageNavMessage {
@@ -148,10 +149,25 @@ export function sitePageUrl(siteOrigin: string | null, slug: string | null | und
   return `${siteOrigin}/${encodeURIComponent(slug)}`;
 }
 
-/** The in-app reader URL for a page, e.g. `/student/cs52/pages/{id}`. */
-export function inAppPageUrl(rolePath: string, classSlug: string, pageId: string): string {
+/**
+ * The in-app reader URL for a page, e.g. `/student/cs52/pages/{id}`.
+ *
+ * `from` (a `~/constants/routes.ts` section, e.g. `'calendar'`) is the nav
+ * section this URL is reached from, applied with `withNavFrom` so the page's
+ * own breadcrumb (`navFromItem` on the far end) can lead back there instead of
+ * falling back to a generic "Pages" crumb — the same convention the
+ * assignment/quiz/grading pages already use for a multi-entry-point page.
+ * Omit where there is truly nowhere more specific to name.
+ */
+export function inAppPageUrl(
+  rolePath: string,
+  classSlug: string,
+  pageId: string,
+  from?: string | null
+): string {
   const prefix = rolePath.startsWith('/') ? rolePath : `/${rolePath}`;
-  return `${prefix}/${classSlug}/pages/${pageId}`;
+  const url = `${prefix}/${classSlug}/pages/${pageId}`;
+  return from ? withNavFrom(url, from) : url;
 }
 
 /**
@@ -383,10 +399,19 @@ export interface PeekState {
   /** The page the iframe is CURRENTLY showing (moves as hub links are clicked). */
   currentPageId: string | null;
   title: string;
+  /**
+   * The nav section (`~/constants/routes.ts`) the drawer was opened from —
+   * carried into the in-app fallback URL's `from` (`inAppPageUrl`) so "Open
+   * full page" leads back to where the reader actually was (the calendar, the
+   * dashboard, the modules tree), not a generic Pages crumb. Stays put across
+   * an in-drawer `nav`: the session's own entry point doesn't change just
+   * because the embedded reader followed a link to a different page.
+   */
+  from: string | null;
 }
 
 export type PeekAction =
-  | { type: 'open'; pageId: string; title: string }
+  | { type: 'open'; pageId: string; title: string; from?: string | null }
   | { type: 'close' }
   /** The embedded document navigated itself; follow it in the header + ↗. */
   | { type: 'nav'; pageId: string; title: string }
@@ -398,6 +423,7 @@ export const INITIAL_PEEK_STATE: PeekState = {
   pageId: null,
   currentPageId: null,
   title: '',
+  from: null,
 };
 
 export function peekReducer(state: PeekState, action: PeekAction): PeekState {
@@ -408,6 +434,7 @@ export function peekReducer(state: PeekState, action: PeekAction): PeekState {
         pageId: action.pageId,
         currentPageId: action.pageId,
         title: action.title,
+        from: action.from ?? null,
       };
     case 'close':
       // Keep nothing: a reopened drawer must not flash the previous page.

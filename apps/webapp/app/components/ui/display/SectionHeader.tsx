@@ -31,7 +31,7 @@ const SectionHeader = ({
       {subtitle && <p className={`${subtitleSizeClasses[size]} text-ink-2`}>{subtitle}</p>}
     </div>
     {count !== undefined && (
-      <span className="bg-nav-hover text-gray-600 dark:text-gray-300 text-sm font-medium rounded-full h-6 w-6 flex items-center justify-center">
+      <span className="bg-nav-hover text-ink-2 text-sm font-medium rounded-full h-6 w-6 flex items-center justify-center">
         {count}
       </span>
     )}

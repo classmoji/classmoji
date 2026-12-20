@@ -481,11 +481,12 @@ describe('gradebook Letter column', () => {
     students: [student('s-1', 'Ada', graded)],
     letterGradeMappings: LETTERS,
   };
-  /** The Letter cell's chip: its colour classes, then the letter. */
-  const GREEN_B = /pill pill-mint"[^>]*>B</;
+  /** The Letter cell's chip: its colour classes (a B is indigo, as in the
+   * letter grade mapping table), then the letter. */
+  const INDIGO_B = /pill pill-indigo"[^>]*>B</;
 
-  it('shows the letter for the final grade, green', () => {
-    expect(render(props)).toMatch(GREEN_B);
+  it('shows the letter for the final grade, in its letter’s colour', () => {
+    expect(render(props)).toMatch(INDIGO_B);
   });
 
   it('keeps the computed letter, struck through, and shows the override in its own column', () => {
@@ -495,7 +496,7 @@ describe('gradebook Letter column', () => {
     });
 
     // Letter stays the breakpoints' letter, marked as not what students see.
-    expect(html).toMatch(/pill pill-mint line-through[^"]*"[^>]*>B</);
+    expect(html).toMatch(/pill pill-indigo line-through[^"]*"[^>]*>B</);
     // The Override column is handed the override and the computed letter.
     expect(html).toContain('data-override="A-" data-computed="B"');
   });
@@ -506,12 +507,12 @@ describe('gradebook Letter column', () => {
       memberships: [{ id: 'm-1', user_id: 's-1', letter_grade: null }],
     });
 
-    expect(html).toMatch(GREEN_B);
+    expect(html).toMatch(INDIGO_B);
     expect(html).not.toContain('line-through');
     expect(html).toContain('data-override="" data-computed="B"');
   });
 
   it('reads bands in descending order whatever order they arrive in', () => {
-    expect(render({ ...props, letterGradeMappings: [...LETTERS].reverse() })).toMatch(GREEN_B);
+    expect(render({ ...props, letterGradeMappings: [...LETTERS].reverse() })).toMatch(INDIGO_B);
   });
 });

@@ -1,8 +1,8 @@
-import { Alert, Card, Space, Typography, Tooltip } from 'antd';
+import { Card, Space, Typography, Tooltip } from 'antd';
 import {
+  CheckCircleFilled,
   CheckCircleOutlined,
   BulbOutlined,
-  TrophyOutlined,
   RocketOutlined,
   ClockCircleOutlined,
 } from '@ant-design/icons';
@@ -14,6 +14,7 @@ import {
   effectiveBand,
   useQuizResultSlots,
 } from '~/components/features/quiz/QuizResultContext';
+import { scoreColor, gradeIcon, QuizBanner } from '~/components/features/quiz/quizChatColors';
 
 const { Title, Text } = Typography;
 
@@ -49,14 +50,9 @@ export interface FocusMetrics {
 interface QuizEvaluationProps {
   evaluationData: EvaluationData | null;
   focusMetrics?: FocusMetrics | null;
-  isDarkMode?: boolean;
 }
 
-const QuizEvaluation = ({
-  evaluationData,
-  focusMetrics,
-  isDarkMode = false,
-}: QuizEvaluationProps) => {
+const QuizEvaluation = ({ evaluationData, focusMetrics }: QuizEvaluationProps) => {
   const slots = useQuizResultSlots();
   if (!evaluationData) return null;
 
@@ -67,38 +63,21 @@ const QuizEvaluation = ({
     numeric_score: evaluationData.numeric_score ?? null,
   });
 
-  // Unified 5-tier color scheme for scores/percentages, for the per-question
-  // card's left border only (not a status pill, so left outside the chip/pill
-  // hue system below).
-  const getScoreColor = (percentage: number) => {
-    if (percentage >= 90) return '#52c41a'; // green - Excellent
-    if (percentage >= 70) return '#1890ff'; // blue - Good
-    if (percentage >= 50) return '#faad14'; // gold - Fair
-    if (percentage >= 30) return '#fa8c16'; // orange - Needs work
-    return '#f5222d'; // red - Poor
-  };
-
-  const getGradeIcon = (score: number) => {
-    if (score >= 3) return <TrophyOutlined style={{ fontSize: 24, color: '#52c41a' }} />;
-    if (score >= 2) return <BulbOutlined style={{ fontSize: 24, color: '#1890ff' }} />;
-    return <RocketOutlined style={{ fontSize: 24, color: '#faad14' }} />;
-  };
-
   return (
     <div style={{ marginTop: 20 }}>
       {slots?.beforeResults}
-      <Alert
+      <QuizBanner
+        hue="mint"
+        icon={<CheckCircleFilled className="!text-mint-ink" />}
         title="Quiz Complete!"
         description="Your responses have been evaluated. Here are your results:"
-        type="success"
-        showIcon
-        style={{ marginBottom: 20 }}
+        className="mb-5"
       />
 
       <Card
         title={
           <Space>
-            {getGradeIcon(bandScore ?? 0)}
+            {gradeIcon(bandScore ?? 0)}
             <span>Quiz Evaluation: {band}</span>
           </Space>
         }
@@ -122,7 +101,7 @@ const QuizEvaluation = ({
         {evaluationData.feedback_strengths && evaluationData.feedback_strengths.length > 0 && (
           <div style={{ marginBottom: 20 }}>
             <Title level={5}>
-              <CheckCircleOutlined style={{ color: '#52c41a', marginRight: 8 }} />
+              <CheckCircleOutlined className="!text-mint-ink" style={{ marginRight: 8 }} />
               Strengths
             </Title>
             <ul>
@@ -139,7 +118,7 @@ const QuizEvaluation = ({
           evaluationData.feedback_improvements.length > 0 && (
             <div style={{ marginBottom: 20 }}>
               <Title level={5}>
-                <BulbOutlined style={{ color: '#faad14', marginRight: 8 }} />
+                <BulbOutlined className="!text-amber-ink" style={{ marginRight: 8 }} />
                 Areas for Improvement
               </Title>
               <ul>
@@ -155,7 +134,7 @@ const QuizEvaluation = ({
         {evaluationData.feedback_recommendation && (
           <div style={{ marginBottom: 20 }}>
             <Title level={5}>
-              <RocketOutlined style={{ color: '#1890ff', marginRight: 8 }} />
+              <RocketOutlined className="!text-indigo-ink" style={{ marginRight: 8 }} />
               Next Steps
             </Title>
             <Text>{evaluationData.feedback_recommendation}</Text>
@@ -163,12 +142,11 @@ const QuizEvaluation = ({
         )}
 
         {evaluationData.feedback_effort_note && (
-          <Alert
+          <QuizBanner
+            hue="indigo"
             title="Learning Journey"
             description={evaluationData.feedback_effort_note}
-            type="info"
-            showIcon={false}
-            style={{ marginTop: 16 }}
+            className="mt-4"
           />
         )}
 
@@ -181,13 +159,7 @@ const QuizEvaluation = ({
               <Space
                 size="small"
                 wrap
-                style={{
-                  padding: '8px 12px',
-                  backgroundColor: isDarkMode ? '#1f2937' : '#fafafa',
-                  borderRadius: 6,
-                  border: isDarkMode ? '1px solid #374151' : '1px solid #f0f0f0',
-                  cursor: 'help',
-                }}
+                className="cursor-help rounded-md border border-line bg-page-over px-3 py-2"
               >
                 <Text type="secondary" style={{ fontSize: 13, marginRight: 4 }}>
                   <ClockCircleOutlined style={{ marginRight: 4 }} />
@@ -232,12 +204,12 @@ const QuizEvaluation = ({
                     style={{
                       textAlign: 'center',
                       ...(typeof creditPct === 'number'
-                        ? { borderColor: getScoreColor(creditPct) }
+                        ? { borderColor: scoreColor(creditPct) }
                         : {}),
                     }}
                   >
                     <div style={{ fontWeight: 'bold' }}>Q{result.question_num}</div>
-                    <div style={{ fontSize: 12, color: '#666' }}>
+                    <div className="text-xs text-ink-3">
                       {result.attempts} attempt{result.attempts !== 1 ? 's' : ''}
                     </div>
                     {/* The emoji stored with the result (the classroom's scale), never recomputed. */}

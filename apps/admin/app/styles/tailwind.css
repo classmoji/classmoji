@@ -24,7 +24,7 @@
   }
 }
 
-/* The shared tokens tint the page and hover surfaces blue (#eef2fb, #eef1f8),
+/* The shared tokens tint the page and hover surfaces blue (#eef2fb, #f7f9fd),
    which suits the classroom UI but not an admin console full of numbers. This
    app reads as neutral gray instead: white panels on an off-white page, gray
    hairlines and hover fills. Same tokens, overridden here; nothing else about

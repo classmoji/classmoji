@@ -65,7 +65,7 @@ export function ChangesNotRun({
           id="changes-run-again"
           onClick={onRunAgain}
           disabled={busy || runDisabled}
-          className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-500 dark:hover:bg-blue-600"
+          className="rounded-md bg-primary-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {TEAMS_LABELS.runAgain}
         </button>

@@ -6,9 +6,7 @@
    `@import 'tailwindcss'` in the consuming file. */
 
 @theme {
-  --color-mist: #656d76;
   --color-white: #ffffff;
-  --color-lightGray: #f9f9f9;
 
   /*
    * Primary Color — mapped to accent token (set by Tweaks panel).
@@ -37,14 +35,14 @@
   --color-bg-0: var(--bg-0);
   --color-bg-1: var(--bg-1);
   --color-bg-2: var(--bg-2);
-  --color-bg-3: var(--bg-3);
-  --color-bg-ink: var(--bg-ink);
 
   --color-ink-0: var(--ink-0);
   --color-ink-1: var(--ink-1);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
   --color-ink-4: var(--ink-4);
+  --color-ink-ghost: var(--ink-ghost);
+  --color-ink-ghost-hover: var(--ink-ghost-hover);
 
   --color-line: var(--line);
   --color-line-2: var(--line-2);
@@ -66,9 +64,27 @@
   --color-accent-soft-2: var(--accent-soft-2);
   --color-accent-ink: var(--accent-ink);
 
+  /* A sunken/nested step of --bg-page (tokens.css) — bg-page-over */
+  --color-page-over: var(--bg-page-over);
+
+  /* Progress-bar track (tokens.css) — previously used only via raw CSS/
+     var(--bar-track); exposed as a utility for the two real progress bars
+     that were hand-rolling a literal gray track instead. */
+  --color-bar-track: var(--bar-track);
+
+  /* Neutral chip hue (tokens.css) — previously only reachable via the raw
+     .chip-neutral/.pill-neutral CSS classes; exposed for the first real
+     call site that wants it as a plain utility rather than through Chip/
+     Pill (TeamThumbnailView's initials-fallback circle — "not active /
+     default", the same meaning DESIGN.md's hue table already gives this
+     family). */
+  --color-chip-neutral-bg: var(--chip-neutral-bg);
+  --color-chip-neutral-border: var(--chip-neutral-border);
+  --color-chip-neutral-ink: var(--chip-neutral-ink);
+  --color-chip-neutral-bg-strong: var(--chip-neutral-bg-strong);
+
   /* Accent palettes — exposed as Tailwind utilities (bg-mint, text-amber-ink, etc.) */
   --color-mint: var(--mint);
-  --color-mint-soft: var(--mint-soft);
   --color-mint-ink: var(--mint-ink);
   --color-mint-bg: var(--mint-bg);
   --color-mint-bord: var(--mint-bord);
@@ -90,16 +106,25 @@
   --color-teal-ink: var(--teal-ink);
 
   --color-rose: var(--rose);
-  --color-rose-soft: var(--rose-soft);
   --color-rose-ink: var(--rose-ink);
   --color-rose-bg: var(--rose-bg);
   --color-rose-bord: var(--rose-bord);
 
   --color-amber: var(--amber);
-  --color-amber-soft: var(--amber-soft);
   --color-amber-ink: var(--amber-ink);
   --color-amber-bg: var(--amber-bg);
   --color-amber-bord: var(--amber-bord);
+
+  /* Categorical identity colors (bg-cat-mint, etc.) — see tokens.css */
+  --color-cat-mint: var(--cat-mint);
+  --color-cat-honey: var(--cat-honey);
+  --color-cat-amber: var(--cat-amber);
+  --color-cat-rose: var(--cat-rose);
+  --color-cat-indigo: var(--cat-indigo);
+  --color-cat-orchid: var(--cat-orchid);
+
+  /* The wordmark/logo ink role: black in light mode, white in dark. */
+  --color-cm-logo-ink: var(--cm-logo-ink);
 
   /* Adjusted text sizes */
   --text-xs: 0.6875rem; /* 11px */

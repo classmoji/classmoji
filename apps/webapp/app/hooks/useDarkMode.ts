@@ -29,11 +29,16 @@ export interface TweaksState {
 const STORAGE_KEY = 'cm-tweaks';
 // Bump when a stored default needs a one-time migration. Persisted payloads are
 // stamped with `_v`; anything older (or unstamped) is treated as pre-migration.
-const TWEAKS_VERSION = 2;
+// Exported so root.tsx's pre-hydration bootstrap script can read the real
+// value instead of a separately hand-typed copy.
+export const TWEAKS_VERSION = 2;
 // Accents previously shipped as the default. For pre-v2 payloads we remap these
 // to the current default so existing users pick up the new accent. Colors a
 // user explicitly chose after v2 are left untouched (they're stamped current).
-const LEGACY_DEFAULT_ACCENTS = new Set(['#6d5efc', '#0ea5e9']);
+// Exported (as an array, for JSON-serializing into root.tsx's bootstrap
+// script) alongside the Set this file uses internally.
+export const LEGACY_DEFAULT_ACCENTS: readonly string[] = ['#6d5efc', '#0ea5e9'];
+const LEGACY_DEFAULT_ACCENTS_SET = new Set(LEGACY_DEFAULT_ACCENTS);
 export const FONT_SIZE_MIN = 14;
 export const FONT_SIZE_MAX = 20;
 export const FONT_SIZE_DEFAULT = 17;
@@ -410,7 +415,7 @@ function readStored(): TweaksState {
     if (!parsed || typeof parsed !== 'object') return DEFAULT_TWEAKS;
     const storedVersion = typeof parsed._v === 'number' ? parsed._v : 0;
     let accent = typeof parsed.accent === 'string' ? parsed.accent : DEFAULT_TWEAKS.accent;
-    if (storedVersion < TWEAKS_VERSION && LEGACY_DEFAULT_ACCENTS.has(accent.toLowerCase())) {
+    if (storedVersion < TWEAKS_VERSION && LEGACY_DEFAULT_ACCENTS_SET.has(accent.toLowerCase())) {
       accent = DEFAULT_TWEAKS.accent;
     }
     const validBg: BackgroundKey[] = [

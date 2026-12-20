@@ -521,7 +521,7 @@ export default function FormResponses() {
               <span className="mx-1.5 text-gray-300 dark:text-gray-600">/</span>
               <Link
                 to={`/${classroomSlug}/forms/${form.slug}/edit`}
-                className="text-gray-900 hover:text-blue-600 dark:text-white dark:hover:text-blue-400"
+                className="text-gray-900 hover:text-primary dark:text-white"
               >
                 {form.title}
               </Link>
@@ -600,11 +600,11 @@ export default function FormResponses() {
       </div>
 
       {selectedIds.length > 0 ? (
-        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm dark:border-blue-900 dark:bg-blue-950">
-          <span className="font-medium text-blue-900 dark:text-blue-200">
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-[var(--indigo-bord)] bg-[var(--indigo-bg)] px-3 py-2 text-sm">
+          <span className="font-medium text-[var(--indigo-ink)]">
             {selectedIds.length} selected
           </span>
-          <span className="text-blue-300 dark:text-blue-800">·</span>
+          <span className="text-[var(--indigo-bord)]">·</span>
           {bulkStatusOpen ? (
             <StatusEditor
               suggestions={suggestions}
@@ -620,7 +620,7 @@ export default function FormResponses() {
             <button
               type="button"
               onClick={() => setBulkStatusOpen(true)}
-              className="rounded-md border border-blue-300 bg-white px-2.5 py-1 text-xs font-medium text-blue-900 dark:border-blue-800 dark:bg-blue-900 dark:text-blue-100"
+              className="rounded-md border border-[var(--indigo-bord)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--indigo-ink)] dark:bg-gray-900"
             >
               Set status ▾
             </button>
@@ -795,7 +795,7 @@ function ExportButton({
         type="submit"
         className={
           small
-            ? 'flex items-center gap-1.5 rounded-md border border-blue-300 bg-white px-2.5 py-1 text-xs font-medium text-blue-900 dark:border-blue-800 dark:bg-blue-900 dark:text-blue-100'
+            ? 'flex items-center gap-1.5 rounded-md border border-[var(--indigo-bord)] bg-white px-2.5 py-1 text-xs font-medium text-[var(--indigo-ink)] dark:bg-gray-900'
             : 'export-btn'
         }
       >
@@ -1030,7 +1030,7 @@ function StatusEditor({
               event.preventDefault();
               commit(text);
             }}
-            className="w-full px-2.5 py-1 text-left text-xs text-blue-700 hover:bg-gray-100 dark:text-blue-300 dark:hover:bg-gray-800"
+            className="w-full cursor-pointer px-2.5 py-1 text-left text-xs text-primary hover:bg-gray-100 dark:hover:bg-gray-800"
           >
             Use “{text.trim()}”
           </button>
@@ -1298,7 +1298,7 @@ function ResponseTableRow({
           onClick={onDelete}
           title="Delete this response"
           aria-label={`Delete the response from ${row.name || row.email}`}
-          className="text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+          className="cursor-pointer text-gray-400 hover:text-red-600 dark:hover:text-red-400"
         >
           <IconTrash size={15} />
         </button>
@@ -1498,7 +1498,7 @@ function ResponseDrawer({
           <button
             type="button"
             onClick={onDelete}
-            className="flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950"
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950"
           >
             <IconTrash size={15} /> Delete this response
           </button>

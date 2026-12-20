@@ -27,18 +27,14 @@ export function QuizEmojiPicker({
   currentEmoji = null,
 }: QuizEmojiPickerProps) {
   if (scaleEmojis.length === 0) {
-    return (
-      <span className="text-sm text-gray-500 dark:text-gray-400">
-        This classroom has no grading scale.
-      </span>
-    );
+    return <span className="text-sm text-ink-3">This classroom has no grading scale.</span>;
   }
   return (
     <div
       role="radiogroup"
       aria-label="Grade"
       data-testid="quiz-emoji-picker"
-      className="inline-flex flex-wrap items-start gap-1 rounded-lg bg-white p-1.5 shadow-sm ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-700"
+      className="inline-flex flex-wrap items-start gap-1 rounded-lg bg-panel p-1.5 shadow-sm ring-1 ring-line"
     >
       {scaleEmojis.map(key => {
         const selected = key === value;
@@ -54,7 +50,7 @@ export function QuizEmojiPicker({
             disabled={disabled}
             data-testid={`quiz-emoji-option-${key}`}
             onClick={() => onChange(key)}
-            className={`flex cursor-pointer flex-col items-center rounded-md px-2 py-1 transition-colors hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-neutral-700 ${
+            className={`flex cursor-pointer flex-col items-center rounded-md px-2 py-1 transition-colors hover:bg-panel-hover disabled:cursor-not-allowed disabled:opacity-50 ${
               selected ? 'bg-amber-100 dark:bg-amber-500/25' : ''
             }`}
           >
@@ -62,7 +58,7 @@ export function QuizEmojiPicker({
             {current && (
               <span
                 data-testid="quiz-emoji-current"
-                className="mt-0.5 text-[10px] leading-none text-gray-500 dark:text-gray-400"
+                className="mt-0.5 text-[10px] leading-none text-ink-3"
               >
                 current
               </span>

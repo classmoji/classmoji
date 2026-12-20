@@ -1,8 +1,16 @@
 import { forwardRef } from 'react';
 import type { HTMLAttributes, ReactNode } from 'react';
 
-/** The badge hues. Teal exists in components.css for the calendar only. */
-export type PillHue = 'neutral' | 'honey' | 'mint' | 'amber' | 'rose' | 'indigo' | 'orchid';
+/** The badge hues. Teal is Lab/Section's own hue (EventChip's month view, and the dashboard daybook's meeting cards) — never used for anything else. */
+export type PillHue =
+  | 'neutral'
+  | 'honey'
+  | 'mint'
+  | 'amber'
+  | 'rose'
+  | 'indigo'
+  | 'orchid'
+  | 'teal';
 
 export interface PillProps extends HTMLAttributes<HTMLSpanElement> {
   hue: PillHue;
@@ -17,6 +25,7 @@ const HUE_CLASS: Record<PillHue, string> = {
   rose: 'pill-rose',
   indigo: 'pill-indigo',
   orchid: 'pill-orchid',
+  teal: 'pill-teal',
 };
 
 /**

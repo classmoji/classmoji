@@ -179,6 +179,7 @@ const SettingsContent = ({ loaderData }: Route.ComponentProps) => {
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center gap-2"
+          important
         >
           <span className="font-mono text-sm">{repoName}</span>
           <IconExternalLink size={16} />
@@ -192,7 +193,7 @@ const SettingsContent = ({ loaderData }: Route.ComponentProps) => {
       >
         <div className="flex items-center gap-3">
           <Button onClick={handleResetContentCache}>Reset content cache</Button>
-          <span className="text-xs text-gray-500 dark:text-gray-400">
+          <span className="text-xs text-ink-3">
             Version {organization.content_key_version ?? 0}
           </span>
         </div>

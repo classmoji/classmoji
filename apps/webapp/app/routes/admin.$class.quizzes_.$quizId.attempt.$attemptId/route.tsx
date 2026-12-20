@@ -512,7 +512,7 @@ export default function AdminQuizAttemptViewDrawer({ loaderData }: Route.Compone
         size="90%"
         styles={{
           header: {
-            backgroundColor: isDarkMode ? '#1f2937' : '#f9f9f9',
+            backgroundColor: 'var(--panel-hover)',
           },
           body: {
             padding: '24px',

@@ -53,11 +53,8 @@ const AssignmentsCard = ({
         </p>
       ) : (
         assignments.map(a => (
-          <div
-            key={a.id}
-            className="flex items-center gap-4 rounded-lg bg-stone-50 dark:bg-neutral-800/60 px-3 py-2"
-          >
-            <Icon size={18} className="text-gray-400 shrink-0" />
+          <div key={a.id} className="flex items-center gap-4 rounded-lg bg-page-over px-3 py-2">
+            <Icon size={18} className="text-ink-3 shrink-0" />
             <span className="font-semibold text-ink-1 truncate">{a.title}</span>
             <span className="text-xs text-ink-3 whitespace-nowrap">
               {a.module.title} · Repo · {a.submission_mode === 'REPO' ? 'push' : web.terms.issue}

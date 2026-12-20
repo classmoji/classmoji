@@ -3,6 +3,7 @@ import { GITLAB_ANTD_BUTTON } from '~/components/ui/gitlabButton';
 import { useSearchParams } from 'react-router';
 import { Alert, Button, Input } from 'antd';
 import { Button as AppButton } from '@classmoji/ui-components';
+import TextLink from '~/components/ui/links/TextLink';
 import { GithubOutlined } from '@ant-design/icons';
 
 import { requireAuth } from '@classmoji/auth/server';
@@ -74,7 +75,7 @@ const ConnectionRow = ({
 }) => (
   <div className="flex items-center justify-between gap-4 py-5">
     <div className="flex items-center gap-3">
-      <span className="text-lg text-gray-500 dark:text-gray-400">{icon}</span>
+      <span className="text-lg text-ink-3">{icon}</span>
       <div>
         <p className="text-sm font-medium text-ink-1">{name}</p>
         <p className="text-sm text-ink-3">{status}</p>
@@ -172,12 +173,13 @@ const GitLabConnectChooser = ({
       {unknownHost && (
         <p className="text-xs text-ink-3">
           {new URL(unknownHost).host} isn&apos;t connected to Classmoji yet.{' '}
-          <a
+          <TextLink
             href={`/gitlab/setup?host=${encodeURIComponent(unknownHost)}`}
-            className="font-medium text-accent hover:underline"
+            className="font-medium"
+            important
           >
             Set it up
-          </a>
+          </TextLink>
         </p>
       )}
     </div>
@@ -208,9 +210,7 @@ const SettingsConnections = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="max-w-2xl">
-      <h2 className="text-base font-semibold text-gray-800 dark:text-gray-100 mb-1">
-        Connected accounts
-      </h2>
+      <h2 className="text-base font-semibold text-ink-0 mb-1">Connected accounts</h2>
       <p className="text-sm text-ink-3 mb-4">
         Git accounts your classrooms run on. You can also sign in with them.
       </p>
@@ -227,7 +227,7 @@ const SettingsConnections = ({ loaderData }: Route.ComponentProps) => {
 
       <div className="divide-y divide-line">
         <ConnectionRow
-          icon={<GithubOutlined className="text-gray-900 dark:text-gray-100" />}
+          icon={<GithubOutlined className="text-ink-0" />}
           name="Github"
           status={github ? `Connected as @${github}` : 'Not connected'}
         >

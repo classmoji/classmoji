@@ -143,7 +143,7 @@
 
 .page-reader[data-reader-surface='site'] .bn-nav-grid .bn-nav-grid-item:hover,
 .page-reader[data-reader-surface='site'] .nav-grid .bn-nav-grid-item:hover {
-  background: var(--color-bg-default);
+  background: var(--color-page-surface);
   border-color: var(--color-border-medium);
   color: var(--color-text-default) !important;
 }

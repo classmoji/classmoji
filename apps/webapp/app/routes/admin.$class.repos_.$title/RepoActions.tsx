@@ -45,7 +45,7 @@ const RowActions = ({ repo, org: _org }: RowActionsProps) => {
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Open Project"
-          className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
+          className="flex items-center gap-1 !text-ink-2 hover:!text-ink-1 no-underline cursor-pointer"
         >
           <IconLayoutKanban size={17} />
           <span>Open Project</span>

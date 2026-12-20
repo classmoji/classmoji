@@ -45,7 +45,7 @@ export function IdentityAggregate({
           id="identity-show-which"
           onClick={onShowWhich}
           disabled={revealing}
-          className="rounded-md px-1.5 py-0.5 text-sm font-medium text-blue-600 hover:bg-blue-50 hover:text-blue-700 disabled:cursor-wait disabled:opacity-60 dark:text-blue-400 dark:hover:bg-blue-950 dark:hover:text-blue-300"
+          className="cursor-pointer rounded-md px-1.5 py-0.5 text-sm font-medium text-primary hover:bg-primary-50 disabled:cursor-wait disabled:opacity-60 dark:hover:bg-primary-900/20"
         >
           {TEAMS_LABELS.showWhich}
         </button>

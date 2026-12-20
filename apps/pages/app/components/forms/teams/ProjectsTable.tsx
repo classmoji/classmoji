@@ -14,6 +14,7 @@ import {
   TEAMS_LABELS,
   wantedText,
 } from './teamsView.ts';
+import { HIGHLIGHT_BG_CLASS, HIGHLIGHT_RING_CLASS } from './teamsStyles.ts';
 import type { PersonRef, SetupOption, TeamSetConfigPatchInput } from './types.ts';
 
 /**
@@ -132,7 +133,7 @@ function ProjectRow({
     <tr
       id={rowId}
       data-runs={option.runs}
-      className="scroll-mt-24 align-top data-[highlight=true]:bg-blue-50 dark:data-[highlight=true]:bg-blue-950/40"
+      className={`scroll-mt-24 align-top ${HIGHLIGHT_BG_CLASS}`}
     >
       <td className="px-3 py-3">
         <span
@@ -244,7 +245,7 @@ function ProjectRow({
               aria-labelledby={`${rowId}-add-person ${nameId}`}
               disabled={locked}
               onClick={() => setAdding(open => !open)}
-              className="whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs font-medium text-blue-600 hover:underline disabled:opacity-40 dark:text-blue-400"
+              className="cursor-pointer whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-40"
             >
               + {TEAMS_LABELS.addPerson}
             </button>
@@ -294,7 +295,7 @@ export function ProjectsTable({
     <section
       id={SETUP_ROW_IDS.projects}
       aria-labelledby="projects-heading"
-      className="scroll-mt-24 rounded-xl border border-gray-200 bg-white p-4 data-[highlight=true]:ring-2 data-[highlight=true]:ring-blue-500 dark:border-gray-700 dark:bg-gray-900 dark:data-[highlight=true]:ring-blue-400"
+      className={`scroll-mt-24 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900 ${HIGHLIGHT_RING_CLASS}`}
     >
       <h2
         id="projects-heading"

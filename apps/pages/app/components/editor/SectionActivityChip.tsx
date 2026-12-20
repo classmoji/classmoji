@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { CATEGORICAL_HEX, categoricalHue } from '@classmoji/utils';
 
 import { useSectionStats } from '~/hooks/useSectionStats.ts';
 import {
@@ -83,20 +84,8 @@ function formatTime(iso: string): string {
   return Number.isNaN(date.getTime()) ? '' : timeFormat.format(date);
 }
 
-const AVATAR_COLORS = [
-  '#2563eb',
-  '#7c3aed',
-  '#db2777',
-  '#ea580c',
-  '#0d9488',
-  '#4f46e5',
-  '#65a30d',
-  '#b45309',
-];
-
 function avatarColor(key: string): string {
-  const sum = [...key].reduce((total, ch) => total + ch.charCodeAt(0), 0);
-  return AVATAR_COLORS[sum % AVATAR_COLORS.length];
+  return CATEGORICAL_HEX[categoricalHue(key)];
 }
 
 function initials(name: string): string {

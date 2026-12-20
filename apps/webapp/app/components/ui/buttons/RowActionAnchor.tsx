@@ -17,14 +17,14 @@ interface RowActionAnchorProps {
  *
  * Every colour is `!important`, deliberately: an `<a>` is styled by
  * unlayered global/antd CSS, which beats Tailwind's `utilities` layer
- * whatever the source order, so a plain `hover:text-gray-800` next to an
- * `!text-gray-600` never applies. Keep the markers.
+ * whatever the source order, so a plain `hover:text-ink-1` next to an
+ * `!text-ink-2` never applies. Keep the markers.
  */
 const RowActionAnchor = ({ href, icon, children, newTab = false }: RowActionAnchorProps) => (
   <a
     href={href}
     {...(newTab ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
-    className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
+    className="flex items-center gap-1 !text-ink-2 hover:!text-ink-1 no-underline cursor-pointer"
   >
     {icon}
     <span>{children}</span>

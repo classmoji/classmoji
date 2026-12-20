@@ -251,7 +251,7 @@ export function NewPostDialog({
             role="dialog"
             aria-modal="true"
             aria-labelledby="new-post-title"
-            className="relative w-full max-w-[680px] rounded-2xl bg-panel shadow-[0_10px_30px_rgba(20,25,50,0.12),0_2px_6px_rgba(20,25,50,0.06)] ring-1 ring-stone-200 dark:ring-neutral-800"
+            className="relative w-full max-w-[680px] rounded-2xl bg-panel shadow-[0_10px_30px_rgba(20,25,50,0.12),0_2px_6px_rgba(20,25,50,0.06)] ring-1 ring-line"
             initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}

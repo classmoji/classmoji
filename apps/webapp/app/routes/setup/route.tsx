@@ -33,7 +33,7 @@ const SetupPage = ({ loaderData }: Route.ComponentProps) => {
   const { manifest, error } = loaderData;
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-neutral-950 flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-[var(--bg-page)] flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-[450px]">
         <div className="text-center mb-8">
           <div className="flex justify-center mb-4">
@@ -58,7 +58,7 @@ const SetupPage = ({ loaderData }: Route.ComponentProps) => {
           </Button>
         </form>
 
-        <p className="mt-4 text-center text-gray-500 dark:text-gray-500">
+        <p className="mt-4 text-center text-ink-3">
           You will be redirected to Github to complete app creation. Classmoji will automatically
           configure itself when you return.
         </p>

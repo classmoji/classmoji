@@ -11,7 +11,7 @@ const LINK =
   /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
 
 const anchorClass =
-  'break-words font-medium text-blue-600 underline decoration-blue-600/40 underline-offset-2 hover:decoration-blue-600 dark:text-blue-400 dark:decoration-blue-400/40 dark:hover:decoration-blue-400';
+  'break-words font-medium text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary';
 
 export function LinkedText({ text }: { text: string }) {
   const parts: ReactNode[] = [];

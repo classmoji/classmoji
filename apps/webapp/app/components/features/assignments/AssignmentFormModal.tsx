@@ -6,6 +6,7 @@ import { useFetcher } from 'react-router';
 import { Button, DatePicker, Drawer, Form, Input, InputNumber, Radio, Select, Spin } from 'antd';
 import WithAddon from '~/components/ui/inputs/WithAddon';
 import SectionRule from '~/components/ui/display/SectionRule';
+import TextLink from '~/components/ui/links/TextLink';
 import { IconAlertTriangle, IconArrowRight } from '@tabler/icons-react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useDebounce } from '@uidotdev/usehooks';
@@ -97,7 +98,7 @@ const WhoSubmits = ({
           } ${
             selected
               ? 'border-[#D97757] bg-[#FDF1EC] dark:border-amber-700 dark:bg-amber-900/20'
-              : 'border-line bg-white dark:bg-neutral-900 hover:border-[#E0A98F] dark:hover:border-amber-700'
+              : 'border-line bg-panel hover:border-[#E0A98F] dark:hover:border-amber-700'
           }`}
         >
           <span className="flex items-center gap-2">
@@ -288,10 +289,10 @@ const AssignmentFormModal = ({
   // which plays no part in it.
   const showsRepoName = isRepoCreate && repoSource === 'new';
   const repoNamePreview = showsRepoName ? (
-    <div className="mt-2 flex w-fit flex-wrap items-center gap-2 rounded-lg bg-stone-100 dark:bg-neutral-800 px-3 py-2">
+    <div className="mt-2 flex w-fit flex-wrap items-center gap-2 rounded-lg bg-page-over px-3 py-2">
       <IconArrowRight size={14} className="text-ink-3" aria-hidden />
       <span className="text-sm text-ink-3">{isTeam ? 'Each team gets' : 'Each student gets'}</span>
-      <code className="rounded-md bg-stone-200/70 dark:bg-neutral-700 px-2 py-0.5 text-sm text-ink-1">
+      <code className="rounded-md bg-chip-neutral-bg-strong px-2 py-0.5 text-sm text-ink-1">
         {repoSlug}-&lt;
         {isTeam ? 'team' : web.isGitLab ? 'gitlab-username' : 'github-login'}&gt;
       </code>
@@ -447,9 +448,9 @@ const AssignmentFormModal = ({
     REPO: (
       <>
         No {isTeam ? 'team' : 'individual'} {terms.repos} yet.{' '}
-        <a href={newRepositoryHref} target="_blank" rel="noreferrer">
+        <TextLink href={newRepositoryHref} target="_blank" rel="noreferrer" important>
           New {terms.repo}
-        </a>
+        </TextLink>
       </>
     ),
     FORM: 'No forms to bind. Create one in the forms app first.',
@@ -924,7 +925,7 @@ const AssignmentFormModal = ({
             {instructionsPageIsDraft && (
               <div className="flex items-center gap-1.5 -mt-3 mb-4 text-sm text-amber-600 dark:text-amber-400">
                 <IconAlertTriangle size={14} className="shrink-0" />
-                This page is still a draft — students won&apos;t see it until it's published.
+                This page is still a draft — students won&apos;t see it until it&apos;s published.
               </div>
             )}
           </>
