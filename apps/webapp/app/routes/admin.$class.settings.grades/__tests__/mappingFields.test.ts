@@ -108,8 +108,12 @@ describe('saveEmojiToGradeMapping', () => {
       { emoji: 'star', grade: 90, extra_tokens: 2, description: 'Great' },
       actor('web:settings.grades.emoji_mapping_upsert')
     );
-    // The mapping, as before; the service wrote the row.
-    expect(result).toEqual({ id: 'em-1' });
+    // The mapping, plus the action/success pair the toast resolves on.
+    expect(result).toEqual({
+      action: 'SAVE_EMOJI_MAPPING',
+      success: expect.any(String),
+      id: 'em-1',
+    });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
@@ -123,7 +127,11 @@ describe('saveEmojiToGradeMapping', () => {
     expect(mocks.saveEmojiMapping.mock.calls[0][2]).toEqual(
       actor('web:settings.grades.emoji_mapping_upsert', 'admin-2')
     );
-    expect(result).toEqual({ id: 'em-1' });
+    expect(result).toEqual({
+      action: 'SAVE_EMOJI_MAPPING',
+      success: expect.any(String),
+      id: 'em-1',
+    });
   });
 
   it('refuses a row without an emoji or a numeric grade, writing nothing', async () => {
@@ -146,10 +154,18 @@ describe('saveEmojiToGradeMapping', () => {
       'star',
       actor('web:settings.grades.emoji_mapping_delete')
     );
-    expect(result).toEqual({ deleted: 1 });
+    expect(result).toEqual({
+      action: 'DELETE_EMOJI_MAPPING',
+      success: expect.any(String),
+      deleted: 1,
+    });
 
     mocks.deleteEmojiMapping.mockResolvedValue({ count: 0, audit: { written: 0, missed: 0 } });
-    expect(await post('deleteEmojiToGradeMapping', { emoji: 'nope' })).toEqual({ deleted: 0 });
+    expect(await post('deleteEmojiToGradeMapping', { emoji: 'nope' })).toEqual({
+      action: 'DELETE_EMOJI_MAPPING',
+      success: expect.any(String),
+      deleted: 0,
+    });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 });
@@ -168,7 +184,11 @@ describe('saveLetterGradeMapping', () => {
       { letter_grade: 'A', min_grade: 90 },
       actor('web:settings.grades.letter_grade_mapping_upsert')
     );
-    expect(result).toEqual({ id: 'lg-1' });
+    expect(result).toEqual({
+      action: 'SAVE_LETTER_GRADE_MAPPING',
+      success: expect.any(String),
+      id: 'lg-1',
+    });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
@@ -179,7 +199,10 @@ describe('saveLetterGradeMapping', () => {
       'A',
       actor('web:settings.grades.letter_grade_mapping_delete')
     );
-    expect(result).toEqual({ success: 'Deleted mapping successfully.' });
+    expect(result).toEqual({
+      action: 'DELETE_LETTER_GRADE_MAPPING',
+      success: 'Deleted mapping successfully.',
+    });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
