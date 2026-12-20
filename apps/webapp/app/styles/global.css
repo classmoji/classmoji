@@ -1408,3 +1408,21 @@ label {
 .cm-route-spin {
   animation: cm-route-spin 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+/* A table that is its own surface (no Panel round it): rounded corners, with
+   the edge drawn above the sticky header and fixed columns so it follows them. */
+.cm-table-surface .ant-table {
+  position: relative;
+  border-radius: 0.75rem;
+  overflow: clip;
+}
+.cm-table-surface .ant-table::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  /* One above antd's sticky header, whose level grows with the column count. */
+  z-index: calc(var(--columns-count, 6) * 2 + 4);
+  border: 1px solid var(--line);
+  border-radius: inherit;
+  pointer-events: none;
+}
