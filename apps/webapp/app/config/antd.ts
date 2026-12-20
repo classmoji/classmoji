@@ -63,7 +63,9 @@ const theme = {
     // body ink (--ink-0). The previous gray-700 (#374151) made the main section
     // read washed-out/gray. antd derives colorText at ~88% opacity, so rendered
     // body text lands around ink-1 rather than pure black.
-    colorTextBase: 'var(--ink-0)',
+    // Literal, not var(--ink-0): a seed token. antd derives its text and fill
+    // tokens from it and cannot parse a var(), so it would derive from black.
+    colorTextBase: '#14151a', // --ink-0
     colorBgSolidActive: BRAND,
     // Links read as ink, not as the brand green. antd derives colorLink from
     // colorPrimary, which paints every <a>, Typography.Link and

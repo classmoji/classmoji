@@ -14,8 +14,11 @@ const darkTheme = {
   token: {
     colorPrimary: BRAND,
     fontFamily: FONT_SANS,
-    colorTextBase: 'var(--btn-text)',
-    colorBgBase: 'var(--btn-bg)',
+    // Literal, not var(--btn-text)/var(--btn-bg): seed tokens. antd derives
+    // its fill, hover, disabled and split colours from them and cannot parse
+    // a var(), so every one of those would derive from black.
+    colorTextBase: '#e5e5e5', // --btn-text
+    colorBgBase: '#262626', // --btn-bg
     colorBgContainer: 'var(--cm-antd-neutral-900)',
     colorBgElevated: 'var(--btn-bg)',
     colorBgLayout: 'var(--cm-antd-neutral-950)',
