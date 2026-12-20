@@ -16,7 +16,7 @@ import {
 import { Button, Panel, Pill } from '@classmoji/ui-components';
 
 import { ClassmojiService } from '@classmoji/services';
-import { BackButton } from '~/components';
+import { BreadcrumbTrail } from '~/components';
 import FolderTabs from '~/components/ui/FolderTabs';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import AddContentItemModal from '~/components/features/modules/AddContentItemModal';
@@ -234,7 +234,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
       ),
       children:
         items.length === 0 ? (
-          <div className="text-center py-12 text-gray-500">
+          <div className="text-center py-12 text-ink-3">
             <div className="font-medium">No content in this module</div>
             <div className="text-sm">
               Use “Add item” to place pages, slides or forms in reading order.
@@ -254,7 +254,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                       aria-label="Move up"
                       disabled={index === 0 || busy}
                       onClick={() => move(index, -1)}
-                      className="text-gray-400 hover:text-ink-1 disabled:opacity-30 disabled:hover:text-gray-400"
+                      className="text-ink-3 hover:text-ink-1 disabled:opacity-30 disabled:hover:text-ink-3"
                     >
                       <IconArrowUp size={15} />
                     </button>
@@ -263,13 +263,13 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
                       aria-label="Move down"
                       disabled={index === items.length - 1 || busy}
                       onClick={() => move(index, 1)}
-                      className="text-gray-400 hover:text-ink-1 disabled:opacity-30 disabled:hover:text-gray-400"
+                      className="text-ink-3 hover:text-ink-1 disabled:opacity-30 disabled:hover:text-ink-3"
                     >
                       <IconArrowDown size={15} />
                     </button>
                   </div>
 
-                  <ItemIcon size={18} className="text-gray-400 shrink-0" />
+                  <ItemIcon size={18} className="text-ink-3 shrink-0" />
                   <span className="min-w-0 flex-1 truncate text-ink-1">{label}</span>
 
                   {note && (
@@ -315,22 +315,16 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
     <div className="min-h-full relative">
       {/* Header */}
       <div className="flex items-center justify-between mt-2 mb-4 gap-3 flex-wrap">
-        <div className="flex items-center gap-2 text-ink-2">
-          <BackButton
-            onClick={() => navigate(`/admin/${classSlug}/modules`)}
-            label="Back to modules"
-          />
-          <IconStack2 size={18} className="text-gray-400" />
-          <button
-            type="button"
-            onClick={() => navigate(`/admin/${classSlug}/modules`)}
-            className="hover:text-ink-1"
-          >
-            Modules
-          </button>
-          <span className="text-ink-3">/</span>
-          <span className="font-semibold text-ink-1">{module.title}</span>
-        </div>
+        <BreadcrumbTrail
+          className="!mt-0 !mb-0"
+          onBack={() => navigate(`/admin/${classSlug}/modules`)}
+          backLabel="Back to modules"
+          icon={<IconStack2 size={18} className="text-ink-3" />}
+          items={[
+            { key: 'root', label: 'Modules', to: `/admin/${classSlug}/modules` },
+            { key: 'current', label: module.title },
+          ]}
+        />
 
         <div className="flex items-center gap-4">
           <Tooltip title="When on, students see this module (published items only).">

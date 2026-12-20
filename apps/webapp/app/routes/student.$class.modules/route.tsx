@@ -510,7 +510,7 @@ const StudentModules = ({ loaderData }: Route.ComponentProps) => {
           </p>
         </Panel>
       ) : shown.length === 0 ? (
-        <Panel className="text-center py-12 text-gray-500">
+        <Panel className="text-center py-12 text-ink-3">
           <div className="font-medium">Nothing matches &lsquo;{query.trim()}&rsquo;</div>
           <div className="text-sm">
             Search looks at the titles of modules, assignments, pages, slides and forms.

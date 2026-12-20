@@ -2,7 +2,10 @@ import { Switch, Table, Skeleton, Alert, Popover, Checkbox, Tooltip } from 'antd
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { useLocation, useParams, useNavigate } from 'react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useEvenColumnSpacing, useGlobalFetcher, withEvenColumnSpacing } from '~/hooks';
+import type { CSSProperties } from 'react';
+import { useGlobalFetcher, useProportionalTableContainer } from '~/hooks';
+import type { ColumnsType } from 'antd/es/table';
+import { proportionalColumnWidths, proportionalTableMinWidth } from '~/utils/proportionalColumns';
 import { ActionTypes } from '~/constants';
 import {
   IconCircleCheck,
@@ -39,7 +42,13 @@ import {
 import dayjs from 'dayjs';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import useStore from '~/store';
-import { EmojiGrader, SearchInput, UserThumbnailView, PageTitle } from '~/components';
+import {
+  EmojiGrader,
+  SearchInput,
+  SegmentedControl,
+  UserThumbnailView,
+  PageTitle,
+} from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
@@ -47,6 +56,7 @@ import GradingStatsRow, { type ClassGradeSummary } from './GradingStatsRow';
 import GradingStatsDrawer from './GradingStatsDrawer';
 import type { TaOpsRow } from '~/components/features/dashboard/TAOpsTable';
 import type { AssignmentHealthRow } from '~/components/features/dashboard/AssignmentHeatmap';
+import { needsAttention } from '~/utils/gradingNeedsAttention';
 
 interface GradeEntry {
   id: string;
@@ -233,6 +243,101 @@ const smallTextActionClass =
 // vanishing the instant the data refetches.
 const FADE_LINGER_MS = 1000;
 const FADE_DURATION_MS = 800;
+
+type GradingColumnKey = 'student' | 'repository' | 'issue' | 'status' | 'grades' | 'graders';
+
+/** Each column's rough weight — bigger content need, bigger share. Same
+ * weights as SubmissionsTable's (the per-assignment grading page), minus its
+ * Delete column, which this read-mostly queue doesn't have: Student is the
+ * sticky first column and the anchor against every small/content column
+ * (~2x Grades, Issue, Status, Graders), but sits just under Repository on
+ * purpose — repo names run longer than people's names. Shared across every
+ * group's own `<Table>` (one per assignment) — computed once here, not per
+ * group; see `proportionalColumnWidths`. */
+const GRADING_COLUMN_WEIGHTS: Record<GradingColumnKey, number> = {
+  student: 1.8,
+  repository: 2.0,
+  issue: 0.65,
+  status: 1.2,
+  grades: 0.8,
+  graders: 1.2,
+};
+const GRADING_COLUMN_WIDTHS = proportionalColumnWidths<GradingColumnKey>(GRADING_COLUMN_WEIGHTS);
+/** Each column's realistic minimum, in px. */
+const GRADING_COLUMN_MINS: Partial<Record<GradingColumnKey, number>> = {
+  student: 140,
+  repository: 160,
+  issue: 70,
+  status: 125,
+  grades: 90,
+  graders: 130,
+};
+const GRADING_TABLE_MIN_WIDTH = proportionalTableMinWidth(
+  GRADING_COLUMN_WEIGHTS,
+  GRADING_COLUMN_MINS
+);
+/** No floor override: same as SubmissionsTable, Student keeps its usual
+ * share even once a group's table is at its floor. `useProportionalTableContainer`
+ * still needs a `collapsedWidths` set, so this is just `GRADING_COLUMN_WIDTHS`
+ * again rather than a second, different weight set. */
+const GRADING_COLUMN_WIDTHS_AT_FLOOR = GRADING_COLUMN_WIDTHS;
+
+interface GroupTableProps {
+  columns: ColumnsType<RepoAssignment>;
+  dataSource: RepoAssignment[];
+  expandableConfig: Parameters<typeof Table<RepoAssignment>>[0]['expandable'];
+  onRow: (record: RepoAssignment) => { style?: CSSProperties };
+}
+
+/**
+ * One assignment group's own `<Table>` — each group renders separately (so
+ * it can collapse on its own and scroll on its own), but all of them share
+ * the SAME weight-derived widths (`GRADING_COLUMN_WIDTHS`, computed once
+ * above, not per group): `useProportionalTableContainer` only wires up this
+ * one instance's own container ref, floor check and scroll shadow.
+ */
+const GroupTable = ({ columns, dataSource, expandableConfig, onRow }: GroupTableProps) => {
+  const { columnWidths, containerProps, overlayProps } =
+    useProportionalTableContainer<GradingColumnKey>({
+      normalWidths: GRADING_COLUMN_WIDTHS,
+      collapsedWidths: GRADING_COLUMN_WIDTHS_AT_FLOOR,
+      minWidth: GRADING_TABLE_MIN_WIDTH,
+      stickyKey: 'student',
+    });
+  const widthedColumns = useMemo(
+    () =>
+      columns.map(col => ({
+        ...col,
+        width: columnWidths[col.key as GradingColumnKey],
+      })),
+    [columns, columnWidths]
+  );
+
+  return (
+    // align-middle centers CenteredCell's main+caption block. The analytics
+    // row's own td stays at zero padding (see SubmissionsTable's identical
+    // fix) — !py-3's generated selector outranks the plain
+    // `.analytics-expanded-row > td { padding: 0 !important }` rule in
+    // global.css by specificity.
+    <div
+      {...containerProps}
+      className={`pl-9 sm:pl-10 pr-4 sm:pr-5 pt-3 pb-3 ${containerProps.className} [&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-3 [&_.ant-table-tbody_.analytics-expanded-row_td]:!p-0`}
+    >
+      <Table<RepoAssignment>
+        columns={widthedColumns}
+        dataSource={dataSource}
+        rowKey="id"
+        rowHoverable={false}
+        size="middle"
+        tableLayout="fixed"
+        pagination={false}
+        expandable={expandableConfig}
+        onRow={onRow}
+      />
+      <div {...overlayProps} />
+    </div>
+  );
+};
 
 const RepositoryAssignmentsTable = ({
   allRepositoryAssignments,
@@ -454,14 +559,7 @@ const RepositoryAssignmentsTable = ({
     const ungraded = queried.filter(a => !a.grades || a.grades.length === 0);
     const graded = queried.filter(a => a.grades?.length > 0);
     const late = queried.filter(a => Boolean(a.is_late) && !a.is_late_override);
-    const overview = queried
-      .filter(
-        a =>
-          (a.status === 'CLOSED' && (!a.grades || a.grades.length === 0)) ||
-          (dayjs().isAfter(dayjs(a.assignment.grader_deadline)) &&
-            (!a.grades || a.grades.length === 0))
-      )
-      .slice(0, 10);
+    const overview = queried.filter(needsAttention).slice(0, 10);
     return {
       overview: overview.length,
       submitted: submitted.length,
@@ -489,14 +587,7 @@ const RepositoryAssignmentsTable = ({
         return queried;
       case 'overview':
       default:
-        return queried
-          .filter(
-            a =>
-              (a.status === 'CLOSED' && (!a.grades || a.grades.length === 0)) ||
-              (dayjs().isAfter(dayjs(a.assignment.grader_deadline)) &&
-                (!a.grades || a.grades.length === 0))
-          )
-          .slice(0, 10);
+        return queried.filter(needsAttention).slice(0, 10);
     }
   }, [active, queried]);
 
@@ -590,7 +681,7 @@ const RepositoryAssignmentsTable = ({
   }, [showMyAssignments]);
 
   // Built per group: the owner label (Student/Team) depends on that assignment's own repo type.
-  const buildColumns = (ownerLabel: string) => [
+  const buildColumns = (ownerLabel: string): ColumnsType<RepoAssignment> => [
     {
       title: ownerLabel,
       dataIndex: ['git_repo'],
@@ -628,7 +719,7 @@ const RepositoryAssignmentsTable = ({
             {web.isGitLab ? (
               <GitlabLogo size={14} className="shrink-0" />
             ) : (
-              <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
+              <IconBrandGithub size={14} className="shrink-0 text-ink-0" />
             )}
             <span className="truncate">{record.git_repo.name}</span>
           </a>
@@ -851,14 +942,8 @@ const RepositoryAssignmentsTable = ({
         const names =
           assigned.length === 0 ? (
             <div className="flex items-center gap-2 min-w-0">
-              <IconUserCircle
-                size={24}
-                stroke={1.75}
-                className="text-gray-300 dark:text-gray-600 shrink-0"
-              />
-              <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                None assigned
-              </span>
+              <IconUserCircle size={24} stroke={1.75} className="text-ink-ghost shrink-0" />
+              <span className="text-xs text-ink-3 truncate">None assigned</span>
             </div>
           ) : (
             (() => {
@@ -950,27 +1035,6 @@ const RepositoryAssignmentsTable = ({
     },
   ];
 
-  // One shared measurement for every group's own, separately-rendered Table:
-  // a group's rows alone don't reflect what another group's content needs,
-  // so a single hidden Table (below, in the rendered JSX) measures against
-  // rows pooled across every currently-shown group, capped to a sample so a
-  // large queue doesn't double its render cost just to measure. The real
-  // label ("Student" vs "Team") only affects each group's own header text,
-  // not a column's measured content width, so one fixed label is enough here.
-  const MEASURE_SAMPLE_SIZE = 100;
-  const measureSample = useMemo(() => displayedRows.slice(0, MEASURE_SAMPLE_SIZE), [displayedRows]);
-  const measuringColumns = buildColumns('Student');
-  const {
-    columns: hiddenMeasuringColumns,
-    widths: columnWidths,
-    scrollX,
-    tableLayout,
-    containerRef: measureRef,
-  } = useEvenColumnSpacing(
-    measuringColumns,
-    `${active}:${measureSample.map(row => row.id).join(',')}`
-  );
-
   // expandedRowKeys is shared mountedIds, so each group's table only expands its own matching rows.
   const expandableConfig = {
     expandedRowKeys: [...mountedIds],
@@ -984,7 +1048,7 @@ const RepositoryAssignmentsTable = ({
       return (
         <div className={`analytics-slide${isOpen ? ' is-open' : ''}`}>
           <div>
-            <div className="bg-gray-50 dark:bg-gray-800/40 px-4 py-3">
+            <div className="bg-page-over px-4 py-3">
               {!entry || entry.status === 'loading' ? (
                 <Skeleton active paragraph={{ rows: 4 }} />
               ) : entry.status === 'error' ? (
@@ -1015,28 +1079,6 @@ const RepositoryAssignmentsTable = ({
 
   return (
     <div className="flex flex-col">
-      {/* Hidden: exists only so useEvenColumnSpacing has one real table to
-          measure, pooling rows across every group so every group's own
-          Table below can share the same widths instead of each measuring
-          only its own (possibly narrower) rows. */}
-      <div
-        ref={measureRef}
-        aria-hidden="true"
-        className="absolute invisible pointer-events-none h-0 overflow-hidden"
-      >
-        {/* Only while measuring: once widths are known it would just be a
-            second, invisible copy of up to MEASURE_SAMPLE_SIZE rows to
-            re-render on every update. */}
-        {tableLayout === 'auto' && (
-          <Table
-            columns={hiddenMeasuringColumns}
-            dataSource={measureSample}
-            rowKey="id"
-            tableLayout={tableLayout}
-            pagination={false}
-          />
-        )}
-      </div>
       <div className="flex items-center justify-between gap-3 mt-2 mb-4 sm:min-h-8">
         <PageTitle className="shrink-0">Grading</PageTitle>
         {(role === 'OWNER' || role === 'TEACHER') && (
@@ -1071,36 +1113,17 @@ const RepositoryAssignmentsTable = ({
 
       {/* flex-wrap-reverse, not flex-wrap: once both halves no longer fit one line, search stays on top and the filter tabs wrap beneath it. */}
       <div className="flex items-center justify-between gap-3 mb-3 flex-wrap-reverse">
-        <div
-          role="tablist"
-          aria-label="Filter submissions"
-          className="flex gap-1 p-1 rounded-lg bg-stone-100 dark:bg-neutral-800"
-        >
-          {TAB_ORDER.map(tab => {
-            const isActive = tab.key === active;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                role="tab"
-                data-testid={`grading-tab-${tab.key}`}
-                aria-selected={isActive}
-                data-active={isActive ? 'true' : 'false'}
-                onClick={() => setActive(tab.key)}
-                className={`h-7 px-2.5 rounded-md text-xs font-medium transition-colors ${
-                  isActive
-                    ? 'bg-white dark:bg-neutral-900 text-ink-1 ring-1 ring-line'
-                    : 'text-ink-2 hover:text-ink-1'
-                }`}
-              >
-                {tab.label}
-                <span className="ml-1.5 tabular-nums text-gray-400 dark:text-gray-500">
-                  {counts[tab.key]}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedControl
+          items={TAB_ORDER.map(tab => ({
+            key: tab.key,
+            label: tab.label,
+            count: counts[tab.key],
+            dataTestId: `grading-tab-${tab.key}`,
+          }))}
+          activeKey={active}
+          onChange={setActive}
+          ariaLabel="Filter submissions"
+        />
 
         <SearchInput
           query={query}
@@ -1144,9 +1167,7 @@ const RepositoryAssignmentsTable = ({
               // A team assignment's repos carry a team, not a student — the
               // column says which this group's rows actually are.
               const ownerLabel = group.rows.some(r => r.git_repo?.team) ? 'Team' : 'Student';
-              // Every group shares the one measurement above, so widths stay
-              // aligned group to group instead of each fitting only its own rows.
-              const groupColumns = withEvenColumnSpacing(buildColumns(ownerLabel), columnWidths);
+              const groupColumns = buildColumns(ownerLabel);
               return (
                 <div key={group.assignmentId}>
                   {/* Borrows the Modules page's module-card header style. No box of its own — a border per group inside the section's own border would read as a border within a border. */}
@@ -1197,34 +1218,22 @@ const RepositoryAssignmentsTable = ({
                     </span>
                   </div>
                   {!isCollapsed && (
-                    <div
-                      // align-middle lets CenteredCell center each column's main+caption block; the measure-row rule keeps antd's hidden sizing row at zero height (py-3 would otherwise leave a gap there too).
-                      className="pl-9 sm:pl-10 pr-4 sm:pr-5 pt-3 pb-3 overflow-x-auto [&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_td]:!py-3 [&_.ant-table-tbody_.ant-table-measure-row_td]:!p-0"
-                    >
-                      <Table
-                        columns={groupColumns}
-                        dataSource={group.rows}
-                        rowKey="id"
-                        rowHoverable={false}
-                        size="middle"
-                        tableLayout={tableLayout}
-                        // scroll.x is a floor so columns stay aligned across groups/tabs instead of spilling past the card.
-                        scroll={scrollX ? { x: scrollX } : undefined}
-                        pagination={false}
-                        expandable={expandableConfig}
-                        onRow={record =>
-                          fadingIds.has(record.id)
-                            ? {
-                                style: {
-                                  opacity: 0,
-                                  transition: `opacity ${FADE_DURATION_MS}ms ease`,
-                                  transitionDelay: `${FADE_LINGER_MS}ms`,
-                                },
-                              }
-                            : {}
-                        }
-                      />
-                    </div>
+                    <GroupTable
+                      columns={groupColumns}
+                      dataSource={group.rows}
+                      expandableConfig={expandableConfig}
+                      onRow={record =>
+                        fadingIds.has(record.id)
+                          ? {
+                              style: {
+                                opacity: 0,
+                                transition: `opacity ${FADE_DURATION_MS}ms ease`,
+                                transitionDelay: `${FADE_LINGER_MS}ms`,
+                              },
+                            }
+                          : {}
+                      }
+                    />
                   )}
                 </div>
               );

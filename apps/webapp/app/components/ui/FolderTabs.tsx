@@ -57,7 +57,7 @@ export function FolderTabBar<K extends string>({
           : `bg-nav-hover border-line ${
               tab.danger
                 ? 'text-red-500/80 dark:text-red-400/80 hover:text-red-600 dark:hover:text-red-400'
-                : 'text-ink-3 hover:text-gray-800 dark:hover:text-gray-200'
+                : 'text-ink-3 hover:text-ink-1'
             }`;
         return (
           <button

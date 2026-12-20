@@ -120,7 +120,7 @@ const AutogradingResultCard = ({
   const exactWhen = result.reported_at ? new Date(result.reported_at).toLocaleString() : undefined;
 
   return (
-    <div className={embedded ? '' : 'rounded-xl ring-1 ring-line p-4 bg-white dark:bg-neutral-900'}>
+    <div className={embedded ? '' : 'rounded-xl ring-1 ring-line p-4 bg-panel'}>
       {/* Header: title + pass/fail tag. The "View run" link lives in the footer
           so it never collides with the modal's close button. */}
       <div className="flex items-center gap-2">
@@ -159,6 +159,7 @@ const AutogradingResultCard = ({
             target="_blank"
             rel="noreferrer"
             className="shrink-0 text-xs font-medium"
+            important
           >
             View run →
           </TextLink>

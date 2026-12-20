@@ -188,7 +188,7 @@ export default function StudentSlides({ loaderData }: Route.ComponentProps) {
           }}
           locale={{
             emptyText: (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">No slides available yet</div>
               </div>
             ),

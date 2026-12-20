@@ -58,14 +58,12 @@ const InviteLinkModal = ({
 
   return (
     <Modal open={open} onCancel={onClose} footer={null} title="Invite link" width={480}>
-      <p className="text-sm text-gray-600 dark:text-gray-400">
+      <p className="text-sm text-ink-2">
         Share this link with your class. Students sign in with {platform} and join right away.
       </p>
 
       <label className="mt-5 flex items-center justify-between gap-3">
-        <span className="text-sm font-medium text-gray-800 dark:text-gray-200">
-          Anyone with the link can join
-        </span>
+        <span className="text-sm font-medium text-ink-1">Anyone with the link can join</span>
         <Switch checked={state.enabled} loading={busy} onChange={enabled => update({ enabled })} />
       </label>
 
@@ -78,7 +76,7 @@ const InviteLinkModal = ({
             </Button>
           </div>
           <div className="flex items-center justify-between gap-3">
-            <span className="text-xs text-gray-500 dark:text-gray-400">
+            <span className="text-xs text-ink-3">
               Shared it somewhere it should not be? Reset it: the old link stops working.
             </span>
             <Popconfirm

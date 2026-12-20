@@ -24,7 +24,6 @@ interface StepListProps {
   steps: readonly QuizStep[];
   /** The work is still going on: show the list open. */
   active?: boolean;
-  isDarkMode?: boolean;
 }
 
 export const isCourseStep = (step: QuizStep) => step.kind === 'course_material';
@@ -33,13 +32,11 @@ export const isCourseStep = (step: QuizStep) => step.kind === 'course_material';
 export const onlyCourseSteps = (steps: readonly QuizStep[]) =>
   steps.length > 0 && steps.every(isCourseStep);
 
-const COURSE_COLOR = '#0d9488';
-
 const StepLine = ({ step }: { step: QuizStep }) => {
   if (step.kind === 'course_material') {
     return (
       <li className="flex items-center gap-2 py-1 text-xs" data-step-kind="course_material">
-        <BookOutlined style={{ color: COURSE_COLOR }} />
+        <BookOutlined className="!text-teal-ink" />
         <Text type="secondary" className="break-words" style={{ fontSize: '12px' }}>
           {step.title ?? COURSE_STEP_LABEL}
         </Text>
@@ -49,9 +46,9 @@ const StepLine = ({ step }: { step: QuizStep }) => {
   return (
     <li className="flex items-center gap-2 py-1 text-xs" data-step-kind="read_file">
       {step.error ? (
-        <WarningOutlined style={{ color: '#f59e0b' }} />
+        <WarningOutlined className="!text-amber-ink" />
       ) : (
-        <FileTextOutlined style={{ color: '#10b981' }} />
+        <FileTextOutlined className="!text-mint-ink" />
       )}
       <Text type="secondary" className="font-mono break-all" style={{ fontSize: '12px' }}>
         {step.error ? `Couldn't read ${step.path}` : step.path}
@@ -71,7 +68,7 @@ export const courseStepsLabel = (count: number) => `Checked course material (${s
 const stepKey = (step: QuizStep, i: number) =>
   `${step.kind === 'read_file' ? step.path : (step.title ?? '')}-${i}`;
 
-function StepList({ steps, active = false, isDarkMode = false }: StepListProps) {
+function StepList({ steps, active = false }: StepListProps) {
   const [open, setOpen] = useState(active);
   // Follows the reply: open while the work goes on, closed once it is done.
   useEffect(() => setOpen(active), [active]);
@@ -93,12 +90,11 @@ function StepList({ steps, active = false, isDarkMode = false }: StepListProps) 
               <Text type="secondary" style={{ fontSize: '12px' }}>
                 {course ? (
                   <>
-                    <BookOutlined style={{ color: COURSE_COLOR }} />{' '}
-                    {courseStepsLabel(steps.length)}
+                    <BookOutlined className="!text-teal-ink" /> {courseStepsLabel(steps.length)}
                   </>
                 ) : (
                   <>
-                    <RocketOutlined style={{ color: '#3b82f6' }} /> {stepsLabel(steps.length)}
+                    <RocketOutlined className="!text-indigo-ink" /> {stepsLabel(steps.length)}
                   </>
                 )}
               </Text>
@@ -112,7 +108,7 @@ function StepList({ steps, active = false, isDarkMode = false }: StepListProps) 
             ),
           },
         ]}
-        style={{ width: '100%', backgroundColor: isDarkMode ? '#111827' : '#fafafa' }}
+        style={{ width: '100%', backgroundColor: 'var(--panel-hover)' }}
       />
     </div>
   );

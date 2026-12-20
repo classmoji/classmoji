@@ -1,5 +1,6 @@
 import { Popover, Tooltip } from 'antd';
 import dayjs from 'dayjs';
+import { CATEGORICAL_FILL_BG, CATEGORICAL_HUES } from '@classmoji/ui-components';
 import {
   lineShare,
   type RepoContributionAuthor,
@@ -9,13 +10,9 @@ import {
 export type ContributorNames = Record<string, { name: string | null; login: string | null }>;
 
 /** Flat fills, one per author in order; the rest share the last one. */
-const SEGMENT_COLORS = [
-  'bg-sky-500 dark:bg-sky-400',
-  'bg-amber-500 dark:bg-amber-400',
-  'bg-emerald-500 dark:bg-emerald-400',
-  'bg-violet-500 dark:bg-violet-400',
-  'bg-rose-500 dark:bg-rose-400',
-];
+const SEGMENT_COLORS = CATEGORICAL_HUES.map(hue => CATEGORICAL_FILL_BG[hue]);
+// A literal gray on purpose: --chip-neutral-bg is all but the bar track's own
+// colour, so the segment for everyone past the palette would vanish into it.
 const OTHER_COLOR = 'bg-gray-400 dark:bg-neutral-500';
 const colorFor = (i: number) => SEGMENT_COLORS[i] ?? OTHER_COLOR;
 
@@ -65,7 +62,7 @@ function Details({
             return (
               <tr
                 key={`${author.user_id ?? author.git_email ?? author.git_name}-${i}`}
-                className="border-t border-stone-100 dark:border-neutral-800"
+                className="border-t border-line"
               >
                 <td className="py-1.5 pr-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -164,7 +161,7 @@ export default function ContributionsCell({
       content={<Details stats={stats} names={names} calculatedAt={calculatedAt} />}
     >
       <button type="button" className="block w-full text-left cursor-pointer group">
-        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-stone-100 dark:bg-neutral-800">
+        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-bar-track">
           {stats.authors.map((author, i) => {
             const share = lineShare(author, stats.total_lines);
             return share > 0 ? (
@@ -172,14 +169,15 @@ export default function ContributionsCell({
             ) : null;
           })}
         </div>
-        <div className="mt-1.5 flex flex-col gap-0.5 text-xs">
+        <div className="mt-1.5 flex flex-col gap-1.5 text-xs">
           {top.map((author, i) => (
             <span key={i} className="flex items-center gap-1.5 min-w-0 text-ink-2">
               <span className={`size-2 shrink-0 rounded-full ${colorFor(i)}`} />
               <span className="truncate group-hover:underline underline-offset-2">
                 {displayName(author, names).name}
               </span>
-              <span className="ml-auto shrink-0 tabular-nums text-ink-3">
+              <span className="shrink-0 text-ink-3">·</span>
+              <span className="shrink-0 tabular-nums text-ink-3">
                 {lineShare(author, stats.total_lines)}% · {author.commits}{' '}
                 {author.commits === 1 ? 'commit' : 'commits'}
               </span>
@@ -187,7 +185,7 @@ export default function ContributionsCell({
           ))}
           {more > 0 && <span className="text-ink-3">+{more} more</span>}
         </div>
-        {when && <div className="mt-0.5 text-[11px] text-ink-3">Calculated {when}</div>}
+        {when && <div className="mt-1.5 text-[11px] text-ink-3">Calculated {when}</div>}
       </button>
     </Popover>
   );

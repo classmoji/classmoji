@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useFetcher, useLocation, useNavigate } from 'react-router';
 import { Pill } from '@classmoji/ui-components';
+import { LIST_ROW_HOVER_CLASS, LIST_ROW_SHELL_CLASS } from '~/components/ui/lists/ListRow';
 import {
   useOrphanedRepositoryPrompt,
   type OrphanedRepository,
@@ -154,7 +155,7 @@ const DragHandle = ({
     {...props}
     role="presentation"
     title={props ? label : undefined}
-    className={`shrink-0 text-gray-300 dark:text-neutral-600 transition-opacity opacity-0 ${
+    className={`shrink-0 text-ink-ghost transition-opacity opacity-0 ${
       props ? `cursor-grab active:cursor-grabbing ${reveal}` : ''
     }`}
   >
@@ -215,7 +216,7 @@ const ItemRow = ({
 }) => (
   <li
     {...dragProps}
-    className={`group/row flex items-center gap-2 py-2.5 px-2 -mx-2 rounded-lg transition-colors hover:bg-stone-50 dark:hover:bg-neutral-800 ${dragClassName}`}
+    className={`group/row flex items-center gap-2 ${LIST_ROW_SHELL_CLASS} ${LIST_ROW_HOVER_CLASS} ${dragClassName}`}
   >
     {canEdit && <DragHandle props={dragHandleProps} label={`Drag to reorder: ${title}`} />}
     {/* A real button, so the row opens from the keyboard too. It spans the
@@ -225,7 +226,7 @@ const ItemRow = ({
       onClick={onOpen}
       className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
     >
-      <RowIcon size={18} className="text-gray-400 shrink-0" />
+      <RowIcon size={18} className="text-ink-3 shrink-0" />
       <span className="min-w-0 flex-1 truncate text-ink-1">
         <span className="font-semibold mr-2">{kind}:</span>
         {title}

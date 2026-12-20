@@ -67,6 +67,7 @@ describe('selectedSettingsFields', () => {
       'slides_enabled',
       'syllabus_bot_enabled',
       'recent_viewers_enabled',
+      'recently_viewed_enabled',
       'show_modules',
       'show_pages',
       'show_repos',

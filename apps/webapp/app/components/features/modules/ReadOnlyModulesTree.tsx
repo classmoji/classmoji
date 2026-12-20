@@ -246,13 +246,13 @@ const NodeIcon = ({ node, isExpanded }: { node: ModuleTreeNode; isExpanded: bool
       <span className="relative inline-flex shrink-0 w-[18px] h-[18px]">
         <IconFolder
           size={18}
-          className={`absolute inset-0 text-gray-400 transition-opacity duration-200 ease-in-out ${
+          className={`absolute inset-0 text-ink-3 transition-opacity duration-200 ease-in-out ${
             isExpanded ? 'opacity-0' : 'opacity-100'
           }`}
         />
         <IconFolderOpen
           size={18}
-          className={`absolute inset-0 text-gray-400 transition-opacity duration-200 ease-in-out ${
+          className={`absolute inset-0 text-ink-3 transition-opacity duration-200 ease-in-out ${
             isExpanded ? 'opacity-100' : 'opacity-0'
           }`}
         />
@@ -265,18 +265,18 @@ const NodeIcon = ({ node, isExpanded }: { node: ModuleTreeNode; isExpanded: bool
     return web.isGitLab ? (
       <GitlabLogo size={18} />
     ) : (
-      <IconBrandGithub size={18} className="text-gray-900 dark:text-gray-100 shrink-0" />
+      <IconBrandGithub size={18} className="text-ink-0 shrink-0" />
     );
   }
   if (node.kind === 'repo') {
     return web.isGitLab ? (
       <GitlabLogo size={16} />
     ) : (
-      <IconBrandGithub size={16} className="text-gray-900 dark:text-gray-100 shrink-0" />
+      <IconBrandGithub size={16} className="text-ink-0 shrink-0" />
     );
   }
   if (node.kind === 'assignment') {
-    return <IconFileText size={16} className="text-gray-400 shrink-0" />;
+    return <IconFileText size={16} className="text-ink-3 shrink-0" />;
   }
   const Icon =
     node.resourceIcon === 'slide'
@@ -335,6 +335,7 @@ const ReadOnlyModulesTree = ({
                 title={typeof record.name === 'string' ? record.name : ''}
                 href={record.href}
                 className="text-ink-1"
+                from="modules"
               >
                 {record.name}
               </PageLink>

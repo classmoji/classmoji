@@ -139,7 +139,7 @@ describe('QuizTranscript — the marker between bubbles', () => {
       expect(row.contains(marker)).toBe(true);
       expect(marker.closest('[data-testid="quiz-assistant-bubble"]')).toBeNull();
       expect(row.querySelector('.ant-avatar')?.textContent).toBe('📝');
-      expect(row.innerHTML).toContain('dark:bg-gray-800');
+      expect(row.innerHTML).toContain('bg-panel');
 
       // In order: feedback bubble, marker row, files read, card bubble.
       const steps = root.querySelector('[data-testid="quiz-steps"]')!;
@@ -207,7 +207,7 @@ describe('QuizTranscript — the marker between bubbles', () => {
       expect(steps.textContent).toContain('Code Analysis (2 steps)');
       expect(before(welcome, steps)).toBe(true);
       expect(before(steps, question)).toBe(true);
-      expect(welcome.className).toContain('dark:bg-gray-800');
+      expect(welcome.className).toContain('bg-panel');
     });
   }
 

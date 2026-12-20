@@ -76,21 +76,6 @@ const OWNER_STEPS: FeatureStep[] = [
       'The dashboard is your home base for running the class and the first thing you see when you open a classroom. It summarizes the current state of the course and links out to everything in the left sidebar, so you start each day knowing what needs attention.',
   },
   {
-    link: '/dashboard',
-    selector: '[data-tour="dashboard-stats"]',
-    placement: 'bottom',
-    title: 'Class stats at a glance',
-    description:
-      'These cards give you the health of the course in one look: how many students are enrolled, the submission rate, how much work is late, and how much grading is still left. They update as students submit and you grade, so you can spot problems early.',
-  },
-  {
-    link: '/dashboard',
-    selector: '[data-tour="dashboard-grading-tabs"]',
-    placement: 'top',
-    title: 'Grading tabs',
-    description: 'Switch between per-assignment grading progress and TA grading activity.',
-  },
-  {
     link: '/modules',
     title: 'Modules',
     description:
@@ -411,28 +396,6 @@ const STUDENT_STEPS: FeatureStep[] = [
     title: 'Student dashboard',
     description:
       'This is the dashboard you land on as a student when you open a class. It pulls together what matters most right now so you can get oriented quickly: your current work, upcoming deadlines, and recent activity from your instructor.',
-  },
-  {
-    link: '/dashboard',
-    selector: '[data-tour="dashboard-spotlight"]',
-    placement: 'bottom',
-    title: 'Up next',
-    description:
-      'Up next lists what you still owe, soonest due first: repository work, quizzes and forms, each with a button to open it or start it, so you always know what to work on.',
-  },
-  {
-    link: '/dashboard',
-    selector: '[data-tour="dashboard-view-calendar"]',
-    placement: 'bottom',
-    title: 'View calendar',
-    description: 'Jump to your full class calendar of upcoming events and deadlines.',
-  },
-  {
-    link: '/dashboard',
-    selector: '[data-tour="dashboard-activity-tabs"]',
-    placement: 'top',
-    title: 'Activity tabs',
-    description: 'Switch between your recent feedback, team, and regrade/resubmit activity.',
   },
   {
     link: '/assignments',

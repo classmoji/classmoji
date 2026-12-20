@@ -4,7 +4,7 @@
    These sit at the top because CSS requires @import to precede other
    rules, so components.css lands earlier in the cascade than it used to.
    Verified safe: nothing between defines or references
-   .panel/.card/.pill/.btn/.avatar/.bar/.sep/.dot/.row-hover/.evt. */
+   .pill/.btn/.sep/.dot/.row-hover. */
 @import '@classmoji/ui-components/styles/tokens.css';
 @import '@classmoji/ui-components/styles/fonts.css';
 @import '@classmoji/ui-components/styles/components.css';
@@ -21,6 +21,13 @@
 html {
   font-size: 17px;
   overflow-x: hidden;
+  /* overflow-x: hidden only stops CSS-level scrolling. A trackpad swipe with
+     any horizontal component still reaches the browser as unclaimed
+     horizontal overscroll, which Chrome/Safari read as a swipe-navigate
+     gesture and slide the whole viewport — fixed elements included — to
+     show it. This is the backstop; CommonLayout's own scrolling container
+     sets the same thing, since it's what actually receives the scroll. */
+  overscroll-behavior-x: none;
   /* Default contrast; overridden inline by useDarkMode on hydration. */
   --ui-contrast: 50;
 }
@@ -260,13 +267,44 @@ html.pointer-cursors label[for] {
   background-color: var(--panel) !important;
   border-color: rgb(231 229 238) !important; /* stone-200 */
 }
+/* antd's own light-mode gray scale (config/antd.ts: Select/Input), a
+   different Tailwind family (gray-50/100/300/400) from the dark scale below
+   (Tailwind neutral) — tokens.css's whole light scale is blue-tinted "sky"
+   (see its own comment there), so neither family maps onto a real token.
+   Named here, not changed, same reasoning as the dark scale below. Exactly
+   the four shades antd's literals needed, not a fuller palette. */
+:root {
+  --cm-antd-gray-50: #f9fafb;
+  --cm-antd-gray-100: #f3f4f6;
+  --cm-antd-gray-300: #d1d5db;
+  --cm-antd-gray-400: #9ca3af;
+}
+
+/* antd 6's own dark neutral scale (config/antdDark.ts): close to, but
+   independently hand-tuned from, this app's own cool-toned --panel/--ink-*
+   scale (confirmed not equal, e.g. --cm-antd-neutral-900 #171717 vs --panel
+   #171a25) — plain Tailwind neutral-100/400/500/600/900/950. Named here so
+   antdDark.ts's dozens of call sites stop hand-repeating the same six
+   literals; not changed to match --panel/--ink (a bigger, deliberately
+   deferred decision: see docs/plans/2026-12-15-color-theme-prep.md).
+   Exactly the six shades antd's literals needed, not a fuller palette. */
+html.dark,
+html[data-theme='dark'] {
+  --cm-antd-neutral-100: #f5f5f5;
+  --cm-antd-neutral-400: #a3a3a3;
+  --cm-antd-neutral-500: #737373;
+  --cm-antd-neutral-600: #525252;
+  --cm-antd-neutral-900: #171717;
+  --cm-antd-neutral-950: #0a0a0a;
+}
+
 /* antd 5's dark input-addon background (the dark theme's Input addonBg),
    read by ui-components/styles/antd.css for antd 6's Space.Addon. That token
    was Input's only: a number field's addon kept antd's own colours. */
 html.dark,
 html[data-theme='dark'] {
-  --cm-antd-addon-bg: #171717;
-  --cm-antd-addon-disabled-bg: #171717;
+  --cm-antd-addon-bg: var(--cm-antd-neutral-900);
+  --cm-antd-addon-disabled-bg: var(--cm-antd-neutral-900);
 }
 html.dark .ant-space-compact:has(> .ant-input-number),
 html[data-theme='dark'] .ant-space-compact:has(> .ant-input-number) {
@@ -856,6 +894,181 @@ label {
 .analytics-stats-table .ant-table-thead > tr > th:first-child,
 .analytics-stats-table .ant-table-tbody > tr > td:first-child {
   padding-left: 44px !important;
+}
+
+/* ============================================================
+   Proportional list table (quiz/submissions/etc. tables that fill the
+   available width without horizontal scroll until a floor is hit)
+   ============================================================ */
+/* A list table whose columns (`apps/webapp/app/utils/proportionalColumns`)
+   are all plain percentages, each a share of one rough weight per column —
+   pure CSS, no JS measurement, so there's no remeasure timing or stale-
+   cache bug to chase. (Not `calc((100% - Npx) * weight)` for a name/title
+   column kept at one literal width: browsers' fixed-table-layout column-
+   sizing pass doesn't reliably resolve a `calc()` mixing `%` and `px` on a
+   `<col>` — confirmed live, every such column silently fell back to
+   equally dividing the leftover space regardless of its own weight.) The
+   table carries its own `min-width` (an inline `--table-min-width` custom
+   property, from `proportionalTableMinWidth`) as the floor below which it
+   switches to a real horizontal scroll with its first column pinned in
+   view — deliberately NOT antd's own `scroll.x`/`fixed` column system,
+   which pins the table to one literal pixel width and never grows past it. */
+.cm-proportional-table {
+  display: grid;
+  grid-template-columns: 1fr;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+/* Stacks the table and the shadow overlay below into the same grid cell,
+   so the overlay's height tracks the table's real (content-driven) height
+   automatically — no JS measurement needed. */
+.cm-proportional-table > * {
+  grid-area: 1 / 1;
+}
+/* Every table/row/cell rule below carries a
+   `:not(.ant-table-expanded-row table …)` guard: these are descendant
+   selectors, so without it they would also match an antd table NESTED in an
+   expanded row (GitHubStatsPanel's `analytics-stats-table`, the quiz
+   attempts table) — giving it the outer table's min-width, hover fill and an
+   opaque sticky first column. The guard only excludes what sits inside a
+   `<table>` inside an expanded row, so the outer table's own cells —
+   including the expanded row's own full-width cell — still match. */
+.cm-proportional-table table:not(.ant-table-expanded-row table) {
+  width: 100%;
+  min-width: var(--table-min-width, 0);
+}
+.cm-proportional-table .ant-table-tbody > tr > td:not(.ant-table-expanded-row table *) {
+  vertical-align: middle;
+}
+/* The same very subtle hover fill every hand-rolled table in the app uses
+   (AssignmentsTabsCard's own `hover:bg-stone-50/70 dark:hover:bg-neutral-800/40`),
+   applied here in plain CSS since antd's own row-hover highlight
+   (`rowHoverable`) is turned off on every one of these tables — its default
+   is a much stronger tint that doesn't match the rest of the design system.
+   Mixed from Tailwind's own `--color-stone-50`/`--color-neutral-800` vars
+   (not a literal rgba guess) so the result is pixel-identical to the
+   `bg-stone-50/70`/`neutral-800/40` utility classes, not just close to them. */
+.cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *) {
+  transition: background-color 150ms ease;
+}
+.cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td {
+  background: color-mix(in oklab, var(--color-stone-50) 70%, transparent);
+}
+.dark .cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td {
+  background: color-mix(in oklab, var(--color-neutral-800) 40%, transparent);
+}
+/* The pinned first column paints its own opaque background (`!important`,
+   above) over whatever this rule sets, so a plain background here would
+   leave it un-tinted while the rest of the hovered row darkens — mixed with
+   that same background color instead, so the sticky cell still visibly
+   joins the row's hover without hard-coding a color that could drift from
+   `--panel`/`--panel-tint`. */
+.cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td:first-child {
+  background: color-mix(in srgb, var(--panel), rgba(0, 0, 0, 0.06)) !important;
+}
+.dark .cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td:first-child {
+  background: color-mix(in srgb, var(--panel-tint), rgba(255, 255, 255, 0.06)) !important;
+}
+/* A grouped two-row header (admin.$class.repos_.$title's SubmissionsTable,
+   one assignment-title row above a Submission/Graders/Grade leaf row once
+   there's more than one assignment) gives every other column's `<th>` a
+   rowSpan of 2, so it spans both header rows as one cell. The browser's
+   default `vertical-align: middle` on a `<th>` then centers that column's
+   title across the FULL two-row height, floating it between the assignment
+   title above and the Submission/Graders/Grade row below — neither row it
+   actually belongs to. Bottom-aligning instead puts it flush with the leaf
+   row, level with Submission/Graders/Grade, which is the row every other
+   column's own title conceptually belongs to; confirmed live against the
+   un-grouped look (a group title row with nothing below it), where this is
+   a no-op since there's no rowSpan to speak of. */
+.cm-proportional-table .ant-table-thead > tr > th:not(.ant-table-expanded-row table *) {
+  vertical-align: bottom;
+}
+/* !important on background: antd's own background-color on these cells
+   otherwise wins, leaving the sticky cell transparent and the scrolled-
+   under columns' text showing through it. `will-change` forces its own
+   compositing layer: without it, Chrome has been seen to keep painting a
+   sticky table cell in its normal (unpromoted) position in the paint
+   order while scrolling, so a plain z-index alone doesn't reliably put it
+   above the columns scrolling underneath — confirmed live, where it took
+   either this or a brute-force z-index of several hundred to fix. */
+/* `tbody tr.ant-table-row` (not a bare `tbody tr`): a table with an
+   expandable detail row (SubmissionsTable's analytics panel) renders that
+   row's one full-width cell as `tbody tr`'s first child too — antd's own
+   `ant-table-row` class is only ever on a real data row, so this is what
+   keeps the detail row's cell from being sticky-pinned like the real
+   first column. */
+/* `thead tr:first-child` (not a bare `thead th`): a table with grouped
+   column headers (admin.$class.repos_.$title's SubmissionsTable, one
+   assignment-title row above a Submission/Graders/Grade leaf row once
+   there's more than one assignment) renders TWO header rows, and the leaf
+   row's own last cell would otherwise independently match `:first-child`/
+   `:last-child` too, on top of the real first/last column's own rowSpanned
+   cell in row one — confirmed by reasoning through rc-table's header
+   layout, not live (no grouped-header table existed yet when this was
+   written). Harmless for every other ported table, which only ever has one
+   header row, where `tr:first-child` is simply its only row. */
+.cm-proportional-table thead tr:first-child > th:first-child:not(.ant-table-expanded-row table *),
+.cm-proportional-table tbody tr.ant-table-row > td:first-child:not(.ant-table-expanded-row table *) {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  will-change: left;
+  background: var(--panel) !important;
+}
+.dark .cm-proportional-table thead tr:first-child > th:first-child:not(.ant-table-expanded-row table *) {
+  background: var(--panel-tint) !important;
+}
+/* Opt-out for a table whose first column isn't an identity column worth
+   keeping in view while scrolling (TokensLog's Type, a one-word pill) —
+   cancels the pin above instead of duplicating the whole proportional-table
+   wrapper for the sake of one rule. The caller also leaves out the shadow
+   overlay div: without a pinned column for it to cast onto, it would just be
+   a floating, unaligned rectangle once scrolled. */
+.cm-proportional-table.cm-proportional-table--no-sticky thead tr:first-child > th:first-child:not(.ant-table-expanded-row table *),
+.cm-proportional-table.cm-proportional-table--no-sticky tbody tr.ant-table-row > td:first-child:not(.ant-table-expanded-row table *) {
+  position: static;
+  background: none !important;
+  z-index: auto;
+  will-change: auto;
+}
+/* The pinned column's own "there's more, scrolled under me" cue — only
+   while actually scrolled (the `is-scrolled` class `useStickyColumnShadow`
+   toggles). One continuous overlay spanning the whole table (its width set
+   from the same `--sticky-col-width` the pinned column itself uses), not a
+   box-shadow on each cell: a per-cell shadow reads as broken at every row
+   divider, since that border paints on top of the shadow right at the
+   boundary — confirmed live. A real (non-inset) drop shadow, cast onto the
+   columns scrolling underneath, so the pinned column reads as floating
+   above them — not antd's own inset version, which draws inward from the
+   cell's own edge and reads as a recessed highlight; confirmed live, with
+   a positive x-offset landing correctly on the right edge only once
+   `inset` was dropped (with it, the same offset's shadow showed on the
+   left instead). */
+.cm-proportional-table-shadow {
+  position: sticky;
+  left: 0;
+  top: 0;
+  width: var(--sticky-col-width, 0);
+  height: var(--table-height, 100%);
+  pointer-events: none;
+  /* Below the pinned column's own z-index (2) — hidden behind its opaque
+     background for a real data row, so the background this gets while
+     scrolled (below) only ever shows through where a row has no pinned cell
+     of its own: a table with an expandable detail row (SubmissionsTable's
+     analytics panel), whose one full-width cell would otherwise show
+     whatever it renders exactly where every other row's pinned column
+     visually sits, rather than reading as the same blank, out-of-view strip.
+     Still above ordinary (unpositioned) cells, so the shadow below still
+     casts over them as before. */
+  z-index: 1;
+}
+.cm-proportional-table.is-scrolled .cm-proportional-table-shadow {
+  box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.15);
+  background: var(--panel);
+}
+.dark .cm-proportional-table.is-scrolled .cm-proportional-table-shadow {
+  box-shadow: 6px 0 8px -4px rgba(0, 0, 0, 0.45);
 }
 
 /* ============================================================

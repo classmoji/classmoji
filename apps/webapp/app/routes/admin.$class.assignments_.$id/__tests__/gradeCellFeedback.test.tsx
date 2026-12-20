@@ -29,11 +29,11 @@ vi.mock('@classmoji/ui-components', async importOriginal => {
 });
 vi.mock('~/hooks', () => ({
   useGlobalFetcher: () => ({ fetcher: { submit: vi.fn(), state: 'idle' }, notify: vi.fn() }),
-  useEvenColumnSpacing: (columns: unknown) => ({
-    columns,
-    scrollX: undefined,
-    tableLayout: 'auto' as const,
-    containerRef: { current: null },
+  useProportionalTable: () => ({
+    columnWidths: new Proxy({}, { get: () => undefined }),
+    minWidth: 0,
+    containerProps: { ref: { current: null }, className: 'cm-proportional-table', style: {} },
+    overlayProps: { className: 'cm-proportional-table-shadow', 'aria-hidden': true as const },
   }),
 }));
 vi.mock('~/components', async () => ({

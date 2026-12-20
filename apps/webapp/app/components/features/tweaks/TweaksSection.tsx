@@ -71,9 +71,7 @@ const TweaksSection = () => {
 
   const segBtn = (active: boolean) =>
     `inline-flex min-w-0 items-center justify-center gap-1.5 px-2 py-2 rounded-lg text-sm font-medium transition-colors @[280px]:gap-2 @[280px]:px-3 ${
-      active
-        ? 'bg-panel text-ink-0 shadow-sm'
-        : 'text-ink-2 hover:text-gray-900 dark:hover:text-gray-100'
+      active ? 'bg-panel text-ink-0 shadow-sm' : 'text-ink-2 hover:text-ink-1'
     }`;
 
   return (
@@ -141,10 +139,8 @@ const TweaksSection = () => {
                   title={a.name}
                   aria-label={`Accent ${a.name}`}
                   aria-pressed={isActive}
-                  className={`group relative h-10 w-10 rounded-full transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-900 dark:focus:ring-gray-100 focus:ring-offset-white dark:focus:ring-offset-neutral-900 ${
-                    isActive
-                      ? 'ring-2 ring-offset-2 ring-gray-900 dark:ring-gray-100 ring-offset-white dark:ring-offset-neutral-900'
-                      : ''
+                  className={`group relative h-10 w-10 rounded-full transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-ink-0 focus:ring-offset-panel ${
+                    isActive ? 'ring-2 ring-offset-2 ring-ink-0 ring-offset-panel' : ''
                   }`}
                   style={{ backgroundColor: a.hex }}
                 >
@@ -190,13 +186,11 @@ const TweaksSection = () => {
                   aria-label={`Background ${bg.name}`}
                   aria-pressed={isActive}
                   className={`relative overflow-hidden rounded-lg border-2 transition-all hover:-translate-y-0.5 focus:outline-none ${
-                    isActive
-                      ? 'border-gray-900 dark:border-gray-100 shadow-sm'
-                      : 'border-line hover:border-stone-400 dark:hover:border-neutral-500'
+                    isActive ? 'border-ink-0 shadow-sm' : 'border-line hover:border-line-strong'
                   }`}
                   style={{ aspectRatio: '1.35', background: preview } as CSSProperties}
                 >
-                  <span className="absolute inset-x-0 bottom-0 px-2 py-1 text-xs font-medium text-center text-gray-800 dark:text-gray-100 bg-white/70 dark:bg-black/40 backdrop-blur-sm">
+                  <span className="absolute inset-x-0 bottom-0 px-2 py-1 text-xs font-medium text-center text-ink-0 bg-white/70 dark:bg-black/40 backdrop-blur-sm">
                     {bg.name}
                   </span>
                 </button>
@@ -226,7 +220,7 @@ const TweaksSection = () => {
                   }
                 }}
                 aria-label="UI font size in pixels"
-                className="w-16 text-center rounded-lg border border-line bg-white dark:bg-neutral-800 text-ink-0 px-2 py-1.5 text-sm focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
+                className="w-16 text-center rounded-lg border border-line bg-panel text-ink-0 px-2 py-1.5 text-sm focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
               />
               <span className="text-sm text-ink-3">px</span>
             </div>
@@ -235,7 +229,7 @@ const TweaksSection = () => {
 
         {/* Translucent sidebar toggle */}
         <div className="flex items-center justify-between gap-4">
-          <div className="text-sm text-gray-700 dark:text-gray-200">Translucent sidebar</div>
+          <div className="text-sm text-ink-1">Translucent sidebar</div>
           <Switch
             data-tour="settings-translucent-sidebar"
             aria-label="Translucent sidebar"
@@ -247,7 +241,7 @@ const TweaksSection = () => {
         {/* Pointer cursors toggle */}
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <div className="text-sm text-gray-700 dark:text-gray-200">Use pointer cursors</div>
+            <div className="text-sm text-ink-1">Use pointer cursors</div>
             <div className="text-sm text-ink-3 mt-0.5">
               Use a pointer cursor on hover for clickable elements.
             </div>
@@ -274,9 +268,7 @@ const TweaksSection = () => {
               aria-label="UI contrast"
               className="flex-1 accent-[var(--accent)]"
             />
-            <span className="w-8 text-right tabular-nums text-sm text-gray-600 dark:text-gray-300">
-              {uiContrast}
-            </span>
+            <span className="w-8 text-right tabular-nums text-sm text-ink-2">{uiContrast}</span>
           </div>
         </div>
       </div>

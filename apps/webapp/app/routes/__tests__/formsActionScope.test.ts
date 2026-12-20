@@ -81,6 +81,7 @@ vi.mock('antd', () => ({
   Select: () => null,
   Table: () => null,
   Tag: () => null,
+  Typography: { Text: () => null },
 }));
 vi.mock('@tabler/icons-react', () => ({
   IconCopy: () => null,

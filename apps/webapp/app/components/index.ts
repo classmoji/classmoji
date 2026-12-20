@@ -36,7 +36,6 @@ import Emoji from './ui/display/Emoji';
 import Eyebrow from './ui/display/Eyebrow';
 import InfoTooltip from './ui/display/InfoTooltip';
 import RepositoryAssignmentStatus from './ui/display/RepositoryAssignmentStatus';
-import Label from './ui/display/Label';
 import PageTitle from './ui/display/PageTitle';
 import SectionHeader from './ui/display/SectionHeader';
 import SectionRule from './ui/display/SectionRule';
@@ -128,7 +127,6 @@ export {
   Eyebrow,
   InfoTooltip,
   RepositoryAssignmentStatus,
-  Label,
   PageTitle,
   SectionHeader,
   SectionRule,

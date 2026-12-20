@@ -135,7 +135,7 @@ export const OperationPanel = ({ state, onClose, onRetry }: OperationPanelProps)
               <>
                 <div
                   aria-hidden
-                  className="h-[5px] w-full overflow-hidden rounded-full bg-[var(--bar-track)]"
+                  className="h-[5px] w-full overflow-hidden rounded-full bg-bar-track"
                 >
                   <div
                     className="h-full rounded-full bg-accent transition-[width] duration-200 ease-linear"

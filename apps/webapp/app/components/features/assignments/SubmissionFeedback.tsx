@@ -56,15 +56,14 @@ const byline = (authorName: string | null, updatedAt: string | null, format = 'M
 // Assignment form: where feedback goes
 // ---------------------------------------------------------------------------
 
-const bar = 'h-1 rounded-full bg-stone-300 dark:bg-neutral-600';
-const dot = 'h-2.5 w-2.5 shrink-0 rounded-full bg-stone-300 dark:bg-neutral-600';
-const paper =
-  'rounded border border-stone-300 dark:border-neutral-600 bg-white dark:bg-neutral-900';
+const bar = 'h-1 rounded-full bg-ink-ghost';
+const dot = 'h-2.5 w-2.5 shrink-0 rounded-full bg-ink-ghost';
+const paper = 'rounded border border-line bg-panel';
 
 const Thumb = ({ children }: { children: React.ReactNode }) => (
   <div
     aria-hidden
-    className="flex h-24 flex-col gap-1.5 overflow-hidden rounded-lg border border-line bg-stone-100 dark:bg-neutral-800 p-2.5"
+    className="flex h-24 flex-col gap-1.5 overflow-hidden rounded-lg border border-line bg-page-over p-2.5"
   >
     {children}
   </div>
@@ -253,7 +252,7 @@ export const FeedbackPlacePicker = ({
             {option.unavailable && (
               <span
                 id={reasonId}
-                className="self-start rounded-md bg-stone-100 dark:bg-neutral-800 px-2 py-0.5 text-[11px] text-ink-1"
+                className="self-start rounded-md bg-page-over px-2 py-0.5 text-[11px] text-ink-1"
               >
                 {option.unavailable}
               </span>
@@ -529,7 +528,7 @@ export const IssueFeedbackIcon = ({
           target="_blank"
           rel="noreferrer"
           aria-label={ariaLabel}
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-4! transition-colors hover:bg-stone-100! hover:text-ink-1! dark:hover:bg-neutral-800!"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-4! transition-colors hover:bg-nav-hover! hover:text-ink-1!"
         >
           <IconMessageShare size={17} />
         </a>
@@ -594,7 +593,7 @@ export const SubmissionFeedbackButton = ({
           aria-label={has ? `Feedback for ${name}` : `Add feedback for ${name}`}
           data-testid="submission-feedback-button"
           data-has-feedback={has ? 'true' : 'false'}
-          className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-stone-100 dark:hover:bg-neutral-800 ${
+          className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-nav-hover ${
             has ? 'text-(--accent)' : 'text-ink-4 hover:text-ink-1'
           }`}
         >
@@ -680,7 +679,7 @@ export const SubmissionFeedbackButton = ({
 // lands on an `<a>` (the issue-feedback link below), so without it the link's
 // hover looked different from the button's (see `LINK`'s own comment above).
 const compactIconClass =
-  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-green-600! dark:text-green-400! transition-colors hover:bg-stone-100! dark:hover:bg-neutral-800!';
+  'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-green-600! dark:text-green-400! transition-colors hover:bg-nav-hover!';
 
 export const StudentFeedbackLine = ({
   feedback,

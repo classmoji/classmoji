@@ -459,17 +459,21 @@
 .dark .sandpack-follows-page-theme .collapsible-console .sp-console-item * {
   background-color: #151515 !important;
 }
+/* Same role as the shared --rose/--amber/--indigo chip tokens (tokens.css);
+   referenced directly here since this rule is already gated on both .dark
+   and the follows-page-theme opt-in, matching how those tokens themselves
+   only apply under .dark. */
 .dark .sandpack-follows-page-theme .console-badge-error {
-  background: rgba(220, 38, 38, 0.18);
-  color: #f87171;
+  background: var(--rose-bg);
+  color: var(--rose-ink);
 }
 .dark .sandpack-follows-page-theme .console-badge-warn {
-  background: rgba(217, 119, 6, 0.2);
-  color: #fbbf24;
+  background: var(--amber-bg);
+  color: var(--amber-ink);
 }
 .dark .sandpack-follows-page-theme .console-badge-log {
-  background: rgba(99, 102, 241, 0.2);
-  color: #a5b4fc;
+  background: var(--indigo-bg);
+  color: var(--indigo-ink);
 }
 .dark .sandpack-follows-page-theme .collapsible-console [class*='error'],
 .dark .sandpack-follows-page-theme .collapsible-console [class*='error'] * {

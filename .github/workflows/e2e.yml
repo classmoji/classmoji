@@ -164,7 +164,18 @@ jobs:
           # Same dummy as the server step: tests/regression/ai-gating.spec.ts
           # reads it in the runner to know which outcome to expect.
           TRIGGER_SECRET_KEY: e2e-dummy-not-a-real-key
-        run: npx playwright test
+        # Every project except dashboard-scenarios, named explicitly (not a
+        # bare `playwright test`): that project is its own dev-only stress
+        # test (tests/visual/dashboard-scenarios.spec.ts's own doc comment),
+        # seeded from a separate scenario script this workflow never runs —
+        # a bare invocation would otherwise pick it up too, since playwright.
+        # config.ts has no env-gate or testMatch excluding it on its own.
+        run: >
+          npx playwright test
+          --project=auth-setup --project=owner-tests --project=teacher-tests
+          --project=assistant-tests --project=student-tests --project=smoke-tests
+          --project=auth-tests --project=access-control-tests --project=regression-tests
+          --project=mobile-tests
 
       - name: Run hook-station webhook tests (Vitest)
         working-directory: apps/hook-station

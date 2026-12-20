@@ -287,9 +287,7 @@ const SettingsGeneral = () => {
             />
           </div>
           <div className="flex-1">
-            <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-100 mb-2">
-              {user?.name || 'User Name'}
-            </h3>
+            <h3 className="text-lg font-semibold text-ink-0 mb-2">{user?.name || 'User Name'}</h3>
             {/* Git usernames live under Connections, one per connected account. */}
             <p className="text-ink-2 text-base mb-3">{user?.email}</p>
           </div>
@@ -301,7 +299,7 @@ const SettingsGeneral = () => {
         <div>
           <h4
             data-onboarding="settings-general"
-            className="text-base font-semibold text-gray-800 dark:text-gray-100 mb-6"
+            className="text-base font-semibold text-ink-0 mb-6"
           >
             Profile Information
           </h4>
@@ -325,7 +323,7 @@ const SettingsGeneral = () => {
                 readOnly
                 variant="filled"
                 value={user?.name ?? ''}
-                prefix={<UserOutlined className="text-gray-400" />}
+                prefix={<UserOutlined className="text-ink-3" />}
                 className={readOnlyInput}
               />
             </FieldRow>
@@ -346,7 +344,7 @@ const SettingsGeneral = () => {
                 readOnly
                 variant="filled"
                 value={user?.email ?? ''}
-                prefix={<MailOutlined className="text-gray-400" />}
+                prefix={<MailOutlined className="text-ink-3" />}
                 className={readOnlyInput}
               />
             </FieldRow>
@@ -370,7 +368,7 @@ const SettingsGeneral = () => {
             >
               <Input
                 id="school-id"
-                prefix={<IconId size={16} className="text-gray-400" />}
+                prefix={<IconId size={16} className="text-ink-3" />}
                 placeholder="Your student ID"
                 maxLength={SCHOOL_ID_MAX_LENGTH}
                 value={schoolId}
@@ -402,7 +400,7 @@ const SettingsGeneral = () => {
                   <Input
                     type="email"
                     autoFocus
-                    prefix={<MailOutlined className="text-gray-400" />}
+                    prefix={<MailOutlined className="text-ink-3" />}
                     placeholder="new.email@university.edu"
                     value={newEmail}
                     readOnly={codeSent}
@@ -515,7 +513,7 @@ const PasswordSection = () => {
 
   return (
     <div>
-      <h4 className="text-base font-semibold text-gray-800 dark:text-gray-100 mb-1">Password</h4>
+      <h4 className="text-base font-semibold text-ink-0 mb-1">Password</h4>
       <p className="text-sm text-ink-3 mb-6">
         {user?.has_password
           ? `Sign in with ${user.email} and your password.`

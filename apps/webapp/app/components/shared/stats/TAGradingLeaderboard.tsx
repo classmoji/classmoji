@@ -1,4 +1,4 @@
-import { Panel } from '@classmoji/ui-components';
+import { CATEGORICAL_TINT_CLASS, Panel, categoricalHueAt } from '@classmoji/ui-components';
 
 interface GradingLeaderboardItem {
   id: string;
@@ -20,16 +20,7 @@ const initialsFor = (name: string | null, login: string | null) => {
   return ((parts[0]?.[0] || '?') + (parts[1]?.[0] || '')).toUpperCase();
 };
 
-const avatarTintFor = (i: number) => {
-  const tints = [
-    'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300',
-    'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300',
-    'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300',
-    'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300',
-    'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
-  ];
-  return tints[i % tints.length];
-};
+const avatarTintFor = (i: number) => CATEGORICAL_TINT_CLASS[categoricalHueAt(i)];
 
 const TAGradingLeaderboard = ({ progress, bare = false }: TAGradingLeaderboardProps) => {
   const sorted = [...progress].sort((a, b) => {

@@ -7,10 +7,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // the Draft/Scheduled/Published lifecycle split (openToStudents plus
 // is_published), the past-deadline -> CLOSED status (and done bucketing) the
 // repurposed "Closed" tab reads, whether THIS ASSIGNMENT's grades are
-// released (never a student's), quiz filtering, and materials attached to
-// open rows (published, whether or not now closed) only.
+// released (never a student's), and quiz filtering.
 const listForClassroomMock = vi.fn();
-const linkedMaterialsMock = vi.fn();
 const requireClassroomStaffMock = vi.fn();
 const loadQuizzesVisibleMock = vi.fn();
 const findModulesByClassroomSlugMock = vi.fn();
@@ -22,9 +20,6 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     assignment: {
       listForClassroom: (...a: unknown[]) => listForClassroomMock(...a),
-    },
-    studentCoursework: {
-      linkedMaterials: (...a: unknown[]) => linkedMaterialsMock(...a),
     },
     // Read only for the "New assignment" drawer's module/repo/form/tag
     // pickers; the loader-shape assertions below don't exercise them.
@@ -98,7 +93,6 @@ const assignment = (overrides: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   listForClassroomMock.mockReset();
-  linkedMaterialsMock.mockReset().mockResolvedValue(new Map());
   requireClassroomStaffMock.mockReset().mockResolvedValue({
     userId: 'owner-1',
     classroom: { id: 'class-1', name: 'Test Class', git_organization: { login: 'test-org' } },
@@ -351,38 +345,5 @@ describe('admin assignments loader', () => {
     expect(teacherData.rows.find(r => r.assignmentId === 'a-1')?.href).toBe(
       '/teacher/test-class/assignments/a-1?from=assignments'
     );
-  });
-
-  it('attaches materials to every open row (published, whether or not now closed), none for a scheduled or draft row', async () => {
-    listForClassroomMock.mockResolvedValue([
-      assignment({ id: 'open-1' }),
-      assignment({
-        id: 'closed-1',
-        student_deadline: new Date(Date.now() - 86_400_000).toISOString(),
-      }),
-      assignment({
-        id: 'scheduled-1',
-        repository: { is_published: false, type: 'INDIVIDUAL', slug: 'x', team_formation_mode: null },
-      }),
-      assignment({ id: 'draft-1', is_published: false }),
-    ]);
-    linkedMaterialsMock.mockResolvedValue(
-      new Map([
-        ['open-1', [{ kind: 'PAGE', id: 'p-1', title: 'Lab spec' }]],
-        ['closed-1', [{ kind: 'PAGE', id: 'p-2', title: 'Old spec' }]],
-      ])
-    );
-
-    const data = await loader(loaderArgs());
-
-    expect(linkedMaterialsMock).toHaveBeenCalledWith('class-1', ['open-1', 'closed-1']);
-    expect(data.rows.find(r => r.assignmentId === 'open-1')?.materials).toEqual([
-      { kind: 'PAGE', id: 'p-1', title: 'Lab spec', href: 'https://pages.test/test-class/p-1' },
-    ]);
-    expect(data.rows.find(r => r.assignmentId === 'closed-1')?.materials).toEqual([
-      { kind: 'PAGE', id: 'p-2', title: 'Old spec', href: 'https://pages.test/test-class/p-2' },
-    ]);
-    expect(data.rows.find(r => r.assignmentId === 'scheduled-1')?.materials).toEqual([]);
-    expect(data.rows.find(r => r.assignmentId === 'draft-1')?.materials).toEqual([]);
   });
 });

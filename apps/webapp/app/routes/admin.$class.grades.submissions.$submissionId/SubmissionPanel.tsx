@@ -219,16 +219,14 @@ const SubmissionPanel = ({ data, context }: SubmissionPanelProps) => {
               Previous
             </Button>
             <span className="text-xs text-ink-3">J / K</span>
-            <ConfigProvider theme={{ token: { colorPrimary: '#16a34a' } }}>
-              <Button
-                type="primary"
-                onClick={keys.current.next}
-                disabled={!position.next}
-                data-testid="submission-panel-next"
-              >
-                Next to grade
-              </Button>
-            </ConfigProvider>
+            <Button
+              type="primary"
+              onClick={keys.current.next}
+              disabled={!position.next}
+              data-testid="submission-panel-next"
+            >
+              Next to grade
+            </Button>
           </div>
         }
       >
@@ -324,7 +322,7 @@ const SubmissionPanel = ({ data, context }: SubmissionPanelProps) => {
           {autograding && (
             <Section label="Autograding">
               <div className="flex items-center gap-3" data-testid="submission-panel-autograding">
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-stone-200 dark:bg-neutral-700">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-bar-track">
                   <div
                     className={`h-full rounded-full ${allPassed ? 'bg-green-500' : 'bg-red-500'}`}
                     style={{ width: total > 0 ? `${(passed / total) * 100}%` : '0%' }}

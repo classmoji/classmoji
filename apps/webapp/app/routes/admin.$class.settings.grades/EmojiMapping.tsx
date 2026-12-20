@@ -122,7 +122,7 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
       });
     }
 
-    notify('EMOJI_REMAP', 'Remapping grades…');
+    notify('REMAP_ORPHANED_EMOJIS', 'Remapping grades…');
 
     fetcher!.submit(
       { mappings },
@@ -143,7 +143,7 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
       });
     }
 
-    notify('EMOJI_CREATE', 'Creating emoji mapping…');
+    notify('SAVE_EMOJI_MAPPING', 'Creating emoji mapping…');
 
     fetcher!.submit(
       {
@@ -166,7 +166,7 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
   };
 
   const deleteMapping = async (record: EmojiMappingRecord) => {
-    notify('EMOJI_DELETE', 'Deleting emoji mapping…');
+    notify('DELETE_EMOJI_MAPPING', 'Deleting emoji mapping…');
 
     fetcher!.submit(
       {
@@ -187,12 +187,14 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
     emoji: {
       label: 'Emoji scale',
       action: '?/populateDefaultMappings',
+      notifyKey: 'POPULATE_DEFAULT_MAPPINGS',
       notice: 'Adding the emoji scale...',
       confirm: 'Replaces all existing mappings with the five emoji (100, 90, 80, 60, 0).',
     },
     score: {
       label: 'Number scale',
       action: '?/populateScoreScaleMappings',
+      notifyKey: 'POPULATE_SCORE_SCALE_MAPPINGS',
       notice: 'Adding the 0–100 grade scale...',
       confirm: 'Replaces all existing mappings with 11 score emojis (0, 10, 20 … 100).',
     },
@@ -202,7 +204,7 @@ const EmojiMapping = ({ emojiMappings, orphanedEmojis }: EmojiMappingProps) => {
 
   const populateTemplate = () => {
     const chosen = TEMPLATES[template];
-    notify('EMOJI_SCALE', chosen.notice);
+    notify(chosen.notifyKey, chosen.notice);
     fetcher!.submit({}, { action: chosen.action, method: 'POST', encType: 'application/json' });
   };
 

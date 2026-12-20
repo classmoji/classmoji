@@ -24,7 +24,7 @@ function ErrorFallback({ error, resetErrorBoundary }: FallbackProps) {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-neutral-900">
+    <div className="min-h-screen flex items-center justify-center bg-[var(--bg-page)]">
       <Result
         icon={<IconAlertTriangle size={72} className="text-red-500" />}
         status="error"

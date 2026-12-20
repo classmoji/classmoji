@@ -22,9 +22,7 @@ export const SectionRule = forwardRef<HTMLDivElement, SectionRuleProps>(function
   return (
     <div ref={ref} className={classes} {...rest}>
       {step !== undefined && (
-        <span className="text-[10px] font-bold tracking-widest text-[#B4552F] dark:text-amber-500">
-          {step}
-        </span>
+        <span className="text-[10px] font-bold tracking-widest text-amber-ink">{step}</span>
       )}
       <Eyebrow as="span">{title}</Eyebrow>
       <span className="h-px flex-1 bg-line" />

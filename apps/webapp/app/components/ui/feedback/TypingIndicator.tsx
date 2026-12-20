@@ -1,8 +1,5 @@
-/**
- * TypingIndicator - A 3-dot bounce animation for AI thinking states
- * Used consistently across Quiz and Syllabus Bot
- */
-const TypingIndicator = ({ color = '#1890ff' }) => {
+/** TypingIndicator - a 3-dot bounce animation for an AI thinking state (QuizChat). */
+const TypingIndicator = ({ color }: { color: string }) => {
   return (
     <>
       <style>

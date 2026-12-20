@@ -42,7 +42,7 @@ export const ViewAsButton = ({
       {error && !busy ? (
         <span
           role="alert"
-          className="absolute right-0 top-full mt-1 text-[11px] text-red-600 dark:text-red-400 whitespace-nowrap"
+          className="absolute right-0 top-full mt-1 text-[11px] text-rose-ink whitespace-nowrap"
         >
           {error}
         </span>

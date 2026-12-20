@@ -730,7 +730,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             href={repoUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center h-7 px-2.5 rounded-md ring-1 ring-line bg-panel text-xs font-medium text-ink-2 hover:text-ink-1 hover:bg-stone-50 dark:hover:bg-neutral-800"
+            className="inline-flex items-center h-7 px-2.5 rounded-md ring-1 ring-line bg-panel text-xs font-medium text-ink-2 hover:text-ink-1 hover:bg-panel-hover"
           >
             View
           </a>
@@ -836,7 +836,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         // much the right side needed, and the pills drifted.
         className="grid grid-cols-[18px_minmax(0,1fr)_16rem_auto_10rem_3.5rem] items-center gap-4 px-4 py-3 rounded-xl bg-panel ring-1 ring-line"
       >
-        {Icon ? <Icon size={18} className="text-gray-400" /> : <span />}
+        {Icon ? <Icon size={18} className="text-ink-3" /> : <span />}
         <div className="flex flex-col gap-0.5 min-w-0">
           <Link
             to={href}
@@ -1006,16 +1006,17 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 )}
                 {team.repositories.map(repo =>
                   classroom.gitOrgLogin ? (
-                    <a
+                    <TextLink
                       key={repo.name}
                       href={gitWeb(classroom.git).repo(repo.name)}
                       target="_blank"
                       rel="noreferrer"
                       title={repo.title ?? undefined}
-                      className="text-sm text-sky-600 hover:underline truncate"
+                      className="text-sm truncate"
+                      important
                     >
                       {repo.name} ↗
-                    </a>
+                    </TextLink>
                   ) : (
                     <span key={repo.name} className="text-sm text-ink-2 truncate">
                       {repo.name}
@@ -1030,7 +1031,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         <div className="min-w-0">
           <div className="flex flex-col gap-2 mb-5">
             {sections.length === 0 && (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">No published assignments yet</div>
               </div>
             )}
