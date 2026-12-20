@@ -50,15 +50,20 @@ export interface RegradeRequestedButtonProps {
  * resolution completes. The picker here opens blank — not pre-selecting
  * whatever the grade already is, which the Grade section's own history above
  * it shows regardless — so a click is a fresh pick for this decision, not an
- * edit of the existing grade; several emojis can be stacked for the one
- * viewer, a click adds or removes just that one, the same as grading
- * immediately allows. Nothing posts until Approve or Deny, though: picks
- * made here while that decision is still pending are staged, reaching the
- * server only as part of that submit (replaying whatever adds and removes it
- * takes to turn the real grades into the staged set, in order, then
- * resolving), so closing the drawer first (or a pick never getting
- * resolved) leaves the stored grade(s) exactly as they were, the same as the
- * reply draft `RegradeBox` already held back this way. The two must agree
+ * edit of the existing grade; several emojis can be stacked, a click adds or
+ * removes just that one, the same as grading immediately allows. What a pick
+ * replaces is this regrade's own prior grade (every row recorded before the
+ * request was filed, whoever gave it — the grader resolving it and the one
+ * who gave the original pick are often the same person, but never assumed
+ * to be), not only whatever the viewer resolving it happens to already have
+ * of their own: a regrade answers "what should the grade be now" for the
+ * whole submission. Nothing posts until Approve or Deny, though: picks made
+ * here while that decision is still pending are staged, reaching the server
+ * only as part of that submit (replaying whatever adds and removes it takes
+ * to turn the prior grades into the staged set, in order, then resolving),
+ * so closing the drawer first (or a pick never getting resolved) leaves the
+ * stored grade(s) exactly as they were, the same as the reply draft
+ * `RegradeBox` already held back this way. The two must agree
  * with each other too — Deny only keeps the set as it was, Approve only
  * changes it — so a pick that contradicts the button just clicked (a new set
  * staged then Deny, or Approve with nothing staged, or with a staged set
@@ -290,13 +295,20 @@ const RegradeRequestedButton = ({
     detail.status === 'ready' &&
     Boolean(detail.data.regrade) &&
     detail.data.regrade!.status !== 'IN_REVIEW';
-  // The viewer's own real grade rows (there can be several, stacked) and
-  // just their emojis, for set comparisons below.
-  const viewerOwnGradeRows =
-    detail.status === 'ready'
-      ? detail.data.submission.grades.filter(g => g.grader_id === user?.id)
+  // This regrade's own prior grade rows — recorded before the request was
+  // ever filed, whoever gave them (matches the server's own rule for what a
+  // resolution clears, `clearStaleGradesInScope`) — and just their emojis,
+  // for set comparisons below. A regrade answers "what should the grade be
+  // now" for the whole submission, not only whichever grader happens to be
+  // the one resolving it: the grader who gave the original pick and the one
+  // resolving it are often the same person, but never assumed to be.
+  const priorGradeRows =
+    detail.status === 'ready' && detail.data.regrade
+      ? detail.data.submission.grades.filter(
+          g => new Date(g.created_at) <= new Date(detail.data.regrade!.created_at)
+        )
       : [];
-  const viewerOwnGrades = viewerOwnGradeRows.map(g => g.emoji);
+  const priorGrades = priorGradeRows.map(g => g.emoji);
   // What the picker (and the history preview below) shows as picked: nothing,
   // until the grader actually clicks something — the real grade(s) stay
   // visible in the history above regardless, so this starting blank never
@@ -313,15 +325,16 @@ const RegradeRequestedButton = ({
   // out) is never "changed": there's no way to stage a removal through a
   // picker that starts blank, only a new, distinct pick — the same emptied
   // state "now" falls back to the real grade for above.
-  const changed = stagedSelection.length > 0 && !sameSet(stagedSelection, viewerOwnGrades);
-  // One synthetic row per newly staged emoji (not already a real row of the
-  // viewer's own), previewing as if it were already saved, today, under
-  // their own name — Approve is what actually makes that true. A real row
-  // the staged set no longer includes stays as it is: nothing has actually
-  // removed it yet. Naturally empty while untouched, since `stagedSelection`
-  // is.
+  const changed = stagedSelection.length > 0 && !sameSet(stagedSelection, priorGrades);
+  // One synthetic row per newly staged emoji (not already one of this
+  // regrade's prior rows), previewing as if it were already saved, today,
+  // under the viewer's own name — the one actually resolving this, whether
+  // or not they gave the original pick — Approve is what actually makes
+  // that true. A prior row the staged set no longer includes stays as it
+  // is: nothing has actually removed it yet. Naturally empty while
+  // untouched, since `stagedSelection` is.
   const stagedGradePreviews = stagedSelection
-    .filter(emoji => !viewerOwnGrades.includes(emoji))
+    .filter(emoji => !priorGrades.includes(emoji))
     .map(emoji => ({
       id: `staged-preview-${emoji}`,
       emoji,
@@ -329,12 +342,13 @@ const RegradeRequestedButton = ({
       grader: user ? { id: user.id, name: user.name ?? null } : null,
       created_at: new Date(),
     }));
-  // The viewer's own real rows the staged set drops: still real rows (not
-  // actually removed until Approve), so the grade history above tells a
-  // true replace (one of these, leading to what's left) from a plain stack
-  // (nothing here, just an addition) by whether this is empty.
+  // This regrade's own prior rows the staged set drops — whoever gave them —
+  // still real rows (not actually removed until Approve), so the grade
+  // history above tells a true replace (one of these, leading to what's
+  // left) from a plain stack (nothing here, just an addition) by whether
+  // this is empty.
   const stagedGradeRemovals = changed
-    ? viewerOwnGradeRows.filter(g => !stagedSelection.includes(g.emoji))
+    ? priorGradeRows.filter(g => !stagedSelection.includes(g.emoji))
     : [];
 
   // Highest-scoring emoji first, the same order the row's own badges sort
@@ -386,11 +400,11 @@ const RegradeRequestedButton = ({
     // under a still-unsaved pick.
     resolveAfterGradeRef.current = status;
     stageQueueRef.current = [
-      ...viewerOwnGradeRows
+      ...priorGradeRows
         .filter(g => !stagedSelection.includes(g.emoji))
         .map(g => ({ action: 'removeGrade' as const, gradeId: g.id })),
       ...stagedSelection
-        .filter(emoji => !viewerOwnGrades.includes(emoji))
+        .filter(emoji => !priorGrades.includes(emoji))
         .map(emoji => ({ action: 'addGrade' as const, emoji })),
     ];
     submitNextQueued();
@@ -400,15 +414,19 @@ const RegradeRequestedButton = ({
   // actually be either way: never blank — the real grade(s) stand in
   // whenever nothing's picked, matching `changed` above (false in that same
   // case). Not blank like the picker itself, though, which is asking for a
-  // new pick, not showing the current one.
+  // new pick, not showing the current one. Every row the staged set keeps
+  // (anyone's, not only the viewer's own) plus whatever it newly adds — a
+  // replace never leaves "now" stacked with a different grader's prior pick
+  // the resolution is dropping.
   const wasEmojis = sortByScore(
     detail.status === 'ready' ? (detail.data.regrade?.previous_grade ?? []) : []
   );
+  const removedIds = new Set(stagedGradeRemovals.map(g => g.id));
   const nowEmojis = sortByScore(
     detail.status === 'ready'
       ? [
-          ...detail.data.submission.grades.filter(g => g.grader_id !== user?.id).map(g => g.emoji),
-          ...(stagedSelection.length > 0 ? stagedSelection : viewerOwnGrades),
+          ...detail.data.submission.grades.filter(g => !removedIds.has(g.id)).map(g => g.emoji),
+          ...stagedGradePreviews.map(g => g.emoji),
         ]
       : []
   );

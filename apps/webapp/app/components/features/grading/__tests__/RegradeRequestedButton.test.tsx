@@ -91,8 +91,19 @@ const detailPayload = (
   /** The viewer's own real row(s): one emoji, several (a real, already-saved stack), or none. */
   ownEmoji: string | string[] | null,
   regradeStatus: 'IN_REVIEW' | 'APPROVED' | 'DENIED' = 'IN_REVIEW',
-  /** Another grader's own real row, untouched by anything staged here. */
-  otherGrades: { id: string; emoji: string; grader_id: string; grader_name: string }[] = []
+  /**
+   * Another grader's own real row: untouched by anything staged here, unless
+   * it predates the regrade (`created_at` defaults to a date after it, so it
+   * stays untouched) — then it's this regrade's own prior grade too, every
+   * bit as replaceable as if the viewer had given it themselves.
+   */
+  otherGrades: {
+    id: string;
+    emoji: string;
+    grader_id: string;
+    grader_name: string;
+    created_at?: string;
+  }[] = []
 ) => ({
   submission: {
     id: 'sub-1',
@@ -121,7 +132,7 @@ const detailPayload = (
         emoji: g.emoji,
         grader_id: g.grader_id,
         grader: { id: g.grader_id, name: g.grader_name },
-        created_at: '2026-12-02T00:00:00.000Z',
+        created_at: g.created_at ?? '2026-12-02T00:00:00.000Z',
       })),
     ],
   },
@@ -360,6 +371,44 @@ describe('RegradeRequestedButton: the Grade history above the picker', () => {
     expect(text.match(/(?<!Other )\bTA\b/g)).toHaveLength(2);
     expect(text.match(/Other TA/g)).toHaveLength(1);
   });
+
+  it("replaces a different grader's own prior pick, with full attribution on both sides, when the viewer resolving it never had one of their own", async () => {
+    // The viewer has no real grade here at all: the prior grade (what the
+    // regrade is actually about) belongs entirely to another grader, given
+    // before the regrade was ever filed — every bit as replaceable as if the
+    // viewer had given it themselves, since a regrade answers "what should
+    // the grade be now" for the whole submission, not just this grader's own
+    // slice of it.
+    stubFetch(null, undefined, [
+      {
+        id: 'g-other-1',
+        emoji: 'red',
+        grader_id: 'ta-other',
+        grader_name: 'Other TA',
+        created_at: '2026-11-01T00:00:00.000Z',
+      },
+    ]);
+    await render();
+    await act(async () => openButton().click());
+    await flush();
+
+    await act(async () => emojiOption('green').click());
+
+    expect(gradeHistoryArrows()).toBe(1);
+    const text = gradeHistory()!.textContent!;
+    // The other grader's prior pick leads, full attribution and all, then
+    // the viewer's own new one — not a bare, unattributed step: the row is
+    // still real, not yet actually gone.
+    expect(text).toContain('Other TA');
+    const beforeIndex = text.indexOf('Other TA');
+    const afterIndex = text.indexOf('TA', beforeIndex + 'Other TA'.length);
+    expect(afterIndex).toBeGreaterThan(-1);
+    expect(text.indexOf(':red:')).toBeLessThan(text.indexOf(':green:'));
+    // "now" shows only the new pick — not stacked with the grade it replaces.
+    const now = nowFooter()!.slice(nowFooter()!.indexOf('now'));
+    expect(now).toContain(':green:');
+    expect(now).not.toContain(':red:');
+  });
 });
 
 describe('RegradeRequestedButton: committing a staged set', () => {
@@ -396,6 +445,41 @@ describe('RegradeRequestedButton: committing a staged set', () => {
     expect(
       document.querySelector('[data-testid="regrade-requested-drawer"].ant-drawer-open')
     ).toBeNull();
+  });
+
+  it("Approve removes a different grader's own prior pick, not only the viewer's, when that's what the regrade's prior grade was", async () => {
+    stubFetch(null, undefined, [
+      {
+        id: 'g-other-1',
+        emoji: 'red',
+        grader_id: 'ta-other',
+        grader_name: 'Other TA',
+        created_at: '2026-11-01T00:00:00.000Z',
+      },
+    ]);
+    await render();
+    await act(async () => openButton().click());
+    await flush();
+
+    await act(async () => emojiOption('green').click());
+    await act(async () => {
+      approveButton()!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(calls).toHaveLength(3);
+    expect(calls[0].action).toBe('/api/gitRepoAssignment/cs52?action=removeGrade');
+    expect(calls[0].body).toMatchObject({ grade: { id: 'g-other-1' } });
+    expect(calls[1].action).toBe('/api/gitRepoAssignment/cs52?action=addGrade');
+    expect(calls[1].body).toMatchObject({ grade: 'green', graderId: 'ta-9' });
+    expect(calls[2].action).toBe('/api/operation/?action=updateRegradeRequest');
   });
 
   it('stacking the real grade back in alongside a new one needs only one add — no remove for the kept grade', async () => {

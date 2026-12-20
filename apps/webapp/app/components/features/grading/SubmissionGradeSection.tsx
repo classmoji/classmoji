@@ -164,14 +164,20 @@ export interface SubmissionGradeSectionProps {
  * badges sort in (`EmojisDisplay`); several emoji from the one grader (a
  * stacked pick, kept and added rows together while staging) are one group —
  * one set of details, never a chip repeated per emoji. An arrow shows only
- * where a grader's own group is actually changing: while a regrade on this
- * submission is actively staged (`stagedGradePreviews` and
- * `stagedGradeRemovals` given together, however many of either are empty),
- * that grader's real rows right now (removed or not — nothing is actually
- * gone until Approve) lead to what they'll be once the staged removal and
- * additions are both counted in, stacked or not; every other grader's own
- * group stands beside it, untouched and unarrowed. A grader staging their
- * very first pick has no "before" to lead from, so it shows alone. Outside
+ * where something is actually changing: while a regrade on this submission
+ * is actively staged (`stagedGradePreviews` and `stagedGradeRemovals` given
+ * together, however many of either are empty), every grader this change
+ * concerns — whoever has a row pending removal, and whoever's giving the new
+ * pick, often the same person stacking or replacing their own earlier grade,
+ * but not when a resolution replaces a different grader's prior pick with
+ * the viewer's own — has their real rows right now (removed or not —
+ * nothing is actually gone until Approve) lead to what they'll be once the
+ * staged removal and additions are both counted in, stacked or not; every
+ * other grader's own group stands beside it, untouched and unarrowed. A
+ * change with no "before" to lead from (a grader staging their very first
+ * pick, or the regrade's prior grade was never a real row these graders ever
+ * had) shows alone, picking up the arrow from whatever genuinely comes
+ * before it. Outside
  * any active staging — nothing picked yet, or a regrade already resolved —
  * a regrade's `previous_grade` snapshot leads the same way whenever it no
  * longer matches the grade as it stands at all, whether that emoji is gone
@@ -228,11 +234,12 @@ const SubmissionGradeSection = ({
   const sameSet = (a: string[], b: string[]) =>
     a.length === b.length && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
 
-  // Whoever's pick is actively staged (a removal always names them; absent
-  // one, a fresh addition does) — every one of their rows, before and after,
-  // collapses to one before/after pair, never a chip per row they touch.
-  const stagingGraderId =
-    stagedGradeRemovals?.[0]?.grader_id ?? stagedGradePreviews?.[0]?.grader_id ?? null;
+  // Whether a change is actively being staged at all — a pending removal, a
+  // fresh addition, or both. Not keyed to one grader: resolving a regrade
+  // can replace a different grader's own prior pick with the viewer's new
+  // one, and the two sides of that transition are rarely the same person.
+  const activelyStaging =
+    (stagedGradeRemovals?.length ?? 0) > 0 || (stagedGradePreviews?.length ?? 0) > 0;
 
   // The regrade's snapshot, shown bare (unattributed — no grader or date
   // survives for it) whenever it no longer matches the grade as it stands:
@@ -245,14 +252,13 @@ const SubmissionGradeSection = ({
   // only pending against, or that a different grader's own untouched row
   // still carries, already shows below with full attribution — showing it
   // again here bare would just repeat it.
-  const missingPrevious =
-    stagingGraderId === null
-      ? previousGrade && previousGrade.length > 0 && !sameSet(previousGrade, currentEmojis)
-        ? [...previousGrade].sort((a, b) => scoreOf(b) - scoreOf(a))
-        : []
-      : [...(previousGrade?.filter(emoji => !currentEmojis.includes(emoji)) ?? [])].sort(
-          (a, b) => scoreOf(b) - scoreOf(a)
-        );
+  const missingPrevious = !activelyStaging
+    ? previousGrade && previousGrade.length > 0 && !sameSet(previousGrade, currentEmojis)
+      ? [...previousGrade].sort((a, b) => scoreOf(b) - scoreOf(a))
+      : []
+    : [...(previousGrade?.filter(emoji => !currentEmojis.includes(emoji)) ?? [])].sort(
+        (a, b) => scoreOf(b) - scoreOf(a)
+      );
 
   const steps: { key: string; node: React.ReactNode; arrow: boolean }[] = [];
   if (missingPrevious.length > 0) {
@@ -268,47 +274,53 @@ const SubmissionGradeSection = ({
       ),
     });
   }
-  if (stagingGraderId !== null) {
-    // The real rows this grader had right now, removal or not — still real
-    // until Approve actually happens — against what they'll be once the
-    // staged removal and additions are both counted in: an arrow between the
-    // two only when there was a "before" to lead from (a grader staging
-    // their very first pick has nothing to show before it).
-    const before = submission.grades.filter(g => g.grader_id === stagingGraderId);
-    const after = currentGrades.filter(g => g.grader_id === stagingGraderId);
-    if (before.length > 0) {
+  if (activelyStaging) {
+    // Every grader this staged change actually concerns: whoever has a row
+    // pending removal, and whoever's giving the new pick (named on every
+    // staged preview) — often the same person re-staging their own grade,
+    // but not when a resolution replaces a different grader's prior pick
+    // with the viewer's own. Each such grader's rows collapse to one
+    // before/after pair, never a chip per row they touch; everyone else's
+    // own row stands untouched beside it.
+    const affectedGraderIds = new Set([
+      ...removedGrades.map(g => g.grader_id ?? g.id),
+      ...(stagedGradePreviews ?? []).map(g => g.grader_id ?? g.id),
+    ]);
+    // Every one of an affected grader's real rows right now, kept or not —
+    // nothing is actually gone until Approve — not just the ones pending
+    // removal: a pure stack (nothing removed, only added) still has a
+    // "before" to lead from, the grader's one kept row.
+    const beforeGroups = groupByGrader(
+      submission.grades.filter(g => affectedGraderIds.has(g.grader_id ?? g.id))
+    );
+    const afterGroups = groupByGrader(
+      currentGrades.filter(g => affectedGraderIds.has(g.grader_id ?? g.id))
+    );
+    beforeGroups.forEach(group => {
       steps.push({
-        key: 'staged-before',
+        key: `staged-before-${group.graderId}`,
         arrow: steps.length > 0,
-        node: (
-          <GroupChip
-            group={{ graderId: stagingGraderId, grades: before }}
-            byScoreDesc={byScoreDesc}
-          />
-        ),
-      });
-    }
-    if (after.length > 0) {
-      steps.push({
-        key: 'staged-after',
-        arrow: before.length > 0,
-        node: (
-          <GroupChip
-            group={{ graderId: stagingGraderId, grades: after }}
-            byScoreDesc={byScoreDesc}
-          />
-        ),
-      });
-    }
-    // Every other grader's own rows stand as they are, untouched by this
-    // staging: their own group each, never joined to it by an arrow.
-    groupByGrader(currentGrades.filter(g => g.grader_id !== stagingGraderId)).forEach(group => {
-      steps.push({
-        key: `other-${group.graderId}`,
-        arrow: false,
         node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
       });
     });
+    afterGroups.forEach((group, i) => {
+      steps.push({
+        key: `staged-after-${group.graderId}`,
+        arrow: i === 0 && beforeGroups.length > 0,
+        node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
+      });
+    });
+    // Every other grader's own rows stand as they are, untouched by this
+    // staging: their own group each, never joined to it by an arrow.
+    groupByGrader(currentGrades.filter(g => !affectedGraderIds.has(g.grader_id ?? g.id))).forEach(
+      group => {
+        steps.push({
+          key: `other-${group.graderId}`,
+          arrow: false,
+          node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
+        });
+      }
+    );
   } else {
     // Nothing is actively staged: every current grade, one group per grader
     // (several emoji from the one grader share a single set of details).
