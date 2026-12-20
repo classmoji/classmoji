@@ -31,7 +31,8 @@ vi.mock('@classmoji/utils', () => ({
 }));
 
 const { readClone } = await import('../contribution.ts');
-const { aggregateContributions } = await import('../../helpers/contributionStats.ts');
+const { aggregateContributions, countBlamePorcelain } =
+  await import('../../helpers/contributionStats.ts');
 
 let dir: string;
 
@@ -152,8 +153,66 @@ describe('team repo contributions', () => {
     expect(fs.existsSync(path.join(dir, 'x.js'))).toBe(false);
   });
 
+  it('counts one commit across files, whatever its lines look like', async () => {
+    await commitAs('Teacher', { 'start.txt': 1 });
+    await commitAs('Ada', { 'a.txt': 2, 'b.txt': 3 });
+    // Lines that read like blame's own header and author fields.
+    fs.writeFileSync(
+      path.join(dir, 'c.txt'),
+      `${'a'.repeat(40)} 1 1 1\nauthor Mallory\nauthor-mail <m@example.com>\n`
+    );
+    await commitAs('Bob', {});
+
+    const stats = await aggregate();
+    expect(stats.total_lines).toBe(8);
+    expect(stats.authors.map(a => [a.git_name, a.lines, a.commits, a.additions])).toEqual([
+      ['Ada', 5, 1, 5],
+      ['Bob', 3, 1, 3],
+    ]);
+  });
+
   it('reads an empty repository as no contributions', async () => {
     const stats = await aggregate();
     expect(stats).toMatchObject({ head_sha: null, total_lines: 0, total_commits: 0, authors: [] });
+  });
+});
+
+describe('countBlamePorcelain', () => {
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+  // `--porcelain` gives a commit's author with its first block only.
+  const fileOne = [
+    `${A} 1 1 2`,
+    'author Ada',
+    'author-mail <ada@example.com>',
+    'filename one.txt',
+    '\tfirst',
+    `${A} 2 2`,
+    '\tsecond',
+    `${B} 1 3 1`,
+    'author Bo',
+    'author-mail <>',
+    'filename one.txt',
+    '\tthird',
+    `${A} 3 4 1`,
+    'filename one.txt',
+    '\tfourth',
+  ].join('\n');
+  const fileTwo = [
+    `${A} 1 1 1`,
+    'author Ada',
+    'author-mail <ada@example.com>',
+    'filename two.txt',
+    '\tonly',
+  ].join('\n');
+
+  it('counts lines per commit across files, with the author from the first block', () => {
+    const counts = new Map();
+    countBlamePorcelain(fileOne, counts);
+    countBlamePorcelain(fileTwo, counts);
+    expect([...counts.values()]).toEqual([
+      { sha: A, name: 'Ada', email: 'ada@example.com', lines: 4 },
+      { sha: B, name: 'Bo', email: null, lines: 1 },
+    ]);
   });
 });

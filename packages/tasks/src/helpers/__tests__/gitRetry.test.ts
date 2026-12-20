@@ -50,6 +50,54 @@ describe('isTransientGitError', () => {
     ).toBe(true);
   });
 
+  it('counts a TLS handshake or read that timed out or dropped', () => {
+    expect(
+      isTransientGitError(
+        gitError(
+          "Pushing to https://github.com/acme/hw1-alice.git\nfatal: unable to access 'https://github.com/acme/hw1-alice.git/': SSL connection timeout"
+        )
+      )
+    ).toBe(true);
+    expect(
+      isTransientGitError(
+        gitError(
+          "Cloning into '/app/repos/hw1-alice'...\nfatal: unable to access 'https://github.com/acme/template.git/': SSL connection timeout"
+        )
+      )
+    ).toBe(true);
+    expect(
+      isTransientGitError(
+        gitError(
+          "fatal: unable to access 'https://github.com/acme/hw1-alice.git/': OpenSSL SSL_connect: SSL_ERROR_SYSCALL in connection to github.com:443"
+        )
+      )
+    ).toBe(true);
+    expect(
+      isTransientGitError(
+        gitError(
+          'error: RPC failed; curl 56 GnuTLS recv error (-110): The TLS connection was non-properly terminated.'
+        )
+      )
+    ).toBe(true);
+    expect(
+      isTransientGitError(
+        gitError(
+          "fatal: unable to access 'https://github.com/acme/hw1-alice.git/': error:0A000126:SSL routines::unexpected eof while reading"
+        )
+      )
+    ).toBe(true);
+  });
+
+  it('does not count a certificate git refuses', () => {
+    expect(
+      isTransientGitError(
+        gitError(
+          "fatal: unable to access 'https://github.com/acme/hw1-alice.git/': SSL certificate problem: unable to get local issuer certificate"
+        )
+      )
+    ).toBe(false);
+  });
+
   it('counts Github API 5xx, rate limits, and a request that died with no status', () => {
     expect(isTransientGitError(httpError(502, 'Bad Gateway'))).toBe(true);
     expect(isTransientGitError(httpError(503))).toBe(true);
