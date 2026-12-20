@@ -527,7 +527,9 @@ test.describe('Regrade resolution — the open-regrade grading gate', () => {
       const tooltipTrigger = page.getByTestId('emoji-grade-open-regrade-tooltip').first();
       await expect(tooltipTrigger).toBeVisible();
       await tooltipTrigger.hover();
-      await expect(page.getByText(/you must resolve the regrade request/)).toBeVisible();
+      await expect(
+        page.getByText(/you must resolve this submission.s open regrade request/i)
+      ).toBeVisible();
       // No edit popover opened from the click.
       await tooltipTrigger.click();
       await expect(page.getByTestId('emoji-grade-popover')).toHaveCount(0);

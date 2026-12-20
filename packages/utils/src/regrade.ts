@@ -7,4 +7,4 @@
  * tooltip/disabled-message copy and the server's refusal never drift apart.
  */
 export const OPEN_REGRADE_GRADING_REFUSED_MESSAGE =
-  'This submission has an open regrade request - you must resolve the regrade request in order to change this grade.';
+  'You must resolve this submission’s open regrade request in order to assign a new grade.';
