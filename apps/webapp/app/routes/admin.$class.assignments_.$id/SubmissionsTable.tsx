@@ -707,6 +707,7 @@ const SubmissionsTable = ({
               emojiMappings={emojiMappings}
               showGraderTooltip={false}
               repositoryAssignment={s as Parameters<typeof GradeBadges>[0]['repositoryAssignment']}
+              regradeOpen={s.regrade?.status === 'IN_REVIEW'}
             />
             {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
           </>
