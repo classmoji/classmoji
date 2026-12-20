@@ -924,7 +924,7 @@ const AssignmentFormModal = ({
             {instructionsPageIsDraft && (
               <div className="flex items-center gap-1.5 -mt-3 mb-4 text-sm text-amber-600 dark:text-amber-400">
                 <IconAlertTriangle size={14} className="shrink-0" />
-                This page is still a draft — students won&apos;t see it until it's published.
+                This page is still a draft — students won&apos;t see it until it&apos;s published.
               </div>
             )}
           </>
