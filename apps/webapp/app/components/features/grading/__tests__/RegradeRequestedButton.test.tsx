@@ -409,6 +409,50 @@ describe('RegradeRequestedButton: the Grade history above the picker', () => {
     expect(now).toContain(':green:');
     expect(now).not.toContain(':red:');
   });
+
+  it("re-picking a different grader's own prior emoji alongside a new one merges both under the viewer's own name — a separate grader's own stacked grade", async () => {
+    // Re-selecting red (the other grader's own prior pick) is not "leaving
+    // their row untouched": it's the viewer's own deliberate choice to keep
+    // it as part of their resolution, the same as stacking an emoji onto
+    // one's own earlier grade — so it joins green under the viewer's own
+    // name, not Other TA's.
+    stubFetch(null, undefined, [
+      {
+        id: 'g-other-1',
+        emoji: 'red',
+        grader_id: 'ta-other',
+        grader_name: 'Other TA',
+        created_at: '2026-11-01T00:00:00.000Z',
+      },
+    ]);
+    await render();
+    await act(async () => openButton().click());
+    await flush();
+
+    await act(async () => emojiOption('green').click());
+    await act(async () => emojiOption('red').click());
+
+    expect(gradeHistoryArrows()).toBe(1);
+    const text = gradeHistory()!.textContent!;
+    // Other TA's prior pick leads, full attribution, then one merged "after"
+    // set carrying both emoji under the viewer's own name — never split
+    // across Other TA's name and the viewer's just because an emoji repeats.
+    expect(text).toContain('Other TA');
+    const beforeRedIndex = text.indexOf(':red:');
+    expect(beforeRedIndex).toBeGreaterThan(-1);
+    const greenIndex = text.indexOf(':green:');
+    expect(greenIndex).toBeGreaterThan(beforeRedIndex);
+    const afterRedIndex = text.indexOf(':red:', greenIndex);
+    expect(afterRedIndex).toBeGreaterThan(greenIndex);
+    // "Other TA" names only the before step; "TA" (the viewer's own) names
+    // only the one merged after step, never split or repeated.
+    expect(text.match(/Other TA/g)).toHaveLength(1);
+    expect(text.match(/(?<!Other )\bTA\b/g)).toHaveLength(1);
+    // "now" shows both, stacked — a genuinely different grade than before.
+    const now = nowFooter()!.slice(nowFooter()!.indexOf('now'));
+    expect(now.indexOf(':green:')).toBeGreaterThan(-1);
+    expect(now.indexOf(':red:')).toBeGreaterThan(now.indexOf(':green:'));
+  });
 });
 
 describe('RegradeRequestedButton: committing a staged set', () => {

@@ -113,27 +113,26 @@ export interface SubmissionGradeSectionProps {
    */
   gradeValidationMessage?: string | null;
   /**
-   * One synthetic row per staged emoji not yet saved: the history above the
-   * picker counts these in beside `submission.grades`' real entries for the
-   * same grader, grouped into that grader's one "after" set rather than
-   * shown as a row of their own — Approve is what turns a preview into a
-   * real row. Also the one signal (with `stagedGradeRemovals`) that names
-   * which grader is actively staging, so their own before/after shows as a
-   * pair and nobody else's does. Omitted, or empty, wherever nothing is
-   * staged, or grading isn't staged at all.
+   * This regrade's own prior grade rows — recorded before the request was
+   * filed, whoever gave them, real and not yet actually gone even for one
+   * the staged set drops (Approve is what actually removes it) — the
+   * "before" side of the arrow while a change is actively staged. Given
+   * (possibly empty) exactly when `stagedAfterRows` is; omitted wherever
+   * grading is immediate or nothing can be staged.
    */
-  stagedGradePreviews?: GradeWithGrader[];
+  priorGradeRows?: GradeWithGrader[];
   /**
-   * The viewer's own real rows the staged set no longer includes — about to
-   * be removed on Approve, but not yet, so they still count toward their
-   * grader's "before" group here. Distinguishes a real replace (something
-   * removed) from a plain stack (nothing removed, only added): either way
-   * their whole group (kept and added rows together) still shows as one
-   * "after", but only a replace has a "before" beyond it worth drawing an
-   * arrow from. Omitted, or empty, wherever nothing is staged, or grading
-   * isn't staged at all.
+   * The viewer's whole current staged selection, previewing as if it were
+   * already saved, today, entirely under their own name: every emoji they
+   * keep or add, not only the net-new ones — resolving a regrade is always
+   * the resolving grader's own fresh call on the whole thing, a separate
+   * grader assigning their own (possibly stacked) grade, whatever any kept
+   * emoji's row was attributed to before. The one signal that anything is
+   * actively staged at all: empty whenever nothing is (untouched, or
+   * reverted back to the prior set), never just omitted in that case, so
+   * its length alone decides whether the before/after arrow shows.
    */
-  stagedGradeRemovals?: GradeWithGrader[];
+  stagedAfterRows?: GradeWithGrader[];
   /**
    * True for an already-resolved regrade's own drawer: the grade history
    * above still shows what the decision left, but there is no live picker
@@ -165,31 +164,33 @@ export interface SubmissionGradeSectionProps {
  * stacked pick, kept and added rows together while staging) are one group —
  * one set of details, never a chip repeated per emoji. An arrow shows only
  * where something is actually changing: while a regrade on this submission
- * is actively staged (`stagedGradePreviews` and `stagedGradeRemovals` given
- * together, however many of either are empty), every grader this change
- * concerns — whoever has a row pending removal, and whoever's giving the new
- * pick, often the same person stacking or replacing their own earlier grade,
- * but not when a resolution replaces a different grader's prior pick with
- * the viewer's own — has their real rows right now (removed or not —
- * nothing is actually gone until Approve) lead to what they'll be once the
- * staged removal and additions are both counted in, stacked or not; every
- * other grader's own group stands beside it, untouched and unarrowed. A
- * change with no "before" to lead from (a grader staging their very first
- * pick, or the regrade's prior grade was never a real row these graders ever
- * had) shows alone, picking up the arrow from whatever genuinely comes
- * before it. Outside
- * any active staging — nothing picked yet, or a regrade already resolved —
- * a regrade's `previous_grade` snapshot leads the same way whenever it no
- * longer matches the grade as it stands at all, whether that emoji is gone
- * as a row (a replace) or simply joined by another since (a stack: nothing
+ * is actively staged (`stagedAfterRows` non-empty), this regrade's own prior
+ * grade (`priorGradeRows`, every row recorded before the request was filed,
+ * whoever gave it — real, not yet actually gone even for one the staged set
+ * drops) leads to the viewer's whole current staged selection, entirely
+ * under their own name: resolving a regrade is always the resolving
+ * grader's own fresh call on the whole thing, a separate grader assigning
+ * their own (possibly stacked) grade, whatever any kept emoji's row was
+ * attributed to before — never split across the old grader's name and the
+ * new one's, even for an emoji the viewer re-picked unchanged. Every other,
+ * genuinely unrelated row (a different grader's own contribution this
+ * regrade's prior grade never concerned, postdating the request) stands
+ * beside it, untouched and unarrowed, grouped by whoever actually gave it. A
+ * change with no "before" to lead from (nothing of this regrade's own prior
+ * grade was ever a real row) shows alone. Outside any active staging —
+ * nothing picked yet, or a regrade already resolved — a regrade's
+ * `previous_grade` snapshot leads the same way whenever it no longer
+ * matches the grade as it stands at all, whether that emoji is gone as a
+ * row (a replace) or simply joined by another since (a stack: nothing
  * removed, only added — so the snapshot's own emoji is still there too, in
  * the group it leads to). Either way the snapshot shows bare and
  * unattributed, the full set it names, not a computed diff of it: no single
- * grader or date is owed for a submission-wide snapshot, and the regrade box
- * no longer shows a grade of its own, so this is the one place "what the
- * grade was, and is now" shows, instead of the ambiguous "was X now Y" the
- * regrade box used to (which read as the student's own ask — it never is
- * one).
+ * grader or date is owed for a submission-wide snapshot (the live rows
+ * backing it are gone once truly resolved, `priorGradeRows` along with
+ * them), and the regrade box no longer shows a grade of its own, so this is
+ * the one place "what the grade was, and is now" shows, instead of the
+ * ambiguous "was X now Y" the regrade box used to (which read as the
+ * student's own ask — it never is one).
  */
 const SubmissionGradeSection = ({
   submission,
@@ -200,8 +201,8 @@ const SubmissionGradeSection = ({
   staged,
   onStage,
   gradeValidationMessage,
-  stagedGradePreviews,
-  stagedGradeRemovals,
+  priorGradeRows,
+  stagedAfterRows,
   readOnly = false,
 }: SubmissionGradeSectionProps) => {
   const { fetcher } = useGlobalFetcher();
@@ -220,82 +221,26 @@ const SubmissionGradeSection = ({
   const byScoreDesc = <T extends { emoji: string }>(a: T, b: T) =>
     scoreOf(b.emoji) - scoreOf(a.emoji);
 
-  // What a staged removal takes away is still a real row until it's actually
-  // gone (Approve hasn't happened yet), so it keeps its own grader and date;
-  // what's left afterward is every real row minus those, plus any staged
-  // additions (also still previews, not real rows yet).
-  const removedIds = new Set((stagedGradeRemovals ?? []).map(g => g.id));
-  const keptGrades = submission.grades.filter(g => !removedIds.has(g.id));
-  const currentGrades = [...keptGrades, ...(stagedGradePreviews ?? [])].sort(byScoreDesc);
-  const removedGrades = [...(stagedGradeRemovals ?? [])].sort(byScoreDesc);
   const graded = submission.grades.length > 0;
-
-  const currentEmojis = [...currentGrades, ...removedGrades].map(g => g.emoji);
   const sameSet = (a: string[], b: string[]) =>
     a.length === b.length && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
 
-  // Whether a change is actively being staged at all — a pending removal, a
-  // fresh addition, or both. Not keyed to one grader: resolving a regrade
-  // can replace a different grader's own prior pick with the viewer's new
-  // one, and the two sides of that transition are rarely the same person.
-  const activelyStaging =
-    (stagedGradeRemovals?.length ?? 0) > 0 || (stagedGradePreviews?.length ?? 0) > 0;
-
-  // The regrade's snapshot, shown bare (unattributed — no grader or date
-  // survives for it) whenever it no longer matches the grade as it stands:
-  // not just an emoji gone as a row (a true replace), but also the snapshot
-  // simply joined by others since (a stack: nothing removed, only added) —
-  // either way the set as a whole differs, so there's something to lead an
-  // arrow from. While a change is actively staged, though, only the part of
-  // the snapshot genuinely missing (gone as a row, no staged removal
-  // pending against it) gets this treatment: anything a staged removal is
-  // only pending against, or that a different grader's own untouched row
-  // still carries, already shows below with full attribution — showing it
-  // again here bare would just repeat it.
-  const missingPrevious = !activelyStaging
-    ? previousGrade && previousGrade.length > 0 && !sameSet(previousGrade, currentEmojis)
-      ? [...previousGrade].sort((a, b) => scoreOf(b) - scoreOf(a))
-      : []
-    : [...(previousGrade?.filter(emoji => !currentEmojis.includes(emoji)) ?? [])].sort(
-        (a, b) => scoreOf(b) - scoreOf(a)
-      );
+  // The one signal that a change is actively being staged at all: given,
+  // non-empty exactly when the viewer has picked something that genuinely
+  // differs from this regrade's own prior grade (untouched, or reverted
+  // back to it, both pass through as empty).
+  const activelyStaging = (stagedAfterRows?.length ?? 0) > 0;
 
   const steps: { key: string; node: React.ReactNode; arrow: boolean }[] = [];
-  if (missingPrevious.length > 0) {
-    steps.push({
-      key: 'previous',
-      arrow: false,
-      node: (
-        <span className="inline-flex items-center gap-1">
-          {missingPrevious.map((emoji, i) => (
-            <Emoji key={i} emoji={emoji} fontSize={16} />
-          ))}
-        </span>
-      ),
-    });
-  }
   if (activelyStaging) {
-    // Every grader this staged change actually concerns: whoever has a row
-    // pending removal, and whoever's giving the new pick (named on every
-    // staged preview) — often the same person re-staging their own grade,
-    // but not when a resolution replaces a different grader's prior pick
-    // with the viewer's own. Each such grader's rows collapse to one
-    // before/after pair, never a chip per row they touch; everyone else's
-    // own row stands untouched beside it.
-    const affectedGraderIds = new Set([
-      ...removedGrades.map(g => g.grader_id ?? g.id),
-      ...(stagedGradePreviews ?? []).map(g => g.grader_id ?? g.id),
-    ]);
-    // Every one of an affected grader's real rows right now, kept or not —
-    // nothing is actually gone until Approve — not just the ones pending
-    // removal: a pure stack (nothing removed, only added) still has a
-    // "before" to lead from, the grader's one kept row.
-    const beforeGroups = groupByGrader(
-      submission.grades.filter(g => affectedGraderIds.has(g.grader_id ?? g.id))
-    );
-    const afterGroups = groupByGrader(
-      currentGrades.filter(g => affectedGraderIds.has(g.grader_id ?? g.id))
-    );
+    // This regrade's own prior grade, every row of it, whoever gave it,
+    // right now — still real until Approve actually happens — leads to the
+    // viewer's whole staged selection, one merged group entirely under
+    // their own name: a resolution is always the resolving grader's own
+    // fresh call on the whole thing, never split across an old grader's
+    // name and the new one's just because one emoji happens to repeat.
+    const priorIds = new Set((priorGradeRows ?? []).map(g => g.id));
+    const beforeGroups = groupByGrader(priorGradeRows ?? []);
     beforeGroups.forEach(group => {
       steps.push({
         key: `staged-before-${group.graderId}`,
@@ -303,27 +248,56 @@ const SubmissionGradeSection = ({
         node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
       });
     });
-    afterGroups.forEach((group, i) => {
+    steps.push({
+      key: 'staged-after',
+      arrow: beforeGroups.length > 0,
+      node: (
+        <GroupChip
+          group={{ graderId: 'staged-after', grades: stagedAfterRows! }}
+          byScoreDesc={byScoreDesc}
+        />
+      ),
+    });
+    // Every other, genuinely unrelated row — a different grader's own
+    // contribution this regrade's prior grade never concerned — stands
+    // beside it exactly as it stands now, untouched and unarrowed, grouped
+    // by whoever actually gave it.
+    groupByGrader(submission.grades.filter(g => !priorIds.has(g.id))).forEach(group => {
       steps.push({
-        key: `staged-after-${group.graderId}`,
-        arrow: i === 0 && beforeGroups.length > 0,
+        key: `other-${group.graderId}`,
+        arrow: false,
         node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
       });
     });
-    // Every other grader's own rows stand as they are, untouched by this
-    // staging: their own group each, never joined to it by an arrow.
-    groupByGrader(currentGrades.filter(g => !affectedGraderIds.has(g.grader_id ?? g.id))).forEach(
-      group => {
-        steps.push({
-          key: `other-${group.graderId}`,
-          arrow: false,
-          node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
-        });
-      }
-    );
   } else {
     // Nothing is actively staged: every current grade, one group per grader
     // (several emoji from the one grader share a single set of details).
+    // The regrade's snapshot, shown bare (unattributed — no grader or date
+    // survives for it, the live row(s) behind it gone once truly resolved)
+    // whenever it no longer matches the grade as it stands at all: not just
+    // an emoji gone as a row (a true replace), but also the snapshot simply
+    // joined by another since (a stack: nothing removed, only added — so
+    // the snapshot's own emoji is still there too, in the group it leads
+    // to).
+    const currentGrades = [...submission.grades].sort(byScoreDesc);
+    const currentEmojis = currentGrades.map(g => g.emoji);
+    const missingPrevious =
+      previousGrade && previousGrade.length > 0 && !sameSet(previousGrade, currentEmojis)
+        ? [...previousGrade].sort((a, b) => scoreOf(b) - scoreOf(a))
+        : [];
+    if (missingPrevious.length > 0) {
+      steps.push({
+        key: 'previous',
+        arrow: false,
+        node: (
+          <span className="inline-flex items-center gap-1">
+            {missingPrevious.map((emoji, i) => (
+              <Emoji key={i} emoji={emoji} fontSize={16} />
+            ))}
+          </span>
+        ),
+      });
+    }
     groupByGrader(currentGrades).forEach((group, i) => {
       steps.push({
         key: group.graderId,
