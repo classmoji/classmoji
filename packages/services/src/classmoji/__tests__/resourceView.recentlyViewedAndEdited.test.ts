@@ -318,6 +318,22 @@ describe('getRecentlyEditedByUser — resolving titles', () => {
     ]);
   });
 
+  it('resolves an edited form by the id its audit row carries, linking to its slug', async () => {
+    mocks.auditLogFindMany.mockResolvedValue(auditRow('FORMS', 'form-id-1'));
+    mocks.formFindMany.mockResolvedValue([{ id: 'form-id-1', slug: 'intake', title: 'Intake' }]);
+    const items = await getRecentlyEditedByUser({ userId: 'u', classroomId: 'c', ...baseArgs });
+    expect(items).toEqual([expect.objectContaining({ kind: 'form', title: 'Intake', external: true })]);
+    expect(items[0].href).toMatch(/\/forms\/intake$/);
+    expect(mocks.formFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [{ slug: { in: ['form-id-1'] } }, { id: { in: ['form-id-1'] } }],
+          classroom_id: 'c',
+        }),
+      })
+    );
+  });
+
   it('always resolves a draft page — this card is owner-only, always includeDrafts', async () => {
     mocks.auditLogFindMany.mockResolvedValue(auditRow('PAGES', 'page-1'));
     mocks.pageFindMany.mockResolvedValue([{ id: 'page-1', title: 'Draft Page' }]);

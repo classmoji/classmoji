@@ -402,7 +402,10 @@ const hrefFor = (
       // this (`~/utils/navFrom.ts`, a webapp-local convention this shared
       // package can't import) to breadcrumb back to the dashboard instead of
       // their own default (the Pages/Assignments/Quizzes list).
-      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/pages/${id}?from=dashboard`, external: false };
+      return {
+        href: `/${ctx.rolePrefix}/${ctx.classSlug}/pages/${id}?from=dashboard`,
+        external: false,
+      };
     case 'slide':
       // Slides is a separate app/origin; it records its own views directly
       // as `slides/<id>` (see apps/slides/app/routes/$slideId/route.tsx).
@@ -413,7 +416,10 @@ const hrefFor = (
         external: false,
       };
     case 'quiz':
-      return { href: `/${ctx.rolePrefix}/${ctx.classSlug}/quizzes/${id}?from=dashboard`, external: false };
+      return {
+        href: `/${ctx.rolePrefix}/${ctx.classSlug}/quizzes/${id}?from=dashboard`,
+        external: false,
+      };
     case 'form':
       // Forms live entirely on the pages app's own origin, keyed by slug, not
       // id (see apps/pages/app/forms/fill/fill.tsx's own recordView call).
@@ -541,11 +547,13 @@ async function resolveRecentContentRows(
     idsByKind.form.length
       ? getPrisma().form.findMany({
           where: {
-            slug: { in: idsByKind.form },
+            // A view row names a form by its slug (the fill page's path), an
+            // audit row by its id: either finds it.
+            OR: [{ slug: { in: idsByKind.form } }, { id: { in: idsByKind.form } }],
             classroom_id: classroomId,
             status: includeDrafts ? undefined : { not: 'DRAFT' },
           },
-          select: { slug: true, title: true },
+          select: { id: true, slug: true, title: true },
         })
       : [],
   ]);
@@ -566,7 +574,10 @@ async function resolveRecentContentRows(
   const visibleQuizzes = includeDrafts
     ? quizzes
     : quizzes.filter(
-        q => quizzesVisibleAnswer && !!q.assignment?.is_published && isReleased(q.assignment.release_at, now)
+        q =>
+          quizzesVisibleAnswer &&
+          !!q.assignment?.is_published &&
+          isReleased(q.assignment.release_at, now)
       );
 
   const titleByKey = new Map<string, string>();
@@ -578,14 +589,25 @@ async function resolveRecentContentRows(
     assignmentTypeById.set(a.id, a.type);
   }
   for (const q of visibleQuizzes) titleByKey.set(`quiz:${q.id}`, q.name);
-  for (const f of forms) titleByKey.set(`form:${f.slug}`, f.title);
+  // The form's address is its slug, whichever of the two named it.
+  const formSlugByRef = new Map<string, string>();
+  for (const f of forms) {
+    for (const ref of [f.slug, f.id]) {
+      titleByKey.set(`form:${ref}`, f.title);
+      formSlugByRef.set(ref, f.slug);
+    }
+  }
 
   const ctx = { rolePrefix, classSlug, pagesUrl, slidesUrl };
   const rows: RecentContentRow[] = [];
   for (const { kind, id, at } of seen.values()) {
     const title = titleByKey.get(`${kind}:${id}`);
     if (!title) continue;
-    const { href, external } = hrefFor(kind, id, ctx);
+    const { href, external } = hrefFor(
+      kind,
+      kind === 'form' ? (formSlugByRef.get(id) ?? id) : id,
+      ctx
+    );
     rows.push({
       kind,
       id,
