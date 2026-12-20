@@ -10,11 +10,12 @@ import {
   type RepoContributions,
 } from '@classmoji/utils/repo-contributions';
 
-/** One line of the current code, by the commit that last changed it. */
-export interface BlameLine {
+/** How many lines of the current code each commit last changed. */
+export interface BlameCount {
   sha: string;
   name: string;
   email: string | null;
+  lines: number;
 }
 
 /** One commit of the default branch's history. */
@@ -46,18 +47,38 @@ function unwrapMail(value: string): string | null {
 }
 
 /**
- * Parse `git blame --line-porcelain` into one entry per line of the file.
- * Every line block repeats the commit's author fields, so no state carries
- * from one block to the next beyond the sha.
+ * A copy of `value` that does not keep the string it was cut from alive. V8
+ * may hold a slice as a pointer into its parent, so one sha kept from a blame's
+ * output would keep that whole output in memory.
  */
-export function parseBlamePorcelain(output: string): BlameLine[] {
-  const lines: BlameLine[] = [];
+const ownCopy = (value: string): string => Buffer.from(value, 'utf8').toString('utf8');
+
+/**
+ * Add one file's `git blame --porcelain` to `counts`, one per commit. The
+ * author fields come only with a commit's first block in an output
+ * (`--line-porcelain` repeats them on every line, and reads the same), so they
+ * are taken then; every later line of that commit only adds to its count.
+ * Counting as it reads, rather than keeping an entry per line, is what keeps a
+ * large repository within the task's memory.
+ */
+export function countBlamePorcelain(output: string, counts: Map<string, BlameCount>): void {
   let sha = '';
   let name = '';
   let email: string | null = null;
   for (const raw of output.split('\n')) {
     if (raw.startsWith('\t')) {
-      if (sha) lines.push({ sha, name, email });
+      if (!sha) continue;
+      let entry = counts.get(sha);
+      if (!entry) {
+        entry = {
+          sha: ownCopy(sha),
+          name: ownCopy(name),
+          email: email === null ? null : ownCopy(email),
+          lines: 0,
+        };
+        counts.set(entry.sha, entry);
+      }
+      entry.lines += 1;
       continue;
     }
     if (SHA.test(raw)) {
@@ -70,7 +91,6 @@ export function parseBlamePorcelain(output: string): BlameLine[] {
       name = raw.slice('author '.length);
     }
   }
-  return lines;
 }
 
 /**
@@ -126,7 +146,8 @@ function authorKey(userId: string | null, name: string, email: string | null): s
 
 export interface AggregateInput {
   headSha: string | null;
-  blame: BlameLine[];
+  /** Lines of the current code per commit (`countBlamePorcelain`). */
+  blame: BlameCount[];
   commits: LogCommit[];
   filesCounted: number;
   filesSkipped: number;
@@ -181,13 +202,13 @@ export function aggregateContributions(input: AggregateInput): RepoContributions
 
   let starterLines = 0;
   let totalLines = 0;
-  for (const line of input.blame) {
-    if (starter.has(line.sha)) {
-      starterLines += 1;
+  for (const entry of input.blame) {
+    if (starter.has(entry.sha)) {
+      starterLines += entry.lines;
       continue;
     }
-    authorFor(line).lines += 1;
-    totalLines += 1;
+    authorFor(entry).lines += entry.lines;
+    totalLines += entry.lines;
   }
 
   let totalCommits = 0;

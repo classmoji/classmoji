@@ -31,7 +31,8 @@ vi.mock('@classmoji/utils', () => ({
 }));
 
 const { readClone } = await import('../contribution.ts');
-const { aggregateContributions } = await import('../../helpers/contributionStats.ts');
+const { aggregateContributions, countBlamePorcelain } =
+  await import('../../helpers/contributionStats.ts');
 
 let dir: string;
 
@@ -155,5 +156,45 @@ describe('team repo contributions', () => {
   it('reads an empty repository as no contributions', async () => {
     const stats = await aggregate();
     expect(stats).toMatchObject({ head_sha: null, total_lines: 0, total_commits: 0, authors: [] });
+  });
+});
+
+describe('countBlamePorcelain', () => {
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+  // `--porcelain` gives a commit's author with its first block only.
+  const fileOne = [
+    `${A} 1 1 2`,
+    'author Ada',
+    'author-mail <ada@example.com>',
+    'filename one.txt',
+    '\tfirst',
+    `${A} 2 2`,
+    '\tsecond',
+    `${B} 1 3 1`,
+    'author Bo',
+    'author-mail <>',
+    'filename one.txt',
+    '\tthird',
+    `${A} 3 4 1`,
+    'filename one.txt',
+    '\tfourth',
+  ].join('\n');
+  const fileTwo = [
+    `${A} 1 1 1`,
+    'author Ada',
+    'author-mail <ada@example.com>',
+    'filename two.txt',
+    '\tonly',
+  ].join('\n');
+
+  it('counts lines per commit across files, with the author from the first block', () => {
+    const counts = new Map();
+    countBlamePorcelain(fileOne, counts);
+    countBlamePorcelain(fileTwo, counts);
+    expect([...counts.values()]).toEqual([
+      { sha: A, name: 'Ada', email: 'ada@example.com', lines: 4 },
+      { sha: B, name: 'Bo', email: null, lines: 1 },
+    ]);
   });
 });

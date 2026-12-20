@@ -13,7 +13,7 @@
  * left over.
  *
  * What counts as a blip comes from real failed runs: git failing to reach
- * github.com, a push dropped halfway, Github answering 5xx, and Octokit errors
+ * github.com, a TLS handshake that timed out or dropped, a push dropped halfway, Github answering 5xx, and Octokit errors
  * that carry no status at all. A missing template, a permission Github refuses
  * or a deleted assignment is not a blip and still fails at its first attempt.
  * Github throttling (a 429, or a 403 naming a rate limit) is retried too, at
@@ -43,6 +43,13 @@ const TRANSIENT_GIT_MESSAGE = new RegExp(
     String.raw`service unavailable`,
     String.raw`gateway time-?out`,
     String.raw`gnutls_handshake`,
+    // The TLS handshake or a read under it dropped (prod, Dec 2026: three
+    // clone and push runs in one evening). A certificate git refuses
+    // ("SSL certificate problem") is not among these and still fails at once.
+    String.raw`ssl connection timeout`,
+    String.raw`ssl_error_syscall`,
+    String.raw`tls connection was non-properly terminated`,
+    String.raw`unexpected eof while reading`,
   ].join('|'),
   'i'
 );
