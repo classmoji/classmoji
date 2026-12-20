@@ -216,7 +216,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
       return {
         action: ActionTypes.ADD_GRADE_TO_GIT_REPO_ASSIGNMENT,
-        success: 'Added grade successfully!',
+        // The regrade-resolution drawer's staged queue sends several of these
+        // calls back to back on the one shared fetcher before its own final
+        // resolve call; a `success` here would make that shared fetcher's
+        // generic completion effect reset it mid-queue, dropping every call
+        // after the first. `silent` opts out of the toast for that caller only.
+        ...(data.silent === true ? {} : { success: 'Added grade successfully!' }),
       };
     },
 
@@ -288,7 +293,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
       return {
         action: ActionTypes.REMOVE_GRADE_FROM_GIT_REPO_ASSIGNMENT,
-        success: 'Removed grade successfully!',
+        // See the matching comment in addGrade: `silent` is for the
+        // regrade-resolution drawer's own queued calls only.
+        ...(data.silent === true ? {} : { success: 'Removed grade successfully!' }),
       };
     },
 

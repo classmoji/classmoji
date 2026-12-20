@@ -260,6 +260,11 @@ const RegradeRequestedButton = ({
           // fresh click on the ordinary picker, would otherwise undo that
           // kept row a second time.
           skipOpenRegradeReplace: true,
+          // This queue and the final resolve share the app's one global
+          // fetcher; a `success` response here would make that fetcher's own
+          // completion effect reset it mid-queue (racing this component's own
+          // effect above), dropping every queued call after this one.
+          silent: true,
         },
         {
           method: 'post',
@@ -273,6 +278,8 @@ const RegradeRequestedButton = ({
           repoName: detail.data.submission.repo_name,
           gitRepoAssignment,
           grade: { id: next.gradeId },
+          // See the matching comment in the addGrade branch above.
+          silent: true,
         },
         {
           method: 'post',

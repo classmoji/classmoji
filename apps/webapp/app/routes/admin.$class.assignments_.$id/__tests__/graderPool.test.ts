@@ -79,6 +79,7 @@ vi.mock('@classmoji/services', () => ({
     regradeRequest: {
       openForGradebook: vi.fn(async () => ({ submissions: {}, quizzes: {} })),
       findOpenByGitRepoAssignmentIds: vi.fn(async () => new Map()),
+      findLatestByGitRepoAssignmentIds: vi.fn(async () => new Map()),
     },
   },
   HelperService: {},
