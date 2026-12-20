@@ -1,5 +1,6 @@
 import { task, logger } from '@trigger.dev/sdk';
 import { retryOnGitBlip } from '../helpers/gitRetry.ts';
+import { LOW_MEMORY_GIT_CONFIG } from '../helpers/templatePush.ts';
 import { simpleGit } from 'simple-git';
 import fs from 'fs';
 import path from 'path';
@@ -10,11 +11,11 @@ import { CLASSMOJI_BOT_EMAIL, isStudentCommit, repoNamespace } from '@classmoji/
 import type { RepoContributions } from '@classmoji/utils/repo-contributions';
 import {
   aggregateContributions,
+  countBlamePorcelain,
   isCountedPath,
   LOG_FORMAT,
-  parseBlamePorcelain,
   parseLog,
-  type BlameLine,
+  type BlameCount,
 } from '../helpers/contributionStats.ts';
 
 /** Past these a repo is someone's dependencies or data, not their work: read no further. */
@@ -42,7 +43,9 @@ async function cloneRepo(classroom: Classroom, repoName: string, dir: string) {
   } else {
     remote = `https://x-access-token:${token}@github.com/${org.login}/${repoName}.git`;
   }
-  await simpleGit().clone(remote, dir);
+  // A team repo can carry large binaries (game assets, datasets): git's
+  // defaults would hold them whole in memory on this 1 GB machine.
+  await simpleGit({ config: LOW_MEMORY_GIT_CONFIG }).clone(remote, dir);
 }
 
 /** Github's login for each commit it knows the author of, by sha. Gitlab has none to give. */
@@ -68,7 +71,8 @@ async function githubLogins(classroom: Classroom, repoName: string): Promise<Map
 
 /** Read the clone: blame every counted text file, then the default branch's history. */
 export async function readClone(dir: string) {
-  const git = simpleGit({ baseDir: dir });
+  // `grep.threads=1`: `git grep` reads every text file, one thread per core by default.
+  const git = simpleGit({ baseDir: dir, config: [...LOW_MEMORY_GIT_CONFIG, 'grep.threads=1'] });
   const headSha = (await git.raw(['rev-parse', 'HEAD']).catch(() => '')).trim() || null;
   if (!headSha) {
     return { headSha, blame: [], commits: [], filesCounted: 0, filesSkipped: 0 };
@@ -84,7 +88,10 @@ export async function readClone(dir: string) {
     .map(f => f.replace(/^HEAD:/, ''))
     .filter(isCountedPath);
 
-  const blame: BlameLine[] = [];
+  // One entry per commit, not per line: up to MAX_FILES files of up to
+  // MAX_FILE_BYTES each, kept a line at a time with each line's blame output
+  // alive, got runs OOM-killed (prod, Nov and Dec 2026).
+  const counts = new Map<string, BlameCount>();
   let filesCounted = 0;
   let filesSkipped = 0;
   for (const file of files) {
@@ -97,15 +104,25 @@ export async function readClone(dir: string) {
       filesSkipped += 1;
       continue;
     }
-    // `-w`: re-indenting a line does not take it from whoever wrote it. `--`: a
-    // file name is always a path.
-    const out = await git.raw(['blame', '-w', '--line-porcelain', 'HEAD', '--', file]);
-    blame.push(...parseBlamePorcelain(out));
+    // `-w`: re-indenting a line does not take it from whoever wrote it.
+    // `--porcelain`, not `--line-porcelain`: the author once per commit, not
+    // on every line. `--`: a file name is always a path.
+    const out = await git.raw(['blame', '-w', '--porcelain', 'HEAD', '--', file]);
+    countBlamePorcelain(out, counts);
     filesCounted += 1;
   }
 
-  const log = await git.raw(['log', `--format=${LOG_FORMAT}`, '--numstat', 'HEAD']);
-  return { headSha, blame, commits: parseLog(log), filesCounted, filesSkipped };
+  // `--shortstat`: one totals line per commit. A text file over
+  // `core.bigFileThreshold` (32 MB, LOW_MEMORY_GIT_CONFIG) counts as binary,
+  // so as no lines: a dataset, not someone's work.
+  const log = await git.raw(['log', `--format=${LOG_FORMAT}`, '--shortstat', 'HEAD']);
+  return {
+    headSha,
+    blame: [...counts.values()],
+    commits: parseLog(log),
+    filesCounted,
+    filesSkipped,
+  };
 }
 
 export interface ContributionsPayload {

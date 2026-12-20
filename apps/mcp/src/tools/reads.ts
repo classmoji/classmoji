@@ -159,7 +159,8 @@ export const myClassroomsTool = mirrorResourceTool({
   description:
     'Returns the authenticated user (id, login, name), granted scopes, and every classroom as ' +
     "'org/slug': one entry per classroom, with every role held there in `roles` (highest first; " +
-    '`role` is the highest), status, and archive flags. Call this first to discover the ' +
+    "`role` is the highest), status, archive flags and `url` (the classroom's home in the app). " +
+    'Call this first to discover the ' +
     "'org/slug' classroom reference every other tool needs. whoami returns the same plus " +
     'example questions to offer the user. Takes no arguments.',
 });
@@ -170,8 +171,8 @@ export const getClassroomInfoTool = mirrorResourceTool({
   title: 'Get classroom info',
   description:
     'Classroom name, status, archive flag, sanitized settings (feature flags, model choices, ' +
-    'has_anthropic_key/has_openai_key booleans — never raw keys), your role in it, and its time ' +
-    'zone (UTC when unset). Any member.',
+    'has_anthropic_key/has_openai_key booleans — never raw keys), your role in it, its time ' +
+    "zone (UTC when unset) and `url`, the classroom's home in the app for your role. Any member.",
 });
 
 export const getRosterTool = mirrorResourceTool({
@@ -215,7 +216,10 @@ export const listReposTool = mirrorResourceTool({
     '{place:"ISSUE",url} or null) and its availability (OPEN; SCHEDULED, opening at opens_at; or PREPARING, ' +
     'released but not in their repository yet). A repository whose assignments are all still ' +
     'scheduled has no student repositories yet, so it is not listed: see list_modules. Each assignment has tokens_per_hour (its own extension price; null = follows the ' +
-    "classroom's default) and effective_tokens_per_hour (what one extension hour costs). Any member.",
+    "classroom's default) and effective_tokens_per_hour (what one extension hour costs). " +
+    'Repositories and assignments carry `url`, where each opens in the app for your role (an ' +
+    "owner's or assistant's repository page, else the repositories list; null for a scheduled " +
+    'assignment). Any member.',
 });
 
 export const myGradesTool = mirrorResourceTool({
@@ -311,10 +315,10 @@ export const listPagesTool = mirrorResourceTool({
   name: 'list_pages',
   title: 'List pages',
   description:
-    'Course pages. OWNER/TEACHER see every page incl. drafts, each with `share_url`: the ' +
-    "address to share (the class site's when it is live, else the pages app's; members-only " +
-    'for a private page; null for a draft). Assistants and students see the published ' +
-    'pages (id and title). Any member.',
+    'Course pages, each with `url`: where it opens in the app for your role. OWNER/TEACHER see ' +
+    'every page incl. drafts, each also with `share_url`: the address to share (the class ' +
+    "site's when it is live, else the pages app's; members-only for a private page; null for a " +
+    'draft). Assistants and students see the published pages (id, title, url). Any member.',
 });
 
 export const listModulesTool = mirrorResourceTool({
@@ -337,7 +341,9 @@ export const listModulesTool = mirrorResourceTool({
     'lowest link order): the same page the student’s windowed instructions screen opens when ' +
     'they click the assignment. A pin is a promise about one specific page, so staff always see ' +
     'the true pin marked `primary`, draft or not; a student never does, since a draft is ' +
-    'already left out of their own `materials` list entirely. ' +
+    'already left out of their own `materials` list entirely. Modules, items, assignments ' +
+    'and materials each carry `url`, where it opens in the app for your role (an owner gets ' +
+    "the module's own page, others the modules list; null for a SCHEDULED assignment). " +
     'Returns {enabled:false} when the classroom hides modules. Any member.',
 });
 

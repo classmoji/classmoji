@@ -145,7 +145,17 @@ describe('pages resource share_url', () => {
         pages: Array<Record<string, unknown>>;
       };
       expect(findPublishedForClassroom).toHaveBeenCalledExactlyOnceWith('class-1');
-      expect(result).toEqual({ enabled: true, pages: [{ id: 'p-pub', title: 'Week 1' }] });
+      const prefix = role === 'ASSISTANT' ? 'assistant' : 'student';
+      expect(result).toEqual({
+        enabled: true,
+        pages: [
+          {
+            id: 'p-pub',
+            title: 'Week 1',
+            url: `http://localhost:3000/${prefix}/cs52-26f/pages/p-pub`,
+          },
+        ],
+      });
       expect(pageShareUrlFor).not.toHaveBeenCalled();
     }
   );

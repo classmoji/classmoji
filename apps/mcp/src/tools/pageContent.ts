@@ -75,6 +75,7 @@ import {
   writeAudit,
   type PageWithRepoRecord,
 } from './shared.ts';
+import { linksFor, pagesOrigin } from '../links.ts';
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -335,7 +336,8 @@ export const pageContentOutlineTool: ToolDefinition<PageContentOutlineArgs> = {
     'cover image and pending-preview status. Start here, then fetch only the blocks you need with ' +
     'page_content_get (block_ids) and edit them with page_content_apply — never round-trip ' +
     "whole documents. Pass at: 'preview' to outline the pending preview instead of main. In a " +
-    "classroom with live editing, main is the live page and sha is its version ('live:E.V').",
+    "classroom with live editing, main is the live page and sha is its version ('live:E.V')." +
+    ' `url` opens the page in the app.',
   scope: 'read',
   roles: OWNER_TEACHER,
   inputSchema: {
@@ -372,6 +374,7 @@ export const pageContentOutlineTool: ToolDefinition<PageContentOutlineArgs> = {
         const cover = live.snapshot.content.coverImage;
         return ok({
           page_id: page.id,
+          url: linksFor(ctx).page(page.id),
           title: page.title,
           format: 'json',
           ...liveVersionFields(live.snapshot),
@@ -393,6 +396,7 @@ export const pageContentOutlineTool: ToolDefinition<PageContentOutlineArgs> = {
     if (content.format !== 'json') {
       return ok({
         page_id: page.id,
+        url: linksFor(ctx).page(page.id),
         title: page.title,
         format: content.format === 'html' ? 'html' : 'none',
         sha: content.sha,
@@ -417,6 +421,7 @@ export const pageContentOutlineTool: ToolDefinition<PageContentOutlineArgs> = {
 
     return ok({
       page_id: page.id,
+      url: linksFor(ctx).page(page.id),
       title: page.title,
       format: 'json',
       sha: content.sha,
@@ -448,7 +453,8 @@ export const pageContentGetTool: ToolDefinition<PageContentGetArgs> = {
     '(from page_content_outline) to fetch only specific blocks — preferred on large pages. ' +
     'Omitting block_ids returns the whole document. The returned sha is the expected_sha for ' +
     "a subsequent page_content_apply. Pass at: 'preview' to read the pending preview branch. " +
-    "In a classroom with live editing, main is the live page and sha is its version ('live:E.V').",
+    "In a classroom with live editing, main is the live page and sha is its version ('live:E.V')." +
+    ' `url` opens the page in the app.',
   scope: 'read',
   roles: OWNER_TEACHER,
   inputSchema: {
@@ -481,6 +487,7 @@ export const pageContentGetTool: ToolDefinition<PageContentGetArgs> = {
           selectBlocks(
             {
               page_id: page.id,
+              url: linksFor(ctx).page(page.id),
               format: 'json',
               ...liveVersionFields(live.snapshot),
             },
@@ -501,6 +508,7 @@ export const pageContentGetTool: ToolDefinition<PageContentGetArgs> = {
     if (content.format !== 'json') {
       return ok({
         page_id: page.id,
+        url: linksFor(ctx).page(page.id),
         format: content.format === 'html' ? 'html' : 'none',
         sha: content.sha,
         cover_image: null,
@@ -519,7 +527,13 @@ export const pageContentGetTool: ToolDefinition<PageContentGetArgs> = {
 
     return ok({
       ...selectBlocks(
-        { page_id: page.id, format: 'json', sha: content.sha, sha_source: 'content_json' },
+        {
+          page_id: page.id,
+          url: linksFor(ctx).page(page.id),
+          format: 'json',
+          sha: content.sha,
+          sha_source: 'content_json',
+        },
         blocks,
         await coverPayload(page, content.coverImage),
         args.block_ids
@@ -616,12 +630,10 @@ const STRUCTURE_REPAIR_NOTE =
  * slug), and the result then simply has no link.
  */
 function pagePreviewUrl(page: PageWithRepoRecord): string | null {
-  const base =
-    process.env.PAGES_URL?.trim() ||
-    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:7100');
+  const base = pagesOrigin();
   const slug = (page.classroom as { slug?: unknown }).slug;
   if (!base || typeof slug !== 'string' || !slug) return null;
-  return `${base.replace(/\/+$/, '')}/${encodeURIComponent(slug)}/${encodeURIComponent(page.id)}?preview=1`;
+  return `${base}/${encodeURIComponent(slug)}/${encodeURIComponent(page.id)}?preview=1`;
 }
 
 /**
@@ -730,6 +742,7 @@ async function applyLive(
 
   return ok({
     success: true,
+    url: linksFor(ctx).page(page.id),
     new_sha: liveSha(epoch, version),
     version,
     block_count: countBlocks(after),
@@ -1034,6 +1047,7 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
   const previewUrl = committedTo === 'preview' ? pagePreviewUrl(page) : null;
   return ok({
     success: true,
+    url: linksFor(ctx).page(page.id),
     new_sha: saved.sha,
     block_count: countBlocks(newBlocks as BlockNode[]),
     committed_to: committedTo,

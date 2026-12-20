@@ -18,7 +18,8 @@ export const whoamiTool: ToolDefinition<Record<string, never>> = {
   title: 'Who am I',
   description:
     'Returns the authenticated user (id, login, name), the scopes granted to this token, their ' +
-    'classrooms (one entry per classroom, every role held there in `roles`), and ' +
+    'classrooms (one entry per classroom, every role held there in `roles`, and `url`, its home ' +
+    'in the app), and ' +
     'role-tailored example questions to offer the user. my_classrooms returns the same ' +
     'identity and classrooms without the example questions. Classrooms are addressed as ' +
     "'org/slug' — use those references with other tools.",
@@ -28,7 +29,7 @@ export const whoamiTool: ToolDefinition<Record<string, never>> = {
   handler: async (_args, { viewer }) => {
     const user = await ClassmojiService.user.findById(viewer.userId);
     const classrooms = await ClassmojiService.classroom.findByUserId(viewer.userId);
-    const memberships = summarizeMemberships(classrooms);
+    const memberships = summarizeMemberships(classrooms, viewer.roleCeiling);
 
     const result = {
       userId: viewer.userId,

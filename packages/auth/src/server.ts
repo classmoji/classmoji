@@ -15,6 +15,7 @@ import {
 } from "@better-auth/oauth-provider";
 import { cimd } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import * as z from "zod";
 import getPrisma from "@classmoji/database";
 import type { AskMojiAccess } from "@classmoji/services";
 import type { Role } from "@classmoji/database/client";
@@ -348,6 +349,33 @@ export const ACCOUNT_LINK_PATHS: ReadonlySet<string> = new Set([
 export const SEND_VERIFICATION_OTP_PATH = "/email-otp/send-verification-otp";
 
 export const UNSUPPORTED_CODE_TYPE_MESSAGE = "Unsupported code type.";
+
+/** The role the admin plugin gives every new account (admin({ defaultRole })). */
+const DEFAULT_USER_ROLE = "user";
+
+export const SIGN_UP_TEXT_MESSAGE =
+  "Name, picture and School ID must be plain text.";
+
+/**
+ * An unpaired UTF-16 surrogate (String.prototype.isWellFormed is ES2024,
+ * past this package's lib).
+ */
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * A text field of the email sign-up: a well-formed string with no NUL
+ * character. Postgres cannot store a NUL, and stores an unpaired surrogate
+ * as U+FFFD. Checked before the address is looked up (the `school_id`
+ * validator; the sign-up-plain-text rule for name and picture), so a value
+ * the database would refuse or change gets the same answer for every
+ * address.
+ */
+const SIGN_UP_TEXT = z
+  .string({ error: SIGN_UP_TEXT_MESSAGE })
+  .refine((value) => !value.includes("\0") && !LONE_SURROGATE.test(value), {
+    error: SIGN_UP_TEXT_MESSAGE,
+  });
 
 export const ACCOUNT_LINK_VIEWING_AS_MESSAGE =
   "Connecting or removing a sign-in account isn't available while viewing as another user.";
@@ -1191,6 +1219,28 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
     },
   },
   {
+    // An email sign-up's name and picture are plain text (SIGN_UP_TEXT),
+    // refused before the address is looked up. Their type is the endpoint's
+    // own body schema's to check.
+    name: "sign-up-plain-text",
+    paths: { only: new Set([SIGN_UP_EMAIL_PATH]) },
+    run: async (ctx) => {
+      const body = isRecord(ctx.body) ? ctx.body : {};
+      for (const field of ["name", "image"]) {
+        const value = body[field];
+        if (
+          typeof value === "string" &&
+          !SIGN_UP_TEXT.safeParse(value).success
+        ) {
+          throw new APIError("BAD_REQUEST", {
+            code: "VALIDATION_ERROR",
+            message: SIGN_UP_TEXT_MESSAGE,
+          });
+        }
+      }
+    },
+  },
+  {
     // Connecting apps: the consent page is always shown, and no app is
     // connected while viewing as another user (./appConnectionGuard.ts). On
     // the three endpoints that can issue a code. An authorization saved
@@ -1567,6 +1617,17 @@ export const auth = betterAuth({
     onExistingUserSignUp: async ({ user }) => {
       await resetUnverifiedPasswordAccount(user);
     },
+    // The sign-up answer has the same shape for every address. For one that
+    // already has an account, better-auth builds the user it returns from the
+    // schema (its field order, and the defaults of fields given no value);
+    // the role has no schema default (the admin plugin sets it in a create
+    // hook), so it is given here, as a new account gets it.
+    customSyntheticUser: ({ coreFields, additionalFields, id }) => ({
+      ...coreFields,
+      role: DEFAULT_USER_ROLE,
+      ...additionalFields,
+      id,
+    }),
   },
   emailVerification: {
     // Codes go through the emailOTP plugin (it overrides the default link
@@ -1665,7 +1726,13 @@ export const auth = betterAuth({
     modelName: "User", // Prisma model name
     additionalFields: {
       // Optional on email sign-up; registration asks for it otherwise.
-      school_id: { type: "string", required: false, input: true },
+      // Plain text, checked before the address is looked up (SIGN_UP_TEXT).
+      school_id: {
+        type: "string",
+        required: false,
+        input: true,
+        validator: { input: SIGN_UP_TEXT.nullable() },
+      },
     },
     // better-auth's `email` is users.email: the verified contact/school email,
     // also the password sign-in email. Git usernames live on Account.
@@ -1978,6 +2045,8 @@ export const auth = betterAuth({
     gitlabInstances(),
     admin({
       impersonationSessionDuration: 60 * 60, // 1 hour
+      // Also the role customSyntheticUser answers with.
+      defaultRole: DEFAULT_USER_ROLE,
       // The plugin's admin role. "View as" is for platform admins only
       // (mayViewAs), whatever a user's role: a role of 'admin' does not
       // let anyone view as others, and nothing in the app sets one.

@@ -33,6 +33,7 @@ import {
 } from '../render/pageRender.ts';
 import { readLivePage, resolveReadRef } from './pageContent.ts';
 import { loadPageWithRepoInClassroom, OWNER_TEACHER, type PageWithRepoRecord } from './shared.ts';
+import { pagesOrigin } from '../links.ts';
 
 const RENDER_RATE_LIMIT = { capacity: 12, refillPerSecond: 0.2 };
 const JPEG_QUALITY = 70;
@@ -54,13 +55,6 @@ const pageCache = new LruCache<CachedPage>({
 
 export function clearPageRenderCache(): void {
   pageCache.clear();
-}
-
-function pagesOrigin(): string | null {
-  const base =
-    process.env.PAGES_URL?.trim() ||
-    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:7100');
-  return base ? base.replace(/\/+$/, '') : null;
 }
 
 interface BlockNodeLike {
