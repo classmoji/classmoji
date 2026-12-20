@@ -36,7 +36,7 @@ export const PanelShell = ({
   footer?: React.ReactNode;
 }) => (
   <div className="h-full flex flex-col">
-    <h3 className="text-base sm:text-lg font-semibold text-ink-0 tracking-tight">{title}</h3>
+    <h3 className="text-sm font-semibold text-ink-0">{title}</h3>
     {subtitle && <div className="text-xs text-ink-3 mt-0.5">{subtitle}</div>}
     <div className="flex-1 mt-4 min-h-0">{children}</div>
     {footer && (

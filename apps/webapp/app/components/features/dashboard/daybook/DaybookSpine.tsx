@@ -113,7 +113,7 @@ const ContentCardView = ({
             </>
           )}
         </div>
-        <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
+        <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
         {card.resources.length > 0 && (
           <ul className="flex flex-col gap-[0.35rem] pt-[0.4rem] border-t border-dashed border-line">
             {orderDaybookResources(card.resources).map(resource => (
@@ -122,7 +122,7 @@ const ContentCardView = ({
                   resource={resource}
                   context={resourceContext}
                   variant="row"
-                  textClassName="text-[0.76rem]"
+                  textClassName="text-xs"
                   pageTarget="window"
                 />
               </li>
@@ -143,7 +143,7 @@ const ContentCardView = ({
         <IconClipboardCheck size={14} strokeWidth={2.5} />
         Assessment
       </span>
-      <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
+      <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
       <p className="text-xs text-ink-3">
         {[times, card.location].filter(Boolean).join(', ')}
       </p>
@@ -174,12 +174,12 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
           // the `!` important modifier for the same reason.
           <Link
             to={card.href}
-            className="text-[0.8125rem] font-semibold !text-ink-0 hover:underline truncate"
+            className="text-sm font-semibold !text-ink-0 hover:underline truncate"
           >
             {card.title}
           </Link>
         ) : (
-          <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
+          <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
         )}
         <p className="flex items-center gap-1.5 text-xs text-ink-3">
           {cap(card.relativeDay)}
@@ -208,12 +208,12 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
         {card.href ? (
           <Link
             to={card.href}
-            className="text-[0.8125rem] font-semibold !text-ink-0 hover:underline truncate"
+            className="text-sm font-semibold !text-ink-0 hover:underline truncate"
           >
             {card.title}
           </Link>
         ) : (
-          <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
+          <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
         )}
         <p className="text-xs text-ink-3">
           Opens {card.opensRelativeDay}
@@ -260,12 +260,12 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
       {card.href ? (
         <Link
           to={card.href}
-          className="text-[0.8125rem] font-semibold !text-ink-0 hover:underline truncate"
+          className="text-sm font-semibold !text-ink-0 hover:underline truncate"
         >
           {card.title}
         </Link>
       ) : (
-        <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
+        <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
       )}
       <p className="text-xs text-ink-3">
         {card.reason === 'opening' ? 'Opens' : 'Due'} {card.relativeDay}
@@ -276,7 +276,7 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
 
 const QuietCard = () => (
   <div
-    className="rounded-2xl border border-dashed border-[var(--line-2)] text-ink-3 text-[0.8125rem] flex items-center gap-[0.4rem]"
+    className="rounded-2xl border border-dashed border-[var(--line-2)] text-ink-3 text-sm flex items-center gap-[0.4rem]"
     style={{ padding: '0.7rem 0.95rem' }}
   >
     <IconCircleCheck className="size-3.5 shrink-0" strokeWidth={2} />
@@ -335,7 +335,7 @@ const DaybookRowView = ({
           <span className="font-medium text-ink-1">{day.format('MMM')}</span>
         </span>
         <span
-          className={`text-[1.75rem] font-bold leading-none tabular-nums ${row.isToday ? 'text-[var(--accent)]' : 'text-ink-1'}`}
+          className={`text-xl font-semibold leading-none tabular-nums ${row.isToday ? 'text-[var(--accent)]' : 'text-ink-1'}`}
         >
           {day.format('D')}
         </span>
@@ -456,8 +456,8 @@ const DaybookSpine = ({
       <div className="hidden sm:grid grid-cols-[3.5rem_minmax(0,1fr)] gap-9 mb-3">
         <div />
         <div className="grid grid-cols-2 gap-[0.9rem] min-w-0">
-          <p className="text-xs font-bold uppercase tracking-[0.05em] text-ink-3">Content</p>
-          <p className="text-xs font-bold uppercase tracking-[0.05em] text-ink-3">Assignments</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.05em] text-ink-3">Content</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.05em] text-ink-3">Assignments</p>
         </div>
       </div>
       <div className="flex flex-col gap-9">
