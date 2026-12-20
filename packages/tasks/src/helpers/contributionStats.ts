@@ -10,11 +10,12 @@ import {
   type RepoContributions,
 } from '@classmoji/utils/repo-contributions';
 
-/** One line of the current code, by the commit that last changed it. */
-export interface BlameLine {
+/** How many lines of the current code each commit last changed. */
+export interface BlameCount {
   sha: string;
   name: string;
   email: string | null;
+  lines: number;
 }
 
 /** One commit of the default branch's history. */
@@ -39,6 +40,11 @@ export const LOG_FORMAT = `${LOG_RECORD}%H${LOG_FIELD}%an${LOG_FIELD}%ae${LOG_FI
 
 const SHA = /^[0-9a-f]{40}(?: |$)/;
 
+/** `--shortstat`'s line: ` 3 files changed, 10 insertions(+), 2 deletions(-)`, either count may be absent. */
+const SHORTSTAT = /^ \d+ files? changed/;
+const SHORTSTAT_INSERTIONS = /(\d+) insertions?\(\+\)/;
+const SHORTSTAT_DELETIONS = /(\d+) deletions?\(-\)/;
+
 /** `<x@y>` → `x@y`; git prints `<>` for an author with no email. */
 function unwrapMail(value: string): string | null {
   const email = value.replace(/^<|>$/g, '').trim();
@@ -46,18 +52,38 @@ function unwrapMail(value: string): string | null {
 }
 
 /**
- * Parse `git blame --line-porcelain` into one entry per line of the file.
- * Every line block repeats the commit's author fields, so no state carries
- * from one block to the next beyond the sha.
+ * A copy of `value` that does not keep the string it was cut from alive. V8
+ * may hold a slice as a pointer into its parent, so one sha kept from a blame's
+ * output would keep that whole output in memory.
  */
-export function parseBlamePorcelain(output: string): BlameLine[] {
-  const lines: BlameLine[] = [];
+const ownCopy = (value: string): string => Buffer.from(value, 'utf8').toString('utf8');
+
+/**
+ * Add one file's `git blame --porcelain` to `counts`, one per commit. The
+ * author fields come only with a commit's first block in an output
+ * (`--line-porcelain` repeats them on every line, and reads the same), so they
+ * are taken then; every later line of that commit only adds to its count.
+ * Counting as it reads, rather than keeping an entry per line, is what keeps a
+ * large repository within the task's memory.
+ */
+export function countBlamePorcelain(output: string, counts: Map<string, BlameCount>): void {
   let sha = '';
   let name = '';
   let email: string | null = null;
   for (const raw of output.split('\n')) {
     if (raw.startsWith('\t')) {
-      if (sha) lines.push({ sha, name, email });
+      if (!sha) continue;
+      let entry = counts.get(sha);
+      if (!entry) {
+        entry = {
+          sha: ownCopy(sha),
+          name: ownCopy(name),
+          email: email === null ? null : ownCopy(email),
+          lines: 0,
+        };
+        counts.set(entry.sha, entry);
+      }
+      entry.lines += 1;
       continue;
     }
     if (SHA.test(raw)) {
@@ -70,12 +96,14 @@ export function parseBlamePorcelain(output: string): BlameLine[] {
       name = raw.slice('author '.length);
     }
   }
-  return lines;
 }
 
 /**
- * Parse `git log --format=<LOG_FORMAT> --numstat`. A binary file's numstat is
- * `-\t-\tpath`, counted as nothing.
+ * Parse `git log --format=<LOG_FORMAT> --shortstat`: one totals line per
+ * commit, where `--numstat` printed a line per file it touched (a commit over a
+ * committed dependency folder could print thousands). A binary file adds no
+ * lines to either. `--numstat` output is read too. The fields kept are copied
+ * (`ownCopy`), so the log's output is not kept alive through them.
  */
 export function parseLog(output: string): LogCommit[] {
   const commits: LogCommit[] = [];
@@ -87,18 +115,25 @@ export function parseLog(output: string): LogCommit[] {
     let additions = 0;
     let deletions = 0;
     for (const row of rest) {
+      const short = row.match(SHORTSTAT);
+      if (short) {
+        additions += Number(row.match(SHORTSTAT_INSERTIONS)?.[1] ?? 0);
+        deletions += Number(row.match(SHORTSTAT_DELETIONS)?.[1] ?? 0);
+        continue;
+      }
       const m = row.match(/^(\d+|-)\t(\d+|-)\t/);
       if (!m) continue;
       additions += m[1] === '-' ? 0 : Number(m[1]);
       deletions += m[2] === '-' ? 0 : Number(m[2]);
     }
+    const mail = email?.trim();
     commits.push({
-      sha,
-      name: name ?? '',
-      email: email?.trim() || null,
-      date: date ?? '',
-      parents: parents ? parents.split(' ').filter(Boolean) : [],
-      message: subject.join(LOG_FIELD),
+      sha: ownCopy(sha),
+      name: ownCopy(name ?? ''),
+      email: mail ? ownCopy(mail) : null,
+      date: ownCopy(date ?? ''),
+      parents: parents ? parents.split(' ').filter(Boolean).map(ownCopy) : [],
+      message: ownCopy(subject.join(LOG_FIELD)),
       additions,
       deletions,
     });
@@ -126,7 +161,8 @@ function authorKey(userId: string | null, name: string, email: string | null): s
 
 export interface AggregateInput {
   headSha: string | null;
-  blame: BlameLine[];
+  /** Lines of the current code per commit (`countBlamePorcelain`). */
+  blame: BlameCount[];
   commits: LogCommit[];
   filesCounted: number;
   filesSkipped: number;
@@ -181,13 +217,13 @@ export function aggregateContributions(input: AggregateInput): RepoContributions
 
   let starterLines = 0;
   let totalLines = 0;
-  for (const line of input.blame) {
-    if (starter.has(line.sha)) {
-      starterLines += 1;
+  for (const entry of input.blame) {
+    if (starter.has(entry.sha)) {
+      starterLines += entry.lines;
       continue;
     }
-    authorFor(line).lines += 1;
-    totalLines += 1;
+    authorFor(entry).lines += entry.lines;
+    totalLines += entry.lines;
   }
 
   let totalCommits = 0;
