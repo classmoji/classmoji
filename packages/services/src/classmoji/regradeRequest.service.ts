@@ -36,7 +36,12 @@ import {
   type QuizAttemptGrade,
   type QuizEmojiScale,
 } from '@classmoji/utils';
-import { Prisma, type RegradeRequest, type Role } from '@classmoji/database/client';
+import {
+  Prisma,
+  type RegradeRequest,
+  type RegradeRequestStatus,
+  type Role,
+} from '@classmoji/database/client';
 import * as audit from './audit.service.ts';
 import { findScaleByClassroomId } from './emojiMapping.service.ts';
 import { quizzesVisibleOrThrow } from './entitlement.service.ts';
@@ -345,6 +350,87 @@ export const findOpenByAssignmentId = async (
       created_at: 'desc',
     },
   });
+};
+
+/**
+ * The fields a grading surface shows for a repo submission's regrade
+ * request — its latest one, whatever its status, bulk-read or single: once
+ * resolved it stays named ("View regrade") rather than disappearing, so
+ * `status`, who resolved it and when, and the reply are read too, not just
+ * the open fields `OpenRegradeInfo` on `RegradeBox`'s own props still names.
+ */
+export interface RegradeSummary {
+  id: string;
+  student_comment: string | null;
+  previous_grade: string[];
+  created_at: Date;
+  status: RegradeRequestStatus;
+  resolved_by: { id: string; name: string | null } | null;
+  resolved_at: Date | null;
+  grader_comment: string | null;
+}
+
+const SELECT_REGRADE_SUMMARY = {
+  id: true,
+  student_comment: true,
+  previous_grade: true,
+  created_at: true,
+  status: true,
+  resolved_by: { select: { id: true, name: true } },
+  resolved_at: true,
+  grader_comment: true,
+} as const;
+
+/**
+ * The latest repo regrade request on a submission, whatever its status: open
+ * (IN_REVIEW), so a grader can still resolve it, or already resolved, so a
+ * "Regrade resolved" can still show its outcome. Used by the webapp's own
+ * submission-detail reads (`panel.server.ts`) and by grade-clearing
+ * (`clearStaleGradesInScope`, `addGradeInTransaction` in `helper/index.ts`),
+ * which only treats a regrade as open when this, the latest one, still is —
+ * an older row some other regrade has since superseded (one the student
+ * filed again before the first was resolved) never again special-cases
+ * grading on its own. The MCP's own idempotency check keeps
+ * `findOpenByAssignmentId` instead, which stays open-only regardless of
+ * recency: a true duplicate create is always the latest anyway.
+ */
+export const findLatestByGitRepoAssignmentId = async (
+  gitRepoAssignmentId: string,
+  tx?: Prisma.TransactionClient
+): Promise<RegradeSummary | null> => {
+  return (tx ?? getPrisma()).regradeRequest.findFirst({
+    where: { git_repo_assignment_id: gitRepoAssignmentId },
+    select: SELECT_REGRADE_SUMMARY,
+    orderBy: { created_at: 'desc' },
+  });
+};
+
+/**
+ * The latest request of every given repo submission, by
+ * `git_repo_assignment_id`, whatever its status. The per-assignment grading
+ * page and the grading queue read this in bulk the same way
+ * `findLatestByGitRepoAssignmentId` reads one — a submission's "Regrade
+ * requested" / "View regrade" caption reads it, and `needsAttention`
+ * (`gradingNeedsAttention.ts`) treats only an IN_REVIEW one as needing a
+ * look.
+ */
+export const findLatestByGitRepoAssignmentIds = async (
+  gitRepoAssignmentIds: string[]
+): Promise<Map<string, RegradeSummary>> => {
+  if (gitRepoAssignmentIds.length === 0) return new Map();
+  const rows = await getPrisma().regradeRequest.findMany({
+    where: { git_repo_assignment_id: { in: gitRepoAssignmentIds } },
+    select: { ...SELECT_REGRADE_SUMMARY, git_repo_assignment_id: true },
+    orderBy: { created_at: 'asc' },
+  });
+  const result = new Map<string, RegradeSummary>();
+  // Ascending order: a later row for the same submission overwrites an
+  // earlier one, so the map ends up holding the newest per id.
+  for (const { git_repo_assignment_id, ...summary } of rows) {
+    if (!git_repo_assignment_id) continue;
+    result.set(git_repo_assignment_id, summary);
+  }
+  return result;
 };
 
 /**

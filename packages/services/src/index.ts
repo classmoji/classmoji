@@ -326,6 +326,7 @@ export type {
   CreateQuizRegradeResult,
   ResolveQuizRegradeInput,
   ResolveQuizRegradeResult,
+  RegradeSummary,
 } from './classmoji/regradeRequest.service.ts';
 // One builder for the remove_user_from_organization payload, so every caller
 // sends the same fields.

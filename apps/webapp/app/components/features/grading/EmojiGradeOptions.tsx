@@ -40,13 +40,31 @@ interface EmojiGradeOptionsProps {
   viewerGradesOnly?: boolean;
   /** Every option is inert, e.g. while another change to this submission is in flight. */
   disabled?: boolean;
+  /**
+   * While an open regrade needs a decision, a pick here must not reach the
+   * server until the grader actually resolves it (Approve or Deny) — closing
+   * the drawer first must leave the stored grade(s) untouched. Given
+   * together, these replace the immediate `assignGrade`/`removeGrade`
+   * submit: `staged` (the viewer's own staged set, however many emojis)
+   * stands in for `counted`, and a click reports which emoji was added or
+   * removed to `onStage` instead of posting it — the same add-or-remove
+   * shape an immediate click always has, so several emojis can still be
+   * stacked for the one viewer.
+   */
+  staged?: string[];
+  onStage?: (emoji: string, selected: boolean) => void;
 }
 
 /**
  * The classroom's grade options for one submission: click an option to add
  * that grade, click a selected one to remove it. Grades through
  * `/api/gitRepoAssignment` (its gate, audit and stacking rules). Shared by the
- * hover picker (EmojiGrader) and the gradebook's submission panel.
+ * hover picker (EmojiGrader) and the gradebook's submission panel. With
+ * `onStage` given, a click never posts: it only reports the add or remove,
+ * for a caller that must hold it back until some later, separate action
+ * commits it (the regrade drawer, while its own request is still open) —
+ * selection still reads off `staged` rather than `counted`, but otherwise
+ * behaves exactly as an immediate click always has.
  */
 const EmojiGradeOptions = ({
   repositoryAssignment,
@@ -55,7 +73,10 @@ const EmojiGradeOptions = ({
   className = 'flex flex-wrap gap-2',
   viewerGradesOnly = false,
   disabled = false,
+  staged,
+  onStage,
 }: EmojiGradeOptionsProps) => {
+  const isStaged = onStage !== undefined;
   const [poppedKey, setPoppedKey] = useState<string | null>(null);
   const reducedMotion = useReducedMotion();
   const { fetcher } = useGlobalFetcher();
@@ -126,7 +147,9 @@ const EmojiGradeOptions = ({
     // The picker has its own effect (the picked emoji pops): no click burst.
     <div data-testid={testId} className={className} data-no-burst="">
       {scaleKeys.map(key => {
-        const isSelected = counted.some(grade => grade.emoji === key);
+        const isSelected = isStaged
+          ? (staged ?? []).includes(key)
+          : counted.some(grade => grade.emoji === key);
         const isPopped = poppedKey === key && !reducedMotion;
         // Outer wrapper owns the celebratory bounce, inner button owns hover/tap, so
         // the gesture animations don't suppress the keyframe bounce on the same element.
@@ -155,6 +178,10 @@ const EmojiGradeOptions = ({
               transition={POP_SPRING}
               onClick={() => {
                 if (disabled) return;
+                if (isStaged) {
+                  onStage!(key, !isSelected);
+                  return;
+                }
                 if (isSelected) {
                   removeGrade(key);
                 } else assignGrade(key);

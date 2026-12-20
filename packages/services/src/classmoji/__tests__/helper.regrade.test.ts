@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // HelperService.addGradeToGitRepoAssignment must replace (not average with) the
-// original grade when the submission has an open regrade request. We mock the
-// ClassmojiService aggregator and the Prisma client so we can assert exactly
-// which grade rows get cleared before the new grade is added, and that the
-// clearing, its token reversals and the new grade share one transaction.
-const findOpenByAssignmentIdMock = vi.fn();
+// original grade when the submission's latest regrade request is still open
+// (IN_REVIEW) — never merely because some older, superseded request happens
+// to still carry that status. We mock the ClassmojiService aggregator and the
+// Prisma client so we can assert exactly which grade rows get cleared before
+// the new grade is added, and that the clearing, its token reversals and the
+// new grade share one transaction.
+const findLatestByGitRepoAssignmentIdMock = vi.fn();
 const findByAssignmentIdMock = vi.fn();
 const doesGradeExistMock = vi.fn();
 const addGradeMock = vi.fn();
@@ -18,7 +20,8 @@ const transactionMock = vi.fn();
 vi.mock('../index.ts', () => ({
   default: {
     regradeRequest: {
-      findOpenByAssignmentId: (...args: unknown[]) => findOpenByAssignmentIdMock(...args),
+      findLatestByGitRepoAssignmentId: (...args: unknown[]) =>
+        findLatestByGitRepoAssignmentIdMock(...args),
     },
     assignmentGrade: {
       findByAssignmentId: (...args: unknown[]) => findByAssignmentIdMock(...args),
@@ -63,7 +66,7 @@ const gitRepoAssignment = { id: 'gra-1' };
 
 beforeEach(() => {
   for (const mock of [
-    findOpenByAssignmentIdMock,
+    findLatestByGitRepoAssignmentIdMock,
     findByAssignmentIdMock,
     doesGradeExistMock,
     addGradeMock,
@@ -95,7 +98,11 @@ const requestedAt = new Date('2026-06-01T00:00:00Z');
 
 describe('addGradeToGitRepoAssignment with an open regrade request', () => {
   it('removes grades captured at request time before adding the new one', async () => {
-    findOpenByAssignmentIdMock.mockResolvedValue({ id: 'req-1', created_at: requestedAt });
+    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
+      id: 'req-1',
+      status: 'IN_REVIEW',
+      created_at: requestedAt,
+    });
 
     // One stale grade (predates the request) and one applied during the re-grade.
     findByAssignmentIdMock.mockResolvedValue([
@@ -124,7 +131,7 @@ describe('addGradeToGitRepoAssignment with an open regrade request', () => {
     });
     // The lookups and the replacement grade run in the same transaction.
     expect(transactionMock).toHaveBeenCalledTimes(1);
-    expect(findOpenByAssignmentIdMock).toHaveBeenCalledWith('gra-1', tx);
+    expect(findLatestByGitRepoAssignmentIdMock).toHaveBeenCalledWith('gra-1', tx);
     expect(findByAssignmentIdMock).toHaveBeenCalledWith('gra-1', tx);
     expect(addGradeMock).toHaveBeenCalledWith('gra-1', 'grader-1', '✅', tx);
     // The call answers the grade it cleared.
@@ -132,7 +139,11 @@ describe('addGradeToGitRepoAssignment with an open regrade request', () => {
   });
 
   it("reverses a cleared grade's tokens for the repo's student", async () => {
-    findOpenByAssignmentIdMock.mockResolvedValue({ id: 'req-1', created_at: requestedAt });
+    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
+      id: 'req-1',
+      status: 'IN_REVIEW',
+      created_at: requestedAt,
+    });
     findByAssignmentIdMock.mockResolvedValue([
       { id: 'old-grade', emoji: '✅', created_at: new Date('2026-05-30T00:00:00Z') },
     ]);
@@ -164,7 +175,7 @@ describe('addGradeToGitRepoAssignment with an open regrade request', () => {
   });
 
   it('does not clear any grades when there is no open regrade request', async () => {
-    findOpenByAssignmentIdMock.mockResolvedValue(null);
+    findLatestByGitRepoAssignmentIdMock.mockResolvedValue(null);
 
     await HelperService.addGradeToGitRepoAssignment({
       actor: null,
@@ -179,11 +190,70 @@ describe('addGradeToGitRepoAssignment with an open regrade request', () => {
     expect(tx.assignmentGrade.deleteMany).not.toHaveBeenCalled();
     expect(addGradeMock).toHaveBeenCalledWith('gra-1', 'grader-1', '✅', tx);
   });
+
+  it('stacks normally once the latest request is resolved, even if an older, superseded one is still IN_REVIEW', async () => {
+    // The submission's latest regrade is already resolved: an older request
+    // the student filed before it (and nobody ever resolved) must not keep
+    // forcing a replace just because its own row still says IN_REVIEW.
+    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
+      id: 'req-2-latest',
+      status: 'APPROVED',
+      created_at: new Date('2026-06-10T00:00:00Z'),
+    });
+
+    await HelperService.addGradeToGitRepoAssignment({
+      actor: null,
+      classroom,
+      gitRepoAssignment,
+      graderId: 'grader-1',
+      grade: '✅',
+      studentId: 'student-1',
+    });
+
+    expect(findByAssignmentIdMock).not.toHaveBeenCalled();
+    expect(tx.assignmentGrade.deleteMany).not.toHaveBeenCalled();
+    expect(addGradeMock).toHaveBeenCalledWith('gra-1', 'grader-1', '✅', tx);
+  });
+
+  it('skipOpenRegradeReplace keeps every existing grade even while the latest request is open', async () => {
+    // The regrade-resolution drawer's own staged queue already decided
+    // exactly which rows to keep (a stack: the original emoji plus a new
+    // one) — this call must not additionally strip the kept, pre-request
+    // row just because a regrade is still open, the way a fresh click on
+    // the ordinary picker would.
+    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
+      id: 'req-1',
+      status: 'IN_REVIEW',
+      created_at: requestedAt,
+    });
+    findByAssignmentIdMock.mockResolvedValue([
+      { id: 'kept-grade', emoji: '❌', created_at: new Date('2026-05-30T00:00:00Z') },
+    ]);
+
+    const outcome = await HelperService.addGradeToGitRepoAssignment({
+      actor: null,
+      classroom,
+      gitRepoAssignment,
+      graderId: 'grader-1',
+      grade: '✅',
+      studentId: 'student-1',
+      skipOpenRegradeReplace: true,
+    });
+
+    expect(findByAssignmentIdMock).not.toHaveBeenCalled();
+    expect(tx.assignmentGrade.deleteMany).not.toHaveBeenCalled();
+    expect(addGradeMock).toHaveBeenCalledWith('gra-1', 'grader-1', '✅', tx);
+    expect(outcome.removed).toEqual([]);
+  });
 });
 
 describe('clearGradesForOpenRegradeRequest', () => {
   it('clears stale grades and their tokens in one locked transaction', async () => {
-    findOpenByAssignmentIdMock.mockResolvedValue({ id: 'req-1', created_at: requestedAt });
+    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
+      id: 'req-1',
+      status: 'IN_REVIEW',
+      created_at: requestedAt,
+    });
     findByAssignmentIdMock.mockResolvedValue([
       { id: 'old-grade', emoji: '✅', created_at: new Date('2026-05-30T00:00:00Z') },
     ]);

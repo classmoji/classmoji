@@ -365,7 +365,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
             <span className="inline-flex flex-wrap items-center gap-2 text-sm text-ink-1">
               Adjusted
               <Emoji emoji={grade.originalEmoji ?? ''} fontSize={18} />
-              <span className="text-ink-3">→</span>
+              <span className="text-amber-ink">→</span>
               <Emoji emoji={grade.emoji ?? ''} fontSize={18} />
               {by && <span className="text-xs text-ink-3">by {by}</span>}
               {canEdit && (

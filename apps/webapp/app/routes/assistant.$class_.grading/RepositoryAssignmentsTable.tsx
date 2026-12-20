@@ -50,6 +50,9 @@ import {
   PageTitle,
 } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
+import RegradeRequestedButton from '~/components/features/grading/RegradeRequestedButton';
+import RegradeAdjustedGrade from '~/components/features/grading/RegradeAdjustedGrade';
+import type { RegradeSummary } from '@classmoji/services';
 import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
 import GradingStatsRow, { type ClassGradeSummary } from './GradingStatsRow';
@@ -127,6 +130,8 @@ interface RepoAssignment {
     fetched_at: string | Date;
   } | null;
   staff_feedback?: StaffFeedbackView | null;
+  /** The submission's latest regrade request, open or already resolved, if any. */
+  regrade?: RegradeSummary | null;
 }
 
 interface GradingProgressItem {
@@ -183,7 +188,7 @@ const TAB_ORDER: { key: TabKey; label: string }[] = [
 /** What each tab actually filters on, shown above its first group. */
 const tabDescriptions: Record<TabKey, string> = {
   overview:
-    "Submitted work that's still ungraded, plus anything ungraded past its grading deadline.",
+    "Submitted work that's still ungraded, anything ungraded past its grading deadline, plus any open regrade request.",
   submitted: "Everything students have turned in, whether or not it's graded yet.",
   ungraded: 'Everything with no grade yet — submitted or not.',
   graded: 'Work that already has a grade.',
@@ -902,6 +907,17 @@ const RepositoryAssignmentsTable = ({
             />
           ) : null;
         // Graded: the badges themselves are the re-grade trigger.
+        const newGrade = (
+          <>
+            <GradeBadges
+              grades={grades}
+              emojiMappings={emojiMappings as Record<string, unknown>}
+              showGraderTooltip={false}
+              repositoryAssignment={grader}
+            />
+            {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
+          </>
+        );
         const main = (
           <div className="flex items-center gap-1">
             <div className="flex items-center gap-1.5">
@@ -910,20 +926,30 @@ const RepositoryAssignmentsTable = ({
                   repositoryAssignment={grader}
                   emojiMappings={emojiMappings as Record<string, unknown>}
                 />
+              ) : record.regrade?.status === 'APPROVED' ? (
+                <RegradeAdjustedGrade
+                  previousGrade={record.regrade.previous_grade}
+                  currentEmojis={grades.map(g => g.emoji)}
+                >
+                  {newGrade}
+                </RegradeAdjustedGrade>
               ) : (
-                <GradeBadges
-                  grades={grades}
-                  emojiMappings={emojiMappings as Record<string, unknown>}
-                  showGraderTooltip={false}
-                  repositoryAssignment={grader}
-                />
+                newGrade
               )}
-              {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
             </div>
             {feedback && <span className="inline-flex shrink-0">{feedback}</span>}
           </div>
         );
-        return <CenteredCell main={main} />;
+        const extra = record.regrade && (
+          <RegradeRequestedButton
+            submissionId={record.id}
+            open={record.regrade.status === 'IN_REVIEW'}
+            name={name}
+            assignmentTitle={record.assignment.title}
+            emojiMappings={emojiMappings as Record<string, unknown>}
+          />
+        );
+        return <CenteredCell main={main} extra={extra} />;
       },
     },
     {

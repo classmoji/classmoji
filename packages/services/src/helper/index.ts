@@ -274,6 +274,17 @@ interface GradeAssignmentPayload {
   teamId?: string;
   /** Who the change is recorded for; null writes no audit row (no person acting). */
   actor: AuditActor | null;
+  /**
+   * Skip the "replace, don't stack" rule an open regrade request normally
+   * applies to a grader's own non-numeric pick (see `addGradeInTransaction`).
+   * For the regrade-resolution drawer's own staged add/remove calls only:
+   * those already carry the exact, deliberate add/remove pair needed to turn
+   * the real rows into the staged set (which can itself be a stack, kept
+   * rows included), computed from the current rows, not a fresh click on the
+   * ordinary picker — applying the open-regrade replace rule to them a
+   * second time would undo a kept row the queue never asked to remove.
+   */
+  skipOpenRegradeReplace?: boolean;
 }
 
 interface EmojiMappingWithTokens {
@@ -429,18 +440,22 @@ async function removeGradeRowInScope(
 }
 
 /**
- * If the submission has an open (IN_REVIEW) regrade request, remove the grades
- * that predate it, with their token rewards, inside the caller's transaction.
- * Answers the rows it removed.
+ * If the submission's latest regrade request is still open (IN_REVIEW),
+ * remove the grades that predate it, with their token rewards, inside the
+ * caller's transaction. Answers the rows it removed. The latest one, not
+ * merely an open one: an older request some later one has since superseded
+ * (the student filed again before the first was resolved) is a dead row by
+ * now and must never again clear grades on its account.
  */
 async function clearStaleGradesInScope(
   tx: Prisma.TransactionClient,
   scope: GradeScope
 ): Promise<RemovedGrade[]> {
-  const openRequest = await ClassmojiService.regradeRequest.findOpenByAssignmentId(
+  const latest = await ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentId(
     scope.gitRepoAssignmentId,
     tx
   );
+  const openRequest = latest?.status === 'IN_REVIEW' ? latest : null;
   if (!openRequest) return [];
 
   const grades = await ClassmojiService.assignmentGrade.findByAssignmentId(
@@ -1329,11 +1344,13 @@ class HelperService {
   /**
    * Add a grade and pay its token reward, as one transaction: clearing grades
    * that predate an open regrade request, replacing the grader's previous
-   * numeric score, creating the grade, its GAIN row(s) and the link to them
-   * either all commit or none do. The recipients come from the submission's
-   * repo; `studentId`/`teamId` in the payload are accepted but not used.
-   * Answers what this call changed (see `AddGradeOutcome`), read inside the
-   * transaction.
+   * numeric score (always) or emoji grade (only while a regrade is open on
+   * this submission — otherwise every grader's emoji stacks and averages, as
+   * separate opinions should), creating the grade, its GAIN row(s) and the
+   * link to them either all commit or none do. The recipients come from the
+   * submission's repo; `studentId`/`teamId` in the payload are accepted but
+   * not used. Answers what this call changed (see `AddGradeOutcome`), read
+   * inside the transaction.
    *
    * Once the transaction has committed, and only when it changed something,
    * one audit row is written for `actor` (GIT_REPO_ASSIGNMENT, CREATE): the
@@ -1371,7 +1388,7 @@ class HelperService {
   private static async addGradeInTransaction(
     payload: GradeAssignmentPayload
   ): Promise<Omit<AddGradeOutcome, 'audit'>> {
-    const { classroom, gitRepoAssignment, graderId, grade } = payload;
+    const { classroom, gitRepoAssignment, graderId, grade, skipOpenRegradeReplace } = payload;
 
     // Only emojis in the classroom's grading scale are grades. A classroom
     // with no scale yet (fresh import) accepts anything, as before.
@@ -1391,20 +1408,46 @@ class HelperService {
       // should replace the original grade rather than be averaged with it.
       // Clear the grades captured at request time before adding the new one.
       // The request's `previous_grade` snapshot keeps those emojis visible in
-      // the "Previous Grade" column for reference.
-      const removed = await clearStaleGradesInScope(tx, scope);
+      // the "Previous Grade" column for reference. Skipped for the regrade
+      // drawer's own staged calls (`skipOpenRegradeReplace`): it has already
+      // computed exactly which of those predating rows to keep and which to
+      // drop, and this blanket clear knows only `created_at`, not that diff —
+      // it would strip a row the drawer's own queue deliberately kept.
+      const removed = skipOpenRegradeReplace ? [] : await clearStaleGradesInScope(tx, scope);
 
       // A numeric score is one number per grader, never a stack: a grader's new
       // score replaces the score they gave before (tokens reversed with it).
       // Other graders' scores stay and average, as separate opinions should.
-      if (parseScoreEmoji(grade) !== null) {
+      const isNumeric = parseScoreEmoji(grade) !== null;
+      // While the submission's latest regrade request is still open, a
+      // different emoji pick from the grader resolving it replaces their own
+      // current grade the same way: a regrade answers "what should this be
+      // instead", not "average my old pick with a new one". A grader who
+      // deliberately wants both counted (a second opinion stacked onto their
+      // own) clicks the earlier emoji again afterwards, re-adding it. The
+      // latest request, not merely an open one: an older request some later
+      // one has since superseded must never again force a replace here —
+      // once the most recent ask is resolved, picking a grade goes back to
+      // stacking normally, whatever a stale earlier row's own status still
+      // says. Also skipped under `skipOpenRegradeReplace`, for the same
+      // reason as the clear above: this call's own caller already decided
+      // exactly what to keep.
+      const latestRequest =
+        isNumeric || skipOpenRegradeReplace
+          ? null
+          : await ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentId(
+              scope.gitRepoAssignmentId,
+              tx
+            );
+      const openRequest = latestRequest?.status === 'IN_REVIEW' ? latestRequest : null;
+      if (isNumeric || openRequest) {
         const existing = await ClassmojiService.assignmentGrade.findByAssignmentId(
           gitRepoAssignment.id,
           tx
         );
         for (const previous of existing) {
           if (previous.grader_id !== graderId) continue;
-          if (parseScoreEmoji(previous.emoji) === null) continue;
+          if ((parseScoreEmoji(previous.emoji) !== null) !== isNumeric) continue;
           if (previous.emoji === grade) return { removed, created: null };
           // A score already removed by a concurrent request (a double submit
           // from the same field) deletes nothing and reverses nothing.

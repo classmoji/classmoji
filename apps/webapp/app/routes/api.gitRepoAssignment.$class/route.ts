@@ -195,6 +195,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           studentId: gitRepoAssignment.git_repo.student_id ?? undefined,
           teamId: gitRepoAssignment.git_repo.team_id ?? undefined,
           actor: await auditActor(request, gate, 'web:grades.add'),
+          // Set only by the regrade-resolution drawer's own staged queue
+          // (`RegradeRequestedButton`): it has already computed the exact
+          // add/remove pair needed to reach its staged set, kept rows
+          // included, so the usual "replace while a regrade is open" rule
+          // must not run a second time on this specific call.
+          skipOpenRegradeReplace: data.skipOpenRegradeReplace === true,
         });
       } catch (error) {
         // Outside the classroom's grading scale: the caller's mistake, said

@@ -34,6 +34,7 @@ export interface SubmissionPanelData {
       emoji: string;
       grader_id: string | null;
       grader: { id: string; name: string | null } | null;
+      created_at: Date;
     }[];
     graders: { id: string; name: string | null }[];
   };
@@ -81,11 +82,16 @@ export interface SubmissionPanelData {
     run_id: string | null;
     commit_sha: string;
   } | null;
-  open_regrade: {
+  /** The submission's latest regrade request, open or already resolved. */
+  regrade: {
     id: string;
     student_comment: string | null;
     previous_grade: string[];
     created_at: Date;
+    status: 'IN_REVIEW' | 'APPROVED' | 'DENIED';
+    resolved_by: { id: string; name: string | null } | null;
+    resolved_at: Date | null;
+    grader_comment: string | null;
   } | null;
   /**
    * The in-app feedback text, when the assignment's feedback goes In Classmoji
@@ -145,6 +151,7 @@ export const loadSubmissionPanel = async ({
           emoji: true,
           grader_id: true,
           grader: { select: { id: true, name: true } },
+          created_at: true,
         },
         orderBy: { created_at: 'asc' },
       },
@@ -204,7 +211,7 @@ export const loadSubmissionPanel = async ({
     : null;
   const cutoffMs = submissionCutoffMs(cutoff);
 
-  const [instructionPages, autograding, openRegrade, feedbackRead] = await Promise.all([
+  const [instructionPages, autograding, regrade, feedbackRead] = await Promise.all([
     // Page links are not checked against the classroom when they are written,
     // so only this classroom's pages count.
     ClassmojiService.page.findFirstLinkedByAssignmentIds([assignment.id], { classroomId }),
@@ -212,7 +219,7 @@ export const loadSubmissionPanel = async ({
       sha: submitted?.sha ?? null,
       cutoff: cutoffMs === null ? null : new Date(cutoffMs),
     }),
-    ClassmojiService.regradeRequest.findOpenByAssignmentId(row.id),
+    ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentId(row.id),
     // Read only where it is written: In Classmoji.
     assignment.feedback_place === 'IN_APP'
       ? ClassmojiService.submissionFeedback.findForStaff({
@@ -290,12 +297,16 @@ export const loadSubmissionPanel = async ({
           commit_sha: autograding.commit_sha,
         }
       : null,
-    open_regrade: openRegrade
+    regrade: regrade
       ? {
-          id: openRegrade.id,
-          student_comment: openRegrade.student_comment,
-          previous_grade: openRegrade.previous_grade,
-          created_at: openRegrade.created_at,
+          id: regrade.id,
+          student_comment: regrade.student_comment,
+          previous_grade: regrade.previous_grade,
+          created_at: regrade.created_at,
+          status: regrade.status,
+          resolved_by: regrade.resolved_by,
+          resolved_at: regrade.resolved_at,
+          grader_comment: regrade.grader_comment,
         }
       : null,
     feedback: staffFeedbackView(assignment.feedback_place, feedbackRead),
