@@ -26,14 +26,14 @@ const draftLinkedToMeetingClause = (
   const meeting = daybookEvents
     .filter(e => e.event_type && MEETING_TYPES.has(e.event_type))
     .filter(e => {
-      const day = dayOf(e.start_time);
+      const day = dayOf(e.start_time, today);
       return day.isSame(today, 'day') || day.isSame(tomorrow, 'day');
     })
     .sort((a, b) => dayjs(a.start_time).valueOf() - dayjs(b.start_time).valueOf())[0];
   if (!meeting) return null;
   const draft = meeting.resources.find(r => r.is_draft);
   if (!draft) return null;
-  const when = dayOf(meeting.start_time).isSame(today, 'day') ? "today's" : "tomorrow's";
+  const when = dayOf(meeting.start_time, today).isSame(today, 'day') ? "today's" : "tomorrow's";
   return {
     segments: [plain('Heads up — '), strong(draft.title), plain(` is linked to ${when} class but is still a draft.`)],
     chip: null,

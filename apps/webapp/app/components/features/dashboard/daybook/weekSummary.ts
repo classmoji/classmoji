@@ -90,8 +90,8 @@ export const generateWeekSummary = (
       row =>
         row.status === 'NOT_SUBMITTED' &&
         row.deadline &&
-        !dayOf(row.deadline).isBefore(today, 'day') &&
-        !dayOf(row.deadline).isAfter(endOfWeek, 'day')
+        !dayOf(row.deadline, today).isBefore(today, 'day') &&
+        !dayOf(row.deadline, today).isAfter(endOfWeek, 'day')
     )
     .sort((a, b) => dayjs(a.deadline!).valueOf() - dayjs(b.deadline!).valueOf());
   // The first gets the full "remember to submit" framing; a second due-soon
@@ -99,7 +99,7 @@ export const generateWeekSummary = (
   // each other (the dense-week case: several items due the same week).
   const dueSoonChosen = dueSoon.slice(0, 2);
   dueSoonChosen.forEach((row, index) => {
-    const when = relativeDayPhrase(dayOf(row.deadline!), today);
+    const when = relativeDayPhrase(dayOf(row.deadline!, today), today);
     candidates.push({
       segments:
         index === 0
@@ -122,7 +122,7 @@ export const generateWeekSummary = (
   // 4. Grades just released: graded in roughly the last 3–4 days.
   const recentCutoff = today.subtract(4, 'day');
   recentlyGraded
-    .filter(item => item.gradedAt && !dayOf(item.gradedAt).isBefore(recentCutoff, 'day'))
+    .filter(item => item.gradedAt && !dayOf(item.gradedAt, today).isBefore(recentCutoff, 'day'))
     .sort((a, b) => dayjs(b.gradedAt!).valueOf() - dayjs(a.gradedAt!).valueOf())
     .forEach(item => {
       candidates.push({
@@ -135,10 +135,10 @@ export const generateWeekSummary = (
   // or come due later this week but aren't yet urgent — everything clause 3
   // didn't already take, plus SCHEDULED rows opening this week.
   const dueLater = dueSoon.slice(2).map(row => ({
-    date: dayOf(row.deadline!),
+    date: dayOf(row.deadline!, today),
     segments: [
       strong(row.title),
-      plain(` is due ${relativeDayPhrase(dayOf(row.deadline!), today)}.`),
+      plain(` is due ${relativeDayPhrase(dayOf(row.deadline!, today), today)}.`),
     ],
     chip: row.href ? { label: `Open ${row.title}`, href: row.href } : null,
   }));
@@ -147,14 +147,14 @@ export const generateWeekSummary = (
       row =>
         row.status === 'SCHEDULED' &&
         row.opensAt &&
-        !dayOf(row.opensAt).isBefore(today, 'day') &&
-        !dayOf(row.opensAt).isAfter(endOfWeek, 'day')
+        !dayOf(row.opensAt, today).isBefore(today, 'day') &&
+        !dayOf(row.opensAt, today).isAfter(endOfWeek, 'day')
     )
     .map(row => ({
-      date: dayOf(row.opensAt!),
+      date: dayOf(row.opensAt!, today),
       segments: [
         strong(row.title),
-        plain(` opens ${relativeDayPhrase(dayOf(row.opensAt!), today)}.`),
+        plain(` opens ${relativeDayPhrase(dayOf(row.opensAt!, today), today)}.`),
       ],
       chip: null,
     }));

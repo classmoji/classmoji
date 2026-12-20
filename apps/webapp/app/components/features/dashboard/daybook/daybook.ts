@@ -25,6 +25,9 @@ export interface DaybookCourseworkRow {
 }
 
 type ClassroomAssignments = Awaited<ReturnType<typeof ClassmojiService.assignment.listForClassroom>>;
+type ClassroomCalendarItems = Awaited<
+  ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>
+>;
 
 /**
  * Every published assignment's due/opens dates, classroom-wide — forward-
@@ -66,9 +69,14 @@ export const hasPastDueAssignment = (allAssignments: ClassroomAssignments, serve
  * linked resources resolved). All three dashboard loaders built both from the
  * same raw rows identically — shared here per `weekSummaryShared.ts`'s "stop
  * at a third copy" precedent.
+ *
+ * `laterEventsRaw` is the second, daybook-only read past `eventFetchWindow`
+ * (see `laterDaybookWindow`); the week strip and the weekly summary only ever
+ * look at this week, so it stays out of `weekEvents`.
  */
 export const buildWeekAndDaybookEvents = (
-  weekEventsRaw: Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>>
+  weekEventsRaw: ClassroomCalendarItems,
+  laterEventsRaw: ClassroomCalendarItems = []
 ): { weekEvents: WeekEvent[]; daybookEvents: DaybookEvent[] } => ({
   // The service answers a union (a real CalendarEvent occurrence, or a
   // synthesized assignment/form deadline); only a real occurrence carries
@@ -80,9 +88,11 @@ export const buildWeekAndDaybookEvents = (
     event_type: e.event_type ?? null,
     is_deadline: 'is_deadline' in e ? Boolean(e.is_deadline) : false,
   })),
-  // Forward-looking only (buildDaybook drops anything before today); the
-  // fetch window already reaches past the daybook's row cap.
-  daybookEvents: weekEventsRaw.map(e => ({
+  // Forward-looking only (buildDaybook drops anything before today).
+  // `eventFetchWindow` alone ends with next week, which is NOT always as far
+  // as the daybook's rows reach — a row can sit on any future coursework
+  // date — so the loaders also pass whatever `laterDaybookWindow` asked for.
+  daybookEvents: [...weekEventsRaw, ...laterEventsRaw].map(e => ({
     id: String(e.id),
     title: String(e.title),
     start_time: e.start_time,
@@ -196,8 +206,84 @@ export interface DaybookResult {
  * old UpNextCard's combined "at most 5 due + at most 3 coming up" cap — a
  * continuous spine has no natural stopping point of its own, since nothing
  * bounds how far out a fetched event or an assignment's deadline can be.
+ * (Events are fetched through next week, and further only as far as the
+ * coursework dates need — see `daybookEventsThrough`.)
  */
 const MAX_ROWS = 6;
+
+/**
+ * Longer than any calendar day (a DST fall-back day is 25 hours): two
+ * instants at least this far apart are on different dates in every zone, and
+ * a date that contains an instant has ended this long after it.
+ */
+const LONGEST_DAY_MS = 25 * 60 * 60 * 1000;
+
+/**
+ * The instant through which calendar events have to be fetched for every row
+ * `buildDaybook` can show to have its meetings and assessments, in whatever
+ * zone the browser turns out to be in — or null when no coursework date is
+ * still ahead.
+ *
+ * The rows are today plus the next `MAX_ROWS - 1` dates that have anything,
+ * and a coursework date (a deadline, a scheduled opening, an unpublished
+ * item) can be arbitrarily far out, so no fixed window covers them. Which
+ * calendar DATE an instant lands on depends on the reader's zone, which the
+ * server does not know, so this counts in instants instead: walk the upcoming
+ * coursework instants, taking each one that is more than a day after the last
+ * taken (starting from now). Each of those is certainly a new date, so once
+ * `MAX_ROWS - 1` are taken the rows are full by the last one's date, and
+ * nothing later can be shown. With fewer than that, every coursework date
+ * can be shown, so it is the last instant that bounds them. Either way that
+ * date ends within a day of the instant.
+ */
+export const daybookEventsThrough = (
+  coursework: DaybookCourseworkRow[],
+  unpublishedSoon: DaybookUnpublishedItem[],
+  now: Dayjs
+): Dayjs | null => {
+  // Exactly the dates buildDaybook makes a row for — a date that makes none
+  // must not count toward the cap here, or the bound would come out short.
+  const instants = [
+    ...coursework.flatMap(row => [
+      row.deadline,
+      row.status === 'SCHEDULED' ? row.opensAt : null,
+    ]),
+    ...unpublishedSoon.map(item => item.deadline),
+  ]
+    .filter((value): value is string | Date => !!value)
+    .map(value => dayjs(value).valueOf())
+    .filter(instant => instant > now.valueOf())
+    .sort((a, b) => a - b);
+  if (instants.length === 0) return null;
+
+  let last = now.valueOf();
+  let taken = 0;
+  for (const instant of instants) {
+    if (instant - last < LONGEST_DAY_MS) continue;
+    last = instant;
+    taken += 1;
+    if (taken === MAX_ROWS - 1) return dayjs(last + LONGEST_DAY_MS);
+  }
+  return dayjs(instants[instants.length - 1] + LONGEST_DAY_MS);
+};
+
+/**
+ * What the loader still has to fetch, after `eventFetchWindow`, for the
+ * daybook's rows: the span from just past that window's end (`windowEnd`,
+ * which the calendar read includes) through `daybookEventsThrough` — or null
+ * when the first window already reaches that far, the usual case.
+ */
+export const laterDaybookWindow = (
+  windowEnd: Dayjs,
+  coursework: DaybookCourseworkRow[],
+  unpublishedSoon: DaybookUnpublishedItem[],
+  now: Dayjs
+): { from: Dayjs; to: Dayjs } | null => {
+  const through = daybookEventsThrough(coursework, unpublishedSoon, now);
+  return through && through.isAfter(windowEnd)
+    ? { from: windowEnd.add(1, 'millisecond'), to: through }
+    : null;
+};
 
 const emptyRow = (date: Dayjs, isToday: boolean): DaybookRow => ({
   date: date.format('YYYY-MM-DD'),
@@ -243,9 +329,9 @@ export const buildDaybook = (
   rowFor(today);
 
   events
-    .filter(e => !dayOf(e.start_time).isBefore(today, 'day'))
+    .filter(e => !dayOf(e.start_time, today).isBefore(today, 'day'))
     .forEach(e => {
-      const row = rowFor(dayOf(e.start_time));
+      const row = rowFor(dayOf(e.start_time, today));
       if (MEETING_TYPES.has(e.event_type)) {
         row.content.push({
           kind: 'meeting',
@@ -269,28 +355,32 @@ export const buildDaybook = (
     });
 
   coursework.forEach(row => {
-    if (row.deadline && !dayOf(row.deadline).isBefore(today, 'day')) {
-      const spineRow = rowFor(dayOf(row.deadline));
+    if (row.deadline && !dayOf(row.deadline, today).isBefore(today, 'day')) {
+      const spineRow = rowFor(dayOf(row.deadline, today));
       spineRow.assignments.push({
         kind: 'due',
         assignmentId: row.assignmentId,
         title: row.title,
         href: row.href,
-        relativeDay: relativeDayPhrase(dayOf(row.deadline), today),
+        relativeDay: relativeDayPhrase(dayOf(row.deadline, today), today),
         deadline: row.deadline,
         done: row.done,
       });
     }
-    if (row.status === 'SCHEDULED' && row.opensAt && !dayOf(row.opensAt).isBefore(today, 'day')) {
-      const spineRow = rowFor(dayOf(row.opensAt));
+    if (
+      row.status === 'SCHEDULED' &&
+      row.opensAt &&
+      !dayOf(row.opensAt, today).isBefore(today, 'day')
+    ) {
+      const spineRow = rowFor(dayOf(row.opensAt, today));
       spineRow.assignments.push({
         kind: 'out',
         assignmentId: row.assignmentId,
         title: row.title,
         href: row.href,
-        opensRelativeDay: relativeDayPhrase(dayOf(row.opensAt), today),
+        opensRelativeDay: relativeDayPhrase(dayOf(row.opensAt, today), today),
         opensAt: row.opensAt,
-        dueRelativeDay: row.deadline ? relativeDayPhrase(dayOf(row.deadline), today) : null,
+        dueRelativeDay: row.deadline ? relativeDayPhrase(dayOf(row.deadline, today), today) : null,
         deadline: row.deadline ?? null,
       });
     }
@@ -312,13 +402,13 @@ export const buildDaybook = (
   }
 
   unpublishedSoon.forEach(item => {
-    if (!dayOf(item.deadline).isBefore(today, 'day')) {
-      rowFor(dayOf(item.deadline)).assignments.push({
+    if (!dayOf(item.deadline, today).isBefore(today, 'day')) {
+      rowFor(dayOf(item.deadline, today)).assignments.push({
         kind: 'unpublished',
         assignmentId: item.assignmentId,
         title: item.title,
         href: item.href,
-        relativeDay: relativeDayPhrase(dayOf(item.deadline), today),
+        relativeDay: relativeDayPhrase(dayOf(item.deadline, today), today),
         deadline: item.deadline,
         reason: item.reason,
       });

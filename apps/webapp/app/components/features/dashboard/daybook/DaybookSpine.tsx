@@ -27,6 +27,7 @@ import {
   type DaybookUnpublishedItem,
 } from './daybook';
 import { MEETING_META } from './meetingMeta';
+import { preHydrationNow } from './week';
 
 interface DaybookSpineProps {
   coursework: DaybookCourseworkRow[];
@@ -70,7 +71,14 @@ const orderDaybookResources = (resources: CalendarResource[]) =>
       RESOURCE_KIND_ORDER[a.kind] - RESOURCE_KIND_ORDER[b.kind]
   );
 
-/** "7:00p" — always shows minutes, unlike the week-strip's on-the-hour shorthand, to match a pair of times reading closely together ("7:00p–7:30p"). */
+/**
+ * "7:00p" — always shows minutes, unlike the week-strip's on-the-hour shorthand, to match a pair of times reading closely together ("7:00p–7:30p").
+ *
+ * A clock time in the process's own zone, so only ever rendered once
+ * `useHydrated()` is true: the server would print its own (UTC) clock, which
+ * is both a hydration mismatch and the wrong time for the reader. Until then
+ * a card shows everything but its time, same as UpNextCard did before it.
+ */
 const compactTime = (value: string | Date) => {
   const d = dayjs(value);
   return `${d.format('h:mm')}${d.format('a').charAt(0)}`;
@@ -83,6 +91,7 @@ const ContentCardView = ({
   card: DaybookContentCard;
   resourceContext: ResourceLinkContext;
 }) => {
+  const hydrated = useHydrated();
   if (card.kind === 'meeting') {
     const meta = MEETING_META[card.meetingType] ?? MEETING_META.LECTURE;
     const MeetingIcon = meta.icon;
@@ -97,8 +106,12 @@ const ContentCardView = ({
             <MeetingIcon size={14} strokeWidth={2.5} />
             {cap(card.meetingType.toLowerCase())}
           </span>
-          <span className="text-xs text-ink-3">•</span>
-          <span className="text-xs text-ink-3">{compactTime(card.startTime)}</span>
+          {hydrated && (
+            <>
+              <span className="text-xs text-ink-3">•</span>
+              <span className="text-xs text-ink-3">{compactTime(card.startTime)}</span>
+            </>
+          )}
         </div>
         <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
         {card.resources.length > 0 && (
@@ -121,6 +134,9 @@ const ContentCardView = ({
   }
 
   // 'assessment' — the union's only other member.
+  const times = hydrated
+    ? `${compactTime(card.startTime)}${card.endTime ? `–${compactTime(card.endTime)}` : ''}`
+    : null;
   return (
     <Panel elevated padding="0.75rem 0.9rem 0.75rem 1.1rem" className="flex flex-col gap-1.5 min-w-0">
       <span className={cardLabelClass('honey')}>
@@ -129,15 +145,16 @@ const ContentCardView = ({
       </span>
       <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
       <p className="text-xs text-ink-3">
-        {compactTime(card.startTime)}
-        {card.endTime ? `–${compactTime(card.endTime)}` : ''}
-        {card.location ? `, ${card.location}` : ''}
+        {[times, card.location].filter(Boolean).join(', ')}
       </p>
     </Panel>
   );
 };
 
 const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
+  const hydrated = useHydrated();
+  /** " at 11:59p" once hydrated, nothing before — see `compactTime`. */
+  const atTime = (value: string | Date) => (hydrated ? ` at ${compactTime(value)}` : '');
   if (card.kind === 'due') {
     return (
       <Panel
@@ -165,7 +182,8 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
           <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
         )}
         <p className="flex items-center gap-1.5 text-xs text-ink-3">
-          {cap(card.relativeDay)} at {compactTime(card.deadline)}
+          {cap(card.relativeDay)}
+          {atTime(card.deadline)}
           {/* Omitted for a classroom-wide staff view: no single student's
               completion to report, so no pill rather than a misleading one. */}
           {card.done !== undefined && (
@@ -198,9 +216,10 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
           <h3 className="text-[0.8125rem] font-semibold text-ink-0 truncate">{card.title}</h3>
         )}
         <p className="text-xs text-ink-3">
-          Opens {card.opensRelativeDay} at {compactTime(card.opensAt)}
+          Opens {card.opensRelativeDay}
+          {atTime(card.opensAt)}
           {card.dueRelativeDay && card.deadline
-            ? `, due ${card.dueRelativeDay} at ${compactTime(card.deadline)}`
+            ? `, due ${card.dueRelativeDay}${atTime(card.deadline)}`
             : ''}
         </p>
       </Panel>
@@ -395,14 +414,17 @@ const DaybookSpine = ({
   unpublishedSoon = [],
 }: DaybookSpineProps) => {
   // Same hydration-safety reasoning as WeeklyCalendarCard: "today" and every
-  // event/deadline's local day depend on the time zone, and the server
-  // renders in UTC. Unlike the week-strip's fixed 7-column grid, the
-  // daybook's very structure (which dates get a row at all) depends on this,
-  // so both the server render and the first client render use the server's
-  // own frame; only after hydration does it recompute with the browser's
-  // real "now".
+  // event/deadline's local day depend on the time zone, and the server and
+  // the browser are rarely in the same one. Unlike the week-strip's fixed
+  // 7-column grid, the daybook's very structure (which dates get a row at
+  // all) depends on this, so both the server render and the first client
+  // render anchor to the server's date AND bucket every instant in UTC
+  // (`preHydrationNow`) — pinning "now" alone still left each side bucketing
+  // in its own zone. Only after hydration does it recompute with the
+  // browser's real "now", in the browser's zone. Clock times are not part of
+  // that first frame at all (see `compactTime`).
   const hydrated = useHydrated();
-  const now = hydrated ? dayjs() : dayjs(serverToday);
+  const now = hydrated ? dayjs() : preHydrationNow(serverToday);
   const { rows } = buildDaybook(
     coursework,
     events,

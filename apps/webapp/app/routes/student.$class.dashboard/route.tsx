@@ -27,7 +27,11 @@ import type {
   RecentlyGradedItem,
 } from '~/components/features/dashboard/daybook/weekSummary';
 import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
-import { buildWeekAndDaybookEvents, type DaybookEvent } from '~/components/features/dashboard/daybook/daybook';
+import {
+  buildWeekAndDaybookEvents,
+  laterDaybookWindow,
+  type DaybookEvent,
+} from '~/components/features/dashboard/daybook/daybook';
 import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import FeedbackResubmitCard, { type FeedbackItem, type ResubmitItem } from './FeedbackResubmitCard';
 import { teamHref, type DashboardRepoRow, type SelfFormedNeedsTeam } from './ReposTeamCard';
@@ -82,18 +86,17 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // answers false.
     const quizzesVisiblePromise = loadQuizzesVisible(classroom.id);
     const courseworkContext = { classroomId: classroom.id, userId };
+    // Read once for `fetchWindow` here and, only when the coursework dates
+    // put a daybook row past it, once more for the remainder below.
+    const fetchCalendar = ({ from, to }: ReturnType<typeof eventFetchWindow>) =>
+      ClassmojiService.calendar
+        .getClassroomCalendar(classroom.id, from.toDate(), to.toDate(), userId)
+        .catch(
+          (): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []
+        );
     const [weekEventsRaw, selfFormed, regradeRequests, repoAssignmentsRead, assignmentListing] =
       await Promise.all([
-        ClassmojiService.calendar
-          .getClassroomCalendar(
-            classroom.id,
-            fetchWindow.from.toDate(),
-            fetchWindow.to.toDate(),
-            userId
-          )
-          .catch(
-            (): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []
-          ),
+        fetchCalendar(fetchWindow),
         // The published self-formed group repositories and the student's team
         // for each, for the team card.
         ClassmojiService.team.findSelfFormedForStudent(classroom.id, userId),
@@ -251,7 +254,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       repoAssignmentsByAssignmentId,
     };
 
-    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw);
+    // `fetchWindow` ends with next week; a deadline further out still gets a
+    // daybook row, and that row needs its day's meetings too.
+    const laterWindow = laterDaybookWindow(fetchWindow.to, clientCoursework, [], serverNow);
+    const laterEventsRaw = laterWindow ? await fetchCalendar(laterWindow) : [];
+    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw, laterEventsRaw);
     // Recent grades: released repo grades (emoji, as on the Assignments page)
     // and quiz grades (the counting attempt's grade as the classroom's emoji,
     // shown as soon as it completes; never the number, E1), newest first. Both come from the coursework rows, so a grade

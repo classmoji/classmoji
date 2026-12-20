@@ -22,6 +22,7 @@ import {
   buildCourseworkRows,
   buildWeekAndDaybookEvents,
   hasPastDueAssignment as computeHasPastDueAssignment,
+  laterDaybookWindow,
   type DaybookCourseworkRow,
   type DaybookEvent,
   type DaybookUnpublishedItem,
@@ -121,22 +122,26 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   );
 
   const dataPromise = (async (): Promise<DashboardData> => {
+    // Read once for `fetchWindow` here and, only when the coursework dates
+    // put a daybook row past it, once more for the remainder below.
+    const fetchCalendar = ({ from, to }: ReturnType<typeof eventFetchWindow>) =>
+      ClassmojiService.calendar
+        .getClassroomCalendar(
+          classroom.id,
+          from.toDate(),
+          to.toDate(),
+          userId,
+          false,
+          false,
+          // Matches admin.$class.calendar's own convention.
+          { canManageForms: isOwner, canSeeDrafts: true }
+        )
+        .catch(
+          (): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []
+        );
     const [weekEventsRaw, submissions, gradingProgressRaw, recentlyViewed, recentlyEdited] =
       await Promise.all([
-        ClassmojiService.calendar
-          .getClassroomCalendar(
-            classroom.id,
-            fetchWindow.from.toDate(),
-            fetchWindow.to.toDate(),
-            userId,
-            false,
-            false,
-            // Matches admin.$class.calendar's own convention.
-            { canManageForms: isOwner, canSeeDrafts: true }
-          )
-          .catch(
-            (): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []
-          ),
+        fetchCalendar(fetchWindow),
         ClassmojiService.gitRepoAssignment.findByClassroomId(classroom.id),
         ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
         // This viewer's own browsing history — not other people's data
@@ -190,8 +195,6 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       });
     }
 
-    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw);
-
     // Every assignment, published or not — every teaching-team role needs
     // the published ones for the daybook's regular 'due'/'out' cards; only
     // OWNER needs the unpublished-and-due-soon ones below (teacher.$class
@@ -238,6 +241,12 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
         })
         .filter((item): item is DaybookUnpublishedItem => item !== null);
     }
+
+    // `fetchWindow` ends with next week; a deadline further out still gets a
+    // daybook row, and that row needs its day's meetings too.
+    const laterWindow = laterDaybookWindow(fetchWindow.to, coursework, unpublishedSoon, serverNow);
+    const laterEventsRaw = laterWindow ? await fetchCalendar(laterWindow) : [];
+    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw, laterEventsRaw);
 
     const needsAttentionCount = submissions.filter(s =>
       needsAttention({
@@ -317,7 +326,7 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
       {activeClassAllowance && <ActiveClassLimitNotice allowance={activeClassAllowance} />}
 
       {showReposBanner && (
-        <div className="cm-banner cm-banner-amber items-start gap-3 rounded-xl px-4 py-3 text-sm">
+        <div className="cm-banner cm-banner-amber items-start! gap-3! rounded-xl! px-4! py-3! text-sm!">
           <IconAlertCircle size={18} className="shrink-0 mt-0.5" />
           <div className="flex-1">
             Students can see each other&apos;s repositories.{' '}

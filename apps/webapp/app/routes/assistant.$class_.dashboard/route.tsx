@@ -18,6 +18,7 @@ import {
   buildCourseworkRows,
   buildWeekAndDaybookEvents,
   hasPastDueAssignment as computeHasPastDueAssignment,
+  laterDaybookWindow,
   type DaybookCourseworkRow,
   type DaybookEvent,
 } from '~/components/features/dashboard/daybook/daybook';
@@ -73,12 +74,14 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
   const resourceContext: ResourceLinkContext = { classSlug: classSlug!, rolePrefix, pagesUrl, slidesUrl };
 
   const dataPromise = (async (): Promise<DashboardData> => {
-    const [weekEventsRaw, assignedGraderItems, allAssignments] = await Promise.all([
+    // Read once for `fetchWindow` here and, only when the coursework dates
+    // put a daybook row past it, once more for the remainder below.
+    const fetchCalendar = ({ from, to }: ReturnType<typeof eventFetchWindow>) =>
       ClassmojiService.calendar
         .getClassroomCalendar(
           classroom.id,
-          fetchWindow.from.toDate(),
-          fetchWindow.to.toDate(),
+          from.toDate(),
+          to.toDate(),
           userId,
           false,
           false,
@@ -86,7 +89,9 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
           // see draft page/slide links (view-only), never forms management.
           { canSeeDrafts: true }
         )
-        .catch((): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []),
+        .catch((): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []);
+    const [weekEventsRaw, assignedGraderItems, allAssignments] = await Promise.all([
+      fetchCalendar(fetchWindow),
       ClassmojiService.gitRepoAssignmentGrader.findAssignedByGrader(userId, classroom.id),
       ClassmojiService.assignment.listForClassroom(classroom.id),
     ]);
@@ -99,13 +104,17 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
       data: { count: assignedGraderItems.length },
     });
 
-    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw);
-
     const coursework: DaybookCourseworkRow[] = buildCourseworkRows(allAssignments, {
       rolePrefix,
       classSlug: classSlug!,
       serverNow,
     });
+
+    // `fetchWindow` ends with next week; a deadline further out still gets a
+    // daybook row, and that row needs its day's meetings too.
+    const laterWindow = laterDaybookWindow(fetchWindow.to, coursework, [], serverNow);
+    const laterEventsRaw = laterWindow ? await fetchCalendar(laterWindow) : [];
+    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw, laterEventsRaw);
 
     // This grader's own queue: needs-attention submissions assigned to them.
     const queue: GradingQueueItem[] = assignedGraderItems
@@ -122,7 +131,9 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
           repositoryAssignmentId: ra.id,
           title: ra.assignment.title,
           studentName: ra.git_repo.student?.name ?? ra.git_repo.team?.name ?? null,
-          lastTouchedAt: ra.created_at,
+          // Waiting since it was handed in; a row never closed (graded while
+          // open) falls back to when it was made.
+          lastTouchedAt: ra.closed_at ?? ra.created_at,
         };
       });
 

@@ -2,6 +2,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { Link } from 'react-router';
 import { Panel } from '@classmoji/ui-components';
 import { useHydrated } from '~/hooks/useHydrated';
+import { preHydrationNow } from './week';
 import type { WeekSummaryResult } from './weekSummary';
 import WeeklyCalendarCard, { type WeekEvent } from './WeeklyCalendarCard';
 
@@ -34,12 +35,13 @@ const WeekSummaryCard = ({
   generateSummary,
 }: WeekSummaryCardProps) => {
   // Same hydration-safety reasoning as DaybookSpine: which clause wins (today
-  // vs. tomorrow's lecture, say) depends on the time zone, and the server
-  // renders in UTC. Both the server render and the first client render use
-  // the server's own frame; only after hydration does it recompute with the
-  // browser's real "now".
+  // vs. tomorrow's lecture, say) depends on the time zone, and the server and
+  // the browser are rarely in the same one. Both the server render and the
+  // first client render anchor to the server's date AND read every instant in
+  // UTC (`preHydrationNow`), so they phrase the same days; only after
+  // hydration does it recompute with the browser's real "now", in its zone.
   const hydrated = useHydrated();
-  const now = hydrated ? dayjs() : dayjs(serverToday);
+  const now = hydrated ? dayjs() : preHydrationNow(serverToday);
   const { clauses } = generateSummary(now);
 
   return (

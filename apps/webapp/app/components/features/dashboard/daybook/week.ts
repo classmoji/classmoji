@@ -1,4 +1,8 @@
 import dayjs, { type Dayjs } from 'dayjs';
+import utc from 'dayjs/plugin/utc';
+
+// Only adds `dayjs.utc()` / `.isUTC()`; a plain `dayjs(...)` stays local.
+dayjs.extend(utc);
 
 /**
  * Week arithmetic for the dashboard's week strip, kept pure so it can be tested
@@ -25,10 +29,17 @@ export const MEETING_TYPES = new Set(['LECTURE', 'LAB']);
  * one either side. Fetch from the week of yesterday to the week of tomorrow,
  * plus a day of slack at each end for the offset between the two midnights;
  * the card drops whatever falls outside the week it shows.
+ *
+ * The daybook spine reads the same events and is not bounded by the week: it
+ * runs forward from today, so late in the week most of its rows are next
+ * week's. `to` therefore reaches one week further than the strip itself
+ * needs, to the end of next week in every zone. Coursework dates can put a
+ * daybook row later still; `daybookEventsThrough` (daybook.ts) says how far,
+ * and the loaders fetch that remainder once the coursework is known.
  */
 export const eventFetchWindow = (now: Dayjs = dayjs()) => ({
   from: startOfWeek(now.subtract(1, 'day')).subtract(1, 'day'),
-  to: startOfWeek(now.add(1, 'day')).add(8, 'day'),
+  to: startOfWeek(now.add(1, 'day')).add(8 + 7, 'day'),
 });
 
 /**
@@ -55,8 +66,29 @@ export const groupByDay = <T extends { start_time: string | Date }>(
   return grid;
 };
 
-/** Start-of-day for an arbitrary value, for same-day comparisons. */
-export const dayOf = (value: string | Date) => dayjs(value).startOf('day');
+/**
+ * The "now" every dashboard date computation is anchored to before hydration:
+ * the server's date, read in UTC. A UTC-mode dayjs, unlike a local one, gives
+ * the same answer in the server's process and in the browser's, whatever zone
+ * either is in — so the server render and the first client render agree on
+ * which day an instant falls on (and on every phrase derived from that).
+ * After hydration the callers pass a plain local `dayjs()` instead.
+ */
+export const preHydrationNow = (serverToday: string): Dayjs => dayjs.utc(serverToday);
+
+/**
+ * `value` read in the same frame as `frame`: UTC when `frame` is a UTC-mode
+ * dayjs (`preHydrationNow`), otherwise — and when no frame is given — the
+ * process's local zone. Comparing a local dayjs against a UTC-mode one by
+ * 'day' is meaningless, so anything compared to a frame's "today" has to be
+ * read through this (or `dayOf`).
+ */
+export const inFrameOf = (value: string | Date, frame?: Dayjs): Dayjs =>
+  frame?.isUTC() ? dayjs.utc(value) : dayjs(value);
+
+/** Start-of-day for an arbitrary value, in `frame`'s zone, for same-day comparisons. */
+export const dayOf = (value: string | Date, frame?: Dayjs) =>
+  inFrameOf(value, frame).startOf('day');
 
 /**
  * "today" / "tomorrow" / the weekday name within six days / "next {weekday}"

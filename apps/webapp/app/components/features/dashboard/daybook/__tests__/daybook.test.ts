@@ -1,8 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import dayjs from 'dayjs';
 import type { StudentCourseworkRow } from '@classmoji/services';
 import {
   buildDaybook,
+  buildWeekAndDaybookEvents,
+  daybookEventsThrough,
+  laterDaybookWindow,
   type DaybookEvent,
   type DaybookRepository,
   type DaybookUnpublishedItem,
@@ -384,5 +387,143 @@ describe('buildDaybook — row cap', () => {
     expect(result.rows).toHaveLength(6);
     expect(result.rows[0].date).toBe('2026-12-01'); // today
     expect(result.rows[5].date).toBe('2026-12-06'); // the 5 soonest after today
+  });
+});
+
+describe('daybookEventsThrough — how far events have to be fetched', () => {
+  const originalTZ = process.env.TZ;
+  afterEach(() => {
+    process.env.TZ = originalTZ;
+  });
+
+  // Saturday afternoon in UTC: `eventFetchWindow` alone used to end Monday.
+  const SERVER_NOW = '2026-12-05T15:00:00Z';
+  const due = (id: string, deadline: string) => row({ assignmentId: id, title: id, deadline });
+
+  it('is null with no coursework date still ahead — the base window is all there is to cover', () => {
+    const now = dayjs(SERVER_NOW);
+    expect(daybookEventsThrough([], [], now)).toBeNull();
+    expect(daybookEventsThrough([due('past', '2026-12-01T04:59:00Z')], [], now)).toBeNull();
+    // A SCHEDULED row's opening counts; any other row's `opensAt` makes no card.
+    expect(
+      daybookEventsThrough([row({ status: 'NOT_SUBMITTED', opensAt: '2027-01-20T14:00:00Z' })], [], now)
+    ).toBeNull();
+  });
+
+  it('reaches past the last coursework date when there are fewer of them than rows', () => {
+    const through = daybookEventsThrough([due('far', '2027-02-10T04:59:00Z')], [], dayjs(SERVER_NOW))!;
+    expect(through.valueOf()).toBeGreaterThan(dayjs('2027-02-10T23:59:59Z').valueOf());
+  });
+
+  it('stops at the date that fills the last row, not at the furthest deadline', () => {
+    const coursework = [
+      ...['08', '10', '12', '14', '16'].map(d => due(`dec-${d}`, `2026-12-${d}T04:59:00Z`)),
+      due('far', '2027-03-01T04:59:00Z'),
+    ];
+    const through = daybookEventsThrough(coursework, [], dayjs(SERVER_NOW))!;
+    expect(through.valueOf()).toBeGreaterThan(dayjs('2026-12-16T04:59:00Z').valueOf());
+    expect(through.valueOf()).toBeLessThan(dayjs('2026-12-19T00:00:00Z').valueOf());
+  });
+
+  it('does not let several deadlines on one day count as several rows', () => {
+    // Five deadlines, but on two dates: the far one still gets a row.
+    const coursework = [
+      due('a', '2026-12-08T01:00:00Z'),
+      due('b', '2026-12-08T02:00:00Z'),
+      due('c', '2026-12-08T03:00:00Z'),
+      due('d', '2026-12-09T04:59:00Z'),
+      due('far', '2027-01-15T04:59:00Z'),
+    ];
+    const through = daybookEventsThrough(coursework, [], dayjs(SERVER_NOW))!;
+    expect(through.valueOf()).toBeGreaterThan(dayjs('2027-01-15T04:59:00Z').valueOf());
+  });
+
+  it('covers every row the daybook shows, whichever zone the browser buckets in', () => {
+    // 11:59pm Eastern deadlines (04:59Z, the next UTC day) and afternoon
+    // openings: what a UTC server sees as separate dates a US browser merges,
+    // so the browser's sixth row sits later than the server's would.
+    const coursework = [
+      due('d1', '2026-12-08T04:59:00Z'),
+      row({ assignmentId: 'o1', title: 'o1', status: 'SCHEDULED', opensAt: '2026-12-07T19:00:00Z' }),
+      due('d2', '2026-12-10T04:59:00Z'),
+      row({ assignmentId: 'o2', title: 'o2', status: 'SCHEDULED', opensAt: '2026-12-09T19:00:00Z' }),
+      due('d3', '2026-12-12T04:59:00Z'),
+      row({ assignmentId: 'o3', title: 'o3', status: 'SCHEDULED', opensAt: '2026-12-11T19:00:00Z' }),
+      due('d4', '2026-12-15T04:59:00Z'),
+      due('d5', '2026-12-18T04:59:00Z'),
+      due('d6', '2026-12-22T04:59:00Z'),
+      due('d7', '2027-01-12T04:59:00Z'),
+    ];
+    process.env.TZ = 'UTC';
+    const through = daybookEventsThrough(coursework, [], dayjs(SERVER_NOW))!;
+
+    for (const tz of ['Pacific/Honolulu', 'America/New_York', 'UTC', 'Asia/Tokyo', 'Pacific/Kiritimati']) {
+      process.env.TZ = tz;
+      const { rows } = buildDaybook(coursework, [], [], false, dayjs(SERVER_NOW));
+      expect(rows, tz).toHaveLength(6);
+      const lastRowEnds = dayjs(rows[rows.length - 1].date).endOf('day');
+      expect(lastRowEnds.valueOf(), tz).toBeLessThanOrEqual(through.valueOf());
+    }
+  });
+});
+
+describe('laterDaybookWindow', () => {
+  const now = dayjs('2026-12-05T15:00:00Z');
+  const windowEnd = dayjs('2026-12-21T00:00:00Z');
+
+  it('asks for nothing when the first window already reaches every row', () => {
+    expect(laterDaybookWindow(windowEnd, [], [], now)).toBeNull();
+    expect(
+      laterDaybookWindow(windowEnd, [row({ deadline: '2026-12-12T04:59:00Z' })], [], now)
+    ).toBeNull();
+  });
+
+  it('asks for the span just past the first window, with no overlap, through a far deadline', () => {
+    const later = laterDaybookWindow(
+      windowEnd,
+      [row({ deadline: '2027-01-12T04:59:00Z' })],
+      [],
+      now
+    )!;
+    expect(later.from.valueOf()).toBe(windowEnd.valueOf() + 1);
+    expect(later.to.valueOf()).toBeGreaterThan(dayjs('2027-01-12T23:59:59Z').valueOf());
+  });
+});
+
+describe('buildWeekAndDaybookEvents', () => {
+  const raw = (id: string, start: string) =>
+    ({
+      id,
+      title: id,
+      start_time: new Date(start),
+      end_time: null,
+      event_type: 'LECTURE',
+      location: null,
+    }) as unknown as Parameters<typeof buildWeekAndDaybookEvents>[0][number];
+
+  it("adds the later read to the daybook's events only — the week strip keeps its own window", () => {
+    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(
+      [raw('this-week', '2026-12-07T15:00:00Z')],
+      [raw('january', '2027-01-12T15:00:00Z')]
+    );
+    expect(weekEvents.map(e => e.id)).toEqual(['this-week']);
+    expect(daybookEvents.map(e => e.id)).toEqual(['this-week', 'january']);
+  });
+
+  it('gives a far deadline\'s row the lecture that falls on it', () => {
+    const { daybookEvents } = buildWeekAndDaybookEvents(
+      [],
+      [raw('january', '2027-01-12T15:00:00')]
+    );
+    const { rows } = buildDaybook(
+      [row({ deadline: '2027-01-12T23:59:00' })],
+      daybookEvents,
+      [],
+      false,
+      NOW
+    );
+    const january = findRow(rows, '2027-01-12');
+    expect(january.content.map(c => c.id)).toEqual(['january']);
+    expect(january.assignments).toHaveLength(1);
   });
 });

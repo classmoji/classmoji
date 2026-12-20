@@ -1,5 +1,5 @@
 import dayjs, { type Dayjs } from 'dayjs';
-import { startOfWeek } from '~/components/features/dashboard/daybook/week';
+import { dayOf, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import type { WeekSummaryClause, WeekSummaryResult } from '~/components/features/dashboard/daybook/weekSummary';
 import { assessmentClause, chooseClauses, plain, strong, weekMeetingClause } from '~/components/features/dashboard/daybook/weekSummaryShared';
@@ -79,7 +79,7 @@ export const generateAssistantWeekSummary = (
     (a, b) => dayjs(a.lastTouchedAt).valueOf() - dayjs(b.lastTouchedAt).valueOf()
   )[0];
   if (oldest) {
-    const days = Math.max(0, today.diff(dayjs(oldest.lastTouchedAt).startOf('day'), 'day'));
+    const days = Math.max(0, today.diff(dayOf(oldest.lastTouchedAt, today), 'day'));
     if (days >= 1) {
       candidates.push({
         segments: [

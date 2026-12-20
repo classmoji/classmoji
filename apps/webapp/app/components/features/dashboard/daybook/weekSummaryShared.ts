@@ -87,12 +87,12 @@ export const weekMeetingClause = (
   const meeting = calendarEvents
     .filter(e => e.event_type && MEETING_TYPES.has(e.event_type))
     .filter(e => {
-      const day = dayOf(e.start_time);
+      const day = dayOf(e.start_time, today);
       return !day.isBefore(today, 'day') && !day.isAfter(endOfWeek, 'day');
     })
     .sort((a, b) => dayjs(a.start_time).valueOf() - dayjs(b.start_time).valueOf())[0];
   if (!meeting) return null;
-  const when = relativeDayPhrase(dayOf(meeting.start_time), today);
+  const when = relativeDayPhrase(dayOf(meeting.start_time, today), today);
   if (isBareMeetingTitle(meeting.title)) {
     return { segments: [plain(`You've got class ${when}.`)], chip: null };
   }
@@ -157,15 +157,15 @@ export const assessmentClause = (
   const assessment = calendarEvents
     .filter(e => e.event_type === 'ASSESSMENT')
     .filter(e => {
-      const day = dayOf(e.start_time);
+      const day = dayOf(e.start_time, today);
       return !day.isBefore(today, 'day') && !day.isAfter(endOfWeek, 'day');
     })
     .sort((a, b) => dayjs(a.start_time).valueOf() - dayjs(b.start_time).valueOf())[0];
   if (!assessment) return null;
   const { article, topic } = parseAssessmentTitle(assessment.title);
-  const isToday = dayOf(assessment.start_time).isSame(today, 'day');
+  const isToday = dayOf(assessment.start_time, today).isSame(today, 'day');
   if (topic === null) {
-    const when = relativeDayPhrase(dayOf(assessment.start_time), today);
+    const when = relativeDayPhrase(dayOf(assessment.start_time, today), today);
     return { segments: [plain(`Heads up — there's ${article} ${when}.`)], chip: null };
   }
   return {

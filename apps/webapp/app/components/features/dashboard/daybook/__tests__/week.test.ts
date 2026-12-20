@@ -1,6 +1,13 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import dayjs from 'dayjs';
-import { dayOf, eventFetchWindow, groupByDay, relativeDayPhrase, startOfWeek } from '../week';
+import {
+  dayOf,
+  eventFetchWindow,
+  groupByDay,
+  preHydrationNow,
+  relativeDayPhrase,
+  startOfWeek,
+} from '../week';
 
 // Node re-reads process.env.TZ whenever it is assigned, so each case can run
 // the same instant under a different zone: the server's (UTC on Fly) and a
@@ -74,6 +81,48 @@ describe('eventFetchWindow', () => {
         expect(to.valueOf(), `${instant} in ${tz}`).toBeGreaterThanOrEqual(localEnd.valueOf());
       }
     }
+  });
+
+  it("also covers all of next week in every zone, for the daybook's rows", () => {
+    // The daybook runs forward from today, not from Sunday: on a Saturday
+    // nearly every row it shows is next week's. Saturday night in UTC is the
+    // worst case — the window used to end the following Monday.
+    const instants = ['2026-09-23T18:14:00Z', '2026-09-26T23:30:00Z', '2026-09-27T00:30:00Z'];
+    const zones = ['Pacific/Honolulu', 'America/New_York', 'Asia/Tokyo', 'Pacific/Kiritimati'];
+    for (const instant of instants) {
+      inZone('UTC');
+      const { to } = eventFetchWindow(dayjs(instant));
+      for (const tz of zones) {
+        inZone(tz);
+        const endOfNextWeek = startOfWeek(dayjs(instant)).add(14, 'day');
+        expect(to.valueOf(), `${instant} in ${tz}`).toBeGreaterThanOrEqual(endOfNextWeek.valueOf());
+      }
+    }
+  });
+});
+
+describe('preHydrationNow / dayOf in its frame', () => {
+  // 11:59pm Mon Dec 21 in New York, 04:59 Tue Dec 22 in UTC.
+  const deadline = '2026-12-22T04:59:00Z';
+
+  it('buckets and phrases an instant identically in every process zone', () => {
+    const seen = ['UTC', 'America/New_York', 'Asia/Tokyo'].map(tz => {
+      inZone(tz);
+      const today = preHydrationNow('2026-12-20').startOf('day');
+      const day = dayOf(deadline, today);
+      return `${day.format('YYYY-MM-DD')} ${relativeDayPhrase(day, today)} ${today.format('ddd')}`;
+    });
+    expect(seen).toEqual(Array(3).fill('2026-12-22 Tuesday Sun'));
+  });
+
+  it('still buckets in the process zone against a plain local "now"', () => {
+    inZone('America/New_York');
+    const today = dayjs('2026-12-20T12:00:00').startOf('day');
+    const day = dayOf(deadline, today);
+    expect(day.format('YYYY-MM-DD')).toBe('2026-12-21');
+    expect(relativeDayPhrase(day, today)).toBe('tomorrow');
+    // No frame at all is the same local reading.
+    expect(dayOf(deadline).format('YYYY-MM-DD')).toBe('2026-12-21');
   });
 });
 

@@ -181,6 +181,37 @@ describe('student dashboard loader — assignment lookup guard', () => {
     expect(to.getTime()).toBeGreaterThan(today + 7 * 86_400_000);
   });
 
+  it('reads the calendar once when no coursework date lies past the first window', async () => {
+    await (await loader(loaderArgs())).data;
+
+    expect(calendarMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the calendar a second time, past the first window, for a far deadline's daybook row", async () => {
+    const farDeadline = new Date(Date.now() + 60 * 86_400_000);
+    listForStudentMock.mockResolvedValue([{ assignmentId: 'far', title: 'Final', deadline: farDeadline }]);
+    const lecture = {
+      id: 'lec-far',
+      title: 'Review session',
+      start_time: farDeadline,
+      end_time: null,
+      event_type: 'LECTURE',
+    };
+    calendarMock.mockResolvedValueOnce([]).mockResolvedValueOnce([lecture]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(calendarMock).toHaveBeenCalledTimes(2);
+    const [, , firstTo] = calendarMock.mock.calls[0] as [string, Date, Date];
+    const [, laterFrom, laterTo, laterUser] = calendarMock.mock.calls[1] as [string, Date, Date, string];
+    expect(laterFrom.getTime()).toBe(firstTo.getTime() + 1);
+    expect(laterTo.getTime()).toBeGreaterThan(farDeadline.getTime());
+    expect(laterUser).toBe('student-1');
+    // The daybook gets it; the week strip and summary keep this week's read.
+    expect(data.daybookEvents.map(e => e.id)).toEqual(['lec-far']);
+    expect(data.weekEvents).toEqual([]);
+  });
+
   it('sends a Sunday-start weekStart for the week strip folded into the summary panel', async () => {
     const data = await (await loader(loaderArgs())).data;
 
