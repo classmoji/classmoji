@@ -95,6 +95,21 @@ export interface SubmissionGradeSectionProps {
    * row in `submission.grades` — this is the only place it still exists. */
   previousGrade?: string[] | null;
   /**
+   * Who resolved this regrade, and when (`RegradeRequest.resolved_by` /
+   * `resolved_at`), given once it's actually decided. Once the grade
+   * genuinely differs from `previousGrade`'s snapshot, every current row
+   * that snapshot still names (kept, not actually replaced) or that this
+   * resolver gave is one merged "after" group under their own name and
+   * date — the live preview while staging already showed it this way, and
+   * the record left behind matches: resolving a regrade is the resolver's
+   * own fresh call on the whole thing, not whichever grader a kept emoji's
+   * row happens to still be attributed to. A genuinely different grader's
+   * own row this resolution never touched stands apart, under their own
+   * name, as it always has.
+   */
+  resolvedBy?: { id: string; name: string | null } | null;
+  resolvedAt?: Dateish;
+  /**
    * While a regrade on this submission still needs a decision, the owning
    * drawer holds the viewer's picks back from the server until Approve or
    * Deny: given together, these pass straight through to `EmojiGradeOptions`
@@ -203,6 +218,8 @@ const SubmissionGradeSection = ({
   gradeValidationMessage,
   priorGradeRows,
   stagedAfterRows,
+  resolvedBy,
+  resolvedAt,
   readOnly = false,
 }: SubmissionGradeSectionProps) => {
   const { fetcher } = useGlobalFetcher();
@@ -298,13 +315,52 @@ const SubmissionGradeSection = ({
         ),
       });
     }
-    groupByGrader(currentGrades).forEach((group, i) => {
-      steps.push({
-        key: group.graderId,
-        arrow: i === 0 && missingPrevious.length > 0,
-        node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
+    if (missingPrevious.length > 0 && resolvedBy) {
+      // The grade genuinely changed, and this regrade is actually resolved:
+      // every row the snapshot still names (kept, not really replaced) or
+      // that the resolver themselves gave is this resolution's own result,
+      // one merged group under the resolver's own name and date — matching
+      // exactly what the live preview showed while staging, not whichever
+      // grader a kept emoji's row happens to still carry.
+      const resolvedRows: GradeWithGrader[] = currentGrades
+        .filter(g => previousGrade!.includes(g.emoji) || g.grader_id === resolvedBy.id)
+        .map(g => ({
+          ...g,
+          grader_id: resolvedBy.id,
+          grader: resolvedBy,
+          created_at: resolvedAt ?? g.created_at,
+        }));
+      const otherGrades = currentGrades.filter(
+        g => !(previousGrade!.includes(g.emoji) || g.grader_id === resolvedBy.id)
+      );
+      if (resolvedRows.length > 0) {
+        steps.push({
+          key: 'resolved-after',
+          arrow: true,
+          node: (
+            <GroupChip
+              group={{ graderId: resolvedBy.id, grades: resolvedRows }}
+              byScoreDesc={byScoreDesc}
+            />
+          ),
+        });
+      }
+      groupByGrader(otherGrades).forEach(group => {
+        steps.push({
+          key: `other-${group.graderId}`,
+          arrow: false,
+          node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
+        });
       });
-    });
+    } else {
+      groupByGrader(currentGrades).forEach((group, i) => {
+        steps.push({
+          key: group.graderId,
+          arrow: i === 0 && missingPrevious.length > 0,
+          node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
+        });
+      });
+    }
   }
 
   return (

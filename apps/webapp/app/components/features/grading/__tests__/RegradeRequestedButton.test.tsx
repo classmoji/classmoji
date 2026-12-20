@@ -727,4 +727,32 @@ describe('RegradeRequestedButton: once a regrade is resolved', () => {
     // for the one merged current group.
     expect(text.match(/TA/g)).toHaveLength(1);
   });
+
+  it("a resolution that kept a different grader's own prior pick alongside its own new one still merges both under the resolver, not the original grader", async () => {
+    // The original grade (what the snapshot names) came from Other TA; the
+    // resolver (TA, per `resolved_by`) kept it and stacked their own new
+    // pick onto it rather than replacing it — the live preview while
+    // staging showed this merged under the resolver's own name, and the
+    // record left behind must match, not revert to splitting it by whoever
+    // each individual row still happens to be attributed to.
+    stubFetch('green', 'APPROVED', [
+      { id: 'g-other-1', emoji: 'red', grader_id: 'ta-other', grader_name: 'Other TA' },
+    ]);
+    await render();
+    await act(async () => openButton().click());
+    await flush();
+
+    expect(gradeHistoryArrows()).toBe(1);
+    const text = gradeHistory()!.textContent!;
+    const beforeRedIndex = text.indexOf(':red:');
+    expect(beforeRedIndex).toBeGreaterThan(-1);
+    const greenIndex = text.indexOf(':green:');
+    expect(greenIndex).toBeGreaterThan(beforeRedIndex);
+    const afterRedIndex = text.indexOf(':red:', greenIndex);
+    expect(afterRedIndex).toBeGreaterThan(greenIndex);
+    // The merged "after" group names only the resolver ("TA"), never
+    // "Other TA" — the bare "was" step carries no grader of its own.
+    expect(text).not.toContain('Other TA');
+    expect(text.match(/\bTA\b/g)).toHaveLength(1);
+  });
 });
