@@ -925,11 +925,19 @@ label {
 .cm-proportional-table > * {
   grid-area: 1 / 1;
 }
-.cm-proportional-table table {
+/* Every table/row/cell rule below carries a
+   `:not(.ant-table-expanded-row table …)` guard: these are descendant
+   selectors, so without it they would also match an antd table NESTED in an
+   expanded row (GitHubStatsPanel's `analytics-stats-table`, the quiz
+   attempts table) — giving it the outer table's min-width, hover fill and an
+   opaque sticky first column. The guard only excludes what sits inside a
+   `<table>` inside an expanded row, so the outer table's own cells —
+   including the expanded row's own full-width cell — still match. */
+.cm-proportional-table table:not(.ant-table-expanded-row table) {
   width: 100%;
   min-width: var(--table-min-width, 0);
 }
-.cm-proportional-table .ant-table-tbody > tr > td {
+.cm-proportional-table .ant-table-tbody > tr > td:not(.ant-table-expanded-row table *) {
   vertical-align: middle;
 }
 /* The same very subtle hover fill every hand-rolled table in the app uses
@@ -940,13 +948,13 @@ label {
    Mixed from Tailwind's own `--color-stone-50`/`--color-neutral-800` vars
    (not a literal rgba guess) so the result is pixel-identical to the
    `bg-stone-50/70`/`neutral-800/40` utility classes, not just close to them. */
-.cm-proportional-table .ant-table-tbody > tr.ant-table-row {
+.cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *) {
   transition: background-color 150ms ease;
 }
-.cm-proportional-table .ant-table-tbody > tr.ant-table-row:hover > td {
+.cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td {
   background: color-mix(in oklab, var(--color-stone-50) 70%, transparent);
 }
-.dark .cm-proportional-table .ant-table-tbody > tr.ant-table-row:hover > td {
+.dark .cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td {
   background: color-mix(in oklab, var(--color-neutral-800) 40%, transparent);
 }
 /* The pinned first column paints its own opaque background (`!important`,
@@ -955,10 +963,10 @@ label {
    that same background color instead, so the sticky cell still visibly
    joins the row's hover without hard-coding a color that could drift from
    `--panel`/`--panel-tint`. */
-.cm-proportional-table .ant-table-tbody > tr.ant-table-row:hover > td:first-child {
+.cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td:first-child {
   background: color-mix(in srgb, var(--panel), rgba(0, 0, 0, 0.06)) !important;
 }
-.dark .cm-proportional-table .ant-table-tbody > tr.ant-table-row:hover > td:first-child {
+.dark .cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td:first-child {
   background: color-mix(in srgb, var(--panel-tint), rgba(255, 255, 255, 0.06)) !important;
 }
 /* A grouped two-row header (admin.$class.repos_.$title's SubmissionsTable,
@@ -973,7 +981,7 @@ label {
    column's own title conceptually belongs to; confirmed live against the
    un-grouped look (a group title row with nothing below it), where this is
    a no-op since there's no rowSpan to speak of. */
-.cm-proportional-table .ant-table-thead > tr > th {
+.cm-proportional-table .ant-table-thead > tr > th:not(.ant-table-expanded-row table *) {
   vertical-align: bottom;
 }
 /* !important on background: antd's own background-color on these cells
@@ -1000,15 +1008,15 @@ label {
    layout, not live (no grouped-header table existed yet when this was
    written). Harmless for every other ported table, which only ever has one
    header row, where `tr:first-child` is simply its only row. */
-.cm-proportional-table thead tr:first-child > th:first-child,
-.cm-proportional-table tbody tr.ant-table-row > td:first-child {
+.cm-proportional-table thead tr:first-child > th:first-child:not(.ant-table-expanded-row table *),
+.cm-proportional-table tbody tr.ant-table-row > td:first-child:not(.ant-table-expanded-row table *) {
   position: sticky;
   left: 0;
   z-index: 2;
   will-change: left;
   background: var(--panel) !important;
 }
-.dark .cm-proportional-table thead tr:first-child > th:first-child {
+.dark .cm-proportional-table thead tr:first-child > th:first-child:not(.ant-table-expanded-row table *) {
   background: var(--panel-tint) !important;
 }
 /* Opt-out for a table whose first column isn't an identity column worth
@@ -1017,8 +1025,8 @@ label {
    wrapper for the sake of one rule. The caller also leaves out the shadow
    overlay div: without a pinned column for it to cast onto, it would just be
    a floating, unaligned rectangle once scrolled. */
-.cm-proportional-table.cm-proportional-table--no-sticky thead tr:first-child > th:first-child,
-.cm-proportional-table.cm-proportional-table--no-sticky tbody tr.ant-table-row > td:first-child {
+.cm-proportional-table.cm-proportional-table--no-sticky thead tr:first-child > th:first-child:not(.ant-table-expanded-row table *),
+.cm-proportional-table.cm-proportional-table--no-sticky tbody tr.ant-table-row > td:first-child:not(.ant-table-expanded-row table *) {
   position: static;
   background: none !important;
   z-index: auto;
