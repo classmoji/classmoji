@@ -40,6 +40,11 @@ export const LOG_FORMAT = `${LOG_RECORD}%H${LOG_FIELD}%an${LOG_FIELD}%ae${LOG_FI
 
 const SHA = /^[0-9a-f]{40}(?: |$)/;
 
+/** `--shortstat`'s line: ` 3 files changed, 10 insertions(+), 2 deletions(-)`, either count may be absent. */
+const SHORTSTAT = /^ \d+ files? changed/;
+const SHORTSTAT_INSERTIONS = /(\d+) insertions?\(\+\)/;
+const SHORTSTAT_DELETIONS = /(\d+) deletions?\(-\)/;
+
 /** `<x@y>` → `x@y`; git prints `<>` for an author with no email. */
 function unwrapMail(value: string): string | null {
   const email = value.replace(/^<|>$/g, '').trim();
@@ -94,8 +99,11 @@ export function countBlamePorcelain(output: string, counts: Map<string, BlameCou
 }
 
 /**
- * Parse `git log --format=<LOG_FORMAT> --numstat`. A binary file's numstat is
- * `-\t-\tpath`, counted as nothing.
+ * Parse `git log --format=<LOG_FORMAT> --shortstat`: one totals line per
+ * commit, where `--numstat` printed a line per file it touched (a commit over a
+ * committed dependency folder could print thousands). A binary file adds no
+ * lines to either. `--numstat` output is read too. The fields kept are copied
+ * (`ownCopy`), so the log's output is not kept alive through them.
  */
 export function parseLog(output: string): LogCommit[] {
   const commits: LogCommit[] = [];
@@ -107,18 +115,25 @@ export function parseLog(output: string): LogCommit[] {
     let additions = 0;
     let deletions = 0;
     for (const row of rest) {
+      const short = row.match(SHORTSTAT);
+      if (short) {
+        additions += Number(row.match(SHORTSTAT_INSERTIONS)?.[1] ?? 0);
+        deletions += Number(row.match(SHORTSTAT_DELETIONS)?.[1] ?? 0);
+        continue;
+      }
       const m = row.match(/^(\d+|-)\t(\d+|-)\t/);
       if (!m) continue;
       additions += m[1] === '-' ? 0 : Number(m[1]);
       deletions += m[2] === '-' ? 0 : Number(m[2]);
     }
+    const mail = email?.trim();
     commits.push({
-      sha,
-      name: name ?? '',
-      email: email?.trim() || null,
-      date: date ?? '',
-      parents: parents ? parents.split(' ').filter(Boolean) : [],
-      message: subject.join(LOG_FIELD),
+      sha: ownCopy(sha),
+      name: ownCopy(name ?? ''),
+      email: mail ? ownCopy(mail) : null,
+      date: ownCopy(date ?? ''),
+      parents: parents ? parents.split(' ').filter(Boolean).map(ownCopy) : [],
+      message: ownCopy(subject.join(LOG_FIELD)),
       additions,
       deletions,
     });

@@ -71,7 +71,8 @@ async function githubLogins(classroom: Classroom, repoName: string): Promise<Map
 
 /** Read the clone: blame every counted text file, then the default branch's history. */
 export async function readClone(dir: string) {
-  const git = simpleGit({ baseDir: dir, config: LOW_MEMORY_GIT_CONFIG });
+  // `grep.threads=1`: `git grep` reads every text file, one thread per core by default.
+  const git = simpleGit({ baseDir: dir, config: [...LOW_MEMORY_GIT_CONFIG, 'grep.threads=1'] });
   const headSha = (await git.raw(['rev-parse', 'HEAD']).catch(() => '')).trim() || null;
   if (!headSha) {
     return { headSha, blame: [], commits: [], filesCounted: 0, filesSkipped: 0 };
@@ -111,7 +112,10 @@ export async function readClone(dir: string) {
     filesCounted += 1;
   }
 
-  const log = await git.raw(['log', `--format=${LOG_FORMAT}`, '--numstat', 'HEAD']);
+  // `--shortstat`: one totals line per commit. A text file over
+  // `core.bigFileThreshold` (32 MB, LOW_MEMORY_GIT_CONFIG) counts as binary,
+  // so as no lines: a dataset, not someone's work.
+  const log = await git.raw(['log', `--format=${LOG_FORMAT}`, '--shortstat', 'HEAD']);
   return {
     headSha,
     blame: [...counts.values()],

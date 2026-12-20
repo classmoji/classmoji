@@ -13,7 +13,8 @@
  * left over.
  *
  * What counts as a blip comes from real failed runs: git failing to reach
- * github.com, a TLS handshake that timed out or dropped, a push dropped halfway, Github answering 5xx, and Octokit errors
+ * github.com, a TLS handshake that timed out or dropped, a push dropped
+ * halfway, Github answering 5xx, and Octokit errors
  * that carry no status at all. A missing template, a permission Github refuses
  * or a deleted assignment is not a blip and still fails at its first attempt.
  * Github throttling (a 429, or a 403 naming a rate limit) is retried too, at

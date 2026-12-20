@@ -153,6 +153,24 @@ describe('team repo contributions', () => {
     expect(fs.existsSync(path.join(dir, 'x.js'))).toBe(false);
   });
 
+  it('counts one commit across files, whatever its lines look like', async () => {
+    await commitAs('Teacher', { 'start.txt': 1 });
+    await commitAs('Ada', { 'a.txt': 2, 'b.txt': 3 });
+    // Lines that read like blame's own header and author fields.
+    fs.writeFileSync(
+      path.join(dir, 'c.txt'),
+      `${'a'.repeat(40)} 1 1 1\nauthor Mallory\nauthor-mail <m@example.com>\n`
+    );
+    await commitAs('Bob', {});
+
+    const stats = await aggregate();
+    expect(stats.total_lines).toBe(8);
+    expect(stats.authors.map(a => [a.git_name, a.lines, a.commits, a.additions])).toEqual([
+      ['Ada', 5, 1, 5],
+      ['Bob', 3, 1, 3],
+    ]);
+  });
+
   it('reads an empty repository as no contributions', async () => {
     const stats = await aggregate();
     expect(stats).toMatchObject({ head_sha: null, total_lines: 0, total_commits: 0, authors: [] });
