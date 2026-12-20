@@ -40,7 +40,7 @@ import type { ResourceDefinition, ToolDefinition, ToolInputShape } from '../mcp/
 import { parseClassroomRef } from '../authz/pure.ts';
 import type { ClassroomContext } from '../authz/classroomContext.ts';
 import { ToolError } from '../mcp/errors.ts';
-import { idArgs, type ReadAudit } from '../mcp/audit.ts';
+import { idArgs, writeAudit, type ReadAudit } from '../mcp/audit.ts';
 import {
   ok,
   OWNER_TEACHER,
@@ -417,12 +417,47 @@ interface MyRecentlyViewedArgs {
   limit?: number;
 }
 
+/**
+ * The owner's "Recently Viewed" switch (`recently_viewed_enabled`), read the
+ * way the three web dashboards read it: off, both tools answer an empty list,
+ * as the dashboard shows no card.
+ */
+const recentlyViewedOn = (classroom: ClassroomContext): boolean =>
+  ClassmojiService.resourceView.resourceViewFlags(
+    (classroom.classroom as { settings?: Record<string, unknown> | null } | null)?.settings
+  ).recentlyViewed;
+
+const RECENTLY_VIEWED_OFF = {
+  count: 0,
+  items: [],
+  recently_viewed_enabled: false,
+} as const;
+
+/**
+ * View as: the list is the viewed user's own history, read by someone else,
+ * so it is recorded, as the web dashboards record it. Counts only.
+ */
+const auditRecentReadUnderViewAs = async (
+  ctx: Parameters<ToolDefinition<MyRecentlyViewedArgs>['handler']>[1],
+  classroomId: string,
+  tool: string,
+  count: number
+) => {
+  if (!ctx.viewer.impersonatedBy) return;
+  await writeAudit(ctx, {
+    resource_type: 'DASHBOARD',
+    resource_id: classroomId,
+    action: 'VIEW',
+    data: { tool, count },
+  });
+};
+
 export const myRecentlyViewedTool: ToolDefinition<MyRecentlyViewedArgs> = {
   name: 'my_recently_viewed',
   title: 'My recently viewed content',
   description:
-    "Your own recently-viewed content in this classroom: individual pages, slide decks, " +
-    'assignment pages, quizzes and forms, newest first — the same list the dashboard\'s ' +
+    'Your own recently-viewed content in this classroom: individual pages, slide decks, ' +
+    "assignment pages, quizzes and forms, newest first — the same list the dashboard's " +
     '"Recently Viewed" card shows you. Never a high-level list page (Pages, Modules, ' +
     'Assignments, Grading, the dashboard itself, …): those have no second path segment and ' +
     'are filtered out. A draft, unpublished, or SCHEDULED (published but not yet released) ' +
@@ -431,7 +466,9 @@ export const myRecentlyViewedTool: ToolDefinition<MyRecentlyViewedArgs> = {
     'has kind (page|slide|assignment|quiz|form), id, title, href (a relative Classmoji path ' +
     'for a page, assignment or quiz; an absolute URL for a slide deck or form, which live on ' +
     'another app — external says which), viewed_at, and assignment_type (REPO|QUIZ|FORM) for ' +
-    'an assignment row. Not audited: this is only ever your own history, never anyone else\'s.',
+    'an assignment row. An empty list with recently_viewed_enabled: false means the owner ' +
+    'turned Recently Viewed off for this classroom. Not audited: this is only ever your own ' +
+    'history (a View as read of it is recorded).',
   scope: 'read',
   roles: MEMBER,
   inputSchema: {
@@ -449,6 +486,7 @@ export const myRecentlyViewedTool: ToolDefinition<MyRecentlyViewedArgs> = {
     if (!classroom.classroom) {
       throw new ToolError('internal', 'Classroom context missing (tool misregistered?)');
     }
+    if (!recentlyViewedOn(classroom)) return ok(RECENTLY_VIEWED_OFF);
     const items = await ClassmojiService.resourceView.getRecentlyViewedByUser({
       userId: ctx.viewer.userId,
       classroomId: classroom.classroomId,
@@ -462,6 +500,12 @@ export const myRecentlyViewedTool: ToolDefinition<MyRecentlyViewedArgs> = {
       includeDrafts: classroom.role !== 'STUDENT',
       limit: args.limit ?? RECENTLY_VIEWED_LIMIT_DEFAULT,
     });
+    await auditRecentReadUnderViewAs(
+      ctx,
+      classroom.classroomId,
+      'my_recently_viewed',
+      items.length
+    );
     return ok({
       count: items.length,
       items: items.map(item => ({
@@ -488,12 +532,13 @@ export const myRecentlyEditedTool: ToolDefinition<MyRecentlyEditedArgs> = {
   name: 'my_recently_edited',
   title: 'My recently edited content',
   description:
-    "Your own recently-edited content in this classroom: individual pages, slide decks, " +
+    'Your own recently-edited content in this classroom: individual pages, slide decks, ' +
     'assignment pages, quizzes and forms, newest first, sourced from your own create/update ' +
     'audit history — the same list the dashboard\'s "Recently edited" tab shows you. Same row ' +
     'shape and exclusions as my_recently_viewed (no high-level list page; kind, id, title, ' +
     'href, edited_at, and assignment_type for an assignment row). Owner only, matching the ' +
-    'dashboard card. Not audited: this is only ever your own history, never anyone else\'s.',
+    'dashboard card, and empty (recently_viewed_enabled: false) when Recently Viewed is off. ' +
+    'Not audited: this is only ever your own history (a View as read of it is recorded).',
   scope: 'read',
   roles: ['OWNER'],
   inputSchema: {
@@ -511,6 +556,7 @@ export const myRecentlyEditedTool: ToolDefinition<MyRecentlyEditedArgs> = {
     if (!classroom.classroom) {
       throw new ToolError('internal', 'Classroom context missing (tool misregistered?)');
     }
+    if (!recentlyViewedOn(classroom)) return ok(RECENTLY_VIEWED_OFF);
     const items = await ClassmojiService.resourceView.getRecentlyEditedByUser({
       userId: ctx.viewer.userId,
       classroomId: classroom.classroomId,
@@ -520,6 +566,12 @@ export const myRecentlyEditedTool: ToolDefinition<MyRecentlyEditedArgs> = {
       slidesUrl: slidesOrigin(),
       limit: args.limit ?? RECENTLY_VIEWED_LIMIT_DEFAULT,
     });
+    await auditRecentReadUnderViewAs(
+      ctx,
+      classroom.classroomId,
+      'my_recently_edited',
+      items.length
+    );
     return ok({
       count: items.length,
       items: items.map(item => ({

@@ -30,7 +30,8 @@ const mocks = vi.hoisted(() => ({
   calculateClassLeaderboard: vi.fn(), // helper.calculateClassLeaderboard
   membershipsByClassroom: vi.fn(), // classroomMembership.findByClassroomId
   tagsWithCounts: vi.fn(), // organizationTag.findByClassroomIdWithCounts
-  getRecentlyViewedByUser: vi.fn(), // resourceView.getRecentlyViewedByUser
+  getRecentlyViewedByUser: vi.fn(),
+  auditRecord: vi.fn(async (..._a: unknown[]) => ({ written: true })), // resourceView.getRecentlyViewedByUser
   getRecentlyEditedByUser: vi.fn(), // resourceView.getRecentlyEditedByUser
 }));
 
@@ -63,7 +64,13 @@ vi.mock('@classmoji/services', () => ({
     organizationTag: {
       findByClassroomIdWithCounts: (...a: unknown[]) => mocks.tagsWithCounts(...a),
     },
+    audit: { record: (...a: unknown[]) => mocks.auditRecord(...a) },
     resourceView: {
+      // The real rule: each flag is on unless its column says false.
+      resourceViewFlags: (settings?: Record<string, unknown> | null) => ({
+        recentViewers: settings?.recent_viewers_enabled ?? true,
+        recentlyViewed: settings?.recently_viewed_enabled ?? true,
+      }),
       getRecentlyViewedByUser: (...a: unknown[]) => mocks.getRecentlyViewedByUser(...a),
       getRecentlyEditedByUser: (...a: unknown[]) => mocks.getRecentlyEditedByUser(...a),
     },
@@ -571,6 +578,38 @@ describe('my_recently_viewed', () => {
     mocks.getRecentlyViewedByUser.mockResolvedValue(seededItems());
   });
 
+  it('answers an empty list, reading nothing, where the owner turned Recently Viewed off', async () => {
+    const ctx = memberCtx('STUDENT');
+    (ctx.classroom as unknown as { classroom: { settings: unknown } }).classroom.settings = {
+      recently_viewed_enabled: false,
+    };
+    const result = parse(
+      (await myRecentlyViewedTool.handler({ classroom: CLASSROOM }, ctx)) as never
+    );
+    expect(result).toEqual({ count: 0, items: [], recently_viewed_enabled: false });
+    expect(mocks.getRecentlyViewedByUser).not.toHaveBeenCalled();
+  });
+
+  it('writes a VIEW row under View as, and none for the caller’s own read', async () => {
+    mocks.auditRecord.mockClear();
+    await myRecentlyViewedTool.handler({ classroom: CLASSROOM }, memberCtx('STUDENT'));
+    expect(mocks.auditRecord).not.toHaveBeenCalled();
+
+    const ctx = memberCtx('STUDENT');
+    (ctx.viewer as unknown as { impersonatedBy: string }).impersonatedBy = 'admin-1';
+    await myRecentlyViewedTool.handler({ classroom: CLASSROOM }, ctx);
+    expect(mocks.auditRecord).toHaveBeenCalledTimes(1);
+    expect(mocks.auditRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user_id: 'user-1',
+        classroom_id: 'class-1',
+        resource_type: 'DASHBOARD',
+        action: 'VIEW',
+        data: expect.objectContaining({ tool: 'my_recently_viewed', count: 2 }),
+      })
+    );
+  });
+
   it('derives rolePrefix and includeDrafts from ctx, and defaults the limit', async () => {
     await myRecentlyViewedTool.handler({ classroom: CLASSROOM }, memberCtx('STUDENT'));
 
@@ -591,13 +630,16 @@ describe('my_recently_viewed', () => {
     ['TEACHER', 'teacher'],
     ['ASSISTANT', 'assistant'],
     ['STUDENT', 'student'],
-  ] as const)('maps %s to rolePrefix %s, with drafts included for staff only', async (role, prefix) => {
-    await myRecentlyViewedTool.handler({ classroom: CLASSROOM }, memberCtx(role));
+  ] as const)(
+    'maps %s to rolePrefix %s, with drafts included for staff only',
+    async (role, prefix) => {
+      await myRecentlyViewedTool.handler({ classroom: CLASSROOM }, memberCtx(role));
 
-    expect(mocks.getRecentlyViewedByUser).toHaveBeenCalledWith(
-      expect.objectContaining({ rolePrefix: prefix, includeDrafts: role !== 'STUDENT' })
-    );
-  });
+      expect(mocks.getRecentlyViewedByUser).toHaveBeenCalledWith(
+        expect.objectContaining({ rolePrefix: prefix, includeDrafts: role !== 'STUDENT' })
+      );
+    }
+  );
 
   it('passes an explicit limit through, capped by the schema at 20', async () => {
     await myRecentlyViewedTool.handler({ classroom: CLASSROOM, limit: 3 }, memberCtx('STUDENT'));
@@ -646,7 +688,7 @@ describe('my_recently_viewed', () => {
     expect(payload).toEqual({ count: 0, items: [] });
   });
 
-  it('is open to every classroom role and is not audited — only ever the caller\'s own history', () => {
+  it("is open to every classroom role and is not audited — only ever the caller's own history", () => {
     expect(myRecentlyViewedTool.roles).toEqual(['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT']);
     expect(myRecentlyViewedTool.scope).toBe('read');
   });
@@ -679,6 +721,18 @@ describe('my_recently_edited', () => {
   beforeEach(() => {
     mocks.getRecentlyEditedByUser.mockReset();
     mocks.getRecentlyEditedByUser.mockResolvedValue(seededItems());
+  });
+
+  it('answers an empty list, reading nothing, where the owner turned Recently Viewed off', async () => {
+    const ctx = memberCtx('OWNER');
+    (ctx.classroom as unknown as { classroom: { settings: unknown } }).classroom.settings = {
+      recently_viewed_enabled: false,
+    };
+    const result = parse(
+      (await myRecentlyEditedTool.handler({ classroom: CLASSROOM }, ctx)) as never
+    );
+    expect(result).toEqual({ count: 0, items: [], recently_viewed_enabled: false });
+    expect(mocks.getRecentlyEditedByUser).not.toHaveBeenCalled();
   });
 
   it('derives rolePrefix from ctx, and defaults the limit — no includeDrafts argument at all', async () => {
