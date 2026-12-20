@@ -384,7 +384,7 @@ export default function FormsList() {
                   <td className="px-4 py-3">
                     <Link
                       to={`/${classroomSlug}/forms/${form.slug}/edit`}
-                      className="text-sm font-medium text-gray-900 hover:text-blue-600 dark:text-white dark:hover:text-blue-400"
+                      className="text-sm font-medium text-gray-900 hover:text-primary dark:text-white"
                     >
                       {form.title}
                     </Link>
@@ -425,7 +425,7 @@ export default function FormsList() {
                       </select>
                       <Pill
                         aria-hidden="true"
-                        className="peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500"
+                        className="peer-focus-visible:ring-2 peer-focus-visible:ring-gray-400 dark:peer-focus-visible:ring-neutral-500"
                         hue={STATUS_HUE[form.status]}
                       >
                         {STATUS_LABEL[form.status]}
@@ -442,7 +442,7 @@ export default function FormsList() {
                     <Link
                       to={`/${classroomSlug}/forms/${form.slug}/responses`}
                       title={`Responses to ${form.title}`}
-                      className="text-blue-600 hover:underline dark:text-blue-400"
+                      className="text-primary hover:underline"
                     >
                       {form.responses}
                       {form.responseCap ? (
@@ -466,7 +466,7 @@ export default function FormsList() {
                         to={`/${classroomSlug}/forms/${form.slug}/responses`}
                         title="See the responses collected by this form"
                         aria-label={`Responses to ${form.title}`}
-                        className="text-gray-400 hover:text-blue-600 dark:hover:text-blue-400"
+                        className="text-gray-400 hover:text-primary"
                       >
                         <IconListDetails size={16} />
                       </Link>
@@ -480,7 +480,7 @@ export default function FormsList() {
                           to={`/${classroomSlug}/forms/${form.slug}/teams`}
                           title="Team sets from this form"
                           aria-label={`Teams from ${form.title}`}
-                          className="text-gray-400 hover:text-blue-600 dark:hover:text-blue-400"
+                          className="text-gray-400 hover:text-primary"
                         >
                           <IconUsersGroup size={16} />
                         </Link>
@@ -510,7 +510,7 @@ export default function FormsList() {
                         to={`/${classroomSlug}/forms/${form.slug}/edit`}
                         title="Edit"
                         aria-label={`Edit ${form.title}`}
-                        className="text-gray-400 hover:text-blue-600 dark:hover:text-blue-400"
+                        className="text-gray-400 hover:text-primary"
                       >
                         <IconPencil size={16} />
                       </Link>
@@ -519,7 +519,7 @@ export default function FormsList() {
                         onClick={() => setPendingDelete(form)}
                         title="Delete"
                         aria-label={`Delete ${form.title}`}
-                        className="text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+                        className="cursor-pointer text-gray-400 hover:text-red-600 dark:hover:text-red-400"
                       >
                         <IconTrash size={16} />
                       </button>

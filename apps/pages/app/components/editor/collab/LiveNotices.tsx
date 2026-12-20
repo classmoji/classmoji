@@ -44,9 +44,7 @@ function Bar({
         viewportTracking ? '' : isEmbedded ? 'top-3' : 'top-14'
       }`}
       style={
-        viewportTracking
-          ? { top: 'calc(var(--embed-viewport-top, 0px) + 0.75rem)' }
-          : undefined
+        viewportTracking ? { top: 'calc(var(--embed-viewport-top, 0px) + 0.75rem)' } : undefined
       }
     >
       <div className="flex max-w-xl flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-white p-4 shadow-lg ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
@@ -229,7 +227,7 @@ export function LeaveLiveDialog({
             type="button"
             onClick={onStay}
             autoFocus
-            className="rounded px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600"
+            className="rounded px-3 py-1.5 text-sm font-medium text-white bg-primary-600 hover:bg-primary-700"
           >
             Stay
           </button>

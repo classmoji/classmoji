@@ -47,7 +47,7 @@ export function IdentityBar({
   currentPageTitle,
 }: IdentityBarProps) {
   return (
-    <header className="border-b border-stone-200 dark:border-neutral-800 bg-white/90 dark:bg-[#191919]/90">
+    <header className="border-b border-stone-200 dark:border-neutral-800 bg-white/90 dark:bg-page-surface/90">
       <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
         <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm">
           <Link

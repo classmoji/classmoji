@@ -286,8 +286,7 @@ describe('the live chat', () => {
 
     await render([q1, ...answered(1), ...answered(2)]);
     expect(counter()?.textContent).toBe('Answer 3 of 3 · last');
-    expect(counter()?.className).toContain('text-amber-600');
-    expect(counter()?.className).toContain('dark:text-amber-400');
+    expect(counter()?.className).toContain('text-amber-ink');
     expect(placeholder()).toBe(ANSWER_PLACEHOLDER.last);
 
     await render([q1, ...answered(1), ...answered(2), ...answered(3)]);

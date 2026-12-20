@@ -109,7 +109,7 @@ const StepBasicInfo = ({
                         <Avatar src={org.avatar_url} size={20} />
                         <span>{org.login}</span>
                         {org.classrooms.length > 0 && (
-                          <span className="text-gray-400">
+                          <span className="text-ink-3">
                             ({org.classrooms.length} classroom
                             {org.classrooms.length !== 1 ? 's' : ''})
                           </span>
@@ -162,7 +162,7 @@ const StepBasicInfo = ({
 
         {(slugPreview || slugOverride) && (
           <div>
-            <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+            <div className="flex items-center gap-2 text-sm text-ink-2">
               <span>Slug:</span>
               {editingSlug ? (
                 <Controller
@@ -197,7 +197,7 @@ const StepBasicInfo = ({
                   <button
                     type="button"
                     onClick={() => setEditingSlug(true)}
-                    className="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                    className="text-xs text-ink-3 hover:text-ink-1"
                     aria-label="Edit slug"
                   >
                     <EditOutlined /> edit
@@ -245,7 +245,7 @@ const StepBasicInfo = ({
             to derive from. */}
         {(slugPreview || slugOverride) && selectedOrgLogin && (
           <div>
-            <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300 flex-wrap">
+            <div className="flex items-center gap-2 text-sm text-ink-2 flex-wrap">
               <span>Content repo:</span>
               {editingContentRepo ? (
                 <Controller
@@ -281,16 +281,14 @@ const StepBasicInfo = ({
                 />
               ) : (
                 <>
-                  <code className="bg-stone-100 dark:bg-neutral-800 px-2 py-1 rounded">
-                    <span className="text-gray-500 dark:text-gray-400">{selectedOrgLogin}/</span>
-                    <span className="font-semibold text-gray-900 dark:text-gray-100">
-                      {effectiveContentRepo}
-                    </span>
+                  <code className="bg-page-over px-2 py-1 rounded">
+                    <span className="text-ink-3">{selectedOrgLogin}/</span>
+                    <span className="font-semibold text-ink-0">{effectiveContentRepo}</span>
                   </code>
                   <button
                     type="button"
                     onClick={() => setEditingContentRepo(true)}
-                    className="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+                    className="text-xs text-ink-3 hover:text-ink-1"
                     aria-label="Edit content repo name"
                   >
                     <EditOutlined /> edit
@@ -298,7 +296,7 @@ const StepBasicInfo = ({
                 </>
               )}
             </div>
-            <div className="mt-1 text-xs text-gray-400 dark:text-gray-500">
+            <div className="mt-1 text-xs text-ink-3">
               The Github repository that will store this classroom&rsquo;s pages &amp; slides
               content. It must not already exist.
             </div>

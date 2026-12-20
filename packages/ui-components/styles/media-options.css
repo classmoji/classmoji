@@ -10,7 +10,7 @@
 
 .cm-media-options {
   --cmo-line: var(--line, #dfe4ee);
-  --cmo-hover: var(--nav-hover, #eef1f8);
+  --cmo-hover: var(--nav-hover, #f7f9fd);
   --cmo-ink: var(--ink-0, #14151a);
   --cmo-muted: var(--ink-3, #6d707b);
   --cmo-accent: var(--accent, #21883d);
@@ -25,7 +25,7 @@
 
 :where(.dark, [data-theme='dark']) .cm-media-options {
   --cmo-line: var(--line, #262a38);
-  --cmo-hover: var(--nav-hover, #1f2333);
+  --cmo-hover: var(--nav-hover, #1e2232);
   --cmo-ink: var(--ink-0, #f1f2f6);
   --cmo-muted: var(--ink-3, #9398a6);
   --cmo-accent: var(--accent, #4fb36a);

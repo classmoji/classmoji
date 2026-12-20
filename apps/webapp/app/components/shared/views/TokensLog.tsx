@@ -271,9 +271,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       key: 'assignment',
       width: columnWidths.assignment,
       render: (_: unknown, record: TokenTransaction) =>
-        transactionAssignmentTitle(record) ?? (
-          <span className="text-gray-400 dark:text-gray-500">—</span>
-        ),
+        transactionAssignmentTitle(record) ?? <span className="text-ink-3">—</span>,
     },
     {
       title: 'Note',
@@ -319,7 +317,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
         rowKey={record => (record as unknown as Record<string, string>).id}
         locale={{
           emptyText: (
-            <div className="text-center py-12 text-gray-500">
+            <div className="text-center py-12 text-ink-3">
               <div className="font-medium">No Extension Token activity yet</div>
               <div className="text-sm">
                 Activity will appear here once students receive or spend Extension Tokens

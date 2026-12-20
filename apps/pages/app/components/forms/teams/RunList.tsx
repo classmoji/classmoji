@@ -45,7 +45,7 @@ function runStatusLine(run: RunListItemView): string {
 }
 
 function statusTone(run: RunListItemView): string {
-  if (isRunActive(run.status)) return 'text-blue-700 dark:text-blue-300';
+  if (isRunActive(run.status)) return 'text-[var(--indigo-ink)]';
   if (run.status === 'SOLVED') return 'text-gray-500 dark:text-gray-400';
   return 'text-rose-700 dark:text-rose-300';
 }

@@ -19,13 +19,19 @@
 
 /* Notion-inspired design tokens */
 :root {
-  /* Colors - Light Mode */
-  --color-bg-default: #ffffff;
-  --color-bg-subtle: #f7f7f5;
-  --color-border-default: rgba(0, 0, 0, 0.06);
-  --color-border-medium: rgba(0, 0, 0, 0.12);
-  --color-text-default: #37352f;
-  --color-text-subtle: rgba(55, 53, 47, 0.65);
+  /* Colors: alias the shared ink/line/panel scale (packages/ui-components/styles/tokens.css),
+     copied under its own names in blocknote-overrides.css, rather than hand-duplicating its
+     values a second time here. Each already switches mode along with its own copy, so no
+     separate dark override is needed below. There was a --color-bg-default here too, for the
+     same "blend into the page" background page-reader.css/page-sections.css's own elements
+     want -- the same role --page-surface (also blocknote-overrides.css) already serves for the
+     chrome below, so it was retired in favour of --color-page-surface (the @theme block, below)
+     rather than kept as a second name for one thing. */
+  --color-bg-subtle: var(--panel-tint);
+  --color-border-default: var(--line);
+  --color-border-medium: var(--line-strong);
+  --color-text-default: var(--ink-0);
+  --color-text-subtle: var(--ink-3);
 
   /* Shadows - Layered, subtle */
   --shadow-sm: 0 1px 1px rgba(0, 0, 0, 0.03), 0 1px 2px rgba(0, 0, 0, 0.04);
@@ -44,6 +50,17 @@
   --radius-sm: 3px;
   --radius-md: 4px;
   --radius-lg: 8px;
+
+  /* The shared indigo hue (packages/ui-components/styles/tokens.css:
+     --indigo-bg/-bord/-ink), hand-copied under its own names for the same
+     reason as --color-bg-subtle and friends above (Service Isolation: this
+     app cannot import that package). Used for an informational callout or
+     an in-progress/active indicator in the Forms teams-matching UI, in
+     place of a stray literal blue -- never hand-type the oklch() values
+     below a second time at a call site; reference these instead. */
+  --indigo-bg: oklch(96.49% 0.017 286.1);
+  --indigo-bord: oklch(82.79% 0.089 285);
+  --indigo-ink: oklch(45.7% 0.24 277.023);
 
   /* Alert Colors - Muted palette */
   --alert-info-bg: #e7f3ff;
@@ -69,13 +86,9 @@
 }
 
 .dark {
-  /* Colors - Dark Mode */
-  --color-bg-default: #191919;
-  --color-bg-subtle: #252525;
-  --color-border-default: rgba(255, 255, 255, 0.06);
-  --color-border-medium: rgba(255, 255, 255, 0.12);
-  --color-text-default: rgba(255, 255, 255, 0.9);
-  --color-text-subtle: rgba(255, 255, 255, 0.5);
+  --indigo-bg: oklch(67.3% 0.182 276.935 / 13%);
+  --indigo-bord: oklch(67.3% 0.182 276.935 / 45%);
+  --indigo-ink: oklch(78.5% 0.115 274.713);
 
   /* Alert Colors - Dark Mode */
   --alert-info-bg: #203855;
@@ -115,6 +128,14 @@
   --radius-md: 4px;
   --radius-lg: 8px;
 
+  /* The page surface (--page-surface, blocknote-overrides.css), exposed as
+     a utility for anything that means to blend into the page: the chrome
+     (page/editor backgrounds, a ring), and the reader's own elements that
+     want the same look (page-reader.css/page-sections.css's `var()` calls
+     -- a nav-grid item's hover, a checklist box's fill, a locked section's
+     stage, the hold-to-unlock button, a badge). One name, not two. */
+  --color-page-surface: var(--page-surface);
+
   /* Primary color palette (matching webapp) */
   --color-primary: #21883d;
   --color-primary-50: #e6f4ea;
@@ -149,14 +170,14 @@ body {
 
 /* Dark-mode page surface (editor, ?embed viewer, and class sites alike).
  *
- * Every document here renders <body class="bg-white dark:bg-[#191919]"> with NO
+ * Every document here renders <body class="bg-white dark:bg-page-surface"> with NO
  * data-mantine-color-scheme on <html>/<body> (the App document sets the scheme
  * on an inner MantineProvider/BlockNote wrapper, not the root; SiteDocument has
  * no provider at all). Mantine's reset is an UNLAYERED rule --
  * body { background: var(--mantine-color-body); color: var(--mantine-color-text) }
  * -- so with those vars undefined at body scope the declaration is
  * invalid-at-computed-value and the body paints the browser's white canvas.
- * Being unlayered, it also beats Tailwind's dark:bg-[#191919], which is emitted
+ * Being unlayered, it also beats Tailwind's dark:bg-page-surface, which is emitted
  * inside @layer utilities (unlayered always wins over any cascade layer). The
  * net is a white page in dark mode with the dark content card floating on it.
  *
@@ -177,7 +198,7 @@ html.dark {
 }
 
 html.dark body {
-  background-color: #191919;
+  background-color: var(--page-surface);
   color: var(--mantine-color-dark-0);
   --mantine-color-body: var(--mantine-color-dark-7);
   --mantine-color-text: var(--mantine-color-dark-0);
@@ -447,7 +468,7 @@ html[data-cover-host] .bn-container {
   --po-line: #dfe4ee;
   --po-ink-0: #14151a;
   --po-ink-2: #5b5f69;
-  --po-hover: #eef1f8;
+  --po-hover: #f7f9fd;
   --po-bar: rgba(10, 10, 10, 0.15); /* a step darker than the scrollbar thumb (0.08) */
   --po-bar-active: #8f97a9; /* a step darker than --line-strong */
 }
@@ -456,7 +477,7 @@ html[data-cover-host] .bn-container {
   --po-line: #262a38;
   --po-ink-0: #f1f2f6;
   --po-ink-2: #a4a9b8;
-  --po-hover: #1f2333;
+  --po-hover: #1e2232;
   --po-bar: rgba(255, 255, 255, 0.22);
   --po-bar-active: #5d637b;
 }

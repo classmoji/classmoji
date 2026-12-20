@@ -1,4 +1,26 @@
-import { BRAND, BRAND_LIGHT, BRAND_BG, PRIMARY, PRIMARY_600 } from './theme.ts';
+/**
+ * Brand/primary seed, mirroring tokens.css's --accent (#21883d — the same
+ * hex in both light and dark mode, so defined once here; antdDark.ts
+ * imports these rather than redefining them, the same cross-file pattern
+ * ANTD_V5_BOX_SHADOW_TERTIARY below already uses). Literal, not
+ * var(--accent): colorPrimary/colorSuccess are two of the "status/seed
+ * colors" antd always runs through its own color-ramp derivation (see the
+ * colorLink comment below) — a var() string there fails silently and
+ * renders near-black, confirmed live. Guarded against tokens.css drift by
+ * antdSeedColors.test.ts, the same as colorWarning/colorError/colorInfo
+ * below. BRAND_LIGHT/BRAND_BG collapse to the same flat value as PRIMARY
+ * today (there's no real tint ramp behind the names) — unchanged here, a
+ * separate design question from this consolidation.
+ */
+export const PRIMARY = '#21883d'; // --accent
+export const BRAND = PRIMARY;
+export const BRAND_LIGHT = PRIMARY;
+export const BRAND_BG = PRIMARY;
+// Button's `algorithm: true` derives --ant-color-primary-hover/-active
+// straight from colorPrimary with antd's own lighten/darken, ignoring this
+// key entirely (confirmed live below) — kept only for parity with PRIMARY
+// above, not load-bearing.
+export const PRIMARY_600 = PRIMARY;
 
 // Keep in sync with --font-sans in styles/tailwind.css & global.css. Ant Design
 // components don't inherit the body font; without this token they fall back to
@@ -41,17 +63,32 @@ const theme = {
     // body ink (--ink-0). The previous gray-700 (#374151) made the main section
     // read washed-out/gray. antd derives colorText at ~88% opacity, so rendered
     // body text lands around ink-1 rather than pure black.
-    colorTextBase: '#14151a',
+    colorTextBase: 'var(--ink-0)',
     colorBgSolidActive: BRAND,
     // Links read as ink, not as the brand green. antd derives colorLink from
     // colorPrimary, which paints every <a>, Typography.Link and
     // `Button type="link"` green — including plain text that only happens to be
     // a link. Green stays for what it means: primary actions.
+    // colorLink and colorWarning/-Error/-Info stay literal, not var(--token):
+    // confirmed live (getComputedStyle on --ant-color-link/-warning/-error/
+    // -info) that antd always runs these five through its own color-ramp
+    // derivation, even with no `algorithm` flag set — a var() string fails
+    // that math silently and renders near-black (#030303). Every other
+    // token/component override in this file passed the same live check fine.
     colorLink: '#2b2d35', // --ink-1
     colorLinkHover: '#14151a', // --ink-0
     colorLinkActive: '#14151a',
     fontFamily: FONT_SANS,
     boxShadowTertiary: ANTD_V5_BOX_SHADOW_TERTIARY,
+    // Mapped onto the hue system's own documented roles (DESIGN.md: Amber =
+    // warning, Rose/--danger = danger/error, Indigo = informational), not
+    // antd's stock defaults, so Badge/Alert/Result/etc. read consistently
+    // with the rest of the app. Literal hex, not var(--amber-ink) etc. (see
+    // comment above colorLink) — resolved live from each token's current
+    // value; --danger is already the same literal in both modes.
+    colorWarning: '#ca3500', // --amber-ink, light
+    colorError: '#ff4d4f', // --danger
+    colorInfo: '#432dd7', // --indigo-ink, light
   },
   components: {
     Button: {
@@ -60,8 +97,8 @@ const theme = {
       // overrides below, so Button's link colour comes from its own
       // colorPrimary — green — and ignores the global colorLink. Set it here
       // too, or `type="link"` stays green whatever the token says.
-      colorLink: '#2b2d35',
-      colorLinkHover: '#14151a',
+      colorLink: '#2b2d35', // --ink-1 (literal: see token.colorLink above)
+      colorLinkHover: '#14151a', // --ink-0
       colorLinkActive: '#14151a',
       // Primary button styling (green background, white text)
       colorPrimary: PRIMARY,
@@ -71,23 +108,25 @@ const theme = {
       // value, flat PRIMARY_600 or not) — the real fix is antd.css's CSS
       // variable override below, not a token here.
       colorPrimaryHover: PRIMARY_600,
-      colorTextLightSolid: '#ffffff',
+      colorTextLightSolid: 'var(--btn-primary-text)',
       // Default button styling. White rather than a gray tint — clashed
       // with the page's own background (see .btn's --btn-bg in
       // packages/ui-components/styles/tokens.css, kept in sync with this).
-      defaultBg: '#ffffff',
-      defaultColor: '#000000',
-      defaultBorderColor: '#D2D9E0',
+      defaultBg: 'var(--btn-bg)',
+      defaultColor: 'var(--btn-text)',
+      defaultBorderColor: 'var(--btn-border)',
       // Remove box shadow
       primaryShadow: 'none',
       defaultShadow: 'none',
       dangerShadow: 'none',
     },
     Table: {
-      headerBg: '#ffffff',
+      headerBg: 'var(--panel)',
       rowSelectedBg: BRAND_BG,
       rowSelectedHoverBg: BRAND_LIGHT,
-      rowHoverBg: '#fafafa',
+      // Close to --bg-page (#fafaf9), not byte-identical — a one-unit,
+      // invisible rounding difference, the closest real token.
+      rowHoverBg: 'var(--bg-page)',
     },
     Tabs: {
       inkBarColor: PRIMARY,
@@ -100,23 +139,24 @@ const theme = {
     },
     Tag: {
       // antd 6 derives the default Tag fill from colorFillTertiary (#f6f6f6);
-      // antd 5's was #fafafa.
-      defaultBg: '#fafafa',
+      // antd 5's was #fafafa. Close to --bg-page, not byte-identical — see
+      // Table.rowHoverBg above.
+      defaultBg: 'var(--bg-page)',
     },
     Select: {
-      optionSelectedBg: '#f3f4f6',
-      optionActiveBg: '#f9fafb',
+      optionSelectedBg: 'var(--cm-antd-gray-100)',
+      optionActiveBg: 'var(--cm-antd-gray-50)',
       // antd 6 paints a selected option under the pointer with this token
       // (antd 5 kept optionSelectedBg there).
-      controlItemBgActiveHover: '#f3f4f6',
+      controlItemBgActiveHover: 'var(--cm-antd-gray-100)',
       optionSelectedFontWeight: 600,
     },
     // antd 6 rings a keyboard-focused borderless control and a focused clear
     // (×) button, which antd 5 did not. Kept on purpose: they are keyboard
     // focus indicators (no lineWidthFocus pin here).
     Input: {
-      hoverBorderColor: '#d1d5db',
-      activeBorderColor: '#9ca3af',
+      hoverBorderColor: 'var(--cm-antd-gray-300)',
+      activeBorderColor: 'var(--cm-antd-gray-400)',
       activeShadow: 'none',
     },
     // Space.Addon, antd 6's replacement for input addons: antd 5's 11px
@@ -130,8 +170,8 @@ const theme = {
     FloatButton: {
       colorPrimary: BRAND,
       colorBgElevated: BRAND,
-      colorText: '#000000',
-      colorTextLightSolid: '#000000',
+      colorText: 'var(--btn-text)',
+      colorTextLightSolid: 'var(--btn-text)',
     },
   },
 };

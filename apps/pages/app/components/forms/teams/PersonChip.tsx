@@ -34,7 +34,7 @@ export function PersonChip({ member, grouped = true, selected, onSelect }: Perso
       onClick={() => onSelect(member.user_id)}
       className={`mb-1 mr-1 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-sm ${
         selected
-          ? 'border-blue-500 bg-blue-50 text-gray-900 dark:border-blue-400 dark:bg-blue-950 dark:text-white'
+          ? 'border-gray-400 bg-gray-100 text-gray-900 dark:border-neutral-500 dark:bg-gray-800 dark:text-white'
           : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:border-gray-600 dark:hover:bg-gray-800'
       }`}
     >

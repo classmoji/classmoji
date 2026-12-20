@@ -1,6 +1,7 @@
 import { IconAlertTriangle, IconCheck, IconCircleX } from '@tabler/icons-react';
 
 import { CHECK_LEVEL_LABELS, listJoin, SETUP_ROW_IDS, TEAMS_LABELS } from './teamsView.ts';
+import { HIGHLIGHT_RING_CLASS } from './teamsStyles.ts';
 import type { CheckLine } from './types.ts';
 
 /**
@@ -75,7 +76,7 @@ export function ChecksList({ checks, onCheckAgain, busy = false }: ChecksListPro
     <section
       id={SETUP_ROW_IDS.checks}
       aria-labelledby="checks-heading"
-      className="scroll-mt-24 rounded-xl border border-gray-200 bg-white p-4 data-[highlight=true]:ring-2 data-[highlight=true]:ring-blue-500 dark:border-gray-700 dark:bg-gray-900 dark:data-[highlight=true]:ring-blue-400"
+      className={`scroll-mt-24 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900 ${HIGHLIGHT_RING_CLASS}`}
     >
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 id="checks-heading" className="text-sm font-semibold text-gray-900 dark:text-white">

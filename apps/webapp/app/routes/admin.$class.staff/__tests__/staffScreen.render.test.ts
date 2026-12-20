@@ -347,15 +347,16 @@ describe('UngradedChoice — what happens to ungraded submissions', () => {
     expect(html).toMatch(/value="reassign"[^>]*disabled|disabled[^>]*value="reassign"/);
   });
 
-  it('carries dark-mode variants on its text', () => {
+  it('uses dark-mode-aware ink tokens on its text, not literal grays', () => {
     const html = renderChoice();
-    expect(html).toContain('dark:text-gray-100');
-    expect(html).toContain('dark:text-gray-400');
+    expect(html).toContain('text-ink-0');
+    expect(html).toContain('text-ink-3');
+    expect(html).not.toMatch(/text-gray-\d/);
   });
 
   it('sets the graded-submissions note apart from the choices', () => {
     expect(renderChoice()).toMatch(
-      /<p class="mt-2 [^"]*dark:text-gray-400">Graded submissions keep their grader\./
+      /<p class="mt-2 [^"]*text-ink-3">Graded submissions keep their grader\./
     );
   });
 });

@@ -195,7 +195,7 @@ const StudentModuleCard = ({
                           {...rowProps}
                           className={`${ASSIGNMENT_GRID} ${LIST_ROW_SHELL_CLASS} ${hover}`}
                         >
-                          <RowIcon size={18} className="text-gray-400" />
+                          <RowIcon size={18} className="text-ink-3" />
                           <span className="min-w-0 truncate text-ink-1">
                             <span className="font-semibold">{label}: </span>
                             {node.name}
@@ -212,7 +212,7 @@ const StudentModuleCard = ({
                           {...rowProps}
                           className={`flex items-center gap-3 ${LIST_ROW_SHELL_CLASS} ${hover}`}
                         >
-                          <RowIcon size={18} className="text-gray-400 shrink-0" />
+                          <RowIcon size={18} className="text-ink-3 shrink-0" />
                           <span className="min-w-0 flex-1 truncate text-ink-1">
                             <span className="font-semibold">{label}: </span>
                             {node.name}

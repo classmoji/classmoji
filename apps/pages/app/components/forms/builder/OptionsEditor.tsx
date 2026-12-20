@@ -102,7 +102,7 @@ export default function OptionsEditor({
               onClick={() => remove(option.id)}
               disabled={options.length <= minimum}
               aria-label="Remove option"
-              className="mt-1.5 text-gray-400 hover:text-red-600 disabled:opacity-30 dark:hover:text-red-400"
+              className="mt-1.5 cursor-pointer text-gray-400 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-30 dark:hover:text-red-400"
             >
               <IconTrash size={15} />
             </button>
@@ -114,7 +114,7 @@ export default function OptionsEditor({
         type="button"
         onClick={() => onChange([...options, makeOption(`Option ${options.length + 1}`)])}
         disabled={options.length >= maximum}
-        className="mt-2 flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline disabled:opacity-40 dark:text-blue-400"
+        className="mt-2 flex cursor-pointer items-center gap-1 text-xs font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-40"
       >
         <IconPlus size={13} /> Add option
       </button>

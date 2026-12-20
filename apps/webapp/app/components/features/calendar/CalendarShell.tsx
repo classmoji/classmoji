@@ -79,11 +79,11 @@ interface CalendarShellProps {
 }
 
 const navButtonClass =
-  'p-1.5 rounded-full text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100 hover:bg-nav-hover transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent';
+  'p-1.5 rounded-full text-ink-3 hover:text-ink-0 hover:bg-nav-hover transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent';
 
 const toggleButtonClass = (isActive: boolean) =>
   `px-3.5 py-1 text-xs font-medium rounded-full transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent ${
-    isActive ? 'bg-white dark:bg-neutral-700 text-ink-0 shadow-sm' : 'text-ink-3'
+    isActive ? 'bg-panel text-ink-0 shadow-sm' : 'text-ink-3'
   }`;
 
 const CalendarShell = ({
@@ -107,7 +107,7 @@ const CalendarShell = ({
         <button
           type="button"
           onClick={onToday}
-          className="px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300 rounded-full hover:bg-nav-hover transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
+          className="px-2.5 py-1 text-xs font-medium text-ink-2 rounded-full hover:bg-nav-hover transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
         >
           Today
         </button>

@@ -216,11 +216,11 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
             {repository.assignments.map(assignment => (
               <div
                 key={assignment.id}
-                className="flex items-center justify-between p-2 bg-gray-50 dark:bg-neutral-800 rounded-lg"
+                className="flex items-center justify-between p-2 bg-page-over rounded-lg"
               >
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-sm truncate">{assignment.studentName}</p>
-                  <p className="text-xs text-gray-500 truncate">{assignment.assignmentTitle}</p>
+                  <p className="text-xs text-ink-3 truncate">{assignment.assignmentTitle}</p>
                 </div>
                 <div className="flex items-center gap-2 ml-2">
                   {assignment.isGraded ? (
@@ -280,11 +280,11 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
                 name={staffMember.name}
                 login={staffMember.login}
                 size={64}
-                ringClassName="ring-2 ring-gray-200 dark:ring-neutral-700"
+                ringClassName="ring-2 ring-line"
               />
               <div>
                 <h3 className="text-lg font-semibold">{staffMember.name}</h3>
-                <p className="text-gray-500">@{staffMember.login}</p>
+                <p className="text-ink-3">@{staffMember.login}</p>
                 <div className="flex gap-2 mt-2">
                   <RolePill
                     role={membership.role === 'TEACHER' ? 'TEACHER' : 'ASSISTANT'}
@@ -317,7 +317,7 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
           <StatsCard title="Total Assigned">{stats.total}</StatsCard>
           <StatsCard title="Completed">{stats.completed}</StatsCard>
           <Card className="text-center">
-            <p className="text-sm text-gray-500 mb-2">Progress</p>
+            <p className="text-sm text-ink-3 mb-2">Progress</p>
             <Progress
               type="circle"
               percent={Math.round(stats.progress)}

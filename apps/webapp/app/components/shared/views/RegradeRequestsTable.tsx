@@ -199,9 +199,7 @@ const RegradeRequestsTable = ({
       width: columnWidths.student_count,
       align: 'center' as const,
       render: (student: RegradeRequestRowData['student']) => (
-        <span className="font-semibold text-gray-700 dark:text-gray-300">
-          {student._count.regrade_requests}
-        </span>
+        <span className="font-semibold text-ink-1">{student._count.regrade_requests}</span>
       ),
     },
     {
@@ -213,7 +211,7 @@ const RegradeRequestsTable = ({
         const TypeIcon = meta.icon;
         return (
           <div className="flex items-center gap-2 min-w-0">
-            <TypeIcon size={18} className="text-gray-400 shrink-0" title={meta.label} />
+            <TypeIcon size={18} className="text-ink-3 shrink-0" title={meta.label} />
             <span className="truncate font-medium text-ink-1">
               {request.quiz
                 ? quizRequestLabel(request.quiz)
@@ -260,7 +258,7 @@ const RegradeRequestsTable = ({
                 <Emoji emoji={request.quiz.resolvedEmoji} fontSize={18} className="block" />
               </div>
             ) : (
-              <span className="text-gray-400 dark:text-gray-500">—</span>
+              <span className="text-ink-3">—</span>
             )}
           </div>
         ) : (
@@ -285,7 +283,7 @@ const RegradeRequestsTable = ({
             {previousGrade[0] ? (
               <Emoji emoji={previousGrade[0]} size="lg" />
             ) : (
-              <span className="text-gray-400 dark:text-gray-500">—</span>
+              <span className="text-ink-3">—</span>
             )}
           </div>
         ) : (
@@ -308,19 +306,19 @@ const RegradeRequestsTable = ({
           .filter(Boolean)
           .join(' · ');
         return (
-          <div className="text-gray-700 dark:text-gray-300 max-w-md">
+          <div className="text-ink-1 max-w-md">
             {comment ? (
               <div className={isStudent ? 'whitespace-pre-wrap break-words' : 'truncate'}>
                 {comment}
               </div>
             ) : (
-              <span className="text-gray-400 italic">No comment</span>
+              <span className="text-ink-3 italic">No comment</span>
             )}
             {/* The staff reply, for the student who asked. */}
             {isStudent && request.status !== 'IN_REVIEW' && request.grader_comment && (
               <div
                 data-testid="regrade-staff-reply"
-                className="mt-1.5 pl-2.5 border-l-2 border-stone-200 dark:border-neutral-700"
+                className="mt-1.5 pl-2.5 border-l-2 border-line"
               >
                 {replyMeta && <div className="text-xs text-ink-3">{replyMeta}</div>}
                 <div className="text-ink-1 whitespace-pre-wrap break-words">
@@ -457,7 +455,7 @@ const RegradeRequestsTable = ({
             }}
             locale={{
               emptyText: (
-                <div className="text-center py-12 text-gray-500">
+                <div className="text-center py-12 text-ink-3">
                   <div className="font-medium">No regrade/resubmit requests yet</div>
                   <div className="text-sm">
                     {isStudent

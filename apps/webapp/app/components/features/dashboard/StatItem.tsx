@@ -105,9 +105,8 @@ export const RingChart = ({
         cy={size / 2}
         r={r}
         fill="none"
-        stroke="#F1F0EC"
+        stroke="var(--bar-track)"
         strokeWidth={stroke}
-        className="dark:stroke-gray-800"
       />
       <motion.circle
         cx={size / 2}

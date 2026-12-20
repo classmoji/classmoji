@@ -640,7 +640,7 @@ export default function FormVerify() {
             <button
               type="button"
               onClick={() => setEditing(false)}
-              className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+              className="cursor-pointer text-xs font-medium text-primary hover:underline"
             >
               Cancel
             </button>

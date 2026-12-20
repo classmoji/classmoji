@@ -43,17 +43,13 @@ const HealthCheck = ({ row }: { row: InstanceRow }) => {
       {health ? (
         <div className="text-[11px] text-right max-w-[22rem]">
           {!health.reachable ? (
-            <span className="text-red-600 dark:text-red-400">
-              Unreachable: {health.error ?? 'unknown error'}
-            </span>
+            <span className="text-danger">Unreachable: {health.error ?? 'unknown error'}</span>
           ) : health.error ? (
-            <span className="text-red-600 dark:text-red-400">{health.error}</span>
+            <span className="text-danger">{health.error}</span>
           ) : (
             <span
               className={
-                health.missingHooks + health.failingHooks > 0
-                  ? 'text-amber-700 dark:text-amber-400'
-                  : 'text-ink-3'
+                health.missingHooks + health.failingHooks > 0 ? 'text-amber-ink' : 'text-ink-3'
               }
             >
               Reachable · {health.projectsChecked} repositories checked · {health.missingHooks}{' '}
@@ -135,7 +131,7 @@ const InstanceActions = ({ row }: { row: InstanceRow }) => {
       ) : null}
       {creds.data?.ok ? <span className="text-[11px] text-ink-3">Credentials replaced</span> : null}
       {error ? (
-        <span role="alert" className="text-[11px] text-red-600 dark:text-red-400">
+        <span role="alert" className="text-[11px] text-danger">
           {error}
         </span>
       ) : null}
@@ -144,7 +140,7 @@ const InstanceActions = ({ row }: { row: InstanceRow }) => {
 };
 
 const Signal = ({ ok, children }: { ok: boolean; children: React.ReactNode }) => (
-  <li className={ok ? 'text-ink-2' : 'text-amber-700 dark:text-amber-400'}>
+  <li className={ok ? 'text-ink-2' : 'text-amber-ink'}>
     {ok ? '✓' : '!'} {children}
   </li>
 );
@@ -223,7 +219,7 @@ const PendingRequest = ({ row }: { row: InstanceRow }) => {
           </button>
         </decide.Form>
         {decide.data?.error ? (
-          <span role="alert" className="text-[11px] text-red-600 dark:text-red-400">
+          <span role="alert" className="text-[11px] text-danger">
             {decide.data.error}
           </span>
         ) : null}

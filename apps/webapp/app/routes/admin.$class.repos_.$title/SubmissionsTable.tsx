@@ -390,11 +390,12 @@ const SubmissionsTable = ({
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 min-w-0"
+              important
             >
               {web.isGitLab ? (
                 <GitlabLogo size={14} className="shrink-0" />
               ) : (
-                <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
+                <IconBrandGithub size={14} className="shrink-0 text-ink-0" />
               )}
               <span className="truncate">{repo.name}</span>
             </TextLink>
@@ -821,7 +822,7 @@ const SubmissionsTable = ({
         pagination={{ pageSize: 100, hideOnSinglePage: true }}
         locale={{
           emptyText: (
-            <div className="text-center py-12 text-gray-500">
+            <div className="text-center py-12 text-ink-3">
               <div className="font-medium">No student {web.terms.repos} yet</div>
               <div className="text-sm">Publish the {web.terms.repo} to create one per student.</div>
             </div>

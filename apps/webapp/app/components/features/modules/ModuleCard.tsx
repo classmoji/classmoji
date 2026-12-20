@@ -155,7 +155,7 @@ const DragHandle = ({
     {...props}
     role="presentation"
     title={props ? label : undefined}
-    className={`shrink-0 text-gray-300 dark:text-neutral-600 transition-opacity opacity-0 ${
+    className={`shrink-0 text-ink-ghost transition-opacity opacity-0 ${
       props ? `cursor-grab active:cursor-grabbing ${reveal}` : ''
     }`}
   >
@@ -226,7 +226,7 @@ const ItemRow = ({
       onClick={onOpen}
       className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
     >
-      <RowIcon size={18} className="text-gray-400 shrink-0" />
+      <RowIcon size={18} className="text-ink-3 shrink-0" />
       <span className="min-w-0 flex-1 truncate text-ink-1">
         <span className="font-semibold mr-2">{kind}:</span>
         {title}

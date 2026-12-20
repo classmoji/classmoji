@@ -146,10 +146,10 @@ const StepImportModules = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between p-4 bg-gray-50 dark:bg-neutral-800 rounded-lg">
+      <div className="flex items-center justify-between p-4 bg-page-over rounded-lg">
         <div>
           <div className="font-medium">Import from existing classroom</div>
-          <div className="text-sm text-gray-500">
+          <div className="text-sm text-ink-3">
             Copy repositories and assignments from another classroom you own or teach
           </div>
         </div>
@@ -186,7 +186,7 @@ const StepImportModules = ({
                           />
                         )}
                         <span>{classroom.name}</span>
-                        <span className="text-gray-400 ml-auto">
+                        <span className="text-ink-3 ml-auto">
                           {classroom.repositories?.length || 0} repositories
                         </span>
                       </div>
@@ -200,7 +200,7 @@ const StepImportModules = ({
               )}
 
               {sourceClassroomId && (
-                <div className="p-4 border border-gray-200 dark:border-neutral-700 rounded-lg">
+                <div className="p-4 border border-line rounded-lg">
                   <div className="flex items-center justify-between mb-3">
                     <span className="font-medium">Repositories to Import</span>
                     <Button
@@ -233,7 +233,7 @@ const StepImportModules = ({
                     </div>
                   ) : (
                     <>
-                      <div className="text-gray-500 text-sm">
+                      <div className="text-ink-3 text-sm">
                         No repositories selected.{' '}
                         <TextLink onClick={() => setDrawerOpen(true)}>Select repositories</TextLink>
                       </div>
@@ -243,7 +243,7 @@ const StepImportModules = ({
                   )}
 
                   {selectedModules.size > 0 && (
-                    <div className="mt-3 text-xs text-gray-500">
+                    <div className="mt-3 text-xs text-ink-3">
                       Deadlines will be removed.{' '}
                       {quizzesOffered ? 'Repositories and quizzes' : 'Repositories'} will start
                       unpublished.
@@ -253,9 +253,9 @@ const StepImportModules = ({
               )}
 
               {sourceClassroomId && (
-                <div className="p-4 border border-gray-200 dark:border-neutral-700 rounded-lg">
+                <div className="p-4 border border-line rounded-lg">
                   <div className="font-medium mb-1">Also copy</div>
-                  <div className="text-sm text-gray-500 mb-3">
+                  <div className="text-sm text-ink-3 mb-3">
                     Settings and content to bring over from{' '}
                     {sourceClassroom?.name ?? 'the source classroom'}. Pages, slide decks, forms and
                     modules arrive as drafts.
@@ -369,12 +369,10 @@ const StepImportModules = ({
                           <span className="text-sm">
                             {row.label}
                             {row.count !== undefined && (
-                              <span className="text-gray-400"> ({row.count})</span>
+                              <span className="text-ink-3"> ({row.count})</span>
                             )}
                           </span>
-                          {row.sublabel && (
-                            <div className="text-xs text-gray-500">{row.sublabel}</div>
-                          )}
+                          {row.sublabel && <div className="text-xs text-ink-3">{row.sublabel}</div>}
                         </Checkbox>
                       );
                     })}

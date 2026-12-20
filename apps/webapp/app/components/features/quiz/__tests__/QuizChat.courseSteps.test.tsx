@@ -93,9 +93,7 @@ describe('course-material steps on a saved reply', () => {
         'Checking course material',
       ]);
       expect(steps.querySelectorAll('[aria-label="book"]').length).toBe(3);
-      expect(steps.innerHTML).toContain(
-        theme === 'dark' ? 'background-color:#111827' : 'background-color:#fafafa'
-      );
+      expect(steps.innerHTML).toContain('background-color:var(--panel-hover)');
     });
   }
 

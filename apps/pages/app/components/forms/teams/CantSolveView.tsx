@@ -85,7 +85,7 @@ function CoreRow({
         {hash && linkLabel ? (
           <Link
             to={{ pathname: setupPath, hash }}
-            className="whitespace-nowrap text-xs font-semibold text-blue-700 hover:underline dark:text-blue-300"
+            className="whitespace-nowrap text-xs font-semibold text-primary hover:underline"
           >
             {linkLabel}
           </Link>

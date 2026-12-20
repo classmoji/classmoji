@@ -64,8 +64,8 @@ interface StatCardProps {
  */
 const LateCell = ({ hours, waived = false }: { hours: number | null; waived?: boolean }) => {
   if (waived) return <LateWaivedChip />;
-  if (hours === null) return <span className="text-gray-400 dark:text-gray-500">—</span>;
-  if (hours === 0) return <span className="text-xs text-gray-500 dark:text-gray-400">On time</span>;
+  if (hours === null) return <span className="text-ink-3">—</span>;
+  if (hours === 0) return <span className="text-xs text-ink-3">On time</span>;
   return <LateChip hours={hours} />;
 };
 
@@ -94,12 +94,12 @@ const CurrentScoreCell = ({ student }: { student: QuizStudent }) => {
     );
   }
   if (student.attemptCount === 0) {
-    return <span className="text-gray-400 dark:text-gray-500 italic">Not started</span>;
+    return <span className="text-ink-3 italic">Not started</span>;
   }
   if (!student.currentEmoji) {
     return (
       <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-        <span className="text-gray-400 dark:text-gray-500 italic">No score</span>
+        <span className="text-ink-3 italic">No score</span>
         {pill}
       </span>
     );
@@ -643,7 +643,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
           </div>
         )}
         <div className={`text-2xl font-bold ${textColor}`}>{value}</div>
-        <div className="text-sm text-gray-600 dark:text-gray-400">{label}</div>
+        <div className="text-sm text-ink-2">{label}</div>
       </div>
     );
   };
@@ -704,7 +704,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'grade',
       render: (_: unknown, record: QuizAttempt) => {
         if (!record.completed_at || !record.grade.effective.emoji) {
-          return <span className="text-gray-400 dark:text-gray-500 italic">Pending</span>;
+          return <span className="text-ink-3 italic">Pending</span>;
         }
         return (
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
@@ -735,10 +735,10 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'firstAttemptEmoji',
       render: (emoji: string | null, record: QuizAttempt) => {
         if (record.completed_at === null) {
-          return <span className="text-gray-400 dark:text-gray-500 italic text-xs">-</span>;
+          return <span className="text-ink-3 italic text-xs">-</span>;
         }
         if (!emoji) {
-          return <span className="text-gray-400 dark:text-gray-500 italic text-xs">N/A</span>;
+          return <span className="text-ink-3 italic text-xs">N/A</span>;
         }
         return <Emoji emoji={emoji} fontSize={16} />;
       },
@@ -750,19 +750,17 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       render: (focusMetrics: FocusMetrics | null, record: QuizAttempt) => {
         if (!record.completed_at) {
           return (
-            <span className="text-gray-400 dark:text-gray-500 italic">
+            <span className="text-ink-3 italic">
               {record.open ? 'In progress' : 'Not finished'}
             </span>
           );
         }
         if (!focusMetrics || !focusMetrics.totalMs) {
-          return <span className="text-gray-400 dark:text-gray-500 italic">N/A</span>;
+          return <span className="text-ink-3 italic">N/A</span>;
         }
         return (
           <Tooltip title={`Focused: ${focusMetrics.percentage}%`}>
-            <span className="text-gray-600 dark:text-gray-300">
-              {formatDuration(focusMetrics.totalMs)}
-            </span>
+            <span className="text-ink-2">{formatDuration(focusMetrics.totalMs)}</span>
           </Tooltip>
         );
       },
@@ -773,13 +771,11 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'completed_at',
       render: (completed_at: string | null) => {
         if (!completed_at) {
-          return <span className="text-gray-400 dark:text-gray-500 italic">Not completed</span>;
+          return <span className="text-ink-3 italic">Not completed</span>;
         }
         return (
           <Tooltip title={dayjs(completed_at).format('MMM D, YYYY h:mm A')}>
-            <span className="text-gray-600 dark:text-gray-300">
-              {dayjs(completed_at).fromNow()}
-            </span>
+            <span className="text-ink-2">{dayjs(completed_at).fromNow()}</span>
           </Tooltip>
         );
       },
@@ -918,7 +914,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'firstAttemptEmoji',
       render: (emoji: string | null) => {
         if (!emoji) {
-          return <span className="text-gray-400 dark:text-gray-500 italic text-xs">N/A</span>;
+          return <span className="text-ink-3 italic text-xs">N/A</span>;
         }
         return <Emoji emoji={emoji} fontSize={16} />;
       },
@@ -932,7 +928,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'bestEmoji',
       render: (emoji: string | null) => {
         if (!emoji) {
-          return <span className="text-gray-400 dark:text-gray-500 italic">N/A</span>;
+          return <span className="text-ink-3 italic">N/A</span>;
         }
         return <Emoji emoji={emoji} fontSize={16} />;
       },
@@ -946,12 +942,10 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       render: (latestAttempt: string | null) =>
         latestAttempt ? (
           <Tooltip title={dayjs(latestAttempt).format('MMM D, YYYY h:mm A')}>
-            <span className="text-gray-600 dark:text-gray-300">
-              {dayjs(latestAttempt).fromNow()}
-            </span>
+            <span className="text-ink-2">{dayjs(latestAttempt).fromNow()}</span>
           </Tooltip>
         ) : (
-          <span className="text-gray-400 dark:text-gray-500">—</span>
+          <span className="text-ink-3">—</span>
         ),
       sorter: (a: QuizStudent, b: QuizStudent) =>
         (b.latestAttempt ? new Date(b.latestAttempt).getTime() : 0) -
@@ -977,7 +971,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
         okText="Start Preview"
         okButtonProps={{ disabled: !selectedRepo }}
       >
-        <p className="mb-4 text-gray-600 dark:text-gray-300">
+        <p className="mb-4 text-ink-2">
           Select a {terms.repo} to use for testing this code-aware quiz:
         </p>
         {loadingRepos ? (

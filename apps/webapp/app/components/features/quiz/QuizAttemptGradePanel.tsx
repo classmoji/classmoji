@@ -30,7 +30,7 @@ const formatDate = (iso: string | null) => (iso ? dayjs(iso).format('MMM D') : n
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
   <div className="flex items-center gap-3 py-1.5">
-    <div className="w-24 shrink-0 text-sm text-gray-500 dark:text-gray-400">{label}</div>
+    <div className="w-24 shrink-0 text-sm text-ink-3">{label}</div>
     <div className="flex min-w-0 flex-wrap items-center gap-2">{children}</div>
   </div>
 );
@@ -57,14 +57,10 @@ const Counted = ({
   return (
     <span
       data-testid="quiz-adjust-counted"
-      className="inline-flex items-center gap-1.5 text-sm text-gray-500 dark:text-gray-400"
+      className="inline-flex items-center gap-1.5 text-sm text-ink-3"
     >
       {label && 'Counted'}
-      {counted ? (
-        <Emoji emoji={counted} fontSize={16} />
-      ) : (
-        <span className="text-gray-400 dark:text-gray-500">—</span>
-      )}
+      {counted ? <Emoji emoji={counted} fontSize={16} /> : <span className="text-ink-3">—</span>}
       {late > 0 ? <LateChip hours={late} /> : null}
     </span>
   );
@@ -195,7 +191,7 @@ export function QuizRegradeRequestBanner({
         <Pill hue="indigo">In Review</Pill>
       </div>
       {request.comment && (
-        <div className="whitespace-pre-wrap rounded-md bg-white px-3 py-2 text-sm text-gray-800 ring-1 ring-amber-200 dark:bg-neutral-900 dark:text-gray-100 dark:ring-amber-500/30">
+        <div className="whitespace-pre-wrap rounded-md bg-panel px-3 py-2 text-sm text-ink-1 ring-1 ring-amber-200 dark:ring-amber-500/30">
           {request.comment}
         </div>
       )}
@@ -284,8 +280,8 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
 
   const canEdit = panel.canEdit;
   const header = (
-    <div className="flex items-center justify-between border-b border-stone-200 px-4 py-2.5 dark:border-neutral-800">
-      <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">Instructor</span>
+    <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+      <span className="text-sm font-semibold text-ink-0">Instructor</span>
       {canEdit && !editing && (grade?.adjusted || panel.comment) && (
         <ClassmojiButton className="btn-sm" onClick={() => setEditing(true)}>
           Edit
@@ -314,10 +310,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
           />
         </Row>
         {!grade?.adjusted && pick !== null && pick === grade?.emoji && (
-          <div
-            data-testid="quiz-adjust-keeps"
-            className="pl-27 text-xs text-gray-500 dark:text-gray-400"
-          >
+          <div data-testid="quiz-adjust-keeps" className="pl-27 text-xs text-ink-3">
             That is the current grade: picking it keeps the score.
           </div>
         )}
@@ -329,9 +322,9 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
         <div className="mt-2">
           <label
             htmlFor={`quiz-adjust-comment-${panel.attemptId}`}
-            className="mb-1 block text-sm text-gray-700 dark:text-gray-300"
+            className="mb-1 block text-sm text-ink-1"
           >
-            Comment to student <span className="text-gray-400 dark:text-gray-500">(optional)</span>
+            Comment to student <span className="text-ink-3">(optional)</span>
           </label>
           <Input.TextArea
             id={`quiz-adjust-comment-${panel.attemptId}`}
@@ -369,12 +362,12 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
       <div className="px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {grade?.adjusted ? (
-            <span className="inline-flex flex-wrap items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+            <span className="inline-flex flex-wrap items-center gap-2 text-sm text-ink-1">
               Adjusted
               <Emoji emoji={grade.originalEmoji ?? ''} fontSize={18} />
-              <span className="text-gray-400 dark:text-gray-500">→</span>
+              <span className="text-ink-3">→</span>
               <Emoji emoji={grade.emoji ?? ''} fontSize={18} />
-              {by && <span className="text-xs text-gray-500 dark:text-gray-400">by {by}</span>}
+              {by && <span className="text-xs text-ink-3">by {by}</span>}
               {canEdit && (
                 <button
                   type="button"
@@ -388,7 +381,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
               )}
             </span>
           ) : (
-            <span className="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+            <span className="inline-flex items-center gap-2 text-sm text-ink-1">
               Grade
               <Emoji emoji={grade?.emoji ?? ''} fontSize={18} />
               {panel.orphaned && <NeedsRemapChip />}
@@ -398,13 +391,11 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
         </div>
         {panel.comment && (
           <div className="mt-3">
-            <div className="text-xs text-gray-500 dark:text-gray-400">
+            <div className="text-xs text-ink-3">
               Comment to student
               {commentBy && <span data-testid="quiz-comment-by"> · {commentBy}</span>}
             </div>
-            <div className="whitespace-pre-wrap text-sm text-gray-800 dark:text-gray-100">
-              {panel.comment}
-            </div>
+            <div className="whitespace-pre-wrap text-sm text-ink-0">{panel.comment}</div>
           </div>
         )}
       </div>
@@ -412,7 +403,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
   } else {
     body = (
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <span className="inline-flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+        <span className="inline-flex items-center gap-2 text-sm text-ink-3">
           Grade
           <Emoji emoji={grade?.emoji ?? ''} fontSize={18} />
           {panel.orphaned && <NeedsRemapChip />}
@@ -438,9 +429,9 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
     waiver && (waiver.waived || lateHours > 0) ? (
       <div
         data-testid="quiz-late-waiver"
-        className="flex items-center gap-3 border-t border-stone-200 px-4 py-2 dark:border-neutral-800"
+        className="flex items-center gap-3 border-t border-line px-4 py-2"
       >
-        <span className="w-24 shrink-0 text-sm text-gray-500 dark:text-gray-400">Late</span>
+        <span className="w-24 shrink-0 text-sm text-ink-3">Late</span>
         {waiver.waived ? <LateWaivedChip /> : <LateChip hours={lateHours} />}
         {waiver.canWaive && (
           <QuizLateWaiverButton
@@ -454,10 +445,7 @@ export function QuizAttemptGradePanel({ panel }: { panel: StaffAttemptGradePanel
     ) : null;
 
   return (
-    <div
-      data-testid="quiz-adjust-panel"
-      className="mb-4 rounded-xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800"
-    >
+    <div data-testid="quiz-adjust-panel" className="mb-4 rounded-xl bg-panel ring-1 ring-line">
       {header}
       {body}
       {waiverRow}

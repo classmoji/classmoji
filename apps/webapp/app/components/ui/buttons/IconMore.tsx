@@ -31,7 +31,7 @@ const IconMore = forwardRef<HTMLButtonElement, IconMoreProps>(function IconMore(
         e.stopPropagation();
         onKeyDown?.(e);
       }}
-      className={`inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-gray-200 ${className ?? ''}`}
+      className={`inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-3 transition-colors hover:bg-nav-hover hover:text-ink-1 ${className ?? ''}`}
     >
       <IconDotsVertical size={size} />
     </button>

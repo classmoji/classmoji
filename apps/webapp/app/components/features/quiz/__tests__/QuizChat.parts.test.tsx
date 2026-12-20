@@ -174,8 +174,8 @@ describe('QuizTranscript — parts', () => {
         expect(html).toContain('<h2 class="mt-2.5 mb-1.5 text-[1.3em] font-semibold">Middle</h2>');
         expect(html).toContain('<h3 class="mt-2 mb-1 text-[1.1em] font-semibold">Small</h3>');
         expect(html).toMatch(/<blockquote class="[^"]*border-l-\[3px\][^"]*">/);
-        expect(html).toContain('dark:border-[#4b5563]');
-        expect(html).toContain('dark:text-[#9ca3af]');
+        expect(html).toContain('border-line-strong');
+        expect(html).toContain('text-ink-3');
         expect(html).toContain('<em class="italic">leaning</em>');
         expect(html).toContain('<strong class="font-semibold">bold</strong>');
       });
@@ -186,7 +186,7 @@ describe('QuizTranscript — parts', () => {
         expect(html).toContain('Why does the header use flexbox?');
         expect(html).toContain('Let me ask about your header.');
         expect(html).not.toContain('A reworded question');
-        expect(html).toContain(theme === 'dark' ? '#1e3a5f' : '#e6f4ff');
+        expect(html).toContain('background-color:var(--indigo-bg)');
       });
 
       it('labels quoted code with its file and lines, above the code', () => {
@@ -208,7 +208,7 @@ describe('QuizTranscript — parts', () => {
         expect(label).toBeLessThan(html.indexOf('<pre'));
         expect(html).toContain('css/style.css');
         expect(html).toContain('lines 11–12, 15');
-        expect(html).toContain(theme === 'dark' ? 'color:#9ca3af' : 'color:#4b5563');
+        expect(html).toContain('color:var(--ink-2)');
       });
 
       it('names the one line of a one-line quote, and marks nothing for an edited quote', () => {
@@ -229,7 +229,7 @@ describe('QuizTranscript — parts', () => {
         expect(html).not.toContain('lines 13');
         expect(html).not.toContain('>edited<');
         expect(html).not.toContain('quiz-code-edited');
-        expect(html).toContain(theme === 'dark' ? 'color:#9ca3af' : 'color:#4b5563');
+        expect(html).toContain('color:var(--ink-2)');
       });
 
       it('shows a card without a source as before, with no label', () => {
@@ -399,7 +399,7 @@ describe('QuizTranscript — parts', () => {
         expect(html).toContain('Couldn&#x27;t read src/missing.css');
         // Collapsed once the reply is done, the paths still in the page.
         expect(html).not.toContain('ant-collapse-item-active');
-        expect(html).toContain(theme === 'dark' ? '#111827' : '#fafafa');
+        expect(html).toContain('background-color:var(--panel-hover)');
       });
 
       it('says one step for one file', () => {
@@ -463,7 +463,7 @@ describe('QuizTranscript — parts', () => {
         expect(closing).toBeGreaterThan(html.indexOf('completed question 8:'));
         expect(closing).toBeLessThan(html.indexOf('data-testid="quiz-results"'));
         expect(html.match(/All done!/g)).toHaveLength(1);
-        expect(html).toContain(theme === 'dark' ? 'dark:bg-gray-800' : 'bg-white');
+        expect(html).toContain('bg-panel');
 
         // Text of its own after the last marker comes first: no second closing line.
         const ownWords = renderTranscript([
@@ -604,9 +604,9 @@ describe('QuizTranscript — parts', () => {
         expect(html).toContain('That reply couldn&#x27;t be finished.');
       });
 
-      it('uses dark variants on its own surfaces', () => {
+      it('uses token-backed surfaces that switch by themselves in both modes', () => {
         const html = renderTranscript([msg('a1', 'assistant', [{ type: 'text', text: 'Hi' }])]);
-        expect(html).toContain('dark:bg-gray-800');
+        expect(html).toContain('bg-panel');
       });
     });
   }
@@ -733,7 +733,7 @@ describe('QuizTranscript — the feedback offer_next_step carries', () => {
           'data-testid="quiz-try-again"',
         ]);
         const line = html.slice(html.lastIndexOf('<p', html.indexOf('quiz-expected-answer')));
-        expect(line).toMatch(/^<p class="[^"]*text-xs text-gray-500 dark:text-gray-400[^"]*"/);
+        expect(line).toMatch(/^<p class="[^"]*text-xs text-ink-3[^"]*"/);
       });
 
       it("shows no expected answer in a student's copy of the same reply, only in staff's", () => {

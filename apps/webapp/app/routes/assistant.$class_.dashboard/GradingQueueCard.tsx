@@ -46,13 +46,18 @@ const QueuePanel = ({ items, gradingHref }: { items: GradingQueueItem[]; grading
     );
   }
   return (
-    <PanelShell title="To grade" subtitle={`${items.length} need${items.length === 1 ? 's' : ''} attention`}>
+    <PanelShell
+      title="To grade"
+      subtitle={`${items.length} need${items.length === 1 ? 's' : ''} attention`}
+    >
       <ul className="flex flex-col">
         {items.slice(0, 8).map(item => (
           <ListRow
             key={item.repositoryAssignmentId}
             twoLine
-            leading={<ASSIGNMENT_TYPE_META.REPO.icon size={18} className="text-gray-400 shrink-0 mt-px" />}
+            leading={
+              <ASSIGNMENT_TYPE_META.REPO.icon size={18} className="text-ink-3 shrink-0 mt-px" />
+            }
             title={item.title}
             caption={
               <>

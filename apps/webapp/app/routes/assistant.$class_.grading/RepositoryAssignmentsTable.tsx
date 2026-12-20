@@ -42,7 +42,13 @@ import {
 import dayjs from 'dayjs';
 import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import useStore from '~/store';
-import { EmojiGrader, SearchInput, UserThumbnailView, PageTitle } from '~/components';
+import {
+  EmojiGrader,
+  SearchInput,
+  SegmentedControl,
+  UserThumbnailView,
+  PageTitle,
+} from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
@@ -713,7 +719,7 @@ const RepositoryAssignmentsTable = ({
             {web.isGitLab ? (
               <GitlabLogo size={14} className="shrink-0" />
             ) : (
-              <IconBrandGithub size={14} className="shrink-0 text-gray-900 dark:text-gray-100" />
+              <IconBrandGithub size={14} className="shrink-0 text-ink-0" />
             )}
             <span className="truncate">{record.git_repo.name}</span>
           </a>
@@ -936,14 +942,8 @@ const RepositoryAssignmentsTable = ({
         const names =
           assigned.length === 0 ? (
             <div className="flex items-center gap-2 min-w-0">
-              <IconUserCircle
-                size={24}
-                stroke={1.75}
-                className="text-gray-300 dark:text-gray-600 shrink-0"
-              />
-              <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                None assigned
-              </span>
+              <IconUserCircle size={24} stroke={1.75} className="text-ink-ghost shrink-0" />
+              <span className="text-xs text-ink-3 truncate">None assigned</span>
             </div>
           ) : (
             (() => {
@@ -1048,7 +1048,7 @@ const RepositoryAssignmentsTable = ({
       return (
         <div className={`analytics-slide${isOpen ? ' is-open' : ''}`}>
           <div>
-            <div className="bg-gray-50 dark:bg-gray-800/40 px-4 py-3">
+            <div className="bg-page-over px-4 py-3">
               {!entry || entry.status === 'loading' ? (
                 <Skeleton active paragraph={{ rows: 4 }} />
               ) : entry.status === 'error' ? (
@@ -1113,36 +1113,17 @@ const RepositoryAssignmentsTable = ({
 
       {/* flex-wrap-reverse, not flex-wrap: once both halves no longer fit one line, search stays on top and the filter tabs wrap beneath it. */}
       <div className="flex items-center justify-between gap-3 mb-3 flex-wrap-reverse">
-        <div
-          role="tablist"
-          aria-label="Filter submissions"
-          className="flex gap-1 p-1 rounded-lg bg-stone-100 dark:bg-neutral-800"
-        >
-          {TAB_ORDER.map(tab => {
-            const isActive = tab.key === active;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                role="tab"
-                data-testid={`grading-tab-${tab.key}`}
-                aria-selected={isActive}
-                data-active={isActive ? 'true' : 'false'}
-                onClick={() => setActive(tab.key)}
-                className={`h-7 px-2.5 rounded-md text-xs font-medium transition-colors ${
-                  isActive
-                    ? 'bg-white dark:bg-neutral-900 text-ink-1 ring-1 ring-line'
-                    : 'text-ink-2 hover:text-ink-1'
-                }`}
-              >
-                {tab.label}
-                <span className="ml-1.5 tabular-nums text-gray-400 dark:text-gray-500">
-                  {counts[tab.key]}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedControl
+          items={TAB_ORDER.map(tab => ({
+            key: tab.key,
+            label: tab.label,
+            count: counts[tab.key],
+            dataTestId: `grading-tab-${tab.key}`,
+          }))}
+          activeKey={active}
+          onChange={setActive}
+          ariaLabel="Filter submissions"
+        />
 
         <SearchInput
           query={query}

@@ -445,7 +445,7 @@ describe('the Forms option (#1127: form definitions are copied, never responses)
 
   it('offers the source’s forms, with their count, saying responses stay behind', () => {
     const html = step(4);
-    expect(html).toContain('Forms<span class="text-gray-400"> (4)</span>');
+    expect(html).toContain('Forms<span class="text-ink-3"> (4)</span>');
     expect(html).toContain('questions and assignments, without responses');
     expect(html).toContain('Pages, slide decks, forms');
   });

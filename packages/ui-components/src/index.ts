@@ -48,6 +48,13 @@ export type { ButtonProps, ButtonVariant } from './Button/index.ts';
 export { Avatar } from './Avatar/index.ts';
 export type { AvatarProps } from './Avatar/index.ts';
 
+export {
+  CATEGORICAL_HUES,
+  CATEGORICAL_FILL_BG,
+  CATEGORICAL_TINT_CLASS,
+  categoricalHueAt,
+} from './categoricalColor.ts';
+
 // Callout system
 export { CalloutProvider, CalloutSlot, useCallout } from './Callout/index.ts';
 export type {

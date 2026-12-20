@@ -592,14 +592,11 @@ export default function BlockHandles() {
         pointerEvents: overlayAside ? 'none' : 'auto',
       }}
     >
-      {/* Selection border - always visible, but styled differently in edit mode */}
-      <div
-        className="block-resize-border"
-        style={{
-          borderColor: overlayAside ? '#10b981' : undefined, // Green border when editing
-          borderStyle: overlayAside ? 'solid' : undefined,
-        }}
-      />
+      {/* Selection border - always visible, but styled differently in edit mode.
+          The editing-code-mode class on the overlay (above) already drives the
+          green border via global.css's `!important` rule, so no inline style
+          is needed here. */}
+      <div className="block-resize-border" />
 
       {/* Move area (center) - for dragging position - hidden when editing code */}
       {!overlayAside && (

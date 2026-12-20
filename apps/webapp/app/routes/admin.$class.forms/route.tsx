@@ -424,8 +424,8 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
           >
             {title}
           </RowTitleLink>
-          {/* `text-ink-3`, not `text-gray-400`: the slug has to stay legible on
-              the dark card too, and a fixed grey is only ever tuned for one of
+          {/* `text-ink-3`, not a literal gray: the slug has to stay legible on
+              the dark card too, and a fixed shade is only ever tuned for one of
               the two themes. */}
           <span className="text-xs text-ink-3 truncate">/{record.slug}</span>
         </div>
@@ -519,7 +519,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
             rel="noopener noreferrer"
             title="Preview the form as a respondent sees it"
             aria-label={`Preview ${record.title} as a respondent sees it`}
-            className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
+            className="flex items-center gap-1 !text-ink-2 hover:!text-ink-1 no-underline cursor-pointer"
           >
             <IconExternalLink size={17} />
             <span>Preview</span>
@@ -527,7 +527,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
           <button
             type="button"
             onClick={() => copyLink(record)}
-            className="flex items-center gap-1 cursor-pointer !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100"
+            className="flex items-center gap-1 cursor-pointer !text-ink-2 hover:!text-ink-1"
           >
             <IconLink size={17} />
             <span>Copy link</span>
@@ -581,12 +581,12 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
             }}
             locale={{
               emptyText: query ? (
-                <div className="text-center py-12 text-gray-500">
+                <div className="text-center py-12 text-ink-3">
                   <div className="font-medium">No forms match “{query}”</div>
                   <div className="text-sm">Try a different title or slug.</div>
                 </div>
               ) : (
-                <div className="text-center py-12 text-gray-500">
+                <div className="text-center py-12 text-ink-3">
                   <div className="font-medium">No forms created yet</div>
                   <div className="text-sm">Waitlists, surveys, and team reviews all start here.</div>
                 </div>

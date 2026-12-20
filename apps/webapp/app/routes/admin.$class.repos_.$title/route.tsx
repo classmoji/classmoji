@@ -4,7 +4,7 @@ import { useParams, useNavigate, useLocation, Outlet } from 'react-router';
 import { useState } from 'react';
 import { Panel, Pill } from '@classmoji/ui-components';
 import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
-import { BackButton } from '~/components';
+import { BreadcrumbTrail } from '~/components';
 
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -108,25 +108,21 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
     <div className="min-h-full relative">
       {/* Header */}
       <div className="flex items-center justify-between mt-2 mb-3 gap-3 flex-wrap">
-        <div className="flex items-center gap-2 text-ink-2">
-          <BackButton
-            onClick={() => navigate(`/${rolePrefix}/${classSlug}/repos`)}
-            label={`Back to ${terms.repos}`}
-          />
-          <IconFolder size={18} className="text-gray-400" />
-          <button
-            type="button"
-            onClick={() => navigate(`/${rolePrefix}/${classSlug}/repos`)}
-            className="hover:text-ink-1"
-          >
-            {terms.Repos}
-          </button>
-          <span className="text-ink-3">/</span>
-          <span className="font-semibold text-ink-1">{repository!.title}</span>
-          <Pill hue={repository!.is_published ? 'mint' : 'honey'} className="ml-1">
-            {repository!.is_published ? 'Published' : 'Draft'}
-          </Pill>
-        </div>
+        <BreadcrumbTrail
+          className="!mt-0 !mb-0"
+          onBack={() => navigate(`/${rolePrefix}/${classSlug}/repos`)}
+          backLabel={`Back to ${terms.repos}`}
+          icon={<IconFolder size={18} className="text-ink-3" />}
+          items={[
+            { key: 'root', label: terms.Repos, to: `/${rolePrefix}/${classSlug}/repos` },
+            { key: 'current', label: repository!.title },
+          ]}
+          action={
+            <Pill hue={repository!.is_published ? 'mint' : 'honey'} className="ml-1">
+              {repository!.is_published ? 'Published' : 'Draft'}
+            </Pill>
+          }
+        />
 
         {canEdit && (
           <div className="flex items-center gap-2">
@@ -219,7 +215,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
 
       <div className="flex flex-col gap-4">
         {assignmentRows.length === 0 && (
-          <div className="rounded-xl border border-[#F4D8C5] dark:border-amber-800/40 bg-[#FEF3EC] dark:bg-amber-900/20 px-4 py-3 text-sm text-[#8a5b3a] dark:text-amber-200">
+          <div className="cm-banner cm-banner-amber rounded-xl px-4 py-3 text-sm">
             No assignment submits through this {terms.repo} yet, so pushes to it are recorded but
             count as nothing. Add a REPO assignment pointing at it to start collecting submissions.
           </div>

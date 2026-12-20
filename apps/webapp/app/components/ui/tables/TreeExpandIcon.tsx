@@ -26,7 +26,7 @@ const TreeExpandIcon = ({
         e.stopPropagation();
         onClick(e);
       }}
-      className="float-left mr-2 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded align-middle text-ink-3 transition-colors hover:bg-stone-100 hover:text-ink-1 dark:hover:bg-neutral-800"
+      className="float-left mr-2 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded align-middle text-ink-3 transition-colors hover:bg-nav-hover hover:text-ink-1"
     >
       {expanded ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
     </button>

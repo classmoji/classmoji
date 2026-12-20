@@ -7,7 +7,7 @@ import { useGitWeb } from '~/hooks/useGitWeb';
 import { namedAction } from '~/utils/namedAction.server';
 import { feedbackPlaceRefusal, openToStudents, titleToIdentifier } from '@classmoji/utils';
 
-import { ClassmojiService, type CourseworkType, type LinkedMaterial } from '@classmoji/services';
+import { ClassmojiService, type CourseworkType } from '@classmoji/services';
 import { assignmentCreateIdsRefusal, isScopedId } from '@classmoji/services/scoped-id';
 import {
   requireClassroomAdmin,
@@ -19,7 +19,6 @@ import { addClassroomAuditLog } from '~/utils/helpers';
 import { gitTerms } from '~/utils/gitWeb';
 import { loadQuizzesVisible, quizzesVisibleOrThrow } from '~/utils/classroomProFlag.server';
 import { editMayRelease, openInExistingRepos } from '~/utils/assignmentRelease.server';
-import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import { ButtonNew, RequireRole, PageTitle } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
@@ -77,7 +76,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // never any one student's submission, grade or balance. Those fields keep
   // the same "nothing to show" default the service uses for a row with no
   // per-student state (studentCoursework.service.ts's unopenedRow/NO_LATE_FIELDS).
-  const built: Omit<AssignmentRow, 'materials'>[] = visible.map(a => {
+  const rows: AssignmentRow[] = visible.map(a => {
     const deadline = a.student_deadline ? new Date(a.student_deadline).toISOString() : null;
     // A draft never opened, so it has no deadline to be overdue on, and
     // never carries a grades-released reading (the question doesn't apply
@@ -128,29 +127,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       action: null,
     };
   });
-
-  // The pages and decks linked to each open row's assignment, same as the
-  // student page: published and open (whether or not it is now past its
-  // deadline), none for a draft or scheduled row (it shows its title and
-  // dates only until it opens).
-  const openIds = built.filter(r => r.tracked).map(r => r.assignmentId);
-  const materials = openIds.length
-    ? await ClassmojiService.studentCoursework
-        .linkedMaterials(classroom.id, openIds)
-        .catch((error: unknown): Map<string, LinkedMaterial[]> => {
-          console.error(
-            '[admin.assignments] linked materials failed',
-            { classroomId: classroom.id },
-            error
-          );
-          return new Map();
-        })
-    : new Map<string, LinkedMaterial[]>();
-
-  const rows: AssignmentRow[] = built.map(row => ({
-    ...row,
-    materials: courseworkMaterials(materials.get(row.assignmentId), classSlug!),
-  }));
 
   // "Due this week": open work students still owe, soonest deadlines first —
   // a heads-up for staff on what's coming, never a reading of how any

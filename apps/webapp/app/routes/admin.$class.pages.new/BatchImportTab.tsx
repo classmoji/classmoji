@@ -121,7 +121,7 @@ export default function BatchImportTab({ onPagesChange }: BatchImportTabProps) {
       render: (_: unknown, record: ImportedPage) => (
         <button
           onClick={() => removePage(record.id)}
-          className="text-gray-400 hover:text-red-500 transition-colors"
+          className="text-ink-3 hover:text-danger transition-colors"
           title="Remove"
         >
           <DeleteOutlined />
@@ -142,7 +142,7 @@ export default function BatchImportTab({ onPagesChange }: BatchImportTabProps) {
               ? 'border-green-500 bg-green-50'
               : extractError
                 ? 'border-red-500 bg-red-50'
-                : 'border-gray-300 hover:border-gray-400'
+                : 'border-line hover:border-line-strong'
         }`}
       >
         <input {...getInputProps()} />
@@ -157,15 +157,15 @@ export default function BatchImportTab({ onPagesChange }: BatchImportTabProps) {
             <p className="text-green-700 font-medium">
               {pages.length} page{pages.length !== 1 ? 's' : ''} ready to import
             </p>
-            <p className="text-xs text-gray-500">Drop more ZIP files to add</p>
+            <p className="text-xs text-ink-3">Drop more ZIP files to add</p>
           </div>
         ) : (
           <div>
-            <FileZipOutlined className="text-4xl text-gray-400 mb-3" />
-            <p className="text-gray-600 font-medium">
+            <FileZipOutlined className="text-4xl text-ink-3 mb-3" />
+            <p className="text-ink-2 font-medium">
               {isDragActive ? 'Drop ZIP files here' : 'Drop ZIP files here (multiple allowed)'}
             </p>
-            <p className="text-sm text-gray-500 mt-1">
+            <p className="text-sm text-ink-3 mt-1">
               Each ZIP should contain at least one markdown file; images are optional.
             </p>
           </div>
@@ -184,7 +184,7 @@ export default function BatchImportTab({ onPagesChange }: BatchImportTabProps) {
       {pages.length > 0 && (
         <div>
           <div className="flex items-center justify-between mb-2">
-            <h4 className="text-sm font-medium text-gray-700">Detected Pages ({pages.length})</h4>
+            <h4 className="text-sm font-medium text-ink-1">Detected Pages ({pages.length})</h4>
           </div>
           <Table
             dataSource={pages}

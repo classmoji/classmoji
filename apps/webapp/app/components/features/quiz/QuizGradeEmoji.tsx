@@ -115,7 +115,7 @@ export function QuizGradeEmoji({
   const fontSize = FONT_SIZE[size];
   if (!emoji) {
     return (
-      <span data-testid="quiz-grade-none" className="text-gray-400 dark:text-gray-500">
+      <span data-testid="quiz-grade-none" className="text-ink-3">
         —
       </span>
     );
@@ -131,7 +131,7 @@ export function QuizGradeEmoji({
           <span data-testid="quiz-grade-original" className="inline-flex opacity-80">
             <Emoji emoji={originalEmoji as string} fontSize={fontSize} />
           </span>
-          <span aria-hidden className="text-xs text-gray-400 dark:text-gray-500">
+          <span aria-hidden className="text-xs text-ink-3">
             →
           </span>
         </>

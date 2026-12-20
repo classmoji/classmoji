@@ -142,7 +142,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
       dataIndex: 'school_id',
       key: 'school_id',
       width: columnWidths.school_id,
-      render: (id: string | null) => <span className="font-mono text-sm text-gray-700">{id}</span>,
+      render: (id: string | null) => <span className="font-mono text-sm text-ink-1">{id}</span>,
     },
     {
       title: 'Email',
@@ -150,7 +150,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
       key: 'email',
       width: columnWidths.email,
       render: (email: string | null) => (
-        <span className="text-gray-700 truncate block">{email}</span>
+        <span className="text-ink-1 truncate block">{email}</span>
       ),
     },
   ];

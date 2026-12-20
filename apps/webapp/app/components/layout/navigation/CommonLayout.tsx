@@ -496,10 +496,7 @@ const CommonLayout = ({
             collapsed ? 'flex-col gap-2' : 'justify-between gap-2 h-[53px]'
           }`}
         >
-          <Link
-            to="/select-organization"
-            className="flex items-center text-[#0d0d10] dark:text-white"
-          >
+          <Link to="/select-organization" className="flex items-center text-cm-logo-ink">
             {collapsed ? (
               <Logo size={28} variant="icon" theme="current" />
             ) : (

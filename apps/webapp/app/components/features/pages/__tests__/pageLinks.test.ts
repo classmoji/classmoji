@@ -102,6 +102,17 @@ describe('inAppPageUrl', () => {
     expect(inAppPageUrl('/student', 'cs52', 'p1')).toBe('/student/cs52/pages/p1');
     expect(inAppPageUrl('assistant', 'cs52', 'p1')).toBe('/assistant/cs52/pages/p1');
   });
+
+  it('carries a `from` nav section, so the reader\'s own breadcrumb can lead back to it', () => {
+    expect(inAppPageUrl('/student', 'cs52', 'p1', 'calendar')).toBe(
+      '/student/cs52/pages/p1?from=calendar'
+    );
+  });
+
+  it('omits `from` when unset or null — the caller has nowhere more specific to name', () => {
+    expect(inAppPageUrl('/student', 'cs52', 'p1', null)).toBe('/student/cs52/pages/p1');
+    expect(inAppPageUrl('/student', 'cs52', 'p1', undefined)).toBe('/student/cs52/pages/p1');
+  });
 });
 
 describe('lexiconPageUrl', () => {
@@ -302,7 +313,23 @@ describe('peekReducer', () => {
       pageId: 'p1',
       title: 'Lab 1',
     });
-    expect(state).toEqual({ open: true, pageId: 'p1', currentPageId: 'p1', title: 'Lab 1' });
+    expect(state).toEqual({
+      open: true,
+      pageId: 'p1',
+      currentPageId: 'p1',
+      title: 'Lab 1',
+      from: null,
+    });
+  });
+
+  it('carries the nav section it was opened from, for the in-app fallback URL', () => {
+    const state = peekReducer(INITIAL_PEEK_STATE, {
+      type: 'open',
+      pageId: 'p1',
+      title: 'Lab 1',
+      from: 'calendar',
+    });
+    expect(state.from).toBe('calendar');
   });
 
   it('follows in-frame navigation without moving the iframe anchor', () => {
@@ -317,7 +344,19 @@ describe('peekReducer', () => {
       pageId: 'p1',
       currentPageId: 'p2',
       title: 'Resources',
+      from: null,
     });
+  });
+
+  it("keeps the drawer's own `from` across an in-frame nav to a different page", () => {
+    const opened = peekReducer(INITIAL_PEEK_STATE, {
+      type: 'open',
+      pageId: 'p1',
+      title: 'Lab 1',
+      from: 'modules',
+    });
+    const navigated = peekReducer(opened, { type: 'nav', pageId: 'p2', title: 'Resources' });
+    expect(navigated.from).toBe('modules');
   });
 
   it('names the drawer after the Lexicon while the frame shows it, and a page again after', () => {

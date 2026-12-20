@@ -628,7 +628,7 @@ export default function FormBuilder() {
             placeholder="Add a description, shown under the title"
             maxLength={DESCRIPTION_MAX}
             rows={2}
-            className="-mx-1 mt-1 block w-full max-w-lg resize-y rounded border border-transparent bg-transparent px-1 py-0.5 text-sm text-gray-600 placeholder:text-gray-400 hover:border-gray-200 focus:border-blue-500 focus:outline-none dark:text-gray-300 dark:placeholder:text-gray-500 dark:hover:border-gray-700 dark:focus:border-blue-400"
+            className="-mx-1 mt-1 block w-full max-w-lg resize-y rounded border border-transparent bg-transparent px-1 py-0.5 text-sm text-gray-600 placeholder:text-gray-400 hover:border-gray-200 focus:border-gray-400 focus:outline-none dark:text-gray-300 dark:placeholder:text-gray-500 dark:hover:border-gray-700 dark:focus:border-neutral-500"
           />
           <div className="text-xs text-gray-400">
             /{data.form.slug}
@@ -733,7 +733,7 @@ export default function FormBuilder() {
               }
               disabled={busy || publicSwitchBlocked !== null}
               aria-describedby={publicSwitchBlocked ? 'form-access-switch-why' : undefined}
-              className={`${publicSwitchBlocked ? '' : 'ml-auto '}text-xs font-medium text-blue-600 hover:underline disabled:opacity-40 disabled:hover:no-underline dark:text-blue-400`}
+              className={`${publicSwitchBlocked ? '' : 'ml-auto '}cursor-pointer text-xs font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:no-underline`}
             >
               Switch to {access === 'PUBLIC' ? 'Classroom' : 'Public link'}
             </button>
