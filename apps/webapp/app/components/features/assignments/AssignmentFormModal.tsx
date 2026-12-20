@@ -6,6 +6,7 @@ import { useFetcher } from 'react-router';
 import { Button, DatePicker, Drawer, Form, Input, InputNumber, Radio, Select, Spin } from 'antd';
 import WithAddon from '~/components/ui/inputs/WithAddon';
 import SectionRule from '~/components/ui/display/SectionRule';
+import TextLink from '~/components/ui/links/TextLink';
 import { IconAlertTriangle, IconArrowRight } from '@tabler/icons-react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useDebounce } from '@uidotdev/usehooks';
@@ -447,9 +448,9 @@ const AssignmentFormModal = ({
     REPO: (
       <>
         No {isTeam ? 'team' : 'individual'} {terms.repos} yet.{' '}
-        <a href={newRepositoryHref} target="_blank" rel="noreferrer">
+        <TextLink href={newRepositoryHref} target="_blank" rel="noreferrer" important>
           New {terms.repo}
-        </a>
+        </TextLink>
       </>
     ),
     FORM: 'No forms to bind. Create one in the forms app first.',

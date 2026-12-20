@@ -1006,16 +1006,17 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 )}
                 {team.repositories.map(repo =>
                   classroom.gitOrgLogin ? (
-                    <a
+                    <TextLink
                       key={repo.name}
                       href={gitWeb(classroom.git).repo(repo.name)}
                       target="_blank"
                       rel="noreferrer"
                       title={repo.title ?? undefined}
-                      className="text-sm text-sky-600 hover:underline truncate"
+                      className="text-sm truncate"
+                      important
                     >
                       {repo.name} ↗
-                    </a>
+                    </TextLink>
                   ) : (
                     <span key={repo.name} className="text-sm text-ink-2 truncate">
                       {repo.name}
