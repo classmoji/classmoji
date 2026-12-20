@@ -5,7 +5,7 @@ import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   IconAlertTriangle,
   IconBrandGithub,
@@ -13,15 +13,8 @@ import {
   IconExternalLink,
   IconUserCircle,
 } from '@tabler/icons-react';
-import {
-  UserThumbnailView,
-  TeamThumbnailView,
-  EmojiGrader,
-  TableActionButtons,
-  TextLink,
-} from '~/components';
+import { UserThumbnailView, TeamThumbnailView, TableActionButtons, TextLink } from '~/components';
 import RepoProjectLink from '~/components/features/repositories/RepoProjectLink';
-import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import { Avatar } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher, useProportionalTable } from '~/hooks';
@@ -29,16 +22,11 @@ import { pickActiveColumns } from '~/utils/proportionalColumns';
 import useStore from '~/store';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import ImportedBadge from '~/components/features/repositories/ImportedBadge';
-import GradeBadges from '~/components/features/grading/GradeBadges';
-import RegradeRequestedButton from '~/components/features/grading/RegradeRequestedButton';
-import RegradeAdjustedGrade from '~/components/features/grading/RegradeAdjustedGrade';
+import SubmissionGradeCell from '~/components/features/grading/SubmissionGradeCell';
+import SubmissionFeedbackCell from '~/components/features/grading/SubmissionFeedbackCell';
 import type { RegradeSummary } from '@classmoji/services';
-import {
-  IssueFeedbackIcon,
-  SubmissionFeedbackButton,
-} from '~/components/features/assignments/SubmissionFeedback';
 import type { StaffFeedbackView } from '~/utils/submissionFeedback';
-import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
+import { LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
 import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import {
@@ -256,14 +244,6 @@ const SubmissionsTable = ({
 
   const isIndividual = repositoryType === 'INDIVIDUAL';
   const isPushMode = assignment.submission_mode === 'REPO';
-  const grader = (s: SubmissionRow, children?: ReactNode) => (
-    <EmojiGrader
-      repositoryAssignment={s as Parameters<typeof EmojiGrader>[0]['repositoryAssignment']}
-      emojiMappings={emojiMappings}
-    >
-      {children}
-    </EmojiGrader>
-  );
   // Only surface the "Imported" column when at least one repo carries imported data.
   const anyImported = repos.some(r => r.metadata != null && typeof r.metadata === 'object');
 
@@ -675,68 +655,15 @@ const SubmissionsTable = ({
         const name =
           (isIndividual ? (repo.student?.name ?? repo.student?.login) : repo.team?.name) ||
           repo.name;
-        const grades = s.grades ?? [];
-        const isGraded = grades.length > 0;
-        const hasLateHours = (s.num_late_hours ?? 0) > 0;
-        const isExcused = Boolean(s.is_late_override);
-        // Must match the condition the Late column's shield button reads.
-        const finalGrade =
-          hasLateHours && !isExcused && isGraded
-            ? applyLatePenalty(
-                calculateNumericGrade(
-                  grades.map(g => g.emoji),
-                  emojiMappings as Record<string, number>
-                ),
-                {
-                  id: s.id,
-                  num_late_hours: s.num_late_hours,
-                  is_late_override: s.is_late_override,
-                  assignment: { weight: 0 },
-                },
-                { late_penalty_points_per_hour: latePenaltyPointsPerHour }
-              )
-            : null;
-        const countedEmoji =
-          finalGrade !== null
-            ? gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)
-            : null;
-        const newGrade = (
-          <>
-            <GradeBadges
-              grades={grades}
-              emojiMappings={emojiMappings}
-              showGraderTooltip={false}
-              repositoryAssignment={s as Parameters<typeof GradeBadges>[0]['repositoryAssignment']}
-              regradeOpen={s.regrade?.status === 'IN_REVIEW'}
-            />
-            {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
-          </>
-        );
-        const main = (
-          <div className="flex items-center gap-1.5">
-            {!isGraded ? (
-              grader(s)
-            ) : s.regrade?.status === 'APPROVED' ? (
-              <RegradeAdjustedGrade
-                previousGrade={s.regrade.previous_grade}
-                currentEmojis={grades.map(g => g.emoji)}
-              >
-                {newGrade}
-              </RegradeAdjustedGrade>
-            ) : (
-              newGrade
-            )}
-          </div>
-        );
-        const extra = s.regrade && (
-          <RegradeRequestedButton
-            submissionId={s.id}
-            open={s.regrade.status === 'IN_REVIEW'}
+        return (
+          <SubmissionGradeCell
+            submission={s}
+            repositoryAssignment={s as Parameters<typeof SubmissionGradeCell>[0]['repositoryAssignment']}
             name={name}
             emojiMappings={emojiMappings}
+            latePenaltyPointsPerHour={latePenaltyPointsPerHour}
           />
         );
-        return <CenteredCell main={main} extra={extra} />;
       },
     },
     {
@@ -748,25 +675,18 @@ const SubmissionsTable = ({
         const name =
           (isIndividual ? (repo.student?.name ?? repo.student?.login) : repo.team?.name) ||
           repo.name;
-        if (assignment.feedback_place === 'IN_APP' && repo.staff_feedback) {
-          return (
-            <SubmissionFeedbackButton
-              submissionId={s.id}
-              name={name}
-              feedback={repo.staff_feedback}
-              editable={canWriteFeedback}
-            />
-          );
-        }
-        if (assignment.feedback_place === 'ISSUE' && s.provider_issue_number != null) {
-          return (
-            <IssueFeedbackIcon
-              href={web.issue(repo.name, s.provider_issue_number)}
-              ariaLabel={`Feedback on ${terms.issue} #${s.provider_issue_number}`}
-            />
-          );
-        }
-        return null;
+        return (
+          <SubmissionFeedbackCell
+            submissionId={s.id}
+            name={name}
+            feedbackPlace={assignment.feedback_place}
+            staffFeedback={repo.staff_feedback}
+            providerIssueNumber={s.provider_issue_number}
+            issueHref={web.issue(repo.name, s.provider_issue_number ?? 0)}
+            issueTerm={terms.issue}
+            editable={canWriteFeedback}
+          />
+        );
       },
     },
     {
