@@ -302,6 +302,7 @@ const SubmissionDetail = ({
         canMutate={canMutate}
         emojiMappings={emojiMappings}
         previousGrade={regrade?.previous_grade}
+        regradeOpen={regrade?.status === 'IN_REVIEW'}
       />
     </div>
   );

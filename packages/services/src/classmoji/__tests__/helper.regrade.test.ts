@@ -97,21 +97,51 @@ beforeEach(() => {
 const requestedAt = new Date('2026-06-01T00:00:00Z');
 
 describe('addGradeToGitRepoAssignment with an open regrade request', () => {
-  it('removes grades captured at request time before adding the new one', async () => {
+  it('refuses an ordinary add outright while the latest request is open, writing nothing', async () => {
+    // Once a regrade is open, no other grader may add a grade to the
+    // submission directly — the grade changes only through that regrade's
+    // own staged Approve/Deny (see `assertNoOpenRegradeUnlessSkipped`). A
+    // fresh click on the ordinary picker (no `skipOpenRegradeReplace`) is
+    // refused, not silently replaced into the regrade the way it used to be.
     findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
       id: 'req-1',
       status: 'IN_REVIEW',
       created_at: requestedAt,
     });
 
-    // One stale grade (predates the request) and one applied during the re-grade.
+    await expect(
+      HelperService.addGradeToGitRepoAssignment({
+        actor: null,
+        classroom,
+        gitRepoAssignment,
+        graderId: 'grader-1',
+        grade: '✅',
+        studentId: 'student-1',
+      })
+    ).rejects.toThrow('open regrade request');
+
+    // Nothing is read or written past the refusal.
+    expect(findByAssignmentIdMock).not.toHaveBeenCalled();
+    expect(tx.assignmentGrade.deleteMany).not.toHaveBeenCalled();
+    expect(addGradeMock).not.toHaveBeenCalled();
+    expect(assignToStudentMock).not.toHaveBeenCalled();
+  });
+
+  it('does not gate a numeric score: it replaces the grader\'s own score whether or not a regrade is open', async () => {
+    // Numeric scores are one number per grader regardless of any regrade —
+    // the open-regrade gate is for the emoji scale's stack-vs-replace rule
+    // only (`addGradeInTransaction`'s `isNumeric` branch).
+    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
+      id: 'req-1',
+      status: 'IN_REVIEW',
+      created_at: requestedAt,
+    });
     findByAssignmentIdMock.mockResolvedValue([
-      { id: 'old-grade', emoji: '❌', created_at: new Date('2026-05-30T00:00:00Z') },
-      { id: 'fresh-grade', emoji: '✅', created_at: new Date('2026-06-02T00:00:00Z') },
+      { id: 'old-score', emoji: 'score-80', grader_id: 'grader-1', created_at: requestedAt },
     ]);
     tx.assignmentGrade.findFirst.mockResolvedValue({
-      emoji: '❌',
-      grader_id: 'grader-2',
+      emoji: 'score-80',
+      grader_id: 'grader-1',
       token_transaction: null,
     });
 
@@ -120,58 +150,16 @@ describe('addGradeToGitRepoAssignment with an open regrade request', () => {
       classroom,
       gitRepoAssignment,
       graderId: 'grader-1',
-      grade: '✅',
+      grade: 'score-90',
       studentId: 'student-1',
     });
 
-    // The pre-request grade is cleared; the deliberate re-grade emoji is preserved.
+    expect(findLatestByGitRepoAssignmentIdMock).not.toHaveBeenCalled();
     expect(tx.assignmentGrade.deleteMany).toHaveBeenCalledTimes(1);
-    expect(tx.assignmentGrade.deleteMany).toHaveBeenCalledWith({
-      where: { id: 'old-grade', git_repo_assignment_id: 'gra-1' },
-    });
-    // The lookups and the replacement grade run in the same transaction.
-    expect(transactionMock).toHaveBeenCalledTimes(1);
-    expect(findLatestByGitRepoAssignmentIdMock).toHaveBeenCalledWith('gra-1', tx);
-    expect(findByAssignmentIdMock).toHaveBeenCalledWith('gra-1', tx);
-    expect(addGradeMock).toHaveBeenCalledWith('gra-1', 'grader-1', '✅', tx);
-    // The call answers the grade it cleared.
-    expect(outcome.removed).toEqual([{ id: 'old-grade', emoji: '❌', grader_id: 'grader-2' }]);
-  });
-
-  it("reverses a cleared grade's tokens for the repo's student", async () => {
-    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
-      id: 'req-1',
-      status: 'IN_REVIEW',
-      created_at: requestedAt,
-    });
-    findByAssignmentIdMock.mockResolvedValue([
-      { id: 'old-grade', emoji: '✅', created_at: new Date('2026-05-30T00:00:00Z') },
+    expect(addGradeMock).toHaveBeenCalledWith('gra-1', 'grader-1', 'score-90', tx);
+    expect(outcome.removed).toEqual([
+      { id: 'old-score', emoji: 'score-80', grader_id: 'grader-1' },
     ]);
-    tx.assignmentGrade.findFirst.mockResolvedValue({
-      emoji: '✅',
-      token_transaction: { amount: 4 },
-    });
-
-    // The callers pass the submission id alone: no studentId on it.
-    await HelperService.addGradeToGitRepoAssignment({
-      actor: null,
-      classroom,
-      gitRepoAssignment,
-      graderId: 'grader-1',
-      grade: '❌',
-    });
-
-    expect(assignToStudentMock).toHaveBeenCalledWith(
-      {
-        classroomId: 'class-1',
-        studentId: 'student-1',
-        amount: -4,
-        description: 'Removing ✅.',
-        repositoryAssignmentId: 'gra-1',
-        type: 'REMOVAL',
-      },
-      tx
-    );
   });
 
   it('does not clear any grades when there is no open regrade request', async () => {
@@ -244,6 +232,76 @@ describe('addGradeToGitRepoAssignment with an open regrade request', () => {
     expect(tx.assignmentGrade.deleteMany).not.toHaveBeenCalled();
     expect(addGradeMock).toHaveBeenCalledWith('gra-1', 'grader-1', '✅', tx);
     expect(outcome.removed).toEqual([]);
+  });
+});
+
+describe('removeGradeFromGitRepoAssignment with an open regrade request', () => {
+  it('refuses an ordinary remove outright while the latest request is open, writing nothing', async () => {
+    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
+      id: 'req-1',
+      status: 'IN_REVIEW',
+      created_at: requestedAt,
+    });
+
+    await expect(
+      HelperService.removeGradeFromGitRepoAssignment({
+        actor: null,
+        classroom,
+        gitRepoAssignment,
+        grade: { id: 'some-grade', emoji: '✅' },
+      })
+    ).rejects.toThrow('open regrade request');
+
+    expect(tx.assignmentGrade.deleteMany).not.toHaveBeenCalled();
+    expect(assignToStudentMock).not.toHaveBeenCalled();
+  });
+
+  it('skipOpenRegradeReplace (the regrade drawer\'s own queued removes) still goes through', async () => {
+    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
+      id: 'req-1',
+      status: 'IN_REVIEW',
+      created_at: requestedAt,
+    });
+    tx.assignmentGrade.findFirst.mockResolvedValue({
+      emoji: '✅',
+      grader_id: 'grader-1',
+      token_transaction: null,
+    });
+
+    const outcome = await HelperService.removeGradeFromGitRepoAssignment({
+      actor: null,
+      classroom,
+      gitRepoAssignment,
+      grade: { id: 'some-grade', emoji: '✅' },
+      skipOpenRegradeReplace: true,
+    });
+
+    expect(tx.assignmentGrade.deleteMany).toHaveBeenCalledTimes(1);
+    expect(outcome.removed).toBe(true);
+  });
+
+  it('a numeric score is never gated by a regrade', async () => {
+    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
+      id: 'req-1',
+      status: 'IN_REVIEW',
+      created_at: requestedAt,
+    });
+    tx.assignmentGrade.findFirst.mockResolvedValue({
+      emoji: 'score-80',
+      grader_id: 'grader-1',
+      token_transaction: null,
+    });
+
+    const outcome = await HelperService.removeGradeFromGitRepoAssignment({
+      actor: null,
+      classroom,
+      gitRepoAssignment,
+      grade: { id: 'some-score', emoji: 'score-80' },
+    });
+
+    expect(findLatestByGitRepoAssignmentIdMock).not.toHaveBeenCalled();
+    expect(tx.assignmentGrade.deleteMany).toHaveBeenCalledTimes(1);
+    expect(outcome.removed).toBe(true);
   });
 });
 

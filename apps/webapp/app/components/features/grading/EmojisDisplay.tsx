@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Popover, Tooltip } from 'antd';
 import { useRole } from '~/hooks';
+import { OPEN_REGRADE_GRADING_REFUSED_MESSAGE } from '@classmoji/utils';
 
 import Emoji from '../../ui/display/Emoji';
 import EmojiGradeOptions, { type GraderRepositoryAssignment } from './EmojiGradeOptions';
@@ -20,6 +21,13 @@ interface EmojisDisplayProps {
   repositoryAssignment?: GraderRepositoryAssignment;
   /** The classroom's emoji → numeric-grade scale; also sorts badges highest-first. */
   emojiMappings?: Record<string, unknown>;
+  /**
+   * True while this submission's latest regrade request is still open
+   * (`IN_REVIEW`): every badge's click-to-open re-grade popover is replaced
+   * with a red, danger-styled tooltip explaining the grade can change only
+   * through that regrade's own staged Approve/Deny — no popover opens.
+   */
+  regradeOpen?: boolean;
 }
 
 const EmojisDisplay = ({
@@ -27,6 +35,7 @@ const EmojisDisplay = ({
   showGraderTooltip = true,
   repositoryAssignment,
   emojiMappings,
+  regradeOpen = false,
 }: EmojisDisplayProps) => {
   const { role } = useRole();
   // Keyed by id, not position — sorting below can move a grade out from under an open popover.
@@ -74,6 +83,20 @@ const EmojisDisplay = ({
             <div key={key} className="contents">
               {badge}
             </div>
+          );
+        }
+        if (regradeOpen) {
+          return (
+            <Tooltip
+              key={key}
+              title={OPEN_REGRADE_GRADING_REFUSED_MESSAGE}
+              color="red"
+              trigger={['hover', 'click']}
+            >
+              <span className="inline-block" data-testid="emoji-grade-open-regrade-tooltip">
+                {badge}
+              </span>
+            </Tooltip>
           );
         }
         return (

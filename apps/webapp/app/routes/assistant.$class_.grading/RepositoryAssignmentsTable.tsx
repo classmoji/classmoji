@@ -914,6 +914,7 @@ const RepositoryAssignmentsTable = ({
               emojiMappings={emojiMappings as Record<string, unknown>}
               showGraderTooltip={false}
               repositoryAssignment={grader}
+              regradeOpen={record.regrade?.status === 'IN_REVIEW'}
             />
             {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
           </>

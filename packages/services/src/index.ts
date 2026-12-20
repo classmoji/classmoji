@@ -195,6 +195,7 @@ export type {
   StaffRemovalStart,
   UngradedSlotsOutcome,
 } from './helper/index.ts';
+export { OpenRegradeGradingRefusedError } from './helper/index.ts';
 export { ungradedCountsBeforeSettling, ungradedOutcomeCounts } from './classmoji/staffAudit.ts';
 export type {
   IssueSubmissionEvent,

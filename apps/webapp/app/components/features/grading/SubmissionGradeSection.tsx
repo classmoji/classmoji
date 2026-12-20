@@ -1,6 +1,8 @@
 import dayjs from 'dayjs';
+import { Tooltip } from 'antd';
 import { IconArrowRight } from '@tabler/icons-react';
 import { useGlobalFetcher } from '~/hooks';
+import { OPEN_REGRADE_GRADING_REFUSED_MESSAGE } from '@classmoji/utils';
 import Emoji from '~/components/ui/display/Emoji';
 import EmojiGradeOptions from './EmojiGradeOptions';
 import type { Dateish } from './SubmissionDetail';
@@ -31,15 +33,15 @@ interface GraderGroup {
   grades: GradeWithGrader[];
 }
 
-/** The latest of a group's own dates — what matters is when it was last touched, not every individual pick's own date. */
-const latestDate = (grades: GradeWithGrader[]): Dateish =>
-  grades.reduce<Dateish>((latest, g) => {
+/** The row of a group that was touched most recently — whose name and date the group's chip shows, whether the group is one grader's own rows or several graders' prior rows merged into one "before" step. */
+const latestToucher = (grades: GradeWithGrader[]): GradeWithGrader | undefined =>
+  grades.reduce<GradeWithGrader | undefined>((latest, g) => {
     if (!g.created_at) return latest;
-    if (!latest) return g.created_at;
-    return new Date(g.created_at) > new Date(latest) ? g.created_at : latest;
+    if (!latest?.created_at) return g;
+    return new Date(g.created_at) > new Date(latest.created_at) ? g : latest;
   }, undefined);
 
-/** Several emoji from the one grader, shown once with one name and one date — never a chip per emoji. */
+/** Several emoji shown once with one name and one date — never a chip per emoji. The name and date are always the single most-recently-touched row's: for one grader's own stacked rows that's trivially them, and for several distinct graders' rows merged into one group (a regrade's combined "before") it's whoever touched it last, not whoever's pick happens to sort first by score. */
 const GroupChip = ({
   group,
   byScoreDesc,
@@ -48,8 +50,9 @@ const GroupChip = ({
   byScoreDesc: (a: GradeWithGrader, b: GradeWithGrader) => number;
 }) => {
   const sorted = [...group.grades].sort(byScoreDesc);
-  const name = sorted.find(g => g.grader?.name)?.grader?.name ?? '';
-  const date = latestDate(sorted);
+  const toucher = latestToucher(group.grades);
+  const name = toucher?.grader?.name ?? '';
+  const date = toucher?.created_at;
   return (
     <span className="inline-flex items-center gap-1">
       {sorted.map((g, i) => (
@@ -160,6 +163,17 @@ export interface SubmissionGradeSectionProps {
    * regrade is still open.
    */
   readOnly?: boolean;
+  /**
+   * True while this submission's latest regrade request is still open
+   * (`IN_REVIEW`) AND `onStage` is not given — i.e. the gradebook panel's
+   * own immediate picker (`SubmissionDetail`), never the regrade drawer's
+   * own staged picker, which is the one intentional way to change the grade
+   * while a regrade is open. Disables the picker and shows the same red
+   * refusal message the submission row's badge does, instead of letting a
+   * click post directly: the grade can then change only through that
+   * regrade's own staged Approve/Deny.
+   */
+  regradeOpen?: boolean;
 }
 
 /**
@@ -221,6 +235,7 @@ const SubmissionGradeSection = ({
   resolvedBy,
   resolvedAt,
   readOnly = false,
+  regradeOpen = false,
 }: SubmissionGradeSectionProps) => {
   const { fetcher } = useGlobalFetcher();
   // Grading waits while a regrade resolution for this submission is in
@@ -256,18 +271,32 @@ const SubmissionGradeSection = ({
     // their own name: a resolution is always the resolving grader's own
     // fresh call on the whole thing, never split across an old grader's
     // name and the new one's just because one emoji happens to repeat.
-    const priorIds = new Set((priorGradeRows ?? []).map(g => g.id));
-    const beforeGroups = groupByGrader(priorGradeRows ?? []);
-    beforeGroups.forEach(group => {
+    //
+    // Every prior row is ONE combined "before" step, whether it's one
+    // grader's own stack or several distinct graders' rows that predate the
+    // regrade (ordinary grading, before any regrade existed): one chip,
+    // every emoji together, one arrow to the "after" step — never an arrow
+    // between simultaneous prior graders, which would imply a sequence that
+    // never happened (GroupChip itself picks the combined chip's name and
+    // date from whichever row was touched last).
+    const priorGradeRowsList = priorGradeRows ?? [];
+    const priorIds = new Set(priorGradeRowsList.map(g => g.id));
+    const hasBefore = priorGradeRowsList.length > 0;
+    if (hasBefore) {
       steps.push({
-        key: `staged-before-${group.graderId}`,
-        arrow: steps.length > 0,
-        node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
+        key: 'staged-before',
+        arrow: false,
+        node: (
+          <GroupChip
+            group={{ graderId: 'staged-before', grades: priorGradeRowsList }}
+            byScoreDesc={byScoreDesc}
+          />
+        ),
       });
-    });
+    }
     steps.push({
       key: 'staged-after',
-      arrow: beforeGroups.length > 0,
+      arrow: hasBefore,
       node: (
         <GroupChip
           group={{ graderId: 'staged-after', grades: stagedAfterRows! }}
@@ -388,25 +417,52 @@ const SubmissionGradeSection = ({
       {!readOnly &&
         (canMutate ? (
           <>
-            <EmojiGradeOptions
-              repositoryAssignment={{
-                id: submission.id,
-                assignment_id: assignmentId,
-                studentId: submission.student_id ?? undefined,
-                teamId: submission.team_id ?? undefined,
-                grades: submission.grades,
-                repository: { name: submission.repo_name },
-              }}
-              emojiMappings={emojiMappings}
-              testId="submission-detail-grade-options"
-              className="flex flex-wrap gap-1.5"
-              // The grade history is listed above: a click here selects or
-              // removes the viewer's own only.
-              viewerGradesOnly
-              disabled={regradeBusy}
-              staged={staged}
-              onStage={onStage}
-            />
+            {/* Only the gradebook panel's own immediate picker (no `onStage`)
+                is gated here: the regrade drawer's own staged picker, given
+                `onStage`, is the one intentional way to change the grade
+                while a regrade is open, and must not be disabled by its own
+                regrade. */}
+            {!onStage && regradeOpen ? (
+              <Tooltip title={OPEN_REGRADE_GRADING_REFUSED_MESSAGE} color="red" trigger={['hover']}>
+                <span data-testid="submission-detail-grade-open-regrade-tooltip">
+                  <EmojiGradeOptions
+                    repositoryAssignment={{
+                      id: submission.id,
+                      assignment_id: assignmentId,
+                      studentId: submission.student_id ?? undefined,
+                      teamId: submission.team_id ?? undefined,
+                      grades: submission.grades,
+                      repository: { name: submission.repo_name },
+                    }}
+                    emojiMappings={emojiMappings}
+                    testId="submission-detail-grade-options"
+                    className="flex flex-wrap gap-1.5"
+                    viewerGradesOnly
+                    disabled
+                  />
+                </span>
+              </Tooltip>
+            ) : (
+              <EmojiGradeOptions
+                repositoryAssignment={{
+                  id: submission.id,
+                  assignment_id: assignmentId,
+                  studentId: submission.student_id ?? undefined,
+                  teamId: submission.team_id ?? undefined,
+                  grades: submission.grades,
+                  repository: { name: submission.repo_name },
+                }}
+                emojiMappings={emojiMappings}
+                testId="submission-detail-grade-options"
+                className="flex flex-wrap gap-1.5"
+                // The grade history is listed above: a click here selects or
+                // removes the viewer's own only.
+                viewerGradesOnly
+                disabled={regradeBusy}
+                staged={staged}
+                onStage={onStage}
+              />
+            )}
             {gradeValidationMessage && (
               <p
                 className="m-0 text-xs text-amber-ink"

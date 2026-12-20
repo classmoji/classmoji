@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ConfigProvider, Drawer, theme, Button } from 'antd';
-import { IconCheck, IconX } from '@tabler/icons-react';
+import { IconCheck, IconGhost, IconX } from '@tabler/icons-react';
 
 import { useDarkMode, useGlobalFetcher, useUser } from '~/hooks';
 import useStore from '~/store';
@@ -278,6 +278,11 @@ const RegradeRequestedButton = ({
           repoName: detail.data.submission.repo_name,
           gitRepoAssignment,
           grade: { id: next.gradeId },
+          // The server now refuses an ordinary removeGrade outright while a
+          // regrade is open (see the matching flag on addGrade above): this
+          // queue's own removes are exactly the diff this resolution needs,
+          // not a fresh click on the ordinary picker.
+          skipOpenRegradeReplace: true,
           // See the matching comment in the addGrade branch above.
           silent: true,
         },
@@ -477,9 +482,18 @@ const RegradeRequestedButton = ({
                   data-testid="submission-panel-regrade-was-now"
                 >
                   <span>was</span>
-                  {wasEmojis.map((emoji, i) => (
-                    <Emoji key={`was-${i}`} emoji={emoji} fontSize={14} />
-                  ))}
+                  {wasEmojis.length > 0 ? (
+                    wasEmojis.map((emoji, i) => <Emoji key={`was-${i}`} emoji={emoji} fontSize={14} />)
+                  ) : (
+                    // No prior grade at all (`previous_grade: []`): the same
+                    // light-gray "no grade yet" convention EmojiGrader uses,
+                    // in place of an empty row.
+                    <IconGhost
+                      size={14}
+                      className="text-gray-300 dark:text-gray-600"
+                      data-testid="submission-panel-regrade-was-ghost"
+                    />
+                  )}
                   <span>now</span>
                   {nowEmojis.map((emoji, i) => (
                     <Emoji key={`now-${i}`} emoji={emoji} fontSize={14} />

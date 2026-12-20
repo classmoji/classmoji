@@ -4,7 +4,7 @@ import { namedAction } from '~/utils/namedAction.server';
 import { auth, tasks } from '@trigger.dev/sdk';
 import { nanoid } from 'nanoid';
 
-import { ClassmojiService, HelperService } from '@classmoji/services';
+import { ClassmojiService, HelperService, OpenRegradeGradingRefusedError } from '@classmoji/services';
 import { ActionTypes } from '~/constants';
 import {
   addClassroomAuditLog,
@@ -211,6 +211,14 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
             { status: 400 }
           );
         }
+        // A submission with an open regrade request: refused, said plainly —
+        // the grade changes only through that regrade's own Approve/Deny.
+        if (error instanceof OpenRegradeGradingRefusedError) {
+          return errorResponse(
+            { action: ActionTypes.ADD_GRADE_TO_GIT_REPO_ASSIGNMENT, error: error.message },
+            { status: 400 }
+          );
+        }
         throw error;
       }
 
@@ -280,16 +288,30 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       }
 
-      await HelperService.removeGradeFromGitRepoAssignment({
-        classroom,
-        gitRepoAssignment: {
-          id: gitRepoAssignment.id,
-          studentId: gitRepoAssignment.git_repo.student_id ?? undefined,
-          teamId: gitRepoAssignment.git_repo.team_id ?? undefined,
-        },
-        grade: gradeRecord,
-        actor: await auditActor(request, gate, 'web:grades.remove'),
-      });
+      try {
+        await HelperService.removeGradeFromGitRepoAssignment({
+          classroom,
+          gitRepoAssignment: {
+            id: gitRepoAssignment.id,
+            studentId: gitRepoAssignment.git_repo.student_id ?? undefined,
+            teamId: gitRepoAssignment.git_repo.team_id ?? undefined,
+          },
+          grade: gradeRecord,
+          actor: await auditActor(request, gate, 'web:grades.remove'),
+          // See the matching comment in addGrade: set only by the
+          // regrade-resolution drawer's own staged queue, which has already
+          // computed the exact add/remove pair its staged set needs.
+          skipOpenRegradeReplace: data.skipOpenRegradeReplace === true,
+        });
+      } catch (error) {
+        if (error instanceof OpenRegradeGradingRefusedError) {
+          return errorResponse(
+            { action: ActionTypes.REMOVE_GRADE_FROM_GIT_REPO_ASSIGNMENT, error: error.message },
+            { status: 400 }
+          );
+        }
+        throw error;
+      }
 
       return {
         action: ActionTypes.REMOVE_GRADE_FROM_GIT_REPO_ASSIGNMENT,

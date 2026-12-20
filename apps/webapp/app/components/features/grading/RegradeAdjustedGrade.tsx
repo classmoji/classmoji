@@ -18,7 +18,12 @@ export interface RegradeAdjustedGradeProps {
  * left the grade unchanged renders `children` alone, same as an unapproved
  * one — the Grade cell's caption (`RegradeRequestedButton`'s "Regrade
  * resolved") already says the request was decided, so there is no separate
- * chip to carry that here.
+ * chip to carry that here. Also alone when there was no prior grade at all
+ * (`previousGrade` empty): a bare `''!==` comparison against the current
+ * grade would read as "changed" and draw an arrow with nothing before it,
+ * so an empty `previousGrade` is never "changed" here either — matching the
+ * read-only drawer's own history (`SubmissionGradeSection`'s
+ * `missingPrevious`), which skips its "before" step the same way.
  */
 const RegradeAdjustedGrade = ({
   previousGrade,
@@ -26,6 +31,7 @@ const RegradeAdjustedGrade = ({
   children,
 }: RegradeAdjustedGradeProps) => {
   const changed =
+    previousGrade.length > 0 &&
     [...previousGrade].sort().join(',') !== [...currentEmojis].sort().join(',');
   return (
     <>
