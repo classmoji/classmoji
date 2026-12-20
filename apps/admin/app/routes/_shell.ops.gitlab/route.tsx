@@ -43,9 +43,9 @@ const HealthCheck = ({ row }: { row: InstanceRow }) => {
       {health ? (
         <div className="text-[11px] text-right max-w-[22rem]">
           {!health.reachable ? (
-            <span className="text-danger">Unreachable: {health.error ?? 'unknown error'}</span>
+            <span className="text-rose-ink">Unreachable: {health.error ?? 'unknown error'}</span>
           ) : health.error ? (
-            <span className="text-danger">{health.error}</span>
+            <span className="text-rose-ink">{health.error}</span>
           ) : (
             <span
               className={
@@ -131,7 +131,7 @@ const InstanceActions = ({ row }: { row: InstanceRow }) => {
       ) : null}
       {creds.data?.ok ? <span className="text-[11px] text-ink-3">Credentials replaced</span> : null}
       {error ? (
-        <span role="alert" className="text-[11px] text-danger">
+        <span role="alert" className="text-[11px] text-rose-ink">
           {error}
         </span>
       ) : null}
@@ -219,7 +219,7 @@ const PendingRequest = ({ row }: { row: InstanceRow }) => {
           </button>
         </decide.Form>
         {decide.data?.error ? (
-          <span role="alert" className="text-[11px] text-danger">
+          <span role="alert" className="text-[11px] text-rose-ink">
             {decide.data.error}
           </span>
         ) : null}

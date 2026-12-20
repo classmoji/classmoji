@@ -64,10 +64,6 @@
   --color-accent-soft-2: var(--accent-soft-2);
   --color-accent-ink: var(--accent-ink);
 
-  /* Danger — same value in both modes, like --accent (tokens.css) */
-  --color-danger: var(--danger);
-  --color-danger-hover: var(--danger-hover);
-
   /* A sunken/nested step of --bg-page (tokens.css) — bg-page-over */
   --color-page-over: var(--bg-page-over);
 
