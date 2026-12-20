@@ -88,7 +88,8 @@ useStore.setState({
 
 /** The full detail the drawer fetches — `/api/submission-panel/:class/:submissionId`. */
 const detailPayload = (
-  ownEmoji: string | null,
+  /** The viewer's own real row(s): one emoji, several (a real, already-saved stack), or none. */
+  ownEmoji: string | string[] | null,
   regradeStatus: 'IN_REVIEW' | 'APPROVED' | 'DENIED' = 'IN_REVIEW',
   /** Another grader's own real row, untouched by anything staged here. */
   otherGrades: { id: string; emoji: string; grader_id: string; grader_name: string }[] = []
@@ -106,17 +107,15 @@ const detailPayload = (
     student_id: 's-ada',
     team_id: null,
     grades: [
-      ...(ownEmoji
-        ? [
-            {
-              id: 'g-ta-9',
-              emoji: ownEmoji,
-              grader_id: 'ta-9',
-              grader: { id: 'ta-9', name: 'TA' },
-              created_at: '2026-12-01T00:00:00.000Z',
-            },
-          ]
-        : []),
+      ...(ownEmoji === null ? [] : Array.isArray(ownEmoji) ? ownEmoji : [ownEmoji]).map(
+        (emoji, i) => ({
+          id: i === 0 ? 'g-ta-9' : `g-ta-9-${i}`,
+          emoji,
+          grader_id: 'ta-9',
+          grader: { id: 'ta-9', name: 'TA' },
+          created_at: '2026-12-01T00:00:00.000Z',
+        })
+      ),
       ...otherGrades.map(g => ({
         id: g.id,
         emoji: g.emoji,
@@ -173,7 +172,7 @@ afterEach(async () => {
 });
 
 const stubFetch = (
-  ownEmoji: string | null,
+  ownEmoji: string | string[] | null,
   regradeStatus?: 'IN_REVIEW' | 'APPROVED' | 'DENIED',
   otherGrades?: Parameters<typeof detailPayload>[2]
 ) => {
@@ -575,5 +574,29 @@ describe('RegradeRequestedButton: once a regrade is resolved', () => {
     expect(document.querySelector('[data-testid="submission-detail-grade-options"]')).toBeNull();
     expect(approveButton()).toBeNull();
     expect(denyButton()).toBeNull();
+  });
+
+  it('a stack the resolution kept alongside a new pick still shows the original and an arrow, not just the merged group', async () => {
+    // The snapshot only ever named red (what the grade was at request time);
+    // the resolution stacked green onto it rather than replacing it, so both
+    // are now real rows for the same grader — the snapshot no longer matches
+    // the grade as a whole, even though red itself never actually left.
+    stubFetch(['red', 'green'], 'APPROVED');
+    await render();
+    await act(async () => openButton().click());
+    await flush();
+
+    expect(gradeHistoryArrows()).toBe(1);
+    const text = gradeHistory()!.textContent!;
+    const beforeRedIndex = text.indexOf(':red:');
+    expect(beforeRedIndex).toBeGreaterThan(-1);
+    // The merged current group: highest score first (green: 100, red: 50).
+    const greenIndex = text.indexOf(':green:');
+    expect(greenIndex).toBeGreaterThan(beforeRedIndex);
+    const afterRedIndex = text.indexOf(':red:', greenIndex);
+    expect(afterRedIndex).toBeGreaterThan(greenIndex);
+    // The bare "was" step carries no grader of its own: "TA" shows once only,
+    // for the one merged current group.
+    expect(text.match(/TA/g)).toHaveLength(1);
   });
 });

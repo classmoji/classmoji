@@ -171,14 +171,19 @@ export interface SubmissionGradeSectionProps {
  * gone until Approve) lead to what they'll be once the staged removal and
  * additions are both counted in, stacked or not; every other grader's own
  * group stands beside it, untouched and unarrowed. A grader staging their
- * very first pick has no "before" to lead from, so it shows alone. When a
- * regrade already changed the grade (its `previous_grade` snapshot names an
- * emoji no current or staged row carries), that snapshot leads as a bare,
- * unattributed step — the replaced grade is gone as a row, so there's no
- * grader or date left to show for it — the regrade box no longer shows a
- * grade of its own, so this is the one place "what the grade was, and is
- * now" shows, instead of the ambiguous "was X now Y" the regrade box used to
- * (which read as the student's own ask — it never is one).
+ * very first pick has no "before" to lead from, so it shows alone. Outside
+ * any active staging — nothing picked yet, or a regrade already resolved —
+ * a regrade's `previous_grade` snapshot leads the same way whenever it no
+ * longer matches the grade as it stands at all, whether that emoji is gone
+ * as a row (a replace) or simply joined by another since (a stack: nothing
+ * removed, only added — so the snapshot's own emoji is still there too, in
+ * the group it leads to). Either way the snapshot shows bare and
+ * unattributed, the full set it names, not a computed diff of it: no single
+ * grader or date is owed for a submission-wide snapshot, and the regrade box
+ * no longer shows a grade of its own, so this is the one place "what the
+ * grade was, and is now" shows, instead of the ambiguous "was X now Y" the
+ * regrade box used to (which read as the student's own ask — it never is
+ * one).
  */
 const SubmissionGradeSection = ({
   submission,
@@ -219,22 +224,35 @@ const SubmissionGradeSection = ({
   const removedGrades = [...(stagedGradeRemovals ?? [])].sort(byScoreDesc);
   const graded = submission.grades.length > 0;
 
-  // Only the entries a regrade's snapshot names that no surviving or staged
-  // row still carries: a different grader's own row is never touched by a
-  // replace, and a row a removal is only staged against (not yet gone)
-  // already shows below with full attribution — showing one again here bare
-  // would just repeat it. This only ever fires once a regrade is actually
-  // resolved and its old row is truly gone.
   const currentEmojis = [...currentGrades, ...removedGrades].map(g => g.emoji);
-  const missingPrevious = [
-    ...(previousGrade?.filter(emoji => !currentEmojis.includes(emoji)) ?? []),
-  ].sort((a, b) => scoreOf(b) - scoreOf(a));
+  const sameSet = (a: string[], b: string[]) =>
+    a.length === b.length && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
 
   // Whoever's pick is actively staged (a removal always names them; absent
   // one, a fresh addition does) — every one of their rows, before and after,
   // collapses to one before/after pair, never a chip per row they touch.
   const stagingGraderId =
     stagedGradeRemovals?.[0]?.grader_id ?? stagedGradePreviews?.[0]?.grader_id ?? null;
+
+  // The regrade's snapshot, shown bare (unattributed — no grader or date
+  // survives for it) whenever it no longer matches the grade as it stands:
+  // not just an emoji gone as a row (a true replace), but also the snapshot
+  // simply joined by others since (a stack: nothing removed, only added) —
+  // either way the set as a whole differs, so there's something to lead an
+  // arrow from. While a change is actively staged, though, only the part of
+  // the snapshot genuinely missing (gone as a row, no staged removal
+  // pending against it) gets this treatment: anything a staged removal is
+  // only pending against, or that a different grader's own untouched row
+  // still carries, already shows below with full attribution — showing it
+  // again here bare would just repeat it.
+  const missingPrevious =
+    stagingGraderId === null
+      ? previousGrade && previousGrade.length > 0 && !sameSet(previousGrade, currentEmojis)
+        ? [...previousGrade].sort((a, b) => scoreOf(b) - scoreOf(a))
+        : []
+      : [...(previousGrade?.filter(emoji => !currentEmojis.includes(emoji)) ?? [])].sort(
+          (a, b) => scoreOf(b) - scoreOf(a)
+        );
 
   const steps: { key: string; node: React.ReactNode; arrow: boolean }[] = [];
   if (missingPrevious.length > 0) {
