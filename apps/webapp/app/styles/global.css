@@ -1420,8 +1420,8 @@ label {
   content: '';
   position: absolute;
   inset: 0;
-  /* Above antd's sticky header (15). */
-  z-index: 16;
+  /* One above antd's sticky header, whose level grows with the column count. */
+  z-index: calc(var(--columns-count, 6) * 2 + 4);
   border: 1px solid var(--line);
   border-radius: inherit;
   pointer-events: none;

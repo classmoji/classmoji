@@ -964,8 +964,11 @@ const GradesTable = (props: GradesTableProps) => {
           ),
           key: `module-total-${group.id}`,
           width: 120,
-          // The module's subtotal: one tint on its header and its cells.
-          className: 'bg-page-over!',
+          // The module's subtotal: one tint on its header and its cells. The
+          // header needs the forced form to beat antd's header fill; the cells
+          // keep the plain one so the row hover still shows.
+          className: 'bg-page-over',
+          onHeaderCell: () => ({ className: 'bg-page-over!' }),
           sortOrder: sortOrderOf(`module-total-${group.id}`),
           sorter: (a: Student, b: Student) =>
             moduleTotalOf(a, group.id, ids) - moduleTotalOf(b, group.id, ids),
@@ -1228,17 +1231,19 @@ const GradesTable = (props: GradesTableProps) => {
   // opens and walks, and the open cell's mark is the style rule below.
   const sortRef = useRef(sort);
   sortRef.current = sort;
+  const gridHeaderBg = isDarkMode ? '#1c2030' : '#fafafa';
   const grid = useMemo(
     () => (
       <ConfigProvider
         theme={{
           components: {
             Table: {
-              headerBg: isDarkMode ? '#1c2030' : '#fafafa',
+              headerBg: gridHeaderBg,
               // The sorted column keeps the header and body colours: the arrow
               // already marks it.
-              headerSortActiveBg: isDarkMode ? '#1c2030' : '#fafafa',
-              headerSortHoverBg: isDarkMode ? '#1c2030' : '#fafafa',
+              headerSortActiveBg: gridHeaderBg,
+              headerSortHoverBg: gridHeaderBg,
+              fixedHeaderSortActiveBg: gridHeaderBg,
               bodySortBg: 'var(--panel)',
               headerColor: isDarkMode ? '#d9dbe3' : '#374151',
               // One line colour for the grid, the module dividers and the edge.
