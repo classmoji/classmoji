@@ -57,14 +57,14 @@ const WeekSummaryCard = ({
       {/* Full width below `sm` — there's no week strip to measure against and
           the panel's own narrower side padding already keeps it readable;
           the 90% cap comes back once the strip does. */}
-      <p className="sm:max-w-[90%] text-[1.0625rem] leading-[1.65] text-ink-1">
+      <p className="sm:max-w-[90%] text-sm leading-[1.65] text-ink-1">
         {clauses.length === 0
           ? 'Nothing new to report this week — enjoy the breather! 🏝️'
           : clauses.map((clause, idx) => (
               <span key={idx}>
                 {clause.segments.map((segment, segIdx) =>
                   segment.emphasis ? (
-                    <strong key={segIdx} className="font-bold text-ink-0">
+                    <strong key={segIdx} className="font-semibold text-ink-0">
                       {segment.text}
                     </strong>
                   ) : (
