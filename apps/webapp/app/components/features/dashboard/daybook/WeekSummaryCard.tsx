@@ -54,14 +54,20 @@ const WeekSummaryCard = ({
         <WeeklyCalendarCard events={calendarEvents} weekStart={weekStart} />
         <div className="border-t border-line mt-3 mb-5" />
       </div>
-      {/* Full width below `sm` — there's no week strip to measure against and
-          the panel's own narrower side padding already keeps it readable;
-          the 90% cap comes back once the strip does. */}
-      <p className="sm:max-w-[90%] text-sm leading-[1.65] text-ink-1">
-        {clauses.length === 0
-          ? 'Nothing new to report this week — enjoy the breather! 🏝️'
-          : clauses.map((clause, idx) => (
-              <span key={idx}>
+      {clauses.length === 0 ? (
+        <p className="text-sm leading-[1.65] text-ink-1">
+          Nothing new to report this week — enjoy the breather! 🏝️
+        </p>
+      ) : (
+        // One line per sentence, its action right beside it, so two actions
+        // never end up strung along the same line of text.
+        <ul className="flex flex-col gap-1.5">
+          {clauses.map((clause, idx) => (
+            <li
+              key={idx}
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm leading-[1.65] text-ink-1"
+            >
+              <span>
                 {clause.segments.map((segment, segIdx) =>
                   segment.emphasis ? (
                     <strong key={segIdx} className="font-semibold text-ink-0">
@@ -71,23 +77,23 @@ const WeekSummaryCard = ({
                     <span key={segIdx}>{segment.text}</span>
                   )
                 )}
-                {/* The secondary (`.btn`/`.btn-sm`, no variant class) button
-                    look, applied directly to a Link rather than the real
-                    Button component — a Button only ever renders a <button>,
-                    and this chip has to keep navigating. Same idiom
-                    RowActionButton/TableActionButtons use for a Popconfirm's
-                    own buttons (`className: 'btn btn-sm ...'`). */}
-                {clause.chip && (
-                  <Link
-                    to={clause.chip.href}
-                    className="btn btn-sm align-middle mx-1 -translate-y-[2px]"
-                  >
-                    {clause.chip.label}
-                  </Link>
-                )}{' '}
               </span>
-            ))}
-      </p>
+              {/* The secondary (`.btn`/`.btn-sm`, no variant class) button
+                  look, applied directly to a Link rather than the real
+                  Button component — a Button only ever renders a <button>,
+                  and this chip has to keep navigating. Same idiom
+                  RowActionButton/TableActionButtons use for a Popconfirm's
+                  own buttons (`className: 'btn btn-sm ...'`). A step smaller
+                  than `btn-sm` so it sits inside the line of text. */}
+              {clause.chip && (
+                <Link to={clause.chip.href} className="btn btn-sm min-h-6! px-2! py-0! text-xs!">
+                  {clause.chip.label}
+                </Link>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </Panel>
   );
 };

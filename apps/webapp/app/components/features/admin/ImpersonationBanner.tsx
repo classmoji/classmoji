@@ -124,10 +124,11 @@ const ImpersonationBanner = ({
   return (
     <>
       {/* Spacer to push content below the fixed banner */}
-      <div className="h-10" />
-      {/* System-level, so it spans the viewport rather than floating, but it
-          takes the same tone and spacing as every other standing notice. */}
-      <div className="cm-banner cm-banner-amber fixed top-0 left-0 right-0 z-50 justify-center rounded-none border-x-0 border-t-0">
+      <div className="h-14" />
+      {/* System-level, so it stays pinned to the top of the viewport, but only
+          as wide as what it says, in the tone of every other standing notice.
+          The page colour under the tint keeps scrolled content from showing through. */}
+      <div className="cm-banner cm-banner-amber fixed top-3 left-1/2 z-50 w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 py-1.5! [background:linear-gradient(var(--amber-bg),var(--amber-bg)),var(--bg-page)]!">
         <IconUserOff size={18} />
         <span className="font-medium">
           You are viewing as: <strong>{session?.user?.name || session?.user?.email}</strong>
