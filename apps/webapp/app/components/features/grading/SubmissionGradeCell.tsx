@@ -36,8 +36,12 @@ export interface SubmissionGradeCellProps {
   submission: SubmissionGradeCellSubmission;
   /** What EmojiGrader/GradeBadges grade — usually the submission itself,
    * widened with `studentId`/`teamId`/`repository` as each caller's own loader
-   * shapes it. */
-  repositoryAssignment: GraderRepositoryAssignment;
+   * shapes it. Omit for a read-only caller (a viewer who can't resolve or
+   * regrade): no click-to-grade affordance renders, mirroring
+   * EmojisDisplay's own repositoryAssignment-presence check — an ungraded
+   * submission shows plain badges ("No grades yet") instead of the grader
+   * icon. */
+  repositoryAssignment?: GraderRepositoryAssignment;
   /** The student or team's display name, for the regrade drawer's title. */
   name: string;
   /** Shown under the name when a table spans several assignments (the
@@ -66,7 +70,8 @@ export interface SubmissionGradeCellProps {
  * all. The one Grade cell every surface that lists repo submissions shows:
  * the per-assignment grading page (`SubmissionsTable`), the grading queue
  * (`RepositoryAssignmentsTable`) and the regrade/resubmit tab's repo rows
- * (`RegradeRequestsTable`) all render through this, so the three can't drift
+ * (`RegradeRequestsTable`, read-only rows included — they omit
+ * `repositoryAssignment`) all render through this, so the three can't drift
  * out of appearance or logic with each other.
  */
 const SubmissionGradeCell = ({
@@ -80,6 +85,7 @@ const SubmissionGradeCell = ({
 }: SubmissionGradeCellProps) => {
   const grades = submission.grades ?? [];
   const isGraded = grades.length > 0;
+  const regradeOpen = submission.regrade?.status === 'IN_REVIEW';
   const hasLateHours = (submission.num_late_hours ?? 0) > 0;
   const isExcused = Boolean(submission.is_late_override);
   // Must match the condition the Late column's own shield button reads.
@@ -109,7 +115,7 @@ const SubmissionGradeCell = ({
         emojiMappings={emojiMappings}
         showGraderTooltip={false}
         repositoryAssignment={repositoryAssignment}
-        regradeOpen={submission.regrade?.status === 'IN_REVIEW'}
+        regradeOpen={regradeOpen}
       />
       {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
     </>
@@ -118,11 +124,15 @@ const SubmissionGradeCell = ({
   const main = (
     <div className="flex items-center gap-1.5">
       {!isGraded ? (
-        <EmojiGrader
-          repositoryAssignment={repositoryAssignment}
-          emojiMappings={emojiMappings}
-          disabled={submission.regrade?.status === 'IN_REVIEW'}
-        />
+        repositoryAssignment ? (
+          <EmojiGrader
+            repositoryAssignment={repositoryAssignment}
+            emojiMappings={emojiMappings}
+            disabled={regradeOpen}
+          />
+        ) : (
+          <GradeBadges grades={grades} emojiMappings={emojiMappings} />
+        )
       ) : submission.regrade?.status === 'APPROVED' ? (
         <RegradeAdjustedGrade
           previousGrade={submission.regrade.previous_grade}
@@ -139,7 +149,7 @@ const SubmissionGradeCell = ({
   const extra = showRegradeCaption && submission.regrade && (
     <RegradeRequestedButton
       submissionId={submission.id}
-      open={submission.regrade.status === 'IN_REVIEW'}
+      open={regradeOpen}
       name={name}
       assignmentTitle={assignmentTitle}
       emojiMappings={emojiMappings}

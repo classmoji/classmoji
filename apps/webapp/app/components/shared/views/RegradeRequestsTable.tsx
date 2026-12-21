@@ -13,13 +13,15 @@ import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import { ROW_ACTION_COLOR_CLASSES } from '~/components/ui/buttons/rowActionColors';
 import UserThumbnailView from '~/components/features/profile/UserThumbnailView';
 import PageTitle from '~/components/ui/display/PageTitle';
-import GradeBadges from '~/components/features/grading/GradeBadges';
 import SubmissionGradeCell from '~/components/features/grading/SubmissionGradeCell';
-import RegradeAdjustedGrade from '~/components/features/grading/RegradeAdjustedGrade';
 import RegradeRequestedButton from '~/components/features/grading/RegradeRequestedButton';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import ResolveQuizRegradeModal from '~/components/features/regrade/ResolveQuizRegradeModal';
-import { quizRequestLabel, type RegradeRequestRowData } from '~/components/features/regrade/types';
+import {
+  quizRequestLabel,
+  type RegradeRepoSubmission,
+  type RegradeRequestRowData,
+} from '~/components/features/regrade/types';
 import { QUIZ_STATUS_LABEL, QuizRemedy } from '~/components/features/regrade/QuizRemedy';
 
 type StatusFilter = 'in_review' | 'resolved' | 'all';
@@ -77,6 +79,13 @@ const viewLinkClass = `flex items-center gap-1 cursor-pointer ${ROW_ACTION_COLOR
 
 const fmtDate = (value: string | Date | null | undefined) =>
   value ? dayjs(value).format('ddd MMM D') : null;
+
+/** A repo request row's display name: the requester, falling back to the
+ * repo's own (a team assignment's requester may not be the repo's owner). */
+const requestStudentName = (
+  request: RegradeRequestRowData,
+  submission: RegradeRepoSubmission
+): string => request.student.name || request.student.login || submission.git_repo?.name || '';
 
 type RegradeColumnKey =
   | 'student'
@@ -293,34 +302,29 @@ const RegradeRequestsTable = ({
         }
         const submission = request.git_repo_assignment;
         if (!submission) return null;
+        const name = requestStudentName(request, submission);
         // Read-only badges for a student (their own request) or staff who
         // can't resolve here — no edit affordance, matching the mutate rule
         // the Actions column's own grader already enforces for this table.
-        // Same before/arrow/after treatment an approved regrade gets in the
-        // other two submissions tables (SubmissionGradeCell's own
-        // RegradeAdjustedGrade wrap below) — this is read-only history, not
-        // an editing affordance, so it belongs here too.
+        // Omitting repositoryAssignment is what makes SubmissionGradeCell
+        // read-only: same before/arrow/after treatment an approved regrade
+        // gets for a resolving caller below, without a click-to-grade
+        // affordance.
         if (!staffCanResolve) {
-          const badges = (
-            <GradeBadges grades={submission.grades} emojiMappings={emojiMappings ?? {}} />
-          );
           return (
-            <div className="flex justify-center">
-              {request.status === 'APPROVED' ? (
-                <RegradeAdjustedGrade
-                  previousGrade={request.previous_grade}
-                  currentEmojis={(submission.grades ?? []).map(g => g.emoji)}
-                >
-                  {badges}
-                </RegradeAdjustedGrade>
-              ) : (
-                badges
-              )}
-            </div>
+            <SubmissionGradeCell
+              submission={{
+                id: submission.id,
+                grades: submission.grades,
+                regrade: { status: request.status, previous_grade: request.previous_grade },
+              }}
+              name={name}
+              emojiMappings={emojiMappings ?? {}}
+              latePenaltyPointsPerHour={latePenaltyPerHour ?? 0}
+              showRegradeCaption={false}
+            />
           );
         }
-        const name =
-          request.student.name || request.student.login || submission.git_repo?.name || '';
         return (
           <SubmissionGradeCell
             submission={{
@@ -449,8 +453,7 @@ const RegradeRequestsTable = ({
 
         const submission = request.git_repo_assignment;
         if (!staffCanResolve || !submission) return null;
-        const name =
-          request.student.name || request.student.login || submission.git_repo?.name || '';
+        const name = requestStudentName(request, submission);
         const isResolved = request.status !== 'IN_REVIEW';
         return (
           <TableActionButtons>

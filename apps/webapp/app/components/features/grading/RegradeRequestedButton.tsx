@@ -8,6 +8,7 @@ import Emoji from '~/components/ui/display/Emoji';
 import RegradeBox from './RegradeBox';
 import RegradeSubmissionSummary from './RegradeSubmissionSummary';
 import SubmissionGradeSection from './SubmissionGradeSection';
+import { sameGradeSet, sortByScoreDesc } from './gradeDisplay';
 import type { SubmissionDetailData } from './SubmissionDetail';
 
 type DetailState =
@@ -264,13 +265,11 @@ const RegradeRequestedButton = ({
   // actually become either way — so it falls back to the real grades
   // instead of this when untouched (below).
   const stagedSelection = stagedGrades ?? [];
-  const sameSet = (a: string[], b: string[]) =>
-    a.length === b.length && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
   // Nothing currently picked (never touched, or touched and emptied back
   // out) is never "changed": there's no way to stage a removal through a
   // picker that starts blank, only a new, distinct pick — the same emptied
   // state "now" falls back to the real grade for above.
-  const changed = stagedSelection.length > 0 && !sameSet(stagedSelection, priorGrades);
+  const changed = stagedSelection.length > 0 && !sameGradeSet(stagedSelection, priorGrades);
   // The viewer's whole current staged selection, previewing as if it were
   // already saved, today, entirely under their own name — every emoji they
   // keep or add, not only the net-new ones: resolving a regrade is always
@@ -287,11 +286,6 @@ const RegradeRequestedButton = ({
         created_at: new Date(),
       }))
     : [];
-
-  // Highest-scoring emoji first, the same order the row's own badges sort
-  // in (EmojisDisplay) — not the order they were picked in.
-  const sortByScore = (emojis: string[]) =>
-    [...emojis].sort((a, b) => Number(emojiMappings[b] ?? 0) - Number(emojiMappings[a] ?? 0));
 
   // Touching the picker again retires whichever validation message was
   // showing: it was about the set that just changed. A click builds up from
@@ -337,22 +331,17 @@ const RegradeRequestedButton = ({
   // actually be either way: never blank — the real grade(s) stand in
   // whenever nothing's picked, matching `changed` above (false in that same
   // case). Not blank like the picker itself, though, which is asking for a
-  // new pick, not showing the current one. Every real row this regrade's
-  // own prior grade never touched (a genuinely different, unrelated
-  // grader's own contribution) plus whatever the viewer is resolving to —
-  // a replace never leaves "now" stacked with a different grader's prior
-  // pick the resolution is dropping.
-  const wasEmojis = sortByScore(
+  // new pick, not showing the current one. Every current grade is this
+  // regrade's own prior grade (the open-regrade gate guarantees it), so
+  // "now" is exactly whatever the viewer is resolving to — never stacked
+  // with some other row the resolution is dropping.
+  const wasEmojis = sortByScoreDesc(
+    emojiMappings,
     detail.status === 'ready' ? (detail.data.regrade?.previous_grade ?? []) : []
   );
-  const priorIds = new Set(priorGradeRows.map(g => g.id));
-  const nowEmojis = sortByScore(
-    detail.status === 'ready'
-      ? [
-          ...detail.data.submission.grades.filter(g => !priorIds.has(g.id)).map(g => g.emoji),
-          ...(stagedSelection.length > 0 ? stagedSelection : priorGrades),
-        ]
-      : []
+  const nowEmojis = sortByScoreDesc(
+    emojiMappings,
+    detail.status === 'ready' ? (stagedSelection.length > 0 ? stagedSelection : priorGrades) : []
   );
 
   return (

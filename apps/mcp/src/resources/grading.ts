@@ -522,6 +522,7 @@ function regradeRow(
   r: RegradeRow,
   git: GitWebContext | null,
   scale: EmojiScale,
+  feedbackIds: ReadonlySet<string>,
   lateness?: { lateHours: number | null; countedEmoji: string | null; lateWaived?: boolean }
 ) {
   const submission = r.git_repo_assignment;
@@ -560,6 +561,9 @@ function regradeRow(
           repository_title: submission.git_repo?.repository?.title ?? null,
           current_grades: gradeRefs(submission.grades),
           issue_url: issueUrl(git, submission),
+          // Same rule as the grading-queue resource's queueRow: the text
+          // itself is never here, only whether one exists to read.
+          feedback_set: keepsFeedbackInApp(submission) && feedbackIds.has(submission.id),
         }
       : null,
     quiz:
@@ -592,7 +596,9 @@ function regradeRow(
  * quiz requests out where the classroom shows no quizzes (the predicate every
  * quiz surface uses); the scale is read once for their emoji. `withLateness`
  * (the staff queue) adds an open quiz request's late hours and counted emoji,
- * as the web resolve modal shows them.
+ * as the web resolve modal shows them. Each submission-target row's own
+ * `feedback_set` is one `feedbackSetIds` call for the whole list, the same
+ * helper `queueRow` uses.
  */
 async function regradeRows(
   ctx: ToolContext,
@@ -616,8 +622,12 @@ async function regradeRows(
           string,
           { lateHours: number | null; countedEmoji: string | null; lateWaived?: boolean }
         >();
+  const feedbackIds = await feedbackSetIds(
+    ctx,
+    requests.flatMap(r => (r.git_repo_assignment ? [r.git_repo_assignment] : []))
+  );
   const git = orgGit(ctx);
-  return requests.map(r => regradeRow(r, git, scale, lateness.get(r.id)));
+  return requests.map(r => regradeRow(r, git, scale, feedbackIds, lateness.get(r.id)));
 }
 
 export const regradeQueueResource: ResourceDefinition = {
@@ -626,7 +636,8 @@ export const regradeQueueResource: ResourceDefinition = {
   title: 'Regrade request queue',
   description:
     'All regrade requests in the classroom with student + grader comments and the affected ' +
-    'submission or quiz attempt (grades as emoji). Teaching team only.',
+    'submission or quiz attempt (grades as emoji, and feedback_set: the submission has an ' +
+    'in-app feedback text). Teaching team only.',
   scope: 'read',
   roles: TEACHING_TEAM,
   auditRead: { resourceType: 'REGRADE_REQUEST' },

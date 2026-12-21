@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Popover, Tooltip } from 'antd';
 import { IconGhost } from '@tabler/icons-react';
-import { OPEN_REGRADE_GRADING_REFUSED_MESSAGE } from '@classmoji/utils';
 
 import EmojiGradeOptions, { type GraderRepositoryAssignment } from './EmojiGradeOptions';
+import OpenRegradeTooltip from './OpenRegradeTooltip';
 
 interface EmojiGraderProps {
   repositoryAssignment: GraderRepositoryAssignment;
@@ -48,18 +48,12 @@ const EmojiGrader = ({
 
   if (disabled) {
     return (
-      <Tooltip
-        title={OPEN_REGRADE_GRADING_REFUSED_MESSAGE}
-        color="#ff4d4f" // --danger (literal: antd's own color parser can't read a var() string)
-        trigger={['hover', 'click']}
+      <OpenRegradeTooltip
+        testId="emoji-grade-open-regrade-tooltip"
+        className={children ? 'inline-block cursor-not-allowed opacity-50' : 'inline-block'}
       >
-        <span
-          data-testid="emoji-grade-open-regrade-tooltip"
-          className={children ? 'inline-block cursor-not-allowed opacity-50' : 'inline-block'}
-        >
-          {icon}
-        </span>
-      </Tooltip>
+        {icon}
+      </OpenRegradeTooltip>
     );
   }
 

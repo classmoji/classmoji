@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Popover, Tooltip } from 'antd';
 import { useRole } from '~/hooks';
-import { OPEN_REGRADE_GRADING_REFUSED_MESSAGE } from '@classmoji/utils';
 
 import Emoji from '../../ui/display/Emoji';
 import EmojiGradeOptions, { type GraderRepositoryAssignment } from './EmojiGradeOptions';
+import OpenRegradeTooltip from './OpenRegradeTooltip';
 
 interface Grade {
   id?: string;
@@ -87,16 +87,9 @@ const EmojisDisplay = ({
         }
         if (regradeOpen) {
           return (
-            <Tooltip
-              key={key}
-              title={OPEN_REGRADE_GRADING_REFUSED_MESSAGE}
-              color="red"
-              trigger={['hover', 'click']}
-            >
-              <span className="inline-block" data-testid="emoji-grade-open-regrade-tooltip">
-                {badge}
-              </span>
-            </Tooltip>
+            <OpenRegradeTooltip key={key} testId="emoji-grade-open-regrade-tooltip">
+              {badge}
+            </OpenRegradeTooltip>
           );
         }
         return (

@@ -1,10 +1,10 @@
 import dayjs from 'dayjs';
-import { Tooltip } from 'antd';
 import { IconArrowRight } from '@tabler/icons-react';
 import { useGlobalFetcher } from '~/hooks';
-import { OPEN_REGRADE_GRADING_REFUSED_MESSAGE } from '@classmoji/utils';
 import Emoji from '~/components/ui/display/Emoji';
 import EmojiGradeOptions from './EmojiGradeOptions';
+import OpenRegradeTooltip from './OpenRegradeTooltip';
+import { byScoreDesc, sameGradeSet, scoreOf } from './gradeDisplay';
 import type { Dateish } from './SubmissionDetail';
 
 export const Section = ({ label, children }: { label?: string; children: React.ReactNode }) => (
@@ -262,13 +262,10 @@ const SubmissionGradeSection = ({
   );
   // Highest-scoring emoji first, the same order the row's own badges sort in
   // (EmojisDisplay) — a click order never decides display order.
-  const scoreOf = (emoji: string) => Number(emojiMappings[emoji] ?? 0);
-  const byScoreDesc = <T extends { emoji: string }>(a: T, b: T) =>
-    scoreOf(b.emoji) - scoreOf(a.emoji);
+  const scoreOfEmoji = (emoji: string) => scoreOf(emojiMappings, emoji);
+  const byScoreDescForScale = byScoreDesc(emojiMappings);
 
   const graded = submission.grades.length > 0;
-  const sameSet = (a: string[], b: string[]) =>
-    a.length === b.length && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
 
   // The one signal that a change is actively being staged at all: given,
   // non-empty exactly when the viewer has picked something that genuinely
@@ -305,7 +302,7 @@ const SubmissionGradeSection = ({
         node: (
           <GroupChip
             group={{ graderId: 'staged-before', grades: priorGradeRowsList }}
-            byScoreDesc={byScoreDesc}
+            byScoreDesc={byScoreDescForScale}
           />
         ),
       });
@@ -316,7 +313,7 @@ const SubmissionGradeSection = ({
       node: (
         <GroupChip
           group={{ graderId: 'staged-after', grades: stagedAfterRows! }}
-          byScoreDesc={byScoreDesc}
+          byScoreDesc={byScoreDescForScale}
         />
       ),
     });
@@ -330,11 +327,11 @@ const SubmissionGradeSection = ({
     // joined by another since (a stack: nothing removed, only added — so
     // the snapshot's own emoji is still there too, in the group it leads
     // to).
-    const currentGrades = [...submission.grades].sort(byScoreDesc);
+    const currentGrades = [...submission.grades].sort(byScoreDescForScale);
     const currentEmojis = currentGrades.map(g => g.emoji);
     const missingPrevious =
-      previousGrade && previousGrade.length > 0 && !sameSet(previousGrade, currentEmojis)
-        ? [...previousGrade].sort((a, b) => scoreOf(b) - scoreOf(a))
+      previousGrade && previousGrade.length > 0 && !sameGradeSet(previousGrade, currentEmojis)
+        ? [...previousGrade].sort((a, b) => scoreOfEmoji(b) - scoreOfEmoji(a))
         : [];
     if (missingPrevious.length > 0) {
       steps.push({
@@ -374,7 +371,7 @@ const SubmissionGradeSection = ({
           node: (
             <GroupChip
               group={{ graderId: resolvedBy.id, grades: resolvedRows }}
-              byScoreDesc={byScoreDesc}
+              byScoreDesc={byScoreDescForScale}
             />
           ),
         });
@@ -383,7 +380,7 @@ const SubmissionGradeSection = ({
         steps.push({
           key: `other-${group.graderId}`,
           arrow: false,
-          node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
+          node: <GroupChip group={group} byScoreDesc={byScoreDescForScale} />,
         });
       });
     } else if (missingPrevious.length === 0 && (priorGradeRows?.length ?? 0) > 0) {
@@ -399,7 +396,7 @@ const SubmissionGradeSection = ({
         node: (
           <GroupChip
             group={{ graderId: 'current-before', grades: priorGradeRows! }}
-            byScoreDesc={byScoreDesc}
+            byScoreDesc={byScoreDescForScale}
           />
         ),
       });
@@ -408,7 +405,7 @@ const SubmissionGradeSection = ({
         steps.push({
           key: group.graderId,
           arrow: i === 0 && missingPrevious.length > 0,
-          node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
+          node: <GroupChip group={group} byScoreDesc={byScoreDescForScale} />,
         });
       });
     }
@@ -445,29 +442,23 @@ const SubmissionGradeSection = ({
                 while a regrade is open, and must not be disabled by its own
                 regrade. */}
             {!onStage && regradeOpen ? (
-              <Tooltip
-                title={OPEN_REGRADE_GRADING_REFUSED_MESSAGE}
-                color="#ff4d4f" // --danger (literal: antd's own color parser can't read a var() string)
-                trigger={['hover']}
-              >
-                <span data-testid="submission-detail-grade-open-regrade-tooltip">
-                  <EmojiGradeOptions
-                    repositoryAssignment={{
-                      id: submission.id,
-                      assignment_id: assignmentId,
-                      studentId: submission.student_id ?? undefined,
-                      teamId: submission.team_id ?? undefined,
-                      grades: submission.grades,
-                      repository: { name: submission.repo_name },
-                    }}
-                    emojiMappings={emojiMappings}
-                    testId="submission-detail-grade-options"
-                    className="flex flex-wrap gap-1.5"
-                    viewerGradesOnly
-                    disabled
-                  />
-                </span>
-              </Tooltip>
+              <OpenRegradeTooltip testId="submission-detail-grade-open-regrade-tooltip">
+                <EmojiGradeOptions
+                  repositoryAssignment={{
+                    id: submission.id,
+                    assignment_id: assignmentId,
+                    studentId: submission.student_id ?? undefined,
+                    teamId: submission.team_id ?? undefined,
+                    grades: submission.grades,
+                    repository: { name: submission.repo_name },
+                  }}
+                  emojiMappings={emojiMappings}
+                  testId="submission-detail-grade-options"
+                  className="flex flex-wrap gap-1.5"
+                  viewerGradesOnly
+                  disabled
+                />
+              </OpenRegradeTooltip>
             ) : (
               <EmojiGradeOptions
                 repositoryAssignment={{
