@@ -48,7 +48,7 @@ existing light/dark tokens.
 
 **Smaller fixes**
 - The regrade caption now shows the same rotate icon as the sidebar's own Regrade/Resubmit tab, and reads "Regrade" / "Regraded" instead of "Resolve regrade" / "Regrade resolved" everywhere it appears.
-- Removed the gradebook's quiz-cell regrade indicator entirely — its submission panel was already read-only, and the indicator was a fourth, divergent trace of a resolve surface; resolving stays on the per-assignment page, the grading queue, and the Regrade/Resubmit tab.
+- Removed every regrade indicator from the gradebook (the quiz cell's link, and the repo cell's own "Regrade"/"Regrade ·" pill) — its submission panel was already read-only, and both were a fourth, divergent trace of a resolve surface. The gradebook now shows only a submission's current grade, whatever its regrade history; resolving stays on the per-assignment page, the grading queue, and the Regrade/Resubmit tab.
 - Fixed a tooltip-contrast bug: antd picks black text on a custom (non-preset) `color` by a luminance formula, and our literal `--danger` hex landed just past its threshold — forced white.
 
 ## Why?
@@ -81,7 +81,7 @@ None.
 3. Try grading a submission with an `IN_REVIEW` regrade directly (not through the drawer) from the grading queue, the per-assignment page, and a repository's Submissions table — each refuses, with the red tooltip's text legible (white, not black) on hover.
 4. Open the Regrade/Resubmit tab as owner/teacher, filter to Resolved — no Previous Grade column; the Grade cell shows the full before → after path; every column is left-aligned.
 5. As the student who filed one of those requests, open their own Regrade/Resubmit page, filter to Resolved — no Previous Grade or Student Comment column; My Comment and Grader Reply are icon-only, each opens a popup with its text (Grader Reply also shows who replied and when); every column is left-aligned, headers don't wrap.
-6. Open the gradebook for a quiz assignment with an open regrade on it — the cell shows nothing regrade-related; a repo assignment's own "Regrade"/"Regrade ·" pill is unchanged.
+6. Open the gradebook for an assignment (quiz or repo) with an open or resolved regrade on it — the cell shows only the current grade, nothing regrade-related; a repo cell's quick-grade control is still disabled, with the same red tooltip, while the regrade is open.
 7. Call an MCP grade-set tool against a submission with an open regrade, as a client — same refusal and audit row as the web UI.
 8. Call MCP `get_submission` on a submission with a resolved regrade — `regrade_request` shows its status, grader_comment, resolved_by_name and resolved_at (not just the open fields a stale read would show); call `list_submissions` on a classroom with both an open and a resolved regrade — each row's `regrade` is `{id, status}`, null on a row with no request at all.
 
