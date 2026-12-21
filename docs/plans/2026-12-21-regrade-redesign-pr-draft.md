@@ -33,7 +33,7 @@ introduced, only the project's existing light/dark tokens.
 - A row the drawer just resolved now fades out of "In Review" instead of vanishing; its validation message arrives with a brief amber glow instead of a filled background.
 
 **A server-enforced open-regrade gate**
-- Ordinary (non-regrade) grading is now refused — server and UI both — everywhere a grader could otherwise touch a submission with an `IN_REVIEW` regrade on it: the per-assignment page, the grading queue, a repository's Submissions table, and the Regrade/Resubmit tab, including a 5th gap found and closed mid-branch.
+- Ordinary (non-regrade) grading is refused server-side, unconditionally, on a submission with an `IN_REVIEW` regrade — one gate, reached by every caller. The UI mirrors it (a disabled, tooltip-explained grade control) everywhere a grader could otherwise reach for one: the per-assignment page, the grading queue, the gradebook grid, a repository's Submissions table, and the Regrade/Resubmit tab, including a 5th gap found and closed mid-branch.
 - MCP parity and audit logging for the gate and for resolution itself.
 
 **Three-way surface parity**

@@ -22,8 +22,8 @@ import {
  * Unlike the other two surfaces, this table's own Grade cell is built with
  * `showRegradeCaption={false}`: the row already IS the regrade request (its
  * Status column, and the Status/Grade columns already say enough on their
- * own), so the drawer's "Resolve regrade" / "Regrade resolved" caption would
- * only repeat that rather than add a second surface. The Actions column's
+ * own), so the drawer's "Regrade" / "Regraded" caption would only repeat
+ * that rather than add a second surface. The Actions column's
  * own Resolve (a `RowActionButton`, not a one-click immediate approve) opens
  * the exact same shared `RegradeRequestedButton` drawer the other two tables
  * do, just from Actions instead of the Grade cell — the one entry point,

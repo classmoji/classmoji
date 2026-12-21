@@ -42,7 +42,7 @@ const ASSIGNMENTS_PATH = (org: string, id: string) => `/admin/${org}/assignments
 const SUBMISSION_PANEL_PATH = (org: string, submissionId: string) =>
   `/admin/${org}/grades/submissions/${submissionId}`;
 
-/** Click "Resolve regrade" on the per-assignment page and wait for the drawer. */
+/** Click "Regrade" on the per-assignment page and wait for the drawer. */
 async function openResolveDrawer(page: Page, org: string, assignmentId: string) {
   await page.goto(ASSIGNMENTS_PATH(org, assignmentId));
   await waitForDataLoad(page);
@@ -147,14 +147,15 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
 
       await page.getByTestId('submission-panel-regrade-approve').click();
 
-      // The bug this branch fixes: a remove-then-add queue used to drop the
-      // final `updateRegradeRequest` resolve call entirely (the Grade
-      // column's own column-width remeasurement remounted the drawer's
-      // component mid-queue, losing its refs — see SubmissionsTable.tsx's
-      // `gradeCellShape`). Prove the full client-side chain completes by
-      // asserting the grade itself actually changed in the DB (removeGrade
-      // + addGrade both commit) even though the final resolve 400s locally
-      // for the unrelated Trigger.dev reason the file docstring explains.
+      // The bug this branch originally fixed: a remove-then-add staging
+      // queue used to drop the final `updateRegradeRequest` resolve call
+      // entirely, a column-width remeasurement having remounted the
+      // drawer's component mid-queue and lost its refs. The redesign that
+      // followed replaced the staged queue with one atomic `finalGrades`
+      // submit on resolve, which structurally can't drop a call mid-queue —
+      // this still proves the grade itself actually changes in the DB even
+      // though the final resolve 400s locally for the unrelated Trigger.dev
+      // reason the file docstring explains.
       await expect
         .poll(async () => {
           const grades = await prisma.assignmentGrade.findMany({
@@ -180,12 +181,10 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
     const owner = await getUserByLogin('ksalesin');
     await seedAssignmentGrade(setup.gitRepoAssignmentId, '⭐', owner.id);
     await seedAssignmentGrade(setup.gitRepoAssignmentId, '🟡', owner.id);
-    await seedRegradeRequest(
-      setup.gitRepoAssignmentId,
-      setup.classroomId,
-      setup.studentId,
-      ['⭐', '🟡']
-    );
+    await seedRegradeRequest(setup.gitRepoAssignmentId, setup.classroomId, setup.studentId, [
+      '⭐',
+      '🟡',
+    ]);
 
     try {
       await openResolveDrawer(page, testOrg, setup.assignmentId);
@@ -215,12 +214,7 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
     const setup = await seedSubmission('qa-regrade-case4');
     const owner = await getUserByLogin('ksalesin');
     await seedAssignmentGrade(setup.gitRepoAssignmentId, '⭐', owner.id);
-    await seedRegradeRequest(
-      setup.gitRepoAssignmentId,
-      setup.classroomId,
-      setup.studentId,
-      ['⭐']
-    );
+    await seedRegradeRequest(setup.gitRepoAssignmentId, setup.classroomId, setup.studentId, ['⭐']);
 
     try {
       await openResolveDrawer(page, testOrg, setup.assignmentId);
@@ -254,12 +248,10 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
     const later = new Date(Date.now() - 60 * 60 * 1000);
     await seedAssignmentGradeAt(setup.gitRepoAssignmentId, '⭐', ta.id, earlier);
     await seedAssignmentGradeAt(setup.gitRepoAssignmentId, '🟡', otherGrader.id, later);
-    await seedRegradeRequest(
-      setup.gitRepoAssignmentId,
-      setup.classroomId,
-      setup.studentId,
-      ['⭐', '🟡']
-    );
+    await seedRegradeRequest(setup.gitRepoAssignmentId, setup.classroomId, setup.studentId, [
+      '⭐',
+      '🟡',
+    ]);
 
     try {
       await openResolveDrawer(page, testOrg, setup.assignmentId);
@@ -351,19 +343,16 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
     testOrg,
   }) => {
     const setup = await seedSubmission('qa-regrade-case11');
-    await seedRegradeRequest(
-      setup.gitRepoAssignmentId,
-      setup.classroomId,
-      setup.studentId,
-      []
-    );
+    await seedRegradeRequest(setup.gitRepoAssignmentId, setup.classroomId, setup.studentId, []);
 
     try {
       await openResolveDrawer(page, testOrg, setup.assignmentId);
       // No "before" step at all: nothing predates this regrade.
       await stageEmoji(page, '🟢');
       await expect(page.getByTestId('submission-detail-grade-arrow')).toHaveCount(0);
-      await expect(wasNowFooter(page).getByTestId('submission-panel-regrade-was-ghost')).toBeVisible();
+      await expect(
+        wasNowFooter(page).getByTestId('submission-panel-regrade-was-ghost')
+      ).toBeVisible();
       await expect(wasNowFooter(page)).toContainText('🟢');
     } finally {
       await deleteRepositoryById(setup.repositoryId);
@@ -465,12 +454,7 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
     const setup = await seedSubmission('qa-regrade-case15');
     const owner = await getUserByLogin('ksalesin');
     await seedAssignmentGrade(setup.gitRepoAssignmentId, '⭐', owner.id);
-    await seedRegradeRequest(
-      setup.gitRepoAssignmentId,
-      setup.classroomId,
-      setup.studentId,
-      ['⭐']
-    );
+    await seedRegradeRequest(setup.gitRepoAssignmentId, setup.classroomId, setup.studentId, ['⭐']);
 
     try {
       await openResolveDrawer(page, testOrg, setup.assignmentId);
@@ -505,8 +489,8 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
     try {
       await page.goto(ASSIGNMENTS_PATH(testOrg, setup.assignmentId));
       await waitForDataLoad(page);
-      // Already resolved: the link reads "Regrade resolved", not "Resolve regrade".
-      await expect(page.getByTestId('regrade-requested-button')).toContainText('Regrade resolved');
+      // Already resolved: the caption reads "Regraded", not "Regrade".
+      await expect(page.getByTestId('regrade-requested-button')).toContainText('Regraded');
       await page.getByTestId('regrade-requested-button').click();
       await expect(page.getByTestId('regrade-requested-drawer')).toBeVisible();
       // previous_grade already equals the current set: no arrow, plain group.
@@ -517,7 +501,7 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
     }
   });
 
-  test('case 21: the longer "Regrade resolved" caption stays on one line (stale column-width regression guard)', async ({
+  test('case 21: the "Regraded" caption stays on one line (stale column-width regression guard)', async ({
     authenticatedPage: page,
     testOrg,
   }) => {
@@ -547,19 +531,17 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
       await waitForDataLoad(page);
       const button = page
         .locator('[data-testid="regrade-requested-button"]')
-        .filter({ hasText: 'Regrade resolved' })
+        .filter({ hasText: 'Regraded' })
         .locator('visible=true')
         .first();
-      await expect(button).toContainText('Regrade resolved');
+      await expect(button).toContainText('Regraded');
       // `locator.evaluate` (unlike `page.evaluate`) auto-waits for the
       // element itself to be attached before running, and reads its real
       // rendered height directly rather than via a separate `boundingBox()`
       // round trip. A single line of this caption's own font size is well
-      // under 24px tall; two lines would roughly double it. Guards the
-      // stale-measured-width regression (SubmissionsTable's
-      // `gradeCellShape`) without depending on exact pixel values.
+      // under 24px tall; two lines would roughly double it.
       // Polled, not a single read: a column-width remeasure
-      // (`useEvenColumnSpacing`) briefly reflows the row around page load,
+      // (`useProportionalTable`) briefly reflows the row around page load,
       // and a one-shot read can land exactly on a zero-height frame of that
       // reflow.
       await expect
@@ -574,19 +556,14 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
 });
 
 test.describe('Regrade resolution — the open-regrade grading gate', () => {
-  test('case 10a: the row\'s grade badge shows the refusal tooltip, no popover', async ({
+  test("case 10a: the row's grade badge shows the refusal tooltip, no popover", async ({
     authenticatedPage: page,
     testOrg,
   }) => {
     const setup = await seedSubmission('qa-regrade-case10a');
     const ta = await getUserByLogin('fake-ta');
     await seedAssignmentGrade(setup.gitRepoAssignmentId, '⭐', ta.id);
-    await seedRegradeRequest(
-      setup.gitRepoAssignmentId,
-      setup.classroomId,
-      setup.studentId,
-      ['⭐']
-    );
+    await seedRegradeRequest(setup.gitRepoAssignmentId, setup.classroomId, setup.studentId, ['⭐']);
 
     try {
       await page.goto(ASSIGNMENTS_PATH(testOrg, setup.assignmentId));
@@ -605,19 +582,14 @@ test.describe('Regrade resolution — the open-regrade grading gate', () => {
     }
   });
 
-  test('case 10b: the gradebook panel\'s own picker is disabled with the same message', async ({
+  test("case 10b: the gradebook panel's own picker is disabled with the same message", async ({
     authenticatedPage: page,
     testOrg,
   }) => {
     const setup = await seedSubmission('qa-regrade-case10b');
     const ta = await getUserByLogin('fake-ta');
     await seedAssignmentGrade(setup.gitRepoAssignmentId, '⭐', ta.id);
-    await seedRegradeRequest(
-      setup.gitRepoAssignmentId,
-      setup.classroomId,
-      setup.studentId,
-      ['⭐']
-    );
+    await seedRegradeRequest(setup.gitRepoAssignmentId, setup.classroomId, setup.studentId, ['⭐']);
 
     try {
       await page.goto(SUBMISSION_PANEL_PATH(testOrg, setup.gitRepoAssignmentId));
@@ -626,9 +598,7 @@ test.describe('Regrade resolution — the open-regrade grading gate', () => {
       await expect(picker).toBeVisible();
       const anyOption = picker.locator('button').first();
       await expect(anyOption).toBeDisabled();
-      await expect(
-        page.getByTestId('submission-detail-grade-open-regrade-tooltip')
-      ).toBeVisible();
+      await expect(page.getByTestId('submission-detail-grade-open-regrade-tooltip')).toBeVisible();
     } finally {
       await deleteRepositoryById(setup.repositoryId);
     }
@@ -642,12 +612,7 @@ test.describe('Regrade resolution — the open-regrade grading gate', () => {
     const setup = await seedSubmission('qa-regrade-case10c');
     const ta = await getUserByLogin('fake-ta');
     const gradeId = await seedAssignmentGrade(setup.gitRepoAssignmentId, '⭐', ta.id);
-    await seedRegradeRequest(
-      setup.gitRepoAssignmentId,
-      setup.classroomId,
-      setup.studentId,
-      ['⭐']
-    );
+    await seedRegradeRequest(setup.gitRepoAssignmentId, setup.classroomId, setup.studentId, ['⭐']);
 
     try {
       // A page needs to be open on the app's own origin for same-origin fetch.
