@@ -674,32 +674,15 @@ const GradesTable = (props: GradesTableProps) => {
       const href = assignment.quiz_id ? `${base}/quizzes/${assignment.quiz_id}` : null;
       const { body, tint } = renderQuizCell(student, assignment);
       const cls = `flex items-center gap-2 min-h-9 -m-2 p-2 rounded-md ${tint}`;
-      // An open quiz request resolves in its own modal on the requests page.
-      const requestId = openRegrades.quizzes[assignment.id]?.[student.id];
-      const regrade = requestId ? (
-        <Link
-          to={`${base}/regrade-requests?resolve=${encodeURIComponent(requestId)}`}
-          className="hover:underline underline-offset-2"
-          data-testid="gradebook-quiz-regrade"
-        >
-          <Pill hue="indigo">Regrade</Pill>
-        </Link>
-      ) : null;
-      const cell = href ? (
+      // An open quiz regrade is resolved from the per-assignment page, the
+      // grading queue, or the Regrade/Resubmit Requests tab — never a
+      // fourth place in the gradebook, so the cell says nothing about it.
+      return href ? (
         <Link to={href} className={`${cls} text-ink-1 hover:ring-1 hover:ring-line`}>
           {body}
         </Link>
       ) : (
         <div className={cls}>{body}</div>
-      );
-      // Two sibling links, never one inside the other.
-      return regrade ? (
-        <div className="flex items-center justify-between gap-2">
-          {cell}
-          {regrade}
-        </div>
-      ) : (
-        cell
       );
     }
     if (assignment.type === 'FORM') {
