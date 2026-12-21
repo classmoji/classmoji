@@ -55,9 +55,16 @@ const GroupChip = ({
   const date = toucher?.created_at;
   return (
     <span className="inline-flex items-center gap-1">
-      {sorted.map((g, i) => (
-        <Emoji key={i} emoji={g.emoji} fontSize={16} interactive={false} />
-      ))}
+      {/* Its own tight gap between the stacked emoji, same as
+       * EmojisDisplay's/RegradeAdjustedGrade's badges — the outer gap-1 is
+       * for spacing this group from the name and date, not emoji from emoji. */}
+      <span className="inline-flex items-center gap-0.5">
+        {sorted.map((g, i) => (
+          <span key={i} className="inline-flex p-px">
+            <Emoji emoji={g.emoji} fontSize={16} interactive={false} />
+          </span>
+        ))}
+      </span>
       {name}
       {date && <span className="text-ink-3">· {when(date)}</span>}
     </span>
@@ -338,9 +345,11 @@ const SubmissionGradeSection = ({
         key: 'previous',
         arrow: false,
         node: (
-          <span className="inline-flex items-center gap-1">
+          <span className="inline-flex items-center gap-0.5">
             {missingPrevious.map((emoji, i) => (
-              <Emoji key={i} emoji={emoji} fontSize={16} interactive={false} />
+              <span key={i} className="inline-flex p-px">
+                <Emoji emoji={emoji} fontSize={16} interactive={false} />
+              </span>
             ))}
           </span>
         ),

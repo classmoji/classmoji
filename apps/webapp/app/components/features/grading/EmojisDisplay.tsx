@@ -51,11 +51,11 @@ const EmojisDisplay = ({
   const sortedGrades = emojiMappings ? [...grades].sort(byScoreDesc(emojiMappings)) : grades;
 
   return (
-    <div className="flex gap-1 flex-wrap items-center">
+    <div className="flex gap-0.5 flex-wrap items-center">
       {sortedGrades.map((grade: Grade, index: number) => {
         const key = grade.id ?? grade.emoji;
         const emoji = (
-          <div className="p-0.5 transition-transform duration-200 hover:scale-110">
+          <div className="p-px transition-transform duration-200 hover:scale-110">
             <Emoji emoji={grade.emoji} fontSize={18} className="block" />
           </div>
         );

@@ -37,16 +37,22 @@ const RegradeAdjustedGrade = ({
     <>
       {changed && (
         <>
-          {previousGrade.map((emoji, i) => (
-            // 18px and the same p-0.5 box as EmojisDisplay's own badge: the
-            // current grade's emoji renders through that component, not a
-            // bare Emoji, so matching its padding keeps the two the same
-            // visual size, the pairing QuizGradeEmoji gets for free by using
-            // one bare Emoji on both sides.
-            <span key={i} className="inline-flex p-0.5 opacity-80">
-              <Emoji emoji={emoji} fontSize={18} />
-            </span>
-          ))}
+          {/* Its own tight gap between stacked "before" emojis, same as
+           * EmojisDisplay's "after" side — the parent's wider gap-1.5 is
+           * for spacing this whole group from the arrow, not emoji from
+           * emoji. */}
+          <span className="inline-flex items-center gap-0.5">
+            {previousGrade.map((emoji, i) => (
+              // 18px and the same p-px box as EmojisDisplay's own badge: the
+              // current grade's emoji renders through that component, not a
+              // bare Emoji, so matching its padding keeps the two the same
+              // visual size, the pairing QuizGradeEmoji gets for free by using
+              // one bare Emoji on both sides.
+              <span key={i} className="inline-flex p-px opacity-80">
+                <Emoji emoji={emoji} fontSize={18} />
+              </span>
+            ))}
+          </span>
           <span aria-hidden className="text-xs text-amber-ink">
             →
           </span>

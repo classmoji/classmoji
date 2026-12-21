@@ -199,7 +199,7 @@ const SUBMISSION_COLUMN_WEIGHTS: Record<SubmissionColumnKey, number> = {
   imported: 0.9,
   submission: 1.2,
   grade: 1.1,
-  feedback: 0.65,
+  feedback: 0.8,
   graders: 1.2,
   delete: 1.2,
 };
@@ -218,7 +218,9 @@ const SUBMISSION_COLUMN_MINS: Partial<Record<SubmissionColumnKey, number>> = {
   imported: 90,
   submission: 125,
   grade: 90,
-  feedback: 70,
+  // Its "Feedback" header (600 weight, 14px) measures ~65px; 90 leaves
+  // enough room past the cell's 8px+8px padding that it never wraps.
+  feedback: 90,
   graders: 130,
   delete: 130,
 };
