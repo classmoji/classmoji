@@ -1,44 +1,14 @@
-import { useMemo, useState } from 'react';
-import { Button, Modal, Table, Tooltip } from 'antd';
+import { useMemo } from 'react';
+import { Table } from 'antd';
 import dayjs from 'dayjs';
-import { IconCoin, IconMessageFilled } from '@tabler/icons-react';
+import { IconCoin } from '@tabler/icons-react';
 import { transactionAssignmentTitle } from '@classmoji/utils';
 import { Avatar, Pill, type PillHue } from '@classmoji/ui-components';
 
 import { useRole, useGlobalFetcher, useProportionalTable } from '~/hooks';
 import { pickActiveColumns } from '~/utils/proportionalColumns';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
-
-/** A transaction's description, icon-only — same filled-bubble treatment as
- * a submission's in-app feedback — opening a read-only popup with the text;
- * nothing shown without one. */
-const DescriptionButton = ({ description }: { description: string }) => {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Tooltip title="Read note">
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label="Read note"
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-(--accent) transition-colors hover:bg-stone-100 dark:hover:bg-neutral-800"
-        >
-          <IconMessageFilled size={17} />
-        </button>
-      </Tooltip>
-      <Modal
-        title="Note"
-        open={open}
-        onCancel={() => setOpen(false)}
-        footer={<Button onClick={() => setOpen(false)}>Close</Button>}
-      >
-        <p className="m-0 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink-1">
-          {description}
-        </p>
-      </Modal>
-    </>
-  );
-};
+import NoteButton from '~/components/ui/display/NoteButton';
 
 type TokensLogColumnKey =
   | 'type'
@@ -278,7 +248,7 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
       key: 'description',
       width: columnWidths.description,
       render: (_: unknown, record: TokenTransaction) =>
-        record.description ? <DescriptionButton description={record.description} /> : null,
+        record.description ? <NoteButton note={record.description} /> : null,
     },
     {
       title: 'Actions',
@@ -306,7 +276,10 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
   ];
 
   return (
-    <div {...containerProps} className={`${containerProps.className} cm-proportional-table--no-sticky`}>
+    <div
+      {...containerProps}
+      className={`${containerProps.className} cm-proportional-table--no-sticky`}
+    >
       <Table
         dataSource={transactions}
         columns={pickActiveColumns(columns, activeColumnKeys)}
