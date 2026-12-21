@@ -8,11 +8,10 @@
  *     the previous grade's emoji, the new one
  *     once resolved, View (the attempt drawer under the viewer's prefix) and,
  *     for staff on an open request, Resolve, with no Grade picker.
- *   - The student variant shows the staff reply under their comment, signed
- *     with who resolved the request and when (the request's own
- *     `resolved_by_name` / `resolved_at`; no name on rows resolved before
- *     that was recorded), and the
- *     "Request regrade/resubmit" button; no Resolve.
+ *   - The student variant shows a My Comment icon when they left one and a
+ *     Grader Reply icon when the grader left one (NoteButton, same component
+ *     as the Extension Tokens log's own Note column — icon-only, nothing
+ *     without one), and the "Request regrade/resubmit" button; no Resolve.
  *   - A repo row keeps its title, picker and Resolve.
  *   - A resolved quiz row reads Approved / Denied with "Score adjusted A → B"
  *     or "Score kept A", B the resolution's own grade (`resolvedEmoji`), not
@@ -287,12 +286,12 @@ describe('RegradeRequestsTable, staff', () => {
     expect(html).not.toContain('text-green-600');
   });
 
-  it('shows Grade, not New Grade, and drops Feedback/Previous Grade/Student Comment for staff', () => {
+  it('shows Grade, not New Grade, and drops Feedback/My Comment/Grader Reply for staff', () => {
     const html = render([repoRow()], '/admin/cs1/regrade-requests');
     expect(html).toContain('>Grade<');
     expect(html).not.toContain('New Grade');
-    expect(html).not.toContain('Previous Grade');
-    expect(html).not.toContain('Student Comment');
+    expect(html).not.toContain('My Comment');
+    expect(html).not.toContain('Grader Reply');
     expect(html).not.toContain('Feedback');
   });
 
@@ -370,27 +369,32 @@ describe('RegradeRequestsTable, student', () => {
     role.current = 'STUDENT';
   });
 
-  it('shows quiz rows with the staff reply and the request button, no Resolve', () => {
+  it('shows a Grader Reply icon and the request button, no Resolve', () => {
     const html = render([quizRow(), resolvedQuizRow(), repoRow()], '/student/cs1/regrade-requests');
     const flat = text(html);
 
     expect(flat).toContain('Request regrade/resubmit');
     expect(flat).toContain('Recursion check-in · Attempt 1');
     expect(html).toContain('href="/student/cs1/quizzes/quiz-1/attempt/att-1"');
-    expect(html).toContain('data-testid="regrade-staff-reply"');
-    expect(flat).toContain('Jordan Lee · Wed Oct 14');
-    expect(flat).toContain('Q3 now has full credit.');
+    // My Comment: all three rows have their own student_comment. Grader
+    // Reply: only the resolved quiz row (Q3 now has full credit.) has one —
+    // the other two rows' cells render nothing (NoteButton's own
+    // click-to-read behavior is RegradeRequestsTable.interactive.test.tsx's).
+    expect(html.match(/data-testid="regrade-my-comment-note"/g)?.length).toBe(3);
+    expect(html.match(/data-testid="regrade-grader-reply-note"/g)?.length).toBe(1);
     expect(html).not.toContain('regrade-quiz-resolve');
     expect(html).not.toContain('emoji-grade-trigger');
     // No staff columns.
     expect(flat).not.toContain('Sam Chen');
   });
 
-  it('signs a resolved repo request with its resolver too', () => {
+  it('shows a Grader Reply icon on a resolved repo request too', () => {
     const html = render(
       [
+        { ...repoRow(), status: 'DENIED', grader_comment: '' },
         {
           ...repoRow(),
+          id: 'req-repo-denied-with-reply',
           status: 'DENIED',
           grader_comment: 'The deadline was firm.',
           resolved_by_name: 'Ari Patel',
@@ -399,11 +403,10 @@ describe('RegradeRequestsTable, student', () => {
       ],
       '/student/cs1/regrade-requests'
     );
-    expect(text(html)).toContain('Ari Patel · Thu Oct 15');
-    expect(text(html)).toContain('The deadline was firm.');
+    expect(html.match(/data-testid="regrade-grader-reply-note"/g)?.length).toBe(1);
   });
 
-  it("shows the prior grade and amber arrow for an approved repo request, like a submissions table", () => {
+  it('shows the prior grade and amber arrow for an approved repo request, like a submissions table', () => {
     const approved = {
       ...repoRow(),
       status: 'APPROVED' as const,
@@ -431,7 +434,7 @@ describe('RegradeRequestsTable, student', () => {
     expect(render([repoRow()], '/student/cs1/regrade-requests')).not.toContain('text-amber-ink');
   });
 
-  it('names no one on a request resolved before the resolver was recorded', () => {
+  it('still shows the Grader Reply icon on a request resolved before the resolver was recorded', () => {
     const html = render(
       [
         {
@@ -442,9 +445,9 @@ describe('RegradeRequestsTable, student', () => {
       ],
       '/student/cs1/regrade-requests'
     );
-    const flat = text(html);
-    expect(html).toContain('data-testid="regrade-staff-reply"');
-    expect(flat).toContain('Q3 now has full credit.');
-    expect(flat).not.toContain('Jordan Lee');
+    // Who resolved it and when (resolved_by_name/resolved_at, both null
+    // here) never gated the reply icon — NoteButton reads only
+    // grader_comment.
+    expect(html).toContain('data-testid="regrade-grader-reply-note"');
   });
 });

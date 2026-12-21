@@ -7,6 +7,7 @@ import { IconEye, IconGavel } from '@tabler/icons-react';
 import { useRole, useProportionalTable, useFadingRows, fadeRowStyle } from '~/hooks';
 import { pickActiveColumns } from '~/utils/proportionalColumns';
 import Emoji from '~/components/ui/display/Emoji';
+import NoteButton from '~/components/ui/display/NoteButton';
 import SegmentedControl from '~/components/ui/SegmentedControl';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
@@ -93,25 +94,26 @@ type RegradeColumnKey =
   | 'assignment'
   | 'status'
   | 'new_grade'
-  | 'previous_grade'
   | 'student_comment'
+  | 'grader_note'
   | 'actions';
 
 /** Weighted proportional to each column's own min (below), at a consistent
  * ~1:100 scale, so every column's min/weight ratio is equal and the table's
  * floor (`proportionalTableMinWidth`) comes out to exactly the sum of the
- * mins — the lowest it can possibly be. Student Comment is the one exception
- * to the usual "identity column gets the most weight" rule: free-form text a
- * student wrote can run as long as the Assignment column's own, so it earns
- * as large a weight. */
+ * mins — the lowest it can possibly be. My Comment and Grader Reply hold one
+ * NoteButton icon (unlike Extension Tokens' own single Note column, their
+ * own header — two words, 600 weight at 14px — is what sets the floor here:
+ * "My Comment" measures ~92px, "Grader Reply" ~89px, plus the header cell's
+ * 8px+8px padding, confirmed live via getComputedStyle/measureText). */
 const REGRADE_COLUMN_WEIGHTS: Record<RegradeColumnKey, number> = {
   student: 2.0,
   student_count: 0.8,
-  assignment: 2.2,
+  assignment: 2.0,
   status: 1.3,
-  new_grade: 1.1,
-  previous_grade: 1.4,
-  student_comment: 2.2,
+  new_grade: 1.2,
+  student_comment: 1.2,
+  grader_note: 1.2,
   actions: 1.8,
 };
 /** Each column's realistic minimum pixel width, below which the table
@@ -125,9 +127,10 @@ const REGRADE_COLUMN_MINS: Record<RegradeColumnKey, number> = {
   // underneath it.
   status: 130,
   new_grade: 110,
-  // A repo row can show more than one grade badge side by side.
-  previous_grade: 140,
-  student_comment: 220,
+  // The "My Comment"/"Grader Reply" header, not the single icon button
+  // beneath it: the real worst case at this font (see the weights' comment).
+  student_comment: 120,
+  grader_note: 120,
   // View/Resolve, or the emoji grade picker plus Resolve.
   actions: 180,
 };
@@ -151,9 +154,9 @@ const RegradeRequestsTable = ({
   const staffCanResolve = !isStudent && canResolve;
 
   // Student and Requests are a staff-only view of who else is asking;
-  // Previous Grade and Student Comment are a student's own view of their
-  // grade and comment history, now that staff get the before/after grade in
-  // the Grade cell and the comment/reply in the shared drawer instead — each
+  // My Comment and Grader Reply are a student's own view of their comment
+  // and the staff reply, now that staff get the before/after grade in the
+  // Grade cell and the comment/reply in the shared drawer instead — each
   // left out entirely for the role that doesn't get it (pickActiveColumns
   // drops them below), so their width goes back to the rest instead of a
   // column rendering as 0px.
@@ -162,7 +165,7 @@ const RegradeRequestsTable = ({
     'assignment',
     'status',
     'new_grade',
-    ...(isStudent ? (['previous_grade', 'student_comment'] as const) : []),
+    ...(isStudent ? (['student_comment', 'grader_note'] as const) : []),
     'actions',
   ];
   const { columnWidths, containerProps, overlayProps } = useProportionalTable({
@@ -226,6 +229,7 @@ const RegradeRequestsTable = ({
       dataIndex: 'student',
       key: 'student',
       width: columnWidths.student,
+      align: 'left' as const,
       render: (student: RegradeRequestRowData['student']) => (
         <UserThumbnailView user={{ ...student, avatar_url: student.image ?? null }} />
       ),
@@ -235,6 +239,7 @@ const RegradeRequestsTable = ({
       dataIndex: 'student',
       key: 'student_count',
       width: columnWidths.student_count,
+      align: 'left' as const,
       render: (student: RegradeRequestRowData['student']) => (
         <span className="font-semibold text-ink-1">{student._count.regrade_requests}</span>
       ),
@@ -243,6 +248,7 @@ const RegradeRequestsTable = ({
       title: 'Assignment',
       key: 'assignment',
       width: columnWidths.assignment,
+      align: 'left' as const,
       render: (_: unknown, request: RegradeRequestRowData) => {
         const meta = ASSIGNMENT_TYPE_META[request.quiz ? 'QUIZ' : 'REPO'];
         const TypeIcon = meta.icon;
@@ -263,6 +269,7 @@ const RegradeRequestsTable = ({
       dataIndex: 'status',
       key: 'status',
       width: columnWidths.status,
+      align: 'left' as const,
       render: (status: RegradeRequestRowData['status'], request: RegradeRequestRowData) => {
         const labels = request.quiz ? QUIZ_STATUS_LABEL : STATUS_LABEL;
         return (
@@ -285,10 +292,11 @@ const RegradeRequestsTable = ({
       title: 'Grade',
       key: 'new_grade',
       width: columnWidths.new_grade,
+      align: 'left' as const,
       render: (_: unknown, request: RegradeRequestRowData) => {
         if (request.quiz) {
           return (
-            <div className="flex justify-center">
+            <div className="flex">
               {request.status === 'APPROVED' && request.quiz.resolvedEmoji ? (
                 // The repo row's GradeBadges size, so both rows read alike.
                 <div className="p-0.5">
@@ -351,70 +359,43 @@ const RegradeRequestsTable = ({
       },
     },
     {
-      // Staff get the before/after grade right in the Grade cell (and a repo
-      // request's own comment/reply in the shared drawer); a student has
-      // neither — Resolve is staff-only, so this is their only place to see
-      // what the grade was.
-      title: 'Previous Grade',
-      dataIndex: 'previous_grade',
-      key: 'previous_grade',
-      width: columnWidths.previous_grade,
-      align: 'center' as const,
-      render: (previousGrade: string[], request: RegradeRequestRowData) =>
-        request.quiz ? (
-          <div className="flex justify-center">
-            {/* The repo row's previous-grade size. */}
-            {previousGrade[0] ? (
-              <Emoji emoji={previousGrade[0]} size="lg" />
-            ) : (
-              <span className="text-ink-3">—</span>
-            )}
-          </div>
-        ) : (
-          <div className="flex gap-2 justify-center">
-            {previousGrade.map((grade: string) => (
-              <Emoji emoji={grade} size="lg" key={grade} />
-            ))}
-          </div>
-        ),
-    },
-    {
-      // Same reasoning as Previous Grade: a repo request's comment and the
-      // staff reply both live in the shared drawer now (RegradeBox), and a
-      // quiz request's reply has nowhere else to go — staff-only hidden,
-      // a student's own view (which has no drawer to open) keeps it.
-      title: 'Student Comment',
+      // A repo request's comment/reply both live in the shared drawer too
+      // (RegradeBox), and a quiz request's reply has nowhere else to go —
+      // staff-only hidden, a student's own view (which has no drawer to
+      // open) keeps it. Icon-only, same component and behavior as the
+      // Extension Tokens log's own Note column.
+      title: 'My Comment',
       dataIndex: 'student_comment',
       key: 'student_comment',
       width: columnWidths.student_comment,
-      render: (comment: string | null, request: RegradeRequestRowData) => {
+      align: 'left' as const,
+      render: (comment: string | null) =>
+        comment ? (
+          <NoteButton note={comment} title="My Comment" testId="regrade-my-comment-note" />
+        ) : null,
+    },
+    {
+      // The grader's reply, for the student who asked — same reasoning and
+      // the same Note component as My Comment above.
+      title: 'Grader Reply',
+      dataIndex: 'grader_comment',
+      key: 'grader_note',
+      width: columnWidths.grader_note,
+      align: 'left' as const,
+      render: (_: unknown, request: RegradeRequestRowData) => {
+        if (!request.grader_comment) return null;
         // Who resolved it and when, from the request itself. Rows resolved
         // before that was recorded name no one.
-        const replyMeta = [request.resolved_by_name ?? null, fmtDate(request.resolved_at ?? null)]
+        const meta = [request.resolved_by_name ?? null, fmtDate(request.resolved_at ?? null)]
           .filter(Boolean)
           .join(' · ');
         return (
-          <div className="text-ink-1 max-w-md">
-            {comment ? (
-              <div className={isStudent ? 'whitespace-pre-wrap break-words' : 'truncate'}>
-                {comment}
-              </div>
-            ) : (
-              <span className="text-ink-3 italic">No comment</span>
-            )}
-            {/* The staff reply, for the student who asked. */}
-            {isStudent && request.status !== 'IN_REVIEW' && request.grader_comment && (
-              <div
-                data-testid="regrade-staff-reply"
-                className="mt-1.5 pl-2.5 border-l-2 border-line"
-              >
-                {replyMeta && <div className="text-xs text-ink-3">{replyMeta}</div>}
-                <div className="text-ink-1 whitespace-pre-wrap break-words">
-                  {request.grader_comment}
-                </div>
-              </div>
-            )}
-          </div>
+          <NoteButton
+            note={request.grader_comment}
+            title="Grader Reply"
+            meta={meta || undefined}
+            testId="regrade-grader-reply-note"
+          />
         );
       },
     },
@@ -422,6 +403,7 @@ const RegradeRequestsTable = ({
       title: 'Actions',
       key: 'actions',
       width: columnWidths.actions,
+      align: 'left' as const,
       render: (_: unknown, request: RegradeRequestRowData) => {
         if (request.quiz) {
           const quiz = request.quiz;
@@ -512,6 +494,13 @@ const RegradeRequestsTable = ({
           activeKey={statusFilter}
           onChange={setStatusFilter}
           ariaLabel="Filter regrade/resubmit requests"
+          // The 'tabs' variant's own wrapper is a block-level flex (not
+          // inline-flex), so with no sibling in this row to share a flex
+          // container with (unlike the per-assignment grading page's own
+          // filter bar, which sits beside a search box), it stretches to
+          // the full width here without this — same fix as the Assignments
+          // tabs card's own className.
+          className="w-fit"
         />
       </div>
 
