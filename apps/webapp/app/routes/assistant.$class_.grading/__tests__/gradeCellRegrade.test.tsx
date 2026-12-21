@@ -26,23 +26,27 @@ vi.mock('@classmoji/ui-components', async importOriginal => {
   const actual = await importOriginal<typeof import('@classmoji/ui-components')>();
   return { ...actual, useCallout: () => ({ show: vi.fn(), update: vi.fn(), dismiss: vi.fn() }) };
 });
-vi.mock('~/hooks', async () => ({
-  useDarkMode: () => ({ isDarkMode: false }),
-  useGitWeb: (await import('~/hooks/useGitWeb')).useGitWeb,
-  useUser: () => ({ user: { id: 'ta-9' } }),
-  useGlobalFetcher: () => ({
-    fetcher: { submit: fetchers.submit, state: 'idle' },
-    notify: vi.fn(),
-  }),
-  useEvenColumnSpacing: (columns: unknown) => ({
-    columns,
-    widths: null,
-    scrollX: undefined,
-    tableLayout: 'auto' as const,
-    containerRef: { current: null },
-  }),
-  withEvenColumnSpacing: (columns: unknown) => columns,
-}));
+vi.mock('~/hooks', async importOriginal => {
+  const actual = await importOriginal<typeof import('~/hooks')>();
+  return {
+    ...actual,
+    useDarkMode: () => ({ isDarkMode: false }),
+    useGitWeb: (await import('~/hooks/useGitWeb')).useGitWeb,
+    useUser: () => ({ user: { id: 'ta-9' } }),
+    useGlobalFetcher: () => ({
+      fetcher: { submit: fetchers.submit, state: 'idle' },
+      notify: vi.fn(),
+    }),
+    useEvenColumnSpacing: (columns: unknown) => ({
+      columns,
+      widths: null,
+      scrollX: undefined,
+      tableLayout: 'auto' as const,
+      containerRef: { current: null },
+    }),
+    withEvenColumnSpacing: (columns: unknown) => columns,
+  };
+});
 vi.mock('~/components', async () => ({
   UserThumbnailView: ({ user }: { user: { name?: string } }) => <span>{user.name}</span>,
   EmojiGrader: () => <span>grader</span>,

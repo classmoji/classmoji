@@ -3,7 +3,7 @@ import { useGitWeb } from '~/hooks/useGitWeb';
 import { useLocation, useParams, useNavigate } from 'react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { useGlobalFetcher, useProportionalTableContainer } from '~/hooks';
+import { useFadingRows, useGlobalFetcher, fadeRowStyle, useProportionalTableContainer } from '~/hooks';
 import type { ColumnsType } from 'antd/es/table';
 import { proportionalColumnWidths, proportionalTableMinWidth } from '~/utils/proportionalColumns';
 import { ActionTypes } from '~/constants';
@@ -234,11 +234,6 @@ const emptyStates: Record<TabKey, EmptyState> = {
 /** "See distribution" (the grade popover trigger)'s own "text, not a box" style. */
 const smallTextActionClass =
   'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
-// A row dropped by the active tab's filter lingers then fades, instead of
-// vanishing the instant the data refetches.
-const FADE_LINGER_MS = 1000;
-const FADE_DURATION_MS = 800;
-
 type GradingColumnKey = 'student' | 'repository' | 'issue' | 'status' | 'grades' | 'graders';
 
 /** Each column's rough weight — bigger content need, bigger share. Same
@@ -379,22 +374,6 @@ const RepositoryAssignmentsTable = ({
   const [showMyAssignments, setShowMyAssignments] = useState(() => role !== 'OWNER');
   const [active, setActive] = useState<TabKey>('overview');
   const [query, setQuery] = useState('');
-  // Rows mid-fade: still rendered via onRow style below, see FADE_LINGER_MS.
-  const [fadingIds, setFadingIds] = useState<Set<string>>(new Set());
-  const prevFilteredRef = useRef<RepoAssignment[] | null>(null);
-  const prevFilteredIdsRef = useRef<Set<string> | null>(null);
-  const prevTabContextRef = useRef<{
-    active: TabKey;
-    showMyAssignments: boolean;
-    query: string;
-  } | null>(null);
-  const fadeTimeoutsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  useEffect(
-    () => () => {
-      for (const t of fadeTimeoutsRef.current.values()) clearTimeout(t);
-    },
-    []
-  );
   const params = useParams();
   const classSlug = params.class as string | undefined;
   // Served under /assistant and /teacher; links stay under the same prefix.
@@ -586,65 +565,17 @@ const RepositoryAssignmentsTable = ({
     }
   }, [active, queried]);
 
-  // Marks a dropped row as fading synchronously during render, not in an effect — an effect commits one frame too late and the row flashes gone first. Switching tabs or filters resets the baseline instead of fading.
-  if (prevFilteredRef.current !== filtered) {
-    prevFilteredRef.current = filtered;
-    const currentIds = new Set(filtered.map(r => r.id));
-    const tabContext = { active, showMyAssignments, query };
-    const prevContext = prevTabContextRef.current;
-    const contextChanged =
-      !prevContext ||
-      prevContext.active !== tabContext.active ||
-      prevContext.showMyAssignments !== tabContext.showMyAssignments ||
-      prevContext.query !== tabContext.query;
-    prevTabContextRef.current = tabContext;
-
-    if (contextChanged) {
-      for (const t of fadeTimeoutsRef.current.values()) clearTimeout(t);
-      fadeTimeoutsRef.current.clear();
-      if (fadingIds.size > 0) setFadingIds(new Set());
-      prevFilteredIdsRef.current = currentIds;
-    } else {
-      const prevIds = prevFilteredIdsRef.current;
-      if (prevIds) {
-        const dropped = [...prevIds].filter(
-          id => !currentIds.has(id) && !fadeTimeoutsRef.current.has(id)
-        );
-        if (dropped.length > 0) {
-          setFadingIds(prev => {
-            const next = new Set(prev);
-            for (const id of dropped) next.add(id);
-            return next;
-          });
-        }
-      }
-      // Keeps still-fading ids too, or a completed fade would look "dropped" again and fade a second time.
-      prevFilteredIdsRef.current = new Set([...currentIds, ...fadeTimeoutsRef.current.keys()]);
-    }
-  }
-
-  useEffect(() => {
-    for (const id of fadingIds) {
-      if (fadeTimeoutsRef.current.has(id)) continue;
-      const timeout = setTimeout(() => {
-        setFadingIds(prev => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-        fadeTimeoutsRef.current.delete(id);
-        prevFilteredIdsRef.current?.delete(id);
-      }, FADE_LINGER_MS + FADE_DURATION_MS);
-      fadeTimeoutsRef.current.set(id, timeout);
-    }
-  }, [fadingIds]);
-
-  // Filtered from `queried`, not appended after `filtered`, so a fading row keeps its original index — moving it would remount its DOM node and kill the CSS transition.
-  const displayedRows = useMemo(() => {
-    if (fadingIds.size === 0) return filtered;
-    const filteredIds = new Set(filtered.map(r => r.id));
-    return queried.filter(r => filteredIds.has(r.id) || fadingIds.has(r.id));
-  }, [filtered, fadingIds, queried]);
+  // A row dropped by the active tab's filter lingers then fades, instead of
+  // vanishing the instant the data refetches. Switching tabs, the "My
+  // assigned only" toggle or the search box resets the baseline instead of
+  // fading — folded into one composite key since the hook compares its
+  // filter context by reference equality.
+  const { displayedRows, fadingIds } = useFadingRows(
+    queried,
+    filtered,
+    `${active}|${showMyAssignments}|${query}`,
+    r => r.id
+  );
 
   // Grouped by assignment in first-seen order (the service's own order).
   const groups = useMemo(() => {
@@ -1186,17 +1117,7 @@ const RepositoryAssignmentsTable = ({
                       columns={groupColumns}
                       dataSource={group.rows}
                       expandableConfig={expandableConfig}
-                      onRow={record =>
-                        fadingIds.has(record.id)
-                          ? {
-                              style: {
-                                opacity: 0,
-                                transition: `opacity ${FADE_DURATION_MS}ms ease`,
-                                transitionDelay: `${FADE_LINGER_MS}ms`,
-                              },
-                            }
-                          : {}
-                      }
+                      onRow={record => (fadingIds.has(record.id) ? { style: fadeRowStyle(true) } : {})}
                     />
                   )}
                 </div>

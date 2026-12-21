@@ -115,6 +115,15 @@ const RegradeRequestedButton = ({
   // pick (Deny needs the grade left as it was; Approve needs a new one):
   // cleared on open and the moment the grader touches the picker again.
   const [gradeValidationMessage, setGradeValidationMessage] = useState<string | null>(null);
+  // Bumped only when a new validation message is actually shown (never on
+  // clear) so the message's own amber wave plays again even when the
+  // grader hits the same refusal twice in a row — the message string alone
+  // wouldn't change, so a key on the string couldn't replay the animation.
+  const [validationWaveKey, setValidationWaveKey] = useState(0);
+  const showValidationMessage = (message: string) => {
+    setGradeValidationMessage(message);
+    setValidationWaveKey(k => k + 1);
+  };
   const { isDarkMode } = useDarkMode();
   const { fetcher } = useGlobalFetcher();
   const { user } = useUser();
@@ -392,13 +401,13 @@ const RegradeRequestedButton = ({
     // without submitting or closing, so the grader can fix the one or the
     // other before trying again.
     if (status === 'DENIED' && changed) {
-      setGradeValidationMessage(
+      showValidationMessage(
         'To Deny this regrade request, please deselect the grade you chose above. The final grade will be unchanged.'
       );
       return;
     }
     if (status === 'APPROVED' && !changed) {
-      setGradeValidationMessage('To Approve this regrade request, please select a new grade.');
+      showValidationMessage('To Approve this regrade request, please select a new grade.');
       return;
     }
     setGradeValidationMessage(null);
@@ -572,6 +581,7 @@ const RegradeRequestedButton = ({
                 staged={canResolve ? stagedSelection : undefined}
                 onStage={canResolve ? stage : undefined}
                 gradeValidationMessage={canResolve ? gradeValidationMessage : undefined}
+                gradeValidationWaveKey={validationWaveKey}
                 priorGradeRows={canResolve ? priorGradeRows : undefined}
                 stagedAfterRows={canResolve ? stagedAfterRows : undefined}
               />

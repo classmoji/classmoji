@@ -29,15 +29,14 @@ import type { RegradeRequestRowData } from '~/components/features/regrade/types'
 
 const role = vi.hoisted(() => ({ current: 'ASSISTANT' }));
 
-vi.mock('~/hooks', () => ({
-  useRole: () => ({ role: role.current }),
-  useGlobalFetcher: () => ({ fetcher: { submit: vi.fn() }, notify: vi.fn() }),
-  useProportionalTable: ({ weights }: { weights: Record<string, number> }) => ({
-    columnWidths: Object.fromEntries(Object.keys(weights).map(key => [key, '10%'])),
-    containerProps: { ref: { current: null }, className: '', style: {} },
-    overlayProps: { className: '', 'aria-hidden': true },
-  }),
-}));
+vi.mock('~/hooks', async importOriginal => {
+  const actual = await importOriginal<typeof import('~/hooks')>();
+  return {
+    ...actual,
+    useRole: () => ({ role: role.current }),
+    useGlobalFetcher: () => ({ fetcher: { submit: vi.fn() }, notify: vi.fn() }),
+  };
+});
 vi.mock('~/components/ui/display/Emoji', () => ({
   default: ({ emoji }: { emoji: string }) => <span data-emoji={emoji} />,
 }));

@@ -131,6 +131,13 @@ export interface SubmissionGradeSectionProps {
    */
   gradeValidationMessage?: string | null;
   /**
+   * Bumped by the owning drawer each time it sets a new `gradeValidationMessage`
+   * (never on clear), so the message's own amber wave replays even when the
+   * grader hits the same refusal twice in a row — used only as a React `key`,
+   * read by nothing else.
+   */
+  gradeValidationWaveKey?: number;
+  /**
    * This regrade's own prior grade rows — recorded before the request was
    * filed, whoever gave them, real and not yet actually gone even for one
    * the staged set drops (Approve is what actually removes it) — the
@@ -230,6 +237,7 @@ const SubmissionGradeSection = ({
   staged,
   onStage,
   gradeValidationMessage,
+  gradeValidationWaveKey,
   priorGradeRows,
   stagedAfterRows,
   resolvedBy,
@@ -490,7 +498,8 @@ const SubmissionGradeSection = ({
             )}
             {gradeValidationMessage && (
               <p
-                className="m-0 text-xs text-amber-ink"
+                key={gradeValidationWaveKey}
+                className="grade-validation-wave m-0 text-xs text-amber-ink"
                 data-testid="submission-detail-grade-validation"
               >
                 {gradeValidationMessage}

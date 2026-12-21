@@ -4,7 +4,7 @@ import { Button, Panel, Pill, type PillHue } from '@classmoji/ui-components';
 import dayjs from 'dayjs';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { IconEye, IconGavel } from '@tabler/icons-react';
-import { useRole, useProportionalTable } from '~/hooks';
+import { useRole, useProportionalTable, useFadingRows, fadeRowStyle } from '~/hooks';
 import { pickActiveColumns } from '~/utils/proportionalColumns';
 import Emoji from '~/components/ui/display/Emoji';
 import SegmentedControl from '~/components/ui/SegmentedControl';
@@ -194,6 +194,15 @@ const RegradeRequestsTable = ({
   const visibleRequests = useMemo(
     () => requests.filter(r => matchesStatusFilter(r, statusFilter)),
     [requests, statusFilter]
+  );
+  // A request Approve/Deny just resolved lingers in "In Review" then fades,
+  // instead of vanishing the instant the drawer's resolve lands — the same
+  // treatment the grading queue gives a row the active tab's filter drops.
+  const { displayedRows: displayedRequests, fadingIds } = useFadingRows(
+    requests,
+    visibleRequests,
+    statusFilter,
+    r => r.id
   );
 
   // The attempt drawer on the quiz results page, under the viewer's own
@@ -507,11 +516,12 @@ const RegradeRequestsTable = ({
         <div {...containerProps}>
           <Table
             rowKey="id"
-            dataSource={visibleRequests}
+            dataSource={displayedRequests}
             columns={pickActiveColumns(columns, activeRegradeColumnKeys)}
             size="middle"
             rowHoverable={false}
             tableLayout="fixed"
+            onRow={record => (fadingIds.has(record.id) ? { style: fadeRowStyle(true) } : {})}
             pagination={{
               pageSize: 20,
               showSizeChanger: true,
