@@ -34,7 +34,7 @@ introduced, only the project's existing light/dark tokens.
 
 **A server-enforced open-regrade gate**
 - Ordinary (non-regrade) grading is refused server-side, unconditionally, on a submission with an `IN_REVIEW` regrade — one gate, reached by every caller. The UI mirrors it (a disabled, tooltip-explained grade control) everywhere a grader could otherwise reach for one: the per-assignment page, the grading queue, the gradebook grid, a repository's Submissions table, and the Regrade/Resubmit tab, including a 5th gap found and closed mid-branch.
-- MCP parity and audit logging for the gate and for resolution itself.
+- MCP parity and audit logging for the gate and for resolution itself. The review fan-out also found `get_submission` only ever showed an *open* request (four fields) where the web panel now shows the full resolved outcome too — widened to `regrade_request` (status, grader_comment, resolved_by_name, resolved_at, whatever the status); and that bulk reads (`list_submissions`, the grading-queue resource) carried zero regrade signal at all, where the web now shows an inline caption on every row — added a compact `regrade: {id, status}` field to the shared `queueRow`, reusing the same `findLatestByGitRepoAssignmentId(s)` the web panel reads.
 
 **Three-way surface parity**
 - Extracted `SubmissionGradeCell` (and `SubmissionFeedbackCell`) as the one place Grade-column JSX is written, and ported the grading queue and the Regrade/Resubmit tab's repo rows onto it, replacing three drifting copies.
@@ -81,6 +81,7 @@ None.
 5. As the student who filed one of those requests, open their own Regrade/Resubmit page, filter to Resolved — no Previous Grade or Student Comment column; My Comment and Grader Reply are icon-only, each opens a popup with its text (Grader Reply also shows who replied and when); every column is left-aligned, headers don't wrap.
 6. Open the gradebook for a quiz assignment with an open regrade on it — the cell shows nothing regrade-related; a repo assignment's own "Regrade"/"Regrade ·" pill is unchanged.
 7. Call an MCP grade-set tool against a submission with an open regrade, as a client — same refusal and audit row as the web UI.
+8. Call MCP `get_submission` on a submission with a resolved regrade — `regrade_request` shows its status, grader_comment, resolved_by_name and resolved_at (not just the open fields a stale read would show); call `list_submissions` on a classroom with both an open and a resolved regrade — each row's `regrade` is `{id, status}`, null on a row with no request at all.
 
 ## Not changed, by decision
 
@@ -93,7 +94,7 @@ Found by the review fan-out, discussed with the team: one reviewed and accepted 
 
 ## Checklist
 
-- [x] Tests added/updated (if applicable) — `regrade-resolution.spec.ts` (new E2E matrix), `regrade-resolution-smoke.spec.ts`, `RegradeRequestsTable.test.tsx`/`.interactive.test.tsx`, `RegradeRequestedButton` suites, `GradesTable.panel.test.tsx`, `TokensLog.test.ts`, plus the services/MCP suites for the gate and resolution.
+- [x] Tests added/updated (if applicable) — `regrade-resolution.spec.ts` (new E2E matrix), `regrade-resolution-smoke.spec.ts`, `RegradeRequestsTable.test.tsx`/`.interactive.test.tsx`, `RegradeRequestedButton` suites, `GradesTable.panel.test.tsx`, `TokensLog.test.ts`, the MCP `getSubmissionPanel`/`reads`/`submissionFeedbackReads` suites for the new `regrade`/`regrade_request` fields, plus the services/MCP suites for the gate and resolution.
 - [ ] Dark mode support added (if UI changes) — not visually re-verified this round; see the Screenshots section above.
 - [ ] Documentation updated (if needed) — AGENTS.md's existing description of the gradebook as "a read-first overview" already matches; nothing to change there.
 - [x] For a new feature or action (see "Every new feature must" in `AGENTS.md`):
