@@ -56,7 +56,7 @@ const GroupChip = ({
   return (
     <span className="inline-flex items-center gap-1">
       {sorted.map((g, i) => (
-        <Emoji key={i} emoji={g.emoji} fontSize={16} />
+        <Emoji key={i} emoji={g.emoji} fontSize={16} interactive={false} />
       ))}
       {name}
       {date && <span className="text-ink-3">· {when(date)}</span>}
@@ -338,7 +338,7 @@ const SubmissionGradeSection = ({
         node: (
           <span className="inline-flex items-center gap-1">
             {missingPrevious.map((emoji, i) => (
-              <Emoji key={i} emoji={emoji} fontSize={16} />
+              <Emoji key={i} emoji={emoji} fontSize={16} interactive={false} />
             ))}
           </span>
         ),
