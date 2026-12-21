@@ -16,7 +16,7 @@ export interface RegradeSubmissionSummaryProps {
 }
 
 /**
- * The "Resolve regrade" drawers' own, lighter Submission section: the same
+ * The "Regrade" drawers' own, lighter Submission section: the same
  * card and link `SubmissionPanel`/`SubmissionDetail` used for Repo/Issue
  * before this branch, repo-first — one line, "repo-name · Issue #N" where
  * there's an issue (the issue is a detail of the repo, not the other way

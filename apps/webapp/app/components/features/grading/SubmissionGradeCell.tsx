@@ -51,7 +51,7 @@ export interface SubmissionGradeCellProps {
   /** Points docked per hour late, for the counted-grade gap shown beside a late grade. */
   latePenaltyPointsPerHour: number;
   /**
-   * The regrade drawer's own "Resolve regrade" / "Regrade resolved" caption
+   * The regrade drawer's own "Regrade" / "Regraded" caption
    * (`CenteredCell`'s `extra`). On by default. Off on the regrade/resubmit
    * tab's own repo rows: there, the row already IS that regrade request —
    * its Status column and its Actions column's own one-click Resolve cover
@@ -65,8 +65,8 @@ export interface SubmissionGradeCellProps {
  * One submission's Grade cell: the grade badges (or the ungraded grader
  * icon), a late penalty's counted emoji, an approved regrade's
  * before-arrow-after treatment, and — in the cell's caption
- * (`CenteredCell`'s `extra`) — the regrade drawer's own "Resolve regrade" /
- * "Regrade resolved" link, when this submission has a regrade request at
+ * (`CenteredCell`'s `extra`) — the regrade drawer's own "Regrade" /
+ * "Regraded" link, when this submission has a regrade request at
  * all. The one Grade cell every surface that lists repo submissions shows:
  * the per-assignment grading page (`SubmissionsTable`), the grading queue
  * (`RepositoryAssignmentsTable`) and the regrade/resubmit tab's repo rows

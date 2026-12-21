@@ -87,7 +87,7 @@ export interface SubmissionDetailProps {
  * assignment and status facts, the submission on its git host and its
  * feedback, autograding, the latest regrade request (open or resolved), and
  * the grade picker — shared so the per-assignment grading page and the
- * grading queue's "Resolve regrade" / "Regrade resolved" drawers show the same
+ * grading queue's "Regrade" / "Regraded" drawers show the same
  * information, not a thinner copy of it; they add the resolve controls
  * themselves (their own drawer's footer), since here a regrade is always
  * read-only. Feedback sits right under Submission, above the regrade box: it

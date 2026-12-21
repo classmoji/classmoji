@@ -35,8 +35,8 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   ];
   // The in-app feedback texts, only where an assignment's feedback goes In
   // Classmoji (a text left from an earlier place is not read), and every
-  // submission's latest regrade request (open or resolved) for the "Resolve
-  // regrade" / "Regrade resolved" button; classroom-wide, since this table
+  // submission's latest regrade request (open or resolved) for the "Regrade"
+  // / "Regraded" button; classroom-wide, since this table
   // spans every assignment at once. Covered by the page's VIEW row below.
   const [feedbackReads, regrades] = await Promise.all([
     ClassmojiService.submissionFeedback.findManyForStaff({

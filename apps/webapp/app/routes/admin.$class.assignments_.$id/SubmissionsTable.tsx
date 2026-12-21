@@ -189,7 +189,7 @@ type SubmissionColumnKey =
  * when there is one, rides inside the Repo cell instead of its own column.
  * Grade's own weight accounts for more than its main row (the grade badges):
  * a submission with an open or resolved regrade also carries the
- * `RegradeRequestedButton` caption ("Resolve regrade" / "Regrade resolved",
+ * `RegradeRequestedButton` caption ("Regrade" / "Regraded",
  * plus an icon) beneath it, which needs real room of its own to stay on one
  * line at a normal viewport width. */
 const SUBMISSION_COLUMN_WEIGHTS: Record<SubmissionColumnKey, number> = {

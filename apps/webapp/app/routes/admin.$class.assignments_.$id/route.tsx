@@ -140,7 +140,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
           viewerId: userId,
         })
       : null,
-    // Shows the "Resolve regrade" / "Regrade resolved" button on a submission's
+    // Shows the "Regrade" / "Regraded" button on a submission's
     // grade; covered by the same page VIEW row below (not a separate read).
     ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentIds(submissionIds),
   ]);

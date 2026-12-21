@@ -190,7 +190,7 @@ export interface SubmissionGradeSectionProps {
 /**
  * The grade's own history (read-only, each dated) and, unless `readOnly`,
  * the viewer's own grade picker — shared so the gradebook's submission panel
- * (`SubmissionDetail`) and the "Resolve regrade" / "Regrade resolved"
+ * (`SubmissionDetail`) and the "Regrade" / "Regraded"
  * drawers (`RegradeRequestedButton`, which shows only this beneath the
  * regrade box: the submission is already the row the grader clicked from)
  * show one implementation of it. `readOnly` drops the picker entirely once a

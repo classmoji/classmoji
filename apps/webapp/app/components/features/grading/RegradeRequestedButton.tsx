@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ConfigProvider, Drawer, theme, Button } from 'antd';
-import { IconCheck, IconGhost, IconX } from '@tabler/icons-react';
+import { IconCheck, IconGhost, IconRotate, IconX } from '@tabler/icons-react';
 
 import { useDarkMode, useGlobalFetcher, useUser } from '~/hooks';
 import useStore from '~/store';
@@ -25,7 +25,7 @@ const linkClass = (open: boolean) =>
 export interface RegradeRequestedButtonProps {
   /** The `GitRepoAssignment` id: `/api/submission-panel` reads everything else by it. */
   submissionId: string;
-  /** Whether the row's regrade request is still open: picks the idle label ("Resolve regrade" / "Regrade resolved") before the drawer has ever fetched its own detail. */
+  /** Whether the row's regrade request is still open: picks the idle label ("Regrade" / "Regraded") before the drawer has ever fetched its own detail. */
   open: boolean;
   /** The student or team's display name, for the drawer's title. */
   name: string;
@@ -34,7 +34,7 @@ export interface RegradeRequestedButtonProps {
   /** For the drawer's grade picker: the classroom's emoji-to-score mapping, the table's own. */
   emojiMappings: Record<string, unknown>;
   /**
-   * Replaces the default "Resolve regrade" / "Regrade resolved" text-link
+   * Replaces the default "Regrade" / "Regraded" text-link
    * trigger with a caller-built one (e.g. the Regrade/Resubmit tab's own
    * Actions-column button) — the drawer itself, and everything that opens
    * it, stay exactly the same; only the clickable entry point's look
@@ -45,7 +45,7 @@ export interface RegradeRequestedButtonProps {
 
 /**
  * Beneath a repo assignment's grade, on the per-assignment grading page and
- * the grading queue: a "Resolve regrade" (open) or "Regrade resolved"
+ * the grading queue: a "Regrade" (open) or "Regraded"
  * (resolved) link, in the Grade cell's caption (CenteredCell's `extra`), the
  * same text-link style as the Repo column's "Show analytics". Clicking it
  * fetches the submission's detail from `/api/submission-panel` and opens a
@@ -364,8 +364,8 @@ const RegradeRequestedButton = ({
             className={`${linkClass(requestOpen)} inline-flex items-center gap-1`}
             data-testid="regrade-requested-button"
           >
-            {!requestOpen && <IconCheck size={12} stroke={3} />}
-            {requestOpen ? 'Resolve regrade' : 'Regrade resolved'}
+            {requestOpen ? <IconRotate size={12} /> : <IconCheck size={12} stroke={3} />}
+            {requestOpen ? 'Regrade' : 'Regraded'}
           </button>
         </div>
       )}

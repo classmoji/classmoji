@@ -6,7 +6,7 @@ import type { Route } from './+types/route';
 
 /**
  * The same submission detail the gradebook's own panel loads
- * (`loadSubmissionPanel`), for the "Resolve regrade" drawers on the
+ * (`loadSubmissionPanel`), for the "Regrade" drawers on the
  * per-assignment grading page and the grading queue — both open to the
  * teaching team (OWNER/TEACHER/ASSISTANT), unlike the gradebook's own panel
  * route, which only OWNER and TEACHER can reach. A plain JSON resource route
