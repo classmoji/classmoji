@@ -70,7 +70,7 @@ const AllDayStrip = ({
 
   return (
     <div
-      className="grid border-b border-line bg-gray-50/50 dark:bg-neutral-800/30"
+      className="grid border-b border-line bg-page-over"
       style={{ gridTemplateColumns: WEEK_GRID_COLUMNS }}
     >
       <div className="px-1 py-1.5 text-xs text-ink-4">All day</div>

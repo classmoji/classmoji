@@ -1,19 +1,14 @@
 import { recordMutationRefusal, refusalRecorded } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher } from 'react-router';
-import { Modal, Select, Table } from 'antd';
-import type { MenuProps } from 'antd';
+import { Select, Table, Typography } from 'antd';
 import dayjs from 'dayjs';
-import relativeTime from 'dayjs/plugin/relativeTime';
 import {
   IconExternalLink,
   IconEyeOff,
   IconLink,
-  IconListDetails,
   IconLock,
   IconPlus,
-  IconTrash,
-  IconUsersGroup,
   IconWorld,
 } from '@tabler/icons-react';
 
@@ -26,35 +21,26 @@ import {
   assertProTier,
   formMutationBlocked,
 } from '~/utils/helpers';
-import {
-  SearchInput,
-  TableActionButtons,
-  IconMore,
-  RowTitleLink,
-  RowActionAnchor,
-  PageTitle,
-} from '~/components';
-import { spendMenuKey } from '@classmoji/ui-components/menu-key';
-import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
+import { SearchInput, TableActionButtons, RowTitleLink, PageTitle } from '~/components';
+import { useProportionalTable } from '~/hooks';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
-
-dayjs.extend(relativeTime);
 
 /**
  * Form MANAGEMENT in the webapp — the Slides shape, applied to forms.
  *
  * What lives here: the list, the status tri-state, copy link, delete, and the
  * links out. What does NOT live here: building a form, filling one, and reading
- * responses, all of which stay in apps/pages where the builder is. Exactly as
+ * responses, all of which stay in apps/pages where the builder is — reached by
+ * clicking through the row's own title, not a separate action here. Exactly as
  * `admin.$class.slides` lists decks the slides app edits and presents.
  *
- * The links that leave (New Form, Edit, Responses, Teams, and the back link
- * that comes home) are plain same-tab anchors to the pages app, not `window.open`:
- * this is one task that happens to span two origins, and a builder that opens
- * in a tab you did not ask for is a tab you then have to close. The exception
- * is the public fill URL, which really is a different site — a respondent view
- * of the form — so it opens in a new tab.
+ * The links that leave (New Form, Edit, and the back link that comes home) are
+ * plain same-tab anchors to the pages app, not `window.open`: this is one task
+ * that happens to span two origins, and a builder that opens in a tab you did
+ * not ask for is a tab you then have to close. The exception is the public
+ * fill URL, which really is a different site — a respondent view of the
+ * form — so it opens in a new tab.
  *
  * Deep links under `/admin/:class/forms/**` are NOT this route: they belong to
  * `admin.$class.forms_.$`, the redirect that hands them to apps/pages. The
@@ -85,13 +71,6 @@ interface FormRow {
   responses: number;
   responseCap: number | null;
   closesAt: string | null;
-  updatedAt: string;
-  /**
-   * Team sets can be made from it: a CLASSROOM form taking one response per
-   * person. A public form's respondents are not a roster, and a team set reads
-   * one response each.
-   */
-  teamSets: boolean;
   /**
    * The link the copy button hands out — built in the loader, because it is the
    * only place that knows whether this classroom has a course site and
@@ -179,8 +158,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       // client formats them and should not have to care which of Date and
       // string arrived.
       closesAt: form.closes_at ? form.closes_at.toISOString() : null,
-      updatedAt: form.updated_at.toISOString(),
-      teamSets: form.access === 'CLASSROOM' && form.responses_per_person !== 'MANY',
       publicUrl: publicUrlFor(form.slug),
     })),
   };
@@ -303,6 +280,38 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
  * two people's tables. The icons also carry the meaning at a glance once the
  * select is closed, which a bare word in a 100px control does not.
  */
+const { Text } = Typography;
+
+type FormsColumnKey = 'title' | 'access' | 'status' | 'responses' | 'closesAt' | 'actions';
+
+/** Weighted proportional to each column's own min (below), at a consistent
+ * ~1:100 scale, so every column's min/weight ratio is equal and the table's
+ * floor (`proportionalTableMinWidth`) comes out to exactly the sum of the
+ * mins — the lowest it can possibly be. */
+const FORMS_COLUMN_WEIGHTS: Record<FormsColumnKey, number> = {
+  title: 1.9,
+  access: 1.0,
+  status: 1.3,
+  responses: 1.0,
+  closesAt: 1.5,
+  actions: 2.6,
+};
+/** Each column's realistic minimum pixel width, below which the table
+ * switches to a real horizontal scroll. */
+const FORMS_COLUMN_MINS: Record<FormsColumnKey, number> = {
+  title: 190,
+  access: 100,
+  status: 130,
+  // 100, not the data's own ~90: the HEADER word "Responses" is the wider
+  // of the two at this column's font (measured live: 90 wrapped it).
+  responses: 100,
+  // "Wed Dec 16, 11:59 PM", the longest real value — the weekday-prefixed
+  // format needs more than a bare date did.
+  closesAt: 150,
+  // Preview + Copy link + Delete, all inline.
+  actions: 260,
+};
+
 const STATUS_OPTIONS: { value: FormStatus; label: React.ReactNode }[] = [
   {
     value: 'DRAFT',
@@ -338,23 +347,10 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
   const fetcher = useFetcher<{ error?: string; message?: string; success?: boolean }>();
   const callout = useCallout();
   const [query, setQuery] = useState('');
-  // The form a delete has been REQUESTED for and not yet confirmed. Holding the
-  // ROW (not a boolean) is what lets the dialog name the form being deleted.
-  const [pendingDelete, setPendingDelete] = useState<FormRow | null>(null);
 
   // The action RETURNS its refusals rather than throwing them, so they have to
   // be shown here or they are invisible: the select springs back on the next
   // revalidation and nothing says why. Same pattern as the slides list.
-  //
-  // The same effect closes the delete dialog, and ONLY once the delete has
-  // actually succeeded. Closing it optimistically in the click handler (the
-  // obvious `setPendingDelete(null)` before `fetcher.submit`) makes the dialog
-  // disappear before anything has happened, which is a lie in the one case it
-  // matters: a REFUSED delete — a LOCKED classroom, a form that moved — would
-  // dismiss as though it had worked, leaving only a toast behind. Driven off
-  // the settled fetcher, the dialog instead holds its spinner for as long as
-  // the delete is running, closes when the row is really gone, and stays up
-  // with the callout when the server says no.
   useEffect(() => {
     if (fetcher.state !== 'idle') return;
     if (fetcher.data?.error) {
@@ -364,14 +360,17 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       // only set `error`, and it is already a sentence.
       const title = fetcher.data.message ?? fetcher.data.error;
       callout.show({ variant: 'error', title, autoDismissMs: 4000 });
-      return;
     }
-    if (fetcher.data?.success) setPendingDelete(null);
     // `callout` is stable per CalloutProvider, so it is not a dep.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetcher.state, fetcher.data]);
 
   const formsUrl = `${pagesUrl}/${classSlug}/forms`;
+
+  const { columnWidths, containerProps, overlayProps } = useProportionalTable({
+    weights: FORMS_COLUMN_WEIGHTS,
+    mins: FORMS_COLUMN_MINS,
+  });
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -385,9 +384,6 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
     fetcher.submit({ intent: 'update-status', formId: form.id, status }, { method: 'post' });
   };
 
-  // Only reached through the modal — the row's Delete button opens it. The
-  // dialog stays up, spinner on, until the fetcher settles; the effect above
-  // closes it on success and leaves it open on a refusal.
   const remove = (form: FormRow) => {
     fetcher.submit({ intent: 'delete', formId: form.id }, { method: 'post' });
   };
@@ -414,7 +410,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       title: 'Title',
       dataIndex: 'title',
       key: 'title',
-      width: 200,
+      width: columnWidths.title,
       render: (title: string, record: FormRow) => (
         <div className="flex flex-col gap-0.5 min-w-0">
           {/* The row's own name is the Edit action (matching Quizzes/Pages/
@@ -428,8 +424,8 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
           >
             {title}
           </RowTitleLink>
-          {/* `text-ink-3`, not `text-gray-400`: the slug has to stay legible on
-              the dark card too, and a fixed grey is only ever tuned for one of
+          {/* `text-ink-3`, not a literal gray: the slug has to stay legible on
+              the dark card too, and a fixed shade is only ever tuned for one of
               the two themes. */}
           <span className="text-xs text-ink-3 truncate">/{record.slug}</span>
         </div>
@@ -439,7 +435,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       title: 'Access',
       dataIndex: 'access',
       key: 'access',
-      width: 95,
+      width: columnWidths.access,
       render: (access: FormAccess) => (
         <Pill hue={access === 'PUBLIC' ? 'mint' : 'indigo'}>
           {access === 'PUBLIC' ? 'Public' : 'Classroom'}
@@ -449,7 +445,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
     {
       title: 'Status',
       key: 'status',
-      width: 120,
+      width: columnWidths.status,
       render: (_: unknown, record: FormRow) => (
         <Select<FormStatus>
           value={record.status}
@@ -470,7 +466,7 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
     {
       title: 'Responses',
       key: 'responses',
-      width: 90,
+      width: columnWidths.responses,
       render: (_: unknown, record: FormRow) => (
         <span className="text-sm text-ink-1 tabular-nums">
           {record.responses}
@@ -482,106 +478,62 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       title: 'Closes',
       dataIndex: 'closesAt',
       key: 'closesAt',
-      width: 105,
-      render: (closesAt: string | null) => (
-        <span className="text-sm text-ink-2">
-          {closesAt ? dayjs(closesAt).format('MMM D, YYYY') : '—'}
-        </span>
-      ),
-    },
-    {
-      title: 'Updated',
-      dataIndex: 'updatedAt',
-      key: 'updatedAt',
-      width: 100,
-      render: (updatedAt: string) => (
-        <span className="text-sm text-ink-3" title={dayjs(updatedAt).format('MMM D, YYYY HH:mm')}>
-          {dayjs(updatedAt).fromNow()}
-        </span>
-      ),
+      width: columnWidths.closesAt,
+      render: (closesAt: string | null) =>
+        closesAt ? (
+          <span className="text-sm text-ink-2">{dayjs(closesAt).format('ddd MMM D, h:mm A')}</span>
+        ) : (
+          <Text type="secondary" className="text-sm">
+            No close date
+          </Text>
+        ),
     },
     {
       title: 'Actions',
       key: 'actions',
-      width: 320,
+      width: columnWidths.actions,
       /**
-       * No Edit action: the Title column's own name is the edit link (see
-       * above), so a separate button here would just be a second door to the
-       * same place.
-       *
-       * Preview and View responses are the two actions every row offers, so
-       * they stay inline as real anchors (right/middle-click, new tab); Copy
-       * link, Teams (CLASSROOM forms with team sets only — team sets are made
-       * from the classroom roster's answers, and a PUBLIC form's respondents
-       * are not a roster) and Delete move into the overflow menu, matching
-       * RepositoriesTable's own rule for a row with more than two actions.
+       * No Edit and no View responses here: the Title column's own name is
+       * the edit link, and responses are one click through from there — a
+       * separate door to the same places would be redundant. What stays is
+       * what has no other way in: previewing as a respondent, copying the
+       * public link, and deleting.
        */
-      render: (_: unknown, record: FormRow) => {
-        const menuItems: MenuProps['items'] = [
-          { key: 'copy-link', label: 'Copy link', icon: <IconLink size={15} /> },
-          ...(record.teamSets
-            ? [
-                {
-                  key: 'teams',
-                  // A real anchor (a page on the pages app's own origin), so
-                  // middle-click and open-in-new-tab keep working.
-                  label: <a href={`${formsUrl}/${record.slug}/teams`}>Teams</a>,
-                  icon: <IconUsersGroup size={15} />,
-                },
-              ]
-            : []),
-          { type: 'divider' as const },
-          { key: 'delete', label: 'Delete', danger: true, icon: <IconTrash size={15} /> },
-        ];
-        const onMenuClick: MenuProps['onClick'] = ({ key, domEvent }) => {
-          domEvent.stopPropagation();
-          switch (key) {
-            case 'copy-link':
-              return copyLink(record);
-            case 'delete':
-              // The confirmation is the Modal below, which names the form and
-              // says what else goes with it, so this skips TableActionButtons'
-              // own Popconfirm (it would only read "Are you sure?", never
-              // mentioning the responses).
-              return setPendingDelete(record);
-          }
-        };
-        return (
-          <TableActionButtons>
-            {/* The one link that opens a tab of its own: this is the respondent's
-                view on the course's public address, not a step in the staff task.
-                Kept a real anchor (not RowActionButton, which always renders a
-                div) so right-click/middle-click/new-tab keep working; styled to
-                match RowActionButton's look — the `!important` colors are
-                required for an anchor here, same reasoning as RowActionAnchor
-                below. Not RowActionAnchor itself: this one also needs its own
-                title/aria-label, since "Preview" alone doesn't say whose. */}
-            <a
-              href={record.publicUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Preview the form as a respondent sees it"
-              aria-label={`Preview ${record.title} as a respondent sees it`}
-              className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100 no-underline cursor-pointer"
-            >
-              <IconExternalLink size={17} />
-              <span>Preview</span>
-            </a>
-            <RowActionAnchor
-              href={`${formsUrl}/${record.slug}/responses`}
-              icon={<IconListDetails size={17} />}
-            >
-              View responses
-            </RowActionAnchor>
-            <MenuDropdown
-              trigger={['click']}
-              menu={{ items: menuItems, onClick: spendMenuKey(onMenuClick) }}
-            >
-              <IconMore label={`Form actions: ${record.title}`} />
-            </MenuDropdown>
-          </TableActionButtons>
-        );
-      },
+      render: (_: unknown, record: FormRow) => (
+        <TableActionButtons
+          onDelete={() => remove(record)}
+          deleteConfirmTitle={`Delete “${record.title}”?`}
+          deleteConfirmDescription="This also deletes every response collected against it. This cannot be undone."
+        >
+          {/* The one link that opens a tab of its own: this is the respondent's
+              view on the course's public address, not a step in the staff task.
+              Kept a real anchor (not RowActionButton, which always renders a
+              div) so right-click/middle-click/new-tab keep working; styled to
+              match RowActionButton's look — the `!important` colors are
+              required for an anchor here. Not RowActionAnchor itself: this one
+              also needs its own title/aria-label, since "Preview" alone
+              doesn't say whose. */}
+          <a
+            href={record.publicUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Preview the form as a respondent sees it"
+            aria-label={`Preview ${record.title} as a respondent sees it`}
+            className="flex items-center gap-1 !text-ink-2 hover:!text-ink-1 no-underline cursor-pointer"
+          >
+            <IconExternalLink size={17} />
+            <span>Preview</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => copyLink(record)}
+            className="flex items-center gap-1 cursor-pointer !text-ink-2 hover:!text-ink-1"
+          >
+            <IconLink size={17} />
+            <span>Copy link</span>
+          </button>
+        </TableActionButtons>
+      ),
     },
   ];
 
@@ -614,47 +566,38 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
       </div>
 
       <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
-        <Table
-          columns={columns as Parameters<typeof Table>[0]['columns']}
-          dataSource={visible}
-          rowKey="id"
-          rowHoverable={false}
-          size="middle"
-          scroll={{ x: 'max-content' }}
-          pagination={{
-            pageSize: 25,
-            showSizeChanger: true,
-            showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} forms`,
-          }}
-          locale={{
-            emptyText: query ? (
-              <div className="text-center py-12 text-gray-500">
-                <div className="font-medium">No forms match “{query}”</div>
-                <div className="text-sm">Try a different title or slug.</div>
-              </div>
-            ) : (
-              <div className="text-center py-12 text-gray-500">
-                <div className="font-medium">No forms created yet</div>
-                <div className="text-sm">Waitlists, surveys, and team reviews all start here.</div>
-              </div>
-            ),
-          }}
-        />
+        <div {...containerProps}>
+          <Table
+            columns={columns as Parameters<typeof Table>[0]['columns']}
+            dataSource={visible}
+            rowKey="id"
+            rowHoverable={false}
+            size="middle"
+            tableLayout="fixed"
+            pagination={{
+              pageSize: 25,
+              showSizeChanger: true,
+              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} forms`,
+            }}
+            locale={{
+              emptyText: query ? (
+                <div className="text-center py-12 text-ink-3">
+                  <div className="font-medium">No forms match “{query}”</div>
+                  <div className="text-sm">Try a different title or slug.</div>
+                </div>
+              ) : (
+                <div className="text-center py-12 text-ink-3">
+                  <div className="font-medium">No forms created yet</div>
+                  <div className="text-sm">
+                    Waitlists, surveys, and team reviews all start here.
+                  </div>
+                </div>
+              ),
+            }}
+          />
+          <div {...overlayProps} />
+        </div>
       </Panel>
-
-      <Modal
-        open={pendingDelete !== null}
-        title={pendingDelete ? `Delete “${pendingDelete.title}”?` : 'Delete this form?'}
-        okText="Delete form"
-        okButtonProps={{ danger: true, loading: fetcher.state !== 'idle' }}
-        cancelText="Cancel"
-        onOk={() => pendingDelete && remove(pendingDelete)}
-        onCancel={() => setPendingDelete(null)}
-      >
-        <p className="text-ink-2">
-          This also deletes every response collected against it. This cannot be undone.
-        </p>
-      </Modal>
     </div>
   );
 }

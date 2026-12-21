@@ -25,7 +25,11 @@ type AsButton = CommonProps &
 export type TextLinkProps = AsRouterLink | AsAnchor | AsButton;
 
 const CLASSES = 'text-accent hover:underline';
-const IMPORTANT_CLASSES = '!text-accent hover:underline';
+// antd's global `a { ...; text-decoration: var(--ant-link-decoration); }`
+// rule is unlayered (confirmed live), so it beats a plain `hover:underline`
+// utility the same way it beats `text-accent` — both need forcing, not
+// just the color, or hover shows the right color with no underline.
+const IMPORTANT_CLASSES = '!text-accent hover:underline!';
 
 /** Plain inline "clickable text that isn't a button" — a real `<Link>`/`<a>`
  * when given `to`/`href`, otherwise a `<button>` for a non-navigating action

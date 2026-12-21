@@ -451,7 +451,7 @@ function QuizFormDrawer({ loaderData }: Route.ComponentProps) {
         size="100%"
         styles={{
           header: {
-            backgroundColor: isDarkMode ? '#1f2937' : '#f9f9f9',
+            backgroundColor: 'var(--panel-hover)',
           },
           body: {
             padding: 0,

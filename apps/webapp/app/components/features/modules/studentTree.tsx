@@ -157,10 +157,7 @@ export const buildAssignmentLeaf = (
     : null;
   const teamAction =
     selfFormed && teamHref && !(selfFormed.deadlinePassed && !selfFormed.hasTeam) ? (
-      <Link
-        to={teamHref}
-        className="flex items-center gap-1 !text-gray-600 hover:!text-gray-800 dark:!text-gray-300 dark:hover:!text-gray-100"
-      >
+      <Link to={teamHref} className="flex items-center gap-1 !text-ink-2 hover:!text-ink-1">
         <IconUsers size={17} />
         <span>{selfFormed.hasTeam ? 'View team' : 'Join a team'}</span>
       </Link>
@@ -230,7 +227,13 @@ export const buildAssignmentLeaf = (
     actionNode:
       teamAction ??
       (issueUrl ? (
-        <TextLink href={issueUrl} target="_blank" rel="noreferrer" className="text-sm font-medium">
+        <TextLink
+          href={issueUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="text-sm font-medium"
+          important
+        >
           Open {rowWeb.terms.issue}
         </TextLink>
       ) : null),

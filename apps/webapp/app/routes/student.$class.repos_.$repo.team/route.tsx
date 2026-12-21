@@ -672,7 +672,7 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
             }
           >
             {availableTeams.length === 0 ? (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">No teams available to join yet</div>
                 <div className="text-sm">Create a new team to get started!</div>
               </div>

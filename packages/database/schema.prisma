@@ -969,7 +969,13 @@ model ClassroomSettings {
   quizzes_enabled              Boolean             @default(true)
   slides_enabled               Boolean             @default(true)
   syllabus_bot_enabled         Boolean             @default(false)
+  // Gates two independent reads of the same `resource_views` table: this one
+  // the "who else viewed this page" presence read; recently_viewed_enabled
+  // the dashboard's own "what did I open recently" read. A view is still
+  // recorded whenever either is on, so turning one off never starves the
+  // other of data.
   recent_viewers_enabled       Boolean             @default(true)
+  recently_viewed_enabled      Boolean             @default(true)
   show_modules                 Boolean             @default(true)
   show_pages                   Boolean             @default(true)
   show_repos                   Boolean             @default(true)

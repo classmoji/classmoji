@@ -14,7 +14,6 @@ import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGra
 import TokenExtensionPopover from '~/components/features/TokenExtensionPopover';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
-import type { CourseworkMaterial } from '~/components/features/assignments/CourseworkMaterials';
 import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
 import { POP_SPRING } from '~/utils/motion';
 import { formatDeadline } from './formatDeadline';
@@ -29,11 +28,9 @@ export type AssignmentStatus = 'current' | 'completed';
 
 type TabKey = 'current' | 'scheduled' | 'draft' | 'completed' | 'all';
 
-/** A coursework row with the published pages and decks linked to its assignment. */
 /** A coursework row as the page receives it: no quiz percentage (`score`), only its emoji (E1). */
 type CourseworkRow = Omit<StudentCourseworkRow, 'score'>;
 export type AssignmentRow = CourseworkRow & {
-  materials: CourseworkMaterial[];
   /**
    * Classroom-wide viewer only: whether THIS ASSIGNMENT's grades are
    * released, independent of any one student's repo (there isn't one).
@@ -131,7 +128,7 @@ const emptyCopy: Record<TabKey, string> = {
   all: 'No assignments yet.',
 };
 
-const Dash = () => <span className="text-gray-400 dark:text-gray-600">—</span>;
+const Dash = () => <span className="text-ink-3">—</span>;
 
 const attemptsLine = (row: CourseworkRow) => {
   if (row.attemptsUsed === null) return null;
@@ -173,7 +170,7 @@ const TitleLink = ({ row }: { row: CourseworkRow }) => {
   return (
     <a href={row.href} target="_blank" rel="noreferrer" title={title} className={className}>
       <span>{row.title}</span>
-      <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
+      <IconExternalLink size={13} className="shrink-0 text-ink-3" />
     </a>
   );
 };
@@ -374,7 +371,7 @@ const AssignmentsTabsCard = ({
                     <tr
                       key={row.assignmentId}
                       ref={isFocused ? focusedRow : undefined}
-                      className={`border-b last:border-b-0 border-stone-100 dark:border-neutral-800/70 hover:bg-stone-50/70 dark:hover:bg-neutral-800/40 transition-colors align-middle ${
+                      className={`border-b last:border-b-0 border-line row-hover align-middle ${
                         isFocused ? 'bg-indigo-50/70 dark:bg-indigo-500/10' : ''
                       }`}
                     >
@@ -385,7 +382,7 @@ const AssignmentsTabsCard = ({
                               {(() => {
                                 const TypeIcon =
                                   ASSIGNMENT_TYPE_META[row.type]?.icon ?? IconClipboardList;
-                                return <TypeIcon size={18} className="text-gray-400 shrink-0" />;
+                                return <TypeIcon size={18} className="text-ink-3 shrink-0" />;
                               })()}
                               <TitleLink row={row} />
                             </div>
@@ -497,7 +494,7 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showGraders && (
-                        <td className="px-4 py-3 hidden lg:table-cell text-gray-600 dark:text-gray-300">
+                        <td className="px-4 py-3 hidden lg:table-cell text-ink-2">
                           {repo?.gradersSummary ? (
                             <span className="block truncate max-w-[10rem]">
                               {repo.gradersSummary}
@@ -507,7 +504,7 @@ const AssignmentsTabsCard = ({
                           )}
                         </td>
                       )}
-                      <td className="px-4 py-3 hidden sm:table-cell text-gray-600 dark:text-gray-300">
+                      <td className="px-4 py-3 hidden sm:table-cell text-ink-2">
                         {row.deadline ? (
                           <div className="flex flex-col items-start gap-1">
                             <span>

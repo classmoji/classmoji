@@ -192,7 +192,6 @@ const CONFINED: Record<string, Entry> = {
 
 const STAFF_ONLY: Record<string, Entry> = {
   'apps/webapp/app/routes/admin.$class.assignments_.$id/route.tsx': 'requireClassroomTeachingTeam',
-  'apps/webapp/app/routes/admin.$class.dashboard/route.tsx': 'requireClassroomAdmin',
   'apps/webapp/app/routes/admin.$class.grades/route.tsx':
     'requireClassroomStaff (loader), requireClassroomAdmin and requireClassroomStaff (actions)',
   'apps/webapp/app/routes/admin.$class.quizzes_.$quizId.attempt.$attemptId/route.tsx':

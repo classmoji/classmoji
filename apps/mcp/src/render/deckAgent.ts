@@ -14,6 +14,7 @@ import type { ToolResult } from '../mcp/registry.ts';
 import { RenderError } from './browser.ts';
 import { LruCache, stringBytes } from './cache.ts';
 import { renderDeck, type DeckRenderResult } from './deckRender.ts';
+import { slidesOrigin } from '../links.ts';
 
 /** Single-image width (px): ~480×350 for the default deck. */
 export const IMAGE_WIDTH = 480;
@@ -91,13 +92,6 @@ export function deckIdSet(deck: DeckJson): Set<string> {
     for (const child of slide.children ?? []) ids.add(child.id);
   }
   return ids;
-}
-
-export function slidesOrigin(): string | null {
-  const base =
-    process.env.SLIDES_URL?.trim() ||
-    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:6500');
-  return base ? base.replace(/\/+$/, '') : null;
 }
 
 function keyVersion(classroom: { content_key_version?: unknown }): number {

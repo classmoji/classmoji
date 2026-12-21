@@ -4,16 +4,11 @@ import { Await, useSearchParams } from 'react-router';
 import { Skeleton } from 'antd';
 import { namedAction } from '~/utils/namedAction.server';
 import PageTitle from '~/components/ui/display/PageTitle';
-import {
-  ClassmojiService,
-  type LinkedMaterial,
-  type StudentCourseworkRow,
-} from '@classmoji/services';
+import { ClassmojiService, type StudentCourseworkRow } from '@classmoji/services';
 import type { Route } from './+types/route';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
-import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import ProgressStatsRow, { type BucketCounts, type NextDue } from './ProgressStatsRow';
 import AssignmentsTabsCard, {
   type AssignmentRow,
@@ -82,25 +77,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // Its repository assignments say only that they need one.
     const coursework = withRepoAccess(courseworkRead, launchOnly);
 
-    // The pages and decks linked to each row's assignment, read for the rows
-    // just built here and nothing else. Published ones only, whoever is
-    // looking: staff opening this page see what their students see, drafts
-    // left out (the Modules page is where staff see those). A failed read is
-    // logged and leaves the rows without them.
-    // None for a scheduled row: until it opens it shows its title and dates
-    // only. None for a row that needs a git account: it says only that.
-    const opened = coursework.filter(row => row.status !== 'SCHEDULED' && !row.needsGitAccount);
-    const materials = opened.length
-      ? await ClassmojiService.studentCoursework
-          .linkedMaterials(
-            classroom.id,
-            opened.map(row => row.assignmentId)
-          )
-          .catch((error): Map<string, LinkedMaterial[]> => {
-            console.error('[student assignments] linked materials failed', context, error);
-            return new Map();
-          })
-      : new Map<string, LinkedMaterial[]>();
     // The soonest-due, not-yet-done assignment, same pick and order as the
     // dashboard's "Up next" card — before `score` is stripped below, since
     // upNext only reads `tracked`/`done`/`action`/`deadline`/`title`. Picked
@@ -113,12 +89,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
     // A quiz row's raw percentage (`score`) stays on the server: the page
     // shows its emoji (`scoreEmoji`), never a number (E1).
-    const rows: AssignmentRow[] = coursework.map(({ score: _score, ...row }) => ({
-      ...row,
-      materials: row.needsGitAccount
-        ? []
-        : courseworkMaterials(materials.get(row.assignmentId), classSlug),
-    }));
+    const rows: AssignmentRow[] = coursework.map(({ score: _score, ...row }) => row);
 
     // An untracked row (a PUBLIC form, open or closed) is neither owed nor
     // done by this student, so it does not count toward their progress.

@@ -24,10 +24,18 @@ export interface PageLinkProps {
    * name the control as they always did.
    */
   ariaLabel?: string;
+  /**
+   * The nav section (`~/constants/routes.ts`) this link lives on — e.g.
+   * `'calendar'`, `'modules'`, `'dashboard'` — carried to `openPeek` so the
+   * drawer's "Open full page" leads back to the real entry point instead of a
+   * generic Pages crumb. Only read in the peek branch: the plain-anchor
+   * branch (`!peek`) never reaches the in-app reader at all.
+   */
+  from?: string;
   children: React.ReactNode;
 }
 
-const PageLink = ({ pageId, title, href, className, ariaLabel, children }: PageLinkProps) => {
+const PageLink = ({ pageId, title, href, className, ariaLabel, from, children }: PageLinkProps) => {
   const peek = usePagePeek();
 
   // The page's title is the pointer tooltip in both branches. Whatever the
@@ -46,7 +54,7 @@ const PageLink = ({ pageId, title, href, className, ariaLabel, children }: PageL
   return (
     <button
       type="button"
-      onClick={() => peek.openPeek({ pageId, title })}
+      onClick={() => peek.openPeek({ pageId, title, from })}
       data-cm-page-link={pageId}
       {...shared}
       className={`text-left ${className ?? ''}`}

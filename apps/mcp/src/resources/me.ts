@@ -20,7 +20,8 @@ export const meResource: ResourceDefinition = {
   description:
     'The authenticated user (id, login, name), granted scopes, and every classroom membership: ' +
     'one entry per classroom, with every role held there in `roles` (highest first; `role` is ' +
-    "the highest), status and archive flags. Classrooms are addressed as 'org/slug' in all " +
+    'the highest), status and archive flags, and `url`, its home in the app. Classrooms are ' +
+    "addressed as 'org/slug' in all " +
     'other resource URIs.',
   scope: 'read',
   roles: null,
@@ -41,7 +42,7 @@ export const meResource: ResourceDefinition = {
       login: viewer.confined ? null : gitUsername(user),
       name: user?.name ?? null,
       scopes: [...viewer.scopes],
-      memberships: summarizeMemberships(classrooms),
+      memberships: summarizeMemberships(classrooms, viewer.roleCeiling),
     };
   },
 };

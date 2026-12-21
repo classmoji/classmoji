@@ -4,6 +4,7 @@ import { ChevronDownIcon, ServerIcon } from 'lucide-react';
 import { authClient } from '@classmoji/auth/client';
 import { Button } from '@classmoji/ui-components';
 import { captureHandledError } from '~/utils/sentry.client';
+import TextLink from '~/components/ui/links/TextLink';
 import GitLabIcon from '~/components/ui/display/gitlab.svg';
 import type { GitLabChoice, GitLabSignInOptions } from './gitlabSignIn.server';
 import { optionButton } from './signInStyles';
@@ -275,12 +276,13 @@ export default function GitLabSignIn({
                   <p id="gitlab-host-status" className="mt-2 text-xs leading-relaxed text-ink-2">
                     {hostLabel(status.host)} isn&apos;t connected to Classmoji yet. Students: ask
                     your instructor for the class sign-in link. Instructors and Gitlab admins:{' '}
-                    <a
+                    <TextLink
                       href={`/gitlab/setup?host=${encodeURIComponent(status.host)}`}
-                      className="font-medium text-accent hover:underline"
+                      className="font-medium"
+                      important
                     >
                       set it up
-                    </a>
+                    </TextLink>
                     .
                   </p>
                 )}

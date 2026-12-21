@@ -15,6 +15,7 @@
 import { learnerNameMode } from '@classmoji/services/learner-name';
 import type { ResourceDefinition } from '../mcp/registry.ts';
 import { MEMBER, classroomCtx } from './shape.ts';
+import { classroomUrl } from '../links.ts';
 
 interface SanitizedClassroom {
   id: string;
@@ -39,9 +40,10 @@ export const classroomInfoResource: ResourceDefinition = {
   title: 'Classroom info',
   description:
     'Classroom name, status, archive flag, and sanitized settings (feature flags, LLM model ' +
-    'choices, has_anthropic_key/has_openai_key booleans — never raw keys), plus your role in it ' +
-    'and `learner_names`, how learners see each other’s names (full or first_initial: the ' +
-    'setting, else first_initial with a Coursera link).',
+    'choices, has_anthropic_key/has_openai_key booleans — never raw keys), plus your role in it, ' +
+    '`learner_names`, how learners see each other’s names (full or first_initial: the ' +
+    'setting, else first_initial with a Coursera link), ' +
+    "and `url`, the classroom's home in the app.",
   scope: 'read',
   roles: MEMBER,
   handler: async (_vars, ctx) => {
@@ -53,6 +55,8 @@ export const classroomInfoResource: ResourceDefinition = {
       id: classroom.id,
       classroom: `${org?.login ?? 'unknown'}/${classroom.slug}`,
       name: classroom.name,
+      // The classroom's home in the app, in the caller's role's tree.
+      url: classroomUrl(resolved.role, classroom.slug),
       status: classroom.status,
       is_archived: classroom.is_archived,
       is_example: classroom.is_example ?? false,

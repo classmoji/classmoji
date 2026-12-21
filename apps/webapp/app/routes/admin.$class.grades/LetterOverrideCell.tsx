@@ -1,4 +1,4 @@
-import { Pill } from '@classmoji/ui-components';
+import { LetterGradePill } from '@classmoji/ui-components';
 import { Select, Tooltip } from 'antd';
 import { useFetcher } from 'react-router';
 
@@ -58,7 +58,7 @@ const LetterOverrideCell = ({
           ...letterGradeMappings.map(m => ({ value: m.letter_grade, label: m.letter_grade })),
         ]}
         labelRender={({ value: v }) =>
-          v ? <Pill hue="amber">{String(v)}</Pill> : <span className="text-ink-4">–</span>
+          v ? <LetterGradePill letter={String(v)} /> : <span className="text-ink-4">–</span>
         }
       />
     </Tooltip>

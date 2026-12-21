@@ -64,7 +64,7 @@ export function SurveyPrompt({ questions }: SurveyPromptProps) {
     <div className="fixed inset-0 z-[1100] flex items-center justify-center p-4">
       <div
         aria-hidden
-        className={`absolute inset-0 bg-gray-900/35 transition-opacity duration-200 motion-reduce:transition-none dark:bg-black/60 ${
+        className={`absolute inset-0 bg-black/35 transition-opacity duration-200 motion-reduce:transition-none dark:bg-black/60 ${
           entered ? 'opacity-100' : 'opacity-0'
         }`}
       />

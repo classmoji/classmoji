@@ -211,7 +211,7 @@ const NotReadyNotice = ({
   opensAt: string | null;
   teamHref: string | null;
 }) => (
-  <div className="rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800 p-8 text-center">
+  <div className="rounded-2xl bg-panel ring-1 ring-line p-8 text-center">
     <div className="font-medium text-ink-1">
       {status === 'SCHEDULED' ? (opensAt ? opensLabel(opensAt) : 'Scheduled') : 'Being set up'}
     </div>
@@ -235,7 +235,7 @@ const NotReadyNotice = ({
 
 const NeedsGitAccountNotice = () => (
   <div
-    className="rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800 p-8 text-center"
+    className="rounded-2xl bg-panel ring-1 ring-line p-8 text-center"
     data-testid="assignment-needs-git-account"
   >
     <div className="font-medium text-ink-1">{NEEDS_GIT_ACCOUNT_MESSAGE}</div>
@@ -252,7 +252,7 @@ const FallbackCard = ({
   const web = useGitWeb();
   const href = issueUrl ?? repoUrl;
   return (
-    <div className="rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800 p-8 text-center">
+    <div className="rounded-2xl bg-panel ring-1 ring-line p-8 text-center">
       <div className="font-medium text-ink-1">No instructions page yet</div>
       <p className="text-sm text-ink-3 mt-1">
         {href
@@ -370,7 +370,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
               className="inline-flex items-center gap-1 text-ink-1 hover:underline underline-offset-2"
             >
               {repo.repositoryTitle || web.terms.repo}
-              <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
+              <IconExternalLink size={13} className="shrink-0 text-ink-3" />
             </a>
           </span>
         ) : (
@@ -391,7 +391,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
               className="inline-flex items-center gap-1 text-ink-1 hover:underline underline-offset-2"
             >
               {issueNumber ? `#${issueNumber}` : web.terms.issue}
-              <IconExternalLink size={13} className="shrink-0 text-gray-400 dark:text-gray-500" />
+              <IconExternalLink size={13} className="shrink-0 text-ink-3" />
             </a>
           </span>
         ) : (
@@ -446,7 +446,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
               // The page opens in the peek drawer, which takes focus.
               onClick: spendMenuKey(({ key }) => {
                 const p = otherPages.find(m => m.id === key);
-                if (p) peek?.openPeek({ pageId: p.id, title: p.title });
+                if (p) peek?.openPeek({ pageId: p.id, title: p.title, from: 'assignments' });
               }),
             }}
           >
@@ -493,7 +493,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
           teamHref={teamHref}
         />
       ) : primaryPage ? (
-        <div className="min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+        <div className="min-h-[420px] overflow-hidden rounded-2xl bg-panel ring-1 ring-line">
           <PageViewPanel
             variant="docked"
             pagesUrl={pagesUrl}

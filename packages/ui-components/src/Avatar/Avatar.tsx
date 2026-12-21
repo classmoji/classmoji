@@ -1,22 +1,8 @@
 import { useState } from 'react';
-import { isPlaceholderAvatar } from '@classmoji/utils';
+import { isPlaceholderAvatar, categoricalHue } from '@classmoji/utils';
+import { CATEGORICAL_FILL_BG } from '../categoricalColor.ts';
 
-const COLORS = [
-  'bg-pink-500',
-  'bg-orange-500',
-  'bg-teal-500',
-  'bg-indigo-500',
-  'bg-fuchsia-500',
-  'bg-green-500',
-  'bg-blue-500',
-  'bg-rose-500',
-];
-
-const pickColor = (seed: string) => {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) | 0;
-  return COLORS[Math.abs(hash) % COLORS.length];
-};
+const pickColor = (seed: string) => CATEGORICAL_FILL_BG[categoricalHue(seed)];
 
 const getInitials = (name?: string | null, login?: string | null) => {
   const source = (name || login || '').trim();

@@ -1,60 +1,65 @@
 import { Suspense } from 'react';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
-import { Await, useParams } from 'react-router';
+import { Await } from 'react-router';
 import { Skeleton } from 'antd';
 import dayjs from 'dayjs';
 import {
   ClassmojiService,
   type CourseworkAssignment,
-  type LinkedMaterial,
+  type RecentlyViewedItem,
   type StudentCourseworkRow,
 } from '@classmoji/services';
-import type { StudentGradeSummary } from '@classmoji/utils';
+import RecentlyViewedCard from '~/components/features/dashboard/RecentlyViewedCard';
 import type { Route } from './+types/route';
 import { assertClassroomAccess } from '~/utils/helpers';
+import { recordView } from '~/utils/viewAudit.server';
+import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
-import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import PageTitle from '~/components/ui/display/PageTitle';
 import { retagNavFrom } from '~/utils/navFrom';
 import { retagPagesBackLink } from '~/utils/pagesBackLink';
-import WeeklyCalendarCard, { type WeekEvent } from './WeeklyCalendarCard';
-import UpNextCard, { type ComingUpRow, type DashboardRepoRow, type UpNextRow } from './UpNextCard';
-import { eventFetchWindow, startOfWeek } from './week';
-import { learnerNamerFor } from '@classmoji/services/learner-name';
+import type { ResourceLinkContext } from '~/components/features/calendar/ResourceLink';
+import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
+import WeekSummaryCard from '~/components/features/dashboard/daybook/WeekSummaryCard';
+import { generateWeekSummary } from '~/components/features/dashboard/daybook/weekSummary';
+import type {
+  NeedsTeamItem,
+  RecentlyGradedItem,
+} from '~/components/features/dashboard/daybook/weekSummary';
+import DaybookSpine from '~/components/features/dashboard/daybook/DaybookSpine';
+import {
+  buildWeekAndDaybookEvents,
+  laterDaybookWindow,
+  type DaybookEvent,
+} from '~/components/features/dashboard/daybook/daybook';
+import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
+import FeedbackResubmitCard, { type FeedbackItem, type ResubmitItem } from './FeedbackResubmitCard';
+import { teamHref, type DashboardRepoRow, type SelfFormedNeedsTeam } from './ReposTeamCard';
 import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
-import { withRepoAccess } from '~/utils/repoAccess';
-import RetroTabsCard, {
-  type FeedbackItem,
-  type ResubmitItem,
-  type TeamSummary,
-  type SelfFormedNeedsTeam,
-} from './RetroTabsCard';
+import { withRepoAccess, type WithRepoAccess } from '~/utils/repoAccess';
 
 interface DashboardData {
+  /** The server's "today", `YYYY-MM-DD`; only the first-render frame (see DaybookSpine/WeekSummaryCard). */
+  serverToday: string;
+  /** A plain date, which dayjs parses as local midnight on either side — the week strip's first-render frame. */
   weekStart: string;
   weekEvents: WeekEvent[];
-  /**
-   * What the student still owes, soonest due first: every type, at most five,
-   * each with the published pages and decks linked to its assignment.
-   */
-  upNext: UpNextRow[];
-  /** Published work that has not opened, or is still being set up; at most three. */
-  comingUp: ComingUpRow[];
-  /** Staff previewing the dashboard start a quiz from the quiz list instead. */
-  viewerIsStudent: boolean;
-  /** Whether the class has any published assignment; the Assignments link hides otherwise. */
-  hasAssignments: boolean;
-  /**
-   * For a class with no published assignment, the student's repositories in
-   * the Up next card instead, newest first; null when the class has some.
-   */
-  repositories: DashboardRepoRow[] | null;
+  /** Forward-looking meeting/assessment events, with their linked materials, for the daybook spine. */
+  daybookEvents: DaybookEvent[];
+  /** Every assignment the student can see, retagged so its links return to the dashboard. */
+  coursework: WithRepoAccess<StudentCourseworkRow>[];
+  /** No published assignment exists at all — the class runs on repositories alone. */
+  isRepoOnly: boolean;
+  /** The student's own and self-formed repositories, for the daybook's repo-only row and the Repos tab. */
+  repositories: DashboardRepoRow[];
   feedback: FeedbackItem[];
-  team: TeamSummary | null;
-  needsTeam: SelfFormedNeedsTeam | null;
+  recentlyGraded: RecentlyGradedItem[];
+  recentlyViewed: RecentlyViewedItem[];
+  /** Every self-formed module the student still has to form a team for, newest first. */
+  needsTeamRows: SelfFormedNeedsTeam[];
+  needsTeam: NeedsTeamItem[];
   resubmits: ResubmitItem[];
-  /** The student's final or estimated grade; null when the classroom shows neither. */
-  gradeSummary: StudentGradeSummary | null;
+  resourceContext: ResourceLinkContext;
 }
 
 export const loader = async ({ params, request }: Route.LoaderArgs) => {
@@ -68,22 +73,15 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     attemptedAction: 'view_dashboard',
   });
 
-  // Sunday-start week in the SERVER's time zone (UTC in production). It is only
-  // the card's first-render frame: the browser recomputes the week in its own
-  // zone after hydration, so events are fetched wide enough to cover whichever
-  // week that turns out to be.
+  // The SERVER's "now" (UTC in production). It is only the card's
+  // first-render frame: the browser recomputes in its own zone after
+  // hydration, so events are fetched wide enough to cover whichever week
+  // that turns out to be.
   const serverNow = dayjs();
   const weekStart = startOfWeek(serverNow);
   const fetchWindow = eventFetchWindow(serverNow);
   const gitOrgLogin = classroom.git_organization?.login ?? null;
   const web = gitWeb(gitContextFor(classroom));
-  // Students only, and only where the owner released final grades or turned
-  // the estimate on: staff previewing the dashboard get none, and nothing is
-  // read for it otherwise.
-  const showGradeSummary = ClassmojiService.helper.showsGradeSummary(
-    membership?.role,
-    classroom.settings
-  );
 
   const dataPromise = (async (): Promise<DashboardData> => {
     // Started alongside the reads below. It never rejects: a failed lookup
@@ -94,16 +92,17 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // repository, issue or team link. A failed lookup answers false.
     const launchOnlyPromise = isLaunchOnlyUser(userId).catch(() => false);
     const courseworkContext = { classroomId: classroom.id, userId };
+    // Read once for `fetchWindow` here and, only when the coursework dates
+    // put a daybook row past it, once more for the remainder below.
+    const fetchCalendar = ({ from, to }: ReturnType<typeof eventFetchWindow>) =>
+      ClassmojiService.calendar
+        .getClassroomCalendar(classroom.id, from.toDate(), to.toDate(), userId)
+        .catch(
+          (): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []
+        );
     const [weekEventsRaw, selfFormed, regradeRequests, repoAssignmentsRead, assignmentListing] =
       await Promise.all([
-        ClassmojiService.calendar
-          .getClassroomCalendar(
-            classroom.id,
-            fetchWindow.from.toDate(),
-            fetchWindow.to.toDate(),
-            userId
-          )
-          .catch(() => [] as unknown[]),
+        fetchCalendar(fetchWindow),
         // The published self-formed group repositories and the student's team
         // for each, for the team card.
         ClassmojiService.team.findSelfFormedForStudent(classroom.id, userId),
@@ -130,30 +129,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     const quizzesVisible = await quizzesVisiblePromise;
     const launchOnly = await launchOnlyPromise;
 
-    // The grade line: the released final grade, else the estimate over
-    // released work (the shared entry point MCP my_grades calls too). Only the
-    // result is sent; the letter override never is before release.
-    const gradeSummaryPromise: Promise<StudentGradeSummary | null> =
-      showGradeSummary && repoAssignmentsRead
-        ? ClassmojiService.helper
-            .gradeSummaryForStudent({
-              role: membership?.role,
-              classroomId: classroom.id,
-              userId,
-              submissions: repoAssignmentsRead,
-              letterOverride: membership?.letter_grade,
-              settings: classroom.settings,
-            })
-            .catch((error): null => {
-              console.error('[student dashboard] grade summary failed', courseworkContext, error);
-              return null;
-            })
-        : Promise.resolve(null);
-
     // Every assignment the student can see, every type, the same rows the
     // Assignments page lists (the submission rows and the listing read above
-    // are reused). A failed read is logged and leaves Up next empty.
-    const courseworkRead: StudentCourseworkRow[] = assignmentListing
+    // are reused). A failed read is logged and leaves the dashboard empty.
+    const courseworkRaw: StudentCourseworkRow[] = assignmentListing
       ? await ClassmojiService.studentCoursework
           .listForStudent({
             classroomId: classroom.id,
@@ -165,7 +144,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
             repoSubmissions: allRepoAssignments,
             assignments: assignmentListing,
             // Also what opens later and what is still being set up, for the
-            // card's "Coming up" lines (never Up next: nothing to do yet).
+            // daybook's "out" cards and the weekly summary's "opens" clause.
             includeUnopened: true,
           })
           .catch((error): StudentCourseworkRow[] => {
@@ -173,50 +152,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
             return [];
           })
       : [];
-    const coursework = withRepoAccess(courseworkRead, launchOnly);
 
-    // A class run on repositories alone has nothing for Up next: list the
-    // student's repositories there, newest first, with the self-formed ones
-    // they still have to join a team for.
-    let repositories: DashboardRepoRow[] | null = null;
-    if (assignmentListing && assignmentListing.length === 0) {
-      const owned = await ClassmojiService.gitRepo
-        .findForStudent(classroom.id, userId)
-        .catch((error): Awaited<ReturnType<typeof ClassmojiService.gitRepo.findForStudent>> => {
-          console.error('[student dashboard] repositories read failed', courseworkContext, error);
-          return [];
-        });
-      repositories = [
-        ...owned.map(repo => ({
-          id: repo.id,
-          title: repo.repository.title,
-          name: repo.name,
-          url: web.repo(repo.name),
-          lastPushAt: repo.last_push_at?.toISOString() ?? null,
-          joinHref: null,
-          createdAt: repo.repository.created_at.toISOString(),
-        })),
-        // A learner with no git account has no team to join for a repository.
-        ...selfFormed
-          .filter(s => !launchOnly && !s.team && s.formationOpen)
-          .map(s => ({
-            id: s.repository.id,
-            title: s.repository.title,
-            name: null,
-            url: null,
-            lastPushAt: null,
-            joinHref: `/student/${classSlug}/repos/${s.repository.slug}/team`,
-            createdAt: s.repository.created_at.toISOString(),
-          })),
-      ]
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .slice(0, 5);
-    }
-
-    // Up next/Recent grades reuse the Assignments tab's own rows, already
-    // tagged `from=assignments` (forms: `fromLabel=Assignments&fromUrl=...`)
-    // by the shared service. Shown on the dashboard instead, that tag is
-    // wrong — retargeted here so each leads back to the dashboard.
+    // Every assignment/quiz row's own links reuse the Assignments tab's
+    // `from=assignments` tag (forms: `fromLabel=Assignments&fromUrl=...`),
+    // wrong here — retagged so each leads back to the dashboard instead.
     const dashboardUrl = `${process.env.WEBAPP_URL ?? new URL(request.url).origin}/student/${classSlug}/dashboard`;
     const retagForDashboard = <T extends StudentCourseworkRow>(row: T): T => {
       if (row.type === 'FORM') {
@@ -241,68 +180,95 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
             : row.action,
       };
     };
-
-    // Picked before the repository links come off, so a repository assignment
-    // still owed by a learner with no git account stays in Up next, saying
-    // only that it needs one.
-    const upNextRows = withRepoAccess(
-      ClassmojiService.studentCoursework.upNext(courseworkRead),
-      launchOnly
-    ).map(retagForDashboard);
-    // The pages and decks linked to each Up next assignment, so a row leads to
-    // what the work is about as well as to where it is done. Published ones
-    // only, whoever is looking. A failed read is logged and leaves the rows
-    // without them. None for a row that needs a git account: it says only that.
-    const materialRows = upNextRows.filter(row => !row.needsGitAccount);
-    const materials = materialRows.length
-      ? await ClassmojiService.studentCoursework
-          .linkedMaterials(
-            classroom.id,
-            materialRows.map(row => row.assignmentId)
-          )
-          .catch((error): Map<string, LinkedMaterial[]> => {
-            console.error('[student dashboard] linked materials failed', courseworkContext, error);
-            return new Map();
-          })
-      : new Map<string, LinkedMaterial[]>();
-    // The card shows no repo details, so none are sent. Every row keeps the
-    // hours its student bought (repo or quiz), so a row inside them is not
-    // overdue.
-    // Nor a quiz row's raw percentage (`score`): grades reach the page as emoji (E1).
-    const upNext: UpNextRow[] = upNextRows.map(({ repo: _repo, score: _score, ...row }) => ({
-      ...row,
-      materials: row.needsGitAccount
-        ? []
-        : courseworkMaterials(materials.get(row.assignmentId), classSlug),
-    }));
-
-    // What the student cannot open yet, as the Assignments page lists it:
-    // being set up first (it is already released), then by opening time.
-    const comingUp: ComingUpRow[] = coursework
-      .filter(row => row.status === 'PREPARING' || row.status === 'SCHEDULED')
-      .sort((a, b) => {
-        if (a.status !== b.status) return a.status === 'PREPARING' ? -1 : 1;
-        return (a.opensAt ?? '').localeCompare(b.opensAt ?? '') || a.title.localeCompare(b.title);
+    const coursework = withRepoAccess(courseworkRaw, launchOnly).map(retagForDashboard);
+    // The daybook and weekly summary never read a quiz's raw percentage or a
+    // repo's graders/grades (E1 — grades reach the page as emoji, never the
+    // number): stripped from what reaches the client, same as the old Up
+    // next card's rows did.
+    const clientCoursework: WithRepoAccess<StudentCourseworkRow>[] = coursework.map(
+      ({ score: _score, repo: _repo, ...row }) => ({
+        ...row,
+        score: null,
       })
-      .slice(0, 3)
-      .map(row => ({
-        assignmentId: row.assignmentId,
-        type: row.type,
-        title: row.title,
-        moduleTitle: row.module.title,
-        opensAt: row.opensAt ?? null,
-        teamHref: row.teamHref ?? null,
-        needsGitAccount: row.needsGitAccount === true,
-      }));
+    );
+    // A class run on repositories alone has no assignment dates to anchor the
+    // daybook's today row to: it gets the repo list instead of "Nothing new".
+    const isRepoOnly = assignmentListing !== null && assignmentListing.length === 0;
 
-    const weekEvents: WeekEvent[] = (weekEventsRaw as Array<Record<string, unknown>>).map(e => ({
-      id: String(e.id),
-      title: String(e.title),
-      start_time: e.start_time as string | Date,
-      event_type: (e.event_type as string | null) ?? null,
-      is_deadline: Boolean(e.is_deadline),
-    }));
+    // The student's own repositories, plus any self-formed ones they still
+    // have to join a team for — the Repos tab (every class) and, for a
+    // repo-only class, the daybook's today row.
+    const owned = await ClassmojiService.gitRepo
+      .findForStudent(classroom.id, userId)
+      .catch((error): Awaited<ReturnType<typeof ClassmojiService.gitRepo.findForStudent>> => {
+        console.error('[student dashboard] repositories read failed', courseworkContext, error);
+        return [];
+      });
+    // `findSelfFormedForStudent` tells a team apart from "none" only by its
+    // SELF_FORMED tag (named after the repository's slug): a team assigned
+    // directly rather than through self-formation (e.g. a fixture or a
+    // staff-made team) owns a repo here with no such tag, so it reads as
+    // "no team" too — the same repository would otherwise show up twice,
+    // once from `owned` and again from `selfFormed` asking them to join one.
+    const ownedRepositoryIds = new Set(owned.map(repo => repo.repository.id));
+    // A learner with no git account has no team to join for a repository.
+    const selfFormedNeedingTeam = launchOnly
+      ? []
+      : selfFormed.filter(
+          s => !s.team && s.formationOpen && !ownedRepositoryIds.has(s.repository.id)
+        );
+    const repositories: DashboardRepoRow[] = [
+      ...owned.map(repo => ({
+        id: repo.id,
+        title: repo.repository.title,
+        url: launchOnly ? null : web.repo(repo.name),
+        lastPushAt: repo.last_push_at?.toISOString() ?? null,
+        joinHref: null,
+        createdAt: repo.repository.created_at.toISOString(),
+      })),
+      ...selfFormedNeedingTeam.map(s => ({
+        id: s.repository.id,
+        title: s.repository.title,
+        url: null,
+        lastPushAt: null,
+        joinHref: `/student/${classSlug}/repos/${s.repository.slug}/team`,
+        createdAt: s.repository.created_at.toISOString(),
+      })),
+    ]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 5)
+      .map(({ createdAt: _createdAt, ...repo }) => repo);
 
+    // The reader's own repository assignments, which turn a linked assignment
+    // into a link to THEIR GitHub issue — same shape the full Calendar page
+    // builds for the same reason (see student.$class.calendar/route.tsx).
+    const repoAssignmentsByAssignmentId: Record<
+      string,
+      { provider_issue_number: number | null; git_repo: { name: string } }
+    > = {};
+    allRepoAssignments.forEach(ra => {
+      if (!launchOnly && ra.git_repo?.name) {
+        repoAssignmentsByAssignmentId[ra.assignment_id] = {
+          provider_issue_number: ra.provider_issue_number,
+          git_repo: { name: ra.git_repo.name },
+        };
+      }
+    });
+    const resourceContext: ResourceLinkContext = {
+      classSlug,
+      rolePrefix: 'student',
+      pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
+      slidesUrl: process.env.SLIDES_URL || 'http://localhost:6500',
+      gitOrgLogin,
+      git: gitContextFor(classroom),
+      repoAssignmentsByAssignmentId,
+    };
+
+    // `fetchWindow` ends with next week; a deadline further out still gets a
+    // daybook row, and that row needs its day's meetings too.
+    const laterWindow = laterDaybookWindow(fetchWindow.to, clientCoursework, [], serverNow);
+    const laterEventsRaw = laterWindow ? await fetchCalendar(laterWindow) : [];
+    const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw, laterEventsRaw);
     // Recent grades: released repo grades (emoji, as on the Assignments page)
     // and quiz grades (the counting attempt's grade as the classroom's emoji,
     // shown as soon as it completes; never the number, E1), newest first. Both come from the coursework rows, so a grade
@@ -316,7 +282,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
               closedAt: row.repo.closedAt,
               graders: row.repo.graders,
               grades: row.repo.grades,
-              // The issue in ISSUE mode, the repo itself in REPO mode.
+              // The in-app instructions screen, which shows the released
+              // grade itself — preferred over the git host. The issue/repo
+              // is kept only as a fallback for the rare row with no
+              // resolvable in-app page (see resolveRepoAssignmentHref).
+              href: row.href,
               issueUrl: row.repo.issueUrl ?? row.repo.repoUrl,
             },
           ]
@@ -337,7 +307,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         adjusted: row.adjusted ?? false,
         countedScoreEmoji: row.countedScoreEmoji ?? null,
         lateHours: row.numLateHours,
-        href: row.href ? retagNavFrom(row.href, 'dashboard') : row.href,
+        href: row.href,
       }));
     const feedback: FeedbackItem[] = [...repoFeedback, ...quizFeedback]
       .sort((a, b) => {
@@ -347,41 +317,49 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       })
       .slice(0, 8);
 
-    // Team card: the newest self-formed repository the student still has to
-    // form a team for wins, since that is the one thing they must act on;
-    // otherwise their newest team. Every published self-formed repository
-    // counts, with or without a module or assignment.
-    const withTeam = selfFormed.filter(s => s.team);
-    const latestTeam = withTeam[withTeam.length - 1];
-    // Teammates' names as this viewer gets them (the classroom's learner-name
-    // mode for a learner; staff see full names).
-    const namer = latestTeam?.team
-      ? await learnerNamerFor({ classroomId: classroom.id, viewerId: userId })
-      : null;
-    const team: TeamSummary | null =
-      latestTeam?.team && namer
-        ? {
-            moduleTitle: latestTeam.repository.title,
-            moduleSlug: latestTeam.repository.slug,
-            teamName: latestTeam.team.name,
-            members: latestTeam.team.memberships.map(mb => ({
-              id: mb.user.id,
-              name: namer.name(mb.user),
-              // The viewer's own team: teammates see each other's logins.
-              login: namer.login(mb.user.id, mb.user.login, { teammate: true }),
-              image: mb.user.image ?? null,
-            })),
-            repoUrl:
-              !launchOnly && gitOrgLogin && latestTeam.gitRepoName
-                ? web.repo(latestTeam.gitRepoName)
-                : null,
-          }
-        : null;
-    const missing = launchOnly ? [] : selfFormed.filter(s => !s.team && s.formationOpen);
-    const latestMissing = missing[missing.length - 1];
-    const needsTeam: SelfFormedNeedsTeam | null = latestMissing
-      ? { moduleTitle: latestMissing.repository.title, moduleSlug: latestMissing.repository.slug }
-      : null;
+    // Same recency rule as `feedback` above, kept as its own shape since the
+    // weekly summary's "View grades for X" chip needs the assignment's own id
+    // and in-app href, which FeedbackItem doesn't carry for a repo grade.
+    const recentlyGraded: RecentlyGradedItem[] = coursework
+      .flatMap(row => {
+        if (row.repo && row.repo.gradesReleased && row.repo.grades.length > 0) {
+          return [
+            {
+              assignmentId: row.assignmentId,
+              title: row.title,
+              gradedAt: row.repo.closedAt,
+              href: row.href,
+            },
+          ];
+        }
+        if (row.type === 'QUIZ' && row.score !== null) {
+          return [
+            {
+              assignmentId: row.assignmentId,
+              title: row.title,
+              gradedAt: row.scoredAt,
+              href: row.href,
+            },
+          ];
+        }
+        return [];
+      })
+      .sort((a, b) => {
+        const at = a.gradedAt ? new Date(a.gradedAt).getTime() : 0;
+        const bt = b.gradedAt ? new Date(b.gradedAt).getTime() : 0;
+        return bt - at;
+      });
+
+    const needsTeamRows: SelfFormedNeedsTeam[] = selfFormedNeedingTeam
+      .map(s => ({ moduleTitle: s.repository.title, moduleSlug: s.repository.slug }))
+      .reverse();
+    // Same rows, for the weekly summary's "Choose a team" clause — pre-built
+    // with the card's own href logic, since the summary is a pure function
+    // with no `classSlug` of its own.
+    const needsTeam: NeedsTeamItem[] = needsTeamRows.map(s => ({
+      moduleTitle: s.moduleTitle,
+      href: teamHref(classSlug, s.moduleSlug),
+    }));
 
     // A request is on a repo submission or on a quiz attempt; a quiz one is
     // labelled as a quiz with its attempt number. Where the classroom does
@@ -413,63 +391,104 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         };
       });
 
+    // This viewer's own browsing history — not other people's data outside
+    // View as, so no audit row there (Ship Runbook: "A user reading their
+    // own state on a normal page load is not logged"). Under View as it
+    // genuinely is someone else's browsing history, and is audited below,
+    // same as the page reader's own ticks/unlocks are.
+    //
+    // Independent of recent_viewers_enabled (the "who else is viewing this"
+    // presence feature, read by the /student layout loader): this dashboard
+    // card has its own flag, so turning one off never silences the other.
+    const { recentlyViewed: recentlyViewedEnabled } =
+      ClassmojiService.resourceView.resourceViewFlags(classroom.settings);
+    const recentlyViewed = recentlyViewedEnabled
+      ? await ClassmojiService.resourceView.getRecentlyViewedByUser({
+          userId,
+          classroomId: classroom.id,
+          rolePrefix: 'student',
+          classSlug,
+          pagesUrl: resourceContext.pagesUrl!,
+          slidesUrl: resourceContext.slidesUrl!,
+          // A student never sees draft/unpublished content, including something
+          // they genuinely opened before it was taken back to draft.
+          includeDrafts: false,
+        })
+      : [];
+    if (await requestImpersonator(request)) {
+      await recordView(
+        request,
+        { userId, classroom, membership },
+        {
+          resourceType: 'DASHBOARD',
+          tool: 'web:dashboard.recently_viewed',
+          data: { count: recentlyViewed.length },
+        }
+      );
+    }
+
     return {
-      // A plain date, which dayjs parses as local midnight on either side.
+      serverToday: serverNow.format('YYYY-MM-DD'),
       weekStart: weekStart.format('YYYY-MM-DD'),
       weekEvents,
-      upNext,
-      comingUp,
-      viewerIsStudent: membership?.role === 'STUDENT',
-      feedback,
-      team,
-      needsTeam,
-      // A failed listing keeps the link rather than hide it on a guess.
-      hasAssignments: assignmentListing === null || assignmentListing.length > 0,
+      daybookEvents,
+      coursework: clientCoursework,
+      isRepoOnly,
       repositories,
+      feedback,
+      recentlyGraded,
+      recentlyViewed,
+      needsTeamRows,
+      needsTeam,
       resubmits,
-      gradeSummary: await gradeSummaryPromise,
+      resourceContext,
     };
   })();
 
-  return { data: dataPromise };
+  // The classroom's name is already in hand (from the gate above) and
+  // doesn't need the async payload below — returned alongside it so the
+  // page title ("This Week in X") renders on the first frame instead of
+  // waiting on the Suspense boundary.
+  return { classroomName: classroom.name, data: dataPromise };
 };
 
 const StudentDashboard = ({ loaderData }: Route.ComponentProps) => {
-  const { class: classSlug } = useParams();
-  const slug = classSlug ?? '';
-  const { data } = loaderData;
+  const { classroomName, data } = loaderData;
 
   return (
     <div className="min-h-full">
-      <PageTitle className="mt-2 mb-4">Dashboard</PageTitle>
+      <PageTitle className="mt-2 mb-4">This Week in {classroomName}</PageTitle>
 
       <Suspense fallback={<Skeleton active paragraph={{ rows: 8 }} />}>
         <Await resolve={data} errorElement={null}>
           {(d: DashboardData) => (
-            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] gap-6 lg:gap-7 lg:grid-rows-[auto_1fr] lg:min-h-[calc(100vh-10rem)]">
-              <div className="lg:col-span-2">
-                <WeeklyCalendarCard
-                  events={d.weekEvents}
-                  weekStart={d.weekStart}
-                  classSlug={slug}
-                />
-              </div>
-              <UpNextCard
-                rows={d.upNext}
-                comingUp={d.comingUp}
-                classSlug={slug}
-                viewerIsStudent={d.viewerIsStudent}
-                hasAssignments={d.hasAssignments}
+            <div className="flex flex-col gap-6 lg:gap-7">
+              <WeekSummaryCard
+                calendarEvents={d.weekEvents}
+                weekStart={d.weekStart}
+                serverToday={d.serverToday}
+                generateSummary={now =>
+                  generateWeekSummary(
+                    d.coursework,
+                    d.recentlyGraded,
+                    d.weekEvents,
+                    d.needsTeam,
+                    now
+                  )
+                }
+              />
+              <DaybookSpine
+                coursework={d.coursework}
+                events={d.daybookEvents}
                 repositories={d.repositories}
+                isRepoOnly={d.isRepoOnly}
+                serverToday={d.serverToday}
+                resourceContext={d.resourceContext}
               />
-              <RetroTabsCard
-                feedback={d.feedback}
-                team={d.team}
-                needsTeam={d.needsTeam}
-                resubmits={d.resubmits}
-                gradeSummary={d.gradeSummary}
-                classSlug={slug}
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-7 mt-3">
+                <RecentlyViewedCard items={d.recentlyViewed} />
+                <FeedbackResubmitCard feedback={d.feedback} resubmits={d.resubmits} />
+              </div>
             </div>
           )}
         </Await>

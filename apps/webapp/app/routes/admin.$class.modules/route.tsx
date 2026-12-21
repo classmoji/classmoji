@@ -553,7 +553,7 @@ const ModulesIndex = ({ loaderData }: Route.ComponentProps) => {
         ))}
 
         {filtered.length === 0 && (
-          <Panel className="text-center py-12 text-gray-500">
+          <Panel className="text-center py-12 text-ink-3">
             <div className="font-medium">
               {searching ? `Nothing matches '${query.trim()}'` : 'No modules yet'}
             </div>

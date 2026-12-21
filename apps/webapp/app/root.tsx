@@ -41,6 +41,12 @@ import type { MembershipWithOrganization, AppUser, Role } from '~/types';
 import { ROOT_MEMBERSHIP_SELECT, ROOT_USER_INCLUDE } from '~/types';
 import type { ThemeConfig } from 'antd';
 import { useNotifiedFetcher, useDarkMode } from './hooks';
+import {
+  BACKGROUNDS,
+  DEFAULT_ACCENT,
+  LEGACY_DEFAULT_ACCENTS,
+  TWEAKS_VERSION,
+} from './hooks/useDarkMode';
 import antdTheme, { MESSAGE_CONFIG, TAG_CONFIG } from './config/antd';
 import antdDarkTheme from './config/antdDark';
 import useStore from './store';
@@ -521,6 +527,62 @@ const SentryConfigScript = ({ config }: { config: SentryBrowserConfig | null | u
     />
   ) : null;
 
+// Pre-hydration FOUC-avoidance script, shared by the App component's <head>
+// and the ErrorBoundary's own copy below (React Router renders one or the
+// other, never both, but each needs its own inline <script> since neither
+// can wait for a module to load). Built once from useDarkMode.ts's real
+// BACKGROUNDS/DEFAULT_ACCENT/LEGACY_DEFAULT_ACCENTS/TWEAKS_VERSION, rather
+// than hand-retyped as a second literal copy, so the two can't drift.
+const TWEAKS_BOOTSTRAP_SCRIPT = (() => {
+  const presets: Record<string, { light: string[]; dark: string[] }> = {};
+  for (const preset of BACKGROUNDS) {
+    if (preset.key === 'default' || preset.key === 'accent') continue; // 'default' needs no override; 'accent' is derived at runtime from the user's own accent, not a static preset
+    const toArray = (stops: (typeof preset)['light']) => [
+      stops.s1,
+      stops.s2,
+      stops.s3a,
+      stops.s3b,
+      stops.s3c,
+      stops.paper,
+      stops.paper2,
+      stops.sidebar,
+    ];
+    presets[preset.key] = { light: toArray(preset.light), dark: toArray(preset.dark) };
+  }
+  const legacyAccents = Object.fromEntries(LEGACY_DEFAULT_ACCENTS.map(accent => [accent, 1]));
+
+  return `
+    (function() {
+      try {
+        var root = document.documentElement;
+        var saved = null;
+        try { saved = JSON.parse(localStorage.getItem('cm-tweaks') || 'null'); } catch (e) {}
+        var theme;
+        if (saved && (saved.theme === 'light' || saved.theme === 'dark')) {
+          theme = saved.theme;
+        } else {
+          theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        root.setAttribute('data-theme', theme);
+        if (theme === 'dark') root.classList.add('dark');
+        var accent = (saved && typeof saved.accent === 'string') ? saved.accent : ${JSON.stringify(DEFAULT_ACCENT)};
+        var legacyAccents = ${JSON.stringify(legacyAccents)};
+        var ver = (saved && typeof saved._v === 'number') ? saved._v : 0;
+        if (ver < ${TWEAKS_VERSION} && legacyAccents[(accent || '').toLowerCase()]) accent = ${JSON.stringify(DEFAULT_ACCENT)};
+        root.style.setProperty('--accent', accent);
+        var bgKey = (saved && typeof saved.background === 'string') ? saved.background : 'default';
+        var PRESETS = ${JSON.stringify(presets)};
+        var keys = ['--bg-stop-1','--bg-stop-2','--bg-stop-3a','--bg-stop-3b','--bg-stop-3c','--paper','--paper-2','--sidebar'];
+        if (PRESETS[bgKey]) {
+          var arr = PRESETS[bgKey][theme === 'dark' ? 'dark' : 'light'];
+          for (var i = 0; i < 8; i++) root.style.setProperty(keys[i], arr[i]);
+        }
+        root.setAttribute('data-bg', bgKey);
+      } catch (error) { /* noop */ }
+    })();
+  `;
+})();
+
 // Provides FetcherContext; must live inside CalloutProvider since
 // useNotifiedFetcher reads useCallout().
 const FetcherProvider = ({ children }: { children: React.ReactNode }) => {
@@ -665,48 +727,9 @@ const App = ({ loaderData }: Route.ComponentProps) => {
         <Meta />
         <Links />
         <SentryConfigScript config={sentry} />
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              (function() {
-                try {
-                  var root = document.documentElement;
-                  var saved = null;
-                  try { saved = JSON.parse(localStorage.getItem('cm-tweaks') || 'null'); } catch (e) {}
-                  var theme;
-                  if (saved && (saved.theme === 'light' || saved.theme === 'dark')) {
-                    theme = saved.theme;
-                  } else {
-                    theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-                  }
-                  root.setAttribute('data-theme', theme);
-                  if (theme === 'dark') root.classList.add('dark');
-                  var accent = (saved && typeof saved.accent === 'string') ? saved.accent : '#21883d';
-                  var legacyAccents = { '#6d5efc': 1, '#0ea5e9': 1 };
-                  var ver = (saved && typeof saved._v === 'number') ? saved._v : 0;
-                  if (ver < 2 && legacyAccents[(accent || '').toLowerCase()]) accent = '#21883d';
-                  root.style.setProperty('--accent', accent);
-                  var bgKey = (saved && typeof saved.background === 'string') ? saved.background : 'default';
-                  var PRESETS = {
-                    aurora: { light: ['#ffc9dd','#b9c9ff','#e4d4ff','#dce5ff','#ffcedd','#fbeaf2','#f0e3fa','#fdf4f8'], dark: ['#3a1a44','#0e0a26','#17102c','#241a44','#0e0a22','#170f1e','#1e1530','#1a1226'] },
-                    mint:   { light: ['#b9e7cc','#a8dec1','#cfe8d8','#dcecdf','#b7d9c4','#e8f3ec','#d9ebe1','#f2f8f4'], dark: ['#123629','#061510','#0c2118','#102c22','#04100b','#0a1812','#0e2119','#0c1b14'] },
-                    peach:  { light: ['#ffcea1','#ffb589','#ffdcbd','#ffe4cc','#ffc395','#fcebd8','#f6dcbf','#fdf3e7'], dark: ['#3b1f12','#160b07','#1e1109','#26160d','#0f0805','#1a110a','#261a10','#1d140c'] },
-                    slate:  { light: ['#d6dce6','#c3cbd9','#d0d7e1','#dde2eb','#c6ccd8','#edf0f5','#e0e5ee','#f5f7fa'], dark: ['#21252f','#0a0c14','#10131c','#171a24','#0a0b10','#0f1117','#161a22','#111319'] },
-                    dusk:   { light: ['#b4c3f0','#8fa3db','#bcc7e7','#c9d2ed','#9dadd8','#dfe6f7','#ced8ef','#ecf0fa'], dark: ['#232a5a','#050825','#0a1030','#121a40','#050720','#0c1029','#131838','#0e1330'] }
-                  };
-                  var keys = ['--bg-stop-1','--bg-stop-2','--bg-stop-3a','--bg-stop-3b','--bg-stop-3c','--paper','--paper-2','--sidebar'];
-                  if (PRESETS[bgKey]) {
-                    var arr = PRESETS[bgKey][theme === 'dark' ? 'dark' : 'light'];
-                    for (var i = 0; i < 8; i++) root.style.setProperty(keys[i], arr[i]);
-                  }
-                  root.setAttribute('data-bg', bgKey);
-                } catch (error) { /* noop */ }
-              })();
-            `,
-          }}
-        />
+        <script dangerouslySetInnerHTML={{ __html: TWEAKS_BOOTSTRAP_SCRIPT }} />
       </head>
-      <body className={isDarkMode ? 'bg-gray-900' : 'bg-white'} suppressHydrationWarning>
+      <body className="bg-[var(--bg-page)]" suppressHydrationWarning>
         <RenderErrorBoundary>
           <ConfigProvider
             theme={
@@ -715,7 +738,11 @@ const App = ({ loaderData }: Route.ComponentProps) => {
                 token: {
                   ...(isDarkMode ? antdDarkTheme : antdTheme).token,
                   colorPrimary: accent,
-                  colorLink: accent,
+                  // Not colorLink: accent — antd(Dark)Theme's own colorLink is
+                  // deliberately ink, not colorPrimary-derived (see antd.ts's
+                  // comment on colorLink), so a plain <a>/<Link> with no color
+                  // utility of its own reads as ink, not as the user's chosen
+                  // accent. Overriding it here undid that on every such link.
                 },
                 components: {
                   ...(isDarkMode ? antdDarkTheme : antdTheme).components,
@@ -850,48 +877,9 @@ export function ErrorBoundary() {
         <Meta />
         <Links />
         <SentryConfigScript config={rootData?.sentry} />
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              (function() {
-                try {
-                  var root = document.documentElement;
-                  var saved = null;
-                  try { saved = JSON.parse(localStorage.getItem('cm-tweaks') || 'null'); } catch (e) {}
-                  var theme;
-                  if (saved && (saved.theme === 'light' || saved.theme === 'dark')) {
-                    theme = saved.theme;
-                  } else {
-                    theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-                  }
-                  root.setAttribute('data-theme', theme);
-                  if (theme === 'dark') root.classList.add('dark');
-                  var accent = (saved && typeof saved.accent === 'string') ? saved.accent : '#21883d';
-                  var legacyAccents = { '#6d5efc': 1, '#0ea5e9': 1 };
-                  var ver = (saved && typeof saved._v === 'number') ? saved._v : 0;
-                  if (ver < 2 && legacyAccents[(accent || '').toLowerCase()]) accent = '#21883d';
-                  root.style.setProperty('--accent', accent);
-                  var bgKey = (saved && typeof saved.background === 'string') ? saved.background : 'default';
-                  var PRESETS = {
-                    aurora: { light: ['#ffc9dd','#b9c9ff','#e4d4ff','#dce5ff','#ffcedd','#fbeaf2','#f0e3fa','#fdf4f8'], dark: ['#3a1a44','#0e0a26','#17102c','#241a44','#0e0a22','#170f1e','#1e1530','#1a1226'] },
-                    mint:   { light: ['#b9e7cc','#a8dec1','#cfe8d8','#dcecdf','#b7d9c4','#e8f3ec','#d9ebe1','#f2f8f4'], dark: ['#123629','#061510','#0c2118','#102c22','#04100b','#0a1812','#0e2119','#0c1b14'] },
-                    peach:  { light: ['#ffcea1','#ffb589','#ffdcbd','#ffe4cc','#ffc395','#fcebd8','#f6dcbf','#fdf3e7'], dark: ['#3b1f12','#160b07','#1e1109','#26160d','#0f0805','#1a110a','#261a10','#1d140c'] },
-                    slate:  { light: ['#d6dce6','#c3cbd9','#d0d7e1','#dde2eb','#c6ccd8','#edf0f5','#e0e5ee','#f5f7fa'], dark: ['#21252f','#0a0c14','#10131c','#171a24','#0a0b10','#0f1117','#161a22','#111319'] },
-                    dusk:   { light: ['#b4c3f0','#8fa3db','#bcc7e7','#c9d2ed','#9dadd8','#dfe6f7','#ced8ef','#ecf0fa'], dark: ['#232a5a','#050825','#0a1030','#121a40','#050720','#0c1029','#131838','#0e1330'] }
-                  };
-                  var keys = ['--bg-stop-1','--bg-stop-2','--bg-stop-3a','--bg-stop-3b','--bg-stop-3c','--paper','--paper-2','--sidebar'];
-                  if (PRESETS[bgKey]) {
-                    var arr = PRESETS[bgKey][theme === 'dark' ? 'dark' : 'light'];
-                    for (var i = 0; i < 8; i++) root.style.setProperty(keys[i], arr[i]);
-                  }
-                  root.setAttribute('data-bg', bgKey);
-                } catch (error) { /* noop */ }
-              })();
-            `,
-          }}
-        />
+        <script dangerouslySetInnerHTML={{ __html: TWEAKS_BOOTSTRAP_SCRIPT }} />
       </head>
-      <body className={isDarkMode ? 'bg-gray-900' : 'bg-white'} suppressHydrationWarning>
+      <body className="bg-[var(--bg-page)]" suppressHydrationWarning>
         <ConfigProvider
           theme={
             {
@@ -932,7 +920,7 @@ export function ErrorBoundary() {
             algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm,
           } as ThemeConfig)}
         >
-          <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 dark:bg-[#0f1419] px-4">
+          <div className="min-h-screen flex flex-col items-center justify-center bg-[var(--bg-page)] px-4">
             <div className="max-w-2xl w-full">
               <div className="text-center mb-8">
                 <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/30 mb-4">
@@ -966,7 +954,7 @@ export function ErrorBoundary() {
 
               {isDevelopment && !!error && (
                 <div className="mt-8" key="dev-error">
-                  <pre className="p-4 bg-gray-900 dark:bg-neutral-950 rounded-lg text-xs overflow-auto max-h-80 border border-gray-200 dark:border-neutral-800">
+                  <pre className="p-4 bg-gray-900 dark:bg-neutral-950 rounded-lg text-xs overflow-auto max-h-80 border border-line">
                     <code className="text-red-400">
                       {errorStatus
                         ? `Response ${errorStatus}: ${errorMessage}`

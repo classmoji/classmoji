@@ -125,18 +125,14 @@ const MonthGrid = ({
                     dropId,
                     date,
                     className: `min-h-[120px] p-2 border-l border-line first:border-l-0 flex flex-col gap-1 overflow-hidden transition-colors ${
-                      inMonth ? '' : 'bg-stone-50/70 dark:bg-neutral-900/40'
+                      inMonth ? '' : 'bg-page-over'
                     }`,
                     children: (
                       <>
                         <div className="flex justify-end">
                           <span
                             className={`inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-semibold ${
-                              isDayToday
-                                ? 'text-white'
-                                : inMonth
-                                  ? 'text-ink-1'
-                                  : 'text-gray-400 dark:text-gray-600'
+                              isDayToday ? 'text-white' : inMonth ? 'text-ink-1' : 'text-ink-3'
                             }`}
                             style={isDayToday ? { backgroundColor: 'var(--accent)' } : undefined}
                           >

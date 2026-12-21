@@ -2,11 +2,9 @@ import { Input, InputNumber, Button as AntdButton, Table, Popconfirm, Space } fr
 import { useState } from 'react';
 
 import { SettingSection } from '~/components';
-import { Button, useCallout, Pill, type PillHue } from '@classmoji/ui-components';
+import { Button, useCallout, Pill, LetterGradePill } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
-
-const GRADE_HUE: Record<string, PillHue> = { A: 'mint', B: 'indigo', C: 'honey', D: 'amber' };
 
 interface LetterGradeMap {
   letter_grade: string;
@@ -56,7 +54,7 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
       });
     }
 
-    notify('LETTER_GRADE_CREATE', 'Creating letter grade mapping…');
+    notify('SAVE_LETTER_GRADE_MAPPING', 'Creating letter grade mapping…');
 
     fetcher!.submit(
       {
@@ -75,7 +73,7 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
   };
 
   const deleteMapping = async (record: LetterGradeMap) => {
-    notify('LETTER_GRADE_DELETE', 'Deleting letter grade mapping…');
+    notify('DELETE_LETTER_GRADE_MAPPING', 'Deleting letter grade mapping…');
 
     fetcher!.submit(
       {
@@ -90,7 +88,7 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
   };
 
   const populateDefaults = () => {
-    notify('LETTER_GRADE_DEFAULTS', 'Adding the default letter grades…');
+    notify('POPULATE_DEFAULT_LETTER_GRADE_MAPPINGS', 'Adding the default letter grades…');
 
     fetcher!.submit(
       {},
@@ -108,7 +106,7 @@ const LetterGradeMapping = ({ letterGradeMappings }: LetterGradeMappingProps) =>
       dataIndex: 'letter_grade',
       key: 'letter_grade',
       width: 120,
-      render: (grade: string) => <Pill hue={GRADE_HUE[grade] ?? 'rose'}>{grade}</Pill>,
+      render: (grade: string) => <LetterGradePill letter={grade} />,
     },
     {
       title: 'Minimum Grade',

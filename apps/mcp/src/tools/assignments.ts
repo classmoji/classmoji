@@ -136,6 +136,7 @@ import { z } from 'zod';
 import { isoDateTime, uuidString } from '@classmoji/utils/zod-formats';
 import { reportError } from '@classmoji/utils/error-report';
 import { ToolError } from '../mcp/errors.ts';
+import { linksFor } from '../links.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
 import {
   assertRowInClassroom,
@@ -771,6 +772,11 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       assignment: {
         id: updated.id,
         title: updated.title,
+        url: linksFor(ctx).assignment({
+          id: updated.id,
+          type: assignment.type,
+          quizId: assignment.quiz?.id,
+        }),
         is_published: updated.is_published,
         module_id: module.id,
         module_title: module.title,
@@ -961,6 +967,7 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
       assignment: {
         id: created.id,
         title: created.title,
+        url: linksFor(ctx).assignment({ ...created, quizId: created.quiz_id }),
         module_id: created.module_id,
         type: created.type,
         submission_mode: created.submission_mode,

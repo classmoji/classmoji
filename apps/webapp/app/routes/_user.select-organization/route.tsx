@@ -516,10 +516,8 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
   return (
     <div className="min-h-[60vh] flex items-center justify-center">
       <div className="w-full max-w-sm flex flex-col items-center text-center">
-        <h1 className="text-xl font-semibold text-gray-900 dark:text-white mb-2">
-          Connect your Github account
-        </h1>
-        <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
+        <h1 className="text-xl font-semibold text-ink-0 mb-2">Connect your Github account</h1>
+        <p className="text-sm text-ink-2 mb-6">
           Classmoji classrooms run on Github or Gitlab, where course repositories and assignments
           live. Connect your account to create or join a classroom.
         </p>
@@ -532,10 +530,7 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
           <img src={GitHubIcon} alt="" className="w-5 h-5" />
           {busy ? 'Redirecting to Github…' : 'Connect Github'}
         </Button>
-        <a
-          href="/settings/connections"
-          className="mt-3 text-sm text-gray-600 dark:text-gray-400 hover:underline"
-        >
+        <a href="/settings/connections" className="mt-3 text-sm text-ink-2 hover:underline">
           Use Gitlab instead
         </a>
       </div>
@@ -726,7 +721,7 @@ const SelectOrganization = ({
               key={provider}
               className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-panel ring-1 ring-line px-4 py-2.5"
             >
-              <span className="inline-flex text-gray-900 dark:text-gray-100">
+              <span className="inline-flex text-ink-0">
                 {provider === 'GITLAB' ? <GitlabLogo size={18} /> : <IconGithub size={18} />}
               </span>
               <div className="flex-1 min-w-[12rem]">
@@ -792,7 +787,7 @@ const SelectOrganization = ({
             key={org.id}
             className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-panel ring-1 ring-line px-4 py-2.5"
           >
-            <span className="inline-flex text-gray-900 dark:text-gray-100">
+            <span className="inline-flex text-ink-0">
               <IconGithub size={18} />
             </span>
             <div className="flex-1 min-w-[12rem] text-sm font-medium text-ink-0">

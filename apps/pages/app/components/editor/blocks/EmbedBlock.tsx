@@ -77,7 +77,7 @@ export const Embed = createReactBlockSpec(embedConfig, {
           title="Embedded content"
           editable={editable}
           storedUrl={url}
-          boxStyle={{ border: '1px solid #e2e8f0' }}
+          boxStyle={{ border: '1px solid var(--line)' }}
         />
       </div>
     );

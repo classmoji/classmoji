@@ -137,6 +137,27 @@ export async function seedTeamWithGroupRepo(prisma, { classroom, students }) {
     },
   });
 
+  // `team.findSelfFormedForStudent` tells a student's own self-formed team
+  // apart from "none" ONLY by a Tag named after the repository's slug
+  // (created on whichever team forms first, in the real self-formation
+  // flow) — a team assigned here directly, with no such tag, would read as
+  // "you have no team for this repository yet" even while they already have
+  // a repo for it, producing a second, contradictory "Join team" row
+  // alongside the real one everywhere this repository and that student's
+  // teams are read together (student.$class.dashboard, student.$class.repos).
+  if (repository.slug) {
+    const tag = await prisma.tag.upsert({
+      where: { classroom_id_name: { classroom_id: classroom.id, name: repository.slug } },
+      update: {},
+      create: { classroom_id: classroom.id, name: repository.slug },
+    });
+    await prisma.teamTag.upsert({
+      where: { tag_id_team_id: { tag_id: tag.id, team_id: team.id } },
+      update: {},
+      create: { tag_id: tag.id, team_id: team.id },
+    });
+  }
+
   const assignment = await prisma.assignment.upsert({
     where: { repository_id_title: { repository_id: repository.id, title: 'Group Project Part 1' } },
     update: {},

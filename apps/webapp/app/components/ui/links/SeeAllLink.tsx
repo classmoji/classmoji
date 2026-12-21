@@ -11,7 +11,7 @@ export interface SeeAllLinkProps extends ComponentProps<typeof Link> {
 }
 
 const VARIANT_CLASS: Record<SeeAllLinkVariant, string> = {
-  pill: 'inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-full ring-1 ring-line hover:bg-nav-hover transition-colors',
+  pill: 'inline-flex items-center gap-1.5 text-xs font-medium text-ink-1 px-3 py-1.5 rounded-full ring-1 ring-line hover:bg-nav-hover transition-colors',
   underline:
     'mt-3 self-start inline-flex items-center gap-1.5 text-xs font-semibold text-accent-ink! hover:underline underline-offset-2',
 };

@@ -46,6 +46,11 @@ vi.mock('~/components', async () => ({
 
 vi.mock('~/hooks', () => ({
   useGlobalFetcher: () => ({ fetcher: { submit: vi.fn() }, notify: vi.fn() }),
+  useProportionalTable: ({ weights }: { weights: Record<string, number> }) => ({
+    columnWidths: Object.fromEntries(Object.keys(weights).map(key => [key, '10%'])),
+    containerProps: { ref: { current: null }, className: '', style: {} },
+    overlayProps: { className: '', 'aria-hidden': true },
+  }),
 }));
 
 vi.mock('~/constants', () => ({ ActionTypes: { REMOVE_USER: 'remove-user' } }));

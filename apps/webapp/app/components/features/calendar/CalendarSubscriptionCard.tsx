@@ -55,7 +55,7 @@ const CalendarSubscriptionCard = ({ subscriptionUrl }: CalendarSubscriptionCardP
             {copied ? 'Copied!' : 'Copy'}
           </Button>
         </div>
-        <div className="mt-4 text-xs text-gray-500 dark:text-gray-500">
+        <div className="mt-4 text-xs text-ink-3">
           <strong>How to add:</strong>
           <ul className="mt-1 ml-4 list-disc">
             <li>Google Calendar: Settings → Add calendar → From URL</li>

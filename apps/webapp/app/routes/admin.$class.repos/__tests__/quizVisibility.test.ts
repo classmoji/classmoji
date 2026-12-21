@@ -60,6 +60,10 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: { findUsersByRoles: vi.fn(async () => []) },
     gitRepoAssignmentGrader: { findAssignableGraders: vi.fn(async () => []) },
     emojiMapping: { findByClassroomId: vi.fn(async () => []) },
+    // The repository page's in-app feedback texts: none here.
+    submissionFeedback: { findManyForStaff: vi.fn(async () => new Map()) },
+    // The late-penalty setting the repository page reads: none set.
+    classroom: { getClassroomSettingsForServer: vi.fn(async () => null) },
   },
 }));
 

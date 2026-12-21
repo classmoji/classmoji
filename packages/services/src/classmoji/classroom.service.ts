@@ -95,6 +95,7 @@ const SAFE_SETTINGS_FIELDS = [
   'show_repos',
   'default_student_page',
   'recent_viewers_enabled',
+  'recently_viewed_enabled',
   'theme',
   'timezone',
   'learner_name_display',

@@ -9,6 +9,7 @@ import getPrisma from '@classmoji/database';
 import { getAuthSession, assertSlideAccess } from '@classmoji/auth/server';
 import { UploadTooLargeError, readLimitedFormData } from '@classmoji/utils/upload-limit';
 import { reportError } from '@classmoji/utils/error-report';
+import { categoricalIndex } from '@classmoji/utils';
 import { ClassmojiService } from '@classmoji/services';
 import { ContentService } from '@classmoji/content';
 import { isDeckSlide, slideService } from '@classmoji/services/slides';
@@ -709,9 +710,7 @@ const PLACEHOLDER_ACCENTS = [
 
 function placeholderAccent(seed: string | null | undefined): string {
   if (!seed) return PLACEHOLDER_ACCENTS[0];
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  return PLACEHOLDER_ACCENTS[hash % PLACEHOLDER_ACCENTS.length];
+  return PLACEHOLDER_ACCENTS[categoricalIndex(seed, PLACEHOLDER_ACCENTS.length)];
 }
 
 /**

@@ -262,7 +262,7 @@ const ProviderSwitch = ({ current }: { current: 'github' | 'gitlab' }) => {
           key: 'github',
           label: (
             <>
-              <GithubOutlined className="text-gray-900 dark:text-gray-100" /> Github
+              <GithubOutlined className="text-ink-0" /> Github
             </>
           ),
         },
@@ -578,7 +578,7 @@ const CreateClassroomForm = ({
         data={fetcher!.data as ActiveClassLimitData | undefined}
         onArchiveAndContinue={archiveAndContinue}
       />
-      <h1 className="text-xl font-semibold mb-6 dark:text-gray-100">Create New Classroom</h1>
+      <h1 className="text-xl font-semibold mb-6 text-ink-0">Create New Classroom</h1>
       {providerSwitch}
 
       {gitOrgs.length === 0 ? (
@@ -588,7 +588,7 @@ const CreateClassroomForm = ({
           // message right after installing.
           <div className="flex flex-col items-center justify-center py-16 text-center">
             <Spin />
-            <div className="mt-4 text-gray-500">Setting up your organization…</div>
+            <div className="mt-4 text-ink-3">Setting up your organization…</div>
           </div>
         ) : (
           <Alert

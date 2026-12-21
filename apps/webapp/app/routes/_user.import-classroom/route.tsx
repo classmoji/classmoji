@@ -119,9 +119,7 @@ const ImportClassroom = () => {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <h1 className="text-xl font-semibold mb-6 dark:text-gray-100">
-        Import from Github Classroom
-      </h1>
+      <h1 className="text-xl font-semibold mb-6 text-ink-0">Import from Github Classroom</h1>
 
       <Card>
         <Steps current={currentStep} items={STEPS} size="small" style={{ marginBottom: 24 }} />
@@ -167,7 +165,7 @@ const ImportClassroom = () => {
                 : `${refused.length} classrooms were not imported`
             }
             description={
-              <ul className="list-disc ml-5 text-gray-700 dark:text-gray-300">
+              <ul className="list-disc ml-5 text-ink-1">
                 {refused.map((e, i) => (
                   <li key={i}>
                     <span className="font-medium">{e.classroomName}</span>: {e.message}
@@ -185,12 +183,16 @@ const ImportClassroom = () => {
             showIcon
             title={data?.success}
             description={
-              <ul className="ml-0 space-y-2 text-gray-700 dark:text-gray-300">
+              <ul className="ml-0 space-y-2 text-ink-1">
                 {imported.map(r => {
                   const warnings = r.warnings ?? [];
                   return (
                     <li key={r.classroomSlug}>
-                      <TextLink to={`/admin/${r.classroomSlug}/dashboard`} className="font-medium">
+                      <TextLink
+                        to={`/admin/${r.classroomSlug}/dashboard`}
+                        className="font-medium"
+                        important
+                      >
                         {r.classroomName}
                       </TextLink>
                       {warnings.length > 0 && (

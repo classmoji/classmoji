@@ -42,11 +42,21 @@ export type { RolePillProps, MembershipRole } from './RolePill/index.ts';
 export { Pill } from './Pill/index.ts';
 export type { PillProps, PillHue } from './Pill/index.ts';
 
+export { LetterGradePill, letterGradeHue } from './LetterGradePill/index.ts';
+export type { LetterGradePillProps } from './LetterGradePill/index.ts';
+
 export { Button } from './Button/index.ts';
 export type { ButtonProps, ButtonVariant } from './Button/index.ts';
 
 export { Avatar, avatarSeed } from './Avatar/index.ts';
 export type { AvatarProps } from './Avatar/index.ts';
+
+export {
+  CATEGORICAL_HUES,
+  CATEGORICAL_FILL_BG,
+  CATEGORICAL_TINT_CLASS,
+  categoricalHueAt,
+} from './categoricalColor.ts';
 
 // Callout system
 export { CalloutProvider, CalloutSlot, useCallout } from './Callout/index.ts';

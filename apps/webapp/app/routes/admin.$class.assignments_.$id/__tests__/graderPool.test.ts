@@ -66,6 +66,8 @@ vi.mock('@classmoji/services', () => ({
     },
     gitRepo: { findByRepository: vi.fn(async () => []) },
     autogradingTest: { findByRepositoryId: vi.fn(async () => []) },
+    // The repository page's in-app feedback texts: none here.
+    submissionFeedback: { findManyForStaff: vi.fn(async () => new Map()) },
     autogradingResult: { findLatestByGitRepoIds: vi.fn(async () => new Map()) },
     classroomMembership: {
       findUsersByRoles: (...a: unknown[]) => mocks.findUsersByRoles(...a),

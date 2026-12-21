@@ -294,24 +294,19 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-neutral-950 flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-[var(--bg-page)] flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-md">
         {/* Header */}
         <div className="text-center mb-6">
           <div className="flex justify-center mb-4">
             <Logo size={48} />
           </div>
-          <h1 className="text-xl font-semibold mb-2 dark:text-gray-100">Create Your Account</h1>
-          <p className="text-gray-600 dark:text-gray-400 text-sm">
-            Complete your profile to get started
-          </p>
+          <h1 className="text-xl font-semibold mb-2 text-ink-0">Create Your Account</h1>
+          <p className="text-ink-2 text-sm">Complete your profile to get started</p>
         </div>
 
         {/* Main Form Card */}
-        <Card
-          className="shadow-xs border border-gray-200 dark:border-neutral-800"
-          styles={{ body: { padding: '24px' } }}
-        >
+        <Card className="shadow-xs border border-line" styles={{ body: { padding: '24px' } }}>
           <Spin spinning={isSubmitting} description="Setting up your account..." fullscreen />
 
           {actionError && (
@@ -339,7 +334,7 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                   aria-hidden="true"
                   className="mt-px shrink-0 text-sky-700 dark:text-sky-300"
                 />
-                <p className="m-0 text-[13px] leading-snug text-gray-800 dark:text-gray-200">
+                <p className="m-0 text-[13px] leading-snug text-ink-1">
                   <span className="font-semibold">Added by your instructor?</span> Use the email
                   they added you with, and your classes will be waiting.
                 </p>
@@ -349,7 +344,7 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
             {/* Email + Send Code */}
             <Form.Item
               label={
-                <span className="flex items-center gap-2 font-medium text-gray-700 text-sm">
+                <span className="flex items-center gap-2 font-medium text-ink-1 text-sm">
                   <MailOutlined />
                   Email
                   {emailVerified && <CheckCircleFilled style={{ color: '#22c55e' }} />}
@@ -373,9 +368,9 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                 >
                   <Input
                     placeholder="you@example.com"
-                    prefix={<MailOutlined className="text-gray-400" />}
+                    prefix={<MailOutlined className="text-ink-3" />}
                     readOnly={emailVerified}
-                    className={emailVerified ? 'bg-gray-50' : ''}
+                    className={emailVerified ? 'bg-page-over' : ''}
                   />
                 </Form.Item>
                 {!emailVerified && (
@@ -392,7 +387,7 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
             </Form.Item>
 
             {useInvite && emailVerified && (
-              <p className="-mt-1 mb-4 text-xs text-gray-500">
+              <p className="-mt-1 mb-4 text-xs text-ink-3">
                 Verified through your invitation.{' '}
                 <button
                   type="button"
@@ -444,11 +439,11 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                 {gitLogin && (
                   <Form.Item
                     label={
-                      <span className="flex items-center gap-2 font-medium text-gray-700 text-sm">
+                      <span className="flex items-center gap-2 font-medium text-ink-1 text-sm">
                         {isGitLab ? (
                           <GitlabLogo size={14} />
                         ) : (
-                          <GithubOutlined className="text-gray-900 dark:text-gray-100" />
+                          <GithubOutlined className="text-ink-0" />
                         )}
                         {isGitLab ? 'Gitlab Username' : 'Github Username'}
                       </span>
@@ -460,8 +455,8 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                         addon greys with the form while it submits. The grey
                         sits on the wrapper, under the addon and the disabled
                         field, where antd 5 put an addon input's className. */}
-                    <WithAddon before="@" block disabled={isSubmitting} className="bg-gray-50">
-                      <Input readOnly prefix={<UserOutlined className="text-gray-400" />} />
+                    <WithAddon before="@" block disabled={isSubmitting} className="bg-page-over">
+                      <Input readOnly prefix={<UserOutlined className="text-ink-3" />} />
                     </WithAddon>
                   </Form.Item>
                 )}
@@ -469,7 +464,7 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                 {/* Your Name */}
                 <Form.Item
                   label={
-                    <span className="flex items-center gap-2 font-medium text-gray-700 text-sm">
+                    <span className="flex items-center gap-2 font-medium text-ink-1 text-sm">
                       <UserOutlined />
                       Your Name
                     </span>
@@ -480,7 +475,7 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                 >
                   <Input
                     placeholder="Enter your full name"
-                    prefix={<UserOutlined className="text-gray-400" />}
+                    prefix={<UserOutlined className="text-ink-3" />}
                   />
                 </Form.Item>
 
@@ -488,10 +483,10 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                     the registrar, and it can be added later in Settings. */}
                 <Form.Item
                   label={
-                    <span className="flex items-center gap-2 font-medium text-gray-700 dark:text-gray-300 text-sm">
+                    <span className="flex items-center gap-2 font-medium text-ink-1 text-sm">
                       <IconId size={14} />
                       School ID
-                      <span className="font-normal text-gray-400">(optional)</span>
+                      <span className="font-normal text-ink-3">(optional)</span>
                     </span>
                   }
                   name="school_id"
@@ -515,7 +510,7 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
 
           {/* Help Text */}
           <div className="mt-4 text-center">
-            <p className="text-xs text-gray-500">
+            <p className="text-xs text-ink-3">
               You can create and join classrooms after registration.
             </p>
           </div>
@@ -523,13 +518,13 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
 
         {/* Footer */}
         <div className="text-center mt-4">
-          <p className="text-xs text-gray-500">
+          <p className="text-xs text-ink-3">
             By registering, you agree to our{' '}
             <a
               href="https://classmoji.io/terms"
               target="_blank"
               rel="noopener noreferrer"
-              className="underline hover:text-gray-700 dark:hover:text-gray-300"
+              className="underline hover:text-ink-1"
             >
               Terms of Service
             </a>{' '}
@@ -538,7 +533,7 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
               href="https://classmoji.io/privacy"
               target="_blank"
               rel="noopener noreferrer"
-              className="underline hover:text-gray-700 dark:hover:text-gray-300"
+              className="underline hover:text-ink-1"
             >
               Privacy Policy
             </a>

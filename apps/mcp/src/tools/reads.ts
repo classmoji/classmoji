@@ -39,7 +39,8 @@ import { uuidString } from '@classmoji/utils/zod-formats';
 import type { ResourceDefinition, ToolDefinition, ToolInputShape } from '../mcp/registry.ts';
 import { parseClassroomRef } from '../authz/pure.ts';
 import type { ClassroomContext } from '../authz/classroomContext.ts';
-import { idArgs, type ReadAudit } from '../mcp/audit.ts';
+import { ToolError } from '../mcp/errors.ts';
+import { idArgs, writeAudit, type ReadAudit } from '../mcp/audit.ts';
 import {
   ok,
   OWNER_TEACHER,
@@ -47,7 +48,8 @@ import {
   submissionIdSchema,
   TEACHING_TEAM,
 } from './shared.ts';
-import { orgGit, orgProvider, type SubmissionLike } from '../resources/shape.ts';
+import { MEMBER, orgGit, orgProvider, type SubmissionLike } from '../resources/shape.ts';
+import { webappRolePrefix } from '@classmoji/utils/webapp-links';
 import { meResource } from '../resources/me.ts';
 import { classroomInfoResource } from '../resources/classroomInfo.ts';
 import {
@@ -162,7 +164,8 @@ export const myClassroomsTool = mirrorResourceTool({
   description:
     'Returns the authenticated user (id, login, name), granted scopes, and every classroom as ' +
     "'org/slug': one entry per classroom, with every role held there in `roles` (highest first; " +
-    '`role` is the highest), status, and archive flags. Call this first to discover the ' +
+    "`role` is the highest), status, archive flags and `url` (the classroom's home in the app). " +
+    'Call this first to discover the ' +
     "'org/slug' classroom reference every other tool needs. whoami returns the same plus " +
     'example questions to offer the user. Takes no arguments.',
 });
@@ -174,7 +177,8 @@ export const getClassroomInfoTool = mirrorResourceTool({
   description:
     'Classroom name, status, archive flag, sanitized settings (feature flags, model choices, ' +
     'has_anthropic_key/has_openai_key booleans — never raw keys), your role in it, its time ' +
-    "zone (UTC when unset) and learner_names (how learners see each other's names). Any member.",
+    "zone (UTC when unset), learner_names (how learners see each other's names) and `url`, " +
+    "the classroom's home in the app for your role. Any member.",
 });
 
 export const getRosterTool = mirrorResourceTool({
@@ -243,7 +247,10 @@ export const listReposTool = mirrorResourceTool({
     '{place:"ISSUE",url} or null) and its availability (OPEN; SCHEDULED, opening at opens_at; or PREPARING, ' +
     'released but not in their repository yet). A repository whose assignments are all still ' +
     'scheduled has no student repositories yet, so it is not listed: see list_modules. Each assignment has tokens_per_hour (its own extension price; null = follows the ' +
-    "classroom's default) and effective_tokens_per_hour (what one extension hour costs). Any member.",
+    "classroom's default) and effective_tokens_per_hour (what one extension hour costs). " +
+    'Repositories and assignments carry `url`, where each opens in the app for your role (an ' +
+    "owner's or assistant's repository page, else the repositories list; null for a scheduled " +
+    'assignment). Any member.',
 });
 
 export const myGradesTool = mirrorResourceTool({
@@ -339,10 +346,10 @@ export const listPagesTool = mirrorResourceTool({
   name: 'list_pages',
   title: 'List pages',
   description:
-    'Course pages. OWNER/TEACHER see every page incl. drafts, each with `share_url`: the ' +
-    "address to share (the class site's when it is live, else the pages app's; members-only " +
-    'for a private page; null for a draft). Assistants and students see the published ' +
-    'pages (id and title). Any member.',
+    'Course pages, each with `url`: where it opens in the app for your role. OWNER/TEACHER see ' +
+    'every page incl. drafts, each also with `share_url`: the address to share (the class ' +
+    "site's when it is live, else the pages app's; members-only for a private page; null for a " +
+    'draft). Assistants and students see the published pages (id, title, url). Any member.',
 });
 
 export const listModulesTool = mirrorResourceTool({
@@ -366,7 +373,9 @@ export const listModulesTool = mirrorResourceTool({
     'lowest link order): the same page the student’s windowed instructions screen opens when ' +
     'they click the assignment. A pin is a promise about one specific page, so staff always see ' +
     'the true pin marked `primary`, draft or not; a student never does, since a draft is ' +
-    'already left out of their own `materials` list entirely. ' +
+    'already left out of their own `materials` list entirely. Modules, items, assignments ' +
+    'and materials each carry `url`, where it opens in the app for your role (an owner gets ' +
+    "the module's own page, others the modules list; null for a SCHEDULED or NEEDS_GIT_ACCOUNT one). " +
     'Returns {enabled:false} when the classroom hides modules. Any member.',
 });
 
@@ -417,6 +426,198 @@ export const myTokensTool = mirrorResourceTool({
     'removals). Each row names the assignment it is about (assignment_id, assignment_title), ' +
     'quiz extensions included. Students only.',
 });
+
+// ─── my_recently_viewed ──────────────────────────────────────────────────────
+
+const RECENTLY_VIEWED_LIMIT_DEFAULT = 6;
+const RECENTLY_VIEWED_LIMIT_MAX = 20;
+
+/** Matches pageRender.ts's and deck.ts's own PAGES_URL/SLIDES_URL resolution. */
+const pagesOrigin = () =>
+  (
+    process.env.PAGES_URL?.trim() ||
+    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:7100')
+  ).replace(/\/+$/, '');
+const slidesOrigin = () =>
+  (
+    process.env.SLIDES_URL?.trim() ||
+    (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:6500')
+  ).replace(/\/+$/, '');
+
+interface MyRecentlyViewedArgs {
+  classroom: string;
+  limit?: number;
+}
+
+/**
+ * The owner's "Recently Viewed" switch (`recently_viewed_enabled`), read the
+ * way the three web dashboards read it: off, both tools answer an empty list,
+ * as the dashboard shows no card.
+ */
+const recentlyViewedOn = (classroom: ClassroomContext): boolean =>
+  ClassmojiService.resourceView.resourceViewFlags(
+    (classroom.classroom as { settings?: Record<string, unknown> | null } | null)?.settings
+  ).recentlyViewed;
+
+const RECENTLY_VIEWED_OFF = {
+  count: 0,
+  items: [],
+  recently_viewed_enabled: false,
+} as const;
+
+/**
+ * View as: the list is the viewed user's own history, read by someone else,
+ * so it is recorded, as the web dashboards record it. Counts only.
+ */
+const auditRecentReadUnderViewAs = async (
+  ctx: Parameters<ToolDefinition<MyRecentlyViewedArgs>['handler']>[1],
+  classroomId: string,
+  tool: string,
+  count: number
+) => {
+  if (!ctx.viewer.impersonatedBy) return;
+  await writeAudit(ctx, {
+    resource_type: 'DASHBOARD',
+    resource_id: classroomId,
+    action: 'VIEW',
+    data: { tool, count },
+  });
+};
+
+export const myRecentlyViewedTool: ToolDefinition<MyRecentlyViewedArgs> = {
+  name: 'my_recently_viewed',
+  title: 'My recently viewed content',
+  description:
+    'Your own recently-viewed content in this classroom: individual pages, slide decks, ' +
+    "assignment pages, quizzes and forms, newest first — the same list the dashboard's " +
+    '"Recently Viewed" card shows you. Never a high-level list page (Pages, Modules, ' +
+    'Assignments, Grading, the dashboard itself, …): those have no second path segment and ' +
+    'are filtered out. A draft, unpublished, or SCHEDULED (published but not yet released) ' +
+    'item never appears for a student, even one they opened before it changed that way; the ' +
+    'teaching team (owner, teacher, assistant) sees drafts and scheduled items too. Each row ' +
+    'has kind (page|slide|assignment|quiz|form), id, title, href (a relative Classmoji path ' +
+    'for a page, assignment or quiz; an absolute URL for a slide deck or form, which live on ' +
+    'another app — external says which), viewed_at, and assignment_type (REPO|QUIZ|FORM) for ' +
+    'an assignment row. An empty list with recently_viewed_enabled: false means the owner ' +
+    'turned Recently Viewed off for this classroom. Not audited: this is only ever your own ' +
+    'history (a View as read of it is recorded).',
+  scope: 'read',
+  roles: MEMBER,
+  inputSchema: {
+    classroom: z.string().describe("Classroom reference as 'org/slug'"),
+    limit: z
+      .number()
+      .int()
+      .positive()
+      .max(RECENTLY_VIEWED_LIMIT_MAX)
+      .optional()
+      .describe(`Max items to return (default ${RECENTLY_VIEWED_LIMIT_DEFAULT})`),
+  },
+  handler: async (args, ctx) => {
+    const classroom = requireClassroomCtx(ctx);
+    if (!classroom.classroom) {
+      throw new ToolError('internal', 'Classroom context missing (tool misregistered?)');
+    }
+    if (!recentlyViewedOn(classroom)) return ok(RECENTLY_VIEWED_OFF);
+    const items = await ClassmojiService.resourceView.getRecentlyViewedByUser({
+      userId: ctx.viewer.userId,
+      classroomId: classroom.classroomId,
+      rolePrefix: webappRolePrefix(classroom.role),
+      classSlug: classroom.classroom.slug as string,
+      pagesUrl: pagesOrigin(),
+      slidesUrl: slidesOrigin(),
+      // The teaching team previews drafts and scheduled work everywhere else
+      // in the app; a student never does, even for something they opened
+      // before it changed under them.
+      includeDrafts: classroom.role !== 'STUDENT',
+      limit: args.limit ?? RECENTLY_VIEWED_LIMIT_DEFAULT,
+    });
+    await auditRecentReadUnderViewAs(
+      ctx,
+      classroom.classroomId,
+      'my_recently_viewed',
+      items.length
+    );
+    return ok({
+      count: items.length,
+      items: items.map(item => ({
+        kind: item.kind,
+        id: item.id,
+        title: item.title,
+        href: item.href,
+        external: item.external,
+        viewed_at: item.viewedAt,
+        assignment_type: item.assignmentType,
+      })),
+    });
+  },
+};
+
+// ─── my_recently_edited ──────────────────────────────────────────────────────
+
+interface MyRecentlyEditedArgs {
+  classroom: string;
+  limit?: number;
+}
+
+export const myRecentlyEditedTool: ToolDefinition<MyRecentlyEditedArgs> = {
+  name: 'my_recently_edited',
+  title: 'My recently edited content',
+  description:
+    'Your own recently-edited content in this classroom: individual pages, slide decks, ' +
+    'assignment pages, quizzes and forms, newest first, sourced from your own create/update ' +
+    'audit history — the same list the dashboard\'s "Recently edited" tab shows you. Same row ' +
+    'shape and exclusions as my_recently_viewed (no high-level list page; kind, id, title, ' +
+    'href, edited_at, and assignment_type for an assignment row). Owner only, matching the ' +
+    'dashboard card, and empty (recently_viewed_enabled: false) when Recently Viewed is off. ' +
+    'Not audited: this is only ever your own history (a View as read of it is recorded).',
+  scope: 'read',
+  roles: ['OWNER'],
+  inputSchema: {
+    classroom: z.string().describe("Classroom reference as 'org/slug'"),
+    limit: z
+      .number()
+      .int()
+      .positive()
+      .max(RECENTLY_VIEWED_LIMIT_MAX)
+      .optional()
+      .describe(`Max items to return (default ${RECENTLY_VIEWED_LIMIT_DEFAULT})`),
+  },
+  handler: async (args, ctx) => {
+    const classroom = requireClassroomCtx(ctx);
+    if (!classroom.classroom) {
+      throw new ToolError('internal', 'Classroom context missing (tool misregistered?)');
+    }
+    if (!recentlyViewedOn(classroom)) return ok(RECENTLY_VIEWED_OFF);
+    const items = await ClassmojiService.resourceView.getRecentlyEditedByUser({
+      userId: ctx.viewer.userId,
+      classroomId: classroom.classroomId,
+      rolePrefix: webappRolePrefix(classroom.role),
+      classSlug: classroom.classroom.slug as string,
+      pagesUrl: pagesOrigin(),
+      slidesUrl: slidesOrigin(),
+      limit: args.limit ?? RECENTLY_VIEWED_LIMIT_DEFAULT,
+    });
+    await auditRecentReadUnderViewAs(
+      ctx,
+      classroom.classroomId,
+      'my_recently_edited',
+      items.length
+    );
+    return ok({
+      count: items.length,
+      items: items.map(item => ({
+        kind: item.kind,
+        id: item.id,
+        title: item.title,
+        href: item.href,
+        external: item.external,
+        edited_at: item.editedAt,
+        assignment_type: item.assignmentType,
+      })),
+    });
+  },
+};
 
 // ─── list_submissions (grading-queue data + server-side filters) ────────────
 
@@ -705,4 +906,6 @@ export const readTools: ToolDefinition<never>[] = [
   listCalendarTool,
   listCalendarRangeTool,
   myTokensTool,
+  myRecentlyViewedTool,
+  myRecentlyEditedTool,
 ];

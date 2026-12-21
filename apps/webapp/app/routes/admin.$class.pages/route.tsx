@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import { useFetcher, Link, Outlet, useSearchParams, useNavigate, useLocation } from 'react-router';
+import { useFetcher, Link, Outlet, useSearchParams, useLocation } from 'react-router';
 import { Table, Select } from 'antd';
+import dayjs from 'dayjs';
 import { IconPlus, IconEyeOff, IconLock, IconWorld } from '@tabler/icons-react';
 import {
   addClassroomAuditLog,
@@ -15,7 +16,8 @@ import { TableActionButtons, RecentViewers, RowTitleLink, PageTitle } from '~/co
 import { LexiconLink } from '~/components/features/pages';
 import SearchInput from '~/components/ui/inputs/SearchInput';
 import { closeLivePageForDelete } from '~/utils/collab.server';
-import { useGitWeb } from '~/hooks';
+import { useGitWeb, useProportionalTable } from '~/hooks';
+import { pickActiveColumns } from '~/utils/proportionalColumns';
 import { adminLoader } from './loader.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
@@ -192,12 +194,37 @@ function getPageStatus(page: PageRecord) {
   return 'private';
 }
 
+type PagesColumnKey = 'title' | 'viewers' | 'status' | 'updated_at' | 'actions';
+
+/** Weighted proportional to each column's own min (below), at a consistent
+ * ~1:100 scale, so every column's min/weight ratio is equal and the table's
+ * floor (`proportionalTableMinWidth`) comes out to exactly the sum of the
+ * mins — the lowest it can possibly be. */
+const PAGES_COLUMN_WEIGHTS: Record<PagesColumnKey, number> = {
+  title: 2.0,
+  viewers: 1.3,
+  status: 1.3,
+  updated_at: 1.7,
+  actions: 1.1,
+};
+/** Each column's realistic minimum pixel width, below which the table
+ * switches to a real horizontal scroll with Title (the sticky column)
+ * pinned in view. */
+const PAGES_COLUMN_MINS: Record<PagesColumnKey, number> = {
+  title: 200,
+  viewers: 130,
+  status: 130,
+  // "Sat Dec 12, 4:30 PM", the longest real value.
+  updated_at: 170,
+  // Delete, the one action here.
+  actions: 110,
+};
+
 export default function AdminPages({ loaderData }: Route.ComponentProps) {
   const { classSlug, pages, pageViewers, hasLexicon, pagesUrl } = loaderData;
   const fetcher = useFetcher();
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchText, setSearchText] = useState('');
-  const navigate = useNavigate();
   const callout = useCallout();
   const web = useGitWeb();
   // This route is served under more than one prefix (/admin and /teacher — both
@@ -209,6 +236,18 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
   // the people who own the class. /admin and /teacher are gated in the loader,
   // so being under one of them is the permission.
   const canEdit = rolePrefix === 'admin' || rolePrefix === 'teacher';
+
+  // The Actions column has nothing in it for a read-only viewer (the Title
+  // link is already their View action) — left out of `activeKeys` entirely
+  // rather than rendered empty, so that width goes back to the other columns.
+  const activePagesColumnKeys: PagesColumnKey[] = canEdit
+    ? ['title', 'viewers', 'status', 'updated_at', 'actions']
+    : ['title', 'viewers', 'status', 'updated_at'];
+  const { columnWidths, containerProps, overlayProps } = useProportionalTable({
+    weights: PAGES_COLUMN_WEIGHTS,
+    mins: PAGES_COLUMN_MINS,
+    activeKeys: activePagesColumnKeys,
+  });
 
   // Show toast notification after delete (from redirect)
   useEffect(() => {
@@ -269,7 +308,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       title: 'Title',
       dataIndex: 'title',
       key: 'title',
-      width: 300,
+      width: columnWidths.title,
       sorter: (a: PageRecord, b: PageRecord) => a.title.localeCompare(b.title),
       render: (title: string, record: PageRecord) => (
         <RowTitleLink
@@ -284,7 +323,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
     {
       title: 'Viewers',
       key: 'viewers',
-      width: 120,
+      width: columnWidths.viewers,
       render: (_: unknown, record: PageRecord) => {
         const rawData = pageViewers[`pages/${record.id}`] || { viewers: [], totalCount: 0 };
         const viewerData =
@@ -301,7 +340,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
     {
       title: 'Status',
       key: 'status',
-      width: 130,
+      width: columnWidths.status,
       render: (_: unknown, record: PageRecord) => {
         const status = getPageStatus(record);
         if (!canEdit) {
@@ -357,29 +396,27 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       title: 'Updated',
       dataIndex: 'updated_at',
       key: 'updated_at',
-      width: 180,
+      width: columnWidths.updated_at,
       sorter: (a: PageRecord, b: PageRecord) => updatedTime(a) - updatedTime(b),
       defaultSortOrder: 'descend',
       sortDirections: ['descend', 'ascend', 'descend'],
-      render: (date: string) => new Date(date).toLocaleString(),
+      render: (date: string) => dayjs(date).format('ddd MMM D, h:mm A'),
     },
     {
       title: 'Actions',
       key: 'actions',
-      width: 200,
-      render: (_: unknown, record: PageRecord) =>
-        canEdit ? (
-          <TableActionButtons
-            onEdit={() => {
-              navigate(`/${rolePrefix}/${classSlug}/pages/${record.id}`);
-            }}
-            onDelete={() =>
-              fetcher.submit({ intent: 'delete', pageId: record.id }, { method: 'post' })
-            }
-            deleteConfirmTitle="Delete page?"
-            deleteConfirmDescription={`This will delete the page record. The content in ${web.label} will remain.`}
-          />
-        ) : null, // the Title column's own link is this row's View action
+      width: columnWidths.actions,
+      // No Edit: the Title column's own name is the edit link, so a
+      // separate button here would just be a second door to the same place.
+      render: (_: unknown, record: PageRecord) => (
+        <TableActionButtons
+          onDelete={() =>
+            fetcher.submit({ intent: 'delete', pageId: record.id }, { method: 'post' })
+          }
+          deleteConfirmTitle="Delete page?"
+          deleteConfirmDescription={`This will delete the page record. The content in ${web.label} will remain.`}
+        />
+      ),
     },
   ];
 
@@ -418,32 +455,40 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
       </div>
 
       <div className="rounded-2xl overflow-hidden bg-panel ring-1 ring-line min-h-[calc(100vh-10rem)] p-5 sm:p-6">
-        <Table
-          columns={columns as Parameters<typeof Table>[0]['columns']}
-          dataSource={filteredPages}
-          rowKey="id"
-          rowHoverable={false}
-          size="middle"
-          scroll={{ x: 'max-content' }}
-          pagination={{
-            defaultPageSize: filteredPages.length || 25,
-            showSizeChanger: false,
-            showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} pages`,
-          }}
-          locale={{
-            emptyText: searchText ? (
-              <div className="text-center py-12 text-gray-500">
-                <div className="font-medium">No pages found matching &quot;{searchText}&quot;</div>
-                <div className="text-sm">Try adjusting your search terms</div>
-              </div>
-            ) : (
-              <div className="text-center py-12 text-gray-500">
-                <div className="font-medium">No pages created yet</div>
-                <div className="text-sm">Create your first page to get started!</div>
-              </div>
-            ),
-          }}
-        />
+        <div {...containerProps}>
+          <Table
+            columns={
+              pickActiveColumns(
+                columns,
+                activePagesColumnKeys
+              ) as Parameters<typeof Table>[0]['columns']
+            }
+            dataSource={filteredPages}
+            rowKey="id"
+            rowHoverable={false}
+            size="middle"
+            tableLayout="fixed"
+            pagination={{
+              defaultPageSize: filteredPages.length || 25,
+              showSizeChanger: false,
+              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} pages`,
+            }}
+            locale={{
+              emptyText: searchText ? (
+                <div className="text-center py-12 text-ink-3">
+                  <div className="font-medium">No pages found matching &quot;{searchText}&quot;</div>
+                  <div className="text-sm">Try adjusting your search terms</div>
+                </div>
+              ) : (
+                <div className="text-center py-12 text-ink-3">
+                  <div className="font-medium">No pages created yet</div>
+                  <div className="text-sm">Create your first page to get started!</div>
+                </div>
+              ),
+            }}
+          />
+          <div {...overlayProps} />
+        </div>
       </div>
     </div>
   );

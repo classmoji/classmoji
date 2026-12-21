@@ -445,7 +445,7 @@ const EditEventModal = ({
     >
       <Form form={form} layout="vertical" requiredMark={false}>
         {/* Gmail-style header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3 bg-stone-50 dark:bg-neutral-800/60 border-b border-line">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-line">
           <span className="text-sm font-semibold text-ink-0">Edit event</span>
           <ModalCloseButton onClick={handleCancel} />
         </div>
@@ -535,7 +535,7 @@ const EditEventModal = ({
               <span className="text-sm">Repeat</span>
             </Checkbox>
             {isRecurring && (
-              <div className="mt-2 rounded-lg bg-stone-50 dark:bg-neutral-800/40 border border-line px-3 py-3 space-y-3">
+              <div className="mt-2 rounded-lg bg-page-over border border-line px-3 py-3 space-y-3">
                 <Form.Item
                   name="recurrence_days"
                   label="Repeat on"
@@ -602,7 +602,7 @@ const EditEventModal = ({
 
               <InlineRow icon={IconLink}>
                 {isRecurringOccurrence && (
-                  <div className="flex items-start gap-2 rounded-lg bg-[#FEF3EC] dark:bg-amber-900/20 border border-[#F4D8C5] dark:border-amber-800/40 px-3 py-2 text-xs text-[#8a5b3a] dark:text-amber-200 mb-2">
+                  <div className="cm-banner cm-banner-amber items-start! gap-2! rounded-lg! px-3! py-2! text-xs! mb-2">
                     <IconInfoCircle size={14} className="shrink-0 mt-0.5" />
                     <div>
                       Resource links are specific to this occurrence. They won&apos;t affect other
@@ -695,7 +695,7 @@ const EditEventModal = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-line bg-stone-50/60 dark:bg-neutral-800/40">
+        <div className="flex items-center justify-between gap-2 px-5 py-3 border-t border-line">
           <Button
             type="text"
             danger
@@ -731,7 +731,7 @@ const EditEventModal = ({
         cancelText="Cancel"
       >
         <div className="py-4">
-          <p className="text-gray-600 mb-4">
+          <p className="text-ink-2 mb-4">
             This is a recurring event. Which occurrences do you want to{' '}
             {scopeAction === 'delete' ? 'delete' : 'update'}?
           </p>
@@ -752,7 +752,7 @@ const EditEventModal = ({
             is something to lose.
           */}
           {scopeAction === 'edit' && linksTouched && (
-            <p className="mt-3 flex items-start gap-2 text-xs text-[#8a5b3a] dark:text-amber-200">
+            <p className="mt-3 flex items-start gap-2 text-xs text-amber-ink">
               <IconInfoCircle size={14} className="shrink-0 mt-0.5" />
               Link and star changes apply to this event only.
             </p>

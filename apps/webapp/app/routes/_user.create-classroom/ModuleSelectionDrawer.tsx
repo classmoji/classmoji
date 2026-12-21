@@ -50,7 +50,7 @@ const ModuleSelectionDrawer = ({
         onQuizToggle={onQuizToggle}
         quizzesOffered={quizzesOffered}
       />
-      <div className="mt-4 text-sm text-gray-500">
+      <div className="mt-4 text-sm text-ink-3">
         {selectedModules.size > 0 ? (
           <span>
             {selectedModules.size} repository{selectedModules.size !== 1 ? 's' : ''} selected

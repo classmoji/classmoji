@@ -836,7 +836,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
               </div>
               <div className="pt-2 text-sm text-ink-3">
                 Dates on the public schedule are shown in the course time zone.{' '}
-                <TextLink to={`/admin/${classSlug}/settings/general`}>
+                <TextLink to={`/admin/${classSlug}/settings/general`} important>
                   Change it in General settings
                 </TextLink>
               </div>
@@ -869,7 +869,11 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                 Students reach your course at an address you own instead of your Classmoji
                 subdomain. Your Classmoji address keeps working either way.
               </p>
-              <TextLink to="/settings/billing" className="mt-3 inline-block text-sm font-medium">
+              <TextLink
+                to="/settings/billing"
+                className="mt-3 inline-block text-sm font-medium"
+                important
+              >
                 Upgrade to Pro
               </TextLink>
             </div>
@@ -887,7 +891,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                 changed, and restoring Pro brings the domain straight back.
               </p>
               <div className="flex flex-wrap items-center gap-3 pt-3">
-                <TextLink to="/settings/billing" className="text-sm font-medium">
+                <TextLink to="/settings/billing" className="text-sm font-medium" important>
                   Restore Pro
                 </TextLink>
                 <Popconfirm
@@ -1022,7 +1026,7 @@ const SettingsWebsite = ({ loaderData }: Route.ComponentProps) => {
                               {problem.message}
                             </span>
                             {problem.code && (
-                              <span className="rounded px-1.5 py-0.5 font-mono text-xs text-gray-700 bg-gray-100 dark:bg-neutral-800 dark:text-neutral-300">
+                              <span className="rounded px-1.5 py-0.5 font-mono text-xs text-ink-1 bg-page-over">
                                 {problem.code}
                               </span>
                             )}

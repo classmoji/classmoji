@@ -64,7 +64,7 @@ const Header = ({
   const isGitLab = gitOrg?.provider === 'GITLAB';
 
   return (
-    <header className="sticky top-0 z-40 bg-white dark:bg-[#191919] w-full">
+    <header className="sticky top-0 z-40 bg-white dark:bg-page-surface w-full">
       <div className="px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-12">
           {/* Left: page title */}
@@ -105,7 +105,7 @@ const Header = ({
                       <button
                         type="button"
                         onClick={onSave}
-                        className="px-2.5 py-1 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 rounded transition-colors"
+                        className="px-2.5 py-1 text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 rounded transition-colors"
                       >
                         Save
                       </button>

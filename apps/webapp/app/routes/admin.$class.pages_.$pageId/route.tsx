@@ -8,6 +8,7 @@ import { Pill, useCallout } from '@classmoji/ui-components';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { useDarkMode } from '~/hooks';
 import { BreadcrumbTrail, RecentViewers } from '~/components';
+import { navFromItem } from '~/utils/navFrom';
 import { RecentViewersContext } from '~/components/layout/navigation/CommonLayout';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import { isDeckBack } from '@classmoji/utils/deck-back';
@@ -127,6 +128,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     ? { id: trailAssignment.id, title: trailAssignment.title, from: assignmentFrom }
     : null;
 
+  // Neither a more specific assignment nor module context: the generic
+  // `?from=<section>` convention (e.g. the dashboard's Recently Viewed card),
+  // re-validated against real nav items same as every other reader of it.
+  const fromNav = !assignment && !module ? navFromItem(url.search) : null;
+
   // The address the header's "Copy link" copies: the class site's when the
   // site serves this classroom, else the pages app's (`pageShareUrlFor`, the
   // rule the MCP's `share_url` reads too). Built as if published: whether
@@ -152,6 +158,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
     module: assignment ? null : module,
     assignment,
+    fromNav,
   };
 };
 
@@ -165,7 +172,7 @@ const STATUS_TAG = {
 } as const;
 
 const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
-  const { page, pagesUrl, module, assignment } = loaderData;
+  const { page, pagesUrl, module, assignment, fromNav } = loaderData;
   const classSlug = params.class!;
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -175,11 +182,12 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   const assignmentPath = assignment
     ? `/${rolePrefix}/${classSlug}/assignments/${assignment.id}${assignment.from ? `?from=${assignment.from}` : ''}`
     : null;
+  const fromNavPath = fromNav ? `/${rolePrefix}/${classSlug}${fromNav.link}` : null;
   // Arrived from a module or an assignment's own "Instructions" link: the
   // breadcrumb's first crumb and the back arrow both lead back there instead
   // of Pages — "back to where you clicked from", matching the
   // student/assistant reader's same breadcrumb.
-  const crumbPath = assignmentPath ?? (module ? modulesPath : listPath);
+  const crumbPath = assignmentPath ?? (module ? modulesPath : (fromNavPath ?? listPath));
 
   // Status changes through the Pages list's own action: the
   // same gate (owner and teacher, writable classroom), the same classroom-bound
@@ -518,12 +526,22 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
             <BreadcrumbTrail
               onBack={() => navigate(crumbPath)}
               backLabel={
-                assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'
+                assignment
+                  ? 'Back to assignment'
+                  : module
+                    ? 'Back to Modules'
+                    : fromNav
+                      ? `Back to ${fromNav.label}`
+                      : 'Back to Pages'
               }
               items={[
                 {
                   key: 'root',
-                  label: assignment ? assignment.title : module ? 'Modules' : 'Pages',
+                  label: assignment
+                    ? assignment.title
+                    : module
+                      ? 'Modules'
+                      : (fromNav?.label ?? 'Pages'),
                   to: crumbPath,
                 },
                 ...(!assignment && module ? [{ key: 'module', label: module.title }] : []),
@@ -659,9 +677,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
           className={`relative z-10 min-h-[420px] overflow-hidden rounded-2xl ring-1 ring-inset cm-cover-fade-card ${
             // Over a cover it is the lower part of the one window (clear, so the glass
             // layer shows through); otherwise its own white card.
-            cover
-              ? 'bg-transparent ring-transparent'
-              : 'bg-white ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800'
+            cover ? 'bg-transparent ring-transparent' : 'bg-panel ring-line'
           }`}
         >
           {(!loaded || frameHeight === null) && <PageFramePlaceholder lines={2} />}

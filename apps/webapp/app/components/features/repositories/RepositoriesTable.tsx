@@ -22,6 +22,7 @@ import AssignmentFormModal from '~/components/features/assignments/AssignmentFor
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import { withNavFrom } from '~/utils/navFrom';
 import TreeExpandIcon from '~/components/ui/tables/TreeExpandIcon';
+import { useProportionalTable } from '~/hooks';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import IconMore from '~/components/ui/buttons/IconMore';
@@ -109,6 +110,35 @@ interface RepositoriesTableProps {
 
 const prettyType = (type?: string) => (type ? type.charAt(0) + type.slice(1).toLowerCase() : '');
 
+type RepositoriesColumnKey = 'name' | 'type' | 'weight' | 'status' | 'actions';
+
+/** Weighted proportional to each column's own min (below), at a consistent
+ * ~1:100 scale, so every column's min/weight ratio is equal and the table's
+ * floor (`proportionalTableMinWidth`) comes out to exactly the sum of the
+ * mins — the lowest it can possibly be. Name carries the most weight of
+ * all, by a wide margin: a repository's row can stack its own title with
+ * several pills (Push, Issue, Extra credit, No assignment), unlike any
+ * other column here. */
+const REPOSITORIES_COLUMN_WEIGHTS: Record<RepositoriesColumnKey, number> = {
+  name: 2.8,
+  type: 1.7,
+  weight: 1.0,
+  status: 1.1,
+  actions: 2.0,
+};
+/** Each column's realistic minimum pixel width, below which the table
+ * switches to a real horizontal scroll (no column stays pinned — see the
+ * `--no-sticky` modifier in global.css). */
+const REPOSITORIES_COLUMN_MINS: Record<RepositoriesColumnKey, number> = {
+  name: 280,
+  // "Group · instructor teams", the longest real value.
+  type: 170,
+  weight: 100,
+  status: 110,
+  // Edit + Sync/Publish + the overflow menu, all inline.
+  actions: 200,
+};
+
 const RepositoriesTable = ({
   repositories,
   actionBase = '',
@@ -127,6 +157,19 @@ const RepositoriesTable = ({
   // into /admin would only meet a loader that refuses them.
   const rolePrefix = useLocation().pathname.split('/')[1] || 'admin';
   const [editingAssignment, setEditingAssignment] = useState<AssignmentRowData | null>(null);
+
+  // The Actions column has nothing in it for a read-only viewer — left out
+  // of `activeKeys` entirely rather than rendered empty, so that width goes
+  // back to the other columns. No sticky column: Name's own row already
+  // carries the expand chevron and isn't worth pinning on its own.
+  const activeRepositoriesColumnKeys: RepositoriesColumnKey[] = canEdit
+    ? ['name', 'type', 'weight', 'status', 'actions']
+    : ['name', 'type', 'weight', 'status'];
+  const { columnWidths, containerProps } = useProportionalTable({
+    weights: REPOSITORIES_COLUMN_WEIGHTS,
+    mins: REPOSITORIES_COLUMN_MINS,
+    activeKeys: activeRepositoriesColumnKeys,
+  });
   const editAssignment = (id: string) => {
     const row = editor?.assignments.find(a => a.id === id) ?? null;
     if (row) setEditingAssignment(row);
@@ -263,14 +306,22 @@ const RepositoriesTable = ({
       title: terms.Repo,
       dataIndex: 'name',
       key: 'name',
-      // No width: the name takes the room left over, so Type and Weight stay narrow.
-      sorter: (a: TreeNode, b: TreeNode) => a.name.localeCompare(b.name),
+      width: columnWidths.name,
+      // No `sorter`: on this table it made the WHOLE column (every row, not
+      // just the header) hit-test as the header's sort control — this
+      // column's own Name link stopped being clickable at all. Confirmed
+      // live: removing just this one prop is what fixes it, on this table
+      // only (no other ported table combines a sorter with tree/expandable
+      // rows and a single unified header+body <table>, the architecture
+      // this table's own proportional-width system needs in place of
+      // antd's `scroll.x`, which used to keep header and body as two
+      // separate tables that could never overlap like this).
       render: (_: unknown, record: TreeNode) => {
         if (record.kind === 'assignment') {
           const a = record.assignment!;
           return (
             <span className={NAME_CELL}>
-              <IconFileText size={16} className="text-gray-400 shrink-0" />
+              <IconFileText size={16} className="text-ink-3 shrink-0" />
               <span className="text-ink-1">{record.name}</span>
               {record.showMode && (
                 <Pill hue={a.submission_mode === 'REPO' ? 'indigo' : 'orchid'}>
@@ -290,7 +341,7 @@ const RepositoriesTable = ({
         const hasPush = (r.assignments ?? []).some(a => a.submission_mode === 'REPO');
         return (
           <span className={NAME_CELL}>
-            <IconFolder size={18} className="text-gray-400 shrink-0" />
+            <IconFolder size={18} className="text-ink-3 shrink-0" />
             <RowTitleLink
               onClick={() =>
                 navigate(`/${rolePrefix}/${classSlug}/repos/${encodeURIComponent(r.title)}`)
@@ -318,7 +369,7 @@ const RepositoriesTable = ({
     {
       title: 'Type',
       key: 'type',
-      width: 110,
+      width: columnWidths.type,
       render: (_: unknown, record: TreeNode) => (
         <span className="text-ink-2 whitespace-nowrap">
           {prettyType(record.repositoryType)}
@@ -334,7 +385,7 @@ const RepositoriesTable = ({
     {
       title: 'Weight (%)',
       key: 'weight',
-      width: 100,
+      width: columnWidths.weight,
       // A repository has no weight of its own; the assignments that submit
       // through it carry the whole grade.
       render: (_: unknown, record: TreeNode) =>
@@ -345,75 +396,75 @@ const RepositoriesTable = ({
     {
       title: 'Status',
       key: 'status',
-      width: 110,
+      width: columnWidths.status,
       render: (_: unknown, record: TreeNode) => (
         <Pill hue={record.is_published ? 'mint' : 'honey'}>
           {record.is_published ? 'Published' : 'Draft'}
         </Pill>
       ),
     },
-    {
-      title: 'Actions',
-      key: 'actions',
-      width: 150,
-      render: (_: unknown, record: TreeNode) => {
-        if (record.kind === 'repository') {
-          const r = record.repository!;
-          return (
-            // The repository's own page (one roster row per student repo, a
-            // column group per assignment) is this row's Name cell's own
-            // click target now, not a View action here.
-            <TableActionButtons onEdit={canEdit ? () => editRepository(r) : undefined}>
-              {canEdit &&
-                (pending?.id === r.id ? (
-                  // The job outlives the request, so the row stays busy until the
-                  // background batch reports back.
-                  <span className="inline-flex items-center gap-1.5 text-sm text-ink-3">
-                    <IconLoader2 size={14} className="animate-spin" />
-                    {pending.label}
-                  </span>
-                ) : r.is_published ? (
-                  <RowActionButton
-                    icon={IconRefresh}
-                    label="Sync"
-                    onClick={() => confirmSync(r.id)}
-                  />
-                ) : (
-                  <RowActionButton
-                    icon={IconSend}
-                    label="Publish"
-                    onClick={() => confirmPublish(r.id)}
-                  />
-                ))}
-              {canEdit && (
-                // An overflow kebab is an accepted alternative to inline
-                // TableActionButtons/RowActionButton children when a row has
-                // many conditional, role-gated actions — not drift to flatten.
-                <MenuDropdown
-                  trigger={['click']}
-                  placement="bottomRight"
-                  menu={{
-                    items: repoMenuItems(r, record.folded),
-                    onClick: spendMenuKey(({ key, domEvent }) => {
-                      domEvent.stopPropagation();
-                      onRepoMenuClick(r, key, record.folded);
-                    }),
-                  }}
-                >
-                  <IconMore label="More actions" size={18} />
-                </MenuDropdown>
-              )}
-            </TableActionButtons>
-          );
-        }
+    // Every control here writes, so a read-only viewer gets no column at all
+    // (its width goes back to the rest) rather than one that renders empty.
+    ...(canEdit
+      ? [
+          {
+            title: 'Actions',
+            key: 'actions',
+            width: columnWidths.actions,
+            render: (_: unknown, record: TreeNode) => {
+              if (record.kind === 'repository') {
+                const r = record.repository!;
+                return (
+                  // The repository's own page (one roster row per student repo, a
+                  // column group per assignment) is this row's Name cell's own
+                  // click target now, not a View action here.
+                  <TableActionButtons onEdit={() => editRepository(r)}>
+                    {pending?.id === r.id ? (
+                      // The job outlives the request, so the row stays busy until the
+                      // background batch reports back.
+                      <span className="inline-flex items-center gap-1.5 text-sm text-ink-3">
+                        <IconLoader2 size={14} className="animate-spin" />
+                        {pending.label}
+                      </span>
+                    ) : r.is_published ? (
+                      <RowActionButton
+                        icon={IconRefresh}
+                        label="Sync"
+                        onClick={() => confirmSync(r.id)}
+                      />
+                    ) : (
+                      <RowActionButton
+                        icon={IconSend}
+                        label="Publish"
+                        onClick={() => confirmPublish(r.id)}
+                      />
+                    )}
+                    {/* An overflow kebab is an accepted alternative to inline
+                        TableActionButtons/RowActionButton children when a row has
+                        many conditional, role-gated actions — not drift to flatten. */}
+                    <MenuDropdown
+                      trigger={['click']}
+                      placement="bottomRight"
+                      menu={{
+                        items: repoMenuItems(r, record.folded),
+                        onClick: spendMenuKey(({ key, domEvent }) => {
+                          domEvent.stopPropagation();
+                          onRepoMenuClick(r, key, record.folded);
+                        }),
+                      }}
+                    >
+                      <IconMore label="More actions" size={18} />
+                    </MenuDropdown>
+                  </TableActionButtons>
+                );
+              }
 
-        // An assignment row: its only action is editing, so a read-only viewer
-        // gets nothing here. The row itself still opens the repository.
-        return canEdit ? (
-          <TableActionButtons onEdit={() => editAssignment(record.assignment!.id)} />
-        ) : null;
-      },
-    },
+              // An assignment row: its only action is editing.
+              return <TableActionButtons onEdit={() => editAssignment(record.assignment!.id)} />;
+            },
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -424,38 +475,43 @@ const RepositoriesTable = ({
           : 'rounded-2xl overflow-hidden bg-panel ring-1 ring-line min-h-[calc(100vh-10rem)] p-5 sm:p-6'
       }
     >
-      <Table
-        columns={columns}
-        dataSource={treeData}
-        rowKey="key"
-        rowHoverable={false}
-        size="middle"
-        components={{ ExpandIcon: TreeExpandIcon }}
-        expandable={{
-          expandedRowKeys,
-          onExpand: (expanded, record) =>
-            setCollapsed(prev => {
-              const next = new Set(prev);
-              if (expanded) next.delete(record.key);
-              else next.add(record.key);
-              return next;
-            }),
-        }}
-        scroll={{ x: 'max-content' }}
-        pagination={{
-          pageSize: 25,
-          showSizeChanger: true,
-          showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} ${terms.repos}`,
-        }}
-        locale={{
-          emptyText: (
-            <div className="text-center py-12 text-gray-500">
-              <div className="font-medium">No {terms.repos} created yet</div>
-              <div className="text-sm">Create your first {terms.repo} to get started!</div>
-            </div>
-          ),
-        }}
-      />
+      <div
+        {...containerProps}
+        className={`${containerProps.className} cm-proportional-table--no-sticky`}
+      >
+        <Table
+          columns={columns}
+          dataSource={treeData}
+          rowKey="key"
+          rowHoverable={false}
+          size="middle"
+          tableLayout="fixed"
+          components={{ ExpandIcon: TreeExpandIcon }}
+          expandable={{
+            expandedRowKeys,
+            onExpand: (expanded, record) =>
+              setCollapsed(prev => {
+                const next = new Set(prev);
+                if (expanded) next.delete(record.key);
+                else next.add(record.key);
+                return next;
+              }),
+          }}
+          pagination={{
+            pageSize: 25,
+            showSizeChanger: true,
+            showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} ${terms.repos}`,
+          }}
+          locale={{
+            emptyText: (
+              <div className="text-center py-12 text-ink-3">
+                <div className="font-medium">No {terms.repos} created yet</div>
+                <div className="text-sm">Create your first {terms.repo} to get started!</div>
+              </div>
+            ),
+          }}
+        />
+      </div>
       {editor && (
         <AssignmentFormModal
           open={editingAssignment !== null}

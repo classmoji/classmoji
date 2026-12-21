@@ -109,8 +109,8 @@ type LoaderData = Awaited<ReturnType<typeof loader>>;
 type ReadyData = Extract<LoaderData, { state: 'ready' }>;
 
 const Card = ({ children }: { children: ReactNode }) => (
-  <div className="flex min-h-screen items-center justify-center bg-lightGray dark:bg-neutral-900 p-4">
-    <div className="w-full max-w-md rounded-2xl bg-white dark:bg-neutral-800 ring-1 ring-stone-200 dark:ring-neutral-700 p-6 sm:p-8">
+  <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] p-4">
+    <div className="w-full max-w-md rounded-2xl bg-panel ring-1 ring-line p-6 sm:p-8">
       {children}
     </div>
   </div>
@@ -118,10 +118,8 @@ const Card = ({ children }: { children: ReactNode }) => (
 
 const CannotConnect = () => (
   <Card>
-    <h1 className="text-lg font-semibold text-gray-800 dark:text-gray-100 mb-2">
-      Can&apos;t connect this app
-    </h1>
-    <p className="text-sm text-gray-600 dark:text-gray-400" data-testid="connect-app-expired">
+    <h1 className="text-lg font-semibold text-ink-0 mb-2">Can&apos;t connect this app</h1>
+    <p className="text-sm text-ink-2" data-testid="connect-app-expired">
       {CONNECTION_EXPIRED_MESSAGE}
     </p>
   </Card>
@@ -129,10 +127,8 @@ const CannotConnect = () => (
 
 const ConfinedRefused = () => (
   <Card>
-    <h1 className="text-lg font-semibold text-gray-800 dark:text-gray-100 mb-2">
-      Can&apos;t connect this app
-    </h1>
-    <p className="text-sm text-gray-600 dark:text-gray-400" data-testid="connect-app-confined">
+    <h1 className="text-lg font-semibold text-ink-0 mb-2">Can&apos;t connect this app</h1>
+    <p className="text-sm text-ink-2" data-testid="connect-app-confined">
       {CONFINED_REFUSED_MESSAGE}
     </p>
   </Card>
@@ -188,31 +184,26 @@ const ConsentForm = ({
           <img src={clientIcon} alt="" className="h-10 w-10 rounded-md object-cover" />
         )}
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-gray-800 dark:text-gray-100 break-words">
-            Authorize {clientName}
-          </h1>
+          <h1 className="text-lg font-semibold text-ink-0 break-words">Authorize {clientName}</h1>
           {clientHost && (
-            <p className="text-xs text-gray-500 dark:text-gray-400" data-testid="client-host">
+            <p className="text-xs text-ink-3" data-testid="client-host">
               From {clientHost}
             </p>
           )}
         </div>
       </div>
 
-      <p className="text-sm text-gray-600 dark:text-gray-400 mb-4 break-words">
+      <p className="text-sm text-ink-2 mb-4 break-words">
         <span className="font-medium">{clientName}</span> wants to access your Classmoji account
         {userLogin ? ` (${userLogin})` : ''} with the following permissions:
       </p>
 
       <ul className="mb-6 space-y-2">
         {scopes.map(scope => (
-          <li
-            key={scope}
-            className="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300"
-          >
+          <li key={scope} className="flex items-start gap-2 text-sm text-ink-1">
             <span className="mt-0.5 text-green-600 dark:text-green-400">&#10003;</span>
             <span>
-              <span className="font-mono text-xs bg-stone-100 dark:bg-neutral-700 rounded px-1.5 py-0.5 mr-1.5">
+              <span className="font-mono text-xs bg-page-over rounded px-1.5 py-0.5 mr-1.5">
                 {scope}
               </span>
               {SCOPE_DESCRIPTIONS[scope] || ''}
@@ -222,10 +213,7 @@ const ConsentForm = ({
       </ul>
 
       {viewingAsAnotherUser && (
-        <p
-          className="mb-4 text-sm text-gray-600 dark:text-gray-400"
-          data-testid="connect-app-notice"
-        >
+        <p className="mb-4 text-sm text-ink-2" data-testid="connect-app-notice">
           {CONNECT_APP_IMPERSONATION_MESSAGE}
         </p>
       )}

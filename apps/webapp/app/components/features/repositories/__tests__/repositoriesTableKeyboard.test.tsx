@@ -23,6 +23,11 @@ window.matchMedia ??= (() => ({
 const submit = vi.hoisted(() => vi.fn());
 vi.mock('~/hooks', () => ({
   useGlobalFetcher: () => ({ fetcher: { submit, state: 'idle' }, notify: vi.fn() }),
+  useProportionalTable: ({ weights }: { weights: Record<string, number> }) => ({
+    columnWidths: Object.fromEntries(Object.keys(weights).map(key => [key, '10%'])),
+    containerProps: { ref: { current: null }, className: '', style: {} },
+    overlayProps: { className: '', 'aria-hidden': true },
+  }),
 }));
 vi.mock('~/components/features/assignments/AssignmentFormModal', () => ({
   default: () => null,

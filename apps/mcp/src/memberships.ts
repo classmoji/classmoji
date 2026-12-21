@@ -9,7 +9,8 @@
  */
 
 import type { Role } from '@classmoji/database/client';
-import { confinedRoles } from './authz/pure.ts';
+import { confinedRoles, withinRoleCeiling } from './authz/pure.ts';
+import { classroomUrl } from './links.ts';
 
 export interface MembershipSummary {
   classroom: string;
@@ -20,6 +21,11 @@ export interface MembershipSummary {
   roles: Role[];
   status: string;
   is_archived: boolean;
+  /**
+   * The classroom's home in the app, in the tree of the highest role held
+   * within the role ceiling; null when the ceiling leaves no role here.
+   */
+  url: string | null;
 }
 
 const ROLE_ORDER: readonly Role[] = ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'];
@@ -56,9 +62,16 @@ export function visibleMemberships<R extends { id: string; membership: { role: R
   });
 }
 
-/** Group membership rows by classroom, keeping the first-seen classroom order. */
-export function summarizeMemberships(rows: readonly MembershipRow[]): MembershipSummary[] {
-  const byClassroom = new Map<string, MembershipSummary>();
+/**
+ * Group membership rows by classroom, keeping the first-seen classroom order.
+ * `roleCeiling` (the viewer's) only picks the tree each `url` opens in, as
+ * every classroom tool's links do; `role` and `roles` stay what is held.
+ */
+export function summarizeMemberships(
+  rows: readonly MembershipRow[],
+  roleCeiling?: Role | null
+): MembershipSummary[] {
+  const byClassroom = new Map<string, Omit<MembershipSummary, 'url'> & { slug: string }>();
   for (const row of rows) {
     const existing = byClassroom.get(row.id);
     if (existing) {
@@ -72,10 +85,12 @@ export function summarizeMemberships(rows: readonly MembershipRow[]): Membership
       roles: [row.membership.role],
       status: row.status,
       is_archived: row.is_archived,
+      slug: row.slug,
     });
   }
-  return [...byClassroom.values()].map(m => {
+  return [...byClassroom.values()].map(({ slug, ...m }) => {
     const roles = [...m.roles].sort((a, b) => rank(a) - rank(b));
-    return { ...m, roles, role: roles[0] };
+    const linkRole = roles.find(role => withinRoleCeiling(role, roleCeiling));
+    return { ...m, roles, role: roles[0], url: linkRole ? classroomUrl(linkRole, slug) : null };
   });
 }

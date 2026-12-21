@@ -70,7 +70,7 @@ const plural = (count: number, one: string, many: string) =>
   `${n(count)} ${count === 1 ? one : many}`;
 
 const EmptyState = ({ title, detail }: { title: string; detail?: string }) => (
-  <div className="text-center py-12 text-gray-500">
+  <div className="text-center py-12 text-ink-3">
     <div className="font-medium">{title}</div>
     {detail && <div className="text-sm">{detail}</div>}
   </div>
@@ -78,8 +78,8 @@ const EmptyState = ({ title, detail }: { title: string; detail?: string }) => (
 
 const SectionTitle = ({ title, detail }: { title: string; detail?: string }) => (
   <div className="mb-3">
-    <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-300">{title}</h2>
-    {detail && <p className="text-xs text-gray-500 dark:text-gray-400">{detail}</p>}
+    <h2 className="text-sm font-semibold text-ink-1">{title}</h2>
+    {detail && <p className="text-xs text-ink-3">{detail}</p>}
   </div>
 );
 
@@ -96,13 +96,13 @@ const UsageTable = ({ usage }: { usage: UsageView }) => {
       />
     );
   }
-  const head = 'px-3 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-400';
-  const num = 'px-3 py-2 text-right tabular-nums text-gray-700 dark:text-gray-300';
+  const head = 'px-3 py-2 text-left text-xs font-medium text-ink-3';
+  const num = 'px-3 py-2 text-right tabular-nums text-ink-1';
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm" data-testid="ask-moji-usage">
         <thead>
-          <tr className="border-b border-stone-200 dark:border-neutral-800">
+          <tr className="border-b border-line">
             <th className={head}>Week of</th>
             <th className={head}>Questions</th>
             <th className={`${head} text-right`}>Conversations</th>
@@ -114,16 +114,11 @@ const UsageTable = ({ usage }: { usage: UsageView }) => {
         </thead>
         <tbody>
           {usage.weeks.map(week => (
-            <tr
-              key={week.weekStart}
-              className="border-b border-stone-100 dark:border-neutral-800/60 last:border-0"
-            >
-              <td className="px-3 py-2 whitespace-nowrap text-gray-700 dark:text-gray-300">
-                {week.label}
-              </td>
+            <tr key={week.weekStart} className="border-b border-line last:border-0">
+              <td className="px-3 py-2 whitespace-nowrap text-ink-1">{week.label}</td>
               <td className="px-3 py-2 min-w-40">
                 <div className="flex items-center gap-2">
-                  <div className="h-2 flex-1 rounded-full bg-stone-100 dark:bg-neutral-800">
+                  <div className="h-2 flex-1 rounded-full bg-bar-track">
                     <div
                       className="h-2 rounded-full"
                       style={{
@@ -132,7 +127,7 @@ const UsageTable = ({ usage }: { usage: UsageView }) => {
                       }}
                     />
                   </div>
-                  <span className="w-10 text-right tabular-nums text-gray-700 dark:text-gray-300">
+                  <span className="w-10 text-right tabular-nums text-ink-1">
                     {n(week.questions)}
                   </span>
                 </div>
@@ -168,14 +163,14 @@ const MaterialList = ({
     );
   }
   return (
-    <ul className="divide-y divide-stone-100 dark:divide-neutral-800">
+    <ul className="divide-y divide-line">
       {rows.map(row => (
         <li key={row.key} className="flex items-baseline justify-between gap-3 py-2 text-sm">
-          <span className="min-w-0 truncate text-gray-800 dark:text-gray-200">
-            <span className="mr-2 text-xs text-gray-500 dark:text-gray-400">{row.kind}</span>
+          <span className="min-w-0 truncate text-ink-1">
+            <span className="mr-2 text-xs text-ink-3">{row.kind}</span>
             {row.title}
           </span>
-          <span className="shrink-0 tabular-nums text-xs text-gray-500 dark:text-gray-400">
+          <span className="shrink-0 tabular-nums text-xs text-ink-3">
             {plural(row.count, unit.one, unit.many)} · {plural(row.askers, 'student', 'students')}
           </span>
         </li>
@@ -214,24 +209,20 @@ const ReviewList = ({ rows, rating }: { rows: ReviewRowView[]; rating: 'UP' | 'D
     return <EmptyState title={rating === 'DOWN' ? 'No 👎 answers' : 'No 👍 answers'} />;
   }
   return (
-    <ul className="divide-y divide-stone-100 dark:divide-neutral-800" data-testid="ask-moji-review">
+    <ul className="divide-y divide-line" data-testid="ask-moji-review">
       {rows.map(row => (
         <li key={row.feedbackId}>
           <Link
             to={{ pathname: row.feedbackId, search }}
             preventScrollReset
-            className="block rounded-lg px-2 py-3 -mx-2 hover:bg-stone-50 dark:hover:bg-neutral-800/60"
+            className="block rounded-lg px-2 py-3 -mx-2 row-hover"
           >
-            <div className="line-clamp-2 text-sm text-gray-800 dark:text-gray-200">
-              {row.question}
-            </div>
+            <div className="line-clamp-2 text-sm text-ink-1">{row.question}</div>
             {row.answerPreview && (
-              <div className="mt-1 line-clamp-2 text-sm text-gray-500 dark:text-gray-400">
-                {row.answerPreview}
-              </div>
+              <div className="mt-1 line-clamp-2 text-sm text-ink-3">{row.answerPreview}</div>
             )}
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
-              <span className="font-medium text-gray-600 dark:text-gray-300">{row.askerName}</span>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
+              <span className="font-medium text-ink-2">{row.askerName}</span>
               {row.askerRole !== ROLE_LABEL.STUDENT && <Pill hue="neutral">{row.askerRole}</Pill>}
               <span>{row.when}</span>
               {row.viewing && (

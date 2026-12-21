@@ -120,7 +120,7 @@ const StatusEditor = ({ post, data }: { post: NonNullable<Data['selected']>; dat
           {fetcher.state !== 'idle' ? 'Saving…' : 'Save'}
         </button>
         {fetcher.data?.error ? (
-          <span role="alert" className="text-xs text-red-600 dark:text-red-400">
+          <span role="alert" className="text-xs text-rose-ink">
             {fetcher.data.error}
           </span>
         ) : fetcher.data?.message ? (
@@ -175,7 +175,7 @@ const MergeControl = ({ post, data }: { post: NonNullable<Data['selected']>; dat
         Cancel
       </button>
       {fetcher.data?.error ? (
-        <span role="alert" className="text-xs text-red-600 dark:text-red-400">
+        <span role="alert" className="text-xs text-rose-ink">
           {fetcher.data.error}
         </span>
       ) : null}

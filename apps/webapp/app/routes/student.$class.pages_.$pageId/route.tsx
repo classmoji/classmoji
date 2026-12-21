@@ -4,6 +4,7 @@ import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
 import { loadPagesNav } from '~/utils/pagesNav.server';
+import { navFromItem } from '~/utils/navFrom';
 import { BreadcrumbTrail } from '~/components';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
 import {
@@ -89,6 +90,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       ? { id: trailAssignment.id, title: trailAssignment.title, from: assignmentFrom }
       : null;
 
+  // Neither a more specific assignment nor module context: the generic
+  // `?from=<section>` convention (e.g. the dashboard's Recently Viewed card),
+  // re-validated against real nav items same as every other reader of it.
+  const fromNav = !assignment && !module ? navFromItem(url.search) : null;
+
   return {
     page: { id: page.id, title: page.title },
     pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
@@ -96,11 +102,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     siteSlugByPageId: pagesNav.siteSlugByPageId,
     module: assignment ? null : module,
     assignment,
+    fromNav,
   };
 };
 
 const Component = ({ loaderData, params }: Route.ComponentProps) => {
-  const { page, pagesUrl, siteOrigin, siteSlugByPageId, module, assignment } = loaderData;
+  const { page, pagesUrl, siteOrigin, siteSlugByPageId, module, assignment, fromNav } = loaderData;
   const classSlug = params.class!;
   const navigate = useNavigate();
   // Read off the URL, not hardcoded '/student': this route is also served
@@ -110,9 +117,12 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
   const assignmentPath = assignment
     ? `/${rolePrefix}/${classSlug}/assignments/${assignment.id}${assignment.from ? `?from=${assignment.from}` : ''}`
     : null;
+  const fromNavPath = fromNav ? `/${rolePrefix}/${classSlug}${fromNav.link}` : null;
   const crumbPath =
     assignmentPath ??
-    (module ? `/${rolePrefix}/${classSlug}/modules` : `/${rolePrefix}/${classSlug}/pages`);
+    (module
+      ? `/${rolePrefix}/${classSlug}/modules`
+      : (fromNavPath ?? `/${rolePrefix}/${classSlug}/pages`));
 
   const [current, setCurrent] = useState({ pageId: page.id, title: page.title });
   // Set while the frame shows the class's Lexicon page, which is no page: the
@@ -164,18 +174,26 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
     <div className="min-h-full relative">
       <BreadcrumbTrail
         onBack={() => navigate(crumbPath)}
-        backLabel={assignment ? 'Back to assignment' : module ? 'Back to Modules' : 'Back to Pages'}
+        backLabel={
+          assignment
+            ? 'Back to assignment'
+            : module
+              ? 'Back to Modules'
+              : fromNav
+                ? `Back to ${fromNav.label}`
+                : 'Back to Pages'
+        }
         items={[
           {
             key: 'root',
-            label: assignment ? assignment.title : module ? 'Modules' : 'Pages',
+            label: assignment ? assignment.title : module ? 'Modules' : (fromNav?.label ?? 'Pages'),
             to: crumbPath,
           },
           ...(!assignment && module ? [{ key: 'module', label: module.title }] : []),
           { key: 'current', label: deckTitle ?? lexiconTitle ?? current.title },
         ]}
       />
-      <div className="min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+      <div className="min-h-[420px] overflow-hidden rounded-2xl bg-panel ring-1 ring-line">
         <PageViewPanel
           variant="docked"
           pagesUrl={pagesUrl}

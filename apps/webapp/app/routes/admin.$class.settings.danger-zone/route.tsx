@@ -158,7 +158,7 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
             onChange={e => setDeleteGitHub(e.target.checked)}
           >
             Also delete this classroom&rsquo;s {isGitLab ? 'Gitlab' : 'Github'} artifacts
-            <div className="text-xs text-gray-500 dark:text-gray-400">
+            <div className="text-xs text-ink-3">
               {isGitLab ? (
                 <>
                   The class subgroup and everything in it (the content project, all student and team
@@ -175,14 +175,14 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
             </div>
           </Checkbox>
           {deleteGitHub && (
-            <div className="mt-2 rounded-md border border-gray-200 bg-gray-50 p-3 text-xs dark:border-neutral-700 dark:bg-neutral-800">
+            <div className="mt-2 rounded-md border border-line bg-page-over p-3 text-xs">
               {artifacts.length === 0 ? (
-                <p className="text-gray-600 dark:text-gray-300">
+                <p className="text-ink-2">
                   Nothing to delete on {isGitLab ? 'Gitlab' : 'Github'} for this classroom.
                 </p>
               ) : (
                 <>
-                  <p className="font-medium text-gray-700 dark:text-gray-200">
+                  <p className="font-medium text-ink-1">
                     {isGitLab ? (
                       <>
                         Will delete {repos.length} repositor{repos.length === 1 ? 'y' : 'ies'} and{' '}
@@ -199,10 +199,8 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
                   <div className="mt-2 max-h-40 overflow-y-auto pr-1">
                     {artifactGroups.map(group => (
                       <div key={group.heading} className="mb-2 last:mb-0">
-                        <div className="uppercase tracking-wide text-gray-400 dark:text-gray-500">
-                          {group.heading}
-                        </div>
-                        <ul className="font-mono text-gray-700 dark:text-gray-200">
+                        <div className="uppercase tracking-wide text-ink-3">{group.heading}</div>
+                        <ul className="font-mono text-ink-1">
                           {group.items.map(artifact => (
                             <li key={`${artifact.kind}:${artifact.name}`} className="truncate">
                               {artifact.name}
@@ -234,10 +232,7 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
           This action will delete the classroom and all its associated data. There is no going back.
         </p>
         {impersonating && (
-          <p
-            className="w-1/2 pb-4 text-sm text-gray-600 dark:text-gray-400"
-            data-testid="classroom-remove-notice"
-          >
+          <p className="w-1/2 pb-4 text-sm text-ink-2" data-testid="classroom-remove-notice">
             {CLASSROOM_REMOVE_IMPERSONATION_MESSAGE}
           </p>
         )}

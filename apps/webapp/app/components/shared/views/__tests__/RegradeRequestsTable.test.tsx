@@ -32,6 +32,11 @@ const role = vi.hoisted(() => ({ current: 'ASSISTANT' }));
 vi.mock('~/hooks', () => ({
   useRole: () => ({ role: role.current }),
   useGlobalFetcher: () => ({ fetcher: { submit: vi.fn() }, notify: vi.fn() }),
+  useProportionalTable: ({ weights }: { weights: Record<string, number> }) => ({
+    columnWidths: Object.fromEntries(Object.keys(weights).map(key => [key, '10%'])),
+    containerProps: { ref: { current: null }, className: '', style: {} },
+    overlayProps: { className: '', 'aria-hidden': true },
+  }),
 }));
 vi.mock('~/hooks/useGitWeb', () => ({ useGitContext: () => ({}) }));
 vi.mock('~/components/ui/display/Emoji', () => ({
@@ -246,7 +251,7 @@ describe('RegradeRequestsTable, student', () => {
     expect(flat).toContain('Recursion check-in · Attempt 1');
     expect(html).toContain('href="/student/cs1/quizzes/quiz-1/attempt/att-1"');
     expect(html).toContain('data-testid="regrade-staff-reply"');
-    expect(flat).toContain('Jordan Lee · Oct 14');
+    expect(flat).toContain('Jordan Lee · Wed Oct 14');
     expect(flat).toContain('Q3 now has full credit.');
     expect(html).not.toContain('regrade-quiz-resolve');
     expect(html).not.toContain('emoji-grade-trigger');
@@ -267,7 +272,7 @@ describe('RegradeRequestsTable, student', () => {
       ],
       '/student/cs1/regrade-requests'
     );
-    expect(text(html)).toContain('Ari Patel · Oct 15');
+    expect(text(html)).toContain('Ari Patel · Thu Oct 15');
     expect(text(html)).toContain('The deadline was firm.');
   });
 

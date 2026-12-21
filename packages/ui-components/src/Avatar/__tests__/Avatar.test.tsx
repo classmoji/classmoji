@@ -78,7 +78,7 @@ describe('avatarSeed', () => {
     // Ids picked to land on different colours (the hash is the component's).
     const colour = async (id: string) => {
       await render(<Avatar image={null} name="Sam Lee" seed={avatarSeed({ id })} />);
-      return container.firstElementChild!.className.match(/bg-\w+-\d+/)?.[0];
+      return container.firstElementChild!.className.match(/bg-cat-\w+/)?.[0];
     };
     const first = await colour('learner-a');
     const second = await colour('learner-b');

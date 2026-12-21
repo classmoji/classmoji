@@ -72,6 +72,7 @@ interface SafeSettingsUpdate {
   syllabus_bot_enabled?: boolean;
   quizzes_enabled?: boolean;
   recent_viewers_enabled?: boolean;
+  recently_viewed_enabled?: boolean;
   default_tokens_per_hour?: number;
   late_penalty_points_per_hour?: number;
   show_grades_to_students?: boolean;
@@ -93,6 +94,7 @@ interface ClassroomSettingsUpdateArgs {
   syllabus_bot_enabled?: boolean;
   quizzes_enabled?: boolean;
   recent_viewers_enabled?: boolean;
+  recently_viewed_enabled?: boolean;
   default_tokens_per_hour?: number;
   late_penalty_points_per_hour?: number;
   show_grades_to_students?: boolean;
@@ -110,7 +112,7 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
   title: 'Update classroom settings',
   description:
     'Updates classroom settings: the display name, feature toggles (modules, pages, repos, ' +
-    'slides, Ask Moji, quizzes, recent viewers), token and late-penalty defaults, the student ' +
+    'slides, Ask Moji, quizzes, recent viewers, recently viewed), token and late-penalty defaults, the student ' +
     'landing page, the theme, the Ask Moji instructions, and how learner names show. Owner only. Provide at least one ' +
     'field; omitted fields are left alone. Turning a feature off hides it from students but ' +
     'deletes nothing. show_grades_to_students shows each student an estimated grade from ' +
@@ -145,6 +147,10 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
       .boolean()
       .optional()
       .describe('Show who recently viewed each page in the navbar'),
+    recently_viewed_enabled: z
+      .boolean()
+      .optional()
+      .describe("Show each member their own 'recently viewed' list on the dashboard"),
     default_tokens_per_hour: z
       .number()
       .int()
@@ -210,6 +216,7 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
     set('syllabus_bot_enabled', args.syllabus_bot_enabled);
     set('quizzes_enabled', args.quizzes_enabled);
     set('recent_viewers_enabled', args.recent_viewers_enabled);
+    set('recently_viewed_enabled', args.recently_viewed_enabled);
     set('default_tokens_per_hour', args.default_tokens_per_hour);
     set('late_penalty_points_per_hour', args.late_penalty_points_per_hour);
     set('show_grades_to_students', args.show_grades_to_students);

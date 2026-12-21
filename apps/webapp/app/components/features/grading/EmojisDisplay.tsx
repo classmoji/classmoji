@@ -34,7 +34,7 @@ const EmojisDisplay = ({
   const canRegrade = Boolean(repositoryAssignment && emojiMappings);
 
   if (!grades || grades.length === 0) {
-    return <div className="text-gray-400 text-sm italic">No grades yet</div>;
+    return <div className="text-ink-3 text-sm italic">No grades yet</div>;
   }
 
   // Without a scale to sort by, keep the server's own order.

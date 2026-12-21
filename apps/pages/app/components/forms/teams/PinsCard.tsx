@@ -9,6 +9,7 @@ import {
   SETUP_ROW_IDS,
   TEAMS_LABELS,
 } from './teamsView.ts';
+import { HIGHLIGHT_RING_CLASS } from './teamsStyles.ts';
 import type { PersonRef, PinView, SetupOption, TeamSetConfigPatchInput } from './types.ts';
 
 /**
@@ -43,7 +44,7 @@ export function PinsCard({ pins, viewerId, roster, options, locked, onPatch }: P
     <section
       id={SETUP_ROW_IDS.pins}
       aria-labelledby="pins-heading"
-      className="scroll-mt-24 rounded-xl border border-gray-200 bg-white p-4 data-[highlight=true]:ring-2 data-[highlight=true]:ring-blue-500 dark:border-gray-700 dark:bg-gray-900 dark:data-[highlight=true]:ring-blue-400"
+      className={`scroll-mt-24 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900 ${HIGHLIGHT_RING_CLASS}`}
     >
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 id="pins-heading" className="text-sm font-semibold text-gray-900 dark:text-white">
@@ -85,7 +86,7 @@ export function PinsCard({ pins, viewerId, roster, options, locked, onPatch }: P
               <li
                 key={pin.id}
                 id={rowId}
-                className="flex scroll-mt-24 items-start gap-2.5 rounded-md py-2 data-[highlight=true]:ring-2 data-[highlight=true]:ring-blue-500 dark:data-[highlight=true]:ring-blue-400"
+                className={`flex scroll-mt-24 items-start gap-2.5 rounded-md py-2 ${HIGHLIGHT_RING_CLASS}`}
               >
                 <Pill hue="neutral" className="mt-0.5 shrink-0">
                   {PIN_KIND_LABELS[pin.kind]}

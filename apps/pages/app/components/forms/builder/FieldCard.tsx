@@ -69,7 +69,7 @@ export default function FieldCard({
       ref={setNodeRef}
       style={style}
       className={`rounded-lg border bg-white dark:bg-gray-800 ${
-        isDragging ? 'border-blue-400 opacity-80 shadow-lg' : 'border-gray-200 dark:border-gray-700'
+        isDragging ? 'border-gray-400 opacity-80 shadow-lg' : 'border-gray-200 dark:border-gray-700'
       }`}
     >
       <div className="flex items-start gap-2 px-2.5 py-2">
@@ -114,7 +114,7 @@ export default function FieldCard({
           type="button"
           onClick={onRemove}
           aria-label="Remove field"
-          className="mt-0.5 text-gray-300 hover:text-red-600 dark:text-gray-600 dark:hover:text-red-400"
+          className="mt-0.5 cursor-pointer text-gray-300 hover:text-red-600 dark:text-gray-600 dark:hover:text-red-400"
         >
           <IconTrash size={15} />
         </button>

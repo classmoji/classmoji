@@ -311,12 +311,10 @@
   object-fit: contain;
 }
 
-/* Dark mode thumbnail support */
-@media (prefers-color-scheme: dark) {
-  .reveal-thumbnail {
-    color: #eee;
-    background: #2a2a2a;
-  }
+/* Dark mode thumbnail support (class-based, matching the app's own toggle) */
+.dark .reveal-thumbnail {
+  color: #eee;
+  background: #2a2a2a;
 }
 
 /* =============================================================================
@@ -547,24 +545,7 @@
   justify-content: center;
 }
 
-/* Dark mode iframe wrapper */
-@media (prefers-color-scheme: dark) {
-  .reveal section[contenteditable='true'] .iframe-wrapper {
-    background: linear-gradient(
-      135deg,
-      #2a2a2a 25%,
-      #333 25%,
-      #333 50%,
-      #2a2a2a 50%,
-      #2a2a2a 75%,
-      #333 75%
-    );
-    background-size: 20px 20px;
-    border-color: rgba(150, 150, 150, 0.4);
-  }
-}
-
-/* Class-based dark mode */
+/* Dark mode iframe wrapper (class-based, matching the app's own toggle) */
 .dark .reveal section[contenteditable='true'] .iframe-wrapper {
   background: linear-gradient(
     135deg,
@@ -594,13 +575,7 @@
   padding: 1em;
 }
 
-/* Dark mode placeholder text */
-@media (prefers-color-scheme: dark) {
-  .reveal section[contenteditable='true'] .iframe-wrapper[data-iframe-placeholder]::before {
-    color: rgba(180, 180, 180, 0.7);
-  }
-}
-
+/* Dark mode placeholder text (class-based, matching the app's own toggle) */
 .dark .reveal section[contenteditable='true'] .iframe-wrapper[data-iframe-placeholder]::before {
   color: rgba(180, 180, 180, 0.7);
 }
@@ -787,14 +762,7 @@
   background-size: min(320px, 90%) auto;
 }
 
-@media (prefers-color-scheme: dark) {
-  .reveal iframe[data-cm-missing] {
-    outline-color: rgba(148, 163, 184, 0.55);
-    background-color: rgba(148, 163, 184, 0.1);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='40'%3E%3Ctext x='160' y='20' dominant-baseline='middle' text-anchor='middle' font-family='system-ui,-apple-system,sans-serif' font-size='16' fill='%23cbd5e1'%3EEmbedded content unavailable%3C/text%3E%3C/svg%3E");
-  }
-}
-
+/* Dark mode missing-embed placeholder (class-based, matching the app's own toggle) */
 .dark .reveal iframe[data-cm-missing] {
   outline-color: rgba(148, 163, 184, 0.55);
   background-color: rgba(148, 163, 184, 0.1);

@@ -360,7 +360,7 @@ const SignInPage = ({
   return (
     <div
       onClick={onOutsideClick}
-      className="relative isolate flex min-h-screen flex-col items-center overflow-hidden bg-[#fafaf9] px-4 py-8 dark:bg-neutral-950 sm:px-6"
+      className="relative isolate flex min-h-screen flex-col items-center overflow-hidden bg-[var(--bg-page)] px-4 py-8 sm:px-6"
     >
       {backdrop && (
         <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
@@ -370,7 +370,7 @@ const SignInPage = ({
             alt=""
             className="h-full w-full scale-110 object-cover object-top blur-xl"
           />
-          <div className="absolute inset-0 bg-stone-900/25 dark:bg-neutral-950/75" />
+          <div className="absolute inset-0 bg-black/25 dark:bg-black/75" />
         </div>
       )}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- pre-existing, kept as found when lint moved to oxlint */}
@@ -380,7 +380,7 @@ const SignInPage = ({
       >
         {children}
 
-        <div className="w-full max-w-[440px] overflow-hidden rounded-2xl bg-panel shadow-[0_1px_2px_rgba(20,10,40,0.04),0_12px_32px_-20px_rgba(20,25,50,0.22)] ring-1 ring-stone-200 dark:shadow-[0_12px_32px_-18px_rgba(0,0,0,0.6)] dark:ring-neutral-800">
+        <div className="w-full max-w-[440px] overflow-hidden rounded-2xl bg-panel shadow-[0_1px_2px_rgba(20,10,40,0.04),0_12px_32px_-20px_rgba(20,25,50,0.22)] ring-1 ring-line dark:shadow-[0_12px_32px_-18px_rgba(0,0,0,0.6)]">
           <div className="px-6 pb-8 pt-9 sm:px-8">
             <AnimatePresence mode="wait" initial={false}>
               {mode === 'providers' ? (
@@ -635,7 +635,7 @@ const SignInPage = ({
           </div>
 
           {mode !== 'verify' && mode !== 'forgot' && mode !== 'reset' && (
-            <div className="border-t border-line bg-[#fafaf9] px-6 py-5 text-center text-sm text-ink-1 dark:bg-neutral-950/40">
+            <div className="border-t border-line bg-page-over px-6 py-5 text-center text-sm text-ink-1">
               {mode === 'sign-up' ? 'Already have an account?' : 'New to Classmoji?'}{' '}
               <button
                 type="button"

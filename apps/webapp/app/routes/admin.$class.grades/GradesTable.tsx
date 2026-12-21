@@ -7,7 +7,7 @@ import SearchInput from '~/components/ui/inputs/SearchInput';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
 import { mean } from 'simple-statistics';
-import { Pill } from '@classmoji/ui-components';
+import { Pill, LetterGradePill } from '@classmoji/ui-components';
 
 import { UserThumbnailView, DisclosureChevronButton, PageTitle } from '~/components';
 import GradeSettings from './GradeSettings';
@@ -948,7 +948,6 @@ const GradesTable = (props: GradesTableProps) => {
       ...groups.map(group => ({
         title: <span className="font-semibold">{group.title}</span>,
         key: `group-${group.id}`,
-        className: 'border-l border-line',
         children: group.items.map(assignment => assignmentColumn(assignment)),
       })),
     ];
@@ -969,7 +968,11 @@ const GradesTable = (props: GradesTableProps) => {
           ),
           key: `module-total-${group.id}`,
           width: 120,
-          className: 'bg-stone-50/60 dark:bg-neutral-800/40',
+          // The module's subtotal: one tint on its header and its cells. The
+          // header needs the forced form to beat antd's header fill; the cells
+          // keep the plain one so the row hover still shows.
+          className: 'bg-page-over',
+          onHeaderCell: () => ({ className: 'bg-page-over!' }),
           sortOrder: sortOrderOf(`module-total-${group.id}`),
           sorter: (a: Student, b: Student) =>
             moduleTotalOf(a, group.id, ids) - moduleTotalOf(b, group.id, ids),
@@ -994,7 +997,6 @@ const GradesTable = (props: GradesTableProps) => {
             </span>
           ),
           key: `group-${group.id}`,
-          className: 'border-l border-line',
           children: collapsed
             ? [totalColumn]
             : [...group.items.map(assignment => assignmentColumn(assignment)), totalColumn],
@@ -1010,7 +1012,6 @@ const GradesTable = (props: GradesTableProps) => {
         key: 'total',
         fixed: 'right',
         width: 120,
-        className: 'border-l border-line',
         // Highest total first until the viewer sorts otherwise (the sort state's default).
         sortOrder: sortOrderOf('total'),
         sorter: (a, b) => finalOf(a) - finalOf(b),
@@ -1053,9 +1054,10 @@ const GradesTable = (props: GradesTableProps) => {
           if (!letter) return <span className="text-ink-4">–</span>;
           return (
             <Tooltip title={override ? `Students see the override, ${override}` : undefined}>
-              <Pill hue="mint" className={override ? 'line-through opacity-50' : undefined}>
-                {letter}
-              </Pill>
+              <LetterGradePill
+                letter={letter}
+                className={override ? 'line-through opacity-50' : undefined}
+              />
             </Tooltip>
           );
         },
@@ -1233,14 +1235,23 @@ const GradesTable = (props: GradesTableProps) => {
   // opens and walks, and the open cell's mark is the style rule below.
   const sortRef = useRef(sort);
   sortRef.current = sort;
+  const gridHeaderBg = isDarkMode ? '#1c2030' : '#fafafa';
   const grid = useMemo(
     () => (
       <ConfigProvider
         theme={{
           components: {
             Table: {
-              headerBg: isDarkMode ? '#1c2030' : '#fafafa',
+              headerBg: gridHeaderBg,
+              // The sorted column keeps the header and body colours: the arrow
+              // already marks it.
+              headerSortActiveBg: gridHeaderBg,
+              headerSortHoverBg: gridHeaderBg,
+              fixedHeaderSortActiveBg: gridHeaderBg,
+              bodySortBg: 'var(--panel)',
               headerColor: isDarkMode ? '#d9dbe3' : '#374151',
+              // One line colour for the grid, the module dividers and the edge.
+              borderColor: 'var(--line)',
             },
           },
         }}
@@ -1279,7 +1290,7 @@ const GradesTable = (props: GradesTableProps) => {
           summary={isTeams ? undefined : summary}
           locale={{
             emptyText: (
-              <div className="text-center py-12 text-gray-500">
+              <div className="text-center py-12 text-ink-3">
                 <div className="font-medium">
                   {viewRows.length === 0
                     ? 'No students yet'
@@ -1295,7 +1306,7 @@ const GradesTable = (props: GradesTableProps) => {
               </div>
             ),
           }}
-          className="rounded-lg"
+          className="cm-table-surface"
         />
       </ConfigProvider>
     ),
@@ -1417,7 +1428,7 @@ const GradesTable = (props: GradesTableProps) => {
         </div>
       </div>
 
-      <div className="rounded-2xl overflow-hidden bg-panel ring-1 ring-line min-h-[calc(100vh-10rem)] p-5 sm:p-6">
+      <div className="min-w-0">
         {grid}
         <div className="flex items-center gap-4 pt-3 text-xs text-ink-3 flex-wrap">
           <span className="inline-flex items-center gap-1.5">

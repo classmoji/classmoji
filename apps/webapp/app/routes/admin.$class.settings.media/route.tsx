@@ -239,7 +239,7 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
                 src={row.posterUrl}
                 alt=""
                 loading="lazy"
-                className="h-9 w-16 shrink-0 rounded-md bg-gray-100 object-cover ring-1 ring-stone-200 dark:bg-neutral-800 dark:ring-neutral-700"
+                className="h-9 w-16 shrink-0 rounded-md bg-page-over object-cover ring-1 ring-line"
               />
             )}
             <div className="min-w-0">
@@ -370,7 +370,7 @@ export default function MediaSettings({ loaderData }: Route.ComponentProps) {
         pagination={items.length > 25 ? { pageSize: 25 } : false}
         locale={{
           emptyText: (
-            <div className="py-12 text-center text-gray-500">
+            <div className="py-12 text-center text-ink-3">
               <div className="font-medium">Nothing stored yet</div>
               <div className="text-sm">
                 {usage.isPro

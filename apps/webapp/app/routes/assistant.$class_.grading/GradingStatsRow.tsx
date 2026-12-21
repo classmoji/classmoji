@@ -1,4 +1,4 @@
-import { Panel, Pill } from '@classmoji/ui-components';
+import { Panel, LetterGradePill } from '@classmoji/ui-components';
 import { StatItem, RingChart, type AssignmentHealthRow } from '~/components/features/dashboard';
 
 interface GradingProgressItem {
@@ -45,7 +45,7 @@ const ClassAveragesCard = ({ summary }: { summary: ClassGradeSummary | null }) =
               <span className="text-2xl sm:text-3xl font-semibold tracking-tight leading-tight tabular-nums text-ink-0">
                 {value.toFixed(1)}
               </span>
-              {letter && <Pill hue="mint">{letter}</Pill>}
+              {letter && <LetterGradePill letter={letter} />}
             </div>
             <div className="text-xs text-ink-3 mt-0.5">{label}</div>
           </div>

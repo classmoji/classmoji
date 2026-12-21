@@ -17,7 +17,7 @@ interface PagesLayoutProps {
 
 const PagesLayout = ({ children, topBar, sidebar, collapsed }: PagesLayoutProps) => {
   return (
-    <div className="flex flex-col h-screen overflow-hidden bg-white dark:bg-[#191919]">
+    <div className="flex flex-col h-screen overflow-hidden bg-white dark:bg-page-surface">
       {topBar}
 
       <div className="flex flex-1 min-h-0">

@@ -180,10 +180,8 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
   if (loaderData.state === 'inactive') {
     return (
       <Shell>
-        <h1 className="text-base font-semibold text-gray-700 dark:text-gray-300">
-          This invite link is not active
-        </h1>
-        <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
+        <h1 className="text-base font-semibold text-ink-1">This invite link is not active</h1>
+        <p className="mt-2 text-sm text-ink-3">
           It may have been turned off or replaced. Ask your instructor for the current link.
         </p>
       </Shell>
@@ -213,11 +211,9 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
 
   return (
     <Shell>
-      <p className="text-sm text-gray-500 dark:text-gray-400">You are invited to join</p>
-      <h1 className="mt-1 text-lg font-semibold text-gray-900 dark:text-gray-100">
-        {classroom.name}
-      </h1>
-      <p className="mt-1 flex items-center justify-center gap-1.5 text-sm text-gray-500 dark:text-gray-400">
+      <p className="text-sm text-ink-3">You are invited to join</p>
+      <h1 className="mt-1 text-lg font-semibold text-ink-0">{classroom.name}</h1>
+      <p className="mt-1 flex items-center justify-center gap-1.5 text-sm text-ink-3">
         <PlatformIcon />
         {classroom.organization}
       </p>
@@ -228,7 +224,7 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
             Sign in to join
           </a>
         ) : loaderData.impersonating ? (
-          <p className="text-sm text-gray-500 dark:text-gray-400">
+          <p className="text-sm text-ink-3">
             You are viewing as someone else, so you cannot join from here.
           </p>
         ) : loaderData.needsConnect ||
@@ -266,7 +262,7 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
         </InlineNotice>
       )}
 
-      <p className="mt-6 text-xs text-gray-500 dark:text-gray-400">
+      <p className="mt-6 text-xs text-ink-3">
         {classroom.provider === 'GITLAB'
           ? 'Your Gitlab repositories are created as soon as you join.'
           : 'After joining, Github asks you to accept the class organization. Accept it there and come back.'}
@@ -276,8 +272,8 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
 };
 
 const Shell = ({ children }: { children: React.ReactNode }) => (
-  <div className="flex min-h-screen items-center justify-center bg-lightGray p-4 dark:bg-neutral-950">
-    <div className="w-full max-w-sm rounded-2xl bg-white p-8 text-center ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
+  <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] p-4">
+    <div className="w-full max-w-sm rounded-2xl bg-panel p-8 text-center ring-1 ring-line">
       {children}
     </div>
   </div>
