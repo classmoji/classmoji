@@ -15,6 +15,7 @@ import UserThumbnailView from '~/components/features/profile/UserThumbnailView';
 import PageTitle from '~/components/ui/display/PageTitle';
 import GradeBadges from '~/components/features/grading/GradeBadges';
 import SubmissionGradeCell from '~/components/features/grading/SubmissionGradeCell';
+import RegradeAdjustedGrade from '~/components/features/grading/RegradeAdjustedGrade';
 import RegradeRequestedButton from '~/components/features/grading/RegradeRequestedButton';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import ResolveQuizRegradeModal from '~/components/features/regrade/ResolveQuizRegradeModal';
@@ -286,10 +287,26 @@ const RegradeRequestsTable = ({
         // Read-only badges for a student (their own request) or staff who
         // can't resolve here — no edit affordance, matching the mutate rule
         // the Actions column's own grader already enforces for this table.
+        // Same before/arrow/after treatment an approved regrade gets in the
+        // other two submissions tables (SubmissionGradeCell's own
+        // RegradeAdjustedGrade wrap below) — this is read-only history, not
+        // an editing affordance, so it belongs here too.
         if (!staffCanResolve) {
+          const badges = (
+            <GradeBadges grades={submission.grades} emojiMappings={emojiMappings ?? {}} />
+          );
           return (
             <div className="flex justify-center">
-              <GradeBadges grades={submission.grades} emojiMappings={emojiMappings ?? {}} />
+              {request.status === 'APPROVED' ? (
+                <RegradeAdjustedGrade
+                  previousGrade={request.previous_grade}
+                  currentEmojis={(submission.grades ?? []).map(g => g.emoji)}
+                >
+                  {badges}
+                </RegradeAdjustedGrade>
+              ) : (
+                badges
+              )}
             </div>
           );
         }
@@ -425,6 +442,7 @@ const RegradeRequestsTable = ({
         if (!staffCanResolve || !submission) return null;
         const name =
           request.student.name || request.student.login || submission.git_repo?.name || '';
+        const isResolved = request.status !== 'IN_REVIEW';
         return (
           <TableActionButtons>
             {/* The same shared drawer the per-assignment roster and the
@@ -432,8 +450,10 @@ const RegradeRequestsTable = ({
                 comment/reply and the before/after history all live there
                 now, not in this table's own columns; the Grade cell's own
                 caption stays off (showRegradeCaption={false} above) so this
-                is the one entry point, whether the request is still open or
-                already resolved. */}
+                is the one entry point. Once resolved, `open={false}` already
+                renders that same drawer read-only (RegradeRequestedButton's
+                own logic, unchanged) — only the trigger itself needs to stop
+                claiming there is still something to resolve. */}
             <RegradeRequestedButton
               submissionId={submission.id}
               open={request.status === 'IN_REVIEW'}
@@ -442,10 +462,10 @@ const RegradeRequestsTable = ({
               emojiMappings={emojiMappings ?? {}}
               trigger={open => (
                 <RowActionButton
-                  icon={IconGavel}
-                  label="Resolve"
+                  icon={isResolved ? IconEye : IconGavel}
+                  label={isResolved ? 'View' : 'Resolve'}
                   onClick={open}
-                  testId="regrade-repo-resolve"
+                  testId={isResolved ? 'regrade-repo-view' : 'regrade-repo-resolve'}
                 />
               )}
             />

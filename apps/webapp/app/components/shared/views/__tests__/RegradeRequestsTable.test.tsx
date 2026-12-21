@@ -331,6 +331,24 @@ describe('RegradeRequestsTable, staff', () => {
     expect(html.match(/data-submission-id="gra-1"/g)?.length).toBe(1);
   });
 
+  it('shows View, not Resolve, once a repo request is already resolved', () => {
+    const resolved = { ...repoRow(), status: 'APPROVED' as const };
+    const html = render([resolved], '/admin/cs1/regrade-requests', true, 'all');
+    const flat = text(html);
+
+    expect(flat).toContain('View');
+    // Not the "Resolve" action label — the Status column's own "Resolved"
+    // pill is expected and unrelated.
+    expect(flat).not.toMatch(/Resolve(?!d)/);
+    expect(html).not.toContain('data-testid="regrade-repo-resolve"');
+    expect(html).toContain('data-testid="regrade-repo-view"');
+    expect(html).toContain('tabler-icon-eye');
+    expect(html).not.toContain('tabler-icon-gavel');
+    // Reopens the same shared drawer, read-only (open=false for a resolved request).
+    expect(html).toContain('data-submission-id="gra-1"');
+    expect(html).toContain('data-open="false"');
+  });
+
   it('shows the editable grader on an ungraded repo row', () => {
     const html = render(
       [{ ...repoRow(), git_repo_assignment: { ...repoRow().git_repo_assignment!, grades: [] } }],
@@ -377,6 +395,34 @@ describe('RegradeRequestsTable, student', () => {
     );
     expect(text(html)).toContain('Ari Patel · Thu Oct 15');
     expect(text(html)).toContain('The deadline was firm.');
+  });
+
+  it("shows the prior grade and amber arrow for an approved repo request, like a submissions table", () => {
+    const approved = {
+      ...repoRow(),
+      status: 'APPROVED' as const,
+      previous_grade: ['score-60'],
+      git_repo_assignment: {
+        ...repoRow().git_repo_assignment!,
+        grades: [{ id: 'g-2', emoji: 'score-90' }],
+      },
+    };
+    const html = render([approved], '/student/cs1/regrade-requests');
+    // The prior grade (dimmed), the amber arrow, then the new one — the same
+    // RegradeAdjustedGrade treatment SubmissionGradeCell gives staff, now on
+    // the student's own read-only badges too.
+    expect(html).toContain('data-emoji="score-60"');
+    expect(html).toContain('data-emoji="score-90"');
+    expect(html).toContain('text-amber-ink');
+
+    // An unchanged or still-open request shows no arrow.
+    const unchanged = {
+      ...repoRow(),
+      status: 'APPROVED' as const,
+      previous_grade: ['score-60'],
+    };
+    expect(render([unchanged], '/student/cs1/regrade-requests')).not.toContain('text-amber-ink');
+    expect(render([repoRow()], '/student/cs1/regrade-requests')).not.toContain('text-amber-ink');
   });
 
   it('names no one on a request resolved before the resolver was recorded', () => {
