@@ -17,6 +17,7 @@ import {
   makeHarness,
   ROLE,
   RUN,
+  TEST_USER,
   WEBAPP,
   type FakeInstall,
   type FakePlatform,
@@ -137,6 +138,249 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       expect(noticeOf((await h.login(new Jar(), offInstall)).response)).toBe(
         '/lti/notice?reason=not_set_up'
       );
+    });
+  });
+
+  describe('the login step: the page that initiates it', () => {
+    const SCHOOL = 'https://school-a.instructure.com';
+    let canvas: FakePlatform;
+    let canvasInstall: FakeInstall;
+    let coursera: FakeInstall;
+
+    beforeAll(async () => {
+      canvas = await h.createPlatform({
+        kind: 'canvas',
+        multiTenant: true,
+        apiOrigin: 'https://*.instructure.com',
+      });
+      canvasInstall = await h.createInstall(canvas, {
+        registeredBy: owner.id,
+        tenant: 'school-a.instructure.com',
+      });
+      coursera = await h.createInstall(await h.createPlatform({ kind: 'coursera' }), {
+        registeredBy: owner.id,
+      });
+    });
+
+    /** A login initiation as a browser sends it: a GET link, or a form POST with its `Origin`. */
+    function initiate(
+      target: FakeInstall,
+      how: { method: 'GET' } | { method: 'POST'; origin?: string | null }
+    ) {
+      const params = new URLSearchParams({
+        iss: target.platform.issuer,
+        login_hint: 'the-hint',
+        lti_message_hint: 'the-message-hint',
+        client_id: target.clientId,
+      });
+      if (how.method === 'GET') {
+        return handlers.handleLtiLogin(new Request(`${WEBAPP}/lti/login?${params}`));
+      }
+      const headers: Record<string, string> = {
+        'content-type': 'application/x-www-form-urlencoded',
+      };
+      if (how.origin != null) headers.origin = how.origin;
+      return handlers.handleLtiLogin(
+        new Request(`${WEBAPP}/lti/login`, { method: 'POST', headers, body: params.toString() })
+      );
+    }
+
+    /** Sent on to the platform's auth URL with a login state cookie. */
+    const startsLogin = (response: Response) =>
+      response.status === 302 &&
+      new URL(response.headers.get('location')!).pathname === '/auth' &&
+      response.headers.getSetCookie().some(c => c.startsWith('classmoji.lti_state.'));
+
+    /** Refused with the generic notice, before any state cookie. */
+    function expectRefused(response: Response) {
+      expect(response.status).toBe(303);
+      expect(noticeOf(response)).toBe('/lti/notice?reason=refused');
+      expect(response.headers.getSetCookie()).toEqual([]);
+    }
+
+    it('takes a POST from the pinned Canvas tenant and from Coursera, framed or not', async () => {
+      const framed = await handlers.handleLtiLogin(
+        new Request(`${WEBAPP}/lti/login`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            origin: SCHOOL,
+            'sec-fetch-dest': 'iframe',
+          },
+          body: new URLSearchParams({
+            iss: canvas.issuer,
+            login_hint: 'h',
+            client_id: canvasInstall.clientId,
+          }).toString(),
+        })
+      );
+      expect(startsLogin(framed)).toBe(true);
+      expect(startsLogin(await initiate(canvasInstall, { method: 'POST', origin: SCHOOL }))).toBe(
+        true
+      );
+      expect(
+        startsLogin(
+          await initiate(coursera, { method: 'POST', origin: 'https://www.coursera.org' })
+        )
+      ).toBe(true);
+    });
+
+    it.each([
+      ['a GET link', { method: 'GET' as const }],
+      [
+        'a POST from another site',
+        { method: 'POST' as const, origin: 'https://elsewhere.example' },
+      ],
+      ['a POST with a null origin', { method: 'POST' as const, origin: 'null' }],
+      ['a POST with no origin', { method: 'POST' as const, origin: null }],
+      [
+        'a POST from another Canvas tenant',
+        { method: 'POST' as const, origin: 'https://school-b.instructure.com' },
+      ],
+      ['a POST naming a path', { method: 'POST' as const, origin: `${SCHOOL}/courses/1` }],
+      ['a POST over http', { method: 'POST' as const, origin: 'http://school-a.instructure.com' }],
+    ])('refuses, for Canvas, %s', async (_label, how) => {
+      expectRefused(await initiate(canvasInstall, how));
+    });
+
+    it.each([
+      ['a GET link', { method: 'GET' as const }],
+      [
+        'a POST from another site',
+        { method: 'POST' as const, origin: 'https://elsewhere.example' },
+      ],
+      ['a POST with no origin', { method: 'POST' as const, origin: null }],
+      [
+        'a POST from its plugin host',
+        { method: 'POST' as const, origin: 'https://d10o6em2qtnr4q.cloudfront.net' },
+      ],
+    ])('refuses, for Coursera, %s', async (_label, how) => {
+      expectRefused(await initiate(coursera, how));
+    });
+
+    it('takes, for Coursera, a POST with Origin null unconfirmed (ltiConfirm.integration.test.ts)', async () => {
+      expect(startsLogin(await initiate(coursera, { method: 'POST', origin: 'null' }))).toBe(true);
+    });
+
+    it('logs the refusal under its own code, with no hint', async () => {
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      try {
+        await initiate(canvasInstall, { method: 'POST', origin: 'https://elsewhere.example' });
+        const lines = info.mock.calls.map(call => call.join(' '));
+        expect(lines).toContain('[lti] launch refused: initiation_origin');
+        expect(lines.join('\n')).not.toMatch(/the-hint|the-message-hint/);
+      } finally {
+        info.mockRestore();
+      }
+    });
+
+    it('takes a GET, or a POST from anywhere, for another platform kind', async () => {
+      expect(startsLogin(await initiate(install, { method: 'GET' }))).toBe(true);
+      expect(
+        startsLogin(
+          await initiate(install, { method: 'POST', origin: 'https://elsewhere.example' })
+        )
+      ).toBe(true);
+      expect(startsLogin(await initiate(install, { method: 'POST', origin: null }))).toBe(true);
+    });
+
+    it('takes, for a Canvas client awaiting its proof launch, the address its owner registered, exactly', async () => {
+      // A school on its own address, on the hosted platform's pattern.
+      const vanity = await h.createInstall(canvas, {
+        registeredBy: owner.id,
+        proven: false,
+        canvasHost: 'canvas.school.example',
+      });
+      expect(
+        startsLogin(
+          await initiate(vanity, { method: 'POST', origin: 'https://canvas.school.example' })
+        )
+      ).toBe(true);
+      for (const origin of [
+        // A host the platform's pattern covers is not the address registered.
+        'https://new-school.instructure.com',
+        'https://elsewhere.example',
+        'https://canvas.school.example:8443',
+        'https://sub.canvas.school.example',
+        'http://canvas.school.example',
+        'null',
+      ]) {
+        expectRefused(await initiate(vanity, { method: 'POST', origin }));
+      }
+      expectRefused(await initiate(vanity, { method: 'GET' }));
+
+      // A pending install registered with no address takes no initiation at all.
+      const none = await h.createInstall(canvas, {
+        registeredBy: owner.id,
+        proven: false,
+        canvasHost: null,
+      });
+      expectRefused(
+        await initiate(none, { method: 'POST', origin: 'https://school.instructure.com' })
+      );
+
+      // A single-tenant Canvas: its registered address too.
+      const fixed = await h.createPlatform({
+        kind: 'canvas',
+        apiOrigin: 'https://canvas.school.example',
+      });
+      const fixedAwaiting = await h.createInstall(fixed, {
+        registeredBy: owner.id,
+        proven: false,
+        canvasHost: 'canvas.school.example',
+      });
+      expect(
+        startsLogin(
+          await initiate(fixedAwaiting, { method: 'POST', origin: 'https://canvas.school.example' })
+        )
+      ).toBe(true);
+      expectRefused(
+        await initiate(fixedAwaiting, { method: 'POST', origin: 'https://other.school.example' })
+      );
+    });
+
+    it('keeps a Canvas client with a pinned tenant to that tenant while another deployment awaits its proof', async () => {
+      const pending = await h.createInstall(canvas, {
+        registeredBy: owner.id,
+        clientId: canvasInstall.clientId,
+        proven: false,
+        canvasHost: 'school-b.instructure.com',
+      });
+      expectRefused(
+        await initiate(pending, { method: 'POST', origin: 'https://school-b.instructure.com' })
+      );
+      expect(startsLogin(await initiate(pending, { method: 'POST', origin: SCHOOL }))).toBe(true);
+    });
+  });
+
+  describe('the launch step: a Canvas token and its login_hint', () => {
+    let canvasInstall: FakeInstall;
+
+    beforeAll(async () => {
+      const canvas = await h.createPlatform({ kind: 'canvas' });
+      canvasInstall = await h.createInstall(canvas, { registeredBy: owner.id });
+      await h.createLink(canvasInstall, classroom.id, { courseKey: 'course-1', boundBy: owner.id });
+    });
+
+    // Canvas sends a merged user's past id as the login_hint and their
+    // current one in the token.
+    it.each([
+      ['its LTI 1.1 user id is the login_hint', { legacyUserId: 'hint', lti1p1UserId: 'hint' }],
+      [
+        'its LTI 1.1 user id differs from the login_hint (a merged user)',
+        { legacyUserId: 'current-id', lti1p1UserId: 'current-id' },
+      ],
+      ['it carries no LTI 1.1 user id', {}],
+      [
+        'Student View: the Test Student',
+        { legacyUserId: 'hint', roles: [ROLE('Learner'), TEST_USER] },
+      ],
+    ])('lets a launch through when %s', async (_label, options) => {
+      const jar = new Jar();
+      const { state, nonce } = await h.login(jar, canvasInstall);
+      const response = await h.post(jar, state, await h.idToken(canvasInstall, nonce, options));
+      expect(leadsToContinue(response)).toBe(true);
+      expect(await db.ltiUsedNonce.count({ where: { nonce } })).toBe(1);
     });
   });
 

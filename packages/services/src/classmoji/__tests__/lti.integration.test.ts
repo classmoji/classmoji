@@ -936,6 +936,278 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
     });
   });
 
+  describe('a Canvas install’s registered address', () => {
+    let canvasId = '';
+    beforeAll(async () => {
+      canvasId = (
+        await lti.createPlatform(
+          platformInput({
+            name: `Hosted Canvas ${suite}`,
+            issuer: `https://hosted-${suite}.example.com`,
+            multi_tenant: true,
+            api_origin: `https://*.hosted-${suite}.example.com`,
+            kind: 'canvas',
+          })
+        )
+      ).id;
+    });
+    afterAll(async () => {
+      await db.ltiInstall.deleteMany({ where: { platform_id: canvasId } });
+      await db.ltiPlatform.deleteMany({ where: { id: canvasId } });
+    });
+
+    const registerCanvas = (canvasHost: string | null | undefined, clientId = 'c-host') =>
+      lti.registerInstall(
+        {
+          platformId: canvasId,
+          clientId,
+          deploymentId: 'd-host',
+          canvasHost,
+          userId: ids.ownerB,
+          ip: null,
+        },
+        { actor: null, classroomId: ids.classX }
+      );
+
+    it.each([
+      ['canvas.school.edu', 'canvas.school.edu'],
+      ['  Canvas.School.EDU  ', 'canvas.school.edu'],
+      ['https://canvas.school.edu', 'canvas.school.edu'],
+      ['https://canvas.school.edu/', 'canvas.school.edu'],
+      ['school.instructure.com', 'school.instructure.com'],
+    ])('normalises %j to %j', (typed, host) => {
+      expect(lti.normalizeCanvasHost(typed)).toBe(host);
+    });
+
+    it.each([
+      'http://canvas.school.edu',
+      'https://canvas.school.edu/courses/1',
+      'canvas.school.edu/courses',
+      'canvas.school.edu:8443',
+      'https://canvas.school.edu?x=1',
+      'user@canvas.school.edu',
+      'canvas',
+      'localhost',
+      '10.0.0.1',
+      'canvas.school.123',
+      'canvas school.edu',
+      '-canvas.school.edu',
+      `${'a'.repeat(250)}.edu`,
+      '*.instructure.com',
+    ])('refuses %j', typed => {
+      expect(lti.normalizeCanvasHost(typed)).toBeNull();
+    });
+
+    it('needs a valid address for a Canvas platform, and none for another kind', async () => {
+      await expect(registerCanvas(undefined)).rejects.toMatchObject({
+        code: 'canvas_host_required',
+      });
+      await expect(registerCanvas('   ')).rejects.toMatchObject({ code: 'canvas_host_required' });
+      await expect(registerCanvas('canvas.school.edu/courses/1')).rejects.toMatchObject({
+        code: 'canvas_host_invalid',
+      });
+      await expect(
+        lti.registerInstall(
+          {
+            platformId: ids.platform,
+            clientId: 'not-canvas',
+            deploymentId: 'd',
+            canvasHost: 'canvas.school.edu',
+            userId: ids.ownerB,
+            ip: null,
+          },
+          { actor: null, classroomId: ids.classX }
+        )
+      ).rejects.toMatchObject({ code: 'canvas_host_not_canvas' });
+      expect(await db.ltiInstall.count({ where: { platform_id: canvasId } })).toBe(0);
+    });
+
+    it('stores the normalised address, records only that one was given, and never changes it in place', async () => {
+      const actor = { userId: ids.ownerB, role: 'OWNER' as const, tool: 'test:register' };
+      const made = await lti.registerInstall(
+        {
+          platformId: canvasId,
+          clientId: 'c-host',
+          deploymentId: 'd-host',
+          canvasHost: 'HTTPS://Canvas.School.edu/',
+          userId: ids.ownerB,
+          ip: null,
+        },
+        { actor, classroomId: ids.classX }
+      );
+      expect(made).toMatchObject({ created: true, audit: { written: 1 } });
+      expect(made.install.canvas_host).toBe('canvas.school.edu');
+      const rows = await db.auditLog.findMany({
+        where: { resource_id: made.install.id, action: 'CREATE' },
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].data).toMatchObject({ tool: 'test:register', canvas_host_set: true });
+      expect(JSON.stringify(rows[0].data)).not.toContain('school');
+      // The same registration again answers the same row; another address is refused.
+      expect(await registerCanvas('canvas.school.edu')).toMatchObject({ created: false });
+      await expect(registerCanvas('other.school.edu')).rejects.toMatchObject({
+        code: 'canvas_host_differs',
+      });
+      const still = await db.ltiInstall.findUniqueOrThrow({ where: { id: made.install.id } });
+      expect(still.canvas_host).toBe('canvas.school.edu');
+    });
+
+    // MUTATION: drop the address check on the racing path → the loser gets the winner's row.
+    it('refuses another address on the racing path too', async () => {
+      const racer = await db.user.create({
+        data: { name: 'racer', email: `racer-${suite}@example.test` },
+      });
+      const register = (canvasHost: string, registry: typeof db = db) =>
+        lti.registerInstall(
+          {
+            platformId: canvasId,
+            clientId: 'c-race',
+            deploymentId: 'd-race',
+            canvasHost,
+            userId: racer.id,
+            ip: null,
+          },
+          { actor: null, classroomId: ids.classX },
+          registry
+        );
+      try {
+        const won = await register('canvas.race.edu');
+        // The loser read no row of its own, then lost the insert to the winner.
+        let hidden = false;
+        const installs = new Proxy(db.ltiInstall, {
+          get(target, prop) {
+            const value = Reflect.get(target, prop);
+            if (prop !== 'findFirst') {
+              return typeof value === 'function' ? value.bind(target) : value;
+            }
+            return async (args: { where?: { registered_by?: string } }) => {
+              if (!hidden && args?.where?.registered_by) {
+                hidden = true;
+                return null;
+              }
+              return target.findFirst(args as never);
+            };
+          },
+        });
+        const raced = new Proxy(db, {
+          get: (target, prop) => (prop === 'ltiInstall' ? installs : Reflect.get(target, prop)),
+        });
+        await expect(register('other.race.edu', raced as typeof db)).rejects.toMatchObject({
+          code: 'canvas_host_differs',
+        });
+        expect(hidden).toBe(true);
+        expect(
+          (await db.ltiInstall.findUniqueOrThrow({ where: { id: won.install.id } })).canvas_host
+        ).toBe('canvas.race.edu');
+      } finally {
+        await db.ltiInstall.deleteMany({ where: { registered_by: racer.id } });
+        await db.user.delete({ where: { id: racer.id } });
+      }
+    });
+
+    it.each([
+      ['registered with no address', { canvas_host: null }, 'canvas_host_unset'],
+      [
+        'turned off by a platform admin',
+        { canvas_host: 'old.school.edu', disabled_at: new Date() },
+        'canvas_host_turned_off',
+      ],
+      [
+        'turned off, with no address',
+        { canvas_host: null, disabled_at: new Date() },
+        'canvas_host_turned_off',
+      ],
+    ])('gives the owner a step they can take for an install %s', async (_label, row, code) => {
+      const clientId = `c-step-${code}-${row.canvas_host ?? 'none'}`;
+      await db.ltiInstall.create({
+        data: {
+          platform_id: canvasId,
+          client_id: clientId,
+          deployment_id: 'd-host',
+          registered_by: ids.ownerB,
+          ...row,
+        },
+      });
+      await expect(registerCanvas('canvas.school.edu', clientId)).rejects.toMatchObject({ code });
+    });
+
+    it('uses the registered address for the API origin on a Canvas platform only', () => {
+      const pattern = 'https://*.instructure.com';
+      const install = { canvas_host: 'canvas.school.edu' };
+      expect(
+        lti.provenApiOrigin(
+          { api_origin: pattern, kind: 'canvas' },
+          install,
+          'school.instructure.com'
+        )
+      ).toBe('https://canvas.school.edu');
+      expect(
+        lti.provenApiOrigin(
+          { api_origin: pattern, kind: 'other' },
+          install,
+          'school.instructure.com'
+        )
+      ).toBe('https://school.instructure.com');
+      expect(lti.provenApiOrigin({ api_origin: pattern, kind: 'other' }, install, null)).toBeNull();
+    });
+
+    it('marks, for its owner, a Canvas install waiting for its first launch with no address', async () => {
+      const row = (client_id: string, extra: Record<string, unknown>) =>
+        db.ltiInstall.create({
+          data: {
+            platform_id: canvasId,
+            client_id,
+            deployment_id: 'd-mark',
+            registered_by: ids.ownerA,
+            ...extra,
+          },
+        });
+      const none = await row('c-mark-none', { canvas_host: null });
+      const typed = await row('c-mark-typed', { canvas_host: 'canvas.mark.edu' });
+      const off = await row('c-mark-off', { canvas_host: null, disabled_at: new Date() });
+      const view = await lti.connectionsForOwner({ userId: ids.ownerA, classroomId: ids.classX });
+      const flag = (id: string) => view.installs.find(i => i.id === id)?.needs_canvas_host;
+      expect(flag(none.id)).toBe(true);
+      expect(flag(typed.id)).toBe(false);
+      expect(flag(off.id)).toBe(false);
+      // Rows of other platform kinds are never marked.
+      expect(
+        view.installs.filter(i => i.platform.kind !== 'canvas').every(i => !i.needs_canvas_host)
+      ).toBe(true);
+    });
+
+    it('keeps a proven install on its registered address as its API origin across a platform edit', async () => {
+      const proven = await db.ltiInstall.create({
+        data: {
+          platform_id: canvasId,
+          client_id: 'c-vanity',
+          deployment_id: 'd-vanity',
+          registered_by: ids.ownerA,
+          canvas_host: 'canvas.vanity.edu',
+          proven_at: new Date(),
+          tenant: 'canvas.vanity.edu',
+          api_origin: 'https://canvas.vanity.edu',
+          proof_launch: { host: 'canvas.vanity.edu' },
+        },
+      });
+      await lti.updatePlatform(
+        canvasId,
+        platformInput({
+          name: `Hosted Canvas ${suite}`,
+          issuer: `https://hosted-${suite}.example.com`,
+          multi_tenant: true,
+          api_origin: `https://*.hosted-${suite}.example.com`,
+          kind: 'canvas',
+          token_url: `https://hosted-${suite}.example.com/t2`,
+        })
+      );
+      expect(await db.ltiInstall.findUniqueOrThrow({ where: { id: proven.id } })).toMatchObject({
+        api_origin: 'https://canvas.vanity.edu',
+        token_url: `https://hosted-${suite}.example.com/t2`,
+      });
+    });
+  });
+
   describe('course links', () => {
     let install: string;
     const link = (
@@ -961,6 +1233,96 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       });
       await db.ltiInstall.update({ where: { id: row.id }, data: { approved_at: null } });
       install = row.id;
+    });
+
+    /** Runs `hold` in a transaction kept open until the returned release is called. */
+    const heldOpen = (
+      hold: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<unknown>
+    ) => {
+      let release!: () => void;
+      const released = new Promise<void>(resolve => (release = resolve));
+      let ready!: () => void;
+      const held = new Promise<void>(resolve => (ready = resolve));
+      const done = db.$transaction(
+        async tx => {
+          await hold(tx);
+          ready();
+          await released;
+        },
+        { timeout: 20_000 }
+      );
+      return { held, release, done };
+    };
+    const settledLater = async <T>(work: Promise<T>) => {
+      const outcome = work.then(
+        value => ({ value }),
+        (error: { code?: string }) => ({ code: error.code })
+      );
+      // Still waiting on the held rows after a moment.
+      const early = await Promise.race([
+        outcome,
+        new Promise(resolve => setTimeout(() => resolve('waiting'), 300)),
+      ]);
+      return { early, outcome };
+    };
+
+    // MUTATION: check the install and its platform outside the approval's
+    // transaction → the approval goes through under the switched-off platform.
+    it('an approval waits for a platform edit in flight and reads it', async () => {
+      const spare = await db.ltiInstall.create({
+        data: {
+          platform_id: ids.platform,
+          client_id: `race-${suite}`,
+          deployment_id: `race-${suite}`,
+          registered_by: ids.ownerB,
+          proven_at: new Date(),
+        },
+      });
+      try {
+        const edit = heldOpen(async tx => {
+          await tx.$queryRaw`SELECT id FROM lti_platforms WHERE id = ${ids.platform} FOR UPDATE`;
+          await tx.ltiPlatform.update({
+            where: { id: ids.platform },
+            data: { disabled_at: new Date() },
+          });
+        });
+        await edit.held;
+        const { early, outcome } = await settledLater(lti.approveInstall(spare.id, ids.admin));
+        expect(early).toBe('waiting');
+        edit.release();
+        await edit.done;
+        expect(await outcome).toEqual({ code: 'platform_disabled' });
+        expect(
+          (await db.ltiInstall.findUniqueOrThrow({ where: { id: spare.id } })).approved_at
+        ).toBeNull();
+      } finally {
+        await db.ltiPlatform.update({ where: { id: ids.platform }, data: { disabled_at: null } });
+        await db.ltiInstall.delete({ where: { id: spare.id } });
+      }
+    });
+
+    // MUTATION: check approved_at outside the reject's transaction → an
+    // approval committing meanwhile is deleted as a pending link.
+    it('a reject waits for an approval in flight and refuses the approved link', async () => {
+      const l = await link(ids.classY, 'course-race');
+      try {
+        const approval = heldOpen(async tx => {
+          await tx.$queryRaw`SELECT id FROM lti_course_links WHERE id = ${l.id} FOR UPDATE`;
+          await tx.ltiCourseLink.update({
+            where: { id: l.id },
+            data: { approved_at: new Date() },
+          });
+        });
+        await approval.held;
+        const { early, outcome } = await settledLater(lti.rejectCourseLink(l.id));
+        expect(early).toBe('waiting');
+        approval.release();
+        await approval.done;
+        expect(await outcome).toEqual({ code: 'already_approved' });
+        expect(await db.ltiCourseLink.count({ where: { id: l.id } })).toBe(1);
+      } finally {
+        await db.ltiCourseLink.deleteMany({ where: { id: l.id } });
+      }
     });
 
     it('refuses approval while the install is not approved', async () => {
@@ -1101,6 +1463,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       const x = await db.ltiCourseLink.findFirstOrThrow({ where: { classroom_id: ids.classX } });
       const seen = await lti.connectionsForOwner({ userId: ids.ownerB, classroomId: ids.classY });
       expect(seen.courseLinks.map(l => l.id)).not.toContain(x.id);
+      expect(seen.permissions).toBe(lti.LTI_PERMISSIONS);
       await expect(
         lti.setCourseLinkEmbedded({
           linkId: x.id,
@@ -1324,16 +1687,48 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
 
   describe('the owner’s gate', () => {
     const open = { status: 'ACTIVE', is_archived: false, is_example: false };
+    const accepted = { has_accepted_invite: true };
     it('is for platform admins only while the flag is on', () => {
-      expect(lti.ltiSetupRefusal(ids.admin, open)).toBeNull();
-      expect(lti.ltiSetupRefusal(ids.ownerA, open)).toBe('not_available');
+      expect(lti.ltiSetupRefusal(ids.admin, open, accepted)).toBeNull();
+      expect(lti.ltiSetupRefusal(ids.ownerA, open, accepted)).toBe('not_available');
+    });
+    it('is for an accepted owner only', () => {
+      expect(lti.ltiSetupRefusal(ids.admin, open, { has_accepted_invite: false })).toBe(
+        'not_accepted'
+      );
+      expect(lti.ltiSetupRefusal(ids.admin, open, null)).toBe('not_accepted');
     });
     it.each([
       [{ ...open, status: 'LOCKED' }],
       [{ ...open, is_archived: true }],
       [{ ...open, is_example: true }],
     ])('refuses a classroom that is not open: %o', classroom => {
-      expect(lti.ltiSetupRefusal(ids.admin, classroom)).toBe('classroom_not_open');
+      expect(lti.ltiSetupRefusal(ids.admin, classroom, accepted)).toBe('classroom_not_open');
+    });
+  });
+
+  describe('rate counters', () => {
+    it('a hit over the limit is not counted, so a released hit leaves room for the next', async () => {
+      const launch = await import('../ltiLaunch.service.ts');
+      const key = `counter-${Date.now()}-${Math.random()}`;
+      // One window throughout: the middle of the current minute.
+      const minute = Date.now() - (Date.now() % 60_000);
+      const now = vi.spyOn(Date, 'now').mockReturnValue(minute + 30_000);
+      // course_sync_request allows one a minute: A is let through, B is over.
+      const a = await launch.countHit('course_sync_request', key);
+      const b = await launch.countHit('course_sync_request', key);
+      expect([a.within, b.within]).toEqual([true, false]);
+      const stored = await db.ltiCounter.findFirst({
+        where: { kind: 'course_sync_request', key },
+        select: { count: true },
+      });
+      expect(stored?.count).toBe(1);
+      // A's start failed: its hit is taken back, and the next request goes through.
+      await launch.releaseLimit('course_sync_request', key, a.windowStart);
+      const c = await launch.countHit('course_sync_request', key);
+      expect(c.within).toBe(true);
+      now.mockRestore();
+      await db.ltiCounter.deleteMany({ where: { kind: 'course_sync_request', key } });
     });
   });
 });

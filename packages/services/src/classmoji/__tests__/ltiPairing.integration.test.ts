@@ -4,7 +4,7 @@
  *   - the OWNER's undo in X clears X's pairing (user cleared, `undone_at`
  *     set), deletes that key's and user's course identities and grade targets
  *     on X, ends X's confined sessions (session epoch bumped), keeps the key's
- *     `lti-linked` Account and its block rows, and leaves Y's rows, sessions
+ *     `lti-linked` Account, and leaves Y's rows, sessions
  *     and the membership as they were; recorded once, with counts and no key;
  *   - refused: a launch-only account's pairing, a user with no pairing (an
  *     unknown id and a launch-only account not paired there alike), a
@@ -12,9 +12,11 @@
  *   - "Undo and remove" writes the removal block with no key row and starts
  *     the removal run, answering `timed_out` when the trigger does not answer
  *     in time;
- *   - no undo and no report lifts a removal's block: a removed student's
- *     report, the OWNER's undo of a former student and an admin's undo leave
- *     the block rows, and the student stays blocked;
+ *   - no undo and no report lifts a removal's block on the student: a
+ *     removed student's report leaves every block row; the OWNER's undo of a
+ *     former student and an admin's undo leave the student's own row and
+ *     delete the key's row written for them (recorded as
+ *     `key_blocks_cleared`), so the key is no longer blocked;
  *   - a platform admin's undo covers every classroom, deletes the Account,
  *     and writes its platform row in the same transaction;
  *   - the learner's report unlinks that classroom only, deletes the Account
@@ -272,7 +274,7 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
     sessions: 1,
     membership: 1,
   };
-  // The key's block row stays: only the OWNER's lift paths end a block.
+  // A learner's report keeps the key's block row: only the OWNER's lift paths end a block.
   const cleared = {
     paired: false,
     undone: true,
@@ -282,6 +284,8 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
     sessions: 0,
     membership: 1,
   };
+  // An undo also clears the key's block rows written for the user it unlinks.
+  const undone = { ...cleared, blocks: 0 };
   const epoch = async (userId: string) =>
     (await db.user.findUniqueOrThrow({ where: { id: userId }, select: { session_epoch: true } }))
       .session_epoch;
@@ -306,7 +310,7 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
         actor: ownerActor,
       });
       expect(result).toMatchObject({ keys: 1, endedSessions: 1, removal: null });
-      expect(await rowsIn(ids.classX, userId, key)).toEqual(cleared);
+      expect(await rowsIn(ids.classX, userId, key)).toEqual(undone);
       expect(await rowsIn(ids.classY, userId, key)).toEqual(intact);
       expect(await epoch(userId)).toBe(before + 1);
       expect(await linkedAccount(key)).toEqual({ user_id: userId });
@@ -326,6 +330,7 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
             grade_targets: 1,
             ended_sessions: 1,
             removed: false,
+            key_blocks_cleared: 1,
           }),
         },
       ]);
@@ -412,17 +417,16 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
         remove: true,
       });
       expect(result.removal).toEqual({ runId: 'run-1' });
-      // The removal's row names the user and no key; the key's earlier row stays.
+      expect(result.blocked).toBe(true);
+      // The removal's row names the user and no key; the key's earlier row went with the pairing.
       expect(
         await db.ltiLaunchBlock.findMany({
           where: { classroom_id: ids.classX, written_for: userId },
           select: { user_id: true, user_key: true },
           orderBy: { created_at: 'asc' },
         })
-      ).toEqual([
-        { user_id: null, user_key: key },
-        { user_id: userId, user_key: null },
-      ]);
+      ).toEqual([{ user_id: userId, user_key: null }]);
+      expect(await ltiBlock.isBlocked(db, { classroomId: ids.classX, userKey: key })).toBe(false);
       expect(trigger).toHaveBeenCalledTimes(1);
       const [taskId, body, options] = trigger.mock.calls[0] as unknown as [
         string,
@@ -454,6 +458,56 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
         pairing.undoPairing({ classroomId: ids.classX, userId, actor: ownerActor, remove: true })
       ).rejects.toMatchObject({ code: 'not_a_student' });
       expect((await rowsIn(ids.classX, userId, key)).paired).toBe(true);
+      expect(trigger).not.toHaveBeenCalled();
+    });
+
+    it('undo and remove takes only the STUDENT row of someone also on the teaching team; the block waits on their role', async () => {
+      const { userId, key } = await seedLinked();
+      await db.classroomMembership.create({
+        data: {
+          classroom_id: ids.classX,
+          user_id: userId,
+          role: 'ASSISTANT',
+          has_accepted_invite: true,
+        },
+      });
+      const result = await pairing.undoPairing({
+        classroomId: ids.classX,
+        userId,
+        actor: ownerActor,
+        remove: true,
+      });
+      expect(result).toMatchObject({ removal: { runId: 'run-1' }, blocked: true, staff: true });
+      expect((await rowsIn(ids.classX, userId, key)).paired).toBe(false);
+      // Written, with no effect while the staff row stays.
+      expect(
+        await db.ltiLaunchBlock.count({ where: { classroom_id: ids.classX, user_id: userId } })
+      ).toBe(1);
+      expect(await ltiBlock.isBlocked(db, { classroomId: ids.classX, userId })).toBe(false);
+      // The run removes the STUDENT row only.
+      expect(trigger).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(trigger.mock.calls[0])).toContain('"role":"STUDENT"');
+      expect(
+        await db.classroomMembership.count({
+          where: { classroom_id: ids.classX, user_id: userId, role: 'ASSISTANT' },
+        })
+      ).toBe(1);
+    });
+
+    it('refuses undo and remove for the owner’s student view, changing nothing', async () => {
+      const { userId, key } = await seedLinked();
+      await db.classroomMembership.updateMany({
+        where: { classroom_id: ids.classX, user_id: userId, role: 'STUDENT' },
+        data: { is_test_student: true },
+      });
+      await expect(
+        pairing.undoPairing({ classroomId: ids.classX, userId, actor: ownerActor, remove: true })
+      ).rejects.toMatchObject({
+        code: 'not_removable',
+        message: expect.stringMatching(/student view/),
+      });
+      expect((await rowsIn(ids.classX, userId, key)).paired).toBe(true);
+      expect(await ltiBlock.isBlocked(db, { classroomId: ids.classX, userId })).toBe(false);
       expect(trigger).not.toHaveBeenCalled();
     });
 
@@ -500,7 +554,7 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
     });
   });
 
-  describe("a removal's block outlives every undo and report", () => {
+  describe("a removal's block outlives every undo and report; an undo frees the key", () => {
     /** U removed from X: the removal's block (user and key rows), the membership gone. */
     async function seedRemoved() {
       const seeded = await seedLinked();
@@ -555,7 +609,15 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
       await stillBlocked(userId, key);
     });
 
-    it("the OWNER's undo of a former student ends the pairing and leaves the block", async () => {
+    /** The student's own row stays; the key's row written for them went with the pairing. */
+    const userBlockedKeyFreed = async (userId: string, key: string) => {
+      expect(await blockRows(userId)).toBe(1);
+      expect(await ltiBlock.isBlocked(db, { classroomId: ids.classX, userId })).toBe(true);
+      expect(await ltiBlock.isBlocked(db, { classroomId: ids.classX, userKey: key })).toBe(false);
+    };
+
+    // MUTATION: drop `clearKeyBlocks` from the OWNER's undo → the key stays blocked; this fails.
+    it("the OWNER's undo of a former student ends the pairing, keeps the student's block and frees the key", async () => {
       const { userId, key } = await seedRemoved();
       const result = await pairing.undoPairing({
         classroomId: ids.classX,
@@ -564,13 +626,47 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
       });
       expect(result.keys).toBe(1);
       expect((await rowsIn(ids.classX, userId, key)).paired).toBe(false);
-      await stillBlocked(userId, key);
+      await userBlockedKeyFreed(userId, key);
+      expect((await pairingRows(ids.classX, userId))[0]!.data).toMatchObject({
+        key_blocks_cleared: 1,
+      });
     });
 
-    it("a platform admin's undo leaves the block", async () => {
+    // MUTATION: drop `written_for` from the undo's key-row delete → the other row goes; this fails.
+    it("the undo leaves a key row written for someone else, and says it cleared only the user's", async () => {
+      const { userId, key } = await seedRemoved();
+      const other = await db.user.create({
+        data: { name: 'other', email: email(`other-${userId}`), emailVerified: true },
+      });
+      const otherRow = await db.ltiLaunchBlock.create({
+        data: { classroom_id: ids.classX, user_key: key, written_for: other.id },
+      });
+      await pairing.undoPairing({ classroomId: ids.classX, userId, actor: ownerActor });
+      expect(await db.ltiLaunchBlock.findUnique({ where: { id: otherRow.id } })).not.toBeNull();
+      expect(
+        await db.ltiLaunchBlock.count({
+          where: { classroom_id: ids.classX, user_key: key, written_for: userId },
+        })
+      ).toBe(0);
+      // The other user holds no staff row here, so their row keeps the key blocked.
+      expect(await ltiBlock.isBlocked(db, { classroomId: ids.classX, userKey: key })).toBe(true);
+      expect((await pairingRows(ids.classX, userId))[0]!.data).toMatchObject({
+        key_blocks_cleared: 1,
+      });
+    });
+
+    // MUTATION: pass `false` for the admin's `clearKeyBlocks` → the key stays blocked; this fails.
+    it("a platform admin's undo keeps the student's block and frees the key, on its platform row", async () => {
       const { userId, key } = await seedRemoved();
       await pairing.undoPairingEverywhere({ userId, adminId: ids.owner });
-      await stillBlocked(userId, key);
+      await userBlockedKeyFreed(userId, key);
+      // Y's key row (written for the user when they were seeded) goes too: one in each classroom.
+      expect(await db.ltiLaunchBlock.count({ where: { user_key: key } })).toBe(0);
+      const [row] = await db.platformAuditLog.findMany({
+        where: { target_id: userId, action: 'lti.pairing.undo' },
+        select: { data: true },
+      });
+      expect(row!.data).toMatchObject({ key_blocks_cleared: 2 });
     });
   });
 
@@ -586,8 +682,8 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
 
       const result = await pairing.undoPairingEverywhere({ userId, adminId: ids.owner });
       expect(result).toEqual({ classrooms: 2, endedSessions: 2, linkedAccounts: 1 });
-      expect(await rowsIn(ids.classX, userId, key)).toEqual(cleared);
-      expect(await rowsIn(ids.classY, userId, key)).toEqual(cleared);
+      expect(await rowsIn(ids.classX, userId, key)).toEqual(undone);
+      expect(await rowsIn(ids.classY, userId, key)).toEqual(undone);
       expect(await linkedAccount(key)).toBeNull();
       const rows = await db.platformAuditLog.findMany({
         where: { target_id: userId, action: 'lti.pairing.undo' },
@@ -743,6 +839,7 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
       const regular = (await db.user.create({ data: { name: 'reg', email: email(`reg${++seq}`) } }))
         .id;
       const view = await pairing.launchAccountView(regular);
+      expect(view.name).toBe('reg');
       expect(view.launchOnly).toBe(false);
       expect(view.masked).toBe(`re…@example.test`);
       await db.account.create({
@@ -761,6 +858,7 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
         })
       ).id;
       expect(await pairing.launchAccountView(launchOnly)).toEqual({
+        name: 'lo',
         launchOnly: true,
         masked: null,
       });

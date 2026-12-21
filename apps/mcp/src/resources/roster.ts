@@ -26,9 +26,10 @@
  *   There is deliberately no student-facing roster (nothing to mirror).
  *
  *   `removed_students` (OWNER only, as on the web's Students page): the
- *   students whose removal blocked their LMS launches into the classroom
- *   (`ltiBlock`), each with whether they are still enrolled (a removal not
- *   finished). roster_block_lift lets one back in.
+ *   students whose removal blocks their way back in (LMS launches and the
+ *   class invite link, `ltiBlock`), each with whether they are still enrolled
+ *   (a removal not finished) and `on_teaching_team` (a staff row there holds
+ *   the block off until it goes). roster_block_lift lets one back in.
  *
  *   Paged, since an LMS course can enrol thousands: at most `limit` students
  *   (ROSTER_PAGE_DEFAULT, at most ROSTER_PAGE_MAX) in user id order, after
@@ -161,6 +162,7 @@ export const rosterResource: ResourceDefinition = {
               name: r.name,
               removed_at: r.removedAt.toISOString(),
               still_enrolled: r.hasMembership,
+              on_teaching_team: r.staff,
             })),
           }
         : {}),

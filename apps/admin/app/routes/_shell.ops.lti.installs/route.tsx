@@ -125,6 +125,7 @@ const InstallCard = ({ row }: { row: InstallRow }) => (
         </div>
         <Detail label="Client ID" value={row.clientId} />
         <Detail label="Deployment ID" value={row.deploymentId} />
+        {row.canvasHost ? <Detail label="Canvas address" value={row.canvasHost} /> : null}
         {row.tenant ? <Detail label="Tenant" value={row.tenant} /> : null}
         {row.apiOrigin ? <Detail label="API origin" value={row.apiOrigin} /> : null}
         <div className="text-xs text-ink-3">

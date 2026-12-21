@@ -93,6 +93,7 @@ const passbackDb = (type: string) =>
         is_published: true,
         grades_released: true,
         student_deadline: null,
+        repository: { is_published: true },
       })),
     },
     gitRepoAssignment: {

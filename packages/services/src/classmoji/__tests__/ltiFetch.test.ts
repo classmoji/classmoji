@@ -194,6 +194,63 @@ describe('on Node', () => {
     ).rejects.toMatchObject({ code: 'TIMEOUT' });
   });
 
+  it('has a connect timeout to the answer’s headers, and a body timeout from them', async () => {
+    const wait = (ms: number, signal: AbortSignal) =>
+      new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, ms);
+        signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            reject(new Error('closed'));
+          },
+          { once: true }
+        );
+      });
+    const slow = (connectMs: number, bodyMs: number) => {
+      const s = seams(answer(200));
+      s.send.mockImplementation(async (...args: unknown[]) => {
+        const { signal } = args[2] as { signal: AbortSignal };
+        await wait(connectMs, signal);
+        return {
+          ...answer(200),
+          chunks: (async function* () {
+            yield '{';
+            await wait(bodyMs, signal);
+            yield '}';
+          })(),
+        };
+      });
+      return s.opts;
+    };
+    // A server that never answers: cut off at the connect timeout.
+    await expect(
+      ltiFetch('https://lms.example.edu/keys', {
+        ...KEYS,
+        ...slow(10_000, 0),
+        connectTimeoutMs: 20,
+        bodyTimeoutMs: 10_000,
+      })
+    ).rejects.toMatchObject({ code: 'TIMEOUT' });
+    // Headers in time, then a body that stalls: cut off at the body timeout.
+    await expect(
+      ltiFetch('https://lms.example.edu/keys', {
+        ...KEYS,
+        ...slow(0, 10_000),
+        connectTimeoutMs: 10_000,
+        bodyTimeoutMs: 20,
+      })
+    ).rejects.toMatchObject({ code: 'TIMEOUT' });
+    // Each phase within its own timeout, together longer than either: read.
+    const read = await ltiFetch('https://lms.example.edu/keys', {
+      ...KEYS,
+      ...slow(40, 40),
+      connectTimeoutMs: 60,
+      bodyTimeoutMs: 60,
+    });
+    expect(read.body).toBe('{}');
+  });
+
   it('never takes an authorization or cookie header', async () => {
     const s = seams(answer(200));
     await expect(

@@ -36,7 +36,9 @@ export const meResource: ResourceDefinition = {
     // `whoami`'s, so this and its `my_classrooms` mirror don't repeat it.
     return {
       userId: viewer.userId,
-      login: gitUsername(user),
+      // A confined launch session's token carries no git identity, as
+      // `whoami` and the web app's root give that session none.
+      login: viewer.confined ? null : gitUsername(user),
       name: user?.name ?? null,
       scopes: [...viewer.scopes],
       memberships: summarizeMemberships(classrooms),

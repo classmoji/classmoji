@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { IconChevronDown, IconEyeOff, IconLink, IconLock, IconWorld } from '@tabler/icons-react';
-import { useFetcher, useLocation, useNavigate } from 'react-router';
+import { useFetcher, useLocation, useNavigate, useRouteLoaderData } from 'react-router';
 import { Dropdown, Select } from 'antd';
 import dayjs from 'dayjs';
 import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
@@ -10,12 +10,13 @@ import { useDarkMode } from '~/hooks';
 import { BreadcrumbTrail, RecentViewers } from '~/components';
 import { RecentViewersContext } from '~/components/layout/navigation/CommonLayout';
 import { useAskMojiViewing } from '~/components/features/ask-moji/viewing';
+import { isDeckBack } from '@classmoji/utils/deck-back';
 import {
   buildEmbedUrl,
   buildViewportMessage,
-  nearestScroller,
   originOf,
   readPagesMessage,
+  useFrameJump,
   LEXICON_TITLE,
   PageFramePlaceholder,
   type PageNavMessage,
@@ -240,6 +241,8 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   // (the breadcrumb, the browser's back button) loads the frame anew.
   const navigatedInFrame = useRef<string | null>(null);
   const [framePageId, setFramePageId] = useState(page.id);
+  // Bumped to load the frame anew on the page it shows (a deck's back arrow).
+  const [frameNonce, setFrameNonce] = useState(0);
   useEffect(() => {
     if (navigatedInFrame.current === page.id) return;
     navigatedInFrame.current = null;
@@ -248,7 +251,12 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
 
   // The iframe itself remounts on either (its `key` below) — the new page's
   // card must not briefly show the one it replaced at the wrong height.
-  useEffect(() => setFrameHeight(null), [framePageId, theme]);
+  useEffect(() => setFrameHeight(null), [framePageId, theme, frameNonce]);
+  // A `page-scroll` from the frame (`useFrameJump`): a Lexicon jump the frame
+  // is too short for is held until its next height report, and let go with
+  // the document it was for.
+  const { jump: jumpTo, drop: dropJump, heightReported } = useFrameJump(frameRef);
+  useEffect(() => dropJump(), [framePageId, theme, frameNonce, dropJump]);
 
   // Where the editor is, which only its nav pings can tell (the frame is
   // cross-origin): following a page link inside it changes the title here.
@@ -261,7 +269,14 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   // status, dates and links, and its recent readers) until the
   // frame is on a page again.
   const [lexiconTitle, setLexiconTitle] = useState<string | null>(null);
-  useEffect(() => setLexiconTitle(null), [page.id]);
+  // Whether the frame shows the Lexicon page, as its messages tell it, for the
+  // jump that brings the Lexicon page in (posted before its `lexicon-nav`).
+  const lexiconShownRef = useRef(false);
+  const showLexicon = useCallback((title: string | null) => {
+    lexiconShownRef.current = title !== null;
+    setLexiconTitle(title);
+  }, []);
+  useEffect(() => showLexicon(null), [page.id, showLexicon]);
   const onLexicon = lexiconTitle !== null;
   useAskMojiViewing(onLexicon ? null : { kind: 'page', id: current.pageId, title: current.title });
 
@@ -318,6 +333,11 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
   }, []);
 
   const pagesOrigin = originOf(pagesUrl);
+  // The slides app: only its deck viewer, in this frame, asks for the page back.
+  const rootData = useRouteLoaderData('root') as
+    | { askMoji?: { slidesUrl?: string | null } }
+    | undefined;
+  const slidesUrl = rootData?.askMoji?.slidesUrl ?? null;
   // Holds the latest viewport-poster below, so a layout change reported from
   // *inside* the frame (a height change) can trigger an immediate re-post too,
   // not only the host's own scroll/resize.
@@ -326,6 +346,15 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
     (event: MessageEvent) => {
       const frameWindow = frameRef.current?.contentWindow;
       if (!frameWindow) return;
+      // A deck opened from the page in this frame asks for the page back (its
+      // back arrow): the frame loads again the page this route is on.
+      if (isDeckBack(event, frameWindow, slidesUrl)) {
+        setFramePageId(pageIdRef.current);
+        showLexicon(null);
+        setFrameNonce(n => n + 1);
+        setLoaded(false);
+        return;
+      }
       const message = readPagesMessage(event, { pagesOrigin, frameWindow, classSlug });
       if (!message) return;
       if (message.type === 'classmoji:page-cover') {
@@ -336,6 +365,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
       }
       if (message.type === 'classmoji:page-height') {
         setFrameHeight(message.height);
+        heightReported();
         // The card just reflowed (or is about to): last frame's viewport slice
         // is stale the instant the frame grows or shrinks — a cover style
         // toggle, an image loading in. Re-post once the reflow has committed,
@@ -344,35 +374,26 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         return;
       }
       if (message.type === 'classmoji:page-scroll') {
-        // A click inside the frame (a comment thread, a page-outline heading)
-        // that needs OUR scrolling to move, because its own `scrollIntoView`
-        // cannot reach across this cross-origin boundary into our scroll
-        // container (`buildScrollMessage`, apps/pages' embedBridge.ts). We
-        // know our real viewport size; the frame only knows where in its own
-        // (tall) document the target sits — `message.top`.
-        const frameEl = frameRef.current;
-        if (!frameEl) return;
-        const scroller = nearestScroller(frameEl);
-        const usesWindow = scroller === document.documentElement || scroller === document.body;
-        const scrollerTop = usesWindow ? 0 : scroller.getBoundingClientRect().top;
-        const frameOffsetInScroller =
-          scroller.scrollTop + (frameEl.getBoundingClientRect().top - scrollerTop);
-        const viewportSize = usesWindow ? window.innerHeight : scroller.clientHeight;
-        const target =
-          frameOffsetInScroller +
-          message.top -
-          (message.align === 'center' ? viewportSize / 2 : message.offset);
-        scroller.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+        // A click inside the frame (a comment thread, a page-outline heading,
+        // a Lexicon term) that needs OUR scrolling to move, because its own
+        // `scrollIntoView` cannot reach across this cross-origin boundary into
+        // our scroll container (`buildScrollMessage`, apps/pages'
+        // embedBridge.ts). We know our real viewport size; the frame only
+        // knows where in its own (tall) document the target sits. The
+        // Lexicon page's jump comes before its `lexicon-nav`: before that nav,
+        // it is the jump that brings the Lexicon page in.
+        jumpTo(message, { arrival: message.lexicon && !lexiconShownRef.current });
         return;
       }
       if (message.type === 'classmoji:lexicon-nav') {
-        setLexiconTitle(message.title || LEXICON_TITLE);
+        showLexicon(message.title || LEXICON_TITLE);
         setCover(null);
         return;
       }
       if (message.type !== 'classmoji:page-nav') return;
       const nav = message as PageNavMessage;
-      setLexiconTitle(null);
+      dropJump();
+      showLexicon(null);
       setCurrent(previous => ({ pageId: nav.pageId, title: nav.title || previous.title }));
       // Another page, opened by a link inside the editor: this route follows it,
       // so its loader reloads the header (status, dates) for that
@@ -382,7 +403,17 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         navigate(`${listPath}/${nav.pageId}`);
       }
     },
-    [pagesOrigin, classSlug, listPath, navigate]
+    [
+      pagesOrigin,
+      slidesUrl,
+      classSlug,
+      listPath,
+      navigate,
+      jumpTo,
+      dropJump,
+      heightReported,
+      showLexicon,
+    ]
   );
   useEffect(() => {
     window.addEventListener('message', onMessage);
@@ -636,7 +667,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
           {(!loaded || frameHeight === null) && <PageFramePlaceholder lines={2} />}
           {src ? (
             <iframe
-              key={`${framePageId}:${theme}`}
+              key={`${framePageId}:${theme}:${frameNonce}`}
               ref={frameRef}
               src={src}
               title={(lexiconTitle ?? current.title) || 'Page'}

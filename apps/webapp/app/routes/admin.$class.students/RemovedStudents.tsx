@@ -1,4 +1,4 @@
-import { Avatar, Button, Panel, Pill } from '@classmoji/ui-components';
+import { Avatar, avatarSeed, Button, Panel, Pill } from '@classmoji/ui-components';
 import { useGlobalFetcher } from '~/hooks';
 
 export interface RemovedStudent {
@@ -9,11 +9,13 @@ export interface RemovedStudent {
   removedAt: string | Date;
   /** Still enrolled: the removal has not finished. */
   hasMembership: boolean;
+  /** On the teaching team: the block takes effect once their staff role goes. */
+  staff: boolean;
 }
 
 /**
  * "Removed students": the students a removal blocked from joining this class
- * from an LMS course (LTI launches). Shown to the OWNER only, on the /admin
+ * again (LTI launches and the class invite link). Shown to the OWNER only, on the /admin
  * prefix. "Let back in" lifts the block; adding the student back on the roster
  * lifts it too.
  */
@@ -32,22 +34,41 @@ const RemovedStudents = ({ students }: { students: RemovedStudent[] }) => {
     <Panel className="shadow-sm p-5 sm:p-6 mt-4">
       <h2 className="text-base font-semibold text-ink-1">Removed students</h2>
       <p className="text-sm text-ink-3 mt-1">
-        A removed student cannot join this class from an LMS course until you let them back in.
+        A removed student cannot join this class again, from an LMS course or the class invite link,
+        until you let them back in or add them back. For someone on the teaching team this applies
+        once they are no longer on it.
       </p>
       <ul className="mt-4 divide-y divide-line">
         {students.map(student => (
           <li key={student.userId} className="flex items-center gap-3 py-3">
-            <Avatar image={student.image} name={student.name} size={32} />
-            <div className="flex flex-col min-w-0 flex-1">
-              <span className="text-sm font-medium text-ink-1 truncate">
+            <div className="shrink-0">
+              <Avatar
+                image={student.image}
+                name={student.name}
+                seed={avatarSeed({ id: student.userId })}
+                size={32}
+              />
+            </div>
+            {/* The name takes the room left; the date and pills wrap under it,
+                so the button stays in view at any width. */}
+            <div className="min-w-0 flex-1">
+              <span
+                className="block text-sm font-medium text-ink-1 truncate"
+                title={student.name || undefined}
+              >
                 {student.name || 'Unnamed student'}
               </span>
-              <span className="text-xs text-ink-3">
-                Removed {new Date(student.removedAt).toLocaleDateString()}
-              </span>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="text-xs text-ink-3">
+                  Removed {new Date(student.removedAt).toLocaleDateString()}
+                </span>
+                {student.staff && <Pill hue="indigo">On the teaching team</Pill>}
+                {student.hasMembership && <Pill hue="amber">Removal pending</Pill>}
+              </div>
             </div>
-            {student.hasMembership && <Pill hue="amber">Removal pending</Pill>}
-            <Button onClick={() => letBackIn(student)}>Let back in</Button>
+            <div className="shrink-0">
+              <Button onClick={() => letBackIn(student)}>Let back in</Button>
+            </div>
           </li>
         ))}
       </ul>

@@ -3,6 +3,8 @@ import dayjs from 'dayjs';
 import { Link, redirect, useLocation, useNavigate } from 'react-router';
 import { Dropdown } from 'antd';
 import { navFromItem } from '~/utils/navFrom';
+import { spendMenuKey } from '@classmoji/ui-components/menu-key';
+import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
 import {
   IconChevronDown,
   IconExternalLink,
@@ -436,15 +438,16 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
           </span>
         )}
         {!blocked && otherPages.length > 0 && (
-          <Dropdown
+          <MenuDropdown
             trigger={['click']}
             placement="bottomLeft"
             menu={{
               items: otherPages.map(p => ({ key: p.id, label: p.title })),
-              onClick: ({ key }) => {
+              // The page opens in the peek drawer, which takes focus.
+              onClick: spendMenuKey(({ key }) => {
                 const p = otherPages.find(m => m.id === key);
                 if (p) peek?.openPeek({ pageId: p.id, title: p.title });
-              },
+              }),
             }}
           >
             <button
@@ -455,7 +458,7 @@ const AssignmentInstructions = ({ loaderData, params }: Route.ComponentProps) =>
               Linked pages
               <IconChevronDown size={13} className="shrink-0" />
             </button>
-          </Dropdown>
+          </MenuDropdown>
         )}
         {!blocked && slideDecks.length > 0 && (
           <Dropdown

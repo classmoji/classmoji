@@ -1,6 +1,7 @@
 import { useRouteLoaderData } from 'react-router';
-import { App } from 'antd';
+import { App, Input } from 'antd';
 import { IconUserX } from '@tabler/icons-react';
+import { REPORT_CONFIRM_WORD, reportConfirmed } from '@classmoji/utils/lti-notices';
 
 /**
  * The account a confined launch session (an LMS learner's) opened, as the
@@ -22,8 +23,13 @@ export const useLaunchAccount = (): LaunchAccount | null => {
 /**
  * "This isn't my account": for a launch into a regular account (a
  * Classmoji-accounts class) only, never one an LMS launch made. Asks first in
- * the app's own dialog, then posts to `/lti/report` as a document form
- * submission, so the browser follows the sign-out and lands on the notice.
+ * the app's own dialog, whose button works once the person types the confirm
+ * word (`REPORT_CONFIRM_WORD`), then posts to `/lti/report`, the word with
+ * it, as a document form submission, so the browser follows the sign-out and lands on the notice.
+ * The form posts where the page is: inside the LMS page's frame it is the
+ * frame's own navigation, which carries the frame's partitioned session
+ * cookie (a top-level request never does), and the notice answers inside
+ * the frame.
  */
 export const ReportAccountButton = ({
   masked,
@@ -34,14 +40,24 @@ export const ReportAccountButton = ({
 }) => {
   const { modal } = App.useApp();
 
-  const confirm = () =>
-    modal.confirm({
+  const confirm = () => {
+    let typed = '';
+    const dialog = modal.confirm({
       title: "This isn't your account?",
-      content: `Your LMS opened this class as ${masked ?? 'a Classmoji account'}. If that is not you, Classmoji unlinks it from your LMS account and signs you out. The class's owners are told. Next time you open the class from your LMS, you choose the right account.`,
+      content: (
+        <ReportConfirm
+          masked={masked}
+          onTyped={value => {
+            typed = value;
+            dialog.update({ okButtonProps: { danger: true, disabled: !reportConfirmed(value) } });
+          }}
+        />
+      ),
       okText: 'Unlink and sign out',
-      okButtonProps: { danger: true },
-      onOk: submitReport,
+      okButtonProps: { danger: true, disabled: true },
+      onOk: () => submitReport(typed),
     });
+  };
 
   return (
     <button
@@ -56,17 +72,53 @@ export const ReportAccountButton = ({
   );
 };
 
+/** The dialog's question, and the field the person types the confirm word in. */
+export const ReportConfirm = ({
+  masked,
+  onTyped,
+}: {
+  masked: string | null;
+  onTyped: (value: string) => void;
+}) => (
+  <div>
+    <p>
+      Your LMS opened this class as {masked ?? 'a Classmoji account'}. If that is not you, Classmoji
+      unlinks it from your LMS account and signs you out. The class&apos;s owners are told. Next
+      time you open the class from your LMS, you choose the right account.
+    </p>
+    <label className="mt-3 block text-sm text-ink-2">
+      To confirm, type{' '}
+      <code
+        data-lti-report-word
+        className="rounded bg-paper px-1 font-mono font-semibold text-ink-0"
+      >
+        {REPORT_CONFIRM_WORD}
+      </code>
+      <Input
+        data-lti-report-confirm
+        autoComplete="off"
+        className="mt-1"
+        onChange={event => onTyped(event.target.value)}
+      />
+    </label>
+  </div>
+);
+
 /**
- * Posts the report as a document form submission, built when the person
- * confirms: the button may sit in a menu that is gone by then.
+ * Posts the report, with the word typed, as a document form submission
+ * built when the person confirms: the button may sit in a menu that is gone
+ * by then.
  */
-function submitReport() {
+export function submitReport(typed: string) {
   const form = document.createElement('form');
   form.method = 'post';
   form.action = '/lti/report';
-  // The whole tab, not the LMS frame: the notice and the refusals are never framed.
-  form.target = '_top';
   form.hidden = true;
+  const confirm = document.createElement('input');
+  confirm.type = 'hidden';
+  confirm.name = 'confirm';
+  confirm.value = typed;
+  form.appendChild(confirm);
   document.body.appendChild(form);
   form.submit();
 }

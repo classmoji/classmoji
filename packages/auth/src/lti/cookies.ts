@@ -128,3 +128,21 @@ export const expiredPickerStateCookie = () => serialize(pickerStateCookieName(),
 /** The login state cookies a request carries: name and value. */
 export const stateCookiesOf = (headers: Headers) =>
   parseCookieHeader(headers.get('cookie')).filter(([name]) => name.startsWith(stateCookieStem()));
+
+/**
+ * A launch session's cookie attributes, from better-auth's own (its
+ * cross-subdomain Domain kept): no Max-Age, and `SameSite=None` whenever they
+ * are Secure, so the session reaches Classmoji framed inside the LMS page. A
+ * plain-http local webapp keeps better-auth's Lax: browsers refuse
+ * `SameSite=None` without Secure. The frame session cookie (`partitioned`)
+ * adds `Partitioned`, so it lives only under the LMS's site. Every other
+ * session keeps better-auth's attributes as they are.
+ */
+export function launchSessionCookieAttributes(
+  attributes: Record<string, unknown>,
+  { partitioned = false }: { partitioned?: boolean } = {}
+): Record<string, unknown> {
+  const { maxAge: _maxAge, partitioned: _partitioned, ...rest } = attributes;
+  if (!rest.secure) return rest;
+  return { ...rest, sameSite: 'none', ...(partitioned ? { partitioned: true } : {}) };
+}

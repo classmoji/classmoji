@@ -42,6 +42,7 @@ import { Prisma } from '@classmoji/database/client';
 import { checkTargetIds } from '@classmoji/page-schema/sections';
 import {
   gradebookCellValue,
+  openToStudents,
   type GitRepoAssignment,
   type OrganizationSettings,
 } from '@classmoji/utils';
@@ -49,7 +50,14 @@ import { recordSystem } from './audit.service.ts';
 import { getClassroomSettingsForServer } from './classroom.service.ts';
 import { findByClassroomId as findEmojiMappingsByClassroomId } from './emojiMapping.service.ts';
 import { quizzesVisible } from './entitlement.service.ts';
-import { AgsError, lineItemExists, postScore, refusesScore, type AgsFetchSeams } from './ltiAgs.ts';
+import {
+  AgsError,
+  SCORE_MAXIMUM,
+  lineItemExists,
+  postScore,
+  refusesScore,
+  type AgsFetchSeams,
+} from './ltiAgs.ts';
 import {
   isGradeSyncScope,
   LTI_GRADE_SYNC_TASK_ID,
@@ -61,7 +69,7 @@ import {
   type GradePair,
   type GradeSyncScope,
 } from './ltiGradeQueue.ts';
-import { lmsApiOrigin, onLmsApiOrigin } from './ltiLaunch.service.ts';
+import { lmsCallOrigin } from './ltiLaunch.service.ts';
 import { platformStamp } from './lti.service.ts';
 import { loadPageContent, type PageWithContentRepo } from './pageContent.service.ts';
 import { loadQuizGradeItems } from './quizGradeItems.service.ts';
@@ -123,12 +131,11 @@ export async function pageBlocks(page: PageWithContentRepo): Promise<unknown[] |
  * sync task's retry reads it again. A page with no body is a skip instead.
  */
 export class PageReadError extends Error {
-  constructor(
-    readonly pageId: string,
-    cause: unknown
-  ) {
+  readonly pageId: string;
+  constructor(pageId: string, cause: unknown) {
     super('The page body could not be read', { cause });
     this.name = 'PageReadError';
+    this.pageId = pageId;
   }
 }
 
@@ -174,15 +181,26 @@ export async function itemScores(
       id: true,
       type: true,
       is_published: true,
+      release_at: true,
+      repository: { select: { is_published: true } },
       grades_released: true,
       student_deadline: true,
     },
   });
   if (!assignment) return all({ skip: 'item_gone' });
-  if (!assignment.is_published) return all({ skip: 'unpublished' });
+  if (assignment.type !== 'REPO' && assignment.type !== 'QUIZ') return all({ skip: 'no_grade' });
+  if (assignment.type === 'QUIZ' && !(await quizzesVisible(classroomId))) {
+    return all({ skip: 'quizzes_hidden' });
+  }
+  // Only what students can see (the coursework rule every student surface
+  // reads): the assignment published, a REPO's repository published, a QUIZ
+  // released.
+  const now = deps.now?.() ?? new Date();
+  if (!openToStudents(assignment, now, { quizzesVisible: true })) {
+    return all({ skip: 'unpublished' });
+  }
 
   if (assignment.type === 'QUIZ') {
-    if (!(await quizzesVisible(classroomId))) return all({ skip: 'quizzes_hidden' });
     const items = await loadQuizGradeItems({ classroomId, quizzesVisible: true, userIds: users });
     return new Map(
       users.map(id => {
@@ -194,7 +212,6 @@ export async function itemScores(
       })
     );
   }
-  if (assignment.type !== 'REPO') return all({ skip: 'no_grade' });
   if (!assignment.grades_released) return all({ skip: 'unreleased' });
 
   // Each student's submission: their own repo's, or a team's they are in, in
@@ -260,9 +277,12 @@ export async function itemScores(
   return scores;
 }
 
+/** The cell's value as a score: between 0 and the maximum (an emoji mapped past 100 posts 100), to 0.1. */
 function cell(input: Parameters<typeof gradebookCellValue>[0]): number | null {
   const value = gradebookCellValue(input);
-  return value === null || !Number.isFinite(value) ? null : round1(Math.max(0, value));
+  return value === null || !Number.isFinite(value)
+    ? null
+    : round1(Math.min(SCORE_MAXIMUM, Math.max(0, value)));
 }
 
 async function pageScores(
@@ -325,7 +345,7 @@ const TARGET_INCLUDE = {
  * platform not approved or switched off (`not_set_up`), a gradebook column's
  * target while its link's gradebook sync is off (`sync_off`), its refusal
  * stored as `gone` (`line_item_gone`: the LMS removed its line item), or its
- * line item off the install's API origin (`off_origin`, recorded by the sync
+ * line item on no origin `lmsCallOrigin` calls (`off_origin`, recorded by the sync
  * task's log and counted by the reconcile run). Null when it is open.
  */
 function targetGate(target: TargetWithLink): SkipReason | null {
@@ -341,16 +361,16 @@ function targetGate(target: TargetWithLink): SkipReason | null {
   }
   if (target.column_id && !link.gradebook_sync) return 'sync_off';
   if (target.refused_reason === 'gone') return 'line_item_gone';
-  return onLmsApiOrigin(target.lineitem_url, lmsApiOrigin(link.install, link.platform))
-    ? null
-    : 'off_origin';
+  return lmsCallOrigin(target.lineitem_url, link.install, link.platform) ? null : 'off_origin';
 }
 
 /**
  * The gradebook column targets among `targets` that post nothing whatever
  * their score, each with why:
  * - `placed_item`: the student launched that assignment as an LMS item of
- *   the same course link (a launch target), so the item gets the score;
+ *   the same course link (a launch target), so the item gets the score. A
+ *   launch target whose line item the LMS removed (refused `gone`) places
+ *   nothing: the column gets the score until a launch makes a live one;
  * - `column_gone`: the LMS answered that the column's line item is gone;
  * - `unmatched`: the roster does not pair the target's LMS user with its
  *   student. Its row (the link, the target's user key) is not matched by a
@@ -390,7 +410,7 @@ async function closedColumnTargets(
           user_id: t.user_id,
         })),
       },
-      select: { course_link_id: true, assignment_id: true, user_id: true },
+      select: { course_link_id: true, assignment_id: true, user_id: true, refused_reason: true },
     }),
     db.ltiRosterMember.findMany({
       where: {
@@ -422,7 +442,11 @@ async function closedColumnTargets(
       select: { classroom_id: true, user_id: true, user_key: true },
     }),
   ]);
-  const placed = new Set(launched.map(t => `${t.course_link_id}:${t.assignment_id}:${t.user_id}`));
+  const placed = new Set(
+    launched
+      .filter(t => t.refused_reason !== 'gone')
+      .map(t => `${t.course_link_id}:${t.assignment_id}:${t.user_id}`)
+  );
   const row = new Map(rows.map(r => [`${r.course_link_id}:${r.user_key}`, r]));
   const courseKey = new Map(courseIds.map(c => [`${c.course_link_id}:${c.user_id}`, c.user_key]));
   const classUser = new Map(classIds.map(c => [`${c.classroom_id}:${c.user_key}`, c.user_id]));
@@ -457,8 +481,10 @@ const closedBy = (target: TargetWithLink, closed: Map<string, SkipReason>): Skip
 
 /**
  * Whether the LMS removed the target's line item: a read of it answers 404.
- * Asked after a send answered 404. A read that fails otherwise answers false,
- * so nothing is marked and the next send asks again.
+ * Asked after a send answered 404, with the read-only line-item scope. A read
+ * that fails otherwise (a token refused for a scope the install was not
+ * granted included) answers false, so nothing is marked and the next send
+ * asks again.
  */
 async function lineItemGone(target: TargetWithLink, deps: PassbackDeps, at: Date) {
   const link = target.course_link;
@@ -472,7 +498,7 @@ async function lineItemGone(target: TargetWithLink, deps: PassbackDeps, at: Date
           token_url: link.install.token_url ?? link.platform.token_url,
           stamp: platformStamp(link.platform),
         },
-        apiOrigin: lmsApiOrigin(link.install, link.platform)!,
+        apiOrigin: lmsCallOrigin(target.lineitem_url, link.install, link.platform)!,
         lineitemUrl: target.lineitem_url,
       },
       { now: at, db, ...(deps.agsSeams ? { __testOnly: deps.agsSeams } : {}) }
@@ -602,14 +628,33 @@ export async function syncGradePair(
     }
     const decided = targetScore(target, computed.value, computed.at);
     if ('skip' in decided) {
+      // Back to the score last sent, which the LMS holds: a refusal stored
+      // since (of another score) no longer stands. A removed line item's
+      // refusal stays (its gate skips it before this).
+      if (decided.skip === 'same_score' && target.refused_at) {
+        await db.ltiGradeTarget.updateMany({
+          where: {
+            ...sameTarget(target),
+            refused_at: { lte: computed.at },
+            OR: [{ refused_reason: null }, { refused_reason: { not: 'gone' } }],
+          },
+          data: { refused_score: null, refused_at: null, refused_reason: null },
+        });
+      }
       skip(decided.skip);
       continue;
     }
     const score = decided.score;
-    // A column target is checked again just before its post, so a match
-    // changed while the score was worked out sends nothing.
+    // A column target is read and checked again just before its post (its
+    // gate, the column's removal and the match as they are now), so a switch
+    // turned off, a column marked gone or a match changed while the score was
+    // worked out sends nothing. A target moved or deleted meanwhile is stale.
     if (target.column_id) {
-      const reason = (await closedColumnTargets(db, [target])).get(target.id);
+      const fresh = await db.ltiGradeTarget.findFirst({
+        where: sameTarget(target),
+        include: TARGET_INCLUDE,
+      });
+      const reason = fresh ? closedBy(fresh, await closedColumnTargets(db, [fresh])) : 'stale';
       if (reason) {
         skip(reason);
         continue;
@@ -626,7 +671,7 @@ export async function syncGradePair(
             token_url: link.install.token_url ?? link.platform.token_url,
             stamp: platformStamp(link.platform),
           },
-          apiOrigin: lmsApiOrigin(link.install, link.platform)!,
+          apiOrigin: lmsCallOrigin(target.lineitem_url, link.install, link.platform)!,
           lineitemUrl: target.lineitem_url,
           lmsUserId: target.lms_user_id,
           score,
@@ -893,14 +938,16 @@ export async function queueDeadlineSyncs({
         AND t.refused_reason IS DISTINCT FROM 'gone'
         -- A gradebook column's target: only while gradebook sync is on, and
         -- open by the rule of closedColumnTargets: not where the student
-        -- launched the assignment in that course, its column not gone, and
+        -- launched the assignment in that course (a launch target not gone),
+        -- its column not gone, and
         -- the roster still pairing its LMS user with its student.
         AND (t.column_id IS NULL OR (l.gradebook_sync AND NOT EXISTS (
               SELECT 1 FROM lti_grade_targets lt
                WHERE lt.course_link_id = t.course_link_id
                  AND lt.assignment_id = t.assignment_id
                  AND lt.user_id = t.user_id
-                 AND lt.resource_link_id IS NOT NULL)
+                 AND lt.resource_link_id IS NOT NULL
+                 AND lt.refused_reason IS DISTINCT FROM 'gone')
              AND EXISTS (
               SELECT 1 FROM lti_grade_columns gc
                WHERE gc.id = t.column_id AND gc.gone_at IS NULL)
@@ -940,6 +987,11 @@ export async function queueDeadlineSyncs({
          -- A REPO student with no submission row has no score to post.
          AND (a.type = 'QUIZ' OR g.id IS NOT NULL)
          AND a.is_published
+         -- What students can see (openToStudents): a REPO's repository
+         -- published, a QUIZ released.
+         AND (a.type <> 'REPO' OR EXISTS (
+               SELECT 1 FROM repositories rp WHERE rp.id = a.repository_id AND rp.is_published))
+         AND (a.type <> 'QUIZ' OR a.release_at IS NULL OR a.release_at <= ${at})
          AND a.student_deadline IS NOT NULL
          AND a.student_deadline <= ${at}
          AND EXISTS (
@@ -1101,7 +1153,8 @@ export async function reconcileGradeTargets({
     db,
     now,
     loadBlocks: (page: PageWithContentRepo) => {
-      const key = `${page.classroom.content_repo}/${page.content_path}`;
+      // A content repo's name is unique within its git organization only.
+      const key = `${String(page.classroom.git_org_id)}/${page.classroom.content_repo}/${page.content_path}`;
       let body = bodies.get(key);
       if (!body) {
         const read = loadBlocks(page);

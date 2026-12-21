@@ -24,12 +24,21 @@ import { Prisma } from '@classmoji/database/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TokenStoreUnavailableError, UnauthorizedError } from '../../mcp/errors.ts';
 
-const mocks = vi.hoisted(() => ({ getJwks: vi.fn(), liveConfinedSession: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getJwks: vi.fn(),
+  liveConfinedSession: vi.fn(),
+  endSessionRow: vi.fn(),
+  isLinkSession: vi.fn(),
+}));
 
 // The confined session's live check is its own module's (packages/services
 // ltiLaunch.service.ts, with its own tests); here it answers what each test says.
 vi.mock('@classmoji/services/lti-launch', () => ({
   liveConfinedSession: (...args: unknown[]) => mocks.liveConfinedSession(...args),
+  endSessionRow: (...args: unknown[]) => mocks.endSessionRow(...args),
+}));
+vi.mock('@classmoji/services/lti-link', () => ({
+  isLinkSession: (...args: unknown[]) => mocks.isLinkSession(...args),
 }));
 
 vi.mock('@classmoji/auth/server', async () => ({
@@ -75,6 +84,10 @@ beforeEach(() => {
   mocks.getJwks.mockReset();
   mocks.liveConfinedSession.mockReset();
   mocks.liveConfinedSession.mockResolvedValue(null);
+  mocks.endSessionRow.mockReset();
+  mocks.endSessionRow.mockResolvedValue(undefined);
+  mocks.isLinkSession.mockReset();
+  mocks.isLinkSession.mockResolvedValue(false);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -313,9 +326,24 @@ describe('an internal token', () => {
     });
 
     // MUTATION: skip the live check → a token outlives its session; fails.
-    it('refuses once the session no longer stands', async () => {
+    it('refuses once the session no longer stands, and ends that session', async () => {
       tokenRow(confinedRow());
       expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
+      expect(mocks.endSessionRow).toHaveBeenCalledWith('conf-1');
+    });
+
+    it('leaves a link session in place as it refuses the token', async () => {
+      tokenRow(confinedRow());
+      mocks.isLinkSession.mockResolvedValue(true);
+      expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
+      expect(mocks.endSessionRow).not.toHaveBeenCalled();
+    });
+
+    it('ends nothing when the session stands but the row names another user', async () => {
+      tokenRow(confinedRow());
+      live({ userId: 'user-2' });
+      expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
+      expect(mocks.endSessionRow).not.toHaveBeenCalled();
     });
 
     it('refuses a session of another user', async () => {

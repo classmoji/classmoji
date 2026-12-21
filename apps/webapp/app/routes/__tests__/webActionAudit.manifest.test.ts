@@ -350,6 +350,10 @@ const ACTIONS: Record<string, Entry> = {
   'lti.login#*': 'exempt:starts an LMS launch, stores nothing',
   'lti.launch#*': 'exempt:verifies an LMS launch and stores a one-time ticket',
   'lti.resume#*': 'exempt:moves a verified launch from the LMS frame to a new tab (a new ticket)',
+  'lti.confirm#*':
+    'exempt:answers “Continue as …?” for a verified launch: a one-time ticket, or nothing opened',
+  'lti.frame-check#*':
+    'exempt:checks a framed launch step’s cookie came back; a session the frame did not keep is ended, and the launch offered in a new tab',
   // Deep linking: the signed response posted to the LMS is the change, one
   // row for whoever picked. Picks made in a tab for a request made in the
   // LMS frame are recorded when the frame's "Finish" posts them.

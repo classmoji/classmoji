@@ -3,7 +3,7 @@ import { redirect, useLoaderData } from 'react-router';
 
 import { Button, Logo, Panel } from '@classmoji/ui-components';
 import { getAuthSession } from '@classmoji/auth/server';
-import { ticketBinding } from '@classmoji/auth/lti';
+import { browserViewingAs, ticketBinding } from '@classmoji/auth/lti';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
 import * as ltiLink from '@classmoji/services/lti-link';
 import type { LaunchClaims } from '@classmoji/services/lti-claims';
@@ -18,8 +18,10 @@ import type { Route } from './+types/route';
  * The state is the launch's own (bound to this browser's ticket cookie); the
  * page shows only B and A's name. B is the launch's LMS name, or, when the
  * Join screen led here, the Classmoji account it joins, masked as the Join
- * screen shows it. It reads the session with `allowConfined` (an LTI
- * screen): A may be another learner's launch session.
+ * screen shows it. A is a full session: a launch only replaces another
+ * learner's launch session, never asks. The page reads the session with
+ * `allowConfined`, as the LTI screens do, so a launch session the browser
+ * sends beside A still gives a name.
  */
 
 export const headers = () => ({
@@ -37,6 +39,8 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     join?: { linkId: string; userId: string };
   }>('continue-as', state, ticketBinding(request), { consume: false });
   if (!data || !state) throw redirect('/lti/notice?reason=expired');
+  // Never under View as (a browser any of whose sessions is).
+  if (await browserViewingAs(request)) throw redirect('/lti/notice?reason=viewing_as');
   const session = await getAuthSession(request, { allowConfined: true });
   const current = (session?.session as { user?: { name?: string | null } } | undefined)?.user;
   const targetName = data.join

@@ -2,11 +2,17 @@ import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { withLogin } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import { sentryBrowserConfig } from '@classmoji/utils/sentry';
-import { getAuthSession } from '@classmoji/auth/server';
+import { frameCookieMiddleware, getAuthSession } from '@classmoji/auth/server';
 import type { Prisma } from '@classmoji/database/client';
-import { redirect, type RouterContextProvider } from 'react-router';
+import { redirect, type MiddlewareFunction, type RouterContextProvider } from 'react-router';
 import { ownHostOrigins } from '@classmoji/utils/lti-frame';
 import { allowConfinedFrame } from '~/utils/frameAncestors.server';
+
+/**
+ * Every response expires the LMS frame's session cookie when the request
+ * carries it and it is not read (`frameCookieMiddleware`).
+ */
+export const middleware: MiddlewareFunction<Response>[] = [frameCookieMiddleware];
 
 /**
  * The user the root loader returns: each membership as the client reads it,

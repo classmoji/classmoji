@@ -360,6 +360,7 @@ const live = (classroomId: string) => ({
   courseLinkId: 'link-1',
   userKey: 'key-1',
   embedded: true,
+  frameResizeOrigins: [] as string[],
 });
 
 /** Sign in as `session`, holding `held` in X (and nothing elsewhere). */
@@ -498,4 +499,56 @@ describe('assertSlideAccess resolves the role the rule allows', () => {
       });
     }
   }
+});
+
+describe('assertSlideAccess hands out a Canvas launch frame’s origins', () => {
+  const CANVAS = 'https://school-a.instructure.com';
+  const slide = {
+    id: 'slide-1',
+    classroom_id: X,
+    is_draft: false,
+    is_public: true,
+    created_by: 'someone-else',
+    allow_team_edit: false,
+    show_speaker_notes: false,
+    multiplex_id: null,
+  };
+  const origins = async () =>
+    (
+      await auth.assertSlideAccess({
+        request: request(),
+        slideId: slide.id,
+        slide: slide as never,
+        accessType: 'view',
+      })
+    ).frameResizeOrigins;
+
+  // MUTATION: hand them to a session counted nowhere, to a course link that
+  // frames nothing, or to every session → this fails.
+  it('only to a confined session counted in its own classroom, on a course link that frames Classmoji', async () => {
+    signIn('confined to this classroom', ['STUDENT']);
+    mocks.liveConfinedSession.mockResolvedValue({ ...live(X), frameResizeOrigins: [CANVAS] });
+    expect(await origins()).toEqual([CANVAS]);
+
+    mocks.liveConfinedSession.mockResolvedValue({
+      ...live(X),
+      embedded: false,
+      frameResizeOrigins: [CANVAS],
+    });
+    expect(await origins()).toBeNull();
+
+    // A Coursera or other platform's launch: Canvas's messages only.
+    mocks.liveConfinedSession.mockResolvedValue(live(X));
+    expect(await origins()).toBeNull();
+
+    signIn('confined to another classroom', ['STUDENT']);
+    mocks.liveConfinedSession.mockResolvedValue({
+      ...live(Y),
+      frameResizeOrigins: [CANVAS],
+    });
+    expect(await origins()).toBeNull();
+
+    signIn('full', ['STUDENT']);
+    expect(await origins()).toBeNull();
+  });
 });

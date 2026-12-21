@@ -1,8 +1,9 @@
 /**
  * The identity surface (`whoami`, `my_classrooms` and the `me` resource)
  * lists a confined launch session's token (an LMS learner's turn) its one
- * classroom, as STUDENT, even when the learner holds memberships elsewhere;
- * a full session's token lists every classroom as before.
+ * classroom, as STUDENT, even when the learner holds memberships elsewhere,
+ * and no git login on any of the three; a full session's token lists every
+ * classroom and the login as before.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,7 +14,13 @@ const findByUserId = vi.fn();
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
-    user: { findById: async (id: string) => ({ id, name: 'Ada Learner', accounts: [] }) },
+    user: {
+      findById: async (id: string) => ({
+        id,
+        name: 'Ada Learner',
+        accounts: [{ provider_id: 'github', account_id: 'gh-1', username: 'ada-gh' }],
+      }),
+    },
     classroom: { findByUserId: (...args: unknown[]) => findByUserId(...args) },
   },
 }));
@@ -77,5 +84,18 @@ describe('the identity surface for a confined token', () => {
       ['org/class-a', ['ASSISTANT', 'STUDENT']],
       ['org/class-b', ['STUDENT']],
     ]);
+  });
+
+  it('gives a confined token no git login on whoami, my_classrooms or the me resource', async () => {
+    for (const tool of [whoamiTool, myClassroomsTool as typeof whoamiTool]) {
+      expect((await toolPayload(tool, base)).login).toBe('ada-gh');
+      expect((await toolPayload(tool, confined)).login).toBeNull();
+    }
+    const me = (viewer: Viewer) =>
+      meResource.handler({}, ctxOf(viewer), new URL('classmoji://me')) as Promise<{
+        login: string | null;
+      }>;
+    expect((await me(base)).login).toBe('ada-gh');
+    expect((await me(confined)).login).toBeNull();
   });
 });

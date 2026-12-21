@@ -37,6 +37,11 @@ import {
 
 interface PagePeekContextValue {
   openPeek: (page: { pageId: string; title: string }) => void;
+  /**
+   * Opens the drawer on the class's Lexicon page, clamped to `roleCeiling`
+   * (the view's role, as the Lexicon link carries it).
+   */
+  openLexicon: (roleCeiling?: 'ASSISTANT' | 'STUDENT') => void;
   closePeek: () => void;
   isOpen: boolean;
 }
@@ -59,6 +64,20 @@ export interface PagePeekProviderProps {
   siteSlugByPageId?: Record<string, string>;
 }
 
+/**
+ * Where focus goes back to when the drawer closes: what has it now, or, for
+ * an item of an actions menu (a popup gone by then), the menu's trigger,
+ * which carries `ant-dropdown-open` while its menu is open.
+ */
+function focusToRestore(): HTMLElement | null {
+  const active = document.activeElement as HTMLElement | null;
+  if (active?.closest('.ant-dropdown')) {
+    const trigger = document.querySelector<HTMLElement>('.ant-dropdown-open');
+    if (trigger) return trigger;
+  }
+  return active;
+}
+
 const PagePeekProvider = ({
   children,
   classSlug,
@@ -74,8 +93,13 @@ const PagePeekProvider = ({
   const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   const openPeek = useCallback((page: { pageId: string; title: string }) => {
-    restoreFocusRef.current = (document.activeElement as HTMLElement) ?? null;
+    restoreFocusRef.current = focusToRestore();
     dispatch({ type: 'open', pageId: page.pageId, title: page.title });
+  }, []);
+
+  const openLexicon = useCallback((roleCeiling?: 'ASSISTANT' | 'STUDENT') => {
+    restoreFocusRef.current = focusToRestore();
+    dispatch({ type: 'open-lexicon', roleCeiling: roleCeiling ?? null });
   }, []);
 
   const closePeek = useCallback(() => {
@@ -89,6 +113,12 @@ const PagePeekProvider = ({
   // The frame shows the class's Lexicon page: the drawer's name follows it.
   const onLexicon = useCallback((message: LexiconNavMessage) => {
     dispatch({ type: 'lexicon', title: message.title });
+  }, []);
+
+  // The frame shows a deck opened from a page (its title), or a page again
+  // (null): the drawer's name follows it, as it does the Lexicon.
+  const onDeck = useCallback((title: string | null) => {
+    dispatch({ type: 'deck', title });
   }, []);
 
   // Slide-in on the frame after mount so the transform has something to
@@ -131,8 +161,8 @@ const PagePeekProvider = ({
   }, [state.open]);
 
   const value = useMemo<PagePeekContextValue>(
-    () => ({ openPeek, closePeek, isOpen: state.open }),
-    [openPeek, closePeek, state.open]
+    () => ({ openPeek, openLexicon, closePeek, isOpen: state.open }),
+    [openPeek, openLexicon, closePeek, state.open]
   );
 
   const openTarget = state.currentPageId
@@ -157,7 +187,9 @@ const PagePeekProvider = ({
               {/* Scrim — click anywhere outside to close. */}
               <button
                 type="button"
-                aria-label="Close page preview"
+                aria-label={
+                  state.showsLexicon && !state.deckTitle ? 'Close Lexicon' : 'Close page preview'
+                }
                 onClick={closePeek}
                 className={`absolute inset-0 cursor-default bg-gray-900/35 transition-opacity duration-200 motion-reduce:transition-none dark:bg-black/60 ${
                   entered ? 'opacity-100' : 'opacity-0'
@@ -167,7 +199,7 @@ const PagePeekProvider = ({
                 ref={panelRef}
                 role="dialog"
                 aria-modal="true"
-                aria-label={state.title || 'Page preview'}
+                aria-label={state.deckTitle ?? (state.title || 'Page preview')}
                 tabIndex={-1}
                 className={`absolute inset-y-0 right-0 flex w-[min(90vw,max(720px,50vw))] flex-col overflow-hidden rounded-l-2xl bg-white shadow-2xl outline-none ring-1 ring-stone-200 transition-transform duration-200 ease-out motion-reduce:transition-none dark:bg-neutral-900 dark:ring-neutral-800 ${
                   entered ? 'translate-x-0' : 'translate-x-full'
@@ -183,7 +215,9 @@ const PagePeekProvider = ({
                   onClose={closePeek}
                   onNav={onNav}
                   onLexicon={onLexicon}
+                  onDeck={onDeck}
                   onEsc={closePeek}
+                  roleCeiling={state.roleCeiling ?? undefined}
                 />
               </div>
             </div>,

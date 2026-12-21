@@ -5,7 +5,8 @@
  *
  * WHO: the course link screen's OWNER (`requireClassroomAdmin`), under the same
  * LTI rule (`ltiSetupRefusal`: a 404 while LTI is for platform admins only,
- * refused as `feature_off` in a class that is not open). Refused under View
+ * refused as `role` for an owner whose invite is not accepted and as
+ * `feature_off` in a class that is not open). Refused under View
  * as: the plugin is the owner's setup, as the screen's actions are. A link of
  * another classroom is answered as a missing one and recorded as
  * `other_classroom`; a link of another platform has no plugin (404).
@@ -34,10 +35,10 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     action: 'download_lti_plugin',
   });
   const { userId, classroom, membership } = gate;
-  const setup = lti.ltiSetupRefusal(userId, classroom);
+  const setup = lti.ltiSetupRefusal(userId, classroom, membership);
   if (setup === 'not_available') return answer(404, 'Not Found');
   // A HEAD request is answered alike and records nothing.
-  const record = (reason: 'impersonating' | 'feature_off' | 'other_classroom') =>
+  const record = (reason: 'impersonating' | 'role' | 'feature_off' | 'other_classroom') =>
     request.method === 'HEAD'
       ? Promise.resolve()
       : recordRefusal(request, caller, { tool: TOOL, reason });
@@ -51,8 +52,12 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     await record('impersonating');
     return answer(403, "The Coursera plugin isn't available while viewing as another user.");
   }
+  if (setup === 'not_accepted') {
+    await record(lti.LTI_SETUP_REFUSAL_REASONS.not_accepted);
+    return answer(403, lti.LTI_NOT_ACCEPTED_TEXT);
+  }
   if (setup === 'classroom_not_open') {
-    await record('feature_off');
+    await record(lti.LTI_SETUP_REFUSAL_REASONS.classroom_not_open);
     return answer(
       403,
       'LTI is available in a class that is active, not archived and not an example class.'

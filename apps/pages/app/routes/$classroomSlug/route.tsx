@@ -13,7 +13,7 @@ import {
   useNavigate,
   useParams,
 } from 'react-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { gitUsername } from '@classmoji/utils';
 import { webappClassUrl } from '@classmoji/utils/webapp-links';
 import useLocalStorageState from 'use-local-storage-state';
@@ -26,7 +26,8 @@ import {
   buildNavMessage,
   forwardPageEscape,
   parseViewportMessage,
-  resolveEmbedParentOrigin,
+  embedParentOriginFor,
+  useBridgeParentOrigin,
   resolveNavGridHref,
 } from './embedBridge.ts';
 import { publishViewportSlice } from '~/components/embedViewport.ts';
@@ -231,9 +232,10 @@ export const loader = async ({
     // The single origin this document may talk to when embedded (null = stay
     // silent). Resolved from server config, with the URL's parentOrigin claim
     // used only as a cross-check — see embedBridge.ts.
-    embedParentOrigin: resolveEmbedParentOrigin({
+    embedParentOrigin: embedParentOriginFor({
       isEmbedded,
-      parentOriginParam: url.searchParams.get('parentOrigin'),
+      url,
+      headers: request.headers,
       webappUrl: process.env.WEBAPP_URL,
     }),
     classroom: {
@@ -514,10 +516,12 @@ const ClassroomLayout = () => {
 
   // The parent origin, held sticky across a bare pass. A bare (no-`embed`)
   // navigation makes the loader resolve `embedParentOrigin` to null; without a
-  // sticky copy the nav/Esc bridges would fall silent mid-session. Written on
-  // every render that carries a real origin, read from `.current` at post time.
-  const parentOriginRef = useRef(embedParentOrigin);
-  if (embedParentOrigin) parentOriginRef.current = embedParentOrigin;
+  // sticky copy the nav/Esc bridges would fall silent mid-session. It is kept
+  // only when the frame's parent is that origin: a page an LMS frames directly
+  // posts nothing. Read from `.current` at post time; every effect that posts
+  // runs after the one that sets it. The page's components are handed the
+  // loader's origin on the server and the first render alike, then the kept one.
+  const { parentOriginRef, handedOrigin } = useBridgeParentOrigin(embedParentOrigin, isEmbedded);
 
   const canEdit = !!(membership && ['OWNER', 'TEACHER'].includes(membership.role));
   const currentPageId = params.pageId;
@@ -768,7 +772,7 @@ const ClassroomLayout = () => {
             pages,
             isEmbedded: isEmbedded || chromeless,
             // Set when the host draws the page's cover itself, and who to tell.
-            coverHost: coverHost ? { parentOrigin: parentOriginRef.current } : null,
+            coverHost: coverHost ? { parentOrigin: handedOrigin } : null,
             // Whether the embedded controls should track the live viewport
             // CSS variables (`embedViewport.ts`) instead of plain
             // `position: fixed`. The variables themselves may still be unset
@@ -781,7 +785,7 @@ const ClassroomLayout = () => {
             // something only it can (scroll to a spot in this document: see
             // `buildScrollMessage`, embedBridge.ts). Null whenever this
             // document is not actually embedded, or has no host to ask.
-            embedParentOrigin: parentOriginRef.current,
+            embedParentOrigin: handedOrigin,
           }}
         />
       </div>

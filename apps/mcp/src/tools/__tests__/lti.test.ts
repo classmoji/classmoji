@@ -5,10 +5,11 @@
  *   - OWNER only: a TEACHER is refused by the role gate, recorded; the gate
  *     is the shared OWNER gate, applied as every OWNER tool applies it;
  *   - setup tools only: LTI not open to the caller (not a platform admin while
- *     `LTI_ADMINS_ONLY`) answered as not found, recording nothing, and a
+ *     `LTI_ADMINS_ONLY`) answered as not found, recording nothing, an owner
+ *     whose invite is not accepted refused and recorded as `role`, and a
  *     classroom that is not open (locked, archived, example) refused and
  *     recorded as `feature_off`; `lti_pairing_undo` is not setup, so any
- *     OWNER may undo;
+ *     accepted OWNER may undo (a pending one is refused, recorded as `role`);
  *   - `lti_pairing_undo` with remove needs confirm: true, and says whether
  *     the removal started, did not, or may have (timed out);
  *   - refused under View as (`impersonating`) and for Ask Moji, which is
@@ -135,17 +136,19 @@ const classroomRow = (id: string, slug: string, over: Record<string, unknown> = 
 });
 let classrooms = [classroomRow('class-x', 'x'), classroomRow('class-y', 'y')];
 const SECOND_OWNER = 'second-owner';
+const PENDING_OWNER = 'pending-owner';
 const MEMBERSHIPS: Array<{
   classroom_id: string;
   user_id: string;
   role: Role;
   has_accepted_invite?: boolean;
 }> = [
-  { classroom_id: 'class-x', user_id: ADMIN_OWNER, role: 'OWNER' },
+  { classroom_id: 'class-x', user_id: ADMIN_OWNER, role: 'OWNER', has_accepted_invite: true },
   { classroom_id: 'class-x', user_id: SECOND_OWNER, role: 'OWNER', has_accepted_invite: true },
-  { classroom_id: 'class-x', user_id: 'teacher-x', role: 'TEACHER' },
-  { classroom_id: 'class-x', user_id: 'plain-owner', role: 'OWNER' },
-  { classroom_id: 'class-y', user_id: ADMIN_OWNER, role: 'OWNER' },
+  { classroom_id: 'class-x', user_id: 'teacher-x', role: 'TEACHER', has_accepted_invite: true },
+  { classroom_id: 'class-x', user_id: 'plain-owner', role: 'OWNER', has_accepted_invite: true },
+  { classroom_id: 'class-x', user_id: PENDING_OWNER, role: 'OWNER', has_accepted_invite: false },
+  { classroom_id: 'class-y', user_id: ADMIN_OWNER, role: 'OWNER', has_accepted_invite: true },
 ];
 const STUDENT_ID = '11111111-1111-4111-8111-111111111111';
 const links: Record<string, { classroom_id: string }> = { 'link-x': { classroom_id: 'class-x' } };
@@ -175,7 +178,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubEnv('PLATFORM_ADMIN_USER_IDS', `${ADMIN_OWNER},${SECOND_OWNER}`);
+  vi.stubEnv('PLATFORM_ADMIN_USER_IDS', `${ADMIN_OWNER},${SECOND_OWNER},${PENDING_OWNER}`);
   resetRateLimits();
   resetPrismaStub();
   classrooms = [classroomRow('class-x', 'x'), classroomRow('class-y', 'y')];
@@ -208,6 +211,9 @@ beforeEach(() => {
       jwksUrl: 'https://app.example/lti/jwks.json',
       canvasCustomFields: 'masquerading_user=$Canvas.masqueradingUser.userId',
     },
+    permissions: [
+      { scope: 'https://lms.example/scope/score', name: 'Scores', needed: 'always', use: 'u' },
+    ],
   });
   mocks.registerInstall.mockResolvedValue({
     created: true,
@@ -332,6 +338,18 @@ describe('the gate', () => {
     }
   );
 
+  it('refuses every setup tool to an owner whose invite is not accepted, recorded as role', async () => {
+    for (const [name, args] of SETUP_CALLS()) {
+      const { isError, json } = await call(viewer(PENDING_OWNER), name, args);
+      expect(isError).toBe(true);
+      expect(json).toMatchObject({ error: 'forbidden', code: 'LTI_NOT_ACCEPTED' });
+    }
+    expect(serviceCalls()).toBe(0);
+    expect(refusals().map(r => [r.data?.tool, r.data?.reason, r.role])).toEqual(
+      SETUP_NAMES.map(name => [name, 'role', 'OWNER'])
+    );
+  });
+
   it.each([
     ['locked', { status: 'LOCKED' }],
     ['unpublished', { status: 'UNPUBLISHED' }],
@@ -348,6 +366,27 @@ describe('the gate', () => {
     expect(refusals().map(r => [r.data?.tool, r.data?.reason, r.role])).toEqual(
       SETUP_NAMES.map(name => [name, 'feature_off', 'OWNER'])
     );
+  });
+
+  it('refuses lti_pairing_undo to an owner whose invite is not accepted, recorded as role', async () => {
+    for (const remove of [false, true]) {
+      const { isError, json } = await call(viewer(PENDING_OWNER), 'lti_pairing_undo', {
+        classroom: 'org/x',
+        user_id: STUDENT_ID,
+        ...(remove ? { remove: true, confirm: true } : {}),
+      });
+      expect(isError).toBe(true);
+      expect(json).toMatchObject({
+        error: 'forbidden',
+        code: 'LTI_NOT_ACCEPTED',
+        message: 'Accept your invite to this class to undo an LMS link.',
+      });
+    }
+    expect(mocks.undoPairing).not.toHaveBeenCalled();
+    expect(refusals().map(r => [r.data?.tool, r.data?.reason, r.role])).toEqual([
+      ['lti_pairing_undo', 'role', 'OWNER'],
+      ['lti_pairing_undo', 'role', 'OWNER'],
+    ]);
   });
 
   it('lets an OWNER who is not a platform admin undo a link (not setup)', async () => {
@@ -451,8 +490,25 @@ describe('the tools', () => {
         jwks_url: 'https://app.example/lti/jwks.json',
         canvas_custom_fields: 'masquerading_user=$Canvas.masqueradingUser.userId',
       },
+      // The same permissions list the setup screen shows.
+      permissions: [
+        { scope: 'https://lms.example/scope/score', name: 'Scores', needed: 'always', use: 'u' },
+      ],
     });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('marks a Canvas install with no address, as the setup screen does', async () => {
+    const install = { id: 'i-none', canvas_host: null, needs_canvas_host: true };
+    mocks.connectionsForOwner.mockResolvedValueOnce({
+      ...(await mocks.connectionsForOwner()),
+      installs: [install],
+    });
+    const { json } = await call(viewer(ADMIN_OWNER), 'lti_connections_list', {
+      classroom: 'org/x',
+    });
+    expect(json).toMatchObject({ installs: [install] });
+    expect(ltiConnectionsListTool.description).toContain('needs_canvas_host');
   });
 
   it('registers an install for the caller, showing none of its stored launch data', async () => {
@@ -464,7 +520,14 @@ describe('the tools', () => {
     });
     expect(isError).toBeFalsy();
     expect(mocks.registerInstall).toHaveBeenCalledWith(
-      { platformId: 'p1', clientId: 'c1', deploymentId: 'd1', userId: ADMIN_OWNER, ip: null },
+      {
+        platformId: 'p1',
+        clientId: 'c1',
+        deploymentId: 'd1',
+        canvasHost: null,
+        userId: ADMIN_OWNER,
+        ip: null,
+      },
       { actor: actor('lti_install_register'), classroomId: 'class-x' }
     );
     expect(json).toMatchObject({
@@ -475,6 +538,33 @@ describe('the tools', () => {
     for (const hidden of ['request_ip', 'hashed-address', 'prerollout', 'proof_launch']) {
       expect(text).not.toContain(hidden);
     }
+  });
+
+  it('passes a Canvas address to the service, and answers its refusal as invalid_params', async () => {
+    await call(viewer(ADMIN_OWNER), 'lti_install_register', {
+      classroom: 'org/x',
+      platform_id: 'p1',
+      client_id: 'c1',
+      deployment_id: 'd1',
+      canvas_host: 'canvas.school.edu',
+    });
+    expect(mocks.registerInstall).toHaveBeenLastCalledWith(
+      expect.objectContaining({ canvasHost: 'canvas.school.edu' }),
+      expect.anything()
+    );
+    for (const code of ['canvas_host_required', 'canvas_host_invalid'] as const) {
+      mocks.registerInstall.mockRejectedValueOnce(new LtiRefusal(code));
+      const { isError, json } = await call(viewer(ADMIN_OWNER), 'lti_install_register', {
+        classroom: 'org/x',
+        platform_id: 'p1',
+        client_id: 'c1',
+        deployment_id: 'd1',
+        canvas_host: 'canvas.school.edu:8443',
+      });
+      expect(isError).toBe(true);
+      expect(json).toMatchObject({ error: 'invalid_params', code: code.toUpperCase() });
+    }
+    expect(refusals()).toEqual([]);
   });
 
   it('a repeat registration answers the install as it stands (switched off: disabled)', async () => {
@@ -624,6 +714,26 @@ describe('the tools', () => {
       sync_started: true,
     });
 
+    // A switch that started nothing names why, in the web screen's words.
+    mocks.setCourseLinkGradebookSync.mockResolvedValueOnce({
+      changed: true,
+      started: false,
+      notStarted: 'not_set_up',
+      syncNote:
+        'Gradebook sync on. It syncs once the course link is approved and its platform is turned on.',
+      audit: { written: 1, missed: 0 },
+    });
+    const idle = await call(viewer(ADMIN_OWNER), 'lti_course_link_update', {
+      classroom: 'org/x',
+      course_link_id: 'link-x',
+      gradebook_sync: true,
+    });
+    expect(idle.json).toMatchObject({
+      sync_started: false,
+      sync_note:
+        'Gradebook sync on. It syncs once the course link is approved and its platform is turned on.',
+    });
+
     const neither = await call(viewer(ADMIN_OWNER), 'lti_course_link_update', {
       classroom: 'org/x',
       course_link_id: 'link-x',
@@ -709,11 +819,13 @@ describe('lti_pairing_undo', () => {
         remove: true,
         confirm: true,
       });
-    const answer = (removal: unknown) =>
+    const answer = (removal: unknown, staff = false) =>
       mocks.undoPairing.mockResolvedValueOnce({
         keys: 1,
         endedSessions: 0,
         removal,
+        blocked: true,
+        staff,
         audit: { written: 2, missed: 0 },
       });
     answer({ runId: 'run-1' });
@@ -726,11 +838,29 @@ describe('lti_pairing_undo', () => {
     expect(notStarted).toMatch(/^not_started/);
     expect(notStarted).toContain('roster_remove_student');
     expect(notStarted).toContain('roster_block_lift');
+    expect(notStarted).toContain('the class invite link');
 
     answer({ error: 'timed_out' });
     const timedOut = (await removeCall()).json.removal as string;
     expect(timedOut).toMatch(/^timed_out/);
     expect(timedOut).toContain('may or may not have started');
+
+    // A member of the teaching team: the answer says their role stays.
+    answer({ error: 'not_started' }, true);
+    const staff = (await removeCall()).json.removal as string;
+    expect(staff).toMatch(/^not_started/);
+    expect(staff).toContain(
+      'teaching-team role stays, and once it goes they cannot join as a student again until ' +
+        'roster_block_lift lets them back in'
+    );
+    answer({ error: 'timed_out' }, true);
+    const staffTimedOut = (await removeCall()).json.removal as string;
+    expect(staffTimedOut).toMatch(/^timed_out/);
+    expect(staffTimedOut).toContain('once it goes they cannot join as a student again');
+    answer({ runId: 'run-2' }, true);
+    const staffStarted = (await removeCall()).json.removal as string;
+    expect(staffStarted).toMatch(/^started: only their STUDENT membership goes/);
+    expect(staffStarted).toContain('teaching-team role stays');
   });
 
   it('refuses remove without confirm: true before any change', async () => {

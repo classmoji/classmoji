@@ -10,6 +10,10 @@
  *    login state from the platform's storage (`lti.get_data`) and posts the
  *    launch again with it, from this page (`lti_storage_state`), which the
  *    launch takes only from a same-origin post.
+ *  - `frameCheckPage`: a launch step that has just set a partitioned cookie
+ *    posts a check of it to `/lti/frame-check`, which goes on, or answers
+ *    `openTabPage` when the cookie did not come back (a browser that keeps
+ *    no cookie of this site inside the LMS's frame).
  *  - `openTabPage`: a launch that needs a screen a frame may not show (a
  *    sign-in, bind, "Continue as", linking, deep linking) offers "Open in a
  *    new tab", a form post of a single-use handoff to `/lti/resume`, never a
@@ -17,6 +21,8 @@
  *    back from inside the frame.
  *  - `deepLinkResponsePage`: the signed deep linking response, posted to the
  *    request's own return URL; `noticePage`: a refusal's notice.
+ *  - `confirmPage`: "Continue as …?" for a launch whose login was taken
+ *    unconfirmed, top level only (never framed).
  *
  * Every page here, and the LTI embed card, is built by `framedPage`.
  *
@@ -147,14 +153,36 @@ const STYLE = `
   }
   button:hover { background: #1a5fd0; }
   button:focus-visible { outline: 2px solid #1f6feb; outline-offset: 2px; }
+  button.secondary { background: transparent; color: inherit; box-shadow: inset 0 0 0 1px #d0d7de; }
+  button.secondary:hover { background: #f3f4f6; }
+  .actions { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; }
+  .name {
+    display: inline-block; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere;
+    padding: 0 8px; border-radius: 6px; font-weight: 700;
+    background: #eff1f3; box-shadow: inset 0 0 0 1px #d0d7de;
+  }
   p { margin: 12px 0 0; font-size: 13px; color: #57606a; }
   p.title { margin: 0; font-size: 15px; font-weight: 600; color: inherit; }
   a { color: inherit; text-decoration: underline; }
+  label { display: block; }
+  input {
+    font: inherit; box-sizing: border-box; width: 100%; margin-top: 6px; padding: 7px 10px;
+    border: 1px solid #d0d7de; border-radius: 8px; background: #fff; color: #24292f;
+  }
+  input:focus-visible { outline: 2px solid #1f6feb; outline-offset: 1px; }
+  code {
+    font: 600 0.95em ui-monospace, SFMono-Regular, Menlo, monospace;
+    padding: 1px 5px; border-radius: 4px; background: #eff1f3; color: #24292f;
+  }
   @media (prefers-color-scheme: dark) {
+    code { background: #262c36; color: #e6edf3; }
+    input { background: #0d1117; border-color: #30363d; color: #e6edf3; }
+    input:focus-visible { outline-color: #388bfd; }
     body { color: #e6edf3; background: #0d1117; }
-    button { background: #388bfd; }
-    button:hover { background: #4d97fd; }
     button:focus-visible { outline-color: #388bfd; }
+    button.secondary { box-shadow: inset 0 0 0 1px #30363d; }
+    button.secondary:hover { background: #161b22; }
+    .name { background: #262c36; box-shadow: inset 0 0 0 1px #30363d; }
     p { color: #8b949e; }
   }
 `;
@@ -225,6 +253,16 @@ ${body}
   });
 }
 
+/**
+ * The referrer policy of a page that opens a new tab. Safari gives a tab the
+ * policy of the page that opened it, for every page later loaded there that
+ * sends none of its own (Coursera's pages; Canvas's send their own), and
+ * under `no-referrer` or `same-origin` Coursera's launch form there posts
+ * with `Origin: null`. This one sends another site our host alone, never a
+ * path or query.
+ */
+export const TAB_OPENER_REFERRER_POLICY = 'strict-origin-when-cross-origin';
+
 /** The platform storage's address: its OIDC auth URL's origin (https only), or null. */
 export function storageOrigin(authUrl: string): string | null {
   try {
@@ -287,6 +325,43 @@ export function storageGetPage(input: {
   );
 }
 
+/** Where a launch inside the LMS page's frame checks its cookie came back (the webapp's `/lti/frame-check`). */
+export const LTI_FRAME_CHECK_PATH = '/lti/frame-check';
+
+/** The frame check page's script: it posts itself. */
+export const FRAME_CHECK_SCRIPT = `document.getElementById('frame-check').submit();`;
+
+/**
+ * A launch's step inside the LMS page's frame that has just set a
+ * partitioned cookie (the ticket, or the frame session): a form of the single-use
+ * check (`<id>.<binding>`, in the body only) posted to `/lti/frame-check` by
+ * itself, the next request of the frame, which reads whether the cookie came
+ * back (`handleLtiFrameCheck`). A button only where scripts do not run.
+ * `formAction` is the page's `form-action` (`frameCheckFormAction`).
+ */
+export function frameCheckPage({
+  check,
+  frame,
+  frameSources,
+  formAction = "'self'",
+}: {
+  check: string;
+  /** The launch's signed frame claims (`signFrameClaims`). */
+  frame: string;
+  frameSources: readonly string[];
+  formAction?: string;
+}): Response {
+  return framedPage(
+    `<form id="frame-check" method="post" action="${LTI_FRAME_CHECK_PATH}">
+<input type="hidden" name="check" value="${escapeHtml(check)}">
+<input type="hidden" name="frame" value="${escapeHtml(frame)}">
+<p>Opening Classmoji…</p>
+<noscript><p><button type="submit">Continue</button></p></noscript>
+</form>`,
+    { frameSources, script: FRAME_CHECK_SCRIPT, formAction }
+  );
+}
+
 /** The path the new-tab handoff is posted to (the webapp's `/lti/resume`). */
 export const LTI_RESUME_PATH = '/lti/resume';
 
@@ -301,22 +376,32 @@ export const LTI_DEEP_LINK_FINISH_PATH = '/lti/deep-link-finish';
  * A deep linking request (`finish`, the frame's own state id) also gets
  * "Finish": once the items are picked in the tab, the frame posts its state
  * (bound to the frame's own ticket cookie) to `/lti/deep-link-finish`, which
- * answers the response form inside the frame, where the LMS reads it.
+ * answers the response form inside the frame, where the LMS reads it. The
+ * form also carries the request's signed frame claims (`finishFrame`), so a
+ * Finish whose state is gone is answered inside that frame too.
  */
 export function openTabPage({
   handoff,
   frameSources,
   finish,
+  finishFrame,
 }: {
   handoff: string;
   frameSources: readonly string[];
   finish?: string;
+  /** The request's signed frame claims (`signFrameClaims`), for Finish. */
+  finishFrame?: string;
 }): Response {
   const finishForm = finish
     ? `
 <p>Pick what to add in the new tab, then come back here.</p>
 <form method="post" action="${LTI_DEEP_LINK_FINISH_PATH}">
-<input type="hidden" name="state" value="${escapeHtml(finish)}">
+<input type="hidden" name="state" value="${escapeHtml(finish)}">${
+        finishFrame
+          ? `
+<input type="hidden" name="frame" value="${escapeHtml(finishFrame)}">`
+          : ''
+      }
 <p><button type="submit">Finish</button></p>
 </form>`
     : `
@@ -326,7 +411,7 @@ export function openTabPage({
 <input type="hidden" name="handoff" value="${escapeHtml(handoff)}">
 <button type="submit">Open in a new tab</button>
 </form>${finishForm}`,
-    { frameSources }
+    { frameSources, referrerPolicy: TAB_OPENER_REFERRER_POLICY }
   );
 }
 
@@ -348,13 +433,63 @@ export function noticePage(
   return framedPage(body, { frameSources: notice.frameSources });
 }
 
+/** Where "Continue as …?" posts its answer (the webapp's `/lti/confirm`). */
+export const LTI_CONFIRM_PATH = '/lti/confirm';
+
+/**
+ * "Continue as <name>?" for a launch whose login was taken unconfirmed
+ * (`initiationOriginAsks`): the name the verified token gives
+ * (`launchDisplayName`; null: no name), set apart from the page's own words in
+ * a box of its own that isolates its direction (`<bdi>`), and the class it
+ * opens (null: none named). One form posts `confirm` (the launch's state id,
+ * in the body only) to `/lti/confirm` with the answer the button names. Never
+ * framed; no script.
+ */
+export function confirmPage({
+  confirm,
+  name,
+  className,
+}: {
+  confirm: string;
+  name: string | null;
+  className: string | null;
+}): Response {
+  const title = name
+    ? `Continue as <bdi class="name">${escapeHtml(name)}</bdi>?`
+    : 'Continue to Classmoji?';
+  const opens = className
+    ? `<p>This opens <strong>${escapeHtml(className)}</strong> from Coursera.</p>`
+    : '<p>This opens Classmoji from Coursera.</p>';
+  return framedPage(
+    `<p class="title">${title}</p>
+${opens}
+<p>Continue only if you just opened it from Coursera yourself.</p>
+<form method="post" action="${LTI_CONFIRM_PATH}">
+<input type="hidden" name="confirm" value="${escapeHtml(confirm)}">
+<div class="actions">
+<button type="submit" name="answer" value="continue">Continue</button>
+<button type="submit" name="answer" value="not_me" class="secondary">Not me</button>
+</div>
+</form>`,
+    { frameSources: [] }
+  );
+}
+
 /** The deep linking response form's script: it posts itself. */
 export const DEEP_LINK_SUBMIT_SCRIPT = `document.getElementById('deep-link-response').submit();`;
 
 /**
+ * The referrer policy of the deep linking response page. Its form posts to
+ * the LMS, another site, which `same-origin` would make a post with
+ * `Origin: null`; this one sends the LMS our origin alone, never a path.
+ */
+export const LMS_POST_REFERRER_POLICY = 'strict-origin-when-cross-origin';
+
+/**
  * The deep linking response: a form of the signed `JWT` posted to the
  * request's own return URL (the only place `form-action` allows), by itself,
- * with a button where scripts do not run.
+ * with a button where scripts do not run. Both a top-level picker's answer
+ * and the frame's Finish answer with it.
  */
 export function deepLinkResponsePage({
   jwt,
@@ -371,6 +506,11 @@ export function deepLinkResponsePage({
 <input type="hidden" name="JWT" value="${escapeHtml(jwt)}">
 <button type="submit">Continue to your LMS</button>
 </form>`,
-    { frameSources, script: DEEP_LINK_SUBMIT_SCRIPT, formAction: target.origin }
+    {
+      frameSources,
+      script: DEEP_LINK_SUBMIT_SCRIPT,
+      formAction: target.origin,
+      referrerPolicy: LMS_POST_REFERRER_POLICY,
+    }
   );
 }

@@ -12,6 +12,8 @@
  * screen and the MCP's `lti_*` tools read, `ltiSetupRefusal`:
  *   - `not_available` (LTI is for platform admins only, `LTI_ADMINS_ONLY`): a 404,
  *     as if the screen did not exist, recording nothing;
+ *   - `not_accepted` (an OWNER whose invite is not accepted): refused and
+ *     recorded as `role` (owner setup is an accepted owner's);
  *   - `classroom_not_open` (not ACTIVE, archived or an example): refused and
  *     recorded as `feature_off` (LTI is not available in this classroom).
  * Every action is also refused under View as (`impersonating`). Teachers do
@@ -46,6 +48,8 @@ import { namedAction } from '~/utils/namedAction.server';
 import { recordView } from '~/utils/viewAudit.server';
 import { assertClassroomMutationAllowed, requireClassroomAdmin } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
+import { CopyField } from './CopyField';
+import { LtiPermissions } from './LtiPermissions';
 import { fetchPlugin, saveZip } from './pluginDownload';
 
 /** The surface a refusal before any intent is recorded under. */
@@ -62,12 +66,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     action: 'view_lti_settings',
   });
   const { userId, classroom, membership } = gate;
-  const setup = lti.ltiSetupRefusal(userId, classroom);
+  const setup = lti.ltiSetupRefusal(userId, classroom, membership);
   // While LTI is for platform admins only: answered as if the screen did not exist,
   // recorded nowhere.
   if (setup === 'not_available') throw notFound();
   const viewingAs = Boolean(gate.impersonatedBy);
-  if (setup === 'classroom_not_open') {
+  if (setup) {
+    // A HEAD request is answered alike and records nothing.
     if (request.method !== 'HEAD') {
       await recordRefusal(
         request,
@@ -77,9 +82,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
           role: membership?.role,
           impersonatedBy: gate.impersonatedBy ?? null,
         },
-        { tool: 'web:settings.lti.view', reason: 'feature_off' }
+        { tool: 'web:settings.lti.view', reason: lti.LTI_SETUP_REFUSAL_REASONS[setup] }
       );
     }
+    // The sentence itself, which the error page shows as it is.
+    if (setup === 'not_accepted') throw data(lti.LTI_NOT_ACCEPTED_TEXT, { status: 403 });
     return { open: false as const, viewingAs, connections: null };
   }
   const connections = await lti.connectionsForOwner({ userId, classroomId: classroom.id });
@@ -108,7 +115,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     action: 'modify_lti_settings',
   });
   const { userId, classroom, membership } = gate;
-  const setup = lti.ltiSetupRefusal(userId, classroom);
+  const setup = lti.ltiSetupRefusal(userId, classroom, membership);
   if (setup === 'not_available') throw notFound();
 
   const caller = {
@@ -126,10 +133,20 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       { status: 403 }
     );
   }
+  if (setup === 'not_accepted') {
+    await recordRefusal(request, caller, {
+      tool: REFUSAL_TOOL,
+      reason: lti.LTI_SETUP_REFUSAL_REASONS.not_accepted,
+    });
+    return data({ error: lti.LTI_NOT_ACCEPTED_TEXT }, { status: 403 });
+  }
   await recordMutationRefusal(request, caller, REFUSAL_TOOL);
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   if (setup === 'classroom_not_open') {
-    await recordRefusal(request, caller, { tool: REFUSAL_TOOL, reason: 'feature_off' });
+    await recordRefusal(request, caller, {
+      tool: REFUSAL_TOOL,
+      reason: lti.LTI_SETUP_REFUSAL_REASONS.classroom_not_open,
+    });
     return data({ error: NOT_OPEN }, { status: 403 });
   }
 
@@ -158,6 +175,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       const platformId = text(body.platform_id);
       const clientId = text(body.client_id);
       const deploymentId = text(body.deployment_id);
+      const canvasHost = text(body.canvas_host);
       if (!platformId || clientId === null || deploymentId === null) {
         return data(
           {
@@ -169,7 +187,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       }
       try {
         const { created } = await lti.registerInstall(
-          { platformId, clientId, deploymentId, userId, ip: requestIp(request) },
+          { platformId, clientId, deploymentId, canvasHost, userId, ip: requestIp(request) },
           {
             actor: await auditActor(request, gate, 'web:settings.lti.register'),
             classroomId: classroom.id,
@@ -261,7 +279,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       }
       try {
-        const { changed, started } = await ltiGradebook.setCourseLinkGradebookSync({
+        const result = await ltiGradebook.setCourseLinkGradebookSync({
           linkId,
           classroomId: classroom.id,
           on: body.gradebook_sync,
@@ -270,11 +288,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         return {
           success: !body.gradebook_sync
             ? 'Gradebook sync off'
-            : !changed
-              ? 'Gradebook sync on'
-              : started
-                ? 'Gradebook sync on: syncing now'
-                : 'Gradebook sync on: the first sync runs within a day',
+            : result.started
+              ? 'Gradebook sync on: syncing now'
+              : (result.syncNote ?? 'Gradebook sync on'),
           action: ActionTypes.SAVE_LTI_GRADEBOOK_SYNC,
         };
       } catch (error: unknown) {
@@ -301,36 +317,6 @@ const LEARNER_ACCOUNTS: Record<string, string> = {
 function StatePill({ state }: { state: string }) {
   const known = STATES[state] ?? { label: state, hue: 'neutral' as const };
   return <Pill hue={known.hue}>{known.label}</Pill>;
-}
-
-function CopyField({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div>
-      <div className="mb-1 text-sm font-medium text-ink-1">{label}</div>
-      <div className="flex items-center gap-2">
-        <input
-          type="text"
-          readOnly
-          value={value}
-          aria-label={label}
-          onFocus={event => event.currentTarget.select()}
-          className="min-w-0 flex-1 truncate rounded-lg bg-paper px-3 py-1.5 font-mono text-sm text-ink-1 ring-1 ring-line"
-        />
-        <Button
-          onClick={() => {
-            navigator.clipboard?.writeText(value).then(() => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            });
-          }}
-        >
-          {copied ? 'Copied' : 'Copy'}
-        </Button>
-      </div>
-      {hint && <div className="mt-1 text-xs text-ink-3">{hint}</div>}
-    </div>
-  );
 }
 
 /** The Coursera plugin's download (`fetchPlugin`): a refusal's sentence reaches the owner. */
@@ -360,6 +346,7 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
   const [platformId, setPlatformId] = useState<string | undefined>(undefined);
   const [clientId, setClientId] = useState('');
   const [deploymentId, setDeploymentId] = useState('');
+  const [canvasHost, setCanvasHost] = useState('');
 
   const where = `${terms.platform} ${terms.org}`;
 
@@ -374,7 +361,8 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
     );
   }
 
-  const { platforms, installs, courseLinks, otherClassroomsInOrganization, toolUrls } = connections;
+  const { platforms, installs, courseLinks, otherClassroomsInOrganization, toolUrls, permissions } =
+    connections;
   const writable = !viewingAs;
 
   const submit = (intent: string, payload: Record<string, unknown>) =>
@@ -384,11 +372,14 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
       action: `/admin/${classSlug}/settings/lti?/${intent}`,
     });
 
+  // A Canvas install names the school's Canvas address; no other kind has one.
+  const canvasChosen = platforms.find(p => p.id === platformId)?.kind === 'canvas';
   const register = () =>
     submit('register', {
       platform_id: platformId ?? '',
       client_id: clientId.trim(),
       deployment_id: deploymentId.trim(),
+      ...(canvasChosen ? { canvas_host: canvasHost.trim() } : {}),
     });
 
   const confirmWithdraw = (install: (typeof installs)[number]) =>
@@ -460,8 +451,15 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
       </SettingSection>
 
       <SettingSection
+        title="Permissions"
+        description="The LTI Advantage services to turn on for Classmoji when you add it to your LMS."
+      >
+        <LtiPermissions permissions={permissions} />
+      </SettingSection>
+
+      <SettingSection
         title="Register an install"
-        description="The client ID and deployment ID your LMS gave Classmoji. Classmoji approves an install after its first launch."
+        description="The client ID and deployment ID your LMS gave Classmoji, and for Canvas your school's Canvas address. Classmoji approves an install after its first launch."
       >
         {platforms.length === 0 ? (
           <p className="text-sm text-ink-3">No LMS platforms are set up yet.</p>
@@ -489,11 +487,34 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
               onChange={event => setDeploymentId(event.target.value)}
               disabled={!writable}
             />
+            {canvasChosen && (
+              <label className="flex flex-col gap-1 text-sm text-ink-2">
+                Your Canvas address
+                <Input
+                  placeholder="canvas.school.edu"
+                  value={canvasHost}
+                  onChange={event => setCanvasHost(event.target.value)}
+                  disabled={!writable}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <span className="text-xs text-ink-3">
+                  As your browser shows it when you are in Canvas, like canvas.school.edu or
+                  school.instructure.com. Open Classmoji from this address for its first launch.
+                </span>
+              </label>
+            )}
             <div>
               <Button
                 variant="primary"
                 onClick={register}
-                disabled={!writable || !platformId || !clientId.trim() || !deploymentId.trim()}
+                disabled={
+                  !writable ||
+                  !platformId ||
+                  !clientId.trim() ||
+                  !deploymentId.trim() ||
+                  (canvasChosen && !canvasHost.trim())
+                }
               >
                 Register
               </Button>
@@ -512,42 +533,47 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
             line="Register the client ID and deployment ID your LMS gave Classmoji."
           />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-xs text-ink-3">
-                <tr className="border-b border-line">
-                  <th className="py-2 pr-4 font-medium">Platform</th>
-                  <th className="py-2 pr-4 font-medium">Client ID</th>
-                  <th className="py-2 pr-4 font-medium">Deployment ID</th>
-                  <th className="py-2 pr-4 font-medium">State</th>
-                  <th className="py-2 font-medium" aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {installs.map(install => (
-                  <tr key={install.id} className="border-b border-line last:border-0">
-                    <td className="py-2 pr-4 text-ink-1">{install.platform.name}</td>
-                    <td className="py-2 pr-4 font-mono text-ink-2">{install.client_id}</td>
-                    <td className="py-2 pr-4 font-mono text-ink-2">{install.deployment_id}</td>
-                    <td className="py-2 pr-4">
-                      <StatePill state={install.state} />
-                    </td>
-                    <td className="py-2 text-right">
-                      {install.state === 'awaiting_first_launch' && (
-                        <Button
-                          variant="danger"
-                          disabled={!writable}
-                          onClick={() => confirmWithdraw(install)}
-                        >
-                          Withdraw
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          // One wrapping row per install, not a table: the section is a column
+          // of the page, and a wide table clipped its state and Withdraw.
+          <ul className="divide-y divide-line text-sm">
+            {installs.map(install => (
+              <li key={install.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-ink-1">{install.platform.name}</span>
+                    <StatePill state={install.state} />
+                  </div>
+                  <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
+                    <dt className="text-ink-3">Client ID</dt>
+                    <dd className="font-mono text-ink-2 break-all">{install.client_id}</dd>
+                    <dt className="text-ink-3">Deployment ID</dt>
+                    <dd className="font-mono text-ink-2 break-all">{install.deployment_id}</dd>
+                    {install.canvas_host && (
+                      <>
+                        <dt className="text-ink-3">Canvas address</dt>
+                        <dd className="font-mono text-ink-2 break-all">{install.canvas_host}</dd>
+                      </>
+                    )}
+                  </dl>
+                  {install.needs_canvas_host && (
+                    <p className="text-xs text-amber-ink">
+                      Withdraw this install and register it again with your Canvas address: it
+                      can&apos;t make its first launch without one.
+                    </p>
+                  )}
+                </div>
+                {install.state === 'awaiting_first_launch' && (
+                  <Button
+                    variant="danger"
+                    disabled={!writable}
+                    onClick={() => confirmWithdraw(install)}
+                  >
+                    Withdraw
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
         )}
       </SettingSection>
 
@@ -561,87 +587,82 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
             line="Launch Classmoji from your LMS course as its instructor to link it."
           />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="text-xs text-ink-3">
-                <tr className="border-b border-line">
-                  <th className="py-2 pr-4 font-medium">Platform</th>
-                  <th className="py-2 pr-4 font-medium">Course</th>
-                  <th className="py-2 pr-4 font-medium">Learner accounts</th>
-                  <th className="py-2 pr-4 font-medium">State</th>
-                  <th className="py-2 pr-4 font-medium">Embedded reader</th>
-                  <th className="py-2 pr-4 font-medium">Gradebook sync</th>
-                  <th className="py-2 font-medium" aria-label="Actions" />
-                </tr>
-              </thead>
-              <tbody>
-                {courseLinks.map(link => (
-                  <tr key={link.id} className="border-b border-line last:border-0">
-                    <td className="py-2 pr-4 text-ink-1">{link.platform.name}</td>
-                    <td className="py-2 pr-4 font-mono text-ink-2">{link.course_key}</td>
-                    <td className="py-2 pr-4 text-ink-2">
+          // One wrapping row per course link, not a table (as the installs).
+          <ul className="divide-y divide-line text-sm">
+            {courseLinks.map(link => (
+              <li key={link.id} className="space-y-2 py-3">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <div className="flex min-w-48 flex-1 flex-wrap items-center gap-2">
+                    <span className="font-medium text-ink-1">{link.platform.name}</span>
+                    <span className="min-w-0 font-mono text-ink-2 break-all">
+                      {link.course_key}
+                    </span>
+                    <StatePill state={link.state} />
+                  </div>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    {link.platform.kind === 'coursera' && writable && (
+                      <PluginDownload
+                        href={`/admin/${encodeURIComponent(classSlug ?? '')}/settings/lti/plugin?link=${encodeURIComponent(link.id)}`}
+                      />
+                    )}
+                    <Button
+                      variant="danger"
+                      disabled={!writable}
+                      onClick={() => confirmUnbind(link)}
+                    >
+                      Unlink
+                    </Button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-ink-3">
+                  <span>
+                    Learner accounts:{' '}
+                    <span className="text-ink-2">
                       {LEARNER_ACCOUNTS[link.learner_accounts] ?? link.learner_accounts}
-                    </td>
-                    <td className="py-2 pr-4">
-                      <StatePill state={link.state} />
-                    </td>
-                    <td className="py-2 pr-4">
+                    </span>
+                  </span>
+                  <label className="flex items-center gap-2">
+                    <Switch
+                      size="small"
+                      checked={link.embedded}
+                      disabled={!writable}
+                      aria-label="Embedded reader"
+                      onChange={checked =>
+                        submit('setEmbedded', { course_link_id: link.id, embedded: checked })
+                      }
+                    />
+                    Embedded reader
+                  </label>
+                  {link.platform.kind === 'canvas' ? (
+                    <label className="flex items-center gap-2">
                       <Switch
                         size="small"
-                        checked={link.embedded}
+                        checked={link.gradebook_sync}
                         disabled={!writable}
-                        aria-label="Embedded reader"
+                        aria-label="Gradebook sync"
                         onChange={checked =>
-                          submit('setEmbedded', { course_link_id: link.id, embedded: checked })
+                          submit('setGradebookSync', {
+                            course_link_id: link.id,
+                            gradebook_sync: checked,
+                          })
                         }
                       />
-                    </td>
-                    <td className="py-2 pr-4">
-                      {link.platform.kind === 'canvas' ? (
-                        <Switch
-                          size="small"
-                          checked={link.gradebook_sync}
-                          disabled={!writable}
-                          aria-label="Gradebook sync"
-                          onChange={checked =>
-                            submit('setGradebookSync', {
-                              course_link_id: link.id,
-                              gradebook_sync: checked,
-                            })
-                          }
-                        />
-                      ) : (
-                        <span className="text-ink-4">Canvas only</span>
-                      )}
-                    </td>
-                    <td className="py-2 text-right">
-                      <div className="flex justify-end gap-2">
-                        {link.platform.kind === 'coursera' && writable && (
-                          <PluginDownload
-                            href={`/admin/${encodeURIComponent(classSlug ?? '')}/settings/lti/plugin?link=${encodeURIComponent(link.id)}`}
-                          />
-                        )}
-                        <Button
-                          variant="danger"
-                          disabled={!writable}
-                          onClick={() => confirmUnbind(link)}
-                        >
-                          Unlink
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      Gradebook sync
+                    </label>
+                  ) : (
+                    <span>Gradebook sync: Canvas only</span>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
         <p className="mt-3 text-xs text-ink-3">
-          With the embedded reader on, each LMS item opens its page or quiz without
-          Classmoji&rsquo;s navigation. With gradebook sync on, Classmoji reads the Canvas
-          course&rsquo;s roster and adds a gradebook column for each repository and quiz assignment
-          students can see, unless the assignment is already an item in the course. See Gradebook
-          &rarr; LMS.
+          With the embedded reader on, an LMS item opens its page, deck or quiz alone, and a link to
+          the whole class opens it with its navigation. With gradebook sync on, Classmoji reads the
+          Canvas course&rsquo;s roster and adds a gradebook column for each repository and quiz
+          assignment students can see, unless the assignment is already an item in the course. See
+          Gradebook &rarr; LMS.
         </p>
         {courseLinks.some(link => link.platform.kind === 'coursera') && (
           <p className="mt-2 text-xs text-ink-3">

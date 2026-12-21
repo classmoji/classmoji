@@ -36,7 +36,7 @@ export function useUser() {
 import '~/styles/tailwind.css';
 import '~/styles/global.css';
 
-export { loader } from './root.server';
+export { loader, middleware } from './root.server';
 
 export const meta = () => {
   return [{ title: 'Slides - Classmoji' }];

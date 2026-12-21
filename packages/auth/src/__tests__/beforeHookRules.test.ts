@@ -79,6 +79,8 @@ const { auth, BEFORE_HOOK_RULES, beforeHookRuleCovers } = await import('../serve
 const EXPECTED_RULES: ReadonlyArray<
   { name: string; only: readonly string[] } | { name: string; everyPathBut: readonly string[] }
 > = [
+  // A request carrying the LMS frame's session cookie is read as that session alone.
+  { name: 'lti-frame-session', everyPathBut: [] },
   // A session opened by an LMS launch reaches only these; a sign-in path ends it.
   {
     name: 'lti-confined',
@@ -331,8 +333,9 @@ describe('the hooks.before rules', () => {
     expect(actual).toEqual(expected);
   });
 
-  it('runs no rule on the token-issuing path but the DPoP and resource rules', () => {
+  it('runs no rule on the token-issuing path but the frame read, the DPoP and resource rules', () => {
     expect(actualRulesFor('/oauth2/token')).toEqual([
+      'lti-frame-session',
       'lti-confined',
       'token-no-dpop-proof',
       'oauth-resource',
@@ -341,6 +344,7 @@ describe('the hooks.before rules', () => {
 
   it('runs the authorize rules in the order their changes build on each other', () => {
     expect(actualRulesFor('/oauth2/authorize')).toEqual([
+      'lti-frame-session',
       'lti-confined',
       'authorize-no-dpop',
       'oauth-resource',
@@ -410,7 +414,11 @@ describe('the hook, through auth.handler', () => {
 
   it('includes a path the router turns off (/oauth2/continue), whose rules hold in-process', () => {
     expect(DISABLED.has('/oauth2/continue')).toBe(true);
-    expect(actualRulesFor('/oauth2/continue')).toEqual(['lti-confined', 'app-connection']);
+    expect(actualRulesFor('/oauth2/continue')).toEqual([
+      'lti-frame-session',
+      'lti-confined',
+      'app-connection',
+    ]);
   });
 });
 

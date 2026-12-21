@@ -26,7 +26,32 @@ vi.mock('@classmoji/services/lti-gradebook', () => ({
 
 const { ltiCourseSync } = await import('../ltiGradebook.ts');
 
+const report = {
+  skipped: null,
+  error: null,
+  complete: true,
+  roster: { read: 0, added: 0, updated: 0, dropped: 0, deleted: 0 },
+  columnsMade: 0,
+  columnsRestored: 0,
+  targetsMade: 0,
+  targetsDeleted: 0,
+  pairs: [],
+};
+
 describe('lti-course-sync', () => {
+  it('a retried attempt also queues what an earlier one left unsent; a first attempt does not', async () => {
+    syncCourseLink.mockResolvedValue(report);
+    const { run } = ltiCourseSync as unknown as {
+      run: (payload: unknown, params: unknown) => Promise<unknown>;
+    };
+    await run({ courseLinkId: 'link-1' }, { ctx: { attempt: { number: 1 } } });
+    await run({ courseLinkId: 'link-1' }, { ctx: { attempt: { number: 2 } } });
+    expect(syncCourseLink.mock.calls).toEqual([
+      ['link-1', { requeueUnsent: false }],
+      ['link-1', { requeueUnsent: true }],
+    ]);
+  });
+
   it('logs the columns it restored beside the ones it made', async () => {
     syncCourseLink.mockResolvedValueOnce({
       skipped: null,

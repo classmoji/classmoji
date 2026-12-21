@@ -29,11 +29,12 @@ import {
 } from '@classmoji/utils/sentry';
 import { Button, CalloutProvider, CalloutSlot } from '@classmoji/ui-components';
 import OperationProgress from '~/components/features/operations/OperationProgress';
-import { auth, getAuthSession } from '@classmoji/auth/server';
+import { auth, frameCookieMiddleware, getAuthSession } from '@classmoji/auth/server';
 import { confinedRefusal } from '~/utils/confinedSession.server';
 import { allowFrameAncestors, frameAncestorsMiddleware } from '~/utils/frameAncestors.server';
 import { ownHostOrigins } from '@classmoji/utils/lti-frame';
 import { keepOwnLinksInFrame } from '@classmoji/utils/lti-keep-in-frame';
+import { withLmsFrameDeckMark } from '@classmoji/utils/deck-back';
 import { COOKIE_DOMAIN } from '@classmoji/auth/secret';
 import type { Route } from './+types/root';
 import type { MembershipWithOrganization, AppUser, Role } from '~/types';
@@ -265,6 +266,13 @@ const loadConfinedRoot = async (
     // Inside a partitioned frame, links to our own hosts open in it
     // (keepOwnLinksInFrame): a new tab would be signed out.
     keepInFrame: confined.linksStayInFrame ? ownHostOrigins() : null,
+    // A course link that frames Classmoji on a platform whose frame messages
+    // Classmoji sends (Canvas): when the browser frames the page, the layout
+    // fits the frame to the platform's window, messaging these origins only.
+    frameResize:
+      confined.embedded && confined.frameResizeOrigins.length > 0
+        ? confined.frameResizeOrigins
+        : null,
   };
 };
 
@@ -274,8 +282,16 @@ const classroomSlugOf = (pathname: string): string | null => {
   return ['admin', 'student', 'assistant', 'teacher'].includes(prefix ?? '') && slug ? slug : null;
 };
 
-/** Every response leaves with a deliberate `frame-ancestors` (utils/frameAncestors.server.ts). */
-export const middleware: Route.MiddlewareFunction[] = [frameAncestorsMiddleware];
+/**
+ * Every response leaves with a deliberate `frame-ancestors`
+ * (utils/frameAncestors.server.ts), and with the LMS frame's session cookie
+ * expired when the request carries it and it is not read
+ * (`frameCookieMiddleware`).
+ */
+export const middleware: Route.MiddlewareFunction[] = [
+  frameAncestorsMiddleware,
+  frameCookieMiddleware,
+];
 
 /**
  * The user's username follows the classroom (Github in a Github class, Gitlab
@@ -527,14 +543,20 @@ const App = ({ loaderData }: Route.ComponentProps) => {
   const launchSession = 'confined' in loaderData && loaderData.confined === true;
   // Inside the LMS page's frame a new tab of ours would be signed out (Canvas
   // partitions the launch session's cookies), so our links open in the frame.
+  // A deck opened so is the top of that frame, and carries the mark that has
+  // it fit the frame (`withLmsFrameDeckMark`); not from the Ask Moji embed,
+  // whose frame sits in a page or deck of ours.
   const keepKey =
     'keepInFrame' in loaderData && Array.isArray(loaderData.keepInFrame)
       ? loaderData.keepInFrame.join(' ')
       : '';
+  const keptSlidesUrl = embed ? null : (askMoji?.slidesUrl ?? null);
   useEffect(() => {
     if (!keepKey) return;
-    return keepOwnLinksInFrame(window, keepKey.split(' '));
-  }, [keepKey]);
+    return keepOwnLinksInFrame(window, keepKey.split(' '), {
+      rewrite: url => withLmsFrameDeckMark(url, keptSlidesUrl),
+    });
+  }, [keepKey, keptSlidesUrl]);
   const { isDarkMode, accent } = useDarkMode();
   const { pathname } = useLocation();
   const {

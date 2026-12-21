@@ -28,9 +28,11 @@
  */
 
 import { APIError, addOAuthServerContext, getOAuthState, isAPIError } from 'better-auth/api';
+import * as z from 'zod';
 import * as ltiLink from '@classmoji/services/lti-link';
 import { GITLAB_INSTANCE_CALLBACK_PATH } from '../gitlabInstances.ts';
 import { AUTH_SECRET } from '../secret.ts';
+import { SIGN_UP_PASSWORD_LENGTH } from '../signUpRules.ts';
 import { requestViewingAs } from './confinedHooks.ts';
 import { linkCookieName, readCookie } from './cookies.ts';
 
@@ -99,6 +101,21 @@ export function linkCookieOf(headers: Headers | undefined | null) {
   return ltiLink.parseLinkCookie(readCookie(headers, linkCookieName()));
 }
 
+/**
+ * Whether better-auth's sign-up would go on to make or answer an account for
+ * this body: an address it reads as one (`z.email()`, as the sign-up checks
+ * it) and a password of a length it takes. A body it refuses notes nothing.
+ */
+function signUpWouldRun(body: { email?: unknown; password?: unknown } | undefined): boolean {
+  const password = body?.password;
+  return (
+    z.email().safeParse(body?.email).success &&
+    typeof password === 'string' &&
+    password.length >= SIGN_UP_PASSWORD_LENGTH.min &&
+    password.length <= SIGN_UP_PASSWORD_LENGTH.max
+  );
+}
+
 interface RuleContext {
   path?: string;
   headers?: Headers;
@@ -125,9 +142,12 @@ export async function linkSignInRule(ctx: RuleContext) {
     await addOAuthServerContext({ ltiLink: stateId });
   }
   // The create path: the state keeps the address and name the sign-up typed
-  // (the sign-up itself answers as it always does).
+  // (the sign-up itself answers as it always does). A sign-up better-auth
+  // refuses (an address it does not read as one, a password too short or too
+  // long) notes nothing, so the screen offers no code for it.
   if (ctx.path === '/sign-up/email') {
-    const body = ctx.body as { email?: unknown; name?: unknown } | undefined;
+    const body = ctx.body as { email?: unknown; name?: unknown; password?: unknown } | undefined;
+    if (!signUpWouldRun(body)) return undefined;
     const noted = await ltiLink.noteTypedAddress(
       stateId,
       cookie.nonce,

@@ -1,10 +1,12 @@
-import { Dropdown, Tooltip } from 'antd';
+import { Tooltip } from 'antd';
 import { Button, Panel, Pill } from '@classmoji/ui-components';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
 import { IconEyeOff, IconRobot } from '@tabler/icons-react';
 import IconMore from '~/components/ui/buttons/IconMore';
+import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
+import { spendMenuKey } from '@classmoji/ui-components/menu-key';
 import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
 
@@ -537,13 +539,15 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             <Button variant="primary" onClick={() => setEditing(true)}>
               Edit assignment
             </Button>
-            <Dropdown
+            <MenuDropdown
               trigger={['click']}
               placement="bottomRight"
-              menu={{ items: moreItems, onClick: onMoreClick }}
+              // Opened from the keyboard, a held Enter's repeats land on the
+              // first item: spent, so they never run Autograde.
+              menu={{ items: moreItems, onClick: spendMenuKey(onMoreClick) }}
             >
               <IconMore label="More actions" />
-            </Dropdown>
+            </MenuDropdown>
           </div>
         )}
       </div>

@@ -14,8 +14,13 @@
  *  - the frame's Finish (/lti/deep-link-finish) posts the picks inside the
  *    frame, checking the person who picked again, with one audit row for them;
  *    one frame's Finish never reads another frame's state or picks.
+ *
+ * The picker lists the first `DEEP_LINK_LIST_MAX` items of each kind and says
+ * so under a list the class has more for.
  */
 
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
@@ -33,6 +38,14 @@ const m = vi.hoisted(() => ({
   audit: vi.fn(),
   binding: vi.fn(),
   frameOrigins: vi.fn(),
+  noTicket: vi.fn(),
+  lateFinish: vi.fn(),
+  loaderData: null as unknown,
+}));
+
+vi.mock('react-router', async importOriginal => ({
+  ...(await importOriginal<typeof import('react-router')>()),
+  useLoaderData: () => m.loaderData,
 }));
 
 vi.mock('@classmoji/auth/server', () => ({ getAuthSession: m.getAuthSession }));
@@ -54,6 +67,7 @@ vi.mock('@classmoji/services/lti-launch', () => ({
 }));
 vi.mock('@classmoji/services/lti-deep-link', () => ({
   DEEP_LINK_MAX_ITEMS: 20,
+  DEEP_LINK_LIST_MAX: 500,
   DEEP_LINK_TARGET_NOTICES: {
     not_approved: 'deep_link_not_approved',
     not_proven: 'deep_link_not_proven',
@@ -78,6 +92,8 @@ vi.mock('@classmoji/auth/lti', async () => {
   const { sameOriginPost } = await import('../../../../../../packages/auth/src/lti/crossSite.ts');
   return {
     ticketBinding: m.binding,
+    deepLinkFinishWithoutTicket: m.noTicket,
+    deepLinkFinishExpired: m.lateFinish,
     deepLinkFrameOrigins: m.frameOrigins,
     deepLinkResponsePage: pages.deepLinkResponsePage,
     noticePage: pages.noticePage,
@@ -141,7 +157,7 @@ beforeEach(() => {
     is_archived: false,
     is_example: false,
   });
-  m.deepLinkItems.mockResolvedValue({ pages: [PAGE], decks: [], quizzes: [] });
+  m.deepLinkItems.mockResolvedValue({ pages: [PAGE], decks: [], quizzes: [], capped: [] });
   m.deepLinkTarget.mockResolvedValue({
     linkId: 'link-1',
     classroomId: 'class-1',
@@ -177,6 +193,29 @@ describe('the picker', () => {
     });
     expect(m.deepLinkItems).toHaveBeenCalledWith('class-1');
     expect(m.recordRefusal).not.toHaveBeenCalled();
+  });
+
+  it('says so under a list the class has more items for than it shows', async () => {
+    const render = async () => {
+      m.loaderData = (await load()).data;
+      return renderToStaticMarkup(createElement(picker.default));
+    };
+    const uncapped = await render();
+    expect(uncapped).toContain('Week 1');
+    expect(uncapped).not.toContain('data-list-capped');
+
+    m.deepLinkItems.mockResolvedValue({
+      pages: [PAGE],
+      decks: [{ ...PAGE, id: 'deck-1', title: 'Deck 1' }],
+      quizzes: [],
+      capped: ['pages'],
+    });
+    const loaded = await load();
+    expect(loaded.data).toMatchObject({ listMax: 500, items: { capped: ['pages'] } });
+    const capped = await render();
+    expect(capped.match(/data-list-capped/g)).toHaveLength(1);
+    expect(capped).toContain('Showing the first 500 pages, by title.');
+    expect(capped).not.toContain('first 500 slides');
   });
 
   it('refuses and records an ASSISTANT, a STUDENT and a non-member, and lists nothing', async () => {
@@ -307,6 +346,19 @@ describe('the picker', () => {
       consume: false,
     });
     expect(new Headers(back.init?.headers).get('set-cookie')).toMatch(/lti_picker=; .*Max-Age=0/);
+  });
+
+  // The gate's `confined` mark is what turns the screen's "Sign in" into a
+  // sign-out first; without it, this fails.
+  it("asks a browser holding a learner's launch session to sign in, marked so it signs that session out first", async () => {
+    m.getAuthSession.mockResolvedValue({ userId: 'learner-1', confined: { classroomSlug: 'c' } });
+    const asked = await load();
+    expect(asked.data).toMatchObject({ view: 'signed_out', confined: true });
+    expect(m.getAuthSession).toHaveBeenCalledWith(expect.any(Request), { allowConfined: true });
+    expect(m.findClassroomRole).not.toHaveBeenCalled();
+
+    m.getAuthSession.mockResolvedValue(null);
+    expect((await load()).data).toMatchObject({ view: 'signed_out', confined: false });
   });
 
   it('an unbound state is expired', async () => {
@@ -454,6 +506,7 @@ describe('the frame’s Finish', () => {
       consume: true,
     });
     expect(m.dropState).toHaveBeenCalledWith('deep-link-picks', 'frame-1');
+    expect(m.dropState).toHaveBeenCalledWith('deep-link-frame', 'frame-1');
     expect(res.headers.get('content-security-policy')).toContain(
       'frame-ancestors https://school.instructure.com'
     );
@@ -482,6 +535,41 @@ describe('the frame’s Finish', () => {
     const res = await send();
     expect(await res.text()).toContain('owners and teachers');
     expect(m.sign).not.toHaveBeenCalled();
+    expect(m.audit).not.toHaveBeenCalled();
+  });
+
+  it('answers a framed Finish with no ticket cookie with the notice the frame shows', async () => {
+    stateRows(PICKS);
+    m.binding.mockReturnValue(null);
+    m.readState.mockImplementation(async (kind: string, _id: string, binding: string | null) =>
+      binding ? { ...STATE } : null
+    );
+    const said = new Response('in the frame');
+    m.noTicket.mockResolvedValue(said);
+    expect(await send()).toBe(said);
+    expect(m.noTicket.mock.calls[0]![1]).toBe('frame-1');
+    // Anything else it does not answer: the expired notice.
+    m.noTicket.mockResolvedValue(null);
+    expect((await send()).headers.get('location')).toBe('/lti/notice?reason=expired');
+    expect(m.audit).not.toHaveBeenCalled();
+  });
+
+  it('answers a framed Finish whose state is gone inside the frame its signed claims name', async () => {
+    m.readState.mockResolvedValue(null);
+    m.noTicket.mockResolvedValue(null);
+    const said = new Response('expired in the frame');
+    m.lateFinish.mockResolvedValue(said);
+    const res = (await settle(() =>
+      finish.action({
+        request: post('/lti/deep-link-finish', { state: 'frame-1', frame: 'signed-claims' }),
+      } as never)
+    )) as Response;
+    expect(res).toBe(said);
+    expect(m.lateFinish.mock.calls[0]![1]).toBe('signed-claims');
+    // Without claims it can read: the expired notice.
+    m.lateFinish.mockResolvedValue(null);
+    expect((await send()).headers.get('location')).toBe('/lti/notice?reason=expired');
+    expect(m.lateFinish.mock.calls[1]![1]).toBeNull();
     expect(m.audit).not.toHaveBeenCalled();
   });
 

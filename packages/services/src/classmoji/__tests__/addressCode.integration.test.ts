@@ -195,6 +195,25 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
       }
     );
 
+    // MUTATION: keep the row, or the counts, when the email cannot be queued → this fails.
+    it('leaves no code row and spends no send when its email cannot be queued', async () => {
+      const u = await makeUser('code-unsent');
+      const address = addr('code-unsent');
+      const { tasks } = await import('@trigger.dev/sdk');
+      for (let i = 0; i < svc.ADDRESS_CODE_LIMITS.sendsPerAddress.max; i++) {
+        vi.mocked(tasks.trigger).mockRejectedValueOnce(new Error('queue down'));
+        await expect(
+          svc.sendAddressCode({ purpose: 'sign-up', userId: u, address, binding: B1 })
+        ).rejects.toThrow('queue down');
+        expect(await rowsOf(u)).toHaveLength(0);
+      }
+      // The failed sends counted nothing toward the address's limit.
+      expect(
+        await svc.sendAddressCode({ purpose: 'sign-up', userId: u, address, binding: B1 })
+      ).toEqual({ sent: true });
+      expect(await rowsOf(u)).toHaveLength(1);
+    });
+
     it('change-current: sent to the current address, naming the new one in full', async () => {
       const u = await makeUser('wording-cc');
       await svc.sendAddressCode({
@@ -753,6 +772,58 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
       expect(await rowsOf(plain)).toHaveLength(0);
     });
 
+    it('counts staff in an archived classroom and an admin role as staff powers, not staff in an example classroom', async () => {
+      const made: string[] = [];
+      const classroomWith = async (label: string, data: Record<string, unknown>) => {
+        const c = await prisma.classroom.create({
+          data: {
+            slug: `ac-${label}-${suite}`,
+            git_org_id: orgId,
+            name: `AC ${label} ${suite}`,
+            content_namespace: `ac-${label}-${suite}`,
+            content_repo: `content-ac-${label}-${suite}`,
+            ...data,
+          },
+        });
+        made.push(c.id);
+        return c.id;
+      };
+      try {
+        const archived = await classroomWith('arch', { is_archived: true });
+        const example = await classroomWith('ex', { is_example: true });
+        const archivedStaff = await makeUser('sc-archived-staff');
+        const exampleOwner = await makeUser('sc-example-owner');
+        const roleAdmin = await makeUser('sc-role-admin', { role: 'user,Admin' });
+        await prisma.classroomMembership.createMany({
+          data: [
+            {
+              classroom_id: archived,
+              user_id: archivedStaff,
+              role: 'TEACHER',
+              has_accepted_invite: true,
+            },
+            {
+              classroom_id: example,
+              user_id: exampleOwner,
+              role: 'OWNER',
+              has_accepted_invite: true,
+            },
+          ],
+        });
+        const refuse = (userId: string, newAddress: string) =>
+          svc.issueSupportChange({ userId, newAddress }).then(
+            () => 'issued',
+            (e: InstanceType<typeof svc.SupportChangeError>) => e.code
+          );
+        expect(await refuse(archivedStaff, addr('sc-free-arch'))).toBe('staff_powers');
+        expect(await refuse(roleAdmin, addr('sc-free-role'))).toBe('staff_powers');
+        expect(await refuse(exampleOwner, addr('sc-free-ex'))).toBe('issued');
+      } finally {
+        await prisma.classroomMembership.deleteMany({ where: { classroom_id: { in: made } } });
+        await prisma.classroom.deleteMany({ where: { id: { in: made } } });
+      }
+    }, 30_000);
+
     it('leaves no link row when its email cannot be queued, and keeps none of the earlier one', async () => {
       const u = await makeUser('sc-unsent');
       await issue(u, addr('sc-unsent-1'));
@@ -1064,6 +1135,16 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
       const user = await prisma.user.findUniqueOrThrow({ where: { id: u } });
       expect(user.email).toBe(addr('sc-gained'));
       expect(await prisma.platformAuditLog.count({ where: { target_id: u } })).toBe(0);
+      // MUTATION: commit the refusal with the link used → this fails.
+      // The link is not spent: once the refusal is gone, it confirms.
+      expect(await svc.describeSupportChange({ userId: u, token: link.token })).toMatchObject({
+        ok: true,
+      });
+      await prisma.classroomMembership.deleteMany({ where: { user_id: u } });
+      expect(await svc.confirmSupportChange({ userId: u, token: link.token })).toEqual({
+        ok: true,
+        newAddress: addr('sc-gained-new'),
+      });
     });
 
     it('the address taken by another account after the send refuses the confirm, and nothing changes', async () => {
@@ -1079,6 +1160,9 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
         addr('sc-taken')
       );
       expect(sent).toHaveLength(0);
+      expect(await svc.describeSupportChange({ userId: u, token: link.token })).toMatchObject({
+        ok: true,
+      });
     });
 
     it('a launch-only account refuses the confirm', async () => {

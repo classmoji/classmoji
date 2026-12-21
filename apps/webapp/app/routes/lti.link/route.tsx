@@ -328,6 +328,12 @@ const LtiLink = () => {
     setLocal({ ...NO_PROGRESS, newAddress: true });
   };
 
+  /** "I already have an account" from the create steps: the sign-in options again. */
+  const chooseSignIn = () => {
+    chooseDifferentAddress();
+    setForm('sign_in');
+  };
+
   const lmsSide = data.lmsName
     ? `${data.lmsName}${data.lmsEmail ? ` (${data.lmsEmail})` : ''}`
     : (data.lmsEmail ?? 'your LMS account');
@@ -522,9 +528,25 @@ const LtiLink = () => {
   );
 
   const differentAddress = (
-    <button type="button" className={quietLink} onClick={chooseDifferentAddress} disabled={locked}>
-      Use a different address
-    </button>
+    <>
+      <button
+        type="button"
+        className={quietLink}
+        onClick={chooseDifferentAddress}
+        disabled={locked}
+      >
+        Use a different address
+      </button>
+      <button
+        type="button"
+        className={quietLink}
+        onClick={chooseSignIn}
+        disabled={locked}
+        data-link-sign-in
+      >
+        I already have an account
+      </button>
+    </>
   );
 
   let body: ReactNode;

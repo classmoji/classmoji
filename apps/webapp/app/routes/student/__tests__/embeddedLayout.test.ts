@@ -2,12 +2,15 @@
  * The student layout tells CommonLayout to drop Classmoji's navigation only
  * for a confined launch session whose course link is `embedded` (the LMS
  * frames the page); a whole session, and a confined one on a link that opens
- * a new tab, keep it.
+ * a new tab, keep it. Of the embedded ones, a launch that opened the whole
+ * class (`wholeClass`) keeps the class's navigation (`launchNav`).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { routerArgs } from '~/__tests__/support/routerUrl';
 
-const gate = vi.hoisted(() => ({ confined: null as null | { embedded: boolean } }));
+const gate = vi.hoisted(() => ({
+  confined: null as null | { embedded: boolean; wholeClass?: boolean },
+}));
 
 vi.mock('@classmoji/services/learner-name', () => ({
   learnerNamerFor: async () => ({ name: () => null, login: () => null }),
@@ -45,7 +48,7 @@ const load = async () =>
     params: { class: 'course-x' },
     ...routerArgs('http://localhost/student/course-x/quizzes/q-1'),
     context: {},
-  } as never)) as { embedded: boolean };
+  } as never)) as { embedded: boolean; launchNav: boolean };
 
 beforeEach(() => {
   gate.confined = null;
@@ -64,5 +67,20 @@ describe('student layout, embedded', () => {
   it('is embedded for a confined session on an embedded link', async () => {
     gate.confined = { embedded: true };
     expect((await load()).embedded).toBe(true);
+  });
+});
+
+describe('student layout, a whole-class launch', () => {
+  // MUTATION: keep the class navigation for every embedded launch, or for none → this fails.
+  it('keeps the class navigation only for an embedded launch that opened the whole class', async () => {
+    gate.confined = { embedded: true, wholeClass: true };
+    expect(await load()).toMatchObject({ embedded: true, launchNav: true });
+    gate.confined = { embedded: true, wholeClass: false };
+    expect(await load()).toMatchObject({ embedded: true, launchNav: false });
+    // A link that opens a new tab has the full layout already.
+    gate.confined = { embedded: false, wholeClass: true };
+    expect(await load()).toMatchObject({ embedded: false, launchNav: false });
+    gate.confined = null;
+    expect((await load()).launchNav).toBe(false);
   });
 });

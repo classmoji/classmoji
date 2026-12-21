@@ -30,8 +30,8 @@ const READS: Record<string, Kind> = {
   classroom_create_options: 'none', // the caller's own organizations, groups, sources and plan
   import_job_get: 'none', // the owner's own classroom's import (the web's banner is not audited)
   lti_connections_list: 'none', // the owner's own installs and the classroom's course links (settings)
-  lti_roster_list: 'audited', // the LMS roster: learners' LMS names (and emails, owner) and matches
-  lti_grade_sync_status: 'audited', // students' scores as sent to the LMS, and refusals
+  lti_roster_list: 'handler', // the LMS roster: learners' LMS names (and emails, owner) and matches (VIEW row as the caller's accepted role)
+  lti_grade_sync_status: 'handler', // students' scores as sent to the LMS, and refusals (VIEW row as the caller's accepted role)
   feedback_read: 'none', // the public feedback board (no classroom)
   my_classrooms: 'none', // the caller's memberships
   get_classroom_info: 'none', // classroom settings

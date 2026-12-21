@@ -51,9 +51,14 @@ export function insideLmsPage(win: Window, own: readonly string[]): boolean {
  * Installs the rule in `win` when it sits inside the LMS page
  * (`insideLmsPage`): a link or `window.open` to one of `ownOrigins` (this
  * deployment's hosts; the page's own origin counts too) that would open a new
- * tab opens in the frame. Returns the undo.
+ * tab opens in the frame, at the address `rewrite` gives it (the app's own
+ * params it keeps; by default the link's). Returns the undo.
  */
-export function keepOwnLinksInFrame(win: Window, ownOrigins: readonly string[]): () => void {
+export function keepOwnLinksInFrame(
+  win: Window,
+  ownOrigins: readonly string[],
+  { rewrite = url => url }: { rewrite?: (url: URL) => URL } = {}
+): () => void {
   if (!insideLmsPage(win, ownOrigins)) return () => {};
   const own = new Set([win.location.origin, ...ownOrigins]);
   /** The URL `href` names when it is one of our hosts, else null. */
@@ -77,14 +82,14 @@ export function keepOwnLinksInFrame(win: Window, ownOrigins: readonly string[]):
     const url = ownUrl(anchor.href);
     if (!url) return;
     event.preventDefault();
-    win.location.assign(url.href);
+    win.location.assign(rewrite(url).href);
   };
 
   const open = win.open;
   const keptOpen: typeof win.open = (href, target, features) => {
     const url = ownUrl(href);
     if (url && (!target || opensElsewhere(target))) {
-      win.location.assign(url.href);
+      win.location.assign(rewrite(url).href);
       return null;
     }
     return open.call(win, href, target, features);

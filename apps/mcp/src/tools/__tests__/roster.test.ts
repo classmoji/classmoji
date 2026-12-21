@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
 // here (via its own subpath) rather than a stub — what this file pins is that
 // the task payload is the narrowed one.
 const { buildRemoveUserPayload } = await import('@classmoji/services/remove-user-payload');
+const { StudentRemovalRefusal } = await import('@classmoji/services/lti-block');
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
@@ -39,6 +40,7 @@ vi.mock('@classmoji/services', () => ({
     ltiBlock: {
       writeBlockForRemoval: (...a: unknown[]) => mocks.writeBlockForRemoval(...a),
       recordBlockWrite: (...a: unknown[]) => mocks.recordBlockWrite(...a),
+      StudentRemovalRefusal,
     },
     user: { findByGitUsername: (...a: unknown[]) => mocks.findByGitUsername(...a) },
     classroomMembership: {
@@ -354,8 +356,8 @@ describe('roster_remove_student', () => {
         kind: 'internal',
         message:
           'The removal was not started: the background job service did not accept it. The ' +
-          'student is still enrolled, and LMS launches into this classroom stay blocked for ' +
-          'them until the removal goes through or roster_block_lift lets them back in. Call ' +
+          'student is still enrolled, and cannot join again (LMS launches, the class invite ' +
+          'link) until the removal goes through or roster_block_lift lets them back in. Call ' +
           'roster_remove_student again; a repeat starts at most one removal.',
       });
       expect(mocks.auditCreate).not.toHaveBeenCalled();
@@ -384,8 +386,10 @@ describe('roster_remove_student', () => {
         kind: 'internal',
         message:
           'The background job service did not answer in time, so the removal may or may not ' +
-          'have started. Check get_roster in a minute; calling roster_remove_student again ' +
-          'within two minutes will not start a second removal.',
+          'have started. Either way, they cannot join again (LMS launches, the class invite ' +
+          'link) until roster_block_lift lets them back in. Check get_roster in a minute; ' +
+          'calling roster_remove_student again within two minutes will not start a second ' +
+          'removal.',
       });
       await vi.advanceTimersByTimeAsync(REMOVAL_TRIGGER_TIMEOUT_MS);
       await settled;
@@ -549,6 +553,60 @@ describe('roster_remove_student — the removal block', () => {
     expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
       data: { removal: 'requested', launch_block_rows: 1 },
     });
+  });
+
+  it('removes only the STUDENT row of a member of the teaching team; the block waits on their role', async () => {
+    mocks.writeBlockForRemoval.mockResolvedValue({ written: 1, keys: 0, staff: true });
+    const result = await rosterRemoveStudentTool.handler(ARGS, CTX);
+    expect(mocks.taskTrigger).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mocks.taskTrigger.mock.calls[0])).toContain('"role":"STUDENT"');
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      data: { removal: 'requested', launch_block_rows: 1 },
+    });
+    expect(JSON.stringify(result)).toContain('They are on the teaching team: that role stays');
+
+    // A trigger that fails leaves the STUDENT row and the waiting block: it says so.
+    mocks.taskTrigger.mockRejectedValueOnce(new Error('Trigger.dev unavailable'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(rosterRemoveStudentTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'internal',
+      message: expect.stringContaining(
+        'Their teaching-team role stays; once it goes, they cannot join as a student again ' +
+          'until roster_block_lift lets them back in.'
+      ),
+    });
+
+    // A trigger that does not answer in time: the block is written either way, and it says so.
+    mocks.taskTrigger.mockImplementationOnce(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      const pending = rosterRemoveStudentTool.handler(ARGS, CTX);
+      const settled = expect(pending).rejects.toMatchObject({
+        kind: 'internal',
+        message:
+          'The background job service did not answer in time, so the removal may or may not ' +
+          'have started. Their teaching-team role stays; once it goes, they cannot join as a ' +
+          'student again until roster_block_lift lets them back in. Check get_roster in a ' +
+          'minute; calling roster_remove_student again within two minutes will not start a ' +
+          'second removal.',
+      });
+      await vi.advanceTimersByTimeAsync(REMOVAL_TRIGGER_TIMEOUT_MS);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the block write refusing the owner’s student view: invalid_params, no run, no row', async () => {
+    mocks.writeBlockForRemoval.mockRejectedValue(new StudentRemovalRefusal('test_student'));
+    await expect(rosterRemoveStudentTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+      code: 'TEST_STUDENT',
+      message: expect.stringMatching(/student view/),
+    });
+    expect(mocks.taskTrigger).not.toHaveBeenCalled();
+    expect(mocks.recordBlockWrite).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
   it('starts no removal and writes no row when the block cannot be written', async () => {

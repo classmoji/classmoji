@@ -6,12 +6,16 @@
  * The real root loader runs with its session and database stubbed
  * (`importWithStubs`); the query it makes is what is pinned.
  */
+import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 
 import { RouterContextProvider } from 'react-router';
 
 import { importWithStubs, routerArgs, stubModule } from '../helpers/dataRequest.helpers.ts';
 import { frameAncestorsContext } from '../../app/utils/frameAncestors.server.ts';
+
+/** The root's middleware import, passing every response through. */
+const FRAME_COOKIE_STUB = '\nexport const frameCookieMiddleware = async (_args, next) => next();';
 
 type Captured = { args: unknown[] };
 const captured: Captured = { args: [] };
@@ -24,7 +28,7 @@ test('reads each membership classroom without its invite code, plan owner or cre
     // stubbed differently.
   }>(new URL('../../app/root.server.ts?payload', import.meta.url), {
     '@classmoji/auth/server': stubModule(
-      "export const getAuthSession = async () => ({ userId: 'user-1' });"
+      "export const getAuthSession = async () => ({ userId: 'user-1' });" + FRAME_COOKIE_STUB
     ),
     '@classmoji/database': stubModule(`
 export const GIT_IDENTITY = {};
@@ -60,7 +64,8 @@ test('says whether the session is "View as", so the browser names no user then',
       loader: (args: { request: Request; url: URL }) => Promise<unknown>;
     }>(new URL(`../../app/root.server.ts?${instance}`, import.meta.url), {
       '@classmoji/auth/server': stubModule(
-        "export const getAuthSession = async () => ({ userId: 'user-1', session: globalThis.__rootSession });"
+        "export const getAuthSession = async () => ({ userId: 'user-1', session: globalThis.__rootSession });" +
+          FRAME_COOKIE_STUB
       ),
       '@classmoji/database': stubModule(`
 export const GIT_IDENTITY = {};
@@ -111,7 +116,7 @@ test.describe('a confined session', () => {
         context: RouterContextProvider;
       }) => Promise<unknown>;
     }>(new URL(`../../app/root.server.ts?${instance}`, import.meta.url), {
-      '@classmoji/auth/server': stubModule(`
+      '@classmoji/auth/server': stubModule(`${FRAME_COOKIE_STUB}
 export const getAuthSession = async (_request, options) => {
   const s = globalThis.__rootConfined;
   s.options.push(options ?? null);
@@ -303,4 +308,35 @@ export default () => prisma;
       expect((full.result as { keepInFrame: unknown }).keepInFrame).toBeNull();
     });
   });
+});
+
+// MUTATION: drop frameCookieMiddleware from the root middleware → this fails.
+test('every response goes through the frame cookie expiry (frameCookieMiddleware)', async () => {
+  const { middleware } = await importWithStubs<{
+    middleware: ((
+      args: { request: Request },
+      next: () => Promise<Response>
+    ) => Promise<Response>)[];
+  }>(new URL('../../app/root.server.ts?frame-cookie', import.meta.url), {
+    '@classmoji/auth/server': stubModule(`
+export const getAuthSession = async () => null;
+export const frameCookieMiddleware = async ({ request }, next) => {
+  const response = await next();
+  response.headers.set('x-frame-cookie-checked', new URL(request.url).pathname);
+  return response;
+};`),
+    '@classmoji/database': stubModule('export const GIT_IDENTITY = {}; export default () => ({});'),
+  });
+  const request = new Request('http://localhost/deck-1');
+  const run = (index: number): Promise<Response> =>
+    index === middleware.length
+      ? Promise.resolve(new Response('deck'))
+      : middleware[index]!({ request }, () => run(index + 1));
+  expect((await run(0)).headers.get('x-frame-cookie-checked')).toBe('/deck-1');
+});
+
+// MUTATION: drop `middleware` from root.tsx's re-export → React Router runs none; this fails.
+test('root.tsx hands React Router the root middleware', () => {
+  const root = readFileSync(new URL('../../app/root.tsx', import.meta.url), 'utf-8');
+  expect(root).toMatch(/^export \{[^}]*\bmiddleware\b[^}]*\} from '\.\/root\.server';$/m);
 });

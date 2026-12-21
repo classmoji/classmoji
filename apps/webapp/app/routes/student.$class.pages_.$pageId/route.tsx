@@ -118,22 +118,41 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
   // Set while the frame shows the class's Lexicon page, which is no page: the
   // breadcrumb names it and Ask Moji is told of no page until the next nav.
   const [lexiconTitle, setLexiconTitle] = useState<string | null>(null);
-  // Another page opened here (the panel loads it anew) is no Lexicon.
-  useEffect(() => setLexiconTitle(null), [page.id]);
+  // Set while the frame shows a deck opened from the page: the breadcrumb
+  // names the deck, and Ask Moji is told of the deck (of nothing when the
+  // deck named no id) in place of the page, until the frame is on a page
+  // again.
+  const [deck, setDeck] = useState<{ title: string; id: string | null } | null>(null);
+  const deckTitle = deck?.title ?? null;
+  // Another page opened here (the panel loads it anew) is no Lexicon or deck.
+  useEffect(() => {
+    setLexiconTitle(null);
+    setDeck(null);
+  }, [page.id]);
   const onNav = useCallback((message: PageNavMessage) => {
     setLexiconTitle(null);
+    setDeck(null);
     setCurrent(previous => ({
       pageId: message.pageId,
       title: message.title || previous.title,
     }));
   }, []);
-  const onLexicon = useCallback(
-    (message: LexiconNavMessage) => setLexiconTitle(message.title || LEXICON_TITLE),
-    []
-  );
+  const onLexicon = useCallback((message: LexiconNavMessage) => {
+    setLexiconTitle(message.title || LEXICON_TITLE);
+    setDeck(null);
+  }, []);
+  const onDeck = useCallback((title: string | null, id?: string | null) => {
+    setDeck(title === null ? null : { title, id: id ?? null });
+  }, []);
 
   useAskMojiViewing(
-    lexiconTitle === null ? { kind: 'page', id: current.pageId, title: current.title } : null
+    lexiconTitle !== null
+      ? null
+      : deck
+        ? deck.id
+          ? { kind: 'deck', id: deck.id, title: deck.title }
+          : null
+        : { kind: 'page', id: current.pageId, title: current.title }
   );
 
   // No in-app fallback here: this IS the in-app view, so ↗ either offers the
@@ -153,7 +172,7 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
             to: crumbPath,
           },
           ...(!assignment && module ? [{ key: 'module', label: module.title }] : []),
-          { key: 'current', label: lexiconTitle ?? current.title },
+          { key: 'current', label: deckTitle ?? lexiconTitle ?? current.title },
         ]}
       />
       <div className="min-h-[420px] overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200 dark:bg-neutral-900 dark:ring-neutral-800">
@@ -166,6 +185,7 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
           openTarget={openTarget}
           onNav={onNav}
           onLexicon={onLexicon}
+          onDeck={onDeck}
           homeRef={page.id}
           homeTitle={page.title}
           showTitle={false}

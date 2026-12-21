@@ -2,7 +2,7 @@ import { Table } from 'antd';
 import dayjs from 'dayjs';
 import { IconCoin } from '@tabler/icons-react';
 import { transactionAssignmentTitle } from '@classmoji/utils';
-import { Avatar, Pill, type PillHue } from '@classmoji/ui-components';
+import { Avatar, avatarSeed, Pill, type PillHue } from '@classmoji/ui-components';
 
 import { useRole, useGlobalFetcher } from '~/hooks';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
@@ -108,6 +108,10 @@ const TokensLog = ({ transactions, students }: TokensLogProps) => {
               image={student.avatar_url as string | null}
               name={student.name as string | null}
               login={student.login as string | null}
+              seed={avatarSeed({
+                id: student.id as string | null,
+                login: student.login as string | null,
+              })}
               size={24}
             />
             <span className="truncate">{student.name as string}</span>

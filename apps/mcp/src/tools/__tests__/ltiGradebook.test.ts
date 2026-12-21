@@ -81,7 +81,8 @@ vi.mock('@classmoji/services', () => ({
   },
 }));
 
-const { LtiGradebookRefusal } = await import('@classmoji/services/lti-gradebook');
+const { CourseSyncNotStarted, LtiGradebookRefusal } =
+  await import('@classmoji/services/lti-gradebook');
 const { ltiRosterListTool, ltiGradeSyncStatusTool, ltiRosterMatchTool, ltiCourseSyncTool } =
   await import('../ltiGradebook.ts');
 const { buildMcpServer, registerToolDefinition, toolAnnotations, hiddenFromClient } =
@@ -117,6 +118,14 @@ const MEMBERSHIPS: Array<{
     classroom_id: 'class-x',
     user_id: 'pending-teacher',
     role: 'TEACHER',
+    has_accepted_invite: false,
+  },
+  // Two rows: an accepted TEACHER and a pending OWNER.
+  { classroom_id: 'class-x', user_id: 'teacher-two-rows', role: 'TEACHER' },
+  {
+    classroom_id: 'class-x',
+    user_id: 'teacher-two-rows',
+    role: 'OWNER',
     has_accepted_invite: false,
   },
   { classroom_id: 'class-x', user_id: 'assistant-x', role: 'ASSISTANT' },
@@ -335,6 +344,89 @@ describe('the gate', () => {
     );
   });
 
+  it('the writes read the mutation rule on the accepted role rosterViewer answers', async () => {
+    classrooms = [classroomRow('class-x', 'x', { status: 'LOCKED' })];
+    for (const [name, args] of CALLS()) {
+      const { isError, json } = await call(viewer('teacher-two-rows'), name, args);
+      if (WRITES.includes(name)) {
+        expect(isError, name).toBe(true);
+        expect(json).toMatchObject({ error: 'forbidden', code: 'CLASSROOM_LOCKED' });
+      } else {
+        expect(isError, name).toBeFalsy();
+      }
+    }
+    expect(mocks.matchRosterMember).not.toHaveBeenCalled();
+    expect(mocks.requestCourseSync).not.toHaveBeenCalled();
+    expect(mocks.remakeColumns).not.toHaveBeenCalled();
+    // Recorded as the accepted role the rule read, not the pending OWNER.
+    expect(refusals().map(r => [r.data?.tool, r.data?.reason, r.role])).toEqual(
+      CALLS()
+        .filter(([name]) => WRITES.includes(name))
+        .map(([name]) => [name, 'classroom_locked', 'TEACHER'])
+    );
+  });
+
+  it('answers a pick of anyone but the account the LMS user opened the class as as invalid input, recording nothing', async () => {
+    const sentence =
+      'This LMS learner already opened the class from the LMS as Ada L: only Ada L can be matched to them.';
+    mocks.matchRosterMember.mockRejectedValueOnce(
+      new LtiGradebookRefusal('launch_paired', { message: sentence })
+    );
+    const { isError, json } = await call(viewer('teacher-x'), 'lti_roster_match', {
+      classroom: 'org/x',
+      member_id: MEMBER,
+      action: 'pick',
+      user_id: STUDENT,
+    });
+    expect(isError).toBe(true);
+    expect(json).toMatchObject({
+      error: 'invalid_params',
+      code: 'LAUNCH_PAIRED',
+      message: sentence,
+    });
+    expect(refusals()).toEqual([]);
+  });
+
+  it('records each change as the accepted role, not a higher pending one', async () => {
+    await call(viewer('teacher-two-rows'), 'lti_roster_match', {
+      classroom: 'org/x',
+      member_id: MEMBER,
+      action: 'unmatch',
+    });
+    await call(viewer('teacher-two-rows'), 'lti_course_sync', {
+      classroom: 'org/x',
+      course_link_id: 'link-x',
+    });
+    await call(viewer('teacher-two-rows'), 'lti_course_sync', {
+      classroom: 'org/x',
+      course_link_id: LINK,
+      remake_column_ids: [COLUMN],
+    });
+    for (const fn of [mocks.matchRosterMember, mocks.requestCourseSync, mocks.remakeColumns]) {
+      expect(fn.mock.calls[0][0].actor).toMatchObject({
+        userId: 'teacher-two-rows',
+        role: 'TEACHER',
+      });
+    }
+  });
+
+  it('answers a course sync Trigger did not start with its sentence, recording nothing', async () => {
+    mocks.requestCourseSync.mockRejectedValueOnce(
+      new CourseSyncNotStarted({ cause: new Error('trigger down') })
+    );
+    const { isError, json } = await call(viewer('owner-x'), 'lti_course_sync', {
+      classroom: 'org/x',
+      course_link_id: 'link-x',
+    });
+    expect(isError).toBe(true);
+    expect(json).toMatchObject({
+      error: 'internal',
+      code: 'COURSE_SYNC_NOT_STARTED',
+      message: 'The course sync could not be started. Try again.',
+    });
+    expect(refusals()).toEqual([]);
+  });
+
   it('annotates each tool, and keeps descriptions short', () => {
     expect(toolAnnotations(ltiRosterListTool as never)).toMatchObject({ readOnlyHint: true });
     expect(toolAnnotations(ltiGradeSyncStatusTool as never)).toMatchObject({ readOnlyHint: true });
@@ -394,12 +486,28 @@ describe('the reads', () => {
       refused_only: 1,
     });
     expect(views[2]!.data).not.toHaveProperty('course_link_id');
+    expect(views[0]!.data).toHaveProperty('filter_key');
     expect(mocks.gradeSyncStatus.mock.calls[0][0]).toMatchObject({
       classroomId: 'class-x',
       courseLinkId: LINK,
       assignmentId: ASG,
       refusedOnly: true,
     });
+  });
+});
+
+describe('the reads as a teacher with a pending owner invite', () => {
+  it('write their VIEW rows as the accepted TEACHER role, not the pending OWNER', async () => {
+    await call(viewer('teacher-two-rows'), 'lti_roster_list', { classroom: 'org/x' });
+    await call(viewer('teacher-two-rows'), 'lti_grade_sync_status', { classroom: 'org/x' });
+    expect(
+      rows()
+        .filter(r => r.action === 'VIEW')
+        .map(r => [r.resource_type, r.role, r.data?.tool])
+    ).toEqual([
+      ['LTI_ROSTER', 'TEACHER', 'lti_roster_list'],
+      ['LTI_GRADE', 'TEACHER', 'lti_grade_sync_status'],
+    ]);
   });
 });
 

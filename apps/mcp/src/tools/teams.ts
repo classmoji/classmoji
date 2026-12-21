@@ -211,22 +211,28 @@ const normalizeLogin = (login: string) => login.replace('@', '').trim().toLowerC
 async function classroomMembers(
   classroomId: string,
   provider: string
-): Promise<{ logins: Set<string>; ids: Set<string> }> {
+): Promise<{ logins: Set<string>; ids: Set<string>; loginById: Map<string, string> }> {
   const memberships = (await ClassmojiService.classroomMembership.findByClassroomId(
     classroomId
   )) as Array<{
     user_id: string;
     user?: (WithGitAccounts & { login?: string | null }) | null;
   }>;
+  const logins = new Set<string>();
+  // Each member's normalized login, by user id (none for a learner an LMS
+  // launch enrolled: they have no login at all).
+  const loginById = new Map<string, string>();
+  for (const m of memberships) {
+    const login = gitUsername(m.user, provider);
+    if (!login) continue;
+    logins.add(normalizeLogin(login));
+    loginById.set(m.user_id, normalizeLogin(login));
+  }
   return {
-    logins: new Set(
-      memberships
-        .map(m => gitUsername(m.user, provider))
-        .filter((login): login is string => Boolean(login))
-        .map(normalizeLogin)
-    ),
-    // By id, everyone: a learner an LMS launch enrolled has no login at all.
+    logins,
+    // By id, everyone.
     ids: new Set(memberships.map(m => m.user_id)),
+    loginById,
   };
 }
 
@@ -556,20 +562,23 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
     if (argLogins.length + userIds.length === 0) {
       throw new ToolError('invalid_params', 'Name at least one person: logins or user_ids.');
     }
-    if (argLogins.length + userIds.length > 100) {
-      throw new ToolError('invalid_params', 'At most 100 people per call (logins and user_ids).');
-    }
 
     // Every login and id must resolve to a member of THIS classroom (any role)
     // or the whole call is refused — see classroomMembers.
     const members = await classroomMembers(classroom.classroomId, orgProvider(ctx));
 
     // Dedupe on the same normalized key the service matches on, so 'Ada' and
-    // '@ada' do not cost two throttled provider calls.
+    // '@ada' do not cost two throttled provider calls; a member also named by
+    // id is added by id only, so one person named both ways counts once
+    // toward the cap (as on the web).
+    const namedById = new Set(userIds.map(id => members.loginById.get(id)));
     const requested = new Map<string, string>();
     for (const login of argLogins) {
       const key = normalizeLogin(login);
-      if (key && !requested.has(key)) requested.set(key, login);
+      if (key && !requested.has(key) && !namedById.has(key)) requested.set(key, login);
+    }
+    if (requested.size + userIds.length > 100) {
+      throw new ToolError('invalid_params', 'At most 100 people per call (logins and user_ids).');
     }
 
     const notMembers = [...requested].filter(([key]) => !members.logins.has(key));

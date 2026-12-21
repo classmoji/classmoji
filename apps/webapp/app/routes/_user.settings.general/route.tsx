@@ -205,6 +205,9 @@ export const action = async ({ request }: Route.ActionArgs) => {
         };
       }
     }
+    // Another account may have taken the address while the codes were
+    // checked: asked again before either code is used.
+    if (await heldByAnotherAccount(email, userId)) return { error: EMAIL_IN_USE_MESSAGE };
     const used = await checkAddressCode({ ...newCode, code: body.code, mode: 'consume' });
     const usedCurrent = currentCode
       ? await checkAddressCode({ ...currentCode, code: body.current_code, mode: 'consume' })
@@ -213,16 +216,26 @@ export const action = async ({ request }: Route.ActionArgs) => {
 
     // An invite for the new address is claimed here; each membership it
     // creates is recorded for this person.
-    await ClassmojiService.user.update(
-      userId,
-      { email, emailVerified: true },
-      {
-        inviteClaim: {
-          tool: 'web:roster.invite_email',
-          impersonatedBy: await requestImpersonator(request),
-        },
+    try {
+      await ClassmojiService.user.update(
+        userId,
+        { email, emailVerified: true },
+        {
+          inviteClaim: {
+            tool: 'web:roster.invite_email',
+            impersonatedBy: await requestImpersonator(request),
+          },
+        }
+      );
+    } catch (error) {
+      // Taken by another account after the check above (the unique index):
+      // answered as a taken address. Both codes name that address, so none
+      // of them could have changed to it anyway.
+      if ((error as { code?: unknown } | null)?.code === 'P2002') {
+        return { error: EMAIL_IN_USE_MESSAGE };
       }
-    );
+      throw error;
+    }
     await burnPendingAddressCodes(userId);
     // The person's own row, ids only (never an address).
     await recordPlatformAudit({

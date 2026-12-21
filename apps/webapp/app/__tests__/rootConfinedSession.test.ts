@@ -118,9 +118,14 @@ vi.mock('@classmoji/database', async () => ({
   }),
 }));
 
+const frameCookieMock = vi.fn(async (_args: { request: Request }, next: () => Promise<unknown>) =>
+  next()
+);
 vi.mock('@classmoji/auth/server', () => ({
   auth: { api: { getSession: (...a: unknown[]) => getSessionMock(...a) } },
   getAuthSession: (...a: unknown[]) => getAuthSessionMock(...a),
+  frameCookieMiddleware: (args: { request: Request }, next: () => Promise<unknown>) =>
+    frameCookieMock(args, next),
 }));
 
 vi.mock('@classmoji/auth/secret', () => ({ COOKIE_DOMAIN: null }));
@@ -160,7 +165,8 @@ const { routerArgs } = await import('./support/routerUrl.ts');
 const confinedRead = ({
   embedded = false,
   linksStayInFrame = true,
-}: { embedded?: boolean; linksStayInFrame?: boolean } = {}) => ({
+  frameResizeOrigins = [] as string[],
+}: { embedded?: boolean; linksStayInFrame?: boolean; frameResizeOrigins?: string[] } = {}) => ({
   userId: 'learner-1',
   token: null,
   userLogin: '',
@@ -178,6 +184,7 @@ const confinedRead = ({
     userKey: 'lms-user-1',
     embedded,
     linksStayInFrame,
+    frameResizeOrigins,
   },
 });
 
@@ -304,6 +311,21 @@ describe('root loader, confined launch session', () => {
     expect(((await load('/student/course-x/dashboard')) as Row).keepInFrame).toBeNull();
     getAuthSessionMock.mockResolvedValue(confinedRead({ embedded: true }));
     expect(((await load('/student/course-x/dashboard')) as Row).embedded).toBe(true);
+  });
+
+  // MUTATION: hand out the origins without the course link framing Classmoji,
+  // or hand out an empty list → this fails.
+  it("names the origins to tell the frame's height only for a framing course link on Canvas", async () => {
+    const CANVAS = ['https://school-a.instructure.com'];
+    getAuthSessionMock.mockResolvedValue(
+      confinedRead({ embedded: true, frameResizeOrigins: CANVAS })
+    );
+    expect(((await load('/student/course-x/dashboard')) as Row).frameResize).toEqual(CANVAS);
+    // Not framing Classmoji (a new tab's launch), or a platform with no such message.
+    getAuthSessionMock.mockResolvedValue(confinedRead({ frameResizeOrigins: CANVAS }));
+    expect(((await load('/student/course-x/dashboard')) as Row).frameResize).toBeNull();
+    getAuthSessionMock.mockResolvedValue(confinedRead({ embedded: true }));
+    expect(((await load('/student/course-x/dashboard')) as Row).frameResize).toBeNull();
   });
 
   it.each(['/', '/select-organization', '/select-organization?invite=tok'])(
@@ -470,5 +492,31 @@ describe('root middleware', () => {
     const root = await import('../root.tsx');
     const { frameAncestorsMiddleware } = await import('../utils/frameAncestors.server.ts');
     expect(root.middleware).toContain(frameAncestorsMiddleware);
+  });
+
+  // MUTATION: drop frameCookieMiddleware from the root middleware → this fails.
+  it('runs every response through the frame cookie expiry (frameCookieMiddleware)', async () => {
+    const root = await import('../root.tsx');
+    const { RouterContextProvider } = await import('react-router');
+    const request = new Request('http://localhost/student/x');
+    const page = new Response('page');
+    const marked = new Response('page', { headers: { 'set-cookie': 'frame=; Max-Age=0' } });
+    frameCookieMock.mockImplementationOnce(async ({ request: seen }, next) => {
+      expect(seen).toBe(request);
+      expect(await next()).toBe(page);
+      return marked;
+    });
+    const run = (index: number): Promise<Response> =>
+      index === root.middleware.length
+        ? Promise.resolve(page)
+        : (
+            root.middleware[index] as never as (
+              a: unknown,
+              n: () => Promise<Response>
+            ) => Promise<Response>
+          )({ request, context: new RouterContextProvider(), params: {} }, () => run(index + 1));
+    const res = await run(0);
+    expect(frameCookieMock).toHaveBeenCalledTimes(1);
+    expect(res.headers.get('set-cookie')).toBe('frame=; Max-Age=0');
   });
 });

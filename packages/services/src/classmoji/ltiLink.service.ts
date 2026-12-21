@@ -51,6 +51,7 @@ import {
 } from './addressCode.service.ts';
 import { recordForActor, recordPlatformAudit } from './audit.service.ts';
 import { linkNoticeEmail } from './authEmail.service.ts';
+import { isBlocked } from './ltiBlock.service.ts';
 import type { LaunchClaims } from './ltiClaims.ts';
 import { platformStamp } from './lti.service.ts';
 import {
@@ -363,10 +364,7 @@ async function linkCandidate(
       },
       select: { id: true },
     }),
-    db.ltiLaunchBlock.findFirst({
-      where: { classroom_id: state.classroomId, user_id: userId },
-      select: { id: true },
-    }),
+    isBlocked(db, { classroomId: state.classroomId, userId }),
   ]);
   if (otherKey) return { refused: 'other_identity' };
   if (block) return { refused: 'blocked' };
@@ -845,10 +843,7 @@ async function createdUser(state: LinkState, db: Db): Promise<Candidate | null> 
       },
       select: { id: true },
     }),
-    db.ltiLaunchBlock.findFirst({
-      where: { classroom_id: state.classroomId, user_id: user.id },
-      select: { id: true },
-    }),
+    isBlocked(db, { classroomId: state.classroomId, userId: user.id }),
   ]);
   if (otherKey || block) return null;
   const masked = maskAddress(state.typedAddress) ?? 'your address';
@@ -1046,6 +1041,13 @@ export interface JoinState extends Record<string, unknown> {
   claims: LaunchClaims;
   linkId: string;
   userId: string;
+  /**
+   * A linked account with staff powers elsewhere, in its own full session
+   * (`staffJoinOffer`): the Join enrols it and it goes on in that session.
+   * `paired`: the key already pairs with it in this classroom (the link's
+   * confirm made it), so there is no link of another account to disown.
+   */
+  staff?: { paired: boolean };
 }
 
 /** What the Join screen shows: the class, the account masked, and what its staff will see. */

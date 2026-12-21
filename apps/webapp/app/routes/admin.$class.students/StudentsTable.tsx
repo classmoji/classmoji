@@ -1,12 +1,15 @@
 import { useLocation, useNavigate } from 'react-router';
-import { Popconfirm, Table, Tooltip } from 'antd';
+import { App, Table, Tooltip } from 'antd';
 import { IconLinkOff } from '@tabler/icons-react';
 
 import { TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher } from '~/hooks';
 import { Panel, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
-import { ROW_ACTION_COLOR_CLASSES } from '~/components/ui/buttons/rowActionColors';
+import IconMore from '~/components/ui/buttons/IconMore';
+import { spendMenuKey } from '@classmoji/ui-components/menu-key';
+import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
+import { CANCEL_FOCUSED, DESTRUCTIVE_CONFIRM } from '~/components/ui/feedback/destructiveConfirm';
 
 interface Student {
   id: string;
@@ -47,50 +50,24 @@ interface StudentsTableProps {
    * anyone else and on every other prefix.
    */
   undoableLinks?: string[];
+  /**
+   * The students a removal block is written for (the OWNER's "Removed
+   * students" list), by user id: their undo also frees the LMS login.
+   */
+  blockedUserIds?: string[];
 }
 
-/** A row action that asks first, in the app's own confirm (as the Remove action does). */
-const ConfirmedRowAction = ({
-  label,
-  title,
-  description,
-  danger = false,
-  onConfirm,
-}: {
-  label: string;
-  title: string;
-  description: string;
-  danger?: boolean;
-  onConfirm: () => void;
-}) => (
-  <Popconfirm
-    title={title}
-    description={description}
-    onConfirm={e => {
-      e!.stopPropagation();
-      onConfirm();
-    }}
-    styles={{ root: { maxWidth: 320 } }}
-    okButtonProps={{
-      danger,
-      className: danger ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-primary',
-    }}
-    cancelButtonProps={{ className: 'btn btn-sm' }}
-    okText={label}
-    cancelText="Cancel"
-  >
-    <button
-      type="button"
-      aria-label={label}
-      className={`flex items-center gap-1 cursor-pointer ${
-        danger ? ROW_ACTION_COLOR_CLASSES.danger : ROW_ACTION_COLOR_CLASSES.default
-      }`}
-    >
-      <IconLinkOff size={17} />
-      <span>{label}</span>
-    </button>
-  </Popconfirm>
-);
+/**
+ * The plain undo's confirm. With a removal block written for the student, the
+ * undo frees their LMS login from it (their own block stays), and says so.
+ */
+export const undoLinkDescription = (blocked: boolean) =>
+  'Their next launch from the LMS asks them to link an account again. Their work, grades and ' +
+  'membership stay.' +
+  (blocked
+    ? ' This also frees that LMS login from their removal block, so whoever uses it next can ' +
+      'link a Classmoji account through it.'
+    : '');
 
 const StudentsTable = ({
   students,
@@ -99,8 +76,10 @@ const StudentsTable = ({
   isOwner,
   canManage,
   undoableLinks = [],
+  blockedUserIds = [],
 }: StudentsTableProps) => {
   const undoable = new Set(undoableLinks);
+  const blocked = new Set(blockedUserIds);
   // Gitlab has no invite to accept, so enrollment status says nothing there.
   const isGitLab =
     (classroom?.git_organization as { provider?: string } | null | undefined)?.provider ===
@@ -147,6 +126,22 @@ const StudentsTable = ({
 
   // The OWNER's undo of a student's LMS link: the pairing service decides
   // and records it; "Undo and remove" also removes the student.
+  const { modal } = App.useApp();
+  // The LMS actions sit in the row's "More" menu, so "Remove" stays in view
+  // at every width; each asks first, in the app's own confirm.
+  const confirmUndoLink = (student: Student, remove: boolean) =>
+    modal.confirm({
+      title: remove ? 'Undo LMS link and remove' : 'Undo LMS link',
+      content: remove
+        ? 'Undoes their LMS link and removes them from this class as a student. A teaching-team ' +
+          'role they hold here stays. This action cannot be undone.'
+        : undoLinkDescription(blocked.has(student.id)),
+      okText: remove ? 'Undo and remove' : 'Undo LMS link',
+      ...(remove ? DESTRUCTIVE_CONFIRM : CANCEL_FOCUSED),
+      cancelText: 'Cancel',
+      onOk: () => undoLink(student, remove),
+    });
+
   const undoLink = (student: Student, remove: boolean) => {
     notify(
       remove ? 'UNDO_LTI_LINK_REMOVE' : 'UNDO_LTI_LINK',
@@ -247,7 +242,7 @@ const StudentsTable = ({
     {
       title: 'Actions',
       key: 'actions',
-      width: undoable.size > 0 ? 420 : 180,
+      width: 180,
       render: (_: unknown, student: Student) => {
         // Every action in this column is OWNER-only AND admin-prefix-only:
         // remove/revoke post to the OWNER-gated action with a relative action
@@ -273,24 +268,34 @@ const StudentsTable = ({
             onDelete={() => removeStudent(student)}
             deleteLabel="Remove"
             deleteConfirmTitle="Remove Student"
-            deleteConfirmDescription="Are you sure you want to remove this student? This action cannot be undone."
+            deleteConfirmDescription="Are you sure you want to remove this student? A teaching-team role they hold here stays. This action cannot be undone."
           >
             {undoable.has(student.id) && (
-              <>
-                <ConfirmedRowAction
-                  label="Undo LMS link"
-                  title="Undo LMS link"
-                  description="Their next launch from the LMS asks them to link an account again. Their work, grades and membership stay."
-                  onConfirm={() => undoLink(student, false)}
-                />
-                <ConfirmedRowAction
-                  label="Undo and remove"
-                  title="Undo LMS link and remove"
-                  description="Undoes their LMS link and removes them from this class. This action cannot be undone."
-                  danger
-                  onConfirm={() => undoLink(student, true)}
-                />
-              </>
+              <MenuDropdown
+                trigger={['click']}
+                placement="bottomRight"
+                menu={{
+                  items: [
+                    {
+                      key: 'undo',
+                      label: 'Undo LMS link',
+                      icon: <IconLinkOff size={15} />,
+                    },
+                    {
+                      key: 'undo-remove',
+                      label: 'Undo and remove',
+                      danger: true,
+                      icon: <IconLinkOff size={15} />,
+                    },
+                  ],
+                  onClick: spendMenuKey(({ key, domEvent }) => {
+                    domEvent.stopPropagation();
+                    confirmUndoLink(student, key === 'undo-remove');
+                  }),
+                }}
+              >
+                <IconMore label="LMS link actions" size={18} />
+              </MenuDropdown>
             )}
           </TableActionButtons>
         );

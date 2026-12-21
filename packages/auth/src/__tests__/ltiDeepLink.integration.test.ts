@@ -375,6 +375,63 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     expect(tabState).toMatchObject({ classroomId, linkId, frameStateId });
   });
 
+  // MUTATION: answer no notice for a framed Finish without the ticket cookie → this fails.
+  it('inside the frame, Finish from a browser that kept no ticket cookie says so in the frame', async () => {
+    const { jar, response } = await deepLinkLaunch({}, { 'sec-fetch-dest': 'iframe' });
+    const frameStateId =
+      /action="\/lti\/deep-link-finish">\s*<input type="hidden" name="state" value="([^"]+)"/.exec(
+        await response.text()
+      )![1]!;
+    const finish = (headers: Record<string, string>, stateId = frameStateId) =>
+      handlers.deepLinkFinishWithoutTicket(
+        new Request(`${WEBAPP}/lti/deep-link-finish`, { method: 'POST', headers }),
+        stateId
+      );
+    const framed = { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'same-origin' };
+    const said = await finish(framed);
+    expect(said!.status).toBe(200);
+    expect(said!.headers.get('location')).toBeNull();
+    expect(said!.headers.get('content-security-policy')).toContain(
+      `frame-ancestors https://${TENANT}`
+    );
+    expect(await said!.text()).toContain(
+      'Your browser couldn&#39;t finish adding this. Add it from Chrome, Firefox or a newer Safari.'
+    );
+    // Not for a request with the frame's ticket cookie, one outside the frame,
+    // or a state no framed request made.
+    expect(await finish({ ...framed, cookie: jar.header() })).toBeNull();
+    expect(await finish({ 'sec-fetch-site': 'same-origin' })).toBeNull();
+    expect(await finish(framed, 'x'.repeat(32))).toBeNull();
+  });
+
+  // MUTATION: drop the signed frame claims from Finish, or answer a late
+  // Finish with the unframed notice → this fails.
+  it("inside the frame, a Finish whose state is gone gets the expired notice in that request's frame", async () => {
+    const { response } = await deepLinkLaunch({}, { 'sec-fetch-dest': 'iframe' });
+    const html = await response.text();
+    const finishForm = /<form method="post" action="\/lti\/deep-link-finish">[\s\S]*?<\/form>/.exec(
+      html
+    )![0];
+    const frame = /name="frame" value="([^"]+)"/.exec(finishForm)![1]!.replace(/&amp;/g, '&');
+    const late = (headers: Record<string, string>, value: string | null = frame) =>
+      handlers.deepLinkFinishExpired(
+        new Request(`${WEBAPP}/lti/deep-link-finish`, { method: 'POST', headers }),
+        value
+      );
+    const framed = { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'same-origin' };
+    const said = await late(framed);
+    expect(said!.status).toBe(200);
+    expect(said!.headers.get('location')).toBeNull();
+    expect(said!.headers.get('content-security-policy')).toContain(
+      `frame-ancestors https://${TENANT}`
+    );
+    expect(await said!.text()).toContain('This launch expired');
+    // Not outside the frame, and not for claims this site did not sign.
+    expect(await late({ 'sec-fetch-site': 'same-origin' })).toBeNull();
+    expect(await late(framed, `${frame.slice(0, -2)}xx`)).toBeNull();
+    expect(await late(framed, null)).toBeNull();
+  });
+
   const none = { pageIds: [], deckIds: [], quizIds: [] };
 
   it("lists the class's pages, decks and quizzes, drafts marked, and resolves picks in that class only", async () => {
@@ -386,6 +443,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
       ])
     );
     expect(items.pages.map(p => p.id)).not.toContain(pages.elsewhere);
+    expect(items.capped).toEqual([]);
     expect(items.decks.map(d => [d.id, d.draft])).toEqual([
       [decks.draft, true],
       [decks.published, false],
@@ -412,6 +470,26 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     expect(await deepLink.resolvePicks(classroomId, none, true)).toEqual({
       refused: 'none_picked',
     });
+  });
+
+  it('lists the first DEEP_LINK_LIST_MAX pages by title and names a list the class has more for', async () => {
+    const author = await h.createUser('Deep link many pages');
+    const big = await h.createClassroom(author.id);
+    const count = deepLink.DEEP_LINK_LIST_MAX + 1;
+    await db.page.createMany({
+      data: Array.from({ length: count }, (_, i) => ({
+        classroom_id: big.id,
+        title: `Item ${String(i).padStart(4, '0')}`,
+        content_path: `pages/many-${i}`,
+        created_by: author.id,
+      })),
+    });
+    const items = await deepLink.deepLinkItems(big.id);
+    expect(items.capped).toEqual(['pages']);
+    expect(items.pages).toHaveLength(deepLink.DEEP_LINK_LIST_MAX);
+    const titles = items.pages.map(p => p.title);
+    expect(titles[0]).toBe('Item 0000');
+    expect(titles.at(-1)).toBe(`Item ${String(deepLink.DEEP_LINK_LIST_MAX - 1).padStart(4, '0')}`);
   });
 
   it("refuses another class's deck or quiz picked in this class's request", async () => {

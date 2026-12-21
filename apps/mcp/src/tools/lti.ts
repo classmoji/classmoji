@@ -13,10 +13,13 @@
  * one rule the web screen reads too, `ltiSetupRefusal`:
  *   - `not_available` (platform admins only while `LTI_ADMINS_ONLY`): answered as not
  *     found, recording nothing;
+ *   - `not_accepted` (an OWNER whose invite is not accepted): refused and
+ *     recorded as `role`;
  *   - `classroom_not_open` (not ACTIVE, archived or an example): refused and
  *     recorded as `feature_off`.
  * `lti_pairing_undo` is not setup: like the web Students page it takes the
- * OWNER gate and the registry's mutation rule only, not `not_available`. It
+ * OWNER gate, the registry's mutation rule and an accepted invite (refused as
+ * `role` otherwise), not `not_available` or `classroom_not_open`. It
  * is the remedy for a wrong link, and a classroom has pairings only once a
  * platform admin approved its course link.
  * Every tool is hidden from Ask Moji (`ASK_MOJI_HIDDEN_TOOLS`) and refused
@@ -31,6 +34,7 @@
  */
 
 import {
+  LTI_NOT_ACCEPTED_TEXT,
   LtiRefusal,
   connectionsForOwner,
   ltiRowState,
@@ -41,7 +45,12 @@ import {
   withdrawInstall,
 } from '@classmoji/services/lti';
 import { gradebookSyncLink, setCourseLinkGradebookSync } from '@classmoji/services/lti-gradebook';
-import { LtiPairingRefusal, undoPairing } from '@classmoji/services/lti-pairing';
+import {
+  LtiPairingRefusal,
+  UNDO_NOT_ACCEPTED_TEXT,
+  undoPairingRefusal,
+  undoPairing,
+} from '@classmoji/services/lti-pairing';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { z } from 'zod';
 import type { ClassroomContext } from '../authz/classroomContext.ts';
@@ -63,15 +72,24 @@ function ltiClassroom(ctx: ToolContext): ClassroomContext {
   const classroom = requireClassroomCtx(ctx);
   const row = classroom.classroom;
   if (!row) throw new ToolError('internal', 'Classroom context missing (tool misregistered?)');
-  const setup = ltiSetupRefusal(ctx.viewer.userId, {
-    status: classroom.status,
-    is_archived: row.is_archived,
-    is_example: row.is_example,
-  });
+  const setup = ltiSetupRefusal(
+    ctx.viewer.userId,
+    {
+      status: classroom.status,
+      is_archived: row.is_archived,
+      is_example: row.is_example,
+    },
+    classroom.membership
+  );
   if (setup === 'not_available') {
     throw new ToolError('not_found', 'LTI setup is not available.', 'LTI_NOT_AVAILABLE');
   }
   refuseAgentOrViewAs(ctx);
+  if (setup === 'not_accepted') {
+    throw new ToolError('forbidden', LTI_NOT_ACCEPTED_TEXT, 'LTI_NOT_ACCEPTED', undefined, {
+      refusal: 'role',
+    });
+  }
   if (setup === 'classroom_not_open') {
     throw new ToolError('forbidden', NOT_OPEN, 'LTI_CLASSROOM_NOT_OPEN', undefined, {
       refusal: 'feature_off',
@@ -108,11 +126,14 @@ export const ltiConnectionsListTool: ToolDefinition<{ classroom: string }> = {
   description:
     'LTI 1.3 setup of a class you own: the LMS platforms you can register an install on ' +
     '(platforms: id, name, kind), the installs you registered in any class (client ID, ' +
-    'deployment ID, state: awaiting_first_launch, awaiting_approval, approved or disabled), ' +
+    'deployment ID, canvas_host: the Canvas address it was registered with, state: awaiting_first_launch, awaiting_approval, approved or disabled; ' +
+    'needs_canvas_host: true for a Canvas install with no address, which can never make its first launch: withdraw it and register it again with one), ' +
     "this class's linked LMS courses (course_links: id, course key, learner accounts, embedded, " +
     'gradebook_sync, state), how many other classes use its Github organization or Gitlab group (each ' +
-    'Coursera course needs one of its own), and the tool URLs to give the LMS (with the Canvas ' +
-    'custom field). Owner only.',
+    'Coursera course needs one of its own), the tool URLs to give the LMS (with the Canvas ' +
+    'custom field), and the LTI Advantage permissions to grant (permissions: scope URL, name, ' +
+    'needed: always, gradebook_sync, or roster: for gradebook sync or Classmoji accounts; use). ' +
+    'Owner only.',
   scope: 'read',
   roles: OWNER_ONLY,
   inputSchema: { classroom: classroomArg },
@@ -136,6 +157,7 @@ export const ltiConnectionsListTool: ToolDefinition<{ classroom: string }> = {
         jwks_url: view.toolUrls.jwksUrl,
         canvas_custom_fields: view.toolUrls.canvasCustomFields,
       },
+      permissions: view.permissions,
     });
   },
 };
@@ -145,6 +167,7 @@ interface RegisterArgs {
   platform_id: string;
   client_id: string;
   deployment_id: string;
+  canvas_host?: string;
 }
 
 export const ltiInstallRegisterTool: ToolDefinition<RegisterArgs> = {
@@ -152,7 +175,10 @@ export const ltiInstallRegisterTool: ToolDefinition<RegisterArgs> = {
   title: 'Register an LTI install',
   description:
     'Registers the client ID and deployment ID an LMS gave Classmoji, on one of the platforms ' +
-    'lti_connections_list names. The install waits for its first launch from the LMS, then for ' +
+    'lti_connections_list names. A Canvas platform also needs canvas_host, the school’s ' +
+    'Canvas address as the browser shows it (canvas.school.edu, school.instructure.com): ' +
+    'the first launch must come from it, and it cannot be changed (withdraw and register ' +
+    'again). Other platforms take none. The install waits for its first launch from the LMS, then for ' +
     "Classmoji's approval. Registering the same one again answers created: false. Refused when " +
     'an install that has had its first launch already holds it, and past the number of ' +
     'installs one owner may have waiting for a first launch (lti_install_withdraw frees one). ' +
@@ -169,6 +195,11 @@ export const ltiInstallRegisterTool: ToolDefinition<RegisterArgs> = {
     platform_id: z.string().min(1).max(100).describe('A platform id from lti_connections_list'),
     client_id: z.string().min(1).max(255).describe('The client ID the LMS gave Classmoji'),
     deployment_id: z.string().min(1).max(255).describe('The deployment ID the LMS gave Classmoji'),
+    canvas_host: z
+      .string()
+      .max(300)
+      .optional()
+      .describe('Canvas platforms only: the school’s Canvas address, a host name only'),
   },
   handler: async (args, ctx) => {
     const classroom = ltiClassroom(ctx);
@@ -178,6 +209,7 @@ export const ltiInstallRegisterTool: ToolDefinition<RegisterArgs> = {
           platformId: args.platform_id,
           clientId: args.client_id,
           deploymentId: args.deployment_id,
+          canvasHost: args.canvas_host ?? null,
           userId: ctx.viewer.userId,
           // Only the per-owner cap applies here. An MCP request comes from the
           // client's own servers (claude.ai's, say), so its address is shared by
@@ -198,6 +230,7 @@ export const ltiInstallRegisterTool: ToolDefinition<RegisterArgs> = {
           platform_id: install.platform_id,
           client_id: install.client_id,
           deployment_id: install.deployment_id,
+          canvas_host: install.canvas_host,
           state: ltiRowState(install),
           created_at: install.created_at,
         },
@@ -284,14 +317,15 @@ export const ltiCourseLinkUpdateTool: ToolDefinition<LinkUpdateArgs> = {
   name: 'lti_course_link_update',
   title: 'Update an LMS course link',
   description:
-    "Switches a linked LMS course's settings in a class you own. embedded: each LMS item " +
-    "opens its page or quiz without Classmoji's navigation. gradebook_sync (Canvas only): " +
+    "Switches a linked LMS course's settings in a class you own. embedded: a launch naming " +
+    "an item shows it alone, without Classmoji's navigation; one naming none opens the " +
+    'class with its class navigation. gradebook_sync (Canvas only): ' +
     "Classmoji makes a column in the course's gradebook for each published repository and " +
     'quiz assignment learners can see, none where a learner launched the assignment from ' +
     'the course, and sends matched students their scores (lti_roster_list); the LMS keeps ' +
     'those columns and their scores when it is turned off. Give at least one; nothing is ' +
     'changed when either is refused. changed: false when it was already set; sync_started ' +
-    '(turned on): whether the first sync started now (otherwise the daily one runs it). ' +
+    '(turned on): whether the first sync started now; when not, sync_note says why. ' +
     'Owner only.',
   scope: 'write',
   roles: OWNER_ONLY,
@@ -321,6 +355,7 @@ export const ltiCourseLinkUpdateTool: ToolDefinition<LinkUpdateArgs> = {
     const actor = serviceActor(ctx, 'lti_course_link_update');
     let changed = false;
     let started: boolean | undefined;
+    let syncNote: string | undefined;
     try {
       // Everything refusable is refused before the first write.
       if (args.gradebook_sync !== undefined) {
@@ -348,7 +383,10 @@ export const ltiCourseLinkUpdateTool: ToolDefinition<LinkUpdateArgs> = {
         });
         noteServiceAudit(ctx, result.audit);
         changed ||= result.changed;
-        if (args.gradebook_sync && result.changed) started = result.started;
+        if (args.gradebook_sync && result.changed) {
+          started = result.started;
+          syncNote = result.syncNote ?? undefined;
+        }
       }
       return ok({
         course_link_id: args.course_link_id,
@@ -356,6 +394,7 @@ export const ltiCourseLinkUpdateTool: ToolDefinition<LinkUpdateArgs> = {
         ...(args.gradebook_sync !== undefined ? { gradebook_sync: args.gradebook_sync } : {}),
         changed,
         ...(started !== undefined ? { sync_started: started } : {}),
+        ...(syncNote ? { sync_note: syncNote } : {}),
       });
     } catch (error) {
       throw gradebookToolError(asToolError(error));
@@ -391,18 +430,28 @@ interface PairingUndoArgs {
   confirm?: true;
 }
 
-/** How "undo and remove" answers each way its removal started. */
-const REMOVAL_ANSWER = {
-  started: 'started',
-  not_started:
-    'not_started: the LMS link was undone and LMS launches are blocked for them, but the ' +
-    'removal did not start. Call roster_remove_student, or roster_block_lift to let them back in.',
-  timed_out:
-    'timed_out: the LMS link was undone and LMS launches are blocked for them, but the ' +
-    'background job service did not answer in time, so the removal may or may not have ' +
-    'started. Check get_roster in a minute; calling roster_remove_student within two minutes ' +
-    'will not start a second removal.',
-} as const;
+/**
+ * How "undo and remove" answers each way its removal started. `staff`: a
+ * member of the teaching team, whose staff role stays (the block waits on it).
+ */
+function removalAnswer(kind: 'started' | 'not_started' | 'timed_out', staff: boolean): string {
+  if (kind === 'started') {
+    return staff
+      ? 'started: only their STUDENT membership goes; their teaching-team role stays, and ' +
+          'once it goes they cannot join as a student again until roster_block_lift lets them back in'
+      : 'started';
+  }
+  const undone = staff
+    ? 'the LMS link was undone; their teaching-team role stays, and once it goes they cannot ' +
+      'join as a student again until roster_block_lift lets them back in'
+    : 'the LMS link was undone and they cannot join again (LMS launches, the class invite link)';
+  return kind === 'not_started'
+    ? `not_started: ${undone}, but the removal did not start. Call roster_remove_student, or ` +
+        'roster_block_lift to let them back in.'
+    : `timed_out: ${undone}, but the background job service did not answer in time, so the ` +
+        'removal may or may not have started. Check get_roster in a minute; calling ' +
+        'roster_remove_student within two minutes will not start a second removal.';
+}
 
 export const ltiPairingUndoTool: ToolDefinition<PairingUndoArgs> = {
   name: 'lti_pairing_undo',
@@ -411,10 +460,13 @@ export const ltiPairingUndoTool: ToolDefinition<PairingUndoArgs> = {
     "Undoes a student's or former student's LMS link in a class you own whose LMS learners " +
     'sign in with their Classmoji account: their next launch from the LMS asks them to link an ' +
     'account again, and their LMS sessions here end. Their work, repositories, grades and ' +
-    'membership stay; other classes keep their link; a block from an earlier removal stays. ' +
+    'membership stay; other classes keep their link; their block from an earlier removal ' +
+    'stays, while the LMS identity is freed for the next account it links. ' +
     'remove: true (with confirm: true) also removes a current student from the class, as ' +
-    'roster_remove_student does (it can remove them from the Github organization). Refused ' +
-    'for an account an LMS launch made. Owner only.',
+    'roster_remove_student does (it can remove them from the Github organization); a ' +
+    'teaching-team role they hold stays, and only their STUDENT membership goes. Refused for ' +
+    'an account an LMS launch made. Owner only: an owner who has not accepted their invite is ' +
+    'refused (LTI_NOT_ACCEPTED).',
   scope: 'write',
   roles: OWNER_ONLY,
   // With remove it starts the removal, which can reach the Github organization.
@@ -436,6 +488,11 @@ export const ltiPairingUndoTool: ToolDefinition<PairingUndoArgs> = {
   handler: async (args, ctx) => {
     const classroom = requireClassroomCtx(ctx);
     refuseAgentOrViewAs(ctx);
+    if (undoPairingRefusal(classroom.membership)) {
+      throw new ToolError('forbidden', UNDO_NOT_ACCEPTED_TEXT, 'LTI_NOT_ACCEPTED', undefined, {
+        refusal: 'role',
+      });
+    }
     const remove = args.remove === true;
     if (remove && args.confirm !== true) {
       throw new ToolError(
@@ -445,7 +502,7 @@ export const ltiPairingUndoTool: ToolDefinition<PairingUndoArgs> = {
       );
     }
     try {
-      const { keys, endedSessions, removal, audit } = await undoPairing({
+      const { keys, endedSessions, removal, staff, audit } = await undoPairing({
         classroomId: classroom.classroomId,
         userId: args.user_id,
         actor: serviceActor(ctx, 'lti_pairing_undo'),
@@ -458,7 +515,7 @@ export const ltiPairingUndoTool: ToolDefinition<PairingUndoArgs> = {
         keys,
         ended_sessions: endedSessions,
         ...(removal
-          ? { removal: REMOVAL_ANSWER['runId' in removal ? 'started' : removal.error] }
+          ? { removal: removalAnswer('runId' in removal ? 'started' : removal.error, staff) }
           : {}),
       });
     } catch (error) {

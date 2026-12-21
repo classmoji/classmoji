@@ -257,11 +257,38 @@ export function filterKey(data: Record<string, string | number>): string {
 /**
  * Write the VIEW row for one successful read of `surface` (the tool or
  * resource name, stored as `data.tool`; the audit service counts a repeat of
- * the same read on its row). `client_id` tells a person's own MCP client
- * from Ask Moji. Written after the read through the audit service's
- * `record`: a failed write is logged (`audit_miss`) and the read's answer
- * stands, with no field added to it.
+ * the same read on its row), with the read's ids (`ReadAudit['ids']`) and,
+ * for a filtered read, `filter_key`. `role` is the caller's when the read
+ * decided it from something stricter than the registry's membership (e.g.
+ * the accepted role); default the membership's. `client_id` tells a person's
+ * own MCP client from Ask Moji. Written after the read through the audit
+ * service's `record`: a failed write is logged (`audit_miss`) and the read's
+ * answer stands, with no field added to it. `auditRead` writes it for a
+ * declared read; a handler that writes its own VIEW row calls it directly.
  */
+export async function recordReadView(
+  ctx: ToolContext,
+  surface: string,
+  resourceType: AuditResourceType,
+  ids: ReturnType<NonNullable<ReadAudit['ids']>>,
+  role?: Role
+): Promise<void> {
+  await ClassmojiService.audit.record(
+    auditRow(ctx, {
+      resource_type: resourceType,
+      resource_id: ids.resourceId ?? null,
+      action: 'VIEW',
+      data: {
+        tool: surface,
+        ...(ids.data ?? {}),
+        ...(ids.data ? { filter_key: filterKey(ids.data) } : {}),
+      },
+      role,
+    })
+  );
+}
+
+/** The registry's VIEW row for a read that declares `auditRead` (`recordReadView`). */
 export async function auditRead(
   surface: string,
   audit: ReadAudit,
@@ -281,18 +308,7 @@ export async function auditRead(
     reportError(error, { surface: 'mcp.audit_read', tags: { tool: surface } });
     return;
   }
-  await ClassmojiService.audit.record(
-    auditRow(ctx, {
-      resource_type: audit.resourceType,
-      resource_id: ids.resourceId ?? null,
-      action: 'VIEW',
-      data: {
-        tool: surface,
-        ...(ids.data ?? {}),
-        ...(ids.data ? { filter_key: filterKey(ids.data) } : {}),
-      },
-    })
-  );
+  await recordReadView(ctx, surface, audit.resourceType, ids);
 }
 
 /**

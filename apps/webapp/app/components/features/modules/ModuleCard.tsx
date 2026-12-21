@@ -5,7 +5,7 @@ import {
   useOrphanedRepositoryPrompt,
   type OrphanedRepository,
 } from '~/components/features/assignments/useOrphanedRepositoryPrompt';
-import { App, Dropdown, Switch, Tooltip } from 'antd';
+import { App, Switch, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   IconArrowDown,
@@ -43,6 +43,9 @@ import {
 } from '~/components/features/assignments/AssignmentsTable';
 import Eyebrow from '~/components/ui/display/Eyebrow';
 import IconMore from '~/components/ui/buttons/IconMore';
+import { spendMenuKey } from '@classmoji/ui-components/menu-key';
+import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
+import { DESTRUCTIVE_CONFIRM } from '~/components/ui/feedback/destructiveConfirm';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import AddContentItemModal from './AddContentItemModal';
@@ -247,19 +250,19 @@ const ItemRow = ({
             <RowActionButton icon={action.icon} label={action.label} onClick={action.onClick} />
           )
         )}
-        <Dropdown
+        <MenuDropdown
           trigger={['click']}
           placement="bottomRight"
           menu={{
             items: menuItems,
-            onClick: ({ key, domEvent }) => {
+            onClick: spendMenuKey(({ key, domEvent }) => {
               domEvent.stopPropagation();
               onMenuClick(String(key));
-            },
+            }),
           }}
         >
           <IconMore label={`Actions: ${title}`} />
-        </Dropdown>
+        </MenuDropdown>
       </TableActionButtons>
     )}
   </li>
@@ -372,7 +375,7 @@ const ModuleCard = ({
       content:
         'This deletes the assignment along with its submissions and grades. The repository or form it points at is kept.',
       okText: 'Delete',
-      okButtonProps: { danger: true },
+      ...DESTRUCTIVE_CONFIRM,
       cancelText: 'Cancel',
       onOk: () =>
         assignmentFetcher.submit(JSON.stringify({ id: a.id }), {
@@ -387,7 +390,7 @@ const ModuleCard = ({
       title: 'Remove from module',
       content: 'This removes the item from this module. The item itself is kept.',
       okText: 'Remove',
-      okButtonProps: { danger: true },
+      ...DESTRUCTIVE_CONFIRM,
       cancelText: 'Cancel',
       onOk: () => post('removeItem', { moduleItemId }),
     });
@@ -421,7 +424,7 @@ const ModuleCard = ({
         quizzesVisible ? 'pages, quizzes, slides, forms' : 'pages, slides, forms'
       }) are kept.`,
       okText: 'Delete',
-      okButtonProps: { danger: true },
+      ...DESTRUCTIVE_CONFIRM,
       cancelText: 'Cancel',
       onOk: () => post('delete', { id: module.id }),
     });
@@ -607,7 +610,13 @@ const ModuleCard = ({
         tabIndex={0}
         onClick={onToggle}
         onKeyDown={e => {
-          if (e.key === 'Enter' || e.key === ' ') onToggle();
+          // Only keys on the header itself: its switch, drag handle and menu
+          // (portaled, but in this React tree) bubble their keys here too.
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onToggle();
+          }
         }}
         className="flex items-center gap-2 px-4 sm:px-5 py-3.5 cursor-pointer select-none"
       >
@@ -658,13 +667,13 @@ const ModuleCard = ({
           )
         )}
         {canEdit && (
-          <Dropdown
+          <MenuDropdown
             trigger={['click']}
             placement="bottomRight"
-            menu={{ items: menuItems, onClick: onMenuClick }}
+            menu={{ items: menuItems, onClick: spendMenuKey(onMenuClick) }}
           >
             <IconMore label={`Module actions: ${module.title}`} />
-          </Dropdown>
+          </MenuDropdown>
         )}
       </div>
 
@@ -839,10 +848,10 @@ const ModuleCard = ({
           </ul>
 
           {canEdit && (
-            <Dropdown
+            <MenuDropdown
               trigger={['click']}
               placement="bottom"
-              menu={{ items: addItemMenu, onClick: onAddItem }}
+              menu={{ items: addItemMenu, onClick: spendMenuKey(onAddItem) }}
             >
               <button
                 type="button"
@@ -856,7 +865,7 @@ const ModuleCard = ({
                 </span>
                 <span className="h-px flex-1 border-t border-dashed border-line" />
               </button>
-            </Dropdown>
+            </MenuDropdown>
           )}
         </div>
       )}

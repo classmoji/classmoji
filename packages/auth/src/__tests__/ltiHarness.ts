@@ -53,7 +53,14 @@ export class Jar {
   }
   /** The session token the jar's session cookie carries, or null. */
   sessionToken() {
-    const raw = this.cookies.get('classmoji.session_token');
+    return this.tokenOf('classmoji.session_token');
+  }
+  /** The session token the jar's frame session cookie carries (a launch inside the LMS frame), or null. */
+  frameToken() {
+    return this.tokenOf('classmoji.lti_frame_token');
+  }
+  private tokenOf(name: string) {
+    const raw = this.cookies.get(name);
     if (!raw) return null;
     const value = decodeURIComponent(raw);
     return value.slice(0, value.lastIndexOf('.'));
@@ -103,6 +110,11 @@ export interface LaunchOptions {
   nonce?: string;
   /** The grade service claim (AGS), when the launch carries one. */
   ags?: { lineitems?: string; lineitem?: string; scope?: string[] };
+  /** The roster service claim's memberships URL (NRPS), when the launch carries one. */
+  nrps?: string;
+  /** Canvas's LTI 1.1 user id claims (`lti11_legacy_user_id`, `lti1p1.user_id`); left out by default. */
+  legacyUserId?: string;
+  lti1p1UserId?: string;
   /** Claims to drop from the payload. */
   omit?: string[];
 }
@@ -228,12 +240,31 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
       approved?: boolean;
       tenant?: string | null;
       prerollout?: string[];
+      /**
+       * A Canvas install's registered address. A pending Canvas install gets
+       * the default launch's return URL host (`school.instructure.com`) unless
+       * given (`null`: none); a proven one only when given.
+       */
+      canvasHost?: string | null;
     }
   ): Promise<FakeInstall> {
-    const { db } = await m();
+    const { db, lti } = await m();
     const clientId = options.clientId ?? `client-${randomBytes(3).toString('hex')}`;
     const deploymentId = options.deploymentId ?? `dep-${randomBytes(3).toString('hex')}`;
     const proven = options.proven ?? true;
+    const platformRow = await db.ltiPlatform.findUniqueOrThrow({ where: { id: platform.id } });
+    const canvasHost =
+      platformRow.kind !== 'canvas'
+        ? null
+        : options.canvasHost !== undefined
+          ? options.canvasHost
+          : proven
+            ? null
+            : 'school.instructure.com';
+    // A proven install holds the API origin its proof launch pinned.
+    const apiOrigin = proven
+      ? lti.provenApiOrigin(platformRow, { canvas_host: canvasHost }, options.tenant ?? null)
+      : null;
     const row = await db.ltiInstall.create({
       data: {
         platform_id: platform.id,
@@ -243,6 +274,8 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
         proven_at: proven ? new Date() : null,
         approved_at: proven && (options.approved ?? true) ? new Date() : null,
         tenant: options.tenant ?? null,
+        api_origin: apiOrigin,
+        canvas_host: canvasHost,
         prerollout_user_keys: options.prerollout ?? [],
       },
     });
@@ -275,7 +308,35 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
     return lti.ltiUserKey({ id: platform.id, multi_tenant: platform.multiTenant }, sub, tenant);
   }
 
-  /** The platform's login initiation; answers the auth redirect, its state and nonce. */
+  /**
+   * The `Origin` a platform's own page sends with its login initiation:
+   * Coursera's site; for Canvas, the origin a proven install pinned (its API
+   * origin, else its tenant's), or the address a pending one was registered
+   * with. Null for the other kinds, which initiate with a GET here. Throws for
+   * a Canvas install with neither: such a test names `headers.origin` itself.
+   */
+  async function initiationOrigin(install: FakeInstall): Promise<string | null> {
+    const { db } = await m();
+    const row = await db.ltiInstall.findUniqueOrThrow({
+      where: { id: install.id },
+      include: { platform: true },
+    });
+    if (row.platform.kind === 'coursera') return 'https://www.coursera.org';
+    if (row.platform.kind !== 'canvas') return null;
+    const origin = row.proven_at
+      ? (row.api_origin ?? (row.tenant ? `https://${row.tenant}` : null))
+      : row.canvas_host && `https://${row.canvas_host}`;
+    if (!origin) {
+      throw new Error('This Canvas install has no initiation origin: pass headers.origin.');
+    }
+    return origin;
+  }
+
+  /**
+   * The platform's login initiation; answers the auth redirect, its state and
+   * nonce. Canvas and Coursera send a form POST from their own page
+   * (`initiationOrigin`, or `headers.origin`); the other kinds a GET.
+   */
   async function login(
     jar: Jar,
     install: FakeInstall,
@@ -284,17 +345,30 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
   ) {
     const { handlers } = await m();
     const url = new URL(`${WEBAPP}/lti/login`);
-    url.search = new URLSearchParams({
+    const params = new URLSearchParams({
       iss: install.platform.issuer,
       login_hint: 'hint',
       client_id: install.clientId,
       ...extra,
-    }).toString();
-    const response = jar.take(
-      await handlers.handleLtiLogin(
-        new Request(url, { headers: { cookie: jar.header(), ...headers } })
-      )
-    );
+    });
+    const origin = headers.origin ?? (await initiationOrigin(install));
+    let request: Request;
+    if (origin) {
+      request = new Request(url, {
+        method: 'POST',
+        headers: {
+          cookie: jar.header(),
+          'content-type': 'application/x-www-form-urlencoded',
+          ...headers,
+          origin,
+        },
+        body: params.toString(),
+      });
+    } else {
+      url.search = params.toString();
+      request = new Request(url, { headers: { cookie: jar.header(), ...headers } });
+    }
+    const response = jar.take(await handlers.handleLtiLogin(request));
     const location = response.headers.get('location') ?? '';
     if (response.status !== 302) return { response, location: null, state: '', nonce: '' };
     const target = new URL(location);
@@ -333,7 +407,15 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
       },
     };
     if (o.azp !== undefined) claims.azp = o.azp;
+    if (o.legacyUserId !== undefined) claims[`${LTI}lti11_legacy_user_id`] = o.legacyUserId;
+    if (o.lti1p1UserId !== undefined) claims[`${LTI}lti1p1`] = { user_id: o.lti1p1UserId };
     if (o.ags) claims['https://purl.imsglobal.org/spec/lti-ags/claim/endpoint'] = o.ags;
+    if (o.nrps) {
+      claims['https://purl.imsglobal.org/spec/lti-nrps/claim/namesroleservice'] = {
+        context_memberships_url: o.nrps,
+        service_versions: ['2.0'],
+      };
+    }
     for (const name of o.omit ?? []) delete claims[name];
     return claims;
   }
@@ -497,6 +579,7 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
     createLink,
     userKey,
     login,
+    initiationOrigin,
     payload,
     idToken,
     claimsFor,

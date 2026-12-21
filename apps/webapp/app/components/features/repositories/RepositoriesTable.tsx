@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Dropdown, Table, Tooltip } from 'antd';
+import { Table, Tooltip } from 'antd';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { titleToIdentifier } from '@classmoji/utils';
 import { Pill } from '@classmoji/ui-components';
@@ -25,6 +25,8 @@ import TreeExpandIcon from '~/components/ui/tables/TreeExpandIcon';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import IconMore from '~/components/ui/buttons/IconMore';
+import { spendMenuKey } from '@classmoji/ui-components/menu-key';
+import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
 import RowTitleLink from '~/components/ui/links/RowTitleLink';
 
 // An Assignment belongs to a Repository (origin schema: Assignment.repository_id).
@@ -387,19 +389,19 @@ const RepositoriesTable = ({
                 // An overflow kebab is an accepted alternative to inline
                 // TableActionButtons/RowActionButton children when a row has
                 // many conditional, role-gated actions — not drift to flatten.
-                <Dropdown
+                <MenuDropdown
                   trigger={['click']}
                   placement="bottomRight"
                   menu={{
                     items: repoMenuItems(r, record.folded),
-                    onClick: ({ key, domEvent }) => {
+                    onClick: spendMenuKey(({ key, domEvent }) => {
                       domEvent.stopPropagation();
                       onRepoMenuClick(r, key, record.folded);
-                    },
+                    }),
                   }}
                 >
                   <IconMore label="More actions" size={18} />
-                </Dropdown>
+                </MenuDropdown>
               )}
             </TableActionButtons>
           );

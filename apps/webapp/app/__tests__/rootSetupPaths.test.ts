@@ -20,6 +20,7 @@ vi.mock('@classmoji/database', async () => ({
 vi.mock('@classmoji/auth/server', () => ({
   auth: { api: { getSession: (...a: unknown[]) => getSessionMock(...a) } },
   getAuthSession: (...a: unknown[]) => getAuthSessionMock(...a),
+  frameCookieMiddleware: vi.fn(),
 }));
 vi.mock('@classmoji/auth/secret', () => ({ COOKIE_DOMAIN: null }));
 vi.mock('@classmoji/services', () => ({

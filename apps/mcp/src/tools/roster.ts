@@ -178,8 +178,10 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
     'Github org, removes them from the org entirely (revoking access and DELETING their private ' +
     'forks) — this is not cleanly reversible. Deletes the classroom membership. Runs in the ' +
     'background; does not delete their assignment repos, but org removal revokes access. Also ' +
-    'blocks LMS (LTI) launches into the classroom for them until roster_block_lift or ' +
-    'roster_add_student lets them back in.',
+    'stops them joining again (LMS launches, the class invite link) until roster_block_lift or ' +
+    'roster_add_student lets them back in. For a member of the teaching team only the STUDENT ' +
+    'membership goes: their staff role stays, and that stop takes effect once it goes. The ' +
+    "owner's student view is never removed.",
   scope: 'write',
   roles: OWNER_ONLY,
   inputSchema: {
@@ -233,8 +235,11 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
 
     // The removal block first, in this request: LMS launches into this
     // classroom stop re-enrolling the student before the run deletes the
-    // membership. No block, no removal.
-    let block: { written: number; keys: number };
+    // membership. No block, no removal. The block write refuses the owner's
+    // student view (`studentRemovalKind`) before anything is written. For a
+    // member of the teaching team (`staff`) only the STUDENT row goes: their
+    // staff role stays, and the block waits on it.
+    let block: { written: number; keys: number; staff: boolean };
     try {
       block = await ClassmojiService.ltiBlock.writeBlockForRemoval(getPrisma(), {
         classroomId: classroom.classroomId,
@@ -242,6 +247,9 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
         writtenBy: ctx.viewer.userId,
       });
     } catch (error: unknown) {
+      if (error instanceof ClassmojiService.ltiBlock.StudentRemovalRefusal) {
+        throw new ToolError('invalid_params', error.message, error.code.toUpperCase());
+      }
       console.error('[mcp] writing the removal block failed:', error);
       reportError(error, { surface: 'mcp.roster.removal_block', tags: { user_id: target.id } });
       throw new ToolError(
@@ -309,12 +317,19 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
         surface: 'mcp.trigger.remove_user_from_organization',
         tags: { user_id: target.id },
       });
+      // The block is written before the run is asked for: it stands either way.
       if (error instanceof RemovalTriggerTimeout) {
         throw new ToolError(
           'internal',
           'The background job service did not answer in time, so the removal may or may not ' +
-            'have started. Check get_roster in a minute; calling roster_remove_student again ' +
-            'within two minutes will not start a second removal.',
+            'have started. ' +
+            (block.staff
+              ? 'Their teaching-team role stays; once it goes, they cannot join as a student ' +
+                'again until roster_block_lift lets them back in. '
+              : 'Either way, they cannot join again (LMS launches, the class invite link) ' +
+                'until roster_block_lift lets them back in. ') +
+            'Check get_roster in a minute; calling roster_remove_student again within two ' +
+            'minutes will not start a second removal.',
           undefined,
           undefined,
           { cause: error }
@@ -322,10 +337,15 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
       }
       throw new ToolError(
         'internal',
-        'The removal was not started: the background job service did not accept it. The ' +
-          'student is still enrolled, and LMS launches into this classroom stay blocked for ' +
-          'them until the removal goes through or roster_block_lift lets them back in. Call ' +
-          'roster_remove_student again; a repeat starts at most one removal.',
+        block.staff
+          ? 'The removal was not started: the background job service did not accept it. The ' +
+              'student is still enrolled. Their teaching-team role stays; once it goes, they ' +
+              'cannot join as a student again until roster_block_lift lets them back in. Call ' +
+              'roster_remove_student again; a repeat starts at most one removal.'
+          : 'The removal was not started: the background job service did not accept it. The ' +
+              'student is still enrolled, and cannot join again (LMS launches, the class invite ' +
+              'link) until the removal goes through or roster_block_lift lets them back in. Call ' +
+              'roster_remove_student again; a repeat starts at most one removal.',
         undefined,
         undefined,
         { cause: error }
@@ -353,7 +373,11 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
       queued: true,
       user_id: target.id,
       login: targetLogin,
-      message: `Student removal queued — removing ${gitTermsFor(ctx).platform} access and the membership in the background.`,
+      message: block.staff
+        ? 'Removal of their STUDENT membership queued. They are on the teaching team: that role ' +
+          'stays. Once it goes, they cannot join as a student again until roster_block_lift or ' +
+          'roster_add_student lets them back in.'
+        : `Student removal queued — removing ${gitTermsFor(ctx).platform} access and the membership in the background.`,
     });
   },
 };
@@ -365,12 +389,13 @@ interface RosterBlockLiftArgs {
 
 export const rosterBlockLiftTool: ToolDefinition<RosterBlockLiftArgs> = {
   name: 'roster_block_lift',
-  // Gives back access a removal took (LMS launches); removing the student
+  // Gives back access a removal took (LMS launches, the class invite link); removing the student
   // again writes the block again. A repeat lifts nothing more.
   annotations: { destructive: false, idempotent: true },
   title: 'Let a removed student back in',
   description:
-    'Lets a removed student launch into the classroom from an LMS course (LTI) again: deletes ' +
+    'Lets a removed student join the classroom again, from an LMS course (LTI) or the class ' +
+    'invite link: deletes ' +
     'the launch block their removal wrote, for their account and their LMS identities here. ' +
     'Owner only. Does not enrol them: their next LMS launch does, or roster_add_student (which ' +
     'also lifts the block). get_roster lists blocked students in removed_students, with ' +
@@ -403,7 +428,8 @@ export const rosterBlockLiftTool: ToolDefinition<RosterBlockLiftArgs> = {
     return ok({
       success: true,
       user_id: args.user_id,
-      message: 'The student can launch into this classroom from the LMS course again.',
+      message:
+        'The student can join this classroom again, from the LMS course or the class invite link.',
     });
   },
 };

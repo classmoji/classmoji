@@ -10,6 +10,7 @@
  *   - a surface that names no classroom (`feedback_read`) is not offered and
  *     is refused;
  *   - once the session ends the token is refused and no new one is minted;
+ *     a session that no longer stands is ended as its token is refused;
  *   - a launch-only account gets no token outside its confined session.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll.
@@ -216,13 +217,35 @@ describe.skipIf(!RUN)('a confined launch session’s token (database)', () => {
     } finally {
       await unbound.close();
     }
+    // A git identity on the row (written straight to the table) is never
+    // handed out through the confined token.
+    const git = await prisma.account.create({
+      data: {
+        user_id: learnerId,
+        provider_id: 'github',
+        account_id: `gh-${suite}`,
+        username: `conf-gh-${suite}`,
+      },
+    });
+    const open = await connect({ ...viewer, confined: null });
+    try {
+      const who = (await open.callTool({ name: 'whoami', arguments: {} })) as CallResult;
+      expect((JSON.parse(text(who)) as { login: string | null }).login).toBe(`conf-gh-${suite}`);
+    } finally {
+      await open.close();
+    }
     const client = await connect(viewer);
     try {
       const who = (await client.callTool({ name: 'whoami', arguments: {} })) as CallResult;
+      await prisma.account.delete({ where: { id: git.id } });
       expect(who.isError).toBeFalsy();
-      const memberships = (
-        JSON.parse(text(who)) as { memberships: Array<{ classroom: string; roles: string[] }> }
-      ).memberships;
+      const identity = JSON.parse(text(who)) as {
+        login: string | null;
+        memberships: Array<{ classroom: string; roles: string[] }>;
+      };
+      // No git identity for a confined session's token.
+      expect(identity.login).toBeNull();
+      const memberships = identity.memberships;
       expect(memberships.map(m => [m.classroom, m.roles])).toEqual([[ref('x'), ['STUDENT']]]);
 
       const own = (await client.callTool({
@@ -258,6 +281,28 @@ describe.skipIf(!RUN)('a confined launch session’s token (database)', () => {
     await prisma.session.delete({ where: { id: sessionId } });
     await expect(resolveInternalToken(token)).rejects.toThrow(/has ended/);
     await expect(mint({ confinedSessionId: sessionId })).rejects.toThrow(/confined session/);
+  });
+
+  it('ends a confined session that no longer stands as it refuses the token', async () => {
+    const { resolveInternalToken } = await import('../internalToken.ts');
+    const dead = await prisma.session.create({
+      data: {
+        token: `conf-${suite}-${randomBytes(12).toString('hex')}`,
+        user_id: learnerId,
+        expires_at: new Date(Date.now() + 3_600_000),
+        lti_classroom_id: classX,
+        lti_course_link_id: linkId,
+        lti_user_key: `user-${suite}`,
+      },
+    });
+    const token = await mint({ confinedSessionId: dead.id });
+    await expect(resolveInternalToken(token)).resolves.toBeTruthy();
+    await prisma.session.update({
+      where: { id: dead.id },
+      data: { expires_at: new Date(Date.now() - 1_000) },
+    });
+    await expect(resolveInternalToken(token)).rejects.toThrow(/has ended/);
+    expect(await prisma.session.findUnique({ where: { id: dead.id } })).toBeNull();
   });
 
   it('a launch-only account gets no token outside a confined session', async () => {

@@ -26,6 +26,7 @@
     "./session-response": "./src/sessionResponse.ts",
     "./cimd-worker": "./src/cimdWorker.ts",
     "./lti-tool-key": "./src/ltiToolKey.ts",
+    "./lti-report": "./src/lti/reportToken.ts",
     "./lti": "./src/lti/handlers.ts"
   },
   "dependencies": {

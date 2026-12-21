@@ -40,9 +40,17 @@ const LTI_ROUTES: Record<string, { binding: Binding; why: string }> = {
     binding: 'none',
     why: 'a framed launch’s new tab: a single-use handoff from a same-origin post; sets the ticket cookie',
   },
+  'lti.confirm/route.ts': {
+    binding: 'none',
+    why: 'the answer to an unconfirmed launch’s "Continue as …?": its confirm state from a same-origin post, read with the ticket cookie the launch set',
+  },
+  'lti.frame-check/route.ts': {
+    binding: 'none',
+    why: 'a framed launch step’s next request: a single-use check from a same-origin post, read against the cookie the step set',
+  },
   'lti.embed/route.ts': {
     binding: 'session',
-    why: 'a Coursera plugin item’s frame: its course link’s launch session, else one card',
+    why: 'a Coursera plugin item’s frame: its course link’s launch session (and the frame’s copy of it), else one card',
   },
   'lti.deep-link/route.tsx': {
     binding: 'ticket cookie',
@@ -61,7 +69,7 @@ const LTI_ROUTES: Record<string, { binding: Binding; why: string }> = {
 const BINDING_CALL: Record<Exclude<Binding, 'none'>, RegExp> = {
   'link cookie': /(?<![\w$.])linkScreen\s*\(/,
   'ticket cookie': /(?<![\w$.])ticketBinding\s*\(/,
-  session: /(?<![\w$.])getAuthSession\s*\(/,
+  session: /(?<![\w$.])(?:getAuthSession|embedSession)\s*\(/,
 };
 
 const ltiRoutes = readdirSync(ROUTES)
@@ -102,5 +110,17 @@ describe('LTI routes', () => {
       return ownFraming ? [`${file}: names its own framing`] : [];
     });
     expect(wrong).toEqual([]);
+  });
+
+  it("frames the report's pages only by its own launch session's platform, and only inside a frame", () => {
+    const text = source('lti.report/route.ts');
+    const framings = text.match(/frameSources[^,;)]*/g) ?? [];
+    expect(framings.length).toBeGreaterThan(0);
+    for (const framing of framings) {
+      expect(framing).toMatch(
+        /frameSources(:| =)? ?(isFramedRequest\(request\.headers\) \? confined\.frameOrigins : (null|\[\])|\b)/
+      );
+    }
+    expect(text).not.toMatch(/frameSources: (?!isFramedRequest)[^\s]/);
   });
 });

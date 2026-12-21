@@ -5,6 +5,7 @@ import {
   frameAncestorsDirective,
   hasFrameAncestors,
   platformFrameOrigins,
+  platformFrameResizeOrigins,
   withFrameAncestors,
 } from '../ltiFrame.ts';
 
@@ -32,11 +33,17 @@ describe('platformFrameOrigins', () => {
       )
     ).toEqual(['https://school.instructure.com']);
     expect(
-      platformFrameOrigins({ kind: 'canvas' }, { api_origin: null, tenant: 'School.Instructure.com' })
+      platformFrameOrigins(
+        { kind: 'canvas' },
+        { api_origin: null, tenant: 'School.Instructure.com' }
+      )
     ).toEqual(['https://school.instructure.com']);
     // A single-tenant Canvas: its fixed origin.
     expect(
-      platformFrameOrigins({ kind: 'canvas' }, { api_origin: 'https://canvas.school.edu', tenant: null })
+      platformFrameOrigins(
+        { kind: 'canvas' },
+        { api_origin: 'https://canvas.school.edu', tenant: null }
+      )
     ).toEqual(['https://canvas.school.edu']);
     // Never http, a path or a malformed tenant.
     for (const install of [
@@ -51,6 +58,22 @@ describe('platformFrameOrigins', () => {
     expect(
       platformFrameOrigins({ kind: 'other' }, { api_origin: 'https://lms.example', tenant: null })
     ).toEqual([]);
+  });
+});
+
+describe('platformFrameResizeOrigins', () => {
+  // MUTATION: list Coursera's origins too → this fails.
+  it('names a Canvas install’s frame origins, and nothing for Coursera or any other kind', () => {
+    const install = {
+      api_origin: 'https://school-a.instructure.com',
+      tenant: 'school-a.instructure.com',
+    };
+    expect(platformFrameResizeOrigins({ kind: 'canvas' }, install)).toEqual([
+      'https://school-a.instructure.com',
+    ]);
+    expect(platformFrameResizeOrigins({ kind: 'canvas' }, null)).toEqual([]);
+    expect(platformFrameResizeOrigins({ kind: 'coursera' }, install)).toEqual([]);
+    expect(platformFrameResizeOrigins({ kind: 'other' }, install)).toEqual([]);
   });
 });
 

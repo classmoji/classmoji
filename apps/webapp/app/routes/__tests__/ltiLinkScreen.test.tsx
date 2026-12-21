@@ -16,7 +16,8 @@
  *     address the loader gives, and is not offered in a closed class;
  *   - sign-in and sign-up name this screen as `callbackURL`;
  *   - the create path: sign-up → send → one verify that answers where to go;
- *     "Use a different address" shows the sign-up form again.
+ *     "Use a different address" shows the sign-up form again, and "I already
+ *     have an account" the sign-in options.
  * Join screen: each choice posts once and follows the answer's path.
  * Bind screen: a class offering both modes asks, and posts the one picked.
  * The endpoints' own checks are tested in packages/auth.
@@ -31,6 +32,9 @@ const mocks = vi.hoisted(() => ({
   linkView: vi.fn(),
   readState: vi.fn(),
   joinView: vi.fn(),
+  viewingAs: vi.fn(async () => false),
+  getAuthSession: vi.fn(),
+  bindableClassrooms: vi.fn(),
   revalidate: vi.fn(),
   navigate: vi.fn(),
   loaderData: {} as Record<string, unknown>,
@@ -42,12 +46,17 @@ vi.mock('@classmoji/auth/lti', () => ({
   linkCallbackMessage: (code: string | null) =>
     code === 'lti_no_sign_up' ? 'No Classmoji account uses this sign-in.' : null,
   ticketBinding: () => 'binding',
+  browserViewingAs: () => mocks.viewingAs(),
 }));
-vi.mock('@classmoji/auth/server', () => ({ getAuthSession: vi.fn() }));
-vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
+vi.mock('@classmoji/auth/server', () => ({
+  getAuthSession: (...a: unknown[]) => mocks.getAuthSession(...a),
+}));
+vi.mock('@classmoji/database', () => ({
+  default: () => ({ classroom: { findMany: async () => [] } }),
+}));
 vi.mock('@classmoji/services/lti-launch', () => ({
   readState: (...a: unknown[]) => mocks.readState(...a),
-  bindableClassrooms: vi.fn(),
+  bindableClassrooms: (...a: unknown[]) => mocks.bindableClassrooms(...a),
 }));
 vi.mock('@classmoji/services/gitlab-instance', () => ({ defaultConfigured: () => true }));
 vi.mock('@classmoji/services/lti-link', () => ({
@@ -74,8 +83,8 @@ import LinkScreen, {
 } from '../lti.link/route';
 import JoinScreen, { loader as joinLoader } from '../lti.join/route';
 import { loader as continueAsLoader } from '../lti.continue-as/route';
-import BindScreen, { offeredModes } from '../lti.bind/route';
-import Notice from '../lti.notice/route';
+import BindScreen, { loader as bindLoader, offeredModes } from '../lti.bind/route';
+import Notice, { headers as noticeHeaders } from '../lti.notice/route';
 
 const STATE = 'S'.repeat(32);
 
@@ -496,6 +505,20 @@ describe('link screen', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('create: "I already have an account" goes straight back to the sign-in options', async () => {
+    mocks.loaderData = linkData({
+      signedIn: false,
+      account: null,
+      create: { maskedAddress: 'a***@example.com', codeSent: true },
+    });
+    await render(LinkScreen);
+    expect(container.querySelector('h1')?.textContent).toBe('Check your email');
+    await click(button('I already have an account'));
+    expect(container.querySelector('h1')?.textContent).toBe('Link your Classmoji account');
+    expect(container.querySelector('#link-new-email')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('send, verify and confirm, following the answer', async () => {
     mocks.loaderData = linkData();
     await render(LinkScreen);
@@ -617,6 +640,7 @@ describe('join screen', () => {
       classroomName: 'Web Dev',
       account: 'ada-gh',
       staffSee: 'your name and your Classmoji address',
+      canDisown: true,
     };
     await render(JoinScreen);
     expect(container.textContent).toContain('Join Web Dev as ada-gh?');
@@ -627,6 +651,92 @@ describe('join screen', () => {
     await click(button(label));
     expect(posted(0)).toEqual({ path: '/api/auth/lti/join', body: { state: STATE, choice } });
     expect(assign).toHaveBeenCalledWith('/lti/notice?reason=not_joined');
+  });
+});
+
+describe('join screen: View as and a staff-powered account', () => {
+  const load = () => {
+    const url = new URL(`https://app.test/lti/join?state=${STATE}`);
+    return joinLoader({ request: new Request(url), url } as never);
+  };
+  const view = {
+    classroomName: 'Web Dev',
+    account: 'ada-gh',
+    staffSee: 'your name and your Classmoji address',
+  };
+
+  it('a browser viewing as someone gets the View as notice, and nothing is read', async () => {
+    mocks.readState.mockResolvedValue({ claims: {}, linkId: 'l', userId: 'u' });
+    mocks.viewingAs.mockResolvedValueOnce(true);
+    const thrown = await load().catch(e => e);
+    expect((thrown as Response).headers.get('Location')).toBe('/lti/notice?reason=viewing_as');
+    expect(mocks.joinView).not.toHaveBeenCalled();
+  });
+
+  it('a staff-powered account the key pairs with here has no “This isn’t my account”', async () => {
+    mocks.joinView.mockResolvedValue(view);
+    mocks.readState.mockResolvedValue({
+      claims: {},
+      linkId: 'l',
+      userId: 'u',
+      staff: { paired: true },
+    });
+    expect((await load()).canDisown).toBe(false);
+    mocks.readState.mockResolvedValue({
+      claims: {},
+      linkId: 'l',
+      userId: 'u',
+      staff: { paired: false },
+    });
+    expect((await load()).canDisown).toBe(true);
+    mocks.readState.mockResolvedValue({ claims: {}, linkId: 'l', userId: 'u' });
+    expect((await load()).canDisown).toBe(true);
+
+    mocks.loaderData = { stateId: STATE, ...view, canDisown: false };
+    await render(JoinScreen);
+    expect(container.textContent).not.toContain('This isn’t my account');
+  });
+
+  it('continue-as: a browser viewing as someone gets the View as notice', async () => {
+    mocks.readState.mockResolvedValue({ claims: { roles: { testUser: false } } });
+    mocks.viewingAs.mockResolvedValueOnce(true);
+    const url = new URL(`https://app.test/lti/continue-as?state=${STATE}`);
+    const thrown = await continueAsLoader({ request: new Request(url), url } as never).catch(
+      e => e
+    );
+    expect((thrown as Response).headers.get('Location')).toBe('/lti/notice?reason=viewing_as');
+  });
+});
+
+describe('bind screen: its issuer’s only', () => {
+  const load = () => {
+    const url = new URL(`https://app.test/lti/bind?state=${STATE}`);
+    return bindLoader({ request: new Request(url), url } as never);
+  };
+  const state = {
+    issuedTo: 'owner-1',
+    claims: { name: 'Prof', email: 'prof@school.edu', contextTitle: 'CS 1' },
+    installId: 'i',
+    tenant: '',
+    offered: { c1: ['lms_only'] },
+  };
+
+  // MUTATION: drop the issuer check from the bind loader → another user sees the launch.
+  it('another user signed in here gets it as expired and sees none of the launch', async () => {
+    mocks.readState.mockResolvedValue(state);
+    mocks.getAuthSession.mockResolvedValue({ userId: 'someone-else' });
+    const thrown = await load().catch(e => e);
+    expect((thrown as Response).headers.get('Location')).toBe('/lti/notice?reason=expired');
+    expect(mocks.bindableClassrooms).not.toHaveBeenCalled();
+  });
+
+  it('its issuer gets the screen', async () => {
+    mocks.readState.mockResolvedValue(state);
+    mocks.getAuthSession.mockResolvedValue({ userId: 'owner-1' });
+    mocks.bindableClassrooms.mockResolvedValue([{ id: 'c1', name: 'Web Dev', slug: 'wd' }]);
+    const data = (await load()) as { signedIn: boolean; classrooms: unknown[] };
+    expect(data.signedIn).toBe(true);
+    expect(data.classrooms).toHaveLength(1);
   });
 });
 
@@ -721,9 +831,18 @@ describe('notices', () => {
     ['signed_in_as_other', 'You signed in as someone else'],
     ['reported', 'Account unlinked'],
     ['staff_account', "This account can't open the class here"],
+    ['act_as', "You're acting as another user in Canvas"],
+    ['not_me', 'Nothing was opened'],
   ])('%s', async (reason, title) => {
     mocks.search = new URLSearchParams({ reason });
     await render(Notice);
     expect(container.querySelector('h1')?.textContent).toBe(title);
+  });
+
+  // Not `no-referrer`: the policy the pages that open a tab send, so no page
+  // of a launch hands on one under which Coursera's launch form posts with
+  // `Origin: null`.
+  it('sends another site its host alone, never no-referrer', () => {
+    expect(noticeHeaders()['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
   });
 });

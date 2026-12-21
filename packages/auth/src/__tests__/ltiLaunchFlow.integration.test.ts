@@ -323,7 +323,19 @@ describe.skipIf(!RUN)('LTI launch against a fake platform (real database)', asyn
 
     // /get-session hands the user out redacted.
     const got = await follow(jar, '/api/auth/get-session');
-    const body = (await got.json()) as { user: Record<string, unknown> };
+    const body = (await got.json()) as {
+      user: Record<string, unknown>;
+      session: Record<string, unknown>;
+    };
+    // Both markers of the confined session, and none of its other LTI fields.
+    expect(body.session.lti_classroom_id).toBe(ids.classroom);
+    expect(body.session.lti_course_link_id).toBe(session!.lti_course_link_id);
+    expect(body.session.lti_course_link_id).toBeTruthy();
+    expect(
+      Object.keys(body.session)
+        .filter(k => k.startsWith('lti_'))
+        .sort()
+    ).toEqual(['lti_classroom_id', 'lti_course_link_id']);
     expect(Object.keys(body.user).sort()).toEqual([
       'createdAt',
       'id',

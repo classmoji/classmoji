@@ -13,19 +13,22 @@
  * the web screen reads: the caller's ACCEPTED OWNER or TEACHER membership (a
  * pending invite is refused, recorded as `role`). Only the OWNER gets the
  * LMS email (always unverified by Classmoji) and the drop proposals. The
- * writes add the registry's mutation rule. Every tool is hidden from Ask
+ * writes add the mutation rule, read again in the handler on that accepted
+ * role (refusals after it are recorded as it). Every tool is hidden from Ask
  * Moji (`ASK_MOJI_HIDDEN_TOOLS`) and refused for it in its handler: the
  * roster is LMS data about people. None is available under View as (a token
  * minted while a platform admin views as the user), reads included
  * (`refuseAgentOrViewAs`, recorded as `impersonating`); the web screen's View
  * as reads are the way to see it as someone else.
  *
- * Audit: the two reads write a VIEW row (`auditRead`: `LTI_ROSTER` and
- * `LTI_GRADE`, the classroom, with the filters given); the gradebook service
- * writes each change's row for the caller (`serviceActor`).
+ * Audit: the two reads write a VIEW row in the handler (`LTI_ROSTER` and
+ * `LTI_GRADE`, the classroom, with the filters given), as the accepted role
+ * the caller reads as; the gradebook service writes each change's row for
+ * the caller (`serviceActor`), as that role too.
  */
 
 import {
+  CourseSyncNotStarted,
   LtiGradebookRefusal,
   MATCHES,
   ROSTER_PAGE_DEFAULT,
@@ -44,7 +47,8 @@ import {
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { z } from 'zod';
 import type { ClassroomContext } from '../authz/classroomContext.ts';
-import { noteServiceAudit, serviceActor } from '../mcp/audit.ts';
+import { noteServiceAudit, recordReadView, serviceActor } from '../mcp/audit.ts';
+import { assertMutationAllowed } from '../authz/pure.ts';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import { OWNER_TEACHER, ok, refuseAgentOrViewAs, requireClassroomCtx } from './shared.ts';
@@ -54,9 +58,16 @@ import { OWNER_TEACHER, ok, refuseAgentOrViewAs, requireClassroomCtx } from './s
  * another classroom answers exactly like a missing one, recorded as
  * `other_classroom`; a link that does not sync, or a column made again with
  * gradebook sync off, is refused as `feature_off`; a match of the caller's
- * own account as `self`.
+ * own account as `self`. A pick of anyone but the account the LMS user opened
+ * the class as (`launch_paired`) is invalid input, recorded nowhere. A course
+ * sync Trigger did not start answers its sentence: the call may be made again.
  */
 export function gradebookToolError(error: unknown): unknown {
+  if (error instanceof CourseSyncNotStarted) {
+    return new ToolError('internal', error.message, 'COURSE_SYNC_NOT_STARTED', undefined, {
+      cause: error.cause ?? error,
+    });
+  }
   if (!(error instanceof LtiGradebookRefusal)) return error;
   switch (error.code) {
     case 'not_found':
@@ -88,7 +99,8 @@ export function gradebookToolError(error: unknown): unknown {
  * refused, recorded as the role the registry read).
  */
 async function staffViewer(
-  ctx: ToolContext
+  ctx: ToolContext,
+  { write = false }: { write?: boolean } = {}
 ): Promise<{ classroom: ClassroomContext; viewer: RosterViewer }> {
   const classroom = requireClassroomCtx(ctx);
   refuseAgentOrViewAs(ctx);
@@ -105,7 +117,30 @@ async function staffViewer(
       { refusal: 'role', refusalRole: classroom.role }
     );
   }
+  // A write: the mutation rule on the accepted role the caller acts as here
+  // (`rosterViewer`'s), which its refusal is recorded with.
+  if (write) {
+    try {
+      assertMutationAllowed({ status: classroom.status, role: viewer.role! });
+    } catch (error) {
+      throw recordedAs(error, viewer);
+    }
+  }
   return { classroom, viewer };
+}
+
+/**
+ * Who the gradebook service records a change for: the caller as the accepted
+ * role they act as here (`rosterViewer`'s), as their refusals are recorded.
+ */
+function actingActor(ctx: ToolContext, viewer: RosterViewer, tool: string) {
+  return { ...serviceActor(ctx, tool), role: viewer.role ?? requireClassroomCtx(ctx).role };
+}
+
+/** `error`, a refusal of a write, recorded as the accepted role the caller acts as. */
+function recordedAs(error: unknown, viewer: RosterViewer): unknown {
+  if (error instanceof ToolError && viewer.role) error.refusalRole = viewer.role;
+  return error;
 }
 
 const classroomArg = z.string().describe("Classroom reference as 'org/slug'");
@@ -137,11 +172,15 @@ export const ltiRosterListTool: ToolDefinition<RosterListArgs> = {
   title: 'LMS roster',
   description:
     "The class's linked LMS courses (course_links: id, platform, course key, gradebook_sync, " +
-    'syncs, last sync time and error) and their learners as the LMS lists them (rows: LMS ' +
+    'syncs, not_syncing (why not), sync_blocks (every reason it does not sync, empty when it ' +
+    'does), column_blocks (every reason a removed column can be ' +
+    'neither found again nor made), last sync time and error) and their learners as the LMS ' +
+    'lists them (rows: LMS ' +
     'name; match: none, proposed, conflict, launch (the learner launched from the LMS) or ' +
     'confirmed (staff matched them); the matched student, a proposed student ' +
     '(proposal_flagged: that student launched as another LMS user), conflict candidates ' +
-    "(with confirmed_at: staff's match set aside until staff act), when they dropped). " +
+    "(with confirmed_at: staff's match set aside until staff act), when they dropped, " +
+    'invite_pending (matched to a student who has yet to accept: sent once they accept)). ' +
     'Each person: id, name, git login. Only the owner gets the LMS email (never verified by ' +
     "Classmoji), each person's email masked, and drop_proposed (a matched student who left " +
     'the LMS course: roster_remove_student removes them). Synced daily and by ' +
@@ -149,15 +188,6 @@ export const ltiRosterListTool: ToolDefinition<RosterListArgs> = {
   scope: 'read',
   roles: OWNER_TEACHER,
   annotations: { openWorld: false },
-  // People's LMS identities and their matches: a staff read of student data.
-  auditRead: {
-    resourceType: 'LTI_ROSTER',
-    ids: (args, classroom) =>
-      gradebookReadAudit(classroom.classroomId, {
-        courseLinkId: args.course_link_id,
-        match: args.match,
-      }),
-  },
   inputSchema: {
     classroom: classroomArg,
     course_link_id: linkIdArg.optional().describe('Only this course link'),
@@ -178,6 +208,18 @@ export const ltiRosterListTool: ToolDefinition<RosterListArgs> = {
         limit: args.limit,
       }),
     ]);
+    // People's LMS identities and their matches: a staff read of student data.
+    // Its VIEW row, as the accepted role the caller reads as.
+    await recordReadView(
+      ctx,
+      'lti_roster_list',
+      'LTI_ROSTER',
+      gradebookReadAudit(classroom.classroomId, {
+        courseLinkId: args.course_link_id,
+        match: args.match,
+      }),
+      viewer.role ?? undefined
+    );
     return ok({ classroom: args.classroom, course_links: links, ...page });
   },
 };
@@ -207,20 +249,11 @@ export const ltiGradeSyncStatusTool: ToolDefinition<SyncStatusArgs> = {
     'with a refusal. removed_columns, on the first page: columns removed in Canvas (id, ' +
     'course link, assignment); one restored in Canvas (Settings, Restore Deleted Items, or ' +
     'the course /undelete page) is found again by a course sync, or lti_course_sync ' +
-    'remake_column_ids makes a new one. Owner and teachers.',
+    "remake_column_ids makes a new one, unless lti_roster_list's course_links[].column_blocks " +
+    'names why that course can do neither. Owner and teachers.',
   scope: 'read',
   roles: OWNER_TEACHER,
   annotations: { openWorld: false },
-  // Students' scores as sent to the LMS: a staff read of student data.
-  auditRead: {
-    resourceType: 'LTI_GRADE',
-    ids: (args, classroom) =>
-      gradebookReadAudit(classroom.classroomId, {
-        courseLinkId: args.course_link_id,
-        assignmentId: args.assignment_id,
-        refusedOnly: args.refused_only,
-      }),
-  },
   inputSchema: {
     classroom: classroomArg,
     course_link_id: linkIdArg.optional().describe('Only this course link'),
@@ -240,6 +273,19 @@ export const ltiGradeSyncStatusTool: ToolDefinition<SyncStatusArgs> = {
       cursor: args.cursor,
       limit: args.limit,
     });
+    // Students' scores as sent to the LMS: a staff read of student data.
+    // Its VIEW row, as the accepted role the caller reads as.
+    await recordReadView(
+      ctx,
+      'lti_grade_sync_status',
+      'LTI_GRADE',
+      gradebookReadAudit(classroom.classroomId, {
+        courseLinkId: args.course_link_id,
+        assignmentId: args.assignment_id,
+        refusedOnly: args.refused_only,
+      }),
+      viewer.role ?? undefined
+    );
     return ok({ classroom: args.classroom, ...page });
   },
 };
@@ -256,7 +302,9 @@ export const ltiRosterMatchTool: ToolDefinition<RosterMatchArgs> = {
   title: 'Match an LMS learner',
   description:
     'Matches one LMS roster row (lti_roster_list) to a student of the class: confirm its ' +
-    'proposed student, pick a student (user_id: a conflict candidate or any student here), or ' +
+    'proposed student, pick a student (user_id: a conflict candidate or any student here; a ' +
+    'learner who opened the class from the LMS as an account takes only that account, else ' +
+    'LAUNCH_PAIRED), or ' +
     "unmatch staff's match (confirmed, or one a conflict set aside). A matched student's " +
     'scores go to the LMS gradebook columns under that learner; unmatching stops them ' +
     '(scores already sent stay in the LMS). A learner matched by their own LMS launch is ' +
@@ -274,7 +322,7 @@ export const ltiRosterMatchTool: ToolDefinition<RosterMatchArgs> = {
     user_id: uuidString().optional().describe("With pick: the student's user id"),
   },
   handler: async (args, ctx) => {
-    const { classroom } = await staffViewer(ctx);
+    const { classroom, viewer } = await staffViewer(ctx, { write: true });
     if (args.action === 'pick' && !args.user_id) {
       throw new ToolError('invalid_params', 'pick needs user_id.', 'USER_ID_REQUIRED');
     }
@@ -285,12 +333,12 @@ export const ltiRosterMatchTool: ToolDefinition<RosterMatchArgs> = {
         change:
           args.action === 'pick' ? { kind: 'pick', userId: args.user_id! } : { kind: args.action },
         callerId: ctx.viewer.userId,
-        actor: serviceActor(ctx, 'lti_roster_match'),
+        actor: actingActor(ctx, viewer, 'lti_roster_match'),
       });
       noteServiceAudit(ctx, audit);
       return ok({ member_id: args.member_id, action: args.action, changed });
     } catch (error) {
-      throw gradebookToolError(error);
+      throw recordedAs(gradebookToolError(error), viewer);
     }
   },
 };
@@ -314,7 +362,8 @@ export const ltiCourseSyncTool: ToolDefinition<CourseSyncArgs> = {
     'to make again as new columns at a sync started for them, whatever the minute ' +
     '(columns_remade; requested: false when it did not start, the daily sync makes them); ' +
     'refused with gradebook sync off. A column restored in Canvas instead is found again by ' +
-    'the next sync. Owner and teachers.',
+    'the next sync. COURSE_SYNC_NOT_STARTED: the sync could not be started; call again. ' +
+    'Owner and teachers.',
   scope: 'write',
   roles: OWNER_TEACHER,
   // Sends matched students' scores to the LMS: what was sent stays there.
@@ -331,14 +380,14 @@ export const ltiCourseSyncTool: ToolDefinition<CourseSyncArgs> = {
       .describe('Removed columns of this course to make again'),
   },
   handler: async (args, ctx) => {
-    const { classroom } = await staffViewer(ctx);
+    const { classroom, viewer } = await staffViewer(ctx, { write: true });
     if (args.remake_column_ids) {
       try {
         const { remade, syncStarted, audit } = await remakeColumns({
           classroomId: classroom.classroomId,
           courseLinkId: args.course_link_id,
           columnIds: args.remake_column_ids,
-          actor: serviceActor(ctx, 'lti_course_sync'),
+          actor: actingActor(ctx, viewer, 'lti_course_sync'),
         });
         noteServiceAudit(ctx, audit);
         return ok({
@@ -347,14 +396,14 @@ export const ltiCourseSyncTool: ToolDefinition<CourseSyncArgs> = {
           columns_remade: remade,
         });
       } catch (error) {
-        throw gradebookToolError(error);
+        throw recordedAs(gradebookToolError(error), viewer);
       }
     }
     try {
       const { repeated, audit } = await requestCourseSync({
         classroomId: classroom.classroomId,
         courseLinkId: args.course_link_id,
-        actor: serviceActor(ctx, 'lti_course_sync'),
+        actor: actingActor(ctx, viewer, 'lti_course_sync'),
       });
       noteServiceAudit(ctx, audit);
       return ok({
@@ -363,7 +412,7 @@ export const ltiCourseSyncTool: ToolDefinition<CourseSyncArgs> = {
         repeated,
       });
     } catch (error) {
-      throw gradebookToolError(error);
+      throw recordedAs(gradebookToolError(error), viewer);
     }
   },
 };

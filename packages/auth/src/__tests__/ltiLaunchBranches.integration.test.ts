@@ -3,7 +3,9 @@
  * behind it), on a real database against fake platforms:
  *  - branch order: a switched-off platform or install, or one with no replay
  *    check, stores no proof or bind and makes no pending link;
- *  - two owners registering one install (one proof wins, also at once);
+ *  - two owners registering one install (one proof wins, also at once); a
+ *    principal instructor before an enabled install is proven gets a notice
+ *    a registrant's session could change;
  *  - two deployments of one course binding two classrooms (refused);
  *  - the bind's mode rules as far as LMS-only links go;
  *  - pairings: a classroom pairing opens its user; one user with two LMS
@@ -12,7 +14,10 @@
  *  - a Coursera learner sees only the item, "Continue as B?" or an error;
  *  - Canvas: act-as and field-absent launches refused, Student View opening
  *    only the test student with the acting id on its rows;
- *  - before rollout, an unlisted learner creates and links nothing.
+ *  - before rollout, an unlisted learner creates and links nothing;
+ *  - a learner's or test student's launch replaces another learner's launch
+ *    session without asking; someone else's full session is asked first,
+ *    also when it is sent beside a launch session, and continuing ends both.
  *
  * Runs only against a local database that is not the shared dev one:
  *   DATABASE_URL=postgresql://…@localhost:5432/<scratch> npx vitest run src/__tests__/ltiLaunchBranches.integration.test.ts
@@ -31,6 +36,7 @@ import {
   until,
   WEBAPP,
   type FakeInstall,
+  type FakePlatform,
 } from './ltiHarness.ts';
 
 const keysByUrl = vi.hoisted(() => new Map<string, unknown>());
@@ -108,11 +114,14 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         else await db.ltiInstall.update({ where: { id: i.id }, data: change });
       };
       const restore = async () => {
-        await db.ltiPlatform.update({
-          where: { id: p.id },
-          data: { disabled_at: null, replay_checked_at: new Date() },
-        });
-        await db.ltiInstall.update({ where: { id: i.id }, data: { disabled_at: null } });
+        if (row === 'platform') {
+          await db.ltiPlatform.update({
+            where: { id: p.id },
+            data: { disabled_at: null, replay_checked_at: new Date() },
+          });
+        } else {
+          await db.ltiInstall.update({ where: { id: i.id }, data: { disabled_at: null } });
+        }
       };
       await apply();
       expect(where(await h.follow(jar, path))).toBe('/lti/notice?reason=not_set_up');
@@ -130,10 +139,23 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(await posted.json()).toEqual({ refused: 'not_set_up' });
       expect(await db.ltiCourseLink.count({ where: { platform_id: p.id } })).toBe(0);
 
-      // Switched back on, the same screen binds: a pending link with its bind launch.
+      // Switched back on. A platform switch is an edit of the platform (its
+      // stamp moves), so a screen verified before it binds nothing and a new
+      // launch's does; an install switch leaves the same screen able to bind.
       await restore();
+      let bindScreen = screen;
+      if (row === 'platform') {
+        const stale = await h.postJson(jar, '/lti/bind', {
+          state: stateOf(where(screen)),
+          classroomId: classroom.id,
+          mode: 'lms_only',
+        });
+        expect(await stale.json()).toEqual({ refused: 'expired' });
+        expect(await db.ltiCourseLink.count({ where: { platform_id: p.id } })).toBe(0);
+        bindScreen = await h.launch(jar, i, { roles: instructor, contextId: 'bind-course' });
+      }
       const again = await h.postJson(jar, '/lti/bind', {
-        state: stateOf(where(screen)),
+        state: stateOf(where(bindScreen)),
         classroomId: classroom.id,
         mode: 'lms_only',
       });
@@ -142,6 +164,128 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(link).toMatchObject({ approved_at: null, learner_accounts: 'lms_only' });
       expect(link.bind_launch).toMatchObject({ roles: ['Instructor'] });
       expect(JSON.stringify(link.bind_launch)).not.toContain('@');
+    });
+  });
+
+  describe("a Canvas install's registered address", () => {
+    const hosted = () =>
+      h.createPlatform({
+        kind: 'canvas',
+        multiTenant: true,
+        apiOrigin: 'https://*.instructure.com',
+      });
+
+    /** An OWNER's Canvas install registered with `canvasHost`, as Settings → LTI does it. */
+    async function registered(platform: FakePlatform, canvasHost: string) {
+      const owner = await h.createUser('Canvas owner');
+      const classroom = await h.createClassroom(owner.id);
+      const { install } = await lti.registerInstall(
+        {
+          platformId: platform.id,
+          clientId: `client-${randomBytes(3).toString('hex')}`,
+          deploymentId: `dep-${randomBytes(3).toString('hex')}`,
+          canvasHost,
+          userId: owner.id,
+          ip: null,
+        },
+        { actor: null, classroomId: classroom.id }
+      );
+      const fake: FakeInstall = {
+        id: install.id,
+        platform,
+        clientId: install.client_id,
+        deploymentId: install.deployment_id,
+        tenant: null,
+      };
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+      return { owner, install: fake, jar };
+    }
+
+    it('a school on its own address proves from it, and its LMS services are called there', async () => {
+      const platform = await hosted();
+      const { install, jar } = await registered(platform, 'Canvas.School.example/');
+      expect(await h.initiationOrigin(install)).toBe('https://canvas.school.example');
+      const proof = await h.launch(jar, install, {
+        roles: instructor,
+        returnUrl: 'https://canvas.school.example/courses/1/external_content',
+      });
+      expect(where(proof)).toBe('/lti/notice?reason=proven');
+      const row = await db.ltiInstall.findUniqueOrThrow({ where: { id: install.id } });
+      expect(row).toMatchObject({
+        canvas_host: 'canvas.school.example',
+        tenant: 'canvas.school.example',
+        api_origin: 'https://canvas.school.example',
+      });
+      // Grade sync and the roster go to that address, or to a host the
+      // platform's pattern covers (Canvas's primary domain for the school).
+      const platformRow = await db.ltiPlatform.findUniqueOrThrow({ where: { id: platform.id } });
+      const callOrigin = (url: string) => ltiLaunch.lmsCallOrigin(url, row, platformRow);
+      expect(callOrigin('https://canvas.school.example/api/lti/courses/1/line_items')).toBe(
+        'https://canvas.school.example'
+      );
+      expect(callOrigin('https://school.instructure.com/api/lti/courses/1/line_items')).toBe(
+        'https://school.instructure.com'
+      );
+      expect(callOrigin('https://elsewhere.example/api/lti/courses/1/line_items')).toBeNull();
+      expect(callOrigin('http://school.instructure.com/api/lti/courses/1/line_items')).toBeNull();
+    });
+
+    it('a school on an instructure.com address proves as before', async () => {
+      const platform = await hosted();
+      const { install, jar } = await registered(platform, 'school.instructure.com');
+      const proof = await h.launch(jar, install, { roles: instructor });
+      expect(where(proof)).toBe('/lti/notice?reason=proven');
+      const row = await db.ltiInstall.findUniqueOrThrow({ where: { id: install.id } });
+      expect(row).toMatchObject({
+        tenant: 'school.instructure.com',
+        api_origin: 'https://school.instructure.com',
+      });
+    });
+
+    it('a proof launch whose signed return URL names another host proves nothing', async () => {
+      const platform = await hosted();
+      const { install, jar } = await registered(platform, 'canvas.school.example');
+      const proof = await h.launch(jar, install, {
+        roles: instructor,
+        returnUrl: 'https://other.instructure.com/courses/1/external_content',
+      });
+      expect(where(proof)).toBe('/lti/notice?reason=wrong_address');
+      const row = await db.ltiInstall.findUniqueOrThrow({ where: { id: install.id } });
+      expect(row).toMatchObject({ proven_at: null, api_origin: null, tenant: null });
+    });
+
+    it('a pending Canvas install registered with no address proves nothing', async () => {
+      const platform = await hosted();
+      const owner = await h.createUser('Older owner');
+      // The client's proven install lets the login through from its pinned tenant.
+      const pinned = await h.createInstall(platform, {
+        registeredBy: owner.id,
+        tenant: 'school.instructure.com',
+      });
+      const older = await h.createInstall(platform, {
+        registeredBy: owner.id,
+        clientId: pinned.clientId,
+        proven: false,
+        canvasHost: null,
+      });
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+      const { state, nonce } = await h.login(
+        jar,
+        older,
+        {},
+        { origin: 'https://school.instructure.com' }
+      );
+      const launched = await h.post(
+        jar,
+        state,
+        await h.idToken(older, nonce, { roles: instructor })
+      );
+      const proof = await h.follow(jar, launched.headers.get('location')!);
+      expect(where(proof)).toBe('/lti/notice?reason=register_again');
+      const row = await db.ltiInstall.findUniqueOrThrow({ where: { id: older.id } });
+      expect(row.proven_at).toBeNull();
     });
   });
 
@@ -215,6 +359,55 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       ).toBeNull();
     });
 
+    it('the continue step logs a notice that refuses by its code, and a proof that succeeds as none', async () => {
+      const p = await h.createPlatform();
+      const a = await h.createUser('Logged registrant');
+      const pending = await h.createInstall(p, { registeredBy: a.id, proven: false });
+      const jar = new Jar();
+      await h.signIn(jar, a.id);
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const refusals = () =>
+        info.mock.calls.map(call => call.join(' ')).filter(line => line.includes('launch refused'));
+      try {
+        // Signed out: the launch is verified, and the continue step refuses it.
+        const refused = await h.launch(new Jar(), pending, { roles: instructor });
+        expect(where(refused)).toBe('/lti/notice?reason=not_set_up');
+        expect(refusals()).toEqual(['[lti] launch refused: not_set_up']);
+
+        info.mockClear();
+        const proven = await h.launch(jar, pending, { roles: instructor });
+        expect(where(proven)).toBe('/lti/notice?reason=proven');
+        expect(refusals()).toEqual([]);
+      } finally {
+        info.mockRestore();
+      }
+    });
+
+    // MUTATION: drop the registrant mark from the not-proven notice → the frame
+    // would show a notice a registrant's own session could change; this fails.
+    it('a principal instructor before an enabled install is proven gets a notice their session could change', async () => {
+      const p = await h.createPlatform();
+      const a = await h.createUser('Registrant');
+      const pending = await h.createInstall(p, { registeredBy: a.id, proven: false });
+      const signedOut = { userId: null, confined: false, viewingAs: false };
+      const asInstructor = await h.claimsFor(pending, { roles: instructor });
+      expect(await ltiLaunch.decideLaunch(asInstructor, signedOut)).toEqual({
+        kind: 'notice',
+        reason: 'not_set_up',
+        bySession: true,
+      });
+      // A learner, or an install switched off, gets the notice no session changes.
+      expect(await ltiLaunch.decideLaunch(await h.claimsFor(pending, {}), signedOut)).toEqual({
+        kind: 'notice',
+        reason: 'not_set_up',
+      });
+      await db.ltiInstall.update({ where: { id: pending.id }, data: { disabled_at: new Date() } });
+      expect(await ltiLaunch.decideLaunch(asInstructor, signedOut)).toEqual({
+        kind: 'notice',
+        reason: 'not_set_up',
+      });
+    });
+
     it('two proofs at once: exactly one wins, the other proves nothing and nothing fails', async () => {
       const p = await h.createPlatform();
       const a = await h.createUser('Racer A');
@@ -271,14 +464,14 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       release.resolve();
       await edit;
       // Verified before the edit: its stamp is the old one.
-      expect(await proof).toEqual({ kind: 'notice', reason: 'expired' });
+      expect(await proof).toEqual({ kind: 'notice', reason: 'expired', bySession: true });
       expect((await db.ltiInstall.findUniqueOrThrow({ where: { id: i.id } })).proven_at).toBeNull();
       const again = await ltiLaunch.decideLaunch(await h.claimsFor(i, { roles: instructor }), {
         userId: a.id,
         confined: false,
         viewingAs: false,
       });
-      expect(again).toEqual({ kind: 'notice', reason: 'proven' });
+      expect(again).toEqual({ kind: 'notice', reason: 'proven', bySession: true });
       const proven = await db.ltiInstall.findUniqueOrThrow({ where: { id: i.id } });
       expect(proven.token_url).toBe(editedTokenUrl);
     });
@@ -310,6 +503,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(await ltiLaunch.decideLaunch(stale, viewer)).toEqual({
         kind: 'notice',
         reason: 'expired',
+        bySession: true,
       });
       expect((await db.ltiInstall.findUniqueOrThrow({ where: { id: i.id } })).proven_at).toBeNull();
       expect(
@@ -321,7 +515,108 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(await ltiLaunch.decideLaunch(fresh, viewer)).toEqual({
         kind: 'notice',
         reason: 'proven',
+        bySession: true,
       });
+    });
+  });
+
+  describe('a bind verified before a platform edit', () => {
+    /** Edits the platform's keys URL, as a platform admin does (its stamp moves). */
+    async function editPlatform(platformId: string) {
+      const row = await db.ltiPlatform.findUniqueOrThrow({ where: { id: platformId } });
+      await lti.updatePlatform(
+        row.id,
+        {
+          name: row.name,
+          issuer: row.issuer,
+          auth_url: row.auth_url,
+          keys_url: `${row.keys_url}?edited=${Date.now()}`,
+          token_url: row.token_url,
+          api_origin: row.api_origin,
+          multi_tenant: row.multi_tenant,
+          kind: row.kind,
+        },
+        { probeKeys: async () => {} }
+      );
+    }
+
+    // MUTATION: drop the stamp check from bindCourse → a pending link is written.
+    it('binds nothing, and a launch verified before the edit gets no bind screen', async () => {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const x = await h.createClassroom(owner.id, { mode: null, name: 'Stale bind' });
+      const course = { roles: instructor, contextId: 'stale-bind-course' };
+      const stale = await h.claimsFor(i, course);
+      await editPlatform(p.id);
+      // Edits clear the install's approval: approved again by an admin.
+      await db.ltiInstall.update({ where: { id: i.id }, data: { approved_at: new Date() } });
+
+      const refused = await ltiLaunch.bindCourse({
+        state: {
+          issuedTo: owner.id,
+          claims: stale,
+          installId: i.id,
+          tenant: '',
+          offered: { [x.id]: ['lms_only'] },
+        },
+        classroomId: x.id,
+        mode: 'lms_only',
+        userId: owner.id,
+      });
+      expect(refused).toEqual({ refused: 'expired' });
+      expect(await db.ltiCourseLink.count({ where: { install_id: i.id } })).toBe(0);
+      expect(
+        await ltiLaunch.decideLaunch(stale, { userId: owner.id, confined: false, viewingAs: false })
+      ).toEqual({ kind: 'notice', reason: 'expired' });
+
+      // Verified again, the screen is offered and the bind writes.
+      const fresh = await h.claimsFor(i, course);
+      const screen = await ltiLaunch.decideLaunch(fresh, {
+        userId: owner.id,
+        confined: false,
+        viewingAs: false,
+      });
+      expect(screen.kind).toBe('bind');
+      const bound = await ltiLaunch.bindCourse({
+        state: {
+          issuedTo: owner.id,
+          claims: fresh,
+          installId: i.id,
+          tenant: '',
+          offered: { [x.id]: ['lms_only'] },
+        },
+        classroomId: x.id,
+        mode: 'lms_only',
+        userId: owner.id,
+      });
+      expect(bound).toHaveProperty('linkId');
+    });
+  });
+
+  describe('a launch that can lead nowhere stores no ticket', () => {
+    // MUTATION: count a switched-off pending install as provable → lead is true.
+    it('a principal launch at a switched-off pending install leads nowhere', async () => {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id, proven: false });
+      const platform = await db.ltiPlatform.findUniqueOrThrow({ where: { id: p.id } });
+      const claims = await h.claimsFor(i, { roles: instructor });
+      expect((await ltiLaunch.launchCanLead(claims, platform as never)).lead).toBe(true);
+      await db.ltiInstall.update({ where: { id: i.id }, data: { disabled_at: new Date() } });
+      expect((await ltiLaunch.launchCanLead(claims, platform as never)).lead).toBe(false);
+    });
+
+    // MUTATION: skip the tenant check for a proven install with no tenant → lead is true.
+    it('a multi-tenant launch whose tenant is not the proven install’s leads nowhere', async () => {
+      const p = await h.createPlatform({
+        kind: 'canvas',
+        multiTenant: true,
+        apiOrigin: 'https://*.instructure.com',
+      });
+      const i = await h.createInstall(p, { registeredBy: owner.id, tenant: null });
+      const platform = await db.ltiPlatform.findUniqueOrThrow({ where: { id: p.id } });
+      const claims = await h.claimsFor(i, { roles: instructor });
+      expect(claims.tenant).not.toBeNull();
+      expect((await ltiLaunch.launchCanLead(claims, platform as never)).lead).toBe(false);
     });
   });
 
@@ -999,7 +1294,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       const launching = open(i, link.id, 'racer');
       await until(waitingAdvisory);
       release.resolve();
-      await expect(removal).resolves.toEqual({ written: 2, keys: 1 });
+      await expect(removal).resolves.toEqual({ written: 2, keys: 1, staff: false });
       await expect(launching).resolves.toEqual({ refused: 'ask_instructor' });
       // The removal ended the first session, and the launch made none.
       expect(await sessionsOf(user, classroom.id)).toHaveLength(0);
@@ -1125,23 +1420,52 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       return { p, i, classroom, link, listed };
     }
 
-    it('refuses an act-as launch and one without the act-as field', async () => {
+    // MUTATION: map `act_as` or `no_act_as_field` to the generic notice →
+    // "open it again" advice that fails the same way; this fails.
+    it('refuses an act-as launch with its own notice, and one without the act-as field', async () => {
       const { i, listed } = await canvasCourse();
       const base = { sub: 'canvas-learner', contextId: 'canvas-1' };
-      for (const custom of [{}, { masquerading_user: '4242' }] as Record<string, string>[]) {
-        const response = await h.launch(new Jar(), i, { ...base, custom });
-        expect(where(response)).toBe('/lti/notice?reason=refused');
-      }
+      const acting = await h.launch(new Jar(), i, {
+        ...base,
+        custom: { masquerading_user: '4242' },
+      });
+      expect(where(acting)).toBe('/lti/notice?reason=act_as');
+      const noField = await h.launch(new Jar(), i, { ...base, custom: {} });
+      expect(where(noField)).toBe('/lti/notice?reason=misconfigured');
       const actingStaff = await h.launch(new Jar(), i, {
         ...base,
         roles: [ROLE('Instructor'), TEST_USER],
         custom: { masquerading_user: '4242' },
       });
-      expect(where(actingStaff)).toBe('/lti/notice?reason=refused');
+      expect(where(actingStaff)).toBe('/lti/notice?reason=act_as');
       expect(await h.userOfKey(listed)).toBeNull();
       // Unexpanded, the learner opens normally.
       expect((await h.launch(new Jar(), i, base)).status).toBe(302);
       expect(await h.userOfKey(listed)).not.toBeNull();
+    });
+
+    // MUTATION: drop the course-role check from readLaunchClaims → a staff launch
+    // that refreshes the link's endpoints; this fails.
+    it('refuses a launch with no course role (a concluded enrollment) before it changes anything', async () => {
+      const { i, link, listed } = await canvasCourse();
+      const before = await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } });
+      const lineitems = 'https://school.instructure.com/api/lti/courses/1/line_items';
+      const concluded = await h.launch(new Jar(), i, {
+        sub: 'canvas-learner',
+        contextId: 'canvas-1',
+        roles: ['http://purl.imsglobal.org/vocab/lis/v2/system/person#User'],
+        ags: { lineitems },
+      });
+      expect(where(concluded)).toBe('/lti/notice?reason=not_enrolled');
+      const after = await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } });
+      expect(after.ags_lineitems_url).toBe(before.ags_lineitems_url);
+      expect(after.updated_at).toEqual(before.updated_at);
+      expect(
+        await db.auditLog.count({
+          where: { resource_type: 'LTI_CONNECTION', resource_id: link.id },
+        })
+      ).toBe(0);
+      expect(await h.userOfKey(listed)).toBeNull();
     });
 
     it('a TestUser launch with the expanded field opens only the test student, its rows carrying the field', async () => {
@@ -1267,6 +1591,40 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(await endpointRows()).toHaveLength(1);
     });
 
+    it.each([
+      // A school on its own address: Canvas may name its primary domain.
+      ['https://canvas.school.example', 'https://school.instructure.com', true],
+      ['https://canvas.school.example', 'https://canvas.school.example', true],
+      ['https://canvas.school.example', 'https://elsewhere.example', false],
+      ['https://canvas.school.example', 'https://school.instructure.com:8443', false],
+      // A school on an instructure.com address: its own host only.
+      ['https://school.instructure.com', 'https://other.instructure.com', false],
+    ])(
+      'an install on %s keeps a staff launch’s endpoints on %s: %s',
+      async (apiOrigin, host, kept) => {
+        const { i, link } = await canvasCourse();
+        await db.ltiInstall.update({ where: { id: i.id }, data: { api_origin: apiOrigin } });
+        const lineitems = `${host}/api/lti/courses/1/line_items`;
+        const memberships = `${host}/api/lti/courses/1/names_and_roles`;
+        await h.launch(new Jar(), i, {
+          sub: 'canvas-teacher',
+          contextId: 'canvas-1',
+          roles: [ROLE('Instructor')],
+          ags: { lineitems },
+          nrps: memberships,
+        });
+        expect(
+          await db.ltiCourseLink.findUniqueOrThrow({
+            where: { id: link.id },
+            select: { ags_lineitems_url: true, nrps_memberships_url: true },
+          })
+        ).toEqual({
+          ags_lineitems_url: kept ? lineitems : null,
+          nrps_memberships_url: kept ? memberships : null,
+        });
+      }
+    );
+
     // MUTATION: drop the stamp check from refreshEndpoints → the endpoints are written.
     it('a staff launch verified before a platform edit refreshes no endpoint', async () => {
       const { p, i, link } = await canvasCourse();
@@ -1383,7 +1741,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       const elsewhere = await h.createClassroom(owner.id);
       await deck(elsewhere.id, 'deck-elsewhere', false);
       const viewer = (id: string) =>
-        `${new URL(process.env.SLIDES_URL || 'http://localhost:6500').origin}/${id}`;
+        `${new URL(process.env.SLIDES_URL || 'http://localhost:6500').origin}/${id}?lti_item=deck`;
 
       const learner = (custom: Record<string, string>) =>
         h.launch(new Jar(), i, { sub: 'deck-learner', custom });
@@ -1573,6 +1931,93 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         })
       ).toBe(0);
       expect(usersBefore).toBeGreaterThan(0);
+    });
+  });
+
+  describe('a launch over another learner’s launch session', () => {
+    /** The browser's session row, from the jar's token cookie. */
+    const sessionOf = async (jar: Jar) =>
+      db.session.findUnique({ where: { token: jar.sessionToken() ?? '' } });
+
+    // MUTATION: answer a launch session with "Continue as" → this fails.
+    it('opens the new learner and ends the other’s session, without asking', async () => {
+      const { i, classroom } = await course({ subs: ['swap-a', 'swap-b'] });
+      const jar = new Jar();
+      expect(where(await h.launch(jar, i, { sub: 'swap-a' }))).toBe(`/student/${classroom.slug}`);
+      const first = (await sessionOf(jar))!;
+      const epochA = await h.epoch(first.user_id);
+
+      const second = await h.launch(jar, i, { sub: 'swap-b' });
+      expect(where(second)).toBe(`/student/${classroom.slug}`);
+      expect(await db.session.findUnique({ where: { id: first.id } })).toBeNull();
+      expect(await h.epoch(first.user_id)).toBeGreaterThan(epochA);
+      const now = (await sessionOf(jar))!;
+      expect(now.user_id).not.toBe(first.user_id);
+      expect(now.lti_classroom_id).toBe(classroom.id);
+    });
+
+    it('a test student’s launch replaces a learner’s session, and a learner’s the test student’s', async () => {
+      const { i, classroom, link } = await course({ subs: ['swap-learner'] });
+      const jar = new Jar();
+      expect(where(await h.launch(jar, i, { sub: 'swap-learner' }))).toBe(
+        `/student/${classroom.slug}`
+      );
+      const learnerSession = (await sessionOf(jar))!;
+
+      const view = await h.launch(jar, i, {
+        sub: 'swap-test-student',
+        roles: [ROLE('Learner'), TEST_USER],
+      });
+      expect(where(view)).toBe(`/student/${classroom.slug}`);
+      const testStudent = (await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } }))
+        .test_student_id!;
+      const viewSession = (await sessionOf(jar))!;
+      expect(viewSession.user_id).toBe(testStudent);
+      expect(await db.session.findUnique({ where: { id: learnerSession.id } })).toBeNull();
+
+      const back = await h.launch(jar, i, { sub: 'swap-learner' });
+      expect(where(back)).toBe(`/student/${classroom.slug}`);
+      expect(await db.session.findUnique({ where: { id: viewSession.id } })).toBeNull();
+      expect((await sessionOf(jar))!.user_id).toBe(learnerSession.user_id);
+    });
+
+    it('a full session of someone else is asked first and kept until then', async () => {
+      const { i } = await course({ subs: ['swap-full'] });
+      const jar = new Jar();
+      const token = await h.signIn(jar, owner.id);
+      const asked = await h.launch(jar, i, { sub: 'swap-full' });
+      expect(where(asked)).toMatch(/^\/lti\/continue-as\?state=/);
+      expect(await db.session.findUnique({ where: { token } })).not.toBeNull();
+      expect(jar.sessionToken()).toBe(token);
+    });
+
+    // MUTATION: read only the first session cookie → the launch session sent
+    // first replaces the full one without asking; this fails.
+    it('a full session sent beside a launch session is asked about; continuing ends both', async () => {
+      const { i } = await course({ subs: ['swap-beside', 'swap-asked'] });
+      const learnerJar = new Jar();
+      await h.launch(learnerJar, i, { sub: 'swap-beside' });
+      const launchSession = (await sessionOf(learnerJar))!;
+      const ownerJar = new Jar();
+      const token = await h.signIn(ownerJar, owner.id);
+
+      // Two cookies of one name, the launch session's first (the Jar holds
+      // one value per name).
+      const jar = new Jar();
+      jar.set(
+        'classmoji.session_token',
+        `${learnerJar.get('classmoji.session_token')}; classmoji.session_token=${ownerJar.get('classmoji.session_token')}`
+      );
+      const asked = await h.launch(jar, i, { sub: 'swap-asked' });
+      expect(where(asked)).toMatch(/^\/lti\/continue-as\?state=/);
+      expect(await db.session.findUnique({ where: { token } })).not.toBeNull();
+
+      const continued = await h.postJson(jar, '/lti/continue-as', {
+        state: stateOf(where(asked)),
+      });
+      expect(continued.status).toBe(200);
+      expect(await db.session.findUnique({ where: { token } })).toBeNull();
+      expect(await db.session.findUnique({ where: { id: launchSession.id } })).toBeNull();
     });
   });
 });

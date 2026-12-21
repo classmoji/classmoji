@@ -1,16 +1,30 @@
 /**
- * The removal block: a staff removal's block on LTI launches into a classroom
- * (`lti_launch_blocks`). Every staff removal of a student, in any classroom,
- * writes it in the removal request itself, before the request starts the
- * `remove_user_from_organization` run: one row for the user and one per LMS
- * user key the user pairs with in that classroom (`lti_classroom_identities`),
- * each written for that user. A launch enrols nobody a row names, and the
- * write ends the user's launch sessions in that classroom.
+ * The removal block: a staff removal's block on the ways back into a
+ * classroom (`lti_launch_blocks`). Every staff removal of a student, in any
+ * classroom, writes it in the removal request itself, before the request
+ * starts the `remove_user_from_organization` run: one row for the user and one
+ * per LMS user key the user pairs with in that classroom
+ * (`lti_classroom_identities`), each written for that user. The write ends the
+ * user's launch sessions in that classroom.
+ *
+ * A row takes effect once the user it was written for holds no staff row in
+ * that classroom (any role but STUDENT, an invite not yet accepted included):
+ * a member of the teaching team removed as a student keeps their staff role,
+ * and is blocked once their last staff row there goes, whichever came first.
+ * Nothing is written then: a launch, the link screen and the class invite
+ * link ask `isBlocked`, which reads both, and enrol nobody a row in effect
+ * names. A Github Classroom import asks `hasBlockRow` instead and enrols
+ * nobody with a row, in effect or not: it would otherwise make a waiting
+ * row's teaching-team member a student again.
  *
  * The write and a launch's enrolment take the same locks (`ltiLocks.ts`: the
  * classroom and user, then each classroom and key) and the launch reads the
  * block inside its locked transaction (`isBlocked`), so a launch never
  * re-creates a membership a removal is deleting.
+ *
+ * An undo of an LMS link (`ltiPairing`) deletes the key rows written for the
+ * user it unlinks, so the key's next account is not blocked for them; that is
+ * not a lift, since the user's own row stays.
  *
  * Only the classroom's OWNER lifts a block: "Removed students" on the Students
  * page, MCP `roster_block_lift`, or adding the student back (the roster add
@@ -24,7 +38,8 @@
  */
 
 import getPrisma from '@classmoji/database';
-import type { Prisma } from '@classmoji/database/client';
+import type { Prisma, Role } from '@classmoji/database/client';
+import { rolesLeavingWith } from './classroomMembership.service.ts';
 import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
 import { endLaunchSessions } from './sessionEpoch.ts';
 import {
@@ -41,6 +56,54 @@ type Db = ReturnType<typeof getPrisma>;
 const inTransaction = <T>(db: Db | Tx, work: (tx: Tx) => Promise<T>): Promise<T> =>
   '$transaction' in db ? (db as Db).$transaction(work) : work(db as Tx);
 
+// ─── Who a student removal may name ───────────────────────────────────────────
+
+/**
+ * Why a STUDENT row is not removed at all: it is the OWNER's student view
+ * (`is_test_student`), which belongs to the owner's account.
+ */
+export type StudentRemovalRefusalCode = 'test_student';
+
+const REMOVAL_MESSAGES: Record<StudentRemovalRefusalCode, string> = {
+  test_student: "This is the owner's student view: it is not removed from the class.",
+};
+
+export class StudentRemovalRefusal extends Error {
+  readonly code: StudentRemovalRefusalCode;
+  constructor(code: StudentRemovalRefusalCode) {
+    super(REMOVAL_MESSAGES[code]);
+    this.name = 'StudentRemovalRefusal';
+    this.code = code;
+  }
+}
+
+/**
+ * How a STUDENT row is removed, the one rule every student removal reads (the
+ * Students page, MCP `roster_remove_student`, "Undo and remove") through
+ * `writeBlockForRemoval`, before anything is written:
+ * - `test_student`: not at all (the OWNER's student view);
+ * - `staff_member`: the user is on the class's teaching team (any staff row,
+ *   an invite not yet accepted included). Only the STUDENT row goes and the
+ *   staff role stays; the block is written, and takes effect once their last
+ *   staff row there goes;
+ * - `student`: the block is written, in effect at once.
+ */
+export type StudentRemovalKind = 'test_student' | 'staff_member' | 'student';
+
+export async function studentRemovalKind(
+  db: Pick<Db, 'classroomMembership'> | Pick<Tx, 'classroomMembership'>,
+  classroomId: string,
+  userId: string
+): Promise<StudentRemovalKind> {
+  const rows = await db.classroomMembership.findMany({
+    where: { classroom_id: classroomId, user_id: userId },
+    select: { role: true, is_test_student: true },
+  });
+  if (rows.some(row => row.role === 'STUDENT' && row.is_test_student)) return 'test_student';
+  if (rows.some(row => row.role !== 'STUDENT')) return 'staff_member';
+  return 'student';
+}
+
 /** The LMS user keys the user pairs with in the classroom, sorted (the lock order). */
 const pairedKeys = async (tx: Tx, classroomId: string, userId: string) => {
   const rows = await tx.ltiClassroomIdentity.findMany({
@@ -55,8 +118,11 @@ const pairedKeys = async (tx: Tx, classroomId: string, userId: string) => {
  * key the user pairs with in the classroom, each `written_for` the user. Takes
  * the user's lock first, then reads the keys and takes each key's lock, in
  * the transaction `db` is (or a new one). A row that exists already (for the
- * user, or for the key) is not written again. Returns how many rows it wrote
- * and how many keys the user pairs with there.
+ * user, or for the key) is not written again. Ends the user's launch sessions
+ * in the classroom. Returns how many rows it wrote, how many keys the user
+ * pairs with there, and whether the user is on the teaching team (`staff`:
+ * the rows wait on their staff role, `isBlocked`). Throws
+ * `StudentRemovalRefusal`, writing nothing, for the OWNER's student view.
  */
 export async function writeBlockForRemoval(
   db: Db | Tx,
@@ -65,9 +131,12 @@ export async function writeBlockForRemoval(
     userId,
     writtenBy,
   }: { classroomId: string; userId: string; writtenBy: string | null }
-): Promise<{ written: number; keys: number }> {
+): Promise<{ written: number; keys: number; staff: boolean }> {
   return inTransaction(db, async tx => {
     await lockClassroomUser(tx, classroomId, userId);
+    // Read under the lock, before anything is written.
+    const kind = await studentRemovalKind(tx, classroomId, userId);
+    if (kind === 'test_student') throw new StudentRemovalRefusal(kind);
     // Read after the user's lock: a launch pairing a new key with this user
     // holds that lock while it writes the pairing.
     const keys = await pairedKeys(tx, classroomId, userId);
@@ -104,13 +173,31 @@ export async function writeBlockForRemoval(
     // (`endLaunchSessions`: their rows go and the user's session epoch moves),
     // under the same locks, so no launch inserts one after this delete.
     await endLaunchSessions({ classroomId, userId }, tx);
-    return { written: rows.length, keys: keys.length };
+    return { written: rows.length, keys: keys.length, staff: kind === 'staff_member' };
   });
 }
 
 /**
- * True when a block names the user or the LMS user key in the classroom. A
- * launch calls it inside its transaction, after taking the locks.
+ * The rows in effect in the classroom: those written for a user who holds no
+ * staff row there (any role but STUDENT, an invite not yet accepted
+ * included). A row written for no one is always in effect.
+ */
+const inEffect = (classroomId: string): Prisma.LtiLaunchBlockWhereInput => ({
+  OR: [
+    { written_for: null },
+    {
+      written_for_user: {
+        classroom_memberships: { none: { classroom_id: classroomId, role: { not: 'STUDENT' } } },
+      },
+    },
+  ],
+});
+
+/**
+ * True when a row in effect (`inEffect`) names the user or the LMS user key in
+ * the classroom: a launch asks it inside its transaction after taking the
+ * locks, and so do the link screen, the class invite link and a launch
+ * session's every read (`liveConfinedSession`).
  */
 export async function isBlocked(
   db: Db | Tx,
@@ -121,10 +208,74 @@ export async function isBlocked(
   if (userKey) subjects.push({ user_key: userKey });
   if (subjects.length === 0) return false;
   const row = await db.ltiLaunchBlock.findFirst({
-    where: { classroom_id: classroomId, OR: subjects },
+    where: { classroom_id: classroomId, AND: [{ OR: subjects }, inEffect(classroomId)] },
     select: { id: true },
   });
   return row !== null;
+}
+
+/**
+ * True when the classroom holds a block row naming the user or written for
+ * them, in effect or not (a teaching-team member's waits on their staff role).
+ * The Github Classroom import skips such a user, and removing a staff role
+ * says when it makes such a row apply.
+ */
+export async function hasBlockRow(
+  db: Db | Tx,
+  { classroomId, userId }: { classroomId: string; userId: string }
+): Promise<boolean> {
+  const row = await db.ltiLaunchBlock.findFirst({
+    where: { classroom_id: classroomId, OR: [{ user_id: userId }, { written_for: userId }] },
+    select: { id: true },
+  });
+  return row !== null;
+}
+
+/**
+ * What removing a staff role does to a removal block written for the person:
+ * `null` when it makes none apply; `'applies'` when the block applies and
+ * their removal as a student went through; `'applies_enrolled'` when it
+ * applies while their STUDENT row is still there (that removal never
+ * finished), so they stay on the roster and every launch is refused.
+ */
+export type StaffRemovalBlock = 'applies' | 'applies_enrolled' | null;
+
+/**
+ * Whether removing the user's staff role `role` makes a block row for them
+ * apply: they have one (`hasBlockRow`) and hold no staff row in the classroom
+ * beyond the rows that leave with `role` (`rolesLeavingWith`: an OWNER row
+ * takes the ASSISTANT one), an invite not yet accepted included; and whether
+ * a STUDENT row of theirs (not a creator's test student) is still there.
+ *
+ * Read after the removal is queued: it counts neither the rows the removal
+ * deletes nor the STUDENT row it leaves, so it answers the same whether or not
+ * the run has finished. The web Staff page and MCP `staff_remove` say so in
+ * their answer.
+ */
+export async function staffRemovalAppliesBlock(
+  { classroomId, userId, role }: { classroomId: string; userId: string; role: Role },
+  db: Db | Tx = getPrisma()
+): Promise<StaffRemovalBlock> {
+  const [row, otherStaff, studentRows] = await Promise.all([
+    hasBlockRow(db, { classroomId, userId }),
+    db.classroomMembership.count({
+      where: {
+        classroom_id: classroomId,
+        user_id: userId,
+        role: { notIn: ['STUDENT', ...rolesLeavingWith(role)] },
+      },
+    }),
+    db.classroomMembership.count({
+      where: {
+        classroom_id: classroomId,
+        user_id: userId,
+        role: 'STUDENT',
+        is_test_student: false,
+      },
+    }),
+  ]);
+  if (!row || otherStaff > 0) return null;
+  return studentRows > 0 ? 'applies_enrolled' : 'applies';
 }
 
 /**
@@ -236,11 +387,13 @@ export interface BlockedStudent {
   removedAt: Date;
   /** Whether the user is still a STUDENT in the classroom (a removal not finished). */
   hasMembership: boolean;
+  /** Whether the user holds a staff row there: the block waits on it (`isBlocked`). */
+  staff: boolean;
 }
 
 /**
  * The students blocked in the classroom, one entry per user a removal wrote
- * rows for, oldest first. For the classroom's OWNER only: the surfaces gate it.
+ * rows for (a member of the teaching team included, `staff`), oldest first. For the classroom's OWNER only: the surfaces gate it.
  */
 export async function listBlockedForOwner(classroomId: string): Promise<BlockedStudent[]> {
   const prisma = getPrisma();
@@ -263,17 +416,19 @@ export async function listBlockedForOwner(classroomId: string): Promise<BlockedS
       select: { id: true, name: true, image: true },
     }),
     prisma.classroomMembership.findMany({
-      where: { classroom_id: classroomId, user_id: { in: userIds }, role: 'STUDENT' },
-      select: { user_id: true },
+      where: { classroom_id: classroomId, user_id: { in: userIds } },
+      select: { user_id: true, role: true },
     }),
   ]);
   const byId = new Map(users.map(user => [user.id, user]));
-  const members = new Set(memberships.map(m => m.user_id));
+  const members = new Set(memberships.filter(m => m.role === 'STUDENT').map(m => m.user_id));
+  const staff = new Set(memberships.filter(m => m.role !== 'STUDENT').map(m => m.user_id));
   return userIds.map(userId => ({
     userId,
     name: byId.get(userId)?.name ?? null,
     image: byId.get(userId)?.image ?? null,
     removedAt: firstWritten.get(userId)!,
     hasMembership: members.has(userId),
+    staff: staff.has(userId),
   }));
 }

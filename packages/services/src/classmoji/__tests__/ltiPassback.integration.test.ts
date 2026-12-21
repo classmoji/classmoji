@@ -446,6 +446,16 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect((await stored(t.id)).last_score_sent).toBe(86.7);
     });
 
+    it('posts at most 100: an emoji mapped above 100 sends the maximum', async () => {
+      await db.emojiMapping.create({ data: { classroom_id: classX, emoji: '🌟', grade: 120 } });
+      const lab = await repoAssignment();
+      const a = await student('repo-over');
+      await submission(lab, { studentId: a }, ['🌟']);
+      await target(a, lab);
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(posted()[0]).toMatchObject({ score: 100 });
+    });
+
     it('applies the late penalty (hours late × points per hour), then rounds', async () => {
       const deadline = new Date(Date.now() - 10 * H);
       const lab = await repoAssignment({ deadline });
@@ -498,6 +508,21 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       const a = await student('repo-unpub');
       await submission(lab, { studentId: a }, ['🔥']);
       const t = await target(a, lab);
+      expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'unpublished' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('an assignment whose repository is unpublished posts nothing (students cannot see it)', async () => {
+      const lab = await repoAssignment();
+      const a = await student('repo-hidden');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab);
+      await db.repository.update({
+        where: { id: lab.repositoryId },
+        data: { is_published: false },
+      });
       expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
         { targetId: t.id, result: 'skipped', reason: 'unpublished' },
       ]);
@@ -701,6 +726,22 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(post).not.toHaveBeenCalled();
     });
 
+    it('posts nothing while the quiz is scheduled (not released to students yet)', async () => {
+      const t = await target(quizA, { assignmentId: quizLab });
+      await db.assignment.update({
+        where: { id: quizLab },
+        data: { release_at: new Date(Date.now() + 24 * H) },
+      });
+      try {
+        expect(await run({ assignmentId: quizLab, userId: quizA })).toEqual([
+          { targetId: t.id, result: 'skipped', reason: 'unpublished' },
+        ]);
+      } finally {
+        await db.assignment.update({ where: { id: quizLab }, data: { release_at: null } });
+      }
+      expect(post).not.toHaveBeenCalled();
+    });
+
     it('posts nothing when quizzes are switched off in the class', async () => {
       const t = await target(quizA, { assignmentId: quizLab });
       await db.classroomSettings.update({
@@ -899,6 +940,63 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       );
       expect(posted()[0]!.apiOrigin).toBe('https://tenant.lms.example.org');
     });
+
+    /** A course on a hosted Canvas platform (`https://*.instructure.com`) whose install holds `apiOrigin`. */
+    const hostedCanvas = (apiOrigin: string, kind = 'canvas') =>
+      course(classX, {
+        platform: { kind, multi_tenant: true, api_origin: 'https://*.instructure.com' },
+        install: { api_origin: apiOrigin },
+      });
+
+    it('a Canvas school on its own address: scores go to it or to an instructure.com host, nowhere else', async () => {
+      const c = await hostedCanvas('https://canvas.school.example');
+      const lab = await repoAssignment();
+      const a = await student('own-address');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const on = (lineitem: string) => target(a, lab, { linkId: c.linkId, lineitem });
+      const own = await on('https://canvas.school.example/api/lti/courses/1/line_items/1');
+      const primary = await on('https://school.instructure.com/api/lti/courses/1/line_items/2');
+      const elsewhere = await on('https://elsewhere.example.net/api/lti/courses/1/line_items/3');
+      const port = await on('https://school.instructure.com:8443/api/lti/courses/1/line_items/4');
+      const outcomes = await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(outcomes).toEqual(
+        expect.arrayContaining([
+          { targetId: own.id, result: 'posted' },
+          { targetId: primary.id, result: 'posted' },
+          { targetId: elsewhere.id, result: 'skipped', reason: 'off_origin' },
+          { targetId: port.id, result: 'skipped', reason: 'off_origin' },
+        ])
+      );
+      // Each score's bearer goes to the host its line item is on.
+      expect(posted().map(args => [args.lineitemUrl, args.apiOrigin])).toEqual(
+        expect.arrayContaining([
+          [own.lineitem_url, 'https://canvas.school.example'],
+          [primary.lineitem_url, 'https://school.instructure.com'],
+        ])
+      );
+      expect(posted()).toHaveLength(2);
+    });
+
+    it.each([
+      ['a Canvas school on an instructure.com address', 'https://school.instructure.com', 'canvas'],
+      ['another kind of platform', 'https://lms.school.example', 'other'],
+    ])(
+      '%s: a line item on another instructure.com host → off_origin',
+      async (_label, origin, kind) => {
+        const c = await hostedCanvas(origin, kind);
+        const lab = await repoAssignment();
+        const a = await student(`other-tenant-${kind}`);
+        await submission(lab, { studentId: a }, ['🔥']);
+        const t = await target(a, lab, {
+          linkId: c.linkId,
+          lineitem: 'https://other.instructure.com/api/lti/courses/1/line_items/1',
+        });
+        expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
+          { targetId: t.id, result: 'skipped', reason: 'off_origin' },
+        ]);
+        expect(post).not.toHaveBeenCalled();
+      }
+    );
 
     it.each([
       ['a pending student (invite not accepted)', 'pending'],
@@ -1265,6 +1363,65 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(
         (await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).refused_score
       ).toBeNull();
+    });
+
+    it('a 404 read with the read-only line-item scope; an install not granted it marks nothing gone, sent again the next day', async () => {
+      const lab = await repoAssignment();
+      const a = await student('real-noscope');
+      await submission(lab, { studentId: a }, ['🔥']);
+      const t = await target(a, lab);
+      const asked: string[] = [];
+      const reads: string[] = [];
+      const agsSeams = {
+        resolveAll: async () => [{ address: '93.184.216.34', family: 4 as const }],
+        send: async (url: URL, _pinned: unknown, init: { method: string; body?: string }) => {
+          const answer = (status: number, body?: unknown) => ({
+            status,
+            headers: {},
+            chunks: (async function* () {
+              if (body !== undefined) yield JSON.stringify(body);
+            })(),
+            destroy() {},
+          });
+          if (url.pathname === '/token') {
+            const scope = new URLSearchParams(init.body).get('scope') ?? '';
+            asked.push(scope);
+            // The install was granted the score scope only.
+            return scope === ags.AGS_LINEITEM_READ_SCOPE
+              ? answer(400, { error: 'invalid_scope' })
+              : answer(200, { access_token: 'tok', expires_in: 3600 });
+          }
+          if (init.method === 'GET') reads.push(url.toString());
+          return answer(404);
+        },
+      };
+      const pair = { assignmentId: lab.assignmentId, userId: a };
+      expect(
+        await passback.syncGradePair(pair, {
+          agsSeams: agsSeams as never,
+          loadBlocks: loadBlocks as never,
+        })
+      ).toEqual([{ targetId: t.id, result: 'refused', reason: 'http_error', status: 404 }]);
+      // The read after the 404 asked for the read-only line-item scope, was
+      // refused its token, and so never read the line item.
+      expect(asked).toEqual([ags.AGS_SCORE_SCOPE, ags.AGS_LINEITEM_READ_SCOPE]);
+      expect(reads).toEqual([]);
+      // A plain refusal, not a removed line item: the next day's run sends it again.
+      expect(
+        await db.ltiGradeTarget.findUniqueOrThrow({
+          where: { id: t.id },
+          select: { refused_score: true, refused_reason: true },
+        })
+      ).toEqual({ refused_score: 100, refused_reason: null });
+      const queuedNow: unknown[] = [];
+      await passback.reconcileGradeTargets({
+        batchTrigger: async (_id, items) => {
+          queuedNow.push(...items.map(i => i.payload));
+        },
+        classroomIds: [classX],
+        loadBlocks: loadBlocks as never,
+      });
+      expect(queuedNow).toContainEqual(pair);
     });
 
     it('a 422 from the LMS is refused and kept as the refused score', async () => {
@@ -2402,6 +2559,68 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(loadBlocks).toHaveBeenCalledTimes(1);
     });
 
+    it('a page body is read per organization: two classes with the same content repo name and page path are read apart', async () => {
+      const otherOrg = (
+        await db.gitOrganization.create({
+          data: { provider: 'GITHUB', provider_id: `${suite}-o2`, login: `org2-${suite}` },
+        })
+      ).id;
+      try {
+        const own = await db.classroom.findUniqueOrThrow({
+          where: { id: r.classroomId },
+          select: { content_repo: true },
+        });
+        const twinId = (
+          await db.classroom.create({
+            data: {
+              slug: `twin-${suite}`,
+              git_org_id: otherOrg,
+              name: `twin ${suite}`,
+              content_namespace: `twin-${suite}`,
+              content_repo: own.content_repo,
+            },
+          })
+        ).id;
+        const twinOwner = await user('owner-twin');
+        await enrol(twinId, twinOwner, 'OWNER');
+        await db.subscription.create({ data: { user_id: twinOwner, tier: 'PRO' } });
+        const twinLink = await linkTo(twinId);
+        const a = await student('rc-org-a', [r.classroomId, twinId]);
+        const p = await page({ classroomId: r.classroomId });
+        const { content_path } = await db.page.findUniqueOrThrow({
+          where: { id: p },
+          select: { content_path: true },
+        });
+        const twinPage = (
+          await db.page.create({
+            data: {
+              classroom_id: twinId,
+              title: 'Twin page',
+              slug: `twin-page-${suite}`,
+              content_path,
+              created_by: twinOwner,
+              is_draft: false,
+            },
+          })
+        ).id;
+        blocksByPage.set(p, []);
+        blocksByPage.set(twinPage, []);
+        await target(a, { pageId: p }, { linkId: r.linkId });
+        await target(a, { pageId: twinPage }, { linkId: twinLink });
+        loadBlocks.mockClear();
+        await sweep({ classroomIds: [r.classroomId, twinId] });
+        expect(new Set(loadBlocks.mock.calls.map(([read]) => read.id))).toEqual(
+          new Set([p, twinPage])
+        );
+      } finally {
+        await db.ltiGradeTarget.deleteMany({
+          where: { course_link: { classroom: { git_org_id: otherOrg } } },
+        });
+        await db.classroom.deleteMany({ where: { git_org_id: otherOrg } });
+        await db.gitOrganization.delete({ where: { id: otherOrg } });
+      }
+    });
+
     it('an item it cannot score is counted and the run goes on; a page read that failed is read again', async () => {
       const a = await student('rc-err-a', [r.classroomId]);
       const b = await student('rc-err-b', [r.classroomId]);
@@ -2493,6 +2712,48 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
         })
       ).rejects.toThrow('Trigger.dev is down');
       expect(await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).toEqual(before);
+    });
+
+    it('a grade back to the score last sent clears a refusal stored since; a removed line item’s stays', async () => {
+      const a = await student('rc-back', [r.classroomId]);
+      const lab = await gradedLab(r, a);
+      // 80 was sent; then 90 was refused (the grade changed and changed back).
+      const t = await target(a, lab, { linkId: r.linkId, last_score_sent: 80 });
+      await db.ltiGradeTarget.update({
+        where: { id: t.id },
+        data: {
+          refused_score: 90,
+          refused_at: new Date(Date.now() - 60_000),
+          refused_reason: null,
+        },
+      });
+      const pair = { assignmentId: lab.assignmentId, userId: a };
+      expect(await run(pair)).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'same_score' },
+      ]);
+      expect(post).not.toHaveBeenCalled();
+      expect(
+        await db.ltiGradeTarget.findUniqueOrThrow({
+          where: { id: t.id },
+          select: { last_score_sent: true, refused_score: true, refused_at: true },
+        })
+      ).toEqual({ last_score_sent: 80, refused_score: null, refused_at: null });
+
+      // A removed line item's refusal is not cleared by an equal score.
+      await db.ltiGradeTarget.update({
+        where: { id: t.id },
+        data: {
+          refused_score: 80,
+          refused_at: new Date(Date.now() - 60_000),
+          refused_reason: 'gone',
+        },
+      });
+      expect(await run(pair)).toEqual([
+        { targetId: t.id, result: 'skipped', reason: 'line_item_gone' },
+      ]);
+      expect(
+        (await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } })).refused_reason
+      ).toBe('gone');
     });
 
     describe('a launch target whose line item answers 404', () => {

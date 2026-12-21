@@ -69,6 +69,20 @@ export function platformFrameOrigins(
 }
 
 /**
+ * The origins Classmoji's frame messages go to and are answered from (its
+ * window size asked, its frame's height set: `startCanvasFrameFit`,
+ * `@classmoji/utils/lti-frame-resize`): Canvas's, the origins it frames
+ * Classmoji under (`platformFrameOrigins`). Coursera documents no such
+ * message, and any other kind frames nothing.
+ */
+export function platformFrameResizeOrigins(
+  platform: { kind: string },
+  install?: { api_origin?: string | null; tenant?: string | null } | null
+): string[] {
+  return platform.kind === 'canvas' ? platformFrameOrigins(platform, install) : [];
+}
+
+/**
  * The `frame-ancestors` sources for a confined session's response: its
  * platform's origins plus this deployment's own hosts (`'self'`, the webapp,
  * pages and slides origins from `env`), which frame each other's readers

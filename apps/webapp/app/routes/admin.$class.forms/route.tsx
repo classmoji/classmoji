@@ -1,7 +1,7 @@
 import { recordMutationRefusal, refusalRecorded } from '@classmoji/auth/refusal-audit';
 import { useEffect, useMemo, useState } from 'react';
 import { useFetcher } from 'react-router';
-import { Dropdown, Modal, Select, Table } from 'antd';
+import { Modal, Select, Table } from 'antd';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -34,6 +34,8 @@ import {
   RowActionAnchor,
   PageTitle,
 } from '~/components';
+import { spendMenuKey } from '@classmoji/ui-components/menu-key';
+import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
 import { SMALL_FORM_TOO_LARGE_MESSAGE, readSmallForm } from '~/utils/smallFormBody.server';
 import type { Route } from './+types/route';
 
@@ -571,9 +573,12 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
             >
               View responses
             </RowActionAnchor>
-            <Dropdown trigger={['click']} menu={{ items: menuItems, onClick: onMenuClick }}>
+            <MenuDropdown
+              trigger={['click']}
+              menu={{ items: menuItems, onClick: spendMenuKey(onMenuClick) }}
+            >
               <IconMore label={`Form actions: ${record.title}`} />
-            </Dropdown>
+            </MenuDropdown>
           </TableActionButtons>
         );
       },

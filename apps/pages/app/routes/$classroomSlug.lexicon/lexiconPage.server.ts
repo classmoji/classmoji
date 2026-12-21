@@ -7,8 +7,9 @@
  * confined launch session reads it in its own classroom as a student. A
  * signed-in stranger, a confined session of another classroom included, is
  * refused (403) with the day's non-member row, the standard one every gate
- * writes. There is no Lexicon page for anonymous readers or on
- * class sites.
+ * writes (for that confined session the pages root answers the document
+ * with the sign-in redirect, on every address this route matches). There is
+ * no Lexicon page for anonymous readers or on class sites.
  *
  * What ships, per viewer:
  *   - every term as `listTerms` builds it for this viewer: "Appears on"

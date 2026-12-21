@@ -93,10 +93,29 @@ describe('link screen rules', () => {
     await linkSignInRule({
       path: '/sign-up/email',
       headers: withCookie(`${STATE}.${NONCE}`),
-      body: { email: 'New@School.example', callbackURL },
+      body: { email: 'New@School.example', password: 'long-enough-1', callbackURL },
     });
     expect(typed).toEqual(['New@School.example']);
     expect(oauth.added).toEqual([]);
+  });
+
+  // MUTATION: note the address before checking what better-auth refuses → this fails.
+  it('a sign-up better-auth refuses records nothing', async () => {
+    typed.length = 0;
+    for (const body of [
+      { email: 'New@School.example', password: 'short' },
+      { email: 'New@School.example', password: 'x'.repeat(129) },
+      { email: 'New@School.example' },
+      { email: 'not an @address', password: 'long-enough-1' },
+      { email: 'a@', password: 'long-enough-1' },
+    ]) {
+      await linkSignInRule({
+        path: '/sign-up/email',
+        headers: withCookie(`${STATE}.${NONCE}`),
+        body: { ...body, callbackURL },
+      });
+    }
+    expect(typed).toEqual([]);
   });
 
   it('refuses a sign-in naming another state, no cookie, a gone state, and any sign-up', async () => {
@@ -127,7 +146,7 @@ describe('link screen rules', () => {
       linkSignInRule({
         path: '/sign-up/email',
         headers: withCookie(`${STATE}.${NONCE}`),
-        body: { email: 'a@b.example', callbackURL },
+        body: { email: 'a@b.example', password: 'long-enough-1', callbackURL },
       })
     ).rejects.toThrow(/expired/);
     expect(oauth.added).toEqual([]);

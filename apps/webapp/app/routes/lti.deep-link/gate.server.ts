@@ -31,7 +31,8 @@ export type DeepLinkRefusal =
 
 export type DeepLinkGate =
   | { ok: true; userId: string; role: 'OWNER' | 'TEACHER' }
-  | { ok: false; reason: DeepLinkRefusal };
+  | { ok: false; reason: 'signed_out'; confined: boolean }
+  | { ok: false; reason: Exclude<DeepLinkRefusal, 'signed_out'> };
 
 /** What each refusal is recorded as (ACCESS_DENIED `reason`). */
 const RECORDED: Record<Exclude<DeepLinkRefusal, 'signed_out'>, WebRefusalReason> = {
@@ -57,8 +58,9 @@ export const DEEP_LINK_REFUSAL_TEXT: Record<DeepLinkRefusal, string> = {
 
 /**
  * Whether `userId` (or the request's own full session) may pick for
- * `classroomId`. A refusal of a signed-in person is recorded (ACCESS_DENIED,
- * or the day's non-member row).
+ * `classroomId`. A confined launch session reads as signed out, marked
+ * `confined` (the picker's "Sign in" then signs it out first). A refusal of a
+ * signed-in person is recorded (ACCESS_DENIED, or the day's non-member row).
  */
 export async function deepLinkGate(
   request: Request,
@@ -69,10 +71,12 @@ export async function deepLinkGate(
   let impersonatedBy: string | null = null;
   if (!userId) {
     // A full session only: a confined launch session reads as signed out.
-    const session = await getAuthSession(request);
-    if (!session) return { ok: false, reason: 'signed_out' };
-    userId = session.userId;
-    impersonatedBy = sessionImpersonator(session);
+    const current = await getAuthSession(request, { allowConfined: true });
+    if (!current || current.confined) {
+      return { ok: false, reason: 'signed_out', confined: Boolean(current?.confined) };
+    }
+    userId = current.userId;
+    impersonatedBy = sessionImpersonator(current);
   }
   const role = await findClassroomRole({
     userId,

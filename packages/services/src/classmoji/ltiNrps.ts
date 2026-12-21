@@ -83,9 +83,9 @@ export function readMember(value: unknown): RosterEntry | null {
 }
 
 /**
- * The course's members. `complete` is false when a page was left unread at
- * the page limit or a member could not be read: such a read adds and updates
- * members but drops no one.
+ * The course's members. `complete` is false when a page was left unread (at
+ * the page limit, or once `outOfTime` answers true) or a member could not be
+ * read: such a read adds and updates members but drops no one.
  */
 export async function readMemberships(
   {
@@ -93,7 +93,12 @@ export async function readMemberships(
     apiOrigin,
     membershipsUrl,
   }: { install: AgsInstall; apiOrigin: string; membershipsUrl: string },
-  options: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
+  options: {
+    now?: Date;
+    db?: KeyDb;
+    outOfTime?: () => boolean;
+    __testOnly?: AgsFetchSeams;
+  } = {}
 ): Promise<{ members: RosterEntry[]; complete: boolean }> {
   let url: URL;
   try {

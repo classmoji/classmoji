@@ -20,13 +20,17 @@
  *
  * View as: the screen reads as the viewed person, read-only; its actions
  * are refused and recorded as `impersonating`. A LOCKED classroom is
- * read-only for a TEACHER (the mutation gate, recorded before it).
+ * read-only for a TEACHER (the mutation gate, recorded before it), read on
+ * the accepted role `rosterViewer` answers, as every later refusal is
+ * recorded. A pick of anyone but the account an LMS user opened the class as
+ * is refused as invalid input, recorded nowhere.
  *
  * Audit: each load records one VIEW row for the data it shows (the roster as
  * `LTI_ROSTER`, the sync state as `LTI_GRADE`: other people's data, ids
  * only), none for a HEAD request. A match, a sync request and a
  * column made again are recorded by the service for the actor the action
- * passes; the route writes none. A row or course link of another classroom answers like a missing
+ * passes; the route writes none. Each row records the accepted role
+ * `rosterViewer` answers, as the refusals do. A row or course link of another classroom answers like a missing
  * one and is recorded as `other_classroom`.
  */
 
@@ -36,7 +40,9 @@ import { App, Modal, Segmented, Select, Switch, type SelectProps } from 'antd';
 import dayjs from 'dayjs';
 import * as ltiGradebook from '@classmoji/services/lti-gradebook';
 import { Button, Panel, Pill, type PillHue } from '@classmoji/ui-components';
+import { canMutateClassroom } from '@classmoji/auth/predicates';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
+import { reportError } from '@classmoji/utils/error-report';
 
 import { BackNavLink, EmptyState, PageTitle } from '~/components';
 import { ActionTypes } from '~/constants';
@@ -71,13 +77,16 @@ async function lmsGate(request: Request, classSlug: string, action: string) {
     role: gate.membership?.role,
     impersonatedBy: gate.impersonatedBy ?? null,
   };
-  return { gate, viewer, caller };
+  // The screen acts as the accepted role `rosterViewer` answers: its change
+  // and view rows record that role, as its refusals do.
+  const acting = { ...gate, membership: viewer.role ? { role: viewer.role } : null };
+  return { gate, viewer, caller, acting };
 }
 
 const param = (value: string | null) => (value && value.length <= 100 ? value : undefined);
 
 export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
-  const { gate, viewer, caller } = await lmsGate(request, params.class!, 'view_lms_roster');
+  const { gate, viewer, caller, acting } = await lmsGate(request, params.class!, 'view_lms_roster');
   if (!viewer.canRead) {
     if (request.method !== 'HEAD') {
       await recordRefusal(request, caller, {
@@ -108,7 +117,13 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       refusedOnly,
     },
     isOwner: viewer.isOwner,
-    writable: !gate.impersonatedBy,
+    // The buttons work only where the action would: not under View as, and
+    // the classroom writable for the viewer's accepted role.
+    impersonating: !!gate.impersonatedBy,
+    writable:
+      !gate.impersonatedBy &&
+      !!viewer.role &&
+      canMutateClassroom({ status: gate.classroom.status, role: viewer.role }),
   };
 
   if (view === 'sync') {
@@ -124,7 +139,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       ltiGradebook.gradeSyncAssignments(classroomId),
     ]);
     // The MCP's row for the same read (`lti_grade_sync_status`).
-    await recordView(request, gate, {
+    await recordView(request, acting, {
       resourceType: 'LTI_GRADE',
       tool: 'web:grades.lms.sync_state',
       ...ltiGradebook.gradebookReadAudit(classroomId, { courseLinkId, assignmentId, refusedOnly }),
@@ -143,7 +158,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     ltiGradebook.matchableStudents(classroomId, { withEmails: viewer.isOwner }),
   ]);
   // The MCP's row for the same read (`lti_roster_list`).
-  await recordView(request, gate, {
+  await recordView(request, acting, {
     resourceType: 'LTI_ROSTER',
     tool: 'web:grades.lms.roster',
     ...ltiGradebook.gradebookReadAudit(classroomId, { courseLinkId, match }),
@@ -154,8 +169,12 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
 const text = (value: unknown) => (typeof value === 'string' && value.length > 0 ? value : null);
 
 export const action = async ({ params, request }: Route.ActionArgs) => {
-  const { gate, viewer, caller } = await lmsGate(request, params.class!, 'modify_lms_roster');
-  const { classroom, membership } = gate;
+  const { gate, viewer, caller, acting } = await lmsGate(
+    request,
+    params.class!,
+    'modify_lms_roster'
+  );
+  const { classroom } = gate;
   if (!viewer.canRead) {
     await recordRefusal(request, caller, {
       tool: REFUSAL_TOOL,
@@ -175,10 +194,13 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       { status: 403 }
     );
   }
-  await recordMutationRefusal(request, caller, REFUSAL_TOOL);
+  // The mutation rule reads the accepted role the screen acts as
+  // (`rosterViewer`), and so does every refusal recorded from here on.
+  const actingCaller = { ...caller, role: viewer.role };
+  await recordMutationRefusal(request, actingCaller, REFUSAL_TOOL);
   assertClassroomMutationAllowed({
     status: classroom.status,
-    role: membership!.role,
+    role: viewer.role!,
   });
 
   const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
@@ -188,7 +210,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     if (!(error instanceof ltiGradebook.LtiGradebookRefusal)) throw error;
     if (error.code === 'not_found') {
       if (error.foreign) {
-        await recordRefusal(request, caller, {
+        await recordRefusal(request, actingCaller, {
           tool: REFUSAL_TOOL,
           reason: 'other_classroom',
         });
@@ -196,16 +218,19 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       return data({ error: error.message, action }, { status: 404 });
     }
     if (error.code === 'not_eligible' || error.code === 'gradebook_off') {
-      await recordRefusal(request, caller, {
+      await recordRefusal(request, actingCaller, {
         tool: REFUSAL_TOOL,
         reason: 'feature_off',
       });
       return data({ error: error.message, action }, { status: 403 });
     }
     if (error.code === 'self') {
-      await recordRefusal(request, caller, { tool: REFUSAL_TOOL, reason: 'self' });
+      await recordRefusal(request, actingCaller, { tool: REFUSAL_TOOL, reason: 'self' });
       return data({ error: error.message, action }, { status: 403 });
     }
+    // Invalid input, answered with its sentence and recorded nowhere: among
+    // them a pick of anyone but the account the LMS user opened the class as
+    // (`launch_paired`).
     return data({ error: error.message, action }, { status: 400 });
   };
 
@@ -235,7 +260,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           memberId,
           change,
           callerId: gate.userId,
-          actor: await auditActor(request, gate, 'web:grades.lms.match'),
+          actor: await auditActor(request, acting, 'web:grades.lms.match'),
         });
         return {
           success: kind === 'unmatch' ? 'Match undone' : 'Learner matched',
@@ -257,17 +282,30 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           { status: 400 }
         );
       }
+      const actor = await auditActor(request, acting, 'web:grades.lms.sync');
       try {
         const { repeated } = await ltiGradebook.requestCourseSync({
           classroomId: classroom.id,
           courseLinkId,
-          actor: await auditActor(request, gate, 'web:grades.lms.sync'),
+          actor,
         });
         return {
           success: repeated ? 'A sync of this course already started' : 'Course sync started',
           action: ActionTypes.SYNC_LTI_COURSE,
         };
       } catch (error: unknown) {
+        // A start Trigger refused: the request is answered with its sentence.
+        // Any other failure is thrown on, never named as this one.
+        if (error instanceof ltiGradebook.CourseSyncNotStarted) {
+          reportError(error.cause ?? error, {
+            surface: 'web.grades_lms.sync',
+            tags: { course_link_id: courseLinkId },
+          });
+          return data(
+            { error: error.message, action: ActionTypes.SYNC_LTI_COURSE },
+            { status: 503 }
+          );
+        }
         return refused(error, ActionTypes.SYNC_LTI_COURSE);
       }
     },
@@ -282,13 +320,18 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         );
       }
       try {
-        await ltiGradebook.remakeColumns({
+        const { syncStarted } = await ltiGradebook.remakeColumns({
           classroomId: classroom.id,
           courseLinkId,
           columnIds: [columnId],
-          actor: await auditActor(request, gate, 'web:grades.lms.remake'),
+          actor: await auditActor(request, acting, 'web:grades.lms.remake'),
         });
-        return { success: 'The column will be made again', action: ActionTypes.REMAKE_LTI_COLUMN };
+        return {
+          success: syncStarted
+            ? 'Course sync started: the column will be made again'
+            : 'The column will be made again at the next course sync',
+          action: ActionTypes.REMAKE_LTI_COLUMN,
+        };
       } catch (error: unknown) {
         return refused(error, ActionTypes.REMAKE_LTI_COLUMN);
       }
@@ -306,11 +349,25 @@ const MATCHES: Record<string, { label: string; hue: PillHue }> = {
   none: { label: 'Not matched', hue: 'neutral' },
 };
 
-/** A row's match pill: a conflict with several candidates says so. */
-const matchPill = (row: { match: string; candidates: unknown[] }) =>
-  row.match === 'conflict' && row.candidates.length > 1
-    ? { label: 'Several matches', hue: 'amber' as const }
-    : (MATCHES[row.match] ?? MATCHES.none!);
+/** A row's match pill: a conflict with several candidates says so; a match to a pending invite, that it sends once they accept. */
+const matchPill = (row: { match: string; candidates: unknown[]; invite_pending?: boolean }) =>
+  row.invite_pending
+    ? {
+        label: `${MATCHES[row.match]?.label ?? 'Matched'}: sends once they accept`,
+        hue: 'honey' as PillHue,
+      }
+    : row.match === 'conflict' && row.candidates.length > 1
+      ? { label: 'Several matches', hue: 'amber' as const }
+      : (MATCHES[row.match] ?? MATCHES.none!);
+
+/** Each reason a course link's columns can be neither found again nor made, in its own sentence. */
+const COLUMN_BLOCKS: Record<ltiGradebook.ColumnBlock, string> = {
+  not_canvas: 'Gradebook columns are for Canvas courses.',
+  class_not_open: 'The class is not active.',
+  not_set_up: 'The course link is not approved, or its platform is turned off.',
+  gradebook_off:
+    'Gradebook sync is off for this course. The class owner can turn it on in Settings → LTI.',
+};
 
 const SYNC_ERRORS: Record<string, string> = {
   no_roster_endpoint: 'The LMS offers no roster for this course.',
@@ -345,8 +402,18 @@ const TH = 'py-2 pr-4 font-medium';
 const TD = 'py-2 pr-4 align-top';
 
 const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
-  const { courseLinks, view, filters, roster, students, sync, assignments, isOwner, writable } =
-    loaderData;
+  const {
+    courseLinks,
+    view,
+    filters,
+    roster,
+    students,
+    sync,
+    assignments,
+    isOwner,
+    impersonating,
+    writable,
+  } = loaderData;
   const { class: classSlug } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const { fetcher, notify } = useGlobalFetcher();
@@ -460,24 +527,17 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
     const link = linkOf.get(linkId);
     return !link ? 'the LMS' : link.canvas ? 'Canvas' : link.platform;
   };
-  /** What a removed column's row says can be done, by why its link does or does not sync. */
+  /** What a removed column's row says can be done: how to restore it, or every reason neither can happen. */
   const removedColumnNote = (linkId: string) => {
     if (makesColumns(linkId)) {
       return 'Restore it in Canvas (Settings → Restore Deleted Items, or the course address followed by /undelete) and Classmoji sends to it again, or make a new column.';
     }
-    const link = linkOf.get(linkId);
-    const neither = 'so Classmoji can neither find the column again nor make a new one.';
-    // Gradebook sync off is the only thing between the link and a sync.
-    if (link && ((link.syncs && !link.gradebook_sync) || link.not_syncing === 'off')) {
-      return `Gradebook sync is off for this course (Settings → LTI), ${neither}`;
-    }
-    if (link?.not_syncing === 'class_not_open') {
-      return `The class is not active, ${neither}`;
-    }
-    if (link?.not_syncing === 'not_set_up') {
-      return `The course link is not approved, or its platform is turned off, ${neither}`;
-    }
-    return `This course does not sync, ${neither}`;
+    const blocks = linkOf.get(linkId)?.column_blocks ?? [];
+    const reasons =
+      blocks.length > 0
+        ? blocks.map(b => COLUMN_BLOCKS[b]).join(' ')
+        : 'This course does not sync.';
+    return `${reasons} Classmoji can neither find the column again nor make a new one.`;
   };
 
   return (
@@ -515,7 +575,9 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
       <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         {!writable && (
           <p className="mb-4 rounded-xl bg-indigo-bg px-4 py-3 text-sm text-indigo-ink ring-1 ring-indigo-bord">
-            You are viewing as another user: this screen is read-only.
+            {impersonating
+              ? 'You are viewing as another user: this screen is read-only.'
+              : 'This class is read-only for you: matches, syncs and columns cannot be changed.'}
           </p>
         )}
 
@@ -548,11 +610,7 @@ const GradebookLms = ({ loaderData }: Route.ComponentProps) => {
                           : 'Roster only.'
                         : !link.canvas
                           ? 'Roster sync is for Canvas courses; grades still go to items launched from the LMS.'
-                          : link.not_syncing === 'class_not_open'
-                            ? 'The class is not active, so its LMS course does not sync.'
-                            : !link.gradebook_sync
-                              ? 'Gradebook sync is off for this course (Settings → LTI).'
-                              : 'The course link is not approved, or its platform is turned off.'}{' '}
+                          : link.sync_blocks.map(b => COLUMN_BLOCKS[b]).join(' ')}{' '}
                       {link.synced_at
                         ? `Last complete sync ${when(link.synced_at)}.`
                         : link.syncs

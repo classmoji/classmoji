@@ -1,14 +1,19 @@
 /**
  * Reading a verified launch (`readLaunchClaims`): each claim check failing on
  * its own, the `product_family_code` matrix, roles matched as whole URIs only,
- * the Canvas act-as field, the tenant and the course key. Pure: no database.
+ * the Canvas act-as field, the tenant and the course key; the time they were
+ * verified, and how long claims carried forward lead anywhere. Pure: no
+ * database.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   CANVAS_MASQUERADING_UNEXPANDED,
   CLAIM,
+  LAUNCH_CLAIMS_MAX_AGE_MS,
   courseKeyFor,
+  launchClaimsFresh,
+  launchDisplayName,
   isLearnerLaunch,
   isPrincipalInstructor,
   productFamilyMatches,
@@ -288,15 +293,57 @@ describe('roles', () => {
   });
 });
 
+// MUTATION: drop the course-role check from readLaunchClaims → these launches pass; this fails.
+describe('a launch with no course role', () => {
+  const SYSTEM_USER = 'http://purl.imsglobal.org/vocab/lis/v2/system/person#User';
+  const ADMIN = 'http://purl.imsglobal.org/vocab/lis/v2/institution/person#Administrator';
+
+  // Canvas launches a concluded enrollment with only a system role: no course role at all.
+  it('is refused under its own code, on every kind of platform', () => {
+    for (const kind of ['canvas', 'coursera', 'other'] as const) {
+      expect(read(kind, { [CLAIM.roles]: [SYSTEM_USER] })).toEqual({ refused: 'no_course_role' });
+      expect(read(kind, { [CLAIM.roles]: [] })).toEqual({ refused: 'no_course_role' });
+      expect(read(kind, { [CLAIM.roles]: undefined })).toEqual({ refused: 'no_course_role' });
+      expect(read(kind, { [CLAIM.roles]: [ADMIN, TEST_USER] })).toEqual({
+        refused: 'no_course_role',
+      });
+    }
+  });
+
+  it('passes any course role, and an Instructor sub-role alone', () => {
+    for (const roles of [
+      [`${MEMBERSHIP}Learner`, SYSTEM_USER],
+      [`${MEMBERSHIP}Learner`, TEST_USER],
+      [`${MEMBERSHIP}Instructor`],
+      [`${MEMBERSHIP}Mentor`],
+      ['http://purl.imsglobal.org/vocab/lis/v2/membership/Instructor#TeachingAssistant'],
+    ]) {
+      expect(read('canvas', { [CLAIM.roles]: roles })).not.toHaveProperty('refused');
+    }
+  });
+
+  // An admin acting as such a learner: the act-as notice says what to do.
+  it('leaves a Canvas act-as launch its own code', () => {
+    expect(
+      read('canvas', {
+        [CLAIM.roles]: [SYSTEM_USER],
+        [CLAIM.custom]: { masquerading_user: '12345' },
+      })
+    ).toEqual({ refused: 'act_as' });
+  });
+});
+
 describe('Canvas act-as', () => {
   const custom = (value: unknown) => ({
     [CLAIM.custom]: value === undefined ? {} : { masquerading_user: value },
   });
 
-  it('refuses a Canvas launch without the field', () => {
-    expect(read('canvas', custom(undefined))).toEqual({ refused: 'act_as' });
-    expect(read('canvas', { [CLAIM.custom]: undefined })).toEqual({ refused: 'act_as' });
-    expect(read('canvas', custom(12345))).toEqual({ refused: 'act_as' });
+  // A tool set up without the field is not someone acting: its own code, so
+  // the notice never tells them to stop acting.
+  it('refuses a Canvas launch without the field, as a field missing', () => {
+    expect(read('canvas', custom(undefined))).toEqual({ refused: 'no_act_as_field' });
+    expect(read('canvas', { [CLAIM.custom]: undefined })).toEqual({ refused: 'no_act_as_field' });
+    expect(read('canvas', custom(12345))).toEqual({ refused: 'no_act_as_field' });
   });
 
   it('refuses an act-as launch (the field expanded) by anyone but the test student', () => {
@@ -337,5 +384,106 @@ describe('the course key', () => {
       contextId: 'ondemand~c1!~s9',
       courseKey: 'c1',
     });
+  });
+});
+
+describe('the age of verified claims', () => {
+  it('stamps the claims with the time they were read', () => {
+    vi.useFakeTimers({ now: 1_765_000_123_000 });
+    try {
+      expect(read('canvas')).toMatchObject({ verifiedAt: 1_765_000_123_000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leads anywhere for the longest chain of launch states, and no longer', async () => {
+    const { STATE_TTL_MS, TICKET_TTL_MS } = await import('../ltiLaunch.service.ts');
+    const { LINK_STATE_TTL_MS } = await import('../ltiLink.service.ts');
+    // The launch's ticket and frame check, a handoff to a new tab and its
+    // ticket, then a Join, the link screen, the staff landing and a Join again.
+    const chain =
+      2 * TICKET_TTL_MS + STATE_TTL_MS + TICKET_TTL_MS + 3 * STATE_TTL_MS + LINK_STATE_TTL_MS;
+    expect(chain).toBe(76 * 60 * 1000);
+    expect(LAUNCH_CLAIMS_MAX_AGE_MS).toBeGreaterThanOrEqual(chain);
+    expect(LAUNCH_CLAIMS_MAX_AGE_MS).toBeLessThanOrEqual(2 * chain);
+    const now = 1_765_000_000_000;
+    expect(launchClaimsFresh({ verifiedAt: now }, now)).toBe(true);
+    expect(launchClaimsFresh({ verifiedAt: now - LAUNCH_CLAIMS_MAX_AGE_MS }, now)).toBe(true);
+    expect(launchClaimsFresh({ verifiedAt: now - LAUNCH_CLAIMS_MAX_AGE_MS - 1 }, now)).toBe(false);
+    // No time (claims stored before they carried one).
+    expect(launchClaimsFresh({}, now)).toBe(false);
+    expect(launchClaimsFresh({ verifiedAt: '1' }, now)).toBe(false);
+    // Another server's clock a little ahead.
+    expect(launchClaimsFresh({ verifiedAt: now + 2_000 }, now)).toBe(true);
+  });
+});
+
+describe('the name "Continue as …?" shows (launchDisplayName)', () => {
+  it('is the token’s name, else its given and family name, else none', () => {
+    expect(launchDisplayName({ name: 'Ada Lovelace', given_name: 'A', family_name: 'L' })).toBe(
+      'Ada Lovelace'
+    );
+    expect(launchDisplayName({ given_name: 'Ada', family_name: 'Lovelace' })).toBe('Ada Lovelace');
+    expect(launchDisplayName({ name: '  ', given_name: 'Ada' })).toBe('Ada');
+    expect(launchDisplayName({ family_name: 'Lovelace' })).toBe('Lovelace');
+    expect(launchDisplayName({ name: 42, email: 'ada@lms.example' })).toBeNull();
+    expect(launchDisplayName({})).toBeNull();
+    expect(launchDisplayName({ name: ' \u200D\u00AD\u200C ', given_name: 'Ada' })).toBe('Ada');
+    expect(launchDisplayName({ name: '\u200D', family_name: '\u00AD' })).toBeNull();
+  });
+
+  it('cuts what it shows to 80 characters, by character, ending "…"', () => {
+    const cut = launchDisplayName({ name: 'x'.repeat(500) })!;
+    expect(cut).toBe(`${'x'.repeat(79)}…`);
+    expect(
+      Array.from(launchDisplayName({ given_name: 'g'.repeat(60), family_name: 'f'.repeat(60) })!)
+    ).toHaveLength(80);
+    expect(launchDisplayName({ name: 'y'.repeat(80) })).toBe('y'.repeat(80));
+    // A character outside the basic plane counts once and is never split.
+    const astral = launchDisplayName({ name: '😀'.repeat(100) })!;
+    expect(Array.from(astral)).toHaveLength(80);
+    expect(astral).toBe(`${'😀'.repeat(79)}…`);
+  });
+
+  it('removes bidi controls, zero-width spaces and controls outright, and folds white space', () => {
+    const bidi = [
+      '\u061C',
+      '\u200E',
+      '\u200F',
+      '\u202A',
+      '\u202B',
+      '\u202C',
+      '\u202D',
+      '\u202E',
+      '\u2066',
+      '\u2067',
+      '\u2068',
+      '\u2069',
+    ];
+    for (const mark of bidi) {
+      expect(launchDisplayName({ name: `Ada ${mark}Love${mark}lace` })).toBe('Ada Lovelace');
+    }
+    // Removed, never made a space: the word stays whole.
+    expect(launchDisplayName({ name: 'Ada Love\u200Blace\uFEFF\u2060' })).toBe('Ada Lovelace');
+    expect(launchDisplayName({ name: 'Ada\n\tLove\u0000\u001F\u007Flace\u0085' })).toBe(
+      'Ada Lovelace'
+    );
+    expect(launchDisplayName({ name: '\u202E\u200B ', given_name: 'Ada' })).toBe('Ada');
+    expect(
+      launchDisplayName({ name: '\u202E', given_name: '\u2066', family_name: '\u200F' })
+    ).toBeNull();
+    // A real right-to-left name is kept as written.
+    expect(launchDisplayName({ name: 'نور الهدى' })).toBe('نور الهدى');
+  });
+
+  it('keeps the joiners and the soft hyphen real names are spelled with', () => {
+    // A Persian name with a zero-width non-joiner.
+    expect(launchDisplayName({ name: 'محمد\u200Cزاده' })).toBe('محمد\u200Cزاده');
+    // An emoji sequence joined by ZWJ, and a Devanagari conjunct with one.
+    expect(launchDisplayName({ name: 'Ada 👩\u200D💻' })).toBe('Ada 👩\u200D💻');
+    expect(launchDisplayName({ name: 'क्\u200Dष' })).toBe('क्\u200Dष');
+    // A soft hyphen.
+    expect(launchDisplayName({ name: 'Ada Love\u00ADlace' })).toBe('Ada Love\u00ADlace');
   });
 });

@@ -11,7 +11,7 @@
  *   DATABASE_URL=postgresql://…@localhost:5432/<scratch> npx vitest run src/__tests__/ltiConfinedEnd.integration.test.ts
  */
 
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   deferred,
@@ -473,14 +473,15 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       await h.signIn(aliceJar, alice.id);
       const theirs = await h.launch(aliceJar, install, { sub: 'learner-1' });
       expect(theirs.headers.get('location')).toBe('/lti/notice?reason=class_not_open');
-      // The owner's Student View: refused for the test student, nothing for the owner.
+      // The owner's Student View: their own staff landing, as the staff entry
+      // rule takes an UNPUBLISHED class's owners, and nothing recorded.
       const ownerJar = new Jar();
       await h.signIn(ownerJar, owner.id);
       const view = await h.launch(ownerJar, install, {
         sub: 'test-sub',
         roles: [ROLE('Learner'), TEST_USER],
       });
-      expect(view.headers.get('location')).toBe('/lti/notice?reason=class_not_open');
+      expect(view.headers.get('location')).toBe(`/admin/${classroom.slug}/dashboard`);
       expect(await refusals()).toEqual([]);
 
       // Bob's own launch, signed in as Bob: his one row, as a STUDENT.
@@ -513,7 +514,7 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
     });
 
     // MUTATION: record the class_not_open row for whoever is signed in → this fails.
-    it('an owner’s Student View into an archived class records nothing for the owner', async () => {
+    it('an owner’s Student View into an archived class lands as the owner and records nothing', async () => {
       const { install, classroom } = await setup();
       await db.classroom.update({ where: { id: classroom.id }, data: { is_archived: true } });
       const jar = new Jar();
@@ -522,8 +523,9 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
         sub: 'test-sub',
         roles: [ROLE('Learner'), TEST_USER],
       });
-      expect(view.headers.get('location')).toBe('/lti/notice?reason=class_not_open');
-      // A learner launch of someone else in the owner's browser: nothing either.
+      expect(view.headers.get('location')).toBe(`/admin/${classroom.slug}/dashboard`);
+      // A learner launch of someone else in the owner's browser: refused, and
+      // nothing recorded.
       const other = await h.launch(jar, install, { sub: 'learner-1' });
       expect(other.headers.get('location')).toBe('/lti/notice?reason=class_not_open');
       expect(
@@ -559,9 +561,15 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
         ],
       });
       // The notice names the classroom (so the refusal is recorded) only for
-      // the signed-in browser's own refusal.
-      const closed = { kind: 'notice', reason: 'class_not_open', classroomId: classroom.id };
-      const closedUnrecorded = { kind: 'notice', reason: 'class_not_open' };
+      // the signed-in browser's own refusal. An owner's own session enters,
+      // so a frame shows it in a new tab (`bySession`).
+      const closed = {
+        kind: 'notice',
+        reason: 'class_not_open',
+        classroomId: classroom.id,
+        bySession: true,
+      };
+      const closedUnrecorded = { kind: 'notice', reason: 'class_not_open', bySession: true };
       expect(await as(teacher.id)).toEqual(closed);
       expect(await as(invitedOwner.id)).toEqual(closed);
       expect(await as(null)).toEqual(closedUnrecorded);
@@ -600,6 +608,331 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
     const staff = await h.launch(jar, install, { sub: 'staff-sub', roles: [ROLE('Instructor')] });
     expect(staff.headers.get('location')).toMatch(/^\/\?redirect=/);
     await ended(jar, session.id, testStudent, before);
+  });
+
+  // MUTATION: refresh a session past its expiry, or one of another link; or
+  // keep its token, address or agent → this fails.
+  it("a relaunch refreshes only the same learner's live launch session of the same course link", async () => {
+    const ctx = await setup('refresher');
+    const claims = await h.claimsFor(ctx.install, { sub: 'refresher' });
+    const open = async (
+      refresh: { id: string; token: string } | null,
+      linkId = ctx.link.id,
+      from: { ip: string | null; userAgent: string | null } = { ip: null, userAgent: null }
+    ) => {
+      const opened = await ltiLaunch.openLaunch(claims, {
+        linkId,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ...from,
+        refreshSessions: refresh ? [refresh] : [],
+      });
+      if ('refused' in opened) throw new Error(opened.refused);
+      return opened;
+    };
+    const first = await open(null);
+    expect(first.refreshed).toBeUndefined();
+    const again = await open({ id: first.sessionId!, token: first.token! }, ctx.link.id, {
+      ip: '203.0.113.9',
+      userAgent: 'Relaunch agent',
+    });
+    expect(again).toMatchObject({ sessionId: first.sessionId, refreshed: true });
+    // The same row under the new token, from the relaunch's address and agent.
+    expect(again.token).not.toBe(first.token);
+    const row = await db.session.findUniqueOrThrow({ where: { id: first.sessionId! } });
+    expect(row).toMatchObject({
+      token: again.token,
+      ip_address: '203.0.113.9',
+      user_agent: 'Relaunch agent',
+    });
+    expect(await db.session.count({ where: { token: first.token! } })).toBe(0);
+
+    // Named under the token it had before the refresh: not this one; a new
+    // session opens and the refreshed one stands.
+    // MUTATION: drop the token from the refresh's match → it is refreshed again; this fails.
+    const stale = await open({ id: first.sessionId!, token: first.token! });
+    expect(stale.refreshed).toBeUndefined();
+    expect(stale.sessionId).not.toBe(first.sessionId);
+    expect((await db.session.findUniqueOrThrow({ where: { id: first.sessionId! } })).token).toBe(
+      again.token
+    );
+
+    // Past its expiry: not revived; a new session opens.
+    const past = new Date(Date.now() - 1000);
+    await db.session.update({ where: { id: first.sessionId! }, data: { expires_at: past } });
+    const later = await open({ id: first.sessionId!, token: again.token! });
+    expect(later.refreshed).toBeUndefined();
+    expect(later.sessionId).not.toBe(first.sessionId);
+    expect(
+      (await db.session.findUniqueOrThrow({ where: { id: first.sessionId! } })).expires_at
+    ).toEqual(past);
+
+    // A session of another course link of the class is not refreshed by this one's launch.
+    const otherLink = await h.createLink(ctx.install, ctx.classroom.id, {
+      courseKey: 'course-2',
+      boundBy: owner.id,
+    });
+    const otherClaims = await h.claimsFor(ctx.install, { sub: 'refresher', contextId: 'course-2' });
+    const elsewhere = await ltiLaunch.openLaunch(otherClaims, {
+      linkId: otherLink.id,
+      test: false,
+      token: randomBytes(24).toString('base64url'),
+      ip: null,
+      userAgent: null,
+      refreshSessions: [{ id: later.sessionId!, token: later.token! }],
+    });
+    expect(elsewhere).not.toHaveProperty('refreshed');
+    expect((elsewhere as { sessionId: string }).sessionId).not.toBe(later.sessionId);
+  });
+
+  // MUTATION: mark every launch session, or none, as the whole class's; or
+  // keep the mark through a relaunch that names an item, or copy it to a
+  // frame copy → this fails.
+  it('a launch that names no item opens the whole class; one that names an item, its frame copy and a relaunch naming one do not', async () => {
+    const ctx = await setup('wholeclass');
+    const open = async (
+      custom: Record<string, string>,
+      refresh: { id: string; token: string } | null = null
+    ) => {
+      const claims = await h.claimsFor(ctx.install, { sub: 'wholeclass', custom });
+      const opened = await ltiLaunch.openLaunch(claims, {
+        linkId: ctx.link.id,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+        refreshSessions: refresh ? [refresh] : [],
+      });
+      if ('refused' in opened) throw new Error(opened.refused);
+      return opened;
+    };
+    const wholeClass = async (sessionId: string) =>
+      (await ltiLaunch.liveConfinedSession(sessionId))?.wholeClass;
+
+    const course = await open({});
+    expect(await wholeClass(course.sessionId!)).toBe(true);
+    // Each item field names an item, found or not.
+    const items: Record<string, string>[] = [
+      { page: 'intro' },
+      { page_id: randomUUID() },
+      { deck: 'week-1' },
+      { assignment: 'hw-1' },
+      { quiz_id: randomUUID() },
+    ];
+    for (const custom of items) {
+      const item = await open(custom);
+      expect(await wholeClass(item.sessionId!)).toBe(false);
+    }
+
+    // A relaunch sets the mark again, from what it names.
+    const single = await open({ page: 'intro' }, { id: course.sessionId!, token: course.token! });
+    expect(single).toMatchObject({ sessionId: course.sessionId, refreshed: true });
+    expect(await wholeClass(course.sessionId!)).toBe(false);
+    const whole = await open({}, { id: course.sessionId!, token: single.token! });
+    expect(whole).toMatchObject({ sessionId: course.sessionId, refreshed: true });
+    expect(await wholeClass(course.sessionId!)).toBe(true);
+
+    // A frame copy (a plugin item's frame) is a single item's.
+    const copyToken = await ltiLaunch.frameCopyOf(course.sessionId!);
+    const copy = await db.session.findUniqueOrThrow({ where: { token: copyToken! } });
+    expect(copy.lti_whole_class).toBe(false);
+    expect(await wholeClass(copy.id)).toBe(false);
+
+    // A copy left with an older expiry than its source's (made while a
+    // relaunch moved the source's) takes the source's again on the next load.
+    // MUTATION: hand back the copy as found → its old expiry stands; this fails.
+    const stale = new Date(Date.now() + 60_000);
+    await db.session.update({ where: { id: copy.id }, data: { expires_at: stale } });
+    expect(await ltiLaunch.frameCopyOf(course.sessionId!)).toBe(copyToken);
+    const source = await db.session.findUniqueOrThrow({ where: { id: course.sessionId! } });
+    const healed = await db.session.findUniqueOrThrow({ where: { id: copy.id } });
+    expect(healed.expires_at.getTime()).toBe(source.expires_at.getTime());
+    // The frame cookie reads the copy only while its source has not expired.
+    // MUTATION: check the copy's own expiry only → this fails.
+    const { liveLaunchSession } = await import('../lti/confinedHooks.ts');
+    expect(await liveLaunchSession(copyToken)).toMatchObject({ id: copy.id });
+    await db.session.update({
+      where: { id: source.id },
+      data: { expires_at: new Date(Date.now() - 1_000) },
+    });
+    expect(await liveLaunchSession(copyToken)).toBeNull();
+    await db.session.update({ where: { id: source.id }, data: { expires_at: source.expires_at } });
+
+    // A Student View launch (a new test session each time) is marked as any launch is.
+    // MUTATION: leave the mark out of a new session's row → this fails.
+    const viewAs = async (custom: Record<string, string>) => {
+      const claims = await h.claimsFor(ctx.install, {
+        sub: 'wholeclass-test',
+        roles: [ROLE('Learner'), TEST_USER],
+        custom,
+      });
+      const opened = await ltiLaunch.openLaunch(claims, {
+        linkId: ctx.link.id,
+        test: true,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+      });
+      if ('refused' in opened) throw new Error(opened.refused);
+      return opened.sessionId!;
+    };
+    expect(await wholeClass(await viewAs({}))).toBe(true);
+    expect(await wholeClass(await viewAs({ page: 'intro' }))).toBe(false);
+  });
+
+  // MUTATION: drop any one of the refresh's exclusions (a frame copy, a link
+  // session, an act-as session, one viewed as, a test launch) → its case is
+  // refreshed; this fails.
+  it('a relaunch never refreshes a frame copy, a link session, an act-as session, one viewed as, or a test launch', async () => {
+    const ctx = await setup('excluded');
+    const claims = await h.claimsFor(ctx.install, { sub: 'excluded' });
+    const open = async (id: string, launch = claims, test = false) => {
+      const { token } = await db.session.findUniqueOrThrow({ where: { id } });
+      const opened = await ltiLaunch.openLaunch(launch, {
+        linkId: ctx.link.id,
+        test,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+        refreshSessions: [{ id, token }],
+      });
+      if ('refused' in opened) throw new Error(opened.refused);
+      return opened;
+    };
+    /** A live launch session of this learner and link, as the launch makes it. */
+    const fresh = async () => {
+      const opened = await ltiLaunch.openLaunch(claims, {
+        linkId: ctx.link.id,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+      });
+      if ('refused' in opened) throw new Error(opened.refused);
+      return db.session.findUniqueOrThrow({ where: { id: opened.sessionId! } });
+    };
+    const expectNotRefreshed = async (id: string, launch = claims, test = false) => {
+      const opened = await open(id, launch, test);
+      expect(opened.refreshed).toBeUndefined();
+      expect(opened.sessionId).not.toBe(id);
+    };
+
+    // A frame copy: the same learner, class, link and key, copied from a source.
+    const source = await fresh();
+    const { id: _id, token: _token, ...fields } = source;
+    const copy = await db.session.create({
+      data: {
+        ...fields,
+        id: randomBytes(12).toString('hex'),
+        token: randomBytes(24).toString('base64url'),
+        lti_source_session_id: source.id,
+      },
+    });
+    await expectNotRefreshed(copy.id);
+
+    // A link session, an act-as session and one viewed as.
+    for (const data of [
+      { lti_link_nonce: 'nonce' },
+      { lti_acting_id: 'acting' },
+      { impersonatedBy: owner.id },
+    ]) {
+      const session = await fresh();
+      await db.session.update({ where: { id: session.id }, data });
+      await expectNotRefreshed(session.id);
+    }
+
+    // A test launch: the Student View's session is new each time.
+    const testClaims = await h.claimsFor(ctx.install, {
+      sub: 'excluded-test',
+      roles: [ROLE('Learner'), TEST_USER],
+    });
+    const viewed = await ltiLaunch.openLaunch(testClaims, {
+      linkId: ctx.link.id,
+      test: true,
+      token: randomBytes(24).toString('base64url'),
+      ip: null,
+      userAgent: null,
+    });
+    if ('refused' in viewed) throw new Error(viewed.refused);
+    await expectNotRefreshed(viewed.sessionId!, testClaims, true);
+    // A test session holds no user key, so the refresh's match on it refuses
+    // one already. Given the key, and no acting id, a test launch still opens
+    // a new one: test launches are never refreshed.
+    // MUTATION: refresh on a test launch → this one is refreshed; this fails.
+    const unnamed = await ltiLaunch.openLaunch(testClaims, {
+      linkId: ctx.link.id,
+      test: true,
+      token: randomBytes(24).toString('base64url'),
+      ip: null,
+      userAgent: null,
+    });
+    if ('refused' in unnamed) throw new Error(unnamed.refused);
+    await db.session.update({
+      where: { id: unnamed.sessionId! },
+      data: { lti_acting_id: null, lti_user_key: await h.userKey(ctx.p, 'excluded-test') },
+    });
+    await expectNotRefreshed(unnamed.sessionId!, testClaims, true);
+  });
+
+  // MUTATION: drop the token from the refresh's match → both relaunches refresh it; this fails.
+  it('of two relaunches at once naming the same session and token, exactly one refreshes it', async () => {
+    const ctx = await setup('racer');
+    const claims = await h.claimsFor(ctx.install, { sub: 'racer' });
+    const relaunch = (refreshSessions: { id: string; token: string }[]) =>
+      ltiLaunch.openLaunch(claims, {
+        linkId: ctx.link.id,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+        refreshSessions,
+      });
+    const first = await relaunch([]);
+    if ('refused' in first) throw new Error(first.refused);
+    const named = [{ id: first.sessionId!, token: first.token! }];
+    const both = await Promise.all([relaunch(named), relaunch(named)]);
+    const opened = both.map(o => {
+      if ('refused' in o) throw new Error(o.refused);
+      return o;
+    });
+    expect(opened.filter(o => o.refreshed)).toHaveLength(1);
+    const fresh = opened.find(o => !o.refreshed)!;
+    expect(fresh.sessionId).not.toBe(first.sessionId);
+    const row = await db.session.findUniqueOrThrow({ where: { id: first.sessionId! } });
+    expect(row.token).toBe(opened.find(o => o.refreshed)!.token);
+  });
+
+  // MUTATION: refresh only the first session named → the learner's own, named second, is not; this fails.
+  it("a relaunch refreshes the learner's own session among those the jar names, wherever it sits", async () => {
+    const ctx = await setup('chooser');
+    const claims = await h.claimsFor(ctx.install, { sub: 'chooser' });
+    const otherClaims = await h.claimsFor(ctx.install, { sub: 'chooser-other' });
+    const launch = async (
+      as: typeof claims,
+      refreshSessions: { id: string; token: string }[] = []
+    ) => {
+      const opened = await ltiLaunch.openLaunch(as, {
+        linkId: ctx.link.id,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+        refreshSessions,
+      });
+      if ('refused' in opened) throw new Error(opened.refused);
+      return opened;
+    };
+    await db.ltiInstall.update({
+      where: { id: ctx.install.id },
+      data: { prerollout_user_keys: { push: await h.userKey(ctx.p, 'chooser-other') } },
+    });
+    const theirs = await launch(otherClaims);
+    const mine = await launch(claims);
+    const again = await launch(claims, [
+      { id: theirs.sessionId!, token: theirs.token! },
+      { id: mine.sessionId!, token: mine.token! },
+    ]);
+    expect(again).toMatchObject({ sessionId: mine.sessionId, refreshed: true });
   });
 
   describe('a launch racing a switch-off', () => {

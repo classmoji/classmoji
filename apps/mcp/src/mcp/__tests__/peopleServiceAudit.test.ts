@@ -90,6 +90,7 @@ vi.mock('@classmoji/services', () => {
       ltiBlock: {
         writeBlockForRemoval: async () => ({ written: 1, keys: 0 }),
         recordBlockWrite: async () => ({ written: 1, missed: 0 }),
+        staffRemovalAppliesBlock: async () => null,
       },
     },
   };

@@ -3,6 +3,8 @@
  * loader and the action, then the LTI rule (`ltiSetupRefusal`, real here):
  *   - LTI not open to the caller (not a platform admin while `LTI_ADMINS_ONLY`): a 404,
  *     with nothing recorded;
+ *   - an OWNER whose invite is not accepted: refused and recorded as `role`,
+ *     reading and changing nothing;
  *   - a classroom that is not open (locked, unpublished, archived, example):
  *     refused and recorded as `feature_off`;
  *   - View as: the screen read-only, its load recorded as a VIEW row (another
@@ -88,7 +90,8 @@ vi.mock('~/hooks', () => ({ useGlobalFetcher: () => ({ fetcher: null }) }));
 vi.mock('~/hooks/useGitWeb', () => ({ useGitWeb: () => ({ terms: {} }) }));
 
 const { LtiRefusal } = await import('@classmoji/services/lti');
-const { LtiGradebookRefusal } = await import('@classmoji/services/lti-gradebook');
+const { GRADEBOOK_SYNC_NOT_STARTED, LtiGradebookRefusal } =
+  await import('@classmoji/services/lti-gradebook');
 const { loader, action } = await import('../route');
 
 const ADMIN = 'admin-owner';
@@ -104,7 +107,7 @@ const OPEN_CLASSROOM = {
 const gate = (over: Record<string, unknown> = {}, classroom: Record<string, unknown> = {}) => ({
   userId: ADMIN,
   classroom: { ...OPEN_CLASSROOM, ...classroom },
-  membership: { role: 'OWNER' },
+  membership: { role: 'OWNER', has_accepted_invite: true },
   impersonatedBy: null,
   ...over,
 });
@@ -161,6 +164,8 @@ beforeEach(() => {
   mocks.setCourseLinkGradebookSync.mockResolvedValue({
     changed: true,
     started: false,
+    notStarted: 'start_failed',
+    syncNote: GRADEBOOK_SYNC_NOT_STARTED.start_failed,
     audit: { written: 1, missed: 0 },
   });
   mocks.linkFindUnique.mockResolvedValue(null);
@@ -186,6 +191,49 @@ describe('the gate', () => {
       expect(call[1]).toBe('x');
       expect(call[2]).toMatchObject({ resourceType: 'LTI_CONNECTION' });
     }
+  });
+
+  it('refuses an owner whose invite is not accepted, on the loader and every action, recorded as role', async () => {
+    mocks.requireClassroomAdmin.mockResolvedValue(
+      gate({ membership: { role: 'OWNER', has_accepted_invite: false } })
+    );
+    const thrown = (await caught(load)) as {
+      type?: string;
+      data?: unknown;
+      init?: { status?: number };
+    };
+    expect(thrown.init?.status).toBe(403);
+    // The sentence itself: the root error page renders what it is given.
+    expect(thrown.data).toBe('Accept your invite to this class to set up LTI.');
+    expect(mocks.connectionsForOwner).not.toHaveBeenCalled();
+    expect(mocks.recordRefusal).toHaveBeenLastCalledWith(
+      expect.any(Request),
+      expect.objectContaining({ userId: ADMIN, role: 'OWNER' }),
+      { tool: 'web:settings.lti.view', reason: 'role' }
+    );
+    for (const [intent, body] of [
+      ['register', { platform_id: 'p1', client_id: 'c', deployment_id: 'd' }],
+      ['withdraw', { install_id: 'i1' }],
+      ['unbind', { course_link_id: 'l1' }],
+      ['embedded', { course_link_id: 'l1', embedded: true }],
+    ] as const) {
+      const answer = await post(intent, body);
+      expect(answer.status).toBe(403);
+      expect(answer.body.error).toMatch(/Accept your invite/);
+      expect(mocks.recordRefusal).toHaveBeenLastCalledWith(
+        expect.any(Request),
+        expect.objectContaining({ userId: ADMIN, role: 'OWNER' }),
+        { tool: 'web:admin.settings.lti', reason: 'role' }
+      );
+    }
+    expect(mocks.registerInstall).not.toHaveBeenCalled();
+    expect(mocks.withdrawInstall).not.toHaveBeenCalled();
+    expect(mocks.unbindCourseLink).not.toHaveBeenCalled();
+    expect(mocks.setCourseLinkEmbedded).not.toHaveBeenCalled();
+    // A HEAD load records nothing.
+    mocks.recordRefusal.mockClear();
+    await caught(() => load('HEAD'));
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
   });
 
   it('passes on the gate’s refusal of a TEACHER (the gate records it)', async () => {
@@ -343,11 +391,38 @@ describe('the actions', () => {
         platformId: 'p1',
         clientId: ' client ',
         deploymentId: 'dep',
+        canvasHost: null,
         userId: ADMIN,
         ip: '203.0.113.7',
       },
       { actor: actor('web:settings.lti.register'), classroomId: 'class-x' }
     );
+  });
+
+  it('passes the typed Canvas address to the service, which checks it', async () => {
+    await post('register', {
+      platform_id: 'p1',
+      client_id: 'c',
+      deployment_id: 'd',
+      canvas_host: ' Canvas.School.edu ',
+    });
+    expect(mocks.registerInstall).toHaveBeenCalledWith(
+      expect.objectContaining({ canvasHost: ' Canvas.School.edu ' }),
+      expect.anything()
+    );
+  });
+
+  it('answers a refused Canvas address with its sentence', async () => {
+    mocks.registerInstall.mockRejectedValue(new LtiRefusal('canvas_host_invalid'));
+    const answer = await post('register', {
+      platform_id: 'p1',
+      client_id: 'c',
+      deployment_id: 'd',
+      canvas_host: 'canvas.school.edu/courses/1',
+    });
+    expect(answer.status).toBe(400);
+    expect(answer.body.error).toBe(new LtiRefusal('canvas_host_invalid').message);
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
   });
 
   it('says so when the owner registered the install before', async () => {
@@ -437,7 +512,7 @@ describe('the actions', () => {
       classroom_id: 'class-y',
     });
     expect(answer.body).toEqual({
-      success: 'Gradebook sync on: the first sync runs within a day',
+      success: 'Gradebook sync on. The first sync could not start now, and will run on its own.',
       action: 'save-lti-gradebook-sync',
     });
     expect(mocks.setCourseLinkGradebookSync).toHaveBeenCalledWith({
@@ -453,6 +528,29 @@ describe('the actions', () => {
     });
     const started = await post('setGradebookSync', { course_link_id: 'l1', gradebook_sync: true });
     expect(started.body.success).toBe('Gradebook sync on: syncing now');
+  });
+
+  it.each([
+    ['class_not_open', 'Gradebook sync on. It syncs once the class is active.'],
+    [
+      'not_set_up',
+      'Gradebook sync on. It syncs once the course link is approved and its platform is turned on.',
+    ],
+    ['not_configured', 'Gradebook sync on. Syncing is not available on this server.'],
+    [
+      'start_failed',
+      'Gradebook sync on. The first sync could not start now, and will run on its own.',
+    ],
+  ])('names why turning gradebook sync on started nothing: %s', async (notStarted, sentence) => {
+    mocks.setCourseLinkGradebookSync.mockResolvedValueOnce({
+      changed: true,
+      started: false,
+      notStarted,
+      syncNote: GRADEBOOK_SYNC_NOT_STARTED[notStarted as keyof typeof GRADEBOOK_SYNC_NOT_STARTED],
+      audit: { written: 1, missed: 0 },
+    });
+    const answer = await post('setGradebookSync', { course_link_id: 'l1', gradebook_sync: true });
+    expect(answer.body.success).toBe(sentence);
   });
 
   it('refuses a gradebook sync switch that is not a boolean, and answers a non-Canvas link with its sentence', async () => {

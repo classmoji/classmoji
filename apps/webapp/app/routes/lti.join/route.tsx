@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { redirect, useLoaderData } from 'react-router';
 
 import { Button, Logo, Panel } from '@classmoji/ui-components';
-import { ticketBinding } from '@classmoji/auth/lti';
+import { browserViewingAs, ticketBinding } from '@classmoji/auth/lti';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
 import * as ltiLink from '@classmoji/services/lti-link';
 import { quietLink } from '~/routes/_index/signInStyles';
@@ -15,6 +15,12 @@ import type { Route } from './+types/route';
  * isn't my account" (which removes that link and shows the link screen) each
  * post the choice to /api/auth/lti/join, which runs the launch's checks
  * again and answers where to go.
+ *
+ * The same screen serves a linked account with staff powers in another class
+ * and no role in this one, in its own full session (`staff` in the state):
+ * Join enrols it as a STUDENT and it goes on in that session, never a launch
+ * session. When the key already pairs with it here (the link screen's
+ * confirm), there is no "This isn't my account". Never under View as.
  *
  * INTENTIONALLY NOT GATED BY A CLASSROOM ROLE: the state is the launch's own,
  * bound to this browser's ticket cookie; without it the visitor gets the
@@ -39,19 +45,24 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     { consume: false }
   );
   if (!state || !stateId) throw redirect('/lti/notice?reason=expired');
+  // Never under View as (a browser any of whose sessions is).
+  if (await browserViewingAs(request)) throw redirect('/lti/notice?reason=viewing_as');
   const view = await ltiLink.joinView(state);
   return {
     stateId,
     classroomName: view.classroomName,
     account: view.account,
     staffSee: view.staffSee,
+    // A staff-powered account the key pairs with here already has no other
+    // account's link to remove.
+    canDisown: !state.staff?.paired,
   };
 };
 
 type Choice = 'join' | 'decline' | 'not_mine';
 
 const Join = () => {
-  const { stateId, classroomName, account, staffSee } = useLoaderData<typeof loader>();
+  const { stateId, classroomName, account, staffSee, canDisown } = useLoaderData<typeof loader>();
   const [busy, setBusy] = useState<Choice | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -113,16 +124,18 @@ const Join = () => {
             Don&rsquo;t join
           </Button>
         </div>
-        <div className="mt-4">
-          <button
-            type="button"
-            className={quietLink}
-            onClick={() => choose('not_mine')}
-            disabled={locked}
-          >
-            This isn&rsquo;t my account
-          </button>
-        </div>
+        {canDisown && (
+          <div className="mt-4">
+            <button
+              type="button"
+              className={quietLink}
+              onClick={() => choose('not_mine')}
+              disabled={locked}
+            >
+              This isn&rsquo;t my account
+            </button>
+          </div>
+        )}
       </Panel>
     </main>
   );

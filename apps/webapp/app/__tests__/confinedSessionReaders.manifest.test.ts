@@ -5,8 +5,8 @@
  * neither list fails here, so whoever adds one decides on purpose.
  *
  *   - CONFINED: reads it on purpose (`getAuthSession(…, { allowConfined: true })`,
- *     or better-auth's own read followed by `confinedMarkerOf`), and answers it
- *     as this file says.
+ *     `embedSession`, which reads it so, or better-auth's own read followed by
+ *     `confinedMarkerOf`), and answers it as this file says.
  *   - REFUSED: an account feature (create and import, the example classroom,
  *     the join link, user settings, notifications, pins, feedback board
  *     writes). It reads through `accountSession`, `requireAccountSession` or
@@ -42,10 +42,10 @@ import { stripComments } from './support/webActions.ts';
 const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const READERS =
-  /(?<![\w$.])(getAuthSession|requireAuth|checkAuth|readBetterAuthSession|accountSession|requireAccountSession|linkScreen)\s*\(|auth\.api\.getSession\s*\(/;
+  /(?<![\w$.])(getAuthSession|requireAuth|checkAuth|readBetterAuthSession|accountSession|requireAccountSession|linkScreen|embedSession)\s*\(|auth\.api\.getSession\s*\(/;
 const REFUSING = /(?<![\w$.])(accountSession|requireAccountSession|checkAuth)\s*\(/;
 const BARE = /(?<![\w$.])(getAuthSession|requireAuth)\s*\(/;
-const OPTS_IN = /allowConfined\s*:\s*true|confinedMarkerOf\s*\(/;
+const OPTS_IN = /allowConfined\s*:\s*true|confinedMarkerOf\s*\(|(?<![\w$.])embedSession\s*\(/;
 
 /** Reads a confined session on purpose; what it answers. */
 const CONFINED: Record<string, string> = {
@@ -53,11 +53,14 @@ const CONFINED: Record<string, string> = {
     'its own classroom’s student pages and the LTI screens only; / and the picker go to its classroom; every other page answers "Open this class from your LMS, or sign in."',
   'routes/_index/route.tsx': 'sends it to its own classroom',
   'routes/oauth.consent/route.tsx': 'refuses it with "Open this class from your LMS, or sign in."',
-  'routes/lti.continue-as/route.tsx': 'an LTI screen: the launch session it continues',
+  'routes/lti.continue-as/route.tsx':
+    'an LTI screen: the name of the full session a launch asks about (a launch session sent beside it still gives a name)',
+  'routes/lti.deep-link/gate.server.ts':
+    'the deep linking picker and its response: an OWNER or TEACHER with a whole session picks; a launch session reads as signed out, marked so the picker’s "Sign in" signs it out first',
   'routes/lti.report/route.ts':
     'the learner’s "This isn’t my account": its own launch session’s pairing only, then signed out',
   'routes/lti.embed/route.ts':
-    'a Coursera plugin item’s frame: a launch session of the course link it names goes to the item in its own classroom; any other session gets the card',
+    'a Coursera plugin item’s frame (`embedSession`): a launch session of the course link it names goes to the item in its own classroom, setting the frame’s copy of it when read through first-party cookies; any other session gets the card',
   'utils/betterAuthSession.server.ts':
     'better-auth’s read; each caller checks `confinedMarkerOf` itself',
   'utils/confinedSession.server.ts': 'the account-feature refusal itself',
@@ -113,8 +116,6 @@ const SIGNED_OUT: Record<string, string> = {
   'routes/api.unsplash/route.ts': 'staff image search',
   'routes/feedback/route.tsx': 'the public feedback board, read as signed out',
   'routes/lti.bind/route.tsx': 'an LTI screen that needs a whole session',
-  'routes/lti.deep-link/gate.server.ts':
-    'the deep linking picker and its response: an OWNER or TEACHER with a whole session',
   'routes/registration/route.tsx': 'a first address (refused for a launch-only account too)',
   'routes/site-return/route.tsx': 'the class-site return',
   'utils/feedbackViewer.server.ts': 'the public feedback board, read as signed out',
@@ -226,8 +227,12 @@ describe('the link flow refuses View as', () => {
   });
 
   it('the link screen’s read answers it before the state', () => {
+    // `browserViewingAs` is `requestViewingAs` over the request's headers.
+    expect(source('handlers.ts')).toMatch(
+      /export const browserViewingAs = \(request: Request\) =>\s*requestViewingAs\(request\.headers, AUTH_SECRET\);/
+    );
     const body = bodyOf(source('handlers.ts'), /function linkScreen\(/);
-    expect(body.indexOf('requestViewingAs(')).toBeGreaterThanOrEqual(0);
-    expect(body.indexOf('requestViewingAs(')).toBeLessThan(body.indexOf('readLink('));
+    expect(body.indexOf('browserViewingAs(')).toBeGreaterThanOrEqual(0);
+    expect(body.indexOf('browserViewingAs(')).toBeLessThan(body.indexOf('readLink('));
   });
 });

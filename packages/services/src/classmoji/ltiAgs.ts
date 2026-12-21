@@ -4,8 +4,10 @@
  * Classmoji's tool key, for one scope), a score posted to a line item, and
  * the course's line items (found by the assignment id they are tagged with,
  * or made). Every request goes through `ltiFetch` (public https only, pinned
- * address, no redirects, byte caps), and a bearer goes only to the install's
- * API origin.
+ * address, no redirects, byte caps), and a bearer goes only to the origin its
+ * caller hands it (`apiOrigin`): the URL's own, as `lmsCallOrigin` allows it.
+ * A URL comes from a signed claim, or from the LMS's answer on the origin
+ * called (a line item it finds or makes, a roster's next page).
  *
  * Nothing here logs or returns a token, an assertion or a key: errors carry a
  * fixed code and, for an HTTP answer, its status.
@@ -26,13 +28,26 @@ import { dropRetiredPrivateHalves } from './ltiToolKeyRetire.ts';
 import { openPrivateJwk, type ToolKeyJwk } from './ltiToolKeySeal.ts';
 
 export { AGS_SCORE_SCOPE };
-/** The AGS scope that lets a tool list and make the course's line items (gradebook columns). */
+/**
+ * The AGS scope that lets a tool list and make the course's line items
+ * (gradebook columns): asked for by gradebook sync only.
+ */
 export const AGS_LINEITEM_SCOPE = 'https://purl.imsglobal.org/spec/lti-ags/scope/lineitem';
+/**
+ * The AGS scope that lets a tool read line items and change none: asked for by
+ * the read after a score's 404 that decides whether its line item is gone.
+ */
+export const AGS_LINEITEM_READ_SCOPE =
+  'https://purl.imsglobal.org/spec/lti-ags/scope/lineitem.readonly';
 /** The scope that lets a tool read the course's roster (Names and Role Provisioning). */
 export const NRPS_SCOPE =
   'https://purl.imsglobal.org/spec/lti-nrps/scope/contextmembership.readonly';
 /** The scopes Classmoji asks a token for, one at a time. */
-export type AgsScope = typeof AGS_SCORE_SCOPE | typeof AGS_LINEITEM_SCOPE | typeof NRPS_SCOPE;
+export type AgsScope =
+  | typeof AGS_SCORE_SCOPE
+  | typeof AGS_LINEITEM_SCOPE
+  | typeof AGS_LINEITEM_READ_SCOPE
+  | typeof NRPS_SCOPE;
 /** The highest score Classmoji posts: grades are 0-100 everywhere in Classmoji. */
 export const SCORE_MAXIMUM = 100;
 
@@ -422,9 +437,10 @@ function callError(prefix: string, error: unknown): unknown {
  * Every page of a paged service read (`Link: rel="next"`), each with a bearer
  * for `scope`: at most `maxPages` (`LTI_PAGE_LIMIT`) pages of at most
  * `LTI_PAGE_MAX_BYTES`, and no page once `maxTotalBytes` have been read. A
- * next page off the API origin is refused (`ltiFetch` sends no bearer there).
- * `complete` is false when pages were left unread at a limit. A 401 drops the
- * cached token and asks once more.
+ * next page off the origin called is refused (`ltiFetch` sends no bearer there).
+ * `complete` is false when pages were left unread at a limit, or once
+ * `outOfTime` answers true (the caller's time budget). A 401 drops the cached
+ * token and asks once more.
  */
 export async function readPages(
   {
@@ -447,14 +463,25 @@ export async function readPages(
     maxPages?: number;
     maxTotalBytes?: number;
   },
-  options: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
+  options: {
+    now?: Date;
+    db?: KeyDb;
+    outOfTime?: () => boolean;
+    __testOnly?: AgsFetchSeams;
+  } = {}
 ): Promise<{ pages: unknown[]; complete: boolean }> {
   const pages: unknown[] = [];
   let next: string | null = url;
   let retried = false;
   let bytes = 0;
-  while (next && pages.length < Math.min(maxPages, LTI_PAGE_LIMIT) && bytes < maxTotalBytes) {
-    const token = await serviceToken(install, { ...options, scope });
+  const { outOfTime, ...callOptions } = options;
+  while (
+    next &&
+    pages.length < Math.min(maxPages, LTI_PAGE_LIMIT) &&
+    bytes < maxTotalBytes &&
+    !outOfTime?.()
+  ) {
+    const token = await serviceToken(install, { ...callOptions, scope });
     let response;
     try {
       response = await ltiFetch(next, {
@@ -507,8 +534,9 @@ const asLineItem = (value: unknown): LineItem | null => {
 /**
  * The course's line item made for `resourceId` with `tag` (AGS's `resource_id`
  * and `tag` filters, which a platform must support; each answer checked again
- * here), whose URL is on the API origin; null when there is none. Only the
- * first page is read: a filtered answer holds at most the one item.
+ * here), whose URL is on the origin called; null when there is none, and
+ * refused (`lineitem_off_origin`) when the only one is off it.
+ * Only the first page is read: a filtered answer holds at most the one item.
  */
 export async function findLineItem(
   {
@@ -546,20 +574,19 @@ export async function findLineItem(
     },
     options
   );
+  let offOrigin = false;
   for (const page of pages) {
     if (!Array.isArray(page)) continue;
     for (const raw of page) {
       const item = asLineItem(raw);
-      if (
-        item &&
-        item.resourceId === resourceId &&
-        item.tag === tag &&
-        onOrigin(item.id, apiOrigin)
-      ) {
-        return item.id;
-      }
+      if (!item || item.resourceId !== resourceId || item.tag !== tag) continue;
+      if (onOrigin(item.id, apiOrigin)) return item.id;
+      offOrigin = true;
     }
   }
+  // The item exists, off the origin called: no score could be posted there, and
+  // making another would only add a column each run.
+  if (offOrigin) throw new AgsError('lineitem_off_origin', { retry: false });
   return null;
 }
 
@@ -574,7 +601,7 @@ const onOrigin = (value: string, origin: string) => {
 /**
  * Makes a line item (a gradebook column) out of `SCORE_MAXIMUM`, labelled
  * `label` and tagged with `resourceId` and `tag`; answers its URL. An answer
- * whose URL is off the API origin is refused (`lineitem_off_origin`): no
+ * whose URL is off the origin called is refused (`lineitem_off_origin`): no
  * score could be posted there.
  */
 export async function createLineItem(
@@ -637,8 +664,11 @@ export async function createLineItem(
 
 /**
  * Whether a line item is still in the LMS: a read of it answers it (true) or
- * a 404 (false). Any other refusal or failure throws its `AgsError`, so only
- * the LMS's own "not found" ever marks a column gone.
+ * a 404 (false). Any other refusal or failure throws its `AgsError` (a token
+ * request for a scope the install was not granted included), so only the
+ * LMS's own "not found" ever marks a line item gone. Read with the read-only
+ * line-item scope unless `scope` names the full one (gradebook sync, which
+ * holds it already).
  */
 export async function lineItemExists(
   {
@@ -646,10 +676,18 @@ export async function lineItemExists(
     apiOrigin,
     lineitemUrl,
   }: { install: AgsInstall; apiOrigin: string; lineitemUrl: string },
-  options: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
+  {
+    scope = AGS_LINEITEM_READ_SCOPE,
+    ...options
+  }: {
+    now?: Date;
+    db?: KeyDb;
+    __testOnly?: AgsFetchSeams;
+    scope?: typeof AGS_LINEITEM_READ_SCOPE | typeof AGS_LINEITEM_SCOPE;
+  } = {}
 ): Promise<boolean> {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const token = await serviceToken(install, { ...options, scope: AGS_LINEITEM_SCOPE });
+    const token = await serviceToken(install, { ...options, scope });
     try {
       await ltiFetch(lineitemUrl, {
         headers: { accept: LINEITEM_TYPE },

@@ -55,8 +55,11 @@ export const pickIds = (
 /**
  * The LMS's answer for resolved picks: the signed response posted to the
  * request's own return URL (framed by `frameSources`), after one audit row (a
- * change: `LTI_CONNECTION` on the course link, ids and counts). A notice when
- * no tool key can sign or the platform changed since the request.
+ * change: `LTI_CONNECTION` on the course link, ids and counts). When no
+ * response can be signed (no tool key, or the platform switched off or
+ * changed since the request), the notice that its answer couldn't be signed
+ * and the items are to be added again from the LMS; the finish route's target
+ * check refuses a changed platform before this, with its own notice.
  */
 export async function respond(
   request: Request,

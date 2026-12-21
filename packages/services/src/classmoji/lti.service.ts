@@ -30,6 +30,12 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { authSecret } from './authSecret.ts';
+import {
+  AGS_LINEITEM_READ_SCOPE,
+  AGS_LINEITEM_SCOPE,
+  AGS_SCORE_SCOPE,
+  NRPS_SCOPE,
+} from './ltiAgs.ts';
 import { LTI_KEYS_MAX_BYTES, LtiFetchError, ltiFetchJson, ltiSigningKeys } from './ltiFetch.ts';
 import { endLaunchSessions } from './sessionEpoch.ts';
 import { isPlatformAdminId } from './staffPowers.ts';
@@ -94,7 +100,13 @@ export type LtiRefusalCode =
   | 'install_disabled'
   | 'link_disabled'
   | 'classroom_not_open'
-  | 'install_proven';
+  | 'install_proven'
+  | 'canvas_host_required'
+  | 'canvas_host_invalid'
+  | 'canvas_host_not_canvas'
+  | 'canvas_host_differs'
+  | 'canvas_host_unset'
+  | 'canvas_host_turned_off';
 
 const MESSAGES: Record<LtiRefusalCode, string> = {
   not_found: 'Not found.',
@@ -125,6 +137,21 @@ const MESSAGES: Record<LtiRefusalCode, string> = {
   link_disabled: 'That course link is turned off.',
   classroom_not_open: 'The class is not active, is archived or is an example class.',
   install_proven: 'The install has had its first launch; Classmoji support removes it.',
+  canvas_host_required:
+    'Enter your school’s Canvas address, as your browser shows it (canvas.school.edu, say).',
+  canvas_host_invalid:
+    'Enter the Canvas address as a host name only, like canvas.school.edu or ' +
+    'school.instructure.com: no http://, no path and no port.',
+  canvas_host_not_canvas: 'A Canvas address is only for a Canvas platform.',
+  canvas_host_differs:
+    'You registered this install with another Canvas address. Withdraw it, then register it ' +
+    'again with this one.',
+  canvas_host_unset:
+    'You registered this install without a Canvas address. Withdraw it, then register it ' +
+    'again with this one.',
+  canvas_host_turned_off:
+    'This install is turned off, so only Classmoji support can remove it. Ask them to, then ' +
+    'register it again with this Canvas address.',
 };
 
 export class LtiRefusal extends Error {
@@ -146,24 +173,40 @@ const refuse = (code: LtiRefusalCode): never => {
 // ─── The owner's gate ─────────────────────────────────────────────────────────
 
 /** Why an OWNER may not set up LTI in this classroom, or null. */
-export type LtiSetupRefusal = 'not_available' | 'classroom_not_open';
+export type LtiSetupRefusal = 'not_available' | 'not_accepted' | 'classroom_not_open';
+
+/** What a surface answers an OWNER whose invite to the classroom is not accepted. */
+export const LTI_NOT_ACCEPTED_TEXT = 'Accept your invite to this class to set up LTI.';
 
 /**
  * The one rule every surface reads for the owner's LTI setup, after its own
  * OWNER gate: LTI open to the caller (`not_available`: answered as missing),
- * and the classroom active, not archived and not an example
- * (`classroom_not_open`).
+ * the caller's OWNER row accepted (`not_accepted`: owner setup is an accepted
+ * owner's, as the course bind is), and the classroom active, not archived and
+ * not an example (`classroom_not_open`).
  */
 export function ltiSetupRefusal(
   userId: string,
-  classroom: { status: string; is_archived: boolean; is_example: boolean }
+  classroom: { status: string; is_archived: boolean; is_example: boolean },
+  ownerRow: { has_accepted_invite: boolean } | null | undefined
 ): LtiSetupRefusal | null {
   if (!ltiOpenTo(userId)) return 'not_available';
+  if (!ownerRow?.has_accepted_invite) return 'not_accepted';
   if (classroom.status !== 'ACTIVE' || classroom.is_archived || classroom.is_example) {
     return 'classroom_not_open';
   }
   return null;
 }
+
+/**
+ * The refusal reason every surface records a setup refusal under (an LTI
+ * that is not open to the caller is answered as missing and recorded
+ * nowhere).
+ */
+export const LTI_SETUP_REFUSAL_REASONS = {
+  not_accepted: 'role',
+  classroom_not_open: 'feature_off',
+} as const satisfies Record<Exclude<LtiSetupRefusal, 'not_available'>, string>;
 
 // ─── Keys and URLs ────────────────────────────────────────────────────────────
 
@@ -308,11 +351,65 @@ export function ltiToolUrls(webappUrl: string | undefined = process.env.WEBAPP_U
   };
 }
 
+/**
+ * The LTI Advantage permissions (scopes) an install grants Classmoji, as the
+ * owner's setup screen and MCP `lti_connections_list` list them: each scope's
+ * URL, its name, when Classmoji uses it, and what for. The URLs are the ones
+ * the token requests name (`ltiAgs.ts`).
+ */
+export const LTI_PERMISSIONS = [
+  {
+    scope: AGS_SCORE_SCOPE,
+    name: 'Scores',
+    needed: 'always',
+    use: "Sends learners' grades to the LMS.",
+  },
+  {
+    scope: AGS_LINEITEM_READ_SCOPE,
+    name: 'Line items, read only',
+    needed: 'always',
+    use: 'Checks whether an LMS item whose score was refused was removed.',
+  },
+  {
+    scope: AGS_LINEITEM_SCOPE,
+    name: 'Line items',
+    needed: 'gradebook_sync',
+    use: 'Makes a gradebook column for each assignment.',
+  },
+  {
+    scope: NRPS_SCOPE,
+    name: 'Names and roles',
+    needed: 'roster',
+    use:
+      'Reads the course roster: for gradebook sync, and to match learners with their ' +
+      'Classmoji accounts in a class whose learners use them (needed then even with gradebook ' +
+      'sync off).',
+  },
+] as const;
+
 /** The client address as stored on a pending install: a keyed hash, never the address. */
 export function requestIpKey(ip: string | null | undefined): string | null {
   if (!ip) return null;
   const secret = authSecret('the install request address');
   return createHmac('sha256', `classmoji:lti-request-ip:${secret}`).update(ip).digest('hex');
+}
+
+/**
+ * The API origin a proven install holds. A Canvas install on a Canvas
+ * platform, with the address its owner registered (`canvas_host`): on a
+ * pattern platform, that address's origin (a host the pattern covers, or the
+ * school's own host, which the proof launch's signed return URL named); on a
+ * single-origin platform, that origin. Any other install: `installApiOrigin`
+ * of its pinned host.
+ */
+export function provenApiOrigin(
+  platform: { api_origin: string; kind: string },
+  install: { canvas_host: string | null },
+  pinnedHost: string | null
+): string | null {
+  const canvasHost = platform.kind === 'canvas' ? install.canvas_host : null;
+  if (canvasHost && platform.api_origin.startsWith('https://*.')) return `https://${canvasHost}`;
+  return installApiOrigin(platform, canvasHost ?? pinnedHost);
 }
 
 /**
@@ -609,14 +706,15 @@ export async function updatePlatform(
           api_origin: string | null;
           token_url: string | null;
           proof_launch: Prisma.JsonValue;
+          canvas_host: string | null;
         }[]
       >`
-        SELECT id, proven_at, approved_at, api_origin, token_url, proof_launch
+        SELECT id, proven_at, approved_at, api_origin, token_url, proof_launch, canvas_host
         FROM lti_installs WHERE platform_id = ${id}
         ORDER BY id FOR UPDATE`;
       const moves = installs.flatMap(install => {
         if (!install.proven_at) return [];
-        const api_origin = installApiOrigin(data, pinnedHost(install));
+        const api_origin = provenApiOrigin(data, install, pinnedHost(install));
         if (api_origin === install.api_origin && data.token_url === install.token_url) return [];
         return [{ id: install.id, api_origin }];
       });
@@ -716,11 +814,32 @@ export interface RegisterInstallInput {
   platformId: string;
   clientId: string;
   deploymentId: string;
+  /** A Canvas platform's: the school's Canvas address, as typed. Any other kind: none. */
+  canvasHost?: string | null;
   userId: string;
   ip: string | null;
 }
 
 const ID_TEXT = /^[\x21-\x7e]{1,255}$/;
+
+/** A host name of at least two labels whose last starts with a letter (no IP literal). */
+const CANVAS_HOST_RE =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * A school's Canvas address as an OWNER types it, normalised to a bare host
+ * name (lower case), or null when it is not one: a host as the browser bar
+ * shows it, optionally with `https://` before it and one `/` after it; no
+ * path, query, port or credentials, at most 253 characters, a public name that
+ * is not Classmoji's (`normalizeLtiUrl`'s rule).
+ */
+export function normalizeCanvasHost(raw: string): string | null {
+  let host = raw.trim().toLowerCase();
+  if (host.startsWith('https://')) host = host.slice('https://'.length);
+  if (host.endsWith('/')) host = host.slice(0, -1);
+  if (!CANVAS_HOST_RE.test(host)) return null;
+  return normalizeLtiUrl(`https://${host}`, { origin: true }) === `https://${host}` ? host : null;
+}
 
 /**
  * An OWNER registers a client ID + deployment ID on a platform, awaiting its
@@ -729,6 +848,21 @@ const ID_TEXT = /^[\x21-\x7e]{1,255}$/;
  * the pending caps per owner and per client address. Writes the audit row for
  * `actor` in `classroomId` (the classroom whose settings it was made from).
  */
+/**
+ * The owner's own pending install of a triple, registered again: its address
+ * is never changed in place, so another address is refused with the step the
+ * owner can take (withdraw and register again, or, for an install a platform
+ * admin turned off, which they can't withdraw, ask Classmoji support).
+ */
+function refuseOtherAddress(
+  mine: { canvas_host: string | null; disabled_at: Date | null },
+  canvasHost: string | null
+) {
+  if (mine.canvas_host === canvasHost) return;
+  if (mine.disabled_at) refuse('canvas_host_turned_off');
+  refuse(mine.canvas_host ? 'canvas_host_differs' : 'canvas_host_unset');
+}
+
 export async function registerInstall(
   input: RegisterInstallInput,
   { actor, classroomId }: { actor: AuditActor | null; classroomId: string },
@@ -740,6 +874,16 @@ export async function registerInstall(
   const platform = await db.ltiPlatform.findUnique({ where: { id: input.platformId } });
   if (!platform) return refuse('not_found');
   if (platform.disabled_at) refuse('platform_disabled');
+  // A Canvas install names the school's Canvas address; no other kind has one.
+  const typedHost = input.canvasHost?.trim() ? input.canvasHost : null;
+  let canvasHost: string | null = null;
+  if (platform.kind === 'canvas') {
+    if (!typedHost) refuse('canvas_host_required');
+    canvasHost = normalizeCanvasHost(typedHost!);
+    if (!canvasHost) refuse('canvas_host_invalid');
+  } else if (typedHost) {
+    refuse('canvas_host_not_canvas');
+  }
 
   const triple = { platform_id: platform.id, client_id: clientId, deployment_id: deploymentId };
   const proven = await db.ltiInstall.findFirst({
@@ -750,7 +894,10 @@ export async function registerInstall(
   const mine = await db.ltiInstall.findFirst({
     where: { ...triple, proven_at: null, registered_by: input.userId },
   });
-  if (mine) return { install: mine, created: false, audit: NO_SERVICE_AUDIT };
+  if (mine) {
+    refuseOtherAddress(mine, canvasHost);
+    return { install: mine, created: false, audit: NO_SERVICE_AUDIT };
+  }
 
   const ipKey = requestIpKey(input.ip);
   const [ownerPending, ipPending] = await Promise.all([
@@ -763,7 +910,7 @@ export async function registerInstall(
   let install;
   try {
     install = await db.ltiInstall.create({
-      data: { ...triple, registered_by: input.userId, request_ip: ipKey },
+      data: { ...triple, canvas_host: canvasHost, registered_by: input.userId, request_ip: ipKey },
     });
   } catch (error) {
     // The same owner's racing registration (lti_installs_pending_registrant_key).
@@ -771,7 +918,10 @@ export async function registerInstall(
       const existing = await db.ltiInstall.findFirst({
         where: { ...triple, proven_at: null, registered_by: input.userId },
       });
-      if (existing) return { install: existing, created: false, audit: NO_SERVICE_AUDIT };
+      if (existing) {
+        refuseOtherAddress(existing, canvasHost);
+        return { install: existing, created: false, audit: NO_SERVICE_AUDIT };
+      }
     }
     throw error;
   }
@@ -780,7 +930,12 @@ export async function registerInstall(
     resourceType: 'LTI_CONNECTION',
     resourceId: install.id,
     action: 'CREATE',
-    data: { kind: 'install', platform_id: platform.id },
+    // The address is typed text: the row says only that one was given.
+    data: {
+      kind: 'install',
+      platform_id: platform.id,
+      ...(canvasHost ? { canvas_host_set: true } : {}),
+    },
   });
   return { install, created: true, audit };
 }
@@ -841,6 +996,10 @@ export async function withdrawInstall(
 /**
  * Approves a proven install. Refused before its proof launch, while it or its
  * platform is turned off, and while its platform has no login-replay check.
+ * Checked and written in one transaction holding the platform row (FOR SHARE)
+ * and the install row (FOR UPDATE), the order a platform edit locks them in,
+ * so an edit that clears approvals either commits first (and is read here) or
+ * waits for this approval and clears it.
  */
 export async function approveInstall(
   id: string,
@@ -848,21 +1007,26 @@ export async function approveInstall(
   { audit }: { audit?: PlatformAuditRow } = {},
   db: Db = getPrisma()
 ) {
-  const install = await db.ltiInstall.findUnique({ where: { id }, include: { platform: true } });
-  if (!install) return refuse('not_found');
-  if (!install.proven_at) refuse('install_not_proven');
-  if (install.disabled_at) refuse('install_disabled');
-  if (install.platform.disabled_at) refuse('platform_disabled');
-  if (!install.platform.replay_checked_at) refuse('replay_not_checked');
-  if (install.approved_at) refuse('already_approved');
-  return withPlatformAudit(
-    db.ltiInstall.update({
+  return db.$transaction(async tx => {
+    await tx.$queryRaw`
+      SELECT p.id FROM lti_platforms p
+      WHERE p.id = (SELECT platform_id FROM lti_installs WHERE id = ${id})
+      FOR SHARE`;
+    await tx.$queryRaw`SELECT id FROM lti_installs WHERE id = ${id} FOR UPDATE`;
+    const install = await tx.ltiInstall.findUnique({ where: { id }, include: { platform: true } });
+    if (!install) return refuse('not_found');
+    if (!install.proven_at) refuse('install_not_proven');
+    if (install.disabled_at) refuse('install_disabled');
+    if (install.platform.disabled_at) refuse('platform_disabled');
+    if (!install.platform.replay_checked_at) refuse('replay_not_checked');
+    if (install.approved_at) refuse('already_approved');
+    const approved = await tx.ltiInstall.update({
       where: { id },
       data: { approved_at: new Date(), approved_by: adminId },
-    }),
-    audit,
-    db
-  );
+    });
+    if (audit) await tx.platformAuditLog.create({ data: audit });
+    return approved;
+  });
 }
 
 /** Turns an install off or on; off ends the confined sessions of its course links. */
@@ -1085,10 +1249,16 @@ export async function rejectCourseLink(
   { audit }: { audit?: PlatformAuditRow } = {},
   db: Db = getPrisma()
 ) {
-  const link = await db.ltiCourseLink.findUnique({ where: { id }, select: { approved_at: true } });
-  if (!link) return refuse('not_found');
-  if (link.approved_at) refuse('already_approved');
   return db.$transaction(async tx => {
+    // Checked under the row's lock: an approval that commits first is read
+    // here, so an approved link is never deleted as a pending one.
+    await tx.$queryRaw`SELECT id FROM lti_course_links WHERE id = ${id} FOR UPDATE`;
+    const link = await tx.ltiCourseLink.findUnique({
+      where: { id },
+      select: { approved_at: true },
+    });
+    if (!link) return refuse('not_found');
+    if (link.approved_at) refuse('already_approved');
     await endLaunchSessions({ linkIds: [id] }, tx);
     const deleted = await tx.ltiCourseLink.delete({ where: { id } });
     if (audit) await tx.platformAuditLog.create({ data: audit });
@@ -1138,6 +1308,7 @@ export async function connectionsForOwner(
         id: true,
         client_id: true,
         deployment_id: true,
+        canvas_host: true,
         proven_at: true,
         approved_at: true,
         disabled_at: true,
@@ -1174,11 +1345,22 @@ export async function connectionsForOwner(
     : 0;
   return {
     platforms,
-    installs: installs.map(i => ({ ...i, state: ltiRowState(i) })),
+    installs: installs.map(i => {
+      const state = ltiRowState(i);
+      return {
+        ...i,
+        state,
+        // A Canvas install waiting for its first launch with no address can't
+        // make that launch: its owner withdraws it and registers it again.
+        needs_canvas_host:
+          state === 'awaiting_first_launch' && i.platform.kind === 'canvas' && !i.canvas_host,
+      };
+    }),
     courseLinks: links.map(l => ({ ...l, state: ltiRowState(l) })),
     learnerAccounts: classroom?.lti_learner_accounts ?? null,
     otherClassroomsInOrganization: sharedOrganization,
     toolUrls: ltiToolUrls(),
+    permissions: LTI_PERMISSIONS,
   };
 }
 

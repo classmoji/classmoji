@@ -36,7 +36,9 @@ export const whoamiTool: ToolDefinition<Record<string, never>> = {
 
     const result = {
       userId: viewer.userId,
-      login: gitUsername(user),
+      // A confined launch session's token carries no git identity, as the
+      // web app's root shows none for that session.
+      login: viewer.confined ? null : gitUsername(user),
       name: user?.name ?? null,
       scopes: [...viewer.scopes],
       memberships,

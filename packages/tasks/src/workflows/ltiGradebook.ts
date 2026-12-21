@@ -34,6 +34,8 @@ export const ltiCourseSync = task({
   // An LMS's failure is stored on the link and the daily run tries again;
   // a retry here is for this run's own failures (the database, Trigger).
   retry: { maxAttempts: 3, minTimeoutInMs: 30_000, maxTimeoutInMs: 5 * 60_000, factor: 3 },
+  // The run stops calling the LMS well before this (`syncCourseLink`'s LMS
+  // budget), so it writes what it did and queues what it made.
   maxDuration: 15 * 60,
   run: async (payload: { courseLinkId: string }, { ctx }) => {
     if (!payload || typeof payload.courseLinkId !== 'string') {

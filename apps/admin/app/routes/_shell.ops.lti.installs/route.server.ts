@@ -31,6 +31,8 @@ export interface InstallRow {
   platform: { id: string; name: string; kind: string; replayChecked: boolean };
   clientId: string;
   deploymentId: string;
+  /** A Canvas install's: the school's Canvas address its owner registered (read only here). */
+  canvasHost: string | null;
   tenant: string | null;
   apiOrigin: string | null;
   tokenUrl: string | null;
@@ -72,6 +74,7 @@ export async function loadLtiInstalls({ request }: LoaderFunctionArgs) {
     },
     clientId: i.client_id,
     deploymentId: i.deployment_id,
+    canvasHost: i.canvas_host,
     tenant: i.tenant,
     apiOrigin: i.api_origin,
     tokenUrl: i.token_url,

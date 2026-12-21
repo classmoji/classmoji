@@ -4,8 +4,12 @@
  * (`fixConfinedCookies`). Every other session keeps better-auth's attributes:
  * a full session (a sign-in, a refresh, View as) and a link session (the LTI
  * link screen's sign-in). On plain http (a local webapp) nothing is
- * `SameSite=None`, since browsers refuse it without Secure.
+ * `SameSite=None`, since browsers refuse it without Secure. Inside the LMS
+ * frame a launch session has its own cookie (`lti_frame_token`, Partitioned),
+ * and a request carrying it gets its session cookies written to that cookie
+ * only.
  */
+import { createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 
 const rows = vi.hoisted(
@@ -70,8 +74,8 @@ function serialize(name: string, value: string, attributes: Record<string, unkno
   return parts.join('; ');
 }
 
-/** A hook or endpoint context whose response already carries `entries`. */
-function context(secure: boolean, entries: string[] = []) {
+/** A hook or endpoint context whose response already carries `entries`; `cookie` is the request's. */
+function context(secure: boolean, entries: string[] = [], cookie?: string) {
   const responseHeaders = new Headers();
   for (const entry of entries) responseHeaders.append('set-cookie', entry);
   const cookies = authCookies(secure);
@@ -82,7 +86,7 @@ function context(secure: boolean, entries: string[] = []) {
     responseHeaders,
     ctx: {
       path: '/some-path',
-      headers: new Headers(),
+      headers: new Headers(cookie ? { cookie } : {}),
       context: { responseHeaders, secret: SECRET, authCookies: cookies },
       setCookie: set,
       setSignedCookie: async (
@@ -204,68 +208,87 @@ describe('inside the LMS page (partitioned)', () => {
     ).not.toHaveProperty('partitioned');
   });
 
-  it('the LTI helper sets both cookies Partitioned for a framed launch, not for a new tab', async () => {
+  const FRAME = '__Secure-classmoji.lti_frame_token';
+  /** A cookie value signed as better-auth signs it. */
+  const signed = (value: string) =>
+    encodeURIComponent(`${value}.${createHmac('sha256', SECRET).update(value).digest('base64')}`);
+  const fromFrame = `${FRAME}=${LAUNCH}.sig`;
+  const firstParty = (headers: Headers) =>
+    headers
+      .getSetCookie()
+      .filter(entry =>
+        /classmoji\.(session_token|session_data|dont_remember)/.test(entry.split('=')[0]!)
+      );
+
+  it('the LTI helper sets only the frame cookie, Partitioned, for a framed launch; a new tab gets the first-party pair', async () => {
     const framed = context(true);
-    await setConfinedSessionCookies(framed.ctx as never, LAUNCH, { partitioned: true });
+    await setConfinedSessionCookies(framed.ctx as never, LAUNCH, { framed: true });
+    expect(framed.responseHeaders.getSetCookie()).toEqual([
+      `${FRAME}=${signed(LAUNCH)}; Domain=${DOMAIN}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned`,
+    ]);
     const tab = context(true);
     await setConfinedSessionCookies(tab.ctx as never, LAUNCH);
     for (const stem of ['session_token', 'dont_remember']) {
-      expect(entriesNamed(framed.responseHeaders, stem)[0]).toMatch(/; SameSite=None; Partitioned/);
       expect(entriesNamed(tab.responseHeaders, stem)[0]).not.toMatch(/Partitioned/);
     }
+    expect(entriesNamed(tab.responseHeaders, 'lti_frame_token')).toEqual([]);
   });
 
-  it("the after-hook keeps a partitioned launch session's re-set partitioned", async () => {
-    const entry = serialize(authCookies(true).sessionToken.name, `${LAUNCH}.sig`, {
-      ...authCookies(true).sessionToken.attributes,
-      sameSite: 'none',
-      partitioned: true,
-    });
-    const { ctx, responseHeaders } = context(true, [entry]);
+  it("a frame request's token write goes to the frame cookie, Partitioned, and nowhere else", async () => {
+    const cookies = authCookies(true);
+    const entries = [
+      tokenEntry(true, LAUNCH),
+      serialize(cookies.dontRememberToken.name, 'true.sig', cookies.dontRememberToken.attributes),
+      serialize(cookies.sessionData.name, 'data', cookies.sessionData.attributes),
+    ];
+    const { ctx, responseHeaders } = context(true, entries, fromFrame);
     await fixConfinedCookies(ctx as never);
-    for (const stem of ['session_token', 'dont_remember']) {
-      const entries = entriesNamed(responseHeaders, stem);
-      expect(entries).toHaveLength(1);
-      expect(entries[0]).toMatch(/; Partitioned/);
+    expect(firstParty(responseHeaders)).toEqual([]);
+    const frame = entriesNamed(responseHeaders, 'lti_frame_token');
+    expect(frame).toHaveLength(1);
+    expect(frame[0]!.startsWith(`${FRAME}=${signed(LAUNCH)};`)).toBe(true);
+    expect(frame[0]).toMatch(/; SameSite=None; Partitioned/);
+  });
+
+  // MUTATION: carry any token to the frame cookie → a full or link session lands there; this fails.
+  it("a frame request's write of any other session's token sets nothing at all", async () => {
+    for (const token of [FULL, LINK]) {
+      const { ctx, responseHeaders } = context(true, [tokenEntry(true, token)], fromFrame);
+      await fixConfinedCookies(ctx as never);
+      expect(firstParty(responseHeaders)).toEqual([]);
+      expect(entriesNamed(responseHeaders, 'lti_frame_token')).toEqual([]);
     }
   });
 
-  it('a response that expires the session cookies (a sign-out) expires their partitioned copies too', async () => {
+  it("a frame request's expiry (a sign-out) expires the frame cookie only, in every variant", async () => {
+    const cookies = authCookies(true);
+    const expired = [cookies.sessionToken, cookies.sessionData, cookies.dontRememberToken].map(
+      cookie => serialize(cookie.name, '', { ...cookie.attributes, maxAge: 0 })
+    );
+    const { ctx, responseHeaders } = context(true, expired, fromFrame);
+    await fixConfinedCookies(ctx as never);
+    expect(firstParty(responseHeaders)).toEqual([]);
+    // Domain and host-only, each Partitioned and not: a copy a browser kept
+    // unpartitioned, or host-only, goes too.
+    expect(entriesNamed(responseHeaders, 'lti_frame_token')).toEqual([
+      `${FRAME}=; Max-Age=0; Domain=${DOMAIN}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned`,
+      `${FRAME}=; Max-Age=0; Domain=${DOMAIN}; Path=/; HttpOnly; Secure; SameSite=None`,
+      `${FRAME}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=None; Partitioned`,
+      `${FRAME}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=None`,
+    ]);
+  });
+
+  it("a first-party request's expiry stays first-party: no frame cookie, nothing Partitioned", async () => {
     const cookies = authCookies(true);
     const expired = [cookies.sessionToken, cookies.dontRememberToken].map(cookie =>
       serialize(cookie.name, '', { ...cookie.attributes, maxAge: 0 })
     );
-    const { ctx, responseHeaders } = context(true, expired);
+    const { ctx, responseHeaders } = context(
+      true,
+      expired,
+      `${cookies.sessionToken.name}=${LAUNCH}.sig`
+    );
     await fixConfinedCookies(ctx as never);
-    for (const stem of ['session_token', 'dont_remember']) {
-      const twins = entriesNamed(responseHeaders, stem).filter(e => /; Partitioned/.test(e));
-      expect(twins).toHaveLength(1);
-      expect(twins[0]).toMatch(/Max-Age=0/);
-    }
-  });
-
-  it('adds no partitioned expiry on plain http, or when the response already wrote one', async () => {
-    const plain = serialize(authCookies(false).sessionToken.name, '', {
-      ...authCookies(false).sessionToken.attributes,
-      maxAge: 0,
-    });
-    const http = context(false, [plain]);
-    await fixConfinedCookies(http.ctx as never);
-    expect(http.responseHeaders.getSetCookie()).toEqual([plain]);
-
-    const both = [
-      serialize(authCookies(true).sessionToken.name, '', {
-        ...authCookies(true).sessionToken.attributes,
-        maxAge: 0,
-      }),
-      serialize(authCookies(true).sessionToken.name, '', {
-        ...authCookies(true).sessionToken.attributes,
-        maxAge: 0,
-        partitioned: true,
-      }),
-    ];
-    const done = context(true, both);
-    await fixConfinedCookies(done.ctx as never);
-    expect(entriesNamed(done.responseHeaders, 'session_token')).toEqual(both);
+    expect(responseHeaders.getSetCookie()).toEqual(expired);
   });
 });

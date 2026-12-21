@@ -263,16 +263,16 @@ model Account {
 }
 
 model Session {
-  id                 String   @id @default(uuid())
-  user_id            String
-  token              String   @unique
-  expires_at         DateTime
-  ip_address         String?
-  user_agent         String?
-  impersonatedBy     String?  @map("impersonated_by")
+  id                    String   @id @default(uuid())
+  user_id               String
+  token                 String   @unique
+  expires_at            DateTime
+  ip_address            String?
+  user_agent            String?
+  impersonatedBy        String?  @map("impersonated_by")
   // Provider this session signed in with ("GITHUB" | "GITLAB"): the session's
   // mode. A GitLab session sees only GitLab classrooms and GitLab identity.
-  sign_in_provider   String?
+  sign_in_provider      String?
   // A confined launch session (LTI): the classroom and course link it
   // opened, the launching LMS user key, the test student's act-as field, and
   // a link session's nonce mark (the account-link screen's sign-in). Null on
@@ -280,13 +280,23 @@ model Session {
   // can set: the classroom and course link (the session's marker) are
   // returned with the session; the key, act-as and nonce fields never are, so
   // no cookie or /get-session carries them.
-  lti_classroom_id   String?
-  lti_course_link_id String?
-  lti_user_key       String?
-  lti_acting_id      String?
-  lti_link_nonce     String?
-  created_at         DateTime @default(now())
-  updated_at         DateTime @default(now()) @updatedAt
+  lti_classroom_id      String?
+  lti_course_link_id    String?
+  lti_user_key          String?
+  lti_acting_id         String?
+  lti_link_nonce        String?
+  // A Coursera plugin frame's copy of a launch session (`/lti/embed`): the
+  // launch session it copies. Same user, classroom, course link, LMS key and
+  // expiry; one per source, deleted with it. Never read by
+  // better-auth or returned with the session.
+  lti_source_session_id String?  @unique
+  // A launch session whose launch named no item (an LMS course navigation
+  // link): the class opens with its own navigation inside the LMS frame. A
+  // single item's launch, a frame copy and every other session: false.
+  // Never read by better-auth or returned with the session.
+  lti_whole_class       Boolean  @default(false)
+  created_at            DateTime @default(now())
+  updated_at            DateTime @default(now()) @updatedAt
 
   user                  User                @relation("SessionUser", fields: [user_id], references: [id], onDelete: Cascade)
   impersonated_by_user  User?               @relation("ImpersonatedBy", fields: [impersonatedBy], references: [id])
@@ -294,6 +304,8 @@ model Session {
   oauth2_access_tokens  OauthAccessToken[]
   lti_classroom         Classroom?          @relation("SessionLtiClassroom", fields: [lti_classroom_id], references: [id], onDelete: Cascade)
   lti_course_link       LtiCourseLink?      @relation(fields: [lti_course_link_id], references: [id], onDelete: Cascade)
+  lti_source_session    Session?            @relation("SessionFrameCopy", fields: [lti_source_session_id], references: [id], onDelete: Cascade)
+  lti_frame_copy        Session?            @relation("SessionFrameCopy")
 
   @@index([user_id])
   @@index([lti_classroom_id])
@@ -3727,6 +3739,12 @@ model LtiInstall {
   tenant               String?
   /// From the platform, or the pinned host; never typed.
   api_origin           String?
+  /// Canvas installs: the school's Canvas address the registering OWNER typed
+  /// (a bare host name). Their login initiations before the proof launch come
+  /// from it, the proof launch's signed return URL names it, and on a pattern
+  /// platform it is the proven install's API origin. Never edited: the owner
+  /// withdraws and registers again.
+  canvas_host          String?
   token_url            String?
   registered_by        String?
   /// A keyed hash of the client address the registration came from (caps
@@ -3857,7 +3875,7 @@ model LtiCourseIdentity {
 /// `lti_grade_targets_one_item`). Deleted with its course link, column, user
 /// or item.
 model LtiGradeTarget {
-  id                   String          @id @default(uuid())
+  id                   String    @id @default(uuid())
   user_id              String
   user_key             String
   lms_user_id          String
@@ -3886,8 +3904,8 @@ model LtiGradeTarget {
   /// answered 404 to a read, so nothing is sent to it until a launch names a
   /// line item again); null otherwise. Set and cleared with `refused_at`.
   refused_reason       String?
-  created_at           DateTime        @default(now())
-  updated_at           DateTime        @default(now()) @updatedAt
+  created_at           DateTime  @default(now())
+  updated_at           DateTime  @default(now()) @updatedAt
 
   user        User            @relation(fields: [user_id], references: [id], onDelete: Cascade)
   course_link LtiCourseLink   @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
@@ -3909,7 +3927,7 @@ model LtiGradeTarget {
 /// `gradebook_sync`. Deleted with its link or assignment (the LMS keeps the
 /// column).
 model LtiGradeColumn {
-  id             String   @id @default(uuid())
+  id             String    @id @default(uuid())
   course_link_id String
   assignment_id  String
   /// The line item's URL (on the install's API origin only).
@@ -3919,7 +3937,7 @@ model LtiGradeColumn {
   /// reads it again): nothing is sent to it while set. Cleared when a read
   /// finds it again (restored in the LMS).
   gone_at        DateTime?
-  created_at     DateTime @default(now())
+  created_at     DateTime  @default(now())
 
   course_link LtiCourseLink    @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
   assignment  Assignment       @relation(fields: [assignment_id], references: [id], onDelete: Cascade)

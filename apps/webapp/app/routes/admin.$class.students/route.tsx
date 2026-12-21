@@ -27,7 +27,11 @@ import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { recordView } from '~/utils/viewAudit.server';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
-import { LtiPairingRefusal } from '@classmoji/services/lti-pairing';
+import {
+  LtiPairingRefusal,
+  UNDO_NOT_ACCEPTED_TEXT,
+  undoPairingRefusal,
+} from '@classmoji/services/lti-pairing';
 
 /**
  * A roster row as it leaves the loader.
@@ -154,8 +158,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // who may manage the roster receive it.
   const joinLink = canManage ? await ClassmojiService.joinLink.getJoinLink(classroom.id) : null;
 
-  // Students a removal blocked from joining from an LMS course: the OWNER's
-  // list (with "Let back in"), never another role's or another prefix's.
+  // Students a removal blocked from joining again (a member of the teaching
+  // team included, `staff`): the OWNER's list (with "Let back in"), never
+  // another role's or another prefix's.
   const removedStudents = canManage
     ? (await ClassmojiService.ltiBlock.listBlockedForOwner(classroom.id)).map(r => ({
         userId: r.userId,
@@ -163,6 +168,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         image: r.image,
         removedAt: r.removedAt.toISOString(),
         hasMembership: r.hasMembership,
+        staff: r.staff,
       }))
     : [];
 
@@ -308,12 +314,26 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
         isOwner={isOwner}
         canManage={canManage}
         undoableLinks={undoableLinks}
+        blockedUserIds={removedStudents.map(r => r.userId)}
       />
 
       {canManage && removedStudents.length > 0 && <RemovedStudents students={removedStudents} />}
     </div>
   );
 };
+
+/**
+ * A member of the teaching team removed as a student: what the removal block
+ * means for them (it takes effect once their staff role goes).
+ */
+const STAFF_ROLE_STAYS =
+  "Their teaching-team role stays; once it goes, they can't rejoin as a student until " +
+  'you let them back in.';
+
+/** A removal that failed or may not have run: the block written before it stays. */
+const STILL_BLOCKED =
+  'Launches from the LMS and the class invite link stay blocked for this student until you ' +
+  'remove them again or let them back in.';
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
@@ -338,7 +358,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   /**
    * "Undo LMS link" and "Undo and remove": the OWNER's undo of a student's
    * pairing in this classroom (the LTI pairing service; MCP
-   * `lti_pairing_undo`). Never under View as. Not limited to platform admins
+   * `lti_pairing_undo`). Never under View as; an OWNER whose invite is not
+   * accepted is refused (recorded as `role`). Not limited to platform admins
    * while `LTI_ADMINS_ONLY` is on, as the LTI setup is: it is the remedy for a wrong link,
    * and pairings exist only where a platform admin approved the course link.
    * The service records the undo (and, with remove, the block) for this
@@ -353,6 +374,14 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         { tool: 'web:admin.students', reason: 'impersonating' }
       );
       return { action: intent, error: "LMS links can't be undone while viewing as another user." };
+    }
+    if (undoPairingRefusal(membership)) {
+      await recordRefusal(
+        request,
+        { userId, classroom, role: membership?.role },
+        { tool: 'web:admin.students', reason: 'role' }
+      );
+      return { action: intent, error: UNDO_NOT_ACCEPTED_TEXT };
     }
     let result: Awaited<ReturnType<typeof ClassmojiService.ltiPairing.undoPairing>>;
     try {
@@ -386,16 +415,17 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         success: 'LMS link undone. Their next launch from the LMS asks them to link an account.',
       };
     }
+    // A member of the teaching team keeps their staff role: the block waits on it.
+    const stillBlocked = ' ' + (result.staff ? STAFF_ROLE_STAYS : STILL_BLOCKED);
     if ('error' in result.removal) {
       return {
         action: intent,
         error:
           result.removal.error === 'timed_out'
             ? 'The LMS link was undone, but the removal may or may not have started. Reload to ' +
-              'see whether the student is still enrolled. Launches from the LMS stay blocked for ' +
-              'them until you remove them again or let them back in.'
-            : 'The LMS link was undone, but the removal did not start. Launches from the LMS stay ' +
-              'blocked for this student until you remove them again or let them back in.',
+              'see whether the student is still enrolled.' +
+              stillBlocked
+            : 'The LMS link was undone, but the removal did not start.' + stillBlocked,
       };
     }
     try {
@@ -404,12 +434,15 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       console.error('undoLtiLinkAndRemove: the removal run failed:', error);
       return {
         action: intent,
-        error:
-          'The LMS link was undone, but the removal did not finish. Launches from the LMS stay ' +
-          'blocked for this student until you remove them again or let them back in.',
+        error: 'The LMS link was undone, but the removal did not finish.' + stillBlocked,
       };
     }
-    return { action: intent, success: 'LMS link undone and student removed' };
+    return {
+      action: intent,
+      success: result.staff
+        ? 'LMS link undone and removed as a student. ' + STAFF_ROLE_STAYS
+        : 'LMS link undone and student removed',
+    };
   };
 
   return namedAction(request, {
@@ -433,9 +466,12 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         });
         // The removal block first, in this request: LMS launches into this
         // class stop re-enrolling the student before the run deletes the
-        // membership. No block, no removal.
+        // membership. No block, no removal. The block write refuses the
+        // owner's student view (`studentRemovalKind`), before anything is
+        // written. For a member of the teaching team (`staff`) only the
+        // STUDENT row goes: their staff role stays, and the block waits on it.
         const actor = await auditActor(request, gate, 'web:students.remove');
-        let block: { written: number };
+        let block: { written: number; staff: boolean };
         try {
           block = await ClassmojiService.ltiBlock.writeBlockForRemoval(getPrisma(), {
             classroomId: classroom.id,
@@ -443,6 +479,9 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
             writtenBy: userId,
           });
         } catch (error: unknown) {
+          if (error instanceof ClassmojiService.ltiBlock.StudentRemovalRefusal) {
+            return { action: ActionTypes.REMOVE_USER, error: error.message };
+          }
           console.error('removeStudent: writing the removal block failed:', error);
           return {
             action: ActionTypes.REMOVE_USER,
@@ -479,13 +518,13 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           return {
             action: ActionTypes.REMOVE_USER,
             error:
-              'The removal did not finish. Launches from the LMS stay blocked for this student ' +
-              'until you remove them again or let them back in.',
+              'The removal did not finish. Please try again. ' +
+              (block.staff ? STAFF_ROLE_STAYS : STILL_BLOCKED),
           };
         }
 
         return {
-          success: 'Removed student',
+          success: block.staff ? 'Removed as a student. ' + STAFF_ROLE_STAYS : 'Removed student',
           action: ActionTypes.REMOVE_USER,
         };
       } catch (error: unknown) {
@@ -567,7 +606,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       }
       return {
         action: 'LIFT_BLOCK',
-        success: 'They can join this class from the LMS course again.',
+        success: 'They can join this class again.',
       };
     },
 

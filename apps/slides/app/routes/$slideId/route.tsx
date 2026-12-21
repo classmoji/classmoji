@@ -50,6 +50,10 @@ import {
   repoFileTooLargeMessage,
 } from '@classmoji/utils/repo-limits';
 import { isSafeReturnPath, safeReturnPath } from '@classmoji/utils/return-path';
+import { isInReaderDeck, isLaunchItemDeck, isLmsFrameDeck } from '@classmoji/utils/deck-back';
+import { deckBackClick, useDeckFrameFit, useDeckMark, useDeckNav } from '~/utils/deckBack';
+import { deckLaunchAccount } from '~/utils/launchAccount.server';
+import LaunchAccountLine from '~/components/LaunchAccountLine';
 import {
   ID_LIST_MAX_BYTES,
   MULTIPART_FORM,
@@ -189,9 +193,11 @@ const contentProxyUrl = (orgLogin: string, repo: string, path: string) =>
 export const loader = async ({
   params,
   request,
+  url: pageUrl,
 }: {
   params: Record<string, string | undefined>;
   request: Request;
+  url?: URL;
 }) => {
   const { slideId } = params;
   if (!slideId) throw new Response('Missing slideId', { status: 400 });
@@ -200,6 +206,17 @@ export const loader = async ({
   // The back link's target: a path on this app's own origin, or none (the
   // back link then keeps its default).
   const returnUrl = safeReturnPath(url.searchParams.get('returnUrl'), null);
+  // An LMS launch's own item (`deckLandingUrl`): the viewer is the top of the
+  // LMS page's frame, with nothing to go back to, so it shows no back arrow.
+  const launchItem = isLaunchItemDeck(url);
+  // A deck the webapp's page reader loaded in its frame (a kept link from a
+  // page there): the viewer's tie to the reader in a browser that cannot name
+  // the frame's parent.
+  const inReader = isInReaderDeck(url);
+  // A deck the webapp kept in the LMS page's frame (a link from the class's
+  // own navigation, `withLmsFrameDeckMark`): the top of that frame, which it
+  // fits as a launch's own deck does, with its back arrow kept.
+  const lmsFrame = isLmsFrameDeck(url);
 
   // Fetch slide from database with classroom and git_organization
   const slide = await getPrisma().slide.findUnique({
@@ -218,13 +235,21 @@ export const loader = async ({
   }
 
   // Authorization: check view access (supports public, private, and draft slides)
-  const { canEdit, canPresent, canViewSpeakerNotes, membership, userId, accessGrantedVia } =
-    await assertSlideAccess({
-      request,
-      slideId,
-      slide,
-      accessType: 'view',
-    });
+  const {
+    canEdit,
+    canPresent,
+    canViewSpeakerNotes,
+    membership,
+    userId,
+    accessGrantedVia,
+    frameResizeOrigins,
+    launchId,
+  } = await assertSlideAccess({
+    request,
+    slideId,
+    slide,
+    accessType: 'view',
+  });
 
   // Fire-and-forget: record the slide view for presence tracking
   // Use the user's actual membership role (OWNER, STUDENT, etc.)
@@ -671,6 +696,17 @@ export const loader = async ({
   // utils/askMoji.server.ts.
   const askMoji = await askMojiHostData({ userId, accessGrantedVia, slide });
 
+  // An LMS launch's session: whose account it opened, and "This isn't my
+  // account" (components/LaunchAccountLine.ts).
+  const webappUrl = process.env.WEBAPP_URL || 'http://localhost:3000';
+  const launchAccount = await deckLaunchAccount({
+    launchId,
+    userId,
+    deckAddress: pageUrl ?? url,
+    webappUrl,
+    slidesUrl: process.env.SLIDES_URL,
+  });
+
   return {
     // What the viewer reads of the slide. The classroom's organization is
     // `gitOrgLogin` below; the present route carries what presenting needs.
@@ -695,7 +731,8 @@ export const loader = async ({
     sharedThemes: preloadedSharedTheme ? [preloadedSharedTheme] : [],
     snippets: [],
     cssThemes: [],
-    webappUrl: process.env.WEBAPP_URL || 'http://localhost:3000',
+    webappUrl,
+    launchAccount,
     // Ask Moji (all null/false unless this viewer gets the launcher).
     askMojiEnabled: askMoji.askMojiEnabled,
     askMojiOrigin: askMoji.askMojiOrigin,
@@ -715,6 +752,12 @@ export const loader = async ({
     sha_source: shaSource,
     // Return URL for back navigation (from webapp query param)
     returnUrl,
+    launchItem,
+    inReader,
+    // A Canvas launch's own deck, or one the webapp kept in Canvas's frame:
+    // the top of that frame, given the origins the server trusts for the
+    // launch, to fit the frame to Canvas's window.
+    frameResize: launchItem || lmsFrame ? (frameResizeOrigins ?? null) : null,
     // Authorization flags from assertSlideAccess
     canEdit,
     canPresent,
@@ -2630,8 +2673,12 @@ export default function SlideViewer() {
     customThemes: initialCustomThemes,
     sharedThemes: initialSharedThemes,
     webappUrl,
+    launchAccount,
     autoEdit,
     returnUrl,
+    launchItem,
+    inReader,
+    frameResize,
     canEdit,
     canPresent,
     canViewSpeakerNotes,
@@ -2932,6 +2979,20 @@ export default function SlideViewer() {
       setBackUrl(storedUrl);
     }
   }, [returnUrl]);
+
+  // A deck the reader's frame loaded, held while this deck shows (its slide
+  // hash rewrites the address the loader read the mark from).
+  const inReaderDeck = useDeckMark(slide.id, inReader);
+  // Inside the webapp's page reader, the reader names this deck in place of
+  // the page it opened from, by its live title as the header shows it.
+  useDeckNav(slide.id, { title: slide.title, liveTitle: collabState.liveTitle }, webappUrl, {
+    inReader: inReaderDeck,
+  });
+  // An LMS launch's own deck has nothing to go back to: decided by the loader
+  // from the launch's address and held while this deck shows.
+  const launchItemDeck = useDeckMark(slide.id, launchItem);
+  // A Canvas launch's own deck fills Canvas's frame down to its window's foot.
+  useDeckFrameFit(slide.id, frameResize);
 
   // RevealSlides reports its Reveal.js instance once initialize() resolves (and
   // null when it is torn down). The notes panel, toolbar and overview all
@@ -4228,23 +4289,28 @@ export default function SlideViewer() {
         <nav className={`slides-navbar ${isEditing ? 'slides-navbar-editing' : ''}`}>
           {/* Left section: back button + title */}
           <div className="flex items-center gap-3 min-w-0">
-            <a
-              href={backUrl}
-              className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 shrink-0"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                className="h-5 w-5"
-                viewBox="0 0 20 20"
-                fill="currentColor"
+            {!launchItemDeck && (
+              <a
+                href={backUrl}
+                // Inside the webapp's page reader the reader shows its page
+                // again; the link would load the webapp inside its own frame.
+                onClick={deckBackClick(webappUrl, { href: backUrl, inReader: inReaderDeck })}
+                className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 shrink-0"
               >
-                <path
-                  fillRule="evenodd"
-                  d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z"
-                  clipRule="evenodd"
-                />
-              </svg>
-            </a>
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-5 w-5"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M9.707 16.707a1 1 0 01-1.414 0l-6-6a1 1 0 010-1.414l6-6a1 1 0 011.414 1.414L5.414 9H17a1 1 0 110 2H5.414l4.293 4.293a1 1 0 010 1.414z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </a>
+            )}
             <h1 className="text-lg font-semibold text-gray-900 dark:text-white truncate">
               {collabState.liveTitle ?? slide.title}
             </h1>
@@ -4269,6 +4335,7 @@ export default function SlideViewer() {
 
           {/* Right section: status + actions */}
           <div className="flex items-center gap-2 justify-end">
+            <LaunchAccountLine account={launchAccount} />
             {/* Live editing: who is here, sync status, Save version */}
             {collabMode && collabActive && (
               <CollabHeaderControls

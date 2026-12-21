@@ -157,6 +157,23 @@ describe('keepOwnLinksInFrame', () => {
   });
 });
 
+describe('keepOwnLinksInFrame’s rewrite', () => {
+  // MUTATION: assign the link's own address, not the rewritten one → this fails.
+  it('opens a kept link at the address the app gives it, from a link or window.open', () => {
+    const { win, click, opened } = fakeWindow();
+    const rewrite = vi.fn((url: URL) => new URL(`${url.href}?embed=true`));
+    keepOwnLinksInFrame(win, OWN, { rewrite });
+    click(new FakeAnchor(`${PAGES}/c1/page-1`, '_blank'));
+    expect(win.location.assign).toHaveBeenLastCalledWith(`${PAGES}/c1/page-1?embed=true`);
+    win.open(`${PAGES}/c1/page-2`, '_blank');
+    expect(win.location.assign).toHaveBeenLastCalledWith(`${PAGES}/c1/page-2?embed=true`);
+    expect(opened).toEqual([]);
+    // Another site is never handed to it.
+    click(new FakeAnchor('https://example.org/x', '_blank'));
+    expect(rewrite).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('insideLmsPage', () => {
   const inside = (opts: Parameters<typeof fakeWindow>[0]) =>
     insideLmsPage(fakeWindow(opts).win, OWN);

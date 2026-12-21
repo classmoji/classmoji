@@ -10,10 +10,15 @@ import { ltiNotice } from '@classmoji/utils/lti-notices';
  * INTENTIONALLY PUBLIC: it reads nothing.
  */
 
+// `strict-origin-when-cross-origin`, the policy the pages that open a new tab
+// send (`openTabPage`, the plugin card, the pages app's no-session reader
+// page). This page opens no tab and links nowhere, so the header changes
+// nothing here; another site would get this host alone, and the query is a
+// fixed reason code.
 export const headers = () => ({
   'Cache-Control': 'no-store',
   'X-Robots-Tag': 'noindex',
-  'Referrer-Policy': 'no-referrer',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
 });
 
 export const meta = () => [{ title: 'Classmoji' }];

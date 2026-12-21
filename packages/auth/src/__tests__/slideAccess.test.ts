@@ -569,12 +569,14 @@ describe('an LMS launch session', () => {
     });
     mocks.liveConfinedSession.mockResolvedValue({
       sessionId: 'conf-1',
+      launchId: 'conf-1',
       userId: 'learner-1',
       classroomId,
       classroomSlug: 'slug',
       courseLinkId: 'link-1',
       userKey: 'key-1',
       embedded: true,
+      frameResizeOrigins: [],
     });
     mocks.findByClassroomAndUser.mockResolvedValue({ id: 'm-1', role: 'STUDENT' });
   }
@@ -586,6 +588,8 @@ describe('an LMS launch session', () => {
       canView: true,
       userId: 'learner-1',
       membership: { role: 'STUDENT' },
+      frameResizeOrigins: null,
+      launchId: 'conf-1',
     });
   });
 
@@ -636,6 +640,7 @@ describe('an LMS launch session', () => {
 
     await expect(accessTo({ ...PUBLISHED, is_public: true }, 'view')).resolves.toMatchObject({
       canView: true,
+      launchId: null,
       accessGrantedVia: 'public',
       userId: null,
       membership: null,

@@ -22,9 +22,21 @@ export const LTI_NOTICES = {
     title: "You're viewing as someone",
     body: 'Stop viewing as them, then open the course from your LMS again.',
   },
+  act_as: {
+    title: "You're acting as another user in Canvas",
+    body: 'Stop acting as them, then open the class from Canvas again.',
+  },
   proven: {
     title: 'Connection checked',
     body: 'Classmoji approves this connection next. Launches open once it is approved.',
+  },
+  wrong_address: {
+    title: "This isn't the Canvas address you registered",
+    body: 'Open Classmoji from the Canvas address you entered when you registered it, or withdraw the install in Classmoji under Settings, LTI and register it again with this address.',
+  },
+  register_again: {
+    title: 'Register this install again',
+    body: 'Classmoji needs your school’s Canvas address. Withdraw the install in Classmoji under Settings, LTI and register it again with your Canvas address.',
   },
   bind_waiting: {
     title: 'Waiting for approval',
@@ -33,6 +45,10 @@ export const LTI_NOTICES = {
   expired: {
     title: 'This launch expired',
     body: 'Open it again from your LMS.',
+  },
+  not_me: {
+    title: 'Nothing was opened',
+    body: 'If you meant to open it, open it again from your course.',
   },
   lms_unreachable: {
     title: "Your LMS couldn't be reached",
@@ -45,6 +61,18 @@ export const LTI_NOTICES = {
   refused: {
     title: "This launch couldn't be checked",
     body: 'Open it again from your LMS.',
+  },
+  // A launch with no course role: Canvas sends a concluded enrollment so.
+  not_enrolled: {
+    title: "You're not enrolled in this course",
+    body: 'If your enrollment ended, ask your instructor.',
+  },
+  // Read before roles, so instructors and learners alike get it.
+  misconfigured: {
+    title: "Classmoji isn't set up correctly in this course",
+    body:
+      'If you teach this course, add the masquerading_user custom field (in Classmoji under ' +
+      'Settings, LTI) to the Classmoji tool in Canvas. Otherwise, tell your instructor.',
   },
   staff_account: {
     title: "This account can't open the class here",
@@ -101,3 +129,73 @@ export type LtiNoticeReason = keyof typeof LTI_NOTICES;
 /** The notice for `reason`, or the `refused` one for a code it does not know. */
 export const ltiNotice = (reason: string | null | undefined) =>
   LTI_NOTICES[(reason ?? '') as LtiNoticeReason] ?? LTI_NOTICES.refused;
+
+/**
+ * The word a learner types to confirm "This isn't my account", on the
+ * webapp's dialog and on its `/lti/report` page alike; the report's post is
+ * refused without it. A framed page can be cropped to show one button, but
+ * not made to type for the person.
+ */
+export const REPORT_CONFIRM_WORD = 'unlink';
+
+/**
+ * The one rule for the confirm word: the word in any case, with spaces around
+ * it. Written as an HTML `pattern` (which has no flags and matches the whole
+ * value), so the `/lti/report` page's input holds its button by it, and
+ * `reportConfirmed` reads the same rule on the server.
+ */
+export const REPORT_CONFIRM_PATTERN = `\\s*${[...REPORT_CONFIRM_WORD]
+  .map(c => `[${c.toLowerCase()}${c.toUpperCase()}]`)
+  .join('')}\\s*`;
+
+const REPORT_CONFIRM_RE = new RegExp(`^(?:${REPORT_CONFIRM_PATTERN})$`, 'u');
+
+/** Whether `value` is the confirm word (`REPORT_CONFIRM_PATTERN`). */
+export const reportConfirmed = (value: unknown): boolean =>
+  typeof value === 'string' && REPORT_CONFIRM_RE.test(value);
+
+/**
+ * Why an instructor's Student View, sent from the LMS page's frame to a new
+ * tab, opened their own sign-in there instead: the browser keeps no cookie of
+ * this site inside the LMS's frame (`browser`), or the test student's launch
+ * got that notice.
+ */
+export type StudentViewCause = 'browser' | 'class_not_open' | 'not_set_up' | 'ask_instructor';
+
+/** The line the instructor's own landing page shows for each cause. */
+export const STUDENT_VIEW_NOTES = {
+  browser: "Student View can't open in this browser. Try Chrome or Firefox, or update Safari.",
+  class_not_open: "Student View can't open this class: it isn't open to students.",
+  not_set_up:
+    "Student View can't open this class: student launches aren't set up for this course yet.",
+  ask_instructor:
+    "Student View can't open this class: the course's test student is blocked from it.",
+} as const satisfies Record<StudentViewCause, string>;
+
+/** The landing note's cause for a notice reason, or null for a notice that has none. */
+export const studentViewCauseOf = (reason: string): StudentViewCause | null =>
+  Object.hasOwn(LTI_NOTICES, reason) && Object.hasOwn(STUDENT_VIEW_NOTES, reason)
+    ? (reason as StudentViewCause)
+    : null;
+
+const LANDING_NOTE_PARAM = 'lti_note';
+const NOTE_PREFIX = 'student_view_';
+
+/**
+ * `path` (a path on this site) with the Student View note for `cause` added.
+ * The landing carries the cause's own name, never text.
+ */
+export function withStudentViewNote(path: string, cause: StudentViewCause): string {
+  const url = new URL(path, 'http://landing.invalid');
+  url.searchParams.set(LANDING_NOTE_PARAM, `${NOTE_PREFIX}${cause}`);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/** The Student View line a page's query string asks for, or null. */
+export function studentViewNoteText(search: string): string | null {
+  const value = new URLSearchParams(search).get(LANDING_NOTE_PARAM);
+  const cause = value?.startsWith(NOTE_PREFIX) ? value.slice(NOTE_PREFIX.length) : null;
+  return cause && Object.hasOwn(STUDENT_VIEW_NOTES, cause)
+    ? STUDENT_VIEW_NOTES[cause as StudentViewCause]
+    : null;
+}

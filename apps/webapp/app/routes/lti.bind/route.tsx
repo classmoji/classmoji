@@ -54,13 +54,18 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     { consume: false }
   );
   if (!state || !stateId) throw redirect('/lti/notice?reason=expired');
+  // A full session only (default deny: a confined launch session reads as signed out).
+  const session = await getAuthSession(request);
+  // A screen is its issuer's: anyone else signed in here gets it as expired,
+  // and sees none of the launch (the bind's post refuses them the same way).
+  if (session && session.userId !== state.issuedTo) {
+    throw redirect('/lti/notice?reason=expired');
+  }
   const lms = {
     name: state.claims.name,
     email: state.claims.email,
     course: state.claims.contextTitle,
   };
-  // A full session only (default deny: a confined launch session reads as signed out).
-  const session = await getAuthSession(request);
   if (!session) {
     return { signedIn: false as const, stateId, lms, classrooms: [] };
   }

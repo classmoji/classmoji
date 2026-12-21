@@ -13,7 +13,11 @@
  *   - adding the student back lifts it: the roster add, a roster invite's
  *     claim (by address and by token);
  *   - an account an LTI launch made is refused by the roster add, both invite
- *     claims and the staff add, with nothing written.
+ *     claims and the staff add, with nothing written;
+ *   - a member of the teaching team removed as a student: the block is
+ *     written, has no effect while they hold a staff row there (a pending
+ *     invite included), and stops the class invite link once the last one
+ *     goes, whichever order the two removals came in.
  *
  * The git provider is faked (nothing reaches Github). Fixtures are namespaced
  * and torn down in afterAll (deleting the git organization cascades the
@@ -151,7 +155,7 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
           userId: ids.s1,
           writtenBy: ids.owner,
         })
-      ).resolves.toEqual({ written: 2, keys: 1 });
+      ).resolves.toEqual({ written: 2, keys: 1, staff: false });
       expect(await blockRows(ids.classX)).toEqual([
         { user_id: null, user_key: `kx-${suite}`, written_for: ids.s1, written_by: ids.owner },
         { user_id: ids.s1, user_key: null, written_for: ids.s1, written_by: ids.owner },
@@ -165,7 +169,7 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
           userId: ids.s1,
           writtenBy: ids.owner,
         })
-      ).resolves.toEqual({ written: 0, keys: 1 });
+      ).resolves.toEqual({ written: 0, keys: 1, staff: false });
       expect(await blockRows(ids.classX)).toHaveLength(2);
     });
 
@@ -283,7 +287,7 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
       await until(async () => (await waitingAdvisoryLocks()) > 0);
       release.resolve();
       await launch;
-      await expect(removal).resolves.toEqual({ written: 2, keys: 1 });
+      await expect(removal).resolves.toEqual({ written: 2, keys: 1, staff: false });
       expect(await block.isBlocked(db, { classroomId: ids.classX, userKey: key })).toBe(true);
     });
 
@@ -319,7 +323,7 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
       expect(free).toBe(false);
       release.resolve();
       await holder;
-      await expect(removal).resolves.toEqual({ written: 2, keys: 1 });
+      await expect(removal).resolves.toEqual({ written: 2, keys: 1, staff: false });
       await db.$transaction(tx => block.liftBlockInTx(tx, ids.classY, ids.s4));
     });
   });
@@ -422,9 +426,9 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
         data: { classroom_id: ids.classY, user_id: ids.s1, role: 'ASSISTANT' },
       });
       const listed = await block.listBlockedForOwner(ids.classY);
-      expect(listed.map(r => [r.userId, r.name, r.hasMembership])).toEqual([
-        [ids.s5, 's5', true],
-        [ids.s1, 's1', false],
+      expect(listed.map(r => [r.userId, r.name, r.hasMembership, r.staff])).toEqual([
+        [ids.s5, 's5', true, false],
+        [ids.s1, 's1', false, true],
       ]);
       expect(listed.every(r => r.removedAt instanceof Date)).toBe(true);
       // Classroom X lists nobody of Y's.
@@ -607,6 +611,277 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
           where: { classroom_id: ids.classX, user_id: ids.launchOnly },
         })
       ).toBe(0);
+    });
+  });
+  describe('who a student removal may name', () => {
+    it('the owner’s student view is refused with nothing written; a staff user (a pending invite included) gets the block', async () => {
+      const classZ = (
+        await db.classroom.create({
+          data: {
+            slug: `z-${suite}`,
+            git_org_id: ids.org,
+            name: 'z',
+            content_namespace: `z-${suite}`,
+            content_repo: `content-z-${suite}`,
+          },
+        })
+      ).id;
+      const user = async (tag: string) =>
+        (await db.user.create({ data: { name: tag, email: email(tag), emailVerified: true } })).id;
+      const row = (userId: string, role: string, over: Record<string, unknown> = {}) =>
+        db.classroomMembership.create({
+          data: {
+            classroom_id: classZ,
+            user_id: userId,
+            role: role as 'STUDENT',
+            has_accepted_invite: true,
+            ...over,
+          },
+        });
+      // The OWNER and their student view (as a class creator holds them).
+      await row(ids.owner, 'OWNER');
+      await row(ids.owner, 'STUDENT', { is_test_student: true });
+      // A TA who is also enrolled, and a student with a TEACHER invite not accepted.
+      const ta = await user('rz-ta');
+      await row(ta, 'ASSISTANT');
+      await row(ta, 'STUDENT');
+      const invited = await user('rz-invited');
+      await row(invited, 'TEACHER', { has_accepted_invite: false });
+      await row(invited, 'STUDENT');
+      // A student view row left without its owner row.
+      const view = await user('rz-view');
+      await row(view, 'STUDENT', { is_test_student: true });
+      const plain = await user('rz-plain');
+      await row(plain, 'STUDENT');
+
+      expect(await block.studentRemovalKind(db, classZ, ids.owner)).toBe('test_student');
+      expect(await block.studentRemovalKind(db, classZ, view)).toBe('test_student');
+      expect(await block.studentRemovalKind(db, classZ, ta)).toBe('staff_member');
+      expect(await block.studentRemovalKind(db, classZ, invited)).toBe('staff_member');
+      expect(await block.studentRemovalKind(db, classZ, plain)).toBe('student');
+
+      for (const userId of [ids.owner, view]) {
+        await expect(
+          block.writeBlockForRemoval(db, { classroomId: classZ, userId, writtenBy: ids.owner })
+        ).rejects.toBeInstanceOf(block.StudentRemovalRefusal);
+      }
+      expect(await blockRows(classZ)).toEqual([]);
+      for (const userId of [ta, invited]) {
+        await expect(
+          block.writeBlockForRemoval(db, { classroomId: classZ, userId, writtenBy: ids.owner })
+        ).resolves.toEqual({ written: 1, keys: 0, staff: true });
+      }
+      await expect(
+        block.writeBlockForRemoval(db, { classroomId: classZ, userId: plain, writtenBy: ids.owner })
+      ).resolves.toEqual({ written: 1, keys: 0, staff: false });
+    });
+  });
+
+  describe('a member of the teaching team removed as a student', () => {
+    const joinLink = () => import('../joinLink.service.ts');
+    /** A fresh ACTIVE class with its invite link on; answers its id and code. */
+    const openClass = async (tag: string) => {
+      const code = (await joinLink()).generateJoinCode();
+      const id = (
+        await db.classroom.create({
+          data: {
+            slug: `${tag}-${suite}`,
+            git_org_id: ids.org,
+            name: tag,
+            content_namespace: `${tag}-${suite}`,
+            content_repo: `content-${tag}-${suite}`,
+            status: 'ACTIVE',
+            join_code: code,
+            join_link_enabled: true,
+          },
+        })
+      ).id;
+      await db.classroomMembership.create({
+        data: { classroom_id: id, user_id: ids.owner, role: 'OWNER' },
+      });
+      return { id, code };
+    };
+    /** Sam: a TEACHER (or a pending one) who is also a student, paired with a key. */
+    const sam = async (classroomId: string, tag: string, accepted = true) => {
+      const userId = (
+        await db.user.create({ data: { name: tag, email: email(tag), emailVerified: true } })
+      ).id;
+      await db.classroomMembership.createMany({
+        data: [
+          {
+            classroom_id: classroomId,
+            user_id: userId,
+            role: 'TEACHER',
+            has_accepted_invite: accepted,
+          },
+          {
+            classroom_id: classroomId,
+            user_id: userId,
+            role: 'STUDENT',
+            has_accepted_invite: true,
+          },
+        ],
+      });
+      await db.ltiClassroomIdentity.create({
+        data: { classroom_id: classroomId, user_id: userId, user_key: `k-${tag}-${suite}` },
+      });
+      return userId;
+    };
+    const dropRole = (classroomId: string, userId: string, role: 'TEACHER' | 'STUDENT') =>
+      db.classroomMembership.deleteMany({
+        where: { classroom_id: classroomId, user_id: userId, role },
+      });
+    const blockedBoth = async (classroomId: string, userId: string, tag: string) => [
+      await block.isBlocked(db, { classroomId, userId }),
+      await block.isBlocked(db, { classroomId, userKey: `k-${tag}-${suite}` }),
+    ];
+    const join = async (code: string, userId: string) =>
+      (await (await joinLink()).joinByCode({ userId, code, inviteClaim: null })).status;
+
+    it('removed as a student first: blocked once the staff role goes, and the invite link refuses them', async () => {
+      const { id, code } = await openClass('samA');
+      const userId = await sam(id, 'samA');
+      await expect(
+        block.writeBlockForRemoval(db, { classroomId: id, userId, writtenBy: ids.owner })
+      ).resolves.toEqual({ written: 2, keys: 1, staff: true });
+      await dropRole(id, userId, 'STUDENT');
+      // Listed for the owner, as on the teaching team.
+      expect((await block.listBlockedForOwner(id)).map(r => [r.userId, r.staff])).toEqual([
+        [userId, true],
+      ]);
+      // While they hold the staff row the block has no effect.
+      expect(await blockedBoth(id, userId, 'samA')).toEqual([false, false]);
+      await dropRole(id, userId, 'TEACHER');
+      expect(await blockedBoth(id, userId, 'samA')).toEqual([true, true]);
+      expect(await join(code, userId)).toBe('inactive');
+      expect(
+        await db.classroomMembership.count({ where: { classroom_id: id, user_id: userId } })
+      ).toBe(0);
+    });
+
+    it('removed as a student, their launch sessions in the class end at once, staff role or not', async () => {
+      const { id } = await openClass('samS');
+      const userId = await sam(id, 'samS');
+      const session = await db.session.create({
+        data: {
+          user_id: userId,
+          token: `tok-samS-${suite}`,
+          expires_at: new Date(Date.now() + 3_600_000),
+          lti_classroom_id: id,
+        },
+      });
+      const { session_epoch: before } = await db.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { session_epoch: true },
+      });
+      await block.writeBlockForRemoval(db, { classroomId: id, userId, writtenBy: ids.owner });
+      expect(await db.session.findUnique({ where: { id: session.id } })).toBeNull();
+      expect(
+        (
+          await db.user.findUniqueOrThrow({
+            where: { id: userId },
+            select: { session_epoch: true },
+          })
+        ).session_epoch
+      ).toBeGreaterThan(before);
+    });
+
+    it('the staff role removed first, then the student: the same end', async () => {
+      const { id, code } = await openClass('samB');
+      const userId = await sam(id, 'samB');
+      await dropRole(id, userId, 'TEACHER');
+      await expect(
+        block.writeBlockForRemoval(db, { classroomId: id, userId, writtenBy: ids.owner })
+      ).resolves.toEqual({ written: 2, keys: 1, staff: false });
+      await dropRole(id, userId, 'STUDENT');
+      expect(await blockedBoth(id, userId, 'samB')).toEqual([true, true]);
+      expect(await join(code, userId)).toBe('inactive');
+    });
+
+    it('a pending staff invite holds the block off until it is withdrawn', async () => {
+      const { id, code } = await openClass('samP');
+      const userId = await sam(id, 'samP', false);
+      await expect(
+        block.writeBlockForRemoval(db, { classroomId: id, userId, writtenBy: ids.owner })
+      ).resolves.toMatchObject({ staff: true });
+      await dropRole(id, userId, 'STUDENT');
+      expect(await blockedBoth(id, userId, 'samP')).toEqual([false, false]);
+      await dropRole(id, userId, 'TEACHER');
+      expect(await blockedBoth(id, userId, 'samP')).toEqual([true, true]);
+      expect(await join(code, userId)).toBe('inactive');
+    });
+
+    it('says a staff role’s removal makes the block apply only when no other staff row holds it off', async () => {
+      const { id } = await openClass('samR');
+      const userId = await sam(id, 'samR');
+      const applies = (role: 'TEACHER' | 'ASSISTANT', classroomId = id) =>
+        block.staffRemovalAppliesBlock({ classroomId, userId, role });
+      // No block row yet: nothing to apply.
+      expect(await applies('TEACHER')).toBeNull();
+      await block.writeBlockForRemoval(db, { classroomId: id, userId, writtenBy: ids.owner });
+      // Their only staff row: its removal makes the block apply. Their STUDENT
+      // row holds nothing off, and says the student removal never finished.
+      expect(await applies('TEACHER')).toBe('applies_enrolled');
+      await dropRole(id, userId, 'STUDENT');
+      expect(await applies('TEACHER')).toBe('applies');
+      // A second staff row, a pending invite included, still holds it off.
+      await db.classroomMembership.create({
+        data: { classroom_id: id, user_id: userId, role: 'ASSISTANT', has_accepted_invite: false },
+      });
+      expect(await applies('TEACHER')).toBeNull();
+      expect(await applies('ASSISTANT')).toBeNull();
+      // Another classroom's rows say nothing here.
+      expect(await applies('TEACHER', ids.classY)).toBeNull();
+    });
+
+    // MUTATION: count the companion ASSISTANT row as another staff row → null here; this fails.
+    it('an OWNER role’s removal makes the block apply when only its companion rows are left', async () => {
+      const { id } = await openClass('samO');
+      const userId = await sam(id, 'samO');
+      // A co-owner: OWNER with its companion ASSISTANT row, beside a real STUDENT row.
+      await dropRole(id, userId, 'TEACHER');
+      await db.classroomMembership.createMany({
+        data: [
+          { classroom_id: id, user_id: userId, role: 'OWNER', has_accepted_invite: true },
+          { classroom_id: id, user_id: userId, role: 'ASSISTANT', has_accepted_invite: true },
+        ],
+      });
+      await expect(
+        block.writeBlockForRemoval(db, { classroomId: id, userId, writtenBy: ids.owner })
+      ).resolves.toMatchObject({ staff: true });
+      const owner = () =>
+        block.staffRemovalAppliesBlock({ classroomId: id, userId, role: 'OWNER' });
+      expect(await owner()).toBe('applies_enrolled');
+      await dropRole(id, userId, 'STUDENT');
+      // The same answer before and after the run deletes the OWNER and ASSISTANT rows.
+      expect(await owner()).toBe('applies');
+      await db.classroomMembership.deleteMany({
+        where: { classroom_id: id, user_id: userId, role: { in: ['OWNER', 'ASSISTANT'] } },
+      });
+      expect(await owner()).toBe('applies');
+      expect(await blockedBoth(id, userId, 'samO')).toEqual([true, true]);
+      // Removing the ASSISTANT role alone leaves OWNER holding it off.
+      await db.classroomMembership.createMany({
+        data: [
+          { classroom_id: id, user_id: userId, role: 'OWNER', has_accepted_invite: true },
+          { classroom_id: id, user_id: userId, role: 'ASSISTANT', has_accepted_invite: true },
+        ],
+      });
+      expect(
+        await block.staffRemovalAppliesBlock({ classroomId: id, userId, role: 'ASSISTANT' })
+      ).toBeNull();
+    });
+
+    it('a staff row in another classroom does not hold the block off here', async () => {
+      const { id } = await openClass('samX');
+      const userId = await sam(id, 'samX');
+      await block.writeBlockForRemoval(db, { classroomId: id, userId, writtenBy: ids.owner });
+      await dropRole(id, userId, 'STUDENT');
+      await dropRole(id, userId, 'TEACHER');
+      await db.classroomMembership.create({
+        data: { classroom_id: ids.classY, user_id: userId, role: 'TEACHER' },
+      });
+      expect(await blockedBoth(id, userId, 'samX')).toEqual([true, true]);
     });
   });
 });

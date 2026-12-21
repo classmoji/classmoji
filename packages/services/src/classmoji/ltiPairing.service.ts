@@ -13,9 +13,13 @@
  *   - ends the user's confined sessions there (rows deleted, session epoch
  *     bumped).
  * Work, repositories, grades and memberships stay with the account, and no
- * other classroom's rows change. A removal's launch block stays: only the
- * OWNER's lift paths (`ltiBlock`) end one. A launch-only account's pairing is
- * never ended: it would leave that account with no way in.
+ * other classroom's rows change. A removal's launch block on the user stays:
+ * only the OWNER's lift paths (`ltiBlock`) end one. The OWNER's and a
+ * platform admin's undo delete the block rows on the unpaired keys that were
+ * written for that user (`unpairInTx`'s `clearKeyBlocks`), so the next
+ * account a key links to does not inherit the user's removal; a learner's
+ * report keeps them. A launch-only account's pairing is never ended: it would
+ * leave that account with no way in.
  *
  * WHO (the surfaces gate; this module scopes every read and write to the ids
  * it is given):
@@ -51,7 +55,11 @@ import {
   type PlatformAuditRow,
   type ServiceAudit,
 } from './audit.service.ts';
-import { recordBlockWrite, writeBlockForRemoval } from './ltiBlock.service.ts';
+import {
+  StudentRemovalRefusal,
+  recordBlockWrite,
+  writeBlockForRemoval,
+} from './ltiBlock.service.ts';
 import { PAIRING_PROVIDER } from './ltiLaunch.service.ts';
 import { lockClassroomUser, lockClassroomUserKey, lockCourseRoster } from './ltiLocks.ts';
 import { MASK_LOGIN_PROVIDERS, maskAccount, maskLogin } from './ltiMask.ts';
@@ -77,6 +85,7 @@ export type PairingRefusalCode =
   | 'launch_only'
   | 'not_paired'
   | 'not_a_student'
+  | 'not_removable'
   | 'no_session';
 
 const MESSAGES: Record<PairingRefusalCode, string> = {
@@ -84,8 +93,28 @@ const MESSAGES: Record<PairingRefusalCode, string> = {
   launch_only: 'This account was made by an LMS launch, so its LMS link cannot be undone.',
   not_paired: 'That account is not linked to an LMS user in this class.',
   not_a_student: 'That person is not a student in this class.',
+  not_removable: "This is the owner's student view: it is not removed from the class.",
   no_session: 'Open this class from your LMS first.',
 };
+
+/**
+ * What the web and the MCP answer an OWNER whose invite to the classroom is
+ * not accepted, before undoing an LMS link (`undoPairing`): the undo is an
+ * accepted owner's, as the rest of the LTI setup is. Recorded as `role`.
+ */
+export const UNDO_NOT_ACCEPTED_TEXT = 'Accept your invite to this class to undo an LMS link.';
+
+/**
+ * Whether the caller's membership may undo an LMS link, the one rule the web
+ * and the MCP read before `undoPairing`: an accepted OWNER only. Answers
+ * `not_accepted` (shown as `UNDO_NOT_ACCEPTED_TEXT`, recorded as `role`), or
+ * null.
+ */
+export function undoPairingRefusal(
+  membership: { role: string; has_accepted_invite: boolean } | null | undefined
+): 'not_accepted' | null {
+  return membership?.role === 'OWNER' && membership.has_accepted_invite ? null : 'not_accepted';
+}
 
 export class LtiPairingRefusal extends Error {
   readonly code: PairingRefusalCode;
@@ -110,6 +139,8 @@ interface Unpaired {
   gradeTargets: number;
   rosterMatches: number;
   endedSessions: number;
+  /** Block rows on the keys that were written for this user (null: not asked to clear them). */
+  keyBlocksCleared: number | null;
 }
 
 /**
@@ -118,12 +149,20 @@ interface Unpaired {
  * launch pairs a new key meanwhile) each key's. `onlyKey` limits it to a
  * pairing with that key. Returns null when the user pairs with no key there
  * (or not with `onlyKey`): nothing is written.
+ *
+ * `clearKeyBlocks` (the OWNER's and a platform admin's undo) also deletes the
+ * block rows on those keys that were written for this user: the key was
+ * blocked only because it was this user's, and once it pairs with no one the
+ * next account it links to must not inherit this user's removal. The user's
+ * own row stays. A learner's report never clears them: a removed learner
+ * could otherwise free their key and link another account.
  */
 async function unpairInTx(
   tx: Tx,
   classroomId: string,
   userId: string,
-  onlyKey?: string
+  onlyKey?: string,
+  { clearKeyBlocks = false }: { clearKeyBlocks?: boolean } = {}
 ): Promise<Unpaired | null> {
   await lockClassroomUser(tx, classroomId, userId);
   const rows = await tx.ltiClassroomIdentity.findMany({
@@ -139,10 +178,16 @@ async function unpairInTx(
     where: { id: { in: pairings.map(row => row.id) } },
     data: { user_id: null, undone_at: new Date() },
   });
+  const keyBlocks = clearKeyBlocks
+    ? await tx.ltiLaunchBlock.deleteMany({
+        where: { classroom_id: classroomId, user_key: { in: keys }, written_for: userId },
+      })
+    : null;
   const onClassroomLinks = { course_link: { classroom_id: classroomId } };
   const userOrKeys = [{ user_id: userId }, { user_key: { in: keys } }];
   // The course rosters' matches of the user or the keys are cleared (the
-  // next course sync matches again), under each roster's lock, in id order.
+  // next course sync matches again), a held conflict that set the user aside
+  // included, under each roster's lock, in id order.
   const links = await tx.ltiCourseLink.findMany({
     where: { classroom_id: classroomId },
     select: { id: true },
@@ -155,6 +200,7 @@ async function unpairInTx(
       OR: [
         { matched_user_id: userId },
         { proposed_user_id: userId },
+        { match: 'conflict', confirmed_at: { not: null }, candidate_user_ids: { has: userId } },
         { user_key: { in: keys }, match: { not: 'none' } },
       ],
     },
@@ -185,6 +231,7 @@ async function unpairInTx(
     gradeTargets: gradeTargets.count,
     rosterMatches: rosterMatches.count,
     endedSessions: ended.sessions,
+    keyBlocksCleared: keyBlocks ? keyBlocks.count : null,
   };
 }
 
@@ -227,6 +274,7 @@ const auditData = (unpaired: Unpaired, extra: Record<string, unknown>) => ({
   grade_targets: unpaired.gradeTargets,
   roster_matches: unpaired.rosterMatches,
   ended_sessions: unpaired.endedSessions,
+  ...(unpaired.keyBlocksCleared === null ? {} : { key_blocks_cleared: unpaired.keyBlocksCleared }),
   ...extra,
 });
 
@@ -244,6 +292,13 @@ export interface UndoResult {
   endedSessions: number;
   /** "Undo and remove" only: how its removal started (null for a plain undo). */
   removal: RemovalStart | null;
+  /** "Undo and remove": the removal block is written (false for a plain undo). */
+  blocked: boolean;
+  /**
+   * "Undo and remove" of a member of the teaching team: only the STUDENT row
+   * goes, their staff role stays, and the block waits on it (`isBlocked`).
+   */
+  staff: boolean;
   audit: ServiceAudit;
 }
 
@@ -254,11 +309,14 @@ export interface UndoResult {
  * (`not_classmoji_mode`), for a user with no pairing there (`not_paired`:
  * any id not paired here, whether or not it names an account), for a
  * launch-only account paired there (`launch_only`); with `remove`, for a user
- * who is not a STUDENT there (`not_a_student`), before anything changes.
+ * who is not a STUDENT there (`not_a_student`) or whose STUDENT row is the
+ * OWNER's student view (`not_removable`, `studentRemovalKind`), before
+ * anything changes.
  *
  * `remove: true` ("Undo and remove") also writes the removal block in the
  * same transaction, after the pairing is cleared (so it names the user and no
- * key), records it, and starts the `remove_user_from_organization` run with
+ * key; for a member of the teaching team it waits on their staff role, which
+ * stays), records it, and starts the `remove_user_from_organization` run with
  * the payload a roster removal builds (the same idempotency key as MCP
  * `roster_remove_student`, so a retry does not start a second run), once and
  * within the roster removal's budget. The run records the removal itself;
@@ -293,17 +351,24 @@ export async function undoPairing({
     : null;
   if (remove && !membership) refuse('not_a_student');
 
-  const { unpaired, blockRows } = await prisma.$transaction(async tx => {
-    const unpaired = await unpairInTx(tx, classroomId, userId);
+  const { unpaired, blockRows, staff } = await prisma.$transaction(async tx => {
+    const unpaired = await unpairInTx(tx, classroomId, userId, undefined, {
+      clearKeyBlocks: true,
+    });
     if (!unpaired) return refuse('not_paired');
+    // The block write refuses the OWNER's student view (the rule every
+    // student removal reads), and the unpairing rolls back with it.
     const block = remove
       ? await writeBlockForRemoval(tx, {
           classroomId,
           userId,
           writtenBy: actor?.userId ?? null,
+        }).catch(error => {
+          if (error instanceof StudentRemovalRefusal) refuse('not_removable');
+          throw error;
         })
       : null;
-    return { unpaired, blockRows: block?.written ?? 0 };
+    return { unpaired, blockRows: block?.written ?? 0, staff: block?.staff ?? false };
   });
 
   let audit = await recordForActor(actor, {
@@ -314,7 +379,14 @@ export async function undoPairing({
     data: auditData(unpaired, { user_id: userId, removed: remove }),
   });
   if (!remove || !membership) {
-    return { keys: unpaired.keys, endedSessions: unpaired.endedSessions, removal: null, audit };
+    return {
+      keys: unpaired.keys,
+      endedSessions: unpaired.endedSessions,
+      removal: null,
+      blocked: false,
+      staff: false,
+      audit,
+    };
   }
   // The block is on record before the run is asked for, as a roster removal's.
   audit = addServiceAudit(
@@ -346,7 +418,14 @@ export async function undoPairing({
     reportError(error, { surface: 'lti.pairing.removal', tags: { user_id: userId } });
     if (error instanceof RemovalTriggerTimeout) removal = { error: 'timed_out' };
   }
-  return { keys: unpaired.keys, endedSessions: unpaired.endedSessions, removal, audit };
+  return {
+    keys: unpaired.keys,
+    endedSessions: unpaired.endedSessions,
+    removal,
+    blocked: true,
+    staff,
+    audit,
+  };
 }
 
 /**
@@ -394,11 +473,18 @@ async function removalPayload({
  * Account for that key (every one of theirs without a key), inside the
  * caller's transaction. `not_paired` when there was nothing to end.
  */
-async function unpairEverywhereInTx(tx: Tx, userId: string, userKey: string | null) {
+async function unpairEverywhereInTx(
+  tx: Tx,
+  userId: string,
+  userKey: string | null,
+  clearKeyBlocks: boolean
+) {
   const classroomIds = await classmojiClassroomsPairing(tx, userId, userKey);
   const unpaired: Unpaired[] = [];
   for (const classroomId of classroomIds) {
-    const one = await unpairInTx(tx, classroomId, userId, userKey ?? undefined);
+    const one = await unpairInTx(tx, classroomId, userId, userKey ?? undefined, {
+      clearKeyBlocks,
+    });
     if (one) unpaired.push(one);
   }
   const linkedAccounts = await deleteLinkedAccount(tx, userId, userKey);
@@ -423,7 +509,7 @@ export async function undoPairingEverywhere({
   const prisma = getPrisma();
   await assertRegularAccount(prisma, userId);
   return prisma.$transaction(async tx => {
-    const { unpaired, linkedAccounts } = await unpairEverywhereInTx(tx, userId, null);
+    const { unpaired, linkedAccounts } = await unpairEverywhereInTx(tx, userId, null, true);
     const endedSessions = unpaired.reduce((sum, one) => sum + one.endedSessions, 0);
     const row: PlatformAuditRow = {
       actor_id: adminId,
@@ -435,6 +521,7 @@ export async function undoPairingEverywhere({
         classroom_ids: unpaired.map(one => one.classroomId),
         ended_sessions: endedSessions,
         linked_accounts: linkedAccounts,
+        key_blocks_cleared: unpaired.reduce((sum, one) => sum + (one.keyBlocksCleared ?? 0), 0),
       },
     };
     await tx.platformAuditLog.create({ data: row });
@@ -588,7 +675,7 @@ export async function reportEverywhere({
   const prisma = getPrisma();
   await assertRegularAccount(prisma, userId);
   const { unpaired, linkedAccounts } = await prisma.$transaction(tx =>
-    unpairEverywhereInTx(tx, userId, userKey)
+    unpairEverywhereInTx(tx, userId, userKey, false)
   );
 
   const roles = await rolesIn(
@@ -751,16 +838,18 @@ export async function linkedKeyOf(userId: string, accountId: string): Promise<st
 
 /**
  * How a launch session's account is shown to the learner in the launch's
- * chrome (the account menu, the header of a framed launch): whether an LMS
- * launch made it (`launchOnly`: such an account has nothing to report), and
- * for a regular account its masked form (`maskAccount`), never its address.
+ * chrome (the account menu, the header of a framed launch, a deck's account
+ * line): the user's name, whether an LMS launch made it (`launchOnly`: such
+ * an account has nothing to report), and for a regular account its masked
+ * form (`maskAccount`), never its address.
  */
 export async function launchAccountView(
   userId: string
-): Promise<{ launchOnly: boolean; masked: string | null }> {
+): Promise<{ name: string | null; launchOnly: boolean; masked: string | null }> {
   const user = await getPrisma().user.findUnique({
     where: { id: userId },
     select: {
+      name: true,
       email: true,
       lti_created_at: true,
       accounts: {
@@ -769,8 +858,10 @@ export async function launchAccountView(
       },
     },
   });
-  if (!user || user.lti_created_at) return { launchOnly: true, masked: null };
+  if (!user) return { name: null, launchOnly: true, masked: null };
+  if (user.lti_created_at) return { name: user.name, launchOnly: true, masked: null };
   return {
+    name: user.name,
     launchOnly: false,
     masked: maskAccount({ login: maskLogin(user.accounts), email: user.email }),
   };

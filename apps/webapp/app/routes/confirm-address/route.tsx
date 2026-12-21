@@ -15,9 +15,10 @@ import type { Route } from './+types/route';
  * It needs no session: the person may be unable to sign in, and any browser,
  * signed in as anyone or not, works the same. Opening the page changes
  * nothing (a mail scanner that fetches the link confirms nothing): the page
- * asks the server what the link is for (`describe`: only a wrong link counts a try) and
- * shows the new address with a Confirm button; only Confirm (`confirm`, a
- * POST) changes the address. Both count toward the per-IP try ceiling.
+ * asks the server what the link is for (`describe`) and shows the new
+ * address with a Confirm button; only Confirm (`confirm`, a POST) changes the
+ * address. Every `describe` and `confirm`, right link or wrong, counts
+ * toward the per-IP try ceiling.
  */
 
 export const headers = () => ({

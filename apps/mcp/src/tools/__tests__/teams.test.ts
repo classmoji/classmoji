@@ -857,6 +857,52 @@ describe('team_members_add', () => {
       for (const mock of teamAdminMocks()) expect(mock).not.toHaveBeenCalled();
     });
 
+    it('counts a member named by id and by login once toward the 100', async () => {
+      const id = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+      mocks.findMembershipsByClassroomId.mockResolvedValue(
+        Array.from({ length: 101 }, (_, i) => ({
+          role: 'STUDENT',
+          user_id: id(i),
+          user: { id: id(i), login: `m${i}` },
+        }))
+      );
+      mocks.addTeamMembers.mockResolvedValue({
+        audit: WRITTEN,
+        succeeded: [],
+        failed: [],
+        noGitAccountUserIds: [],
+      });
+      const ids = Array.from({ length: 60 }, (_, i) => id(i));
+      // The same 60 people by login (one as '@M0'), plus 40 others: 100 in all.
+      const logins = [
+        '@M0',
+        ...Array.from({ length: 59 }, (_, i) => `m${i + 1}`),
+        ...Array.from({ length: 40 }, (_, i) => `m${i + 60}`),
+      ];
+      await teamMembersAddTool.handler(
+        { classroom: 'org/w26', team: 'team-rocket', logins, user_ids: ids },
+        CTX
+      );
+      expect(mocks.addTeamMembers).toHaveBeenCalledWith(
+        expect.objectContaining({ logins: logins.slice(60), userIds: ids })
+      );
+
+      // One more person past the 100 is refused, before any service call.
+      mocks.addTeamMembers.mockClear();
+      await expect(
+        teamMembersAddTool.handler(
+          {
+            classroom: 'org/w26',
+            team: 'team-rocket',
+            logins: [...logins.slice(60), 'm100'],
+            user_ids: ids,
+          },
+          CTX
+        )
+      ).rejects.toMatchObject({ kind: 'invalid_params' });
+      expect(mocks.addTeamMembers).not.toHaveBeenCalled();
+    });
+
     it('takes only uuid ids in the schema', () => {
       const userIds = teamMembersAddTool.inputSchema.user_ids;
       expect(userIds.safeParse(['not-a-uuid']).success).toBe(false);

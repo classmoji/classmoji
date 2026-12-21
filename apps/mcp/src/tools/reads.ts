@@ -187,7 +187,8 @@ export const getRosterTool = mirrorResourceTool({
     "the answer's next_cursor as `cursor` for the next page (null on the last). count is the " +
     'total. OWNER additionally sees contact fields (email, school_id), lms_linked (an LMS ' +
     'link lti_pairing_undo can undo) and, on the first page, removed_students (user_id, name, ' +
-    'removed_at, still_enrolled: students whose removal blocks their LMS launches here; ' +
+    'removed_at, still_enrolled, on_teaching_team: students whose removal stops them joining ' +
+    'again, by LMS launch or the class invite link, once they hold no staff role here; ' +
     'roster_block_lift lets one back in). ' +
     'OWNER and TEACHER also see each letter_grade override and ' +
     'comment, the private staff note (set with student_grade_update); assistants see identity + ' +

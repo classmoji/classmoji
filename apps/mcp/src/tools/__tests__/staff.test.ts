@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   settleUngradedSlots: vi.fn(),
   previewLeftoverSlots: vi.fn(),
   countStrandedSlots: vi.fn(),
+  staffRemovalAppliesBlock: vi.fn(),
 }));
 
 vi.mock('@classmoji/services', () => {
@@ -67,6 +68,9 @@ vi.mock('@classmoji/services', () => {
               '@classmoji/services/staff-audit'
             )
             .then(m => m.recordLeftoverSettledWith(r => mocks.auditCreate(r), actor, record)),
+      },
+      ltiBlock: {
+        staffRemovalAppliesBlock: (...a: unknown[]) => mocks.staffRemovalAppliesBlock(...a),
       },
       audit: {
         create: (...a: unknown[]) => mocks.auditCreate(...a),
@@ -138,6 +142,7 @@ function auditRow() {
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
   mocks.auditCreate.mockResolvedValue(undefined);
+  mocks.staffRemovalAppliesBlock.mockResolvedValue(null);
 });
 
 describe('staff_add', () => {
@@ -570,6 +575,42 @@ describe('staff_remove', () => {
         },
       ],
     ]);
+  });
+
+  it('says when the role was the last one holding off their removal as a student', async () => {
+    mocks.removeStaff.mockResolvedValue({
+      userId: 'ta-1',
+      login: 'ta-ann',
+      role: 'ASSISTANT',
+      runId: 'run-1',
+    });
+    mocks.staffRemovalAppliesBlock.mockResolvedValue('applies');
+
+    const payload = parse(await staffRemoveTool.handler(ARGS, CTX));
+    expect(payload).toMatchObject({ success: true, launch_block_applies: true });
+    expect(payload).not.toHaveProperty('still_enrolled');
+    expect(payload.message).toContain('removed as a student earlier');
+    expect(payload.message).toContain('until you lift the block with roster_block_lift.');
+    // Read for that user and role in this classroom only.
+    expect(mocks.staffRemovalAppliesBlock).toHaveBeenCalledWith({
+      classroomId: 'class-1',
+      userId: 'ta-1',
+      role: 'ASSISTANT',
+    });
+
+    // Their removal as a student never finished: said as such, with still_enrolled.
+    mocks.staffRemovalAppliesBlock.mockResolvedValue('applies_enrolled');
+    const enrolled = parse(await staffRemoveTool.handler(ARGS, CTX));
+    expect(enrolled).toMatchObject({ launch_block_applies: true, still_enrolled: true });
+    expect(enrolled.message).toContain("They're still on the roster as a student");
+    expect(enrolled.message).toContain('roster_remove_student');
+    expect(enrolled.message).not.toContain('removed as a student earlier');
+
+    // A failed read leaves the note out; the removal is still answered.
+    mocks.staffRemovalAppliesBlock.mockRejectedValue(new Error('db down'));
+    const quiet = parse(await staffRemoveTool.handler(ARGS, CTX));
+    expect(quiet).toMatchObject({ success: true, queued: true });
+    expect(quiet).not.toHaveProperty('launch_block_applies');
   });
 
   it.each(['ASSISTANT', 'TEACHER', 'OWNER'] as const)(

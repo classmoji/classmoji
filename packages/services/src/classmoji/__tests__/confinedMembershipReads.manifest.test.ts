@@ -212,6 +212,7 @@ const STAFF_ONLY: Record<string, Entry> = {
   'apps/webapp/app/routes/admin.$class.students.add/route.tsx': 'requireClassroomAdmin',
   'apps/webapp/app/routes/admin.$class.students_.$login/route.tsx': 'requireClassroomStaff',
   'apps/webapp/app/routes/admin.$class.submissions.$id/route.tsx': 'requireClassroomTeachingTeam',
+  'apps/webapp/app/routes/admin.$class.teams.$slug.edit/action.ts': 'requireClassroomAdmin',
   'apps/webapp/app/routes/admin.$class.teams.$slug.edit/route.tsx': 'requireClassroomAdmin',
   'apps/webapp/app/routes/admin.$class.tokens/route.tsx': 'requireClassroomAdmin',
   'apps/webapp/app/routes/admin.$class.tokens.new/route.tsx': 'requireClassroomAdmin',
@@ -273,7 +274,7 @@ const SIGNED_OUT_FOR_CONFINED: Record<string, Entry> = {
     'addAuditLog reads the session without allowConfined, and returns before the role read when there is none',
   'apps/webapp/app/utils/studentRouteRedirect.server.ts': 'reads the session without allowConfined',
   'apps/webapp/app/routes/lti.deep-link/gate.server.ts':
-    'the deep linking picker’s gate reads the session without allowConfined; the frame’s finish passes the user the picks row names, whom that same gate admitted with a full session',
+    'the deep linking picker’s gate answers a confined session as signed out (`current.confined`, marked so the picker’s "Sign in" signs it out first); the frame’s finish passes the user the picks row names, whom that same gate admitted with a full session',
   'apps/pages/app/routes/$classroomSlug.$pageId/route.server.ts':
     'the role read is in the save action, after a session read without allowConfined',
   'apps/pages/app/routes/_index/route.tsx': 'reads the session without allowConfined',

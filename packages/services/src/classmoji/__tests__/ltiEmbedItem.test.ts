@@ -62,7 +62,7 @@ describe('resolveEmbedItem', () => {
   it('sends a deck slug to its deck in the session’s classroom', async () => {
     const db = fakeDb();
     expect(await resolveEmbedItem(CONFINED, { page: null, deck: 'week-1' }, asDb(db))).toBe(
-      'https://slides.classmoji.test/slide-x'
+      'https://slides.classmoji.test/slide-x?lti_item=deck'
     );
     expect(db.slide.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -84,9 +84,15 @@ describe('resolveEmbedItem', () => {
 
 describe('isDeckLanding', () => {
   const ID = '3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f';
-  it('takes a deck viewer on the slides app only', () => {
+  // MUTATION: accept a viewer with no launch marker → the bare address passes; this fails.
+  it('takes a deck viewer on the slides app, marked as the launch’s own item, only', () => {
+    expect(deckLandingUrl(ID)).toMatch(/\?lti_item=deck$/);
     expect(isDeckLanding(deckLandingUrl(ID))).toBe(true);
+    const bare = deckLandingUrl(ID).replace(/\?.*$/, '');
     for (const value of [
+      bare,
+      `${bare}?lti_item=page`,
+      `${bare}?lti_item=deck&x=1`,
       `https://slides.classmoji.test/${ID}/present`,
       `https://slides.classmoji.test/${ID}?x=1`,
       `https://slides.classmoji.test/${ID}#x`,

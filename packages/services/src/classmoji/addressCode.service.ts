@@ -220,6 +220,14 @@ async function bump(limit: Limit, key: string, now = new Date()): Promise<number
   return Number(rows[0]?.count ?? 0);
 }
 
+/** Takes back one count `bump` made in the window of `now` (never below zero). */
+async function unbump(limit: Limit, key: string, now: Date): Promise<void> {
+  await getPrisma().$executeRaw`
+    UPDATE address_code_counters SET count = count - 1
+    WHERE kind = ${limit.kind} AND key = ${keyedHex(parts(limit.kind, key))}
+      AND window_start = ${sqlTime(windowStart(limit, now))} AND count > 0`;
+}
+
 /** The count in `limit`'s current window for `key`, without counting. */
 async function countIn(limit: Limit, key: string, now = new Date()): Promise<number> {
   const row = await getPrisma().addressCodeCounter.findUnique({
@@ -380,7 +388,7 @@ export async function sendAddressCode(
   const code = newAddressCode();
   const identifier = identifierFor(t.purpose, t.userId, t.address, t.newAddress);
   const prisma = getPrisma();
-  await prisma.$transaction([
+  const [, created] = await prisma.$transaction([
     prisma.verification.deleteMany({ where: { identifier } }),
     prisma.verification.create({
       data: {
@@ -388,13 +396,23 @@ export async function sendAddressCode(
         value: codeValue(t, code),
         expires_at: new Date(now.getTime() + ADDRESS_CODE_TTL_MS),
       },
+      select: { id: true },
     }),
   ]);
   const email = addressCodeEmail(t.purpose, code, {
     newAddress: t.newAddress || undefined,
     classroomName: target.classroomName,
   });
-  await tasks.trigger('send_email', { to: t.address, subject: email.subject, html: email.html });
+  try {
+    await tasks.trigger('send_email', { to: t.address, subject: email.subject, html: email.html });
+  } catch (error) {
+    // The code never left: its row goes, and the two sends it counted are
+    // taken back, so no code remains that nobody received.
+    await prisma.verification.deleteMany({ where: { id: created.id } });
+    await unbump(sendsPerAddress, parts(t.purpose, t.address), now);
+    await unbump(sendsPerUser, t.userId, now);
+    throw error;
+  }
   return { sent: true };
 }
 
@@ -619,14 +637,24 @@ export async function describeSupportChange({
   return matched ? { ok: true, newAddress: row.newAddress } : { ok: false, reason: 'invalid' };
 }
 
-/** Thrown inside the confirm transaction to roll it back when the address was taken meanwhile. */
-class AddressTakenDuringConfirm extends Error {}
+/**
+ * Thrown inside the confirm transaction to roll it back on a refusal the
+ * re-check finds, or on the address taken meanwhile (the write's unique index).
+ */
+class SupportConfirmRefused extends Error {
+  readonly reason: 'launch_only' | 'staff_powers' | 'address_taken' | 'invalid';
+  constructor(reason: SupportConfirmRefused['reason']) {
+    super(reason);
+    this.reason = reason;
+  }
+}
 
 /**
  * Confirms the link: in ONE transaction, uses the link (a wrong or dead one
  * answers `invalid` and changes nothing), checks every refusal again (staff
  * powers gained, a launch-only account, the address taken by another account
- * since the send: answered, the link spent, the account unchanged), stores
+ * since the send: answered with the transaction rolled back, so the link is
+ * not spent and the account is unchanged), stores
  * the new address verified, deletes the user's other pending address codes
  * and links, and writes the user's own `platform_audit_logs` row
  * (`address.support_change.confirm`, ids only): no row, no change.
@@ -662,12 +690,15 @@ export async function confirmSupportChange({
       );
       if (!matched) return { ok: false, reason: 'invalid' } as const;
 
+      // A refusal the re-check finds rolls the transaction back, as a taken
+      // address found by the write does: the link is not spent, and nothing
+      // changes.
       const refusal = await supportChangeRefusal({ userId, newAddress: row.newAddress }, tx);
       if (refusal === 'launch_only' || refusal === 'staff_powers' || refusal === 'address_taken') {
-        return { ok: false, reason: refusal } as const;
+        throw new SupportConfirmRefused(refusal);
       }
       if (refusal === 'not_found' || refusal === 'invalid_address') {
-        return { ok: false, reason: 'invalid' } as const;
+        throw new SupportConfirmRefused('invalid');
       }
       const before = await tx.user.findUnique({ where: { id: userId }, select: { email: true } });
       if (refusal !== 'same_address') {
@@ -678,7 +709,7 @@ export async function confirmSupportChange({
           });
         } catch (error) {
           if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-            throw new AddressTakenDuringConfirm();
+            throw new SupportConfirmRefused('address_taken');
           }
           throw error;
         }
@@ -697,7 +728,7 @@ export async function confirmSupportChange({
       return { ok: true, newAddress: row.newAddress, oldAddress: before?.email ?? null } as const;
     });
   } catch (error) {
-    if (error instanceof AddressTakenDuringConfirm) return { ok: false, reason: 'address_taken' };
+    if (error instanceof SupportConfirmRefused) return { ok: false, reason: error.reason };
     throw error;
   }
   if (!outcome.ok) return outcome;

@@ -13,6 +13,7 @@ import * as ltiLaunch from '@classmoji/services/lti-launch';
 import * as ltiDeepLink from '@classmoji/services/lti-deep-link';
 import type { Route } from './+types/route';
 import { DEEP_LINK_REFUSAL_TEXT, deepLinkGate } from './gate.server';
+import { SignOutThenSignIn } from './SignOutThenSignIn';
 
 /**
  * GET /lti/deep-link?state= — an instructor adding Classmoji items to their
@@ -26,9 +27,14 @@ import { DEEP_LINK_REFUSAL_TEXT, deepLinkGate } from './gate.server';
  * in a class open to their changes, gets the list (`deepLinkGate`); anyone
  * else is told why. A signed-out visitor is asked to sign in and comes back
  * here: the state id waits in a cookie (`pickerStateCookie`), so the sign-in's
- * return address is the bare picker. Both roles may see drafts, so drafts are
- * listed, marked.
+ * return address is the bare picker. A learner's launch session in this
+ * browser counts as signed out here; the sign-in page would send it to that
+ * learner's class, so its "Sign in" signs that session out first. Both roles
+ * may see drafts, so drafts are listed, marked.
  */
+
+/** The sign-in page, coming back to the bare picker. */
+const SIGN_IN_HREF = `/?redirect=${encodeURIComponent('/lti/deep-link')}`;
 
 export const headers = ({ loaderHeaders }: Route.HeadersArgs) => {
   const out = new Headers({
@@ -63,7 +69,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
   const gate = await deepLinkGate(request, state.classroomId);
   if (!gate.ok && gate.reason === 'signed_out') {
     return withHeaders(
-      { view: 'signed_out' as const, course },
+      { view: 'signed_out' as const, course, confined: gate.confined },
       { headers: { 'Set-Cookie': pickerStateCookie(stateId) } }
     );
   }
@@ -89,6 +95,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
       multiple: state.claims.acceptMultiple,
       framed: Boolean(state.frameStateId),
       items,
+      listMax: ltiDeepLink.DEEP_LINK_LIST_MAX,
     },
     { headers }
   );
@@ -150,12 +157,13 @@ const DeepLink = () => {
         </p>
         {data.view === 'signed_out' ? (
           <div className="mt-6">
-            <a
-              href={`/?redirect=${encodeURIComponent('/lti/deep-link')}`}
-              className="btn btn-primary w-full justify-center"
-            >
-              Sign in to Classmoji
-            </a>
+            {data.confined ? (
+              <SignOutThenSignIn href={SIGN_IN_HREF} />
+            ) : (
+              <a href={SIGN_IN_HREF} className="btn btn-primary w-full justify-center">
+                Sign in to Classmoji
+              </a>
+            )}
           </div>
         ) : data.view === 'refused' ? (
           <p className="mt-6 text-center text-sm text-ink-2" role="status">
@@ -175,27 +183,33 @@ const DeepLink = () => {
                 {data.error}
               </p>
             ) : null}
-            {SECTIONS.map(([heading, name, key]) => [heading, name, data.items[key]] as const).map(
-              ([heading, name, list]) =>
-                list.length === 0 ? null : (
-                  <fieldset key={name} className="mb-4">
-                    <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-3">
-                      {heading}
-                    </legend>
-                    <div className="max-h-56 overflow-y-auto">
-                      {list.map(item => (
-                        <Item
-                          key={item.id}
-                          name={name}
-                          item={item}
-                          multiple={data.multiple}
-                          checked={picked.has(`${name}:${item.id}`)}
-                          onChange={on => toggle(`${name}:${item.id}`, on, data.multiple)}
-                        />
-                      ))}
-                    </div>
-                  </fieldset>
-                )
+            {SECTIONS.map(
+              ([heading, name, key]) => [heading, name, key, data.items[key]] as const
+            ).map(([heading, name, key, list]) =>
+              list.length === 0 ? null : (
+                <fieldset key={name} className="mb-4">
+                  <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-3">
+                    {heading}
+                  </legend>
+                  <div className="max-h-56 overflow-y-auto">
+                    {list.map(item => (
+                      <Item
+                        key={item.id}
+                        name={name}
+                        item={item}
+                        multiple={data.multiple}
+                        checked={picked.has(`${name}:${item.id}`)}
+                        onChange={on => toggle(`${name}:${item.id}`, on, data.multiple)}
+                      />
+                    ))}
+                  </div>
+                  {data.items.capped.includes(key) ? (
+                    <p data-list-capped className="mt-1 text-xs text-ink-3">
+                      Showing the first {data.listMax} {heading.toLowerCase()}, by title.
+                    </p>
+                  ) : null}
+                </fieldset>
+              )
             )}
             <p className="mb-4 text-xs text-ink-3">
               A draft opens for learners once it&rsquo;s published.

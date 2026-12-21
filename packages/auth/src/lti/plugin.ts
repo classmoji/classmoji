@@ -27,15 +27,29 @@ import { generateId } from 'better-auth';
 import * as z from 'zod';
 import getPrisma from '@classmoji/database';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
-import type { LaunchClaims } from '@classmoji/services/lti-claims';
+import { launchClaimsFresh, type LaunchClaims } from '@classmoji/services/lti-claims';
 import { findClassroomRole } from '../classroomRole.ts';
 import { clientIp } from '../clientIp.ts';
 import { recordMemberOrNonMemberRefusal, type WebRefusalReason } from '../refusalAudit.ts';
 import { isSafeRelativePath } from '../siteReturnToken.ts';
 import * as ltiLink from '@classmoji/services/lti-link';
 import { reportError } from '@classmoji/utils/error-report';
-import { requestViewingAs } from './confinedHooks.ts';
-import { openInNewTab } from './handoff.ts';
+import {
+  studentViewCauseOf,
+  withStudentViewNote,
+  type StudentViewCause,
+} from '@classmoji/utils/lti-notices';
+import {
+  appendSetCookies,
+  frameSessionSetCookies,
+  liveFrameSession,
+  readsFrameCookie,
+  requestConfinedTokens,
+  requestSessionTokens,
+  requestViewingAs,
+} from './confinedHooks.ts';
+import { noticePage } from './framePages.ts';
+import { frameCheck, openInNewTab, verifiedLaunchFrameOrigins } from './handoff.ts';
 import {
   isFramedRequest,
   LTI_TICKET_COOKIE_TTL_S,
@@ -45,30 +59,33 @@ import {
   LTI_LINK_COOKIE_TTL_S,
   linkCookieAttributes,
   linkCookieName,
+  launchSessionCookieAttributes,
 } from './cookies.ts';
+export { launchSessionCookieAttributes } from './cookies.ts';
 
-export const LTI_CONTINUE_PATH = '/lti/continue';
-export const LTI_CONTINUE_AS_PATH = '/lti/continue-as';
-export const LTI_BIND_PATH = '/lti/bind';
-/** Where a signed-out staff launch comes back to after sign-in. */
-export const LTI_STAFF_LANDING_PATH = '/lti/staff-landing';
-export const LTI_LINK_SEND_PATH = '/lti/link/code/send';
-export const LTI_LINK_VERIFY_PATH = '/lti/link/code/verify';
-export const LTI_LINK_CONFIRM_PATH = '/lti/link/confirm';
-export const LTI_JOIN_PATH = '/lti/join';
-/**
- * The LTI endpoints: a confined session, and a link session, may reach them
- * (BEFORE_HOOK_RULES); each checks the session it takes itself.
- */
-export const LTI_ENDPOINT_PATHS: ReadonlySet<string> = new Set([
-  LTI_CONTINUE_PATH,
-  LTI_CONTINUE_AS_PATH,
+// The endpoint paths live in ./paths.ts, which the confined-session hooks
+// import too (never this module, which imports them).
+import {
   LTI_BIND_PATH,
+  LTI_CONTINUE_AS_PATH,
+  LTI_CONTINUE_PATH,
+  LTI_JOIN_PATH,
+  LTI_LINK_CONFIRM_PATH,
   LTI_LINK_SEND_PATH,
   LTI_LINK_VERIFY_PATH,
-  LTI_LINK_CONFIRM_PATH,
+  LTI_STAFF_LANDING_PATH,
+} from './paths.ts';
+export {
+  LTI_BIND_PATH,
+  LTI_CONTINUE_AS_PATH,
+  LTI_CONTINUE_PATH,
+  LTI_ENDPOINT_PATHS,
   LTI_JOIN_PATH,
-]);
+  LTI_LINK_CONFIRM_PATH,
+  LTI_LINK_SEND_PATH,
+  LTI_LINK_VERIFY_PATH,
+  LTI_STAFF_LANDING_PATH,
+} from './paths.ts';
 
 /** The webapp's screens these endpoints send the browser to. */
 export const LTI_NOTICE_PATH = '/lti/notice';
@@ -96,19 +113,43 @@ interface BrowserSession {
   viewingAs: boolean;
   /** The platform admin viewing as the user, or null. */
   impersonatedBy: string | null;
+  /** Every live launch session the jar's cookies name, each with its token, in cookie order. */
+  launches: { id: string; token: string }[];
 }
 
-/** The session row the browser's token cookie names (live, unexpired), read from the database. */
+/** Whether the request is read as the LMS frame's session (`readsFrameCookie`). */
+const readsFrame = (ctx: Ctx) =>
+  readsFrameCookie(ctx.headers, ctx.context.authCookies.sessionToken.name);
+
+/**
+ * Whose cookies a request answers to: the frame's (a request inside the LMS
+ * page's frame, or one read as the frame session) or the browser's
+ * first-party ones. Each is read, ended and written only by its own requests.
+ */
+const inFrameJar = (ctx: Ctx) => isFramedRequest(ctx.headers) || readsFrame(ctx);
+
+/**
+ * The browser's session, read from the database: of the live (unexpired)
+ * rows its token cookies name, a full session first, else the first confined
+ * one. A link session left from an earlier link screen is ended (a new launch
+ * ends it) and never returned. Inside the LMS page's frame only the frame
+ * session counts: a first-party cookie sent into the frame belongs to the
+ * browser's own sign-in, which the frame never reads or replaces.
+ */
 async function browserSession(ctx: Ctx): Promise<BrowserSession | null> {
-  const token = await ctx.getSignedCookie(
-    ctx.context.authCookies.sessionToken.name,
-    ctx.context.secret
-  );
-  if (!token) return null;
-  const row = await getPrisma().session.findUnique({
-    where: { token },
+  if (isFramedRequest(ctx.headers) && !readsFrame(ctx)) return null;
+  // The session cookie better-auth reads (its one configured name); a
+  // request read as the frame session carries that session under it
+  // (`frameSessionRule`).
+  const tokens = requestSessionTokens(ctx.headers, ctx.context.secret, {
+    name: ctx.context.authCookies.sessionToken.name,
+  });
+  if (tokens.length === 0) return null;
+  const rows = await getPrisma().session.findMany({
+    where: { token: { in: tokens } },
     select: {
       id: true,
+      token: true,
       user_id: true,
       expires_at: true,
       impersonatedBy: true,
@@ -116,84 +157,100 @@ async function browserSession(ctx: Ctx): Promise<BrowserSession | null> {
       lti_link_nonce: true,
     },
   });
-  if (!row || row.expires_at <= new Date()) return null;
-  // A link session left from an earlier link screen: a new launch ends it.
-  if (row.lti_link_nonce) {
-    await ltiLaunch.endSessionRow(row.id);
-    return null;
+  const now = new Date();
+  const live: typeof rows = [];
+  for (const token of tokens) {
+    const row = rows.find(r => r.token === token);
+    if (!row || row.expires_at <= now) continue;
+    if (row.lti_link_nonce) {
+      await ltiLaunch.endSessionRow(row.id);
+      continue;
+    }
+    live.push(row);
   }
+  const row = live.find(r => r.lti_classroom_id === null) ?? live[0];
+  if (!row) return null;
   return {
     id: row.id,
-    token,
+    token: row.token,
     userId: row.user_id,
     confined: row.lti_classroom_id !== null,
     viewingAs: Boolean(row.impersonatedBy),
     impersonatedBy: row.impersonatedBy ?? null,
+    launches: live
+      .filter(r => r.lti_classroom_id !== null)
+      .map(r => ({ id: r.id, token: r.token })),
   };
 }
 
 /**
- * A launch session's cookie attributes, from better-auth's own (its
- * cross-subdomain Domain kept): no Max-Age, and `SameSite=None` whenever they
- * are Secure, so the session reaches Classmoji framed inside the LMS page. A
- * plain-http local webapp keeps better-auth's Lax: browsers refuse
- * `SameSite=None` without Secure. A launch inside the LMS page's frame
- * (`partitioned`) adds `Partitioned`, so the session lives only under the
- * LMS's site; a new-tab launch's is unpartitioned. Every other session keeps
- * better-auth's attributes as they are.
- */
-export function launchSessionCookieAttributes(
-  attributes: Record<string, unknown>,
-  { partitioned = false }: { partitioned?: boolean } = {}
-): Record<string, unknown> {
-  const { maxAge: _maxAge, partitioned: _partitioned, ...rest } = attributes;
-  if (!rest.secure) return rest;
-  return { ...rest, sameSite: 'none', ...(partitioned ? { partitioned: true } : {}) };
-}
-
-/**
- * Sets a confined session's cookies (`launchSessionCookieAttributes`): the
- * token cookie and `dont_remember`, with better-auth's Domain (so the pages
- * and slides hosts see them), partitioned for a launch inside the LMS page's
- * frame; every `session_data` chunk expired.
+ * Sets a confined session's cookies (`launchSessionCookieAttributes`), with
+ * better-auth's Domain (so the pages and slides hosts see them). Inside the
+ * LMS page's frame (`framed`), the frame session cookie alone, `Partitioned`
+ * when Secure: no first-party session cookie is written. Otherwise the token
+ * cookie and `dont_remember`, and every `session_data` chunk expired.
  */
 export async function setConfinedSessionCookies(
   ctx: Ctx,
   token: string,
-  mode: { partitioned?: boolean } = {}
+  { framed = false }: { framed?: boolean } = {}
 ): Promise<void> {
   const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
+  if (framed) {
+    appendSetCookies(
+      ctx as never,
+      frameSessionSetCookies(ctx.context.authCookies as never, ctx.context.secret, token)
+    );
+    return;
+  }
   await ctx.setSignedCookie(
     sessionToken.name,
     token,
     ctx.context.secret,
-    launchSessionCookieAttributes(sessionToken.attributes as Record<string, unknown>, mode) as never
+    launchSessionCookieAttributes(sessionToken.attributes as Record<string, unknown>) as never
   );
   await ctx.setSignedCookie(
     dontRememberToken.name,
     'true',
     ctx.context.secret,
-    launchSessionCookieAttributes(
-      dontRememberToken.attributes as Record<string, unknown>,
-      mode
-    ) as never
+    launchSessionCookieAttributes(dontRememberToken.attributes as Record<string, unknown>) as never
   );
   expireCookie(ctx, sessionData);
   const store = createSessionStore(sessionData.name, sessionData.attributes, ctx);
   store.setCookies(store.clean());
 }
 
-/** Signs the browser's session out: its row (through better-auth, so its hooks run) and its cookies. */
+/**
+ * Ends every confined session the request's own jar carries (`inFrameJar`:
+ * the live launch session the frame cookie names inside the LMS page's frame,
+ * else the first-party token cookies under either name), but the one whose
+ * token is `keep`, through `endLaunchSessions` (each row deleted and its
+ * user's session epoch moved). The other jar's sessions are never ended here.
+ */
+async function endRequestConfinedSessions(ctx: Ctx, { keep }: { keep?: string } = {}) {
+  if (inFrameJar(ctx)) {
+    const { authCookies, secret } = ctx.context;
+    const live = await liveFrameSession(ctx.headers, authCookies.sessionToken.name, secret);
+    if (live && live.token !== keep) await ltiLaunch.endSessionByToken(live.token);
+    return;
+  }
+  for (const token of await requestConfinedTokens(ctx.headers, ctx.context.secret)) {
+    if (token !== keep) await ltiLaunch.endSessionByToken(token);
+  }
+}
+
+/**
+ * Signs the browser out: its full session through better-auth (so its hooks
+ * run), every confined session it carries (`endRequestConfinedSessions`) but
+ * `keep`, and, with `clearCookies`, its session cookies.
+ */
 async function endBrowserSession(
   ctx: Ctx,
-  session: BrowserSession,
-  { clearCookies }: { clearCookies: boolean }
+  session: BrowserSession | null,
+  { clearCookies, keep }: { clearCookies: boolean; keep?: string }
 ) {
-  // A confined session ends as every launch session does (`endLaunchSessions`:
-  // its row deleted and its user's session epoch moved); any other through
-  // better-auth, so its hooks run.
-  if (session.confined) await ltiLaunch.endSessionByToken(session.token);
-  else await ctx.context.internalAdapter.deleteSession(session.token);
+  if (session && !session.confined) await ctx.context.internalAdapter.deleteSession(session.token);
+  await endRequestConfinedSessions(ctx, { keep });
   if (clearCookies) {
     const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
     expireCookie(ctx, sessionToken);
@@ -203,14 +260,19 @@ async function endBrowserSession(
 }
 
 /**
- * Ends the session the browser holds before a new one replaces it (its
- * cookies are overwritten next). A failure is reported and the open goes on.
+ * Ends the sessions the browser holds before a new one replaces them (its
+ * cookies are overwritten next), all but the launch session `keep` names (a
+ * refreshed one). A failure is reported and the open goes on.
  */
-async function endReplacedSession(ctx: Ctx, session: BrowserSession) {
-  await endBrowserSession(ctx, session, { clearCookies: false }).catch(error =>
+async function endReplacedSession(
+  ctx: Ctx,
+  session: BrowserSession | null,
+  { keep }: { keep?: string } = {}
+) {
+  await endBrowserSession(ctx, session, { clearCookies: false, keep }).catch(error =>
     reportError(error, {
       surface: 'lti.session_end',
-      tags: { session_id: session.id, confined: session.confined },
+      tags: { session_id: session?.id, confined: session?.confined },
     })
   );
 }
@@ -301,6 +363,21 @@ const landingAllowed = (path: string) =>
   isSafeRelativePath(path, 2048) || ltiLaunch.isDeckLanding(path);
 
 /**
+ * A notice for a launch inside the LMS page's frame: the notice page, framed
+ * by the verified launch's platform (`verifiedLaunchFrameOrigins`). With no
+ * origin to frame it, the notice screen, which no frame shows.
+ */
+async function noticeInFrame(
+  ctx: Ctx,
+  reason: ltiLaunch.NoticeReason,
+  claims: LaunchClaims
+): Promise<Response> {
+  const frameSources = await verifiedLaunchFrameOrigins(claims);
+  if (frameSources.length === 0) throw ctx.redirect(notice(reason));
+  return noticePage({ reason, frameSources });
+}
+
+/**
  * Opens a learner launch: enrols them and replaces any session the browser
  * holds with a confined one (`openLaunch`), then sends the browser to the item.
  * In a Classmoji-accounts classroom a full session the browser already holds
@@ -311,9 +388,30 @@ async function openForBrowser(
   claims: LaunchClaims,
   outcome: { linkId: string; test: boolean },
   current: BrowserSession | null,
-  extra: { joined?: boolean; partitioned?: boolean } = {}
+  extra: { joined?: boolean; expectUser?: string; framed?: boolean } = {}
 ): Promise<string> {
+  const opened = await openLaunchForBrowser(ctx, claims, outcome, current, extra);
+  return 'notice' in opened ? notice(opened.notice) : opened.path;
+}
+
+/**
+ * `openForBrowser`'s open: the item's path and the launch session it opened
+ * (null when the browser's own full session is kept), or the notice of a
+ * refusal.
+ */
+async function openLaunchForBrowser(
+  ctx: Ctx,
+  claims: LaunchClaims,
+  outcome: { linkId: string; test: boolean },
+  current: BrowserSession | null,
+  extra: { joined?: boolean; expectUser?: string; framed?: boolean; refresh?: boolean }
+): Promise<{ path: string; sessionId: string | null } | { notice: ltiLaunch.NoticeReason }> {
   const token = generateId(32);
+  // A launch (`refresh`) may refresh one of the launch sessions the jar holds
+  // (a jar with a full session has it replaced): the learner's own of this
+  // course link, wherever it sits in the jar.
+  const ownLaunches =
+    extra.refresh && current?.confined && !current.viewingAs ? current.launches : [];
   const opened = await ltiLaunch.openLaunch(claims, {
     linkId: outcome.linkId,
     test: outcome.test,
@@ -321,19 +419,32 @@ async function openForBrowser(
     ip: ctx.headers ? clientIp(ctx.headers) : null,
     userAgent: ctx.headers?.get('user-agent') ?? null,
     joined: extra.joined,
+    expectUser: extra.expectUser,
     keepSessionOf: fullSessionUser(current),
+    refreshSessions: ownLaunches,
   });
   if ('refused' in opened) {
     console.info(`[lti] open refused: ${opened.refused}`);
-    return notice(noticeOfRefusal(opened.refused));
+    return { notice: noticeOfRefusal(opened.refused) };
   }
   const path = landingAllowed(opened.path) ? opened.path : '/';
-  if (opened.sessionId === null) return path;
-  // Replaces the browser's session (a launch session through
-  // `endLaunchSessions`).
-  if (current) await endReplacedSession(ctx, current);
-  await setConfinedSessionCookies(ctx, token, { partitioned: extra.partitioned });
-  return path;
+  if (opened.sessionId === null) return { path, sessionId: null };
+  const refreshed = opened.refreshed
+    ? ownLaunches.find(launch => launch.id === opened.sessionId)
+    : undefined;
+  if (refreshed) {
+    // The same learner's launch session of this course link, refreshed under
+    // the new token: every other launch session the jar carries ends, and
+    // its cookie is set to the new token.
+    await endReplacedSession(ctx, null, { keep: refreshed.token });
+    await setConfinedSessionCookies(ctx, token, { framed: extra.framed });
+    return { path, sessionId: opened.sessionId };
+  }
+  // Replaces the sessions of the request's own jar: its full one, and every
+  // launch session it carries (each through `endLaunchSessions`).
+  await endReplacedSession(ctx, current);
+  await setConfinedSessionCookies(ctx, token, { framed: extra.framed });
+  return { path, sessionId: opened.sessionId };
 }
 
 /** The staff landing state: what the launch named, read again once the role is known. */
@@ -343,6 +454,30 @@ interface StaffLandingState extends Record<string, unknown> {
   custom: LaunchClaims['custom'];
   /** The linked account the launch names (Classmoji accounts): only its sign-in lands. */
   userId: string | null;
+  /**
+   * A linked account with staff powers (Classmoji accounts): what its Join
+   * screen needs when it holds no role in the classroom (`linkedStaffLanding`).
+   */
+  linked?: LinkedLanding;
+}
+
+/** What a staff-powered linked account's Join screen needs: the launch, its LMS address left out. */
+interface LinkedLanding extends Record<string, unknown> {
+  linkId: string;
+  claims: LaunchClaims;
+  /** The key pairs with the account in this classroom already. */
+  paired: boolean;
+}
+
+/** The browser's ticket cookie binding, set first when it holds none (the link screen outlives it). */
+function bindingOrNew(ctx: Ctx): string {
+  let binding = bindingOf(ctx);
+  if (!binding) {
+    binding = ltiLaunch.randomToken(32);
+    // The ticket cookie's own attributes (Lax, no Domain), as the launch sets it.
+    ctx.setCookie(ticketCookieName(), binding, linkCookieAttributes(LTI_TICKET_COOKIE_TTL_S));
+  }
+  return binding;
 }
 
 /**
@@ -353,12 +488,7 @@ interface StaffLandingState extends Record<string, unknown> {
  * outlives it) gets a new binding.
  */
 async function staffSignIn(ctx: Ctx, landing: StaffLandingState): Promise<string> {
-  let binding = bindingOf(ctx);
-  if (!binding) {
-    binding = ltiLaunch.randomToken(32);
-    // The ticket cookie's own attributes (Lax, no Domain), as the launch sets it.
-    ctx.setCookie(ticketCookieName(), binding, linkCookieAttributes(LTI_TICKET_COOKIE_TTL_S));
-  }
+  const binding = bindingOrNew(ctx);
   const state = await ltiLaunch.storeState(
     'staff-landing',
     landing,
@@ -383,6 +513,38 @@ async function staffLanding(
     : null;
   const path = await ltiLaunch.staffLaunchPath(link, claims, { role });
   return landingAllowed(path) ? path : `/student/${encodeURIComponent(link.classroomSlug)}`;
+}
+
+/**
+ * Where a linked account with staff powers lands (Classmoji accounts), signed
+ * in to its own full session: holding no role in the classroom, the Join
+ * screen, which enrols it as a STUDENT the way a learner's Join does and then
+ * lands it in that role (a class that takes no newcomers: the notice); else
+ * as its role there (`staffLanding`). Never a launch session.
+ */
+async function linkedStaffLanding(
+  ctx: Ctx,
+  link: { classroomId: string; classroomSlug: string },
+  linked: LinkedLanding,
+  userId: string
+): Promise<string> {
+  // No new state from claims past their age (`launchClaimsFresh`).
+  if (!launchClaimsFresh(linked.claims)) return notice('expired');
+  const offer = await ltiLaunch.staffJoinOffer(link.classroomId, userId);
+  if (offer === 'closed') return notice('class_not_open');
+  if (offer === null) return staffLanding(link, linked.claims, userId);
+  const state = await ltiLaunch.storeState(
+    'join',
+    {
+      claims: { ...linked.claims, email: null },
+      linkId: linked.linkId,
+      userId,
+      staff: { paired: linked.paired },
+    } satisfies ltiLink.JoinState,
+    bindingOrNew(ctx),
+    ltiLaunch.STATE_TTL_MS
+  );
+  return `${LTI_JOIN_SCREEN_PATH}?state=${encodeURIComponent(state)}`;
 }
 
 /** Sets (or, with null, clears) the link state's cookie. */
@@ -464,11 +626,10 @@ async function linkOpened(
   ctx: Ctx,
   opened: ltiLaunch.OpenedSession,
   token: string,
-  claims: Pick<LaunchClaims, 'custom'>
+  { claims, linkId }: { claims: LaunchClaims; linkId: string }
 ) {
   setLinkCookie(ctx, null);
-  const current = await browserSession(ctx);
-  if (current) await endReplacedSession(ctx, current);
+  await endReplacedSession(ctx, await browserSession(ctx));
   const { sessionToken, sessionData, dontRememberToken } = ctx.context.authCookies;
   if (opened.staff) {
     expireCookie(ctx, sessionToken);
@@ -479,6 +640,8 @@ async function linkOpened(
       classroomSlug: opened.staff.classroomSlug,
       custom: claims.custom,
       userId: opened.userId,
+      // The confirm paired the key with this account here.
+      linked: { linkId, claims: { ...claims, email: null }, paired: true },
     });
     return ctx.json({ redirect });
   }
@@ -486,6 +649,92 @@ async function linkOpened(
   return ctx.json({
     redirect: landingAllowed(opened.path) ? opened.path : '/',
   });
+}
+
+/**
+ * A Join screen's "This isn't my account" (a learner's Join, and a staff
+ * account's when the key does not pair with it here already): the key's link
+ * to that account goes (`disownLinkedAccount`), then the launch's branches
+ * run again and must lead to the link screen, which starts for this browser.
+ * A platform edited since the launch was verified changes nothing.
+ */
+async function disownAndRelink(
+  ctx: Ctx,
+  data: ltiLink.JoinState,
+  outcome: { userKey: string; classroomId: string }
+): Promise<string> {
+  const disowned = await ltiLink.disownLinkedAccount({
+    userKey: outcome.userKey,
+    userId: data.userId,
+    classroomId: outcome.classroomId,
+    claims: data.claims,
+  });
+  if (disowned === 'expired') return notice('expired');
+  // The key now pairs with no one: the link screen.
+  const next = await ltiLaunch.decideLaunch(data.claims, {
+    userId: null,
+    confined: false,
+    viewingAs: false,
+  });
+  if (next.kind !== 'link') return notice(next.kind === 'notice' ? next.reason : 'expired');
+  const started = await ltiLink.startLink(data.claims, next);
+  setLinkCookie(ctx, ltiLink.linkCookieValue(started.stateId, started.nonce));
+  return `${LTI_LINK_SCREEN_PATH}?state=${encodeURIComponent(started.stateId)}`;
+}
+
+/**
+ * The Join screen's choice for a linked account with staff powers elsewhere
+ * (`linkedStaffLanding`): only in that account's own full session. The
+ * launch must still lead to it, holding no role in the classroom. Join adds
+ * the STUDENT row as a learner's Join does (`openLaunch` with `staffJoin`:
+ * the same audit row, no session) and lands in that role (`staffLanding`);
+ * "This isn't my account" removes the key's link to it, as a learner's does,
+ * when the key does not pair with it here already.
+ */
+async function staffJoin(
+  ctx: Ctx & { body: { choice: 'join' | 'decline' | 'not_mine' } },
+  data: ltiLink.JoinState,
+  current: BrowserSession | null
+): Promise<string> {
+  const full = fullSessionUser(current);
+  if (!full) return notice('expired');
+  if (full !== data.userId) return notice('signed_in_as_other');
+  if (ctx.body.choice === 'decline') return notice('not_joined');
+  const outcome = await ltiLaunch.decideLaunch(data.claims, {
+    userId: null,
+    confined: false,
+    viewingAs: false,
+  });
+  if (
+    outcome.kind !== 'staff_powers' ||
+    outcome.linkId !== data.linkId ||
+    outcome.userId !== data.userId
+  ) {
+    return notice(outcome.kind === 'notice' ? outcome.reason : 'expired');
+  }
+  const offer = await ltiLaunch.staffJoinOffer(outcome.classroomId, data.userId);
+  if (ctx.body.choice === 'not_mine') {
+    if (outcome.paired || data.staff?.paired) return notice('expired');
+    return disownAndRelink(ctx, data, outcome);
+  }
+  // It holds a role there now (joined meanwhile, or invited): it lands as that role.
+  if (offer === null) return staffLanding(outcome, data.claims, data.userId);
+  if (offer === 'closed') return notice('class_not_open');
+  const opened = await ltiLaunch.openLaunch(data.claims, {
+    linkId: data.linkId,
+    test: false,
+    token: generateId(32),
+    ip: ctx.headers ? clientIp(ctx.headers) : null,
+    userAgent: ctx.headers?.get('user-agent') ?? null,
+    joined: true,
+    staffJoin: true,
+    expectUser: data.userId,
+  });
+  if ('refused' in opened) {
+    console.info(`[lti] staff join refused: ${opened.refused}`);
+    return notice(noticeOfRefusal(opened.refused));
+  }
+  return staffLanding(outcome, data.claims, data.userId);
 }
 
 const linkBody = z.object({ state: z.string().max(100) });
@@ -510,12 +759,10 @@ export const lti = () =>
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
           const binding = bindingOf(ctx);
-          const data = await ltiLaunch.readState<{ claims: LaunchClaims }>(
-            'ticket',
-            ctx.query.ticket,
-            binding,
-            { consume: true }
-          );
+          const data = await ltiLaunch.readState<{
+            claims: LaunchClaims;
+            studentView?: StudentViewCause;
+          }>('ticket', ctx.query.ticket, binding, { consume: true });
           if (!data || !binding) throw ctx.redirect(notice('expired'));
           const { claims } = data;
           const current = await browserSession(ctx);
@@ -524,13 +771,35 @@ export const lti = () =>
             confined: current?.confined ?? false,
             viewingAs: current?.viewingAs ?? false,
           });
-          // Inside the LMS page's frame only the learner's own launch opens
-          // (a partitioned launch session). Every other outcome is a screen
-          // a frame may not show, or a sign-in the frame cannot see: the
-          // frame offers a new tab, which reruns this launch first party.
+          // Inside the LMS page's frame, the learner's own launch opens there
+          // (a partitioned launch session), and so does a notice no session
+          // of the browser could change (`noticeShowsInFrame`). Every other
+          // outcome is a screen a frame may not show, or one the browser's
+          // own session decides, which the frame cannot see: the frame offers
+          // a new tab, which reruns this launch first party.
           const framed = isFramedRequest(ctx.headers);
-          if (framed && outcome.kind !== 'open') {
-            return openInNewTab({ to: 'continue', claims }, claims);
+          if (framed && outcome.kind !== 'open' && !ltiLaunch.noticeShowsInFrame(outcome)) {
+            // Student View leaves the test student's launch session in the
+            // frame: a staff launch ends it there before the new tab. A
+            // framed request reads only the frame's session, so no
+            // first-party session is ended here.
+            if (
+              (outcome.kind === 'staff' || outcome.kind === 'staff_powers') &&
+              current?.confined
+            ) {
+              await endBrowserSession(ctx, current, { clearCookies: true });
+            }
+            // A Student View's notice the browser's own session could change
+            // (an instructor signed in there lands as their staff) names its
+            // cause on that landing.
+            const studentView =
+              claims.roles.testUser && outcome.kind === 'notice'
+                ? studentViewCauseOf(outcome.reason)
+                : null;
+            return openInNewTab(
+              { to: 'continue', claims, ...(studentView ? { studentView } : {}) },
+              claims
+            );
           }
           switch (outcome.kind) {
             case 'notice':
@@ -546,6 +815,11 @@ export const lti = () =>
                   'class_not_open'
                 );
               }
+              // `proven` is the notice of a proof that succeeded, not a refusal.
+              if (outcome.reason !== 'proven') {
+                console.info(`[lti] launch refused: ${outcome.reason}`);
+              }
+              if (framed) return noticeInFrame(ctx, outcome.reason, claims);
               throw ctx.redirect(notice(outcome.reason));
             case 'bind': {
               const platform = await ltiLaunch.findPlatformById(claims.platformId);
@@ -569,10 +843,27 @@ export const lti = () =>
               throw ctx.redirect(`${LTI_BIND_SCREEN_PATH}?state=${encodeURIComponent(state)}`);
             }
             case 'staff': {
-              // Student View leaves the test student's confined session: a staff launch ends it.
+              // Student View leaves the test student's confined session: a
+              // staff launch ends every one the browser carries.
               if (current?.confined) await endBrowserSession(ctx, current, { clearCookies: true });
+              else await endRequestConfinedSessions(ctx);
               if (current && !current.confined) {
-                throw ctx.redirect(await staffLanding(outcome, claims, current.userId));
+                const landing = await staffLanding(outcome, claims, current.userId);
+                // Student View the LMS page's frame could not open lands on
+                // the instructor's own page, which says why (the cause the
+                // frame's handoff names): a page of this site (a deck's viewer
+                // is not), so a deck's launch lands as one naming no deck.
+                if (data.studentView && claims.roles.testUser) {
+                  const page = ltiLaunch.isDeckLanding(landing)
+                    ? await staffLanding(
+                        outcome,
+                        { custom: { ...claims.custom, deck: null } },
+                        current.userId
+                      )
+                    : landing;
+                  throw ctx.redirect(withStudentViewNote(page, data.studentView));
+                }
+                throw ctx.redirect(landing);
               }
               // Signed out, the role is known only after sign-in: the browser
               // signs in and comes back to the landing endpoint, which applies
@@ -598,10 +889,25 @@ export const lti = () =>
                 `${LTI_CONTINUE_AS_SCREEN_PATH}?state=${encodeURIComponent(state)}`
               );
             }
-            case 'open':
-              throw ctx.redirect(
-                await openForBrowser(ctx, claims, outcome, current, { partitioned: framed })
-              );
+            case 'open': {
+              const opened = await openLaunchForBrowser(ctx, claims, outcome, current, {
+                framed,
+                refresh: true,
+              });
+              // Inside the frame, the next request checks the frame session
+              // cookie came back before the item opens (`handleLtiFrameCheck`).
+              if ('path' in opened && framed && opened.sessionId) {
+                return frameCheck({
+                  kind: 'session',
+                  sessionId: opened.sessionId,
+                  next: opened.path,
+                  claims,
+                });
+              }
+              if ('path' in opened) throw ctx.redirect(opened.path);
+              if (framed) return noticeInFrame(ctx, opened.notice, claims);
+              throw ctx.redirect(notice(opened.notice));
+            }
             case 'link': {
               // No account pairs with this LMS user here: the link screen,
               // with its own state and nonce cookie (30 minutes).
@@ -625,17 +931,28 @@ export const lti = () =>
               // launched item, as their role there, in a full session of the
               // linked user, else after a normal sign-in as that user.
               const full = fullSessionUser(current);
-              if (full === outcome.userId) {
-                throw ctx.redirect(await staffLanding(outcome, claims, outcome.userId));
+              if (full && full !== outcome.userId) {
+                throw ctx.redirect(notice('signed_in_as_other'));
               }
-              if (full) throw ctx.redirect(notice('signed_in_as_other'));
               if (current?.confined) await endBrowserSession(ctx, current, { clearCookies: true });
+              else await endRequestConfinedSessions(ctx);
+              // Holding no role in the classroom, it is offered the Join screen
+              // in that full session (`linkedStaffLanding`).
+              const linked: LinkedLanding = {
+                linkId: outcome.linkId,
+                claims: { ...claims, email: null },
+                paired: outcome.paired,
+              };
+              if (full) {
+                throw ctx.redirect(await linkedStaffLanding(ctx, outcome, linked, outcome.userId));
+              }
               throw ctx.redirect(
                 await staffSignIn(ctx, {
                   classroomId: outcome.classroomId,
                   classroomSlug: outcome.classroomSlug,
                   custom: claims.custom,
                   userId: outcome.userId,
+                  linked,
                 })
               );
             }
@@ -660,6 +977,17 @@ export const lti = () =>
           // A launch that named its linked account lands only for that account.
           if (data.userId && userId && userId !== data.userId) {
             throw ctx.redirect(notice('signed_in_as_other'));
+          }
+          // A staff-powered linked account, signed in as itself (not viewed as).
+          if (data.linked && data.userId && fullSessionUser(current) === data.userId) {
+            throw ctx.redirect(
+              await linkedStaffLanding(
+                ctx,
+                { classroomId: data.classroomId, classroomSlug: data.classroomSlug },
+                data.linked,
+                data.userId
+              )
+            );
           }
           throw ctx.redirect(
             await staffLanding(
@@ -717,7 +1045,7 @@ export const lti = () =>
               userAgent: ctx.headers?.get('user-agent') ?? null,
             });
             if ('refused' in opened) return linkRefused(ctx, opened.refused, link);
-            return linkOpened(ctx, opened, token, link.state.claims);
+            return linkOpened(ctx, opened, token, link.state);
           }
           const result = await ltiLink.verifyLinkCode({
             ...link,
@@ -749,7 +1077,7 @@ export const lti = () =>
             userAgent: ctx.headers?.get('user-agent') ?? null,
           });
           if ('refused' in opened) return linkRefused(ctx, opened.refused, link);
-          return linkOpened(ctx, opened, token, link.state.claims);
+          return linkOpened(ctx, opened, token, link.state);
         }
       ),
 
@@ -772,8 +1100,13 @@ export const lti = () =>
             { consume: true }
           );
           if (!data || !binding) return ctx.json({ redirect: notice('expired') });
+          // A browser any of whose sessions is View as, under either cookie name.
+          if (await requestViewingAs(ctx.headers, ctx.context.secret)) {
+            return ctx.json({ redirect: notice('viewing_as') });
+          }
+          // (`requestViewingAs` reads every session cookie `browserSession` can.)
           const current = await browserSession(ctx);
-          if (current?.viewingAs) return ctx.json({ redirect: notice('viewing_as') });
+          if (data.staff) return ctx.json({ redirect: await staffJoin(ctx, data, current) });
           if (ctx.body.choice === 'decline') return ctx.json({ redirect: notice('not_joined') });
           // The launch's branches run again: it must still lead to this Join screen.
           const outcome = await ltiLaunch.decideLaunch(data.claims, {
@@ -791,35 +1124,13 @@ export const lti = () =>
             });
           }
           if (ctx.body.choice === 'not_mine') {
-            const disowned = await ltiLink.disownLinkedAccount({
-              userKey: outcome.userKey,
-              userId: data.userId,
-              classroomId: outcome.classroomId,
-              claims: data.claims,
-            });
-            // The platform was edited since the launch was verified: nothing changed.
-            if (disowned === 'expired') return ctx.json({ redirect: notice('expired') });
-            // The key now pairs with no one: the link screen.
-            const next = await ltiLaunch.decideLaunch(data.claims, {
-              userId: null,
-              confined: false,
-              viewingAs: false,
-            });
-            if (next.kind !== 'link') {
-              return ctx.json({
-                redirect: notice(next.kind === 'notice' ? next.reason : 'expired'),
-              });
-            }
-            const started = await ltiLink.startLink(data.claims, next);
-            setLinkCookie(ctx, ltiLink.linkCookieValue(started.stateId, started.nonce));
-            return ctx.json({
-              redirect: `${LTI_LINK_SCREEN_PATH}?state=${encodeURIComponent(started.stateId)}`,
-            });
+            return ctx.json({ redirect: await disownAndRelink(ctx, data, outcome) });
           }
-          // Never a silent swap: a browser holding anyone else's session (a
-          // full one or another learner's launch session) is asked first, on
-          // the "Continue as" screen, which ends it and then joins.
-          if (current && current.userId !== data.userId) {
+          // Never a silent swap of a person's own sign-in: a browser with
+          // anyone else's full session is asked first, on the "Continue as"
+          // screen, which ends it and then joins. Another learner's launch
+          // session is replaced, as the launch replaces it.
+          if (current && !current.confined && current.userId !== data.userId) {
             const state = await ltiLaunch.storeState(
               'continue-as',
               {
@@ -839,7 +1150,7 @@ export const lti = () =>
               data.claims,
               { linkId: data.linkId, test: false },
               current,
-              { joined: true }
+              { joined: true, expectUser: data.userId }
             ),
           });
         }
@@ -858,10 +1169,14 @@ export const lti = () =>
             { consume: true }
           );
           if (!data) return ctx.json({ redirect: notice('expired') });
+          // A browser any of whose sessions is View as, under either cookie name.
+          if (await requestViewingAs(ctx.headers, ctx.context.secret)) {
+            return ctx.json({ redirect: notice('viewing_as') });
+          }
+          // (`requestViewingAs` reads every session cookie `browserSession` can.)
           const current = await browserSession(ctx);
-          if (current?.viewingAs) return ctx.json({ redirect: notice('viewing_as') });
           // Continuing signs the current session out, then follows the launch signed out.
-          if (current) await endBrowserSession(ctx, current, { clearCookies: true });
+          await endBrowserSession(ctx, current, { clearCookies: Boolean(current) });
           const outcome = await ltiLaunch.decideLaunch(data.claims, {
             userId: null,
             confined: false,
@@ -884,7 +1199,7 @@ export const lti = () =>
                 data.claims,
                 { linkId: data.join.linkId, test: false },
                 null,
-                { joined: true }
+                { joined: true, expectUser: data.join.userId }
               ),
             });
           }

@@ -44,7 +44,7 @@ const gate = (over: Record<string, unknown> = {}, classroom: Record<string, unkn
     is_example: false,
     ...classroom,
   },
-  membership: { role: 'OWNER' },
+  membership: { role: 'OWNER', has_accepted_invite: true },
   impersonatedBy: null,
   ...over,
 });
@@ -143,6 +143,20 @@ describe('the Coursera plugin download', () => {
     expect(res.status).toBe(404);
     expect(mocks.recordRefusal).not.toHaveBeenCalled();
     expect(mocks.courseraPluginLink).not.toHaveBeenCalled();
+  });
+
+  it('is refused for an owner whose invite is not accepted, as role', async () => {
+    mocks.requireClassroomAdmin.mockResolvedValue(
+      gate({ membership: { role: 'OWNER', has_accepted_invite: false } })
+    );
+    const res = await load();
+    expect(res.status).toBe(403);
+    expect(await res.text()).toMatch(/Accept your invite/);
+    expect(mocks.courseraPluginLink).not.toHaveBeenCalled();
+    expect(mocks.recordRefusal).toHaveBeenCalledWith(expect.any(Request), expect.anything(), {
+      tool: 'web:settings.lti.plugin',
+      reason: 'role',
+    });
   });
 
   it('is refused in a class that is not open, as feature_off', async () => {

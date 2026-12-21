@@ -28,6 +28,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  AGS_LINEITEM_READ_SCOPE,
   AGS_LINEITEM_SCOPE,
   AgsError,
   NRPS_SCOPE,
@@ -40,6 +41,7 @@ import {
 } from '../ltiAgs.ts';
 import { matchRows, namesAgree, type MatchInput } from '../ltiGradebook.service.ts';
 import { ROSTER_READ_MAX_BYTES, readMember, readMemberships } from '../ltiNrps.ts';
+import { LTI_PAGE_LIMIT } from '../ltiFetch.ts';
 import { sealPrivateJwk, type ToolKeyJwk } from '../ltiToolKeySeal.ts';
 
 // ─── Matching ────────────────────────────────────────────────────────────────
@@ -116,6 +118,23 @@ describe('matchRows', () => {
     );
     expect(r!.match).toBe('conflict');
     expect(r!.candidateUserIds).toEqual(['u1', 'u2']);
+  });
+
+  it("LMS-only: staff's pick of the launch-only account the key pairs with stands; another pick does not", () => {
+    const students = [
+      student('u1', { launchOnly: true, name: 'Ada Lovelace' }),
+      student('u2', { name: 'Ada Lovelace' }),
+    ];
+    const pairing = new Map([['k1', 'u1']]);
+    const [kept] = matchRows(
+      input({ lmsOnly: true, rows: [row('k1', 'Ada Lovelace', null, 'u1')], students, pairing })
+    );
+    expect(kept).toMatchObject({ match: 'confirmed', matchedUserId: 'u1', held: false });
+    // Staff's match of the other student, made before the learner launched.
+    const [other] = matchRows(
+      input({ lmsOnly: true, rows: [row('k1', 'Ada Lovelace', null, 'u2')], students, pairing })
+    );
+    expect(other).toMatchObject({ match: 'conflict', matchedUserId: null });
   });
 
   it('LMS-only: another launch-only account matching the name is no conflict', () => {
@@ -521,6 +540,22 @@ describe('readMemberships', () => {
     expect(pages).toBeLessThanOrEqual(Math.ceil(ROSTER_READ_MAX_BYTES / (900 * 1024)));
   });
 
+  it('stops reading at the page limit, and the read is incomplete', async () => {
+    let page = 0;
+    const { seams, requests } = fakeLms(() => ({
+      status: 200,
+      body: { members: [{ user_id: `p${++page}` }] },
+      headers: { link: `<${MEMBERS}?page=${page + 1}>; rel="next"` },
+    }));
+    const read = await readMemberships(
+      { install: INSTALL, apiOrigin: LMS, membershipsUrl: MEMBERS },
+      { db: keyDb, __testOnly: seams }
+    );
+    expect(read.complete).toBe(false);
+    expect(requests.filter(r => r.url.startsWith(MEMBERS))).toHaveLength(LTI_PAGE_LIMIT);
+    expect(read.members).toHaveLength(LTI_PAGE_LIMIT);
+  });
+
   it('a refused roster read throws a final AgsError; a 5xx a retryable one', async () => {
     const forbidden = fakeLms(() => ({ status: 403 }));
     await expect(
@@ -555,7 +590,8 @@ describe('lineItemExists', () => {
     expect(there.requests.find(r => r.url === ITEM)!.headers.accept).toBe(
       'application/vnd.ims.lis.v2.lineitem+json'
     );
-    expect(there.scopes).toEqual([AGS_LINEITEM_SCOPE]);
+    // The read-only line-item scope: the read changes nothing.
+    expect(there.scopes).toEqual([AGS_LINEITEM_READ_SCOPE]);
     expect(await ask(fakeLms(() => ({ status: 404 })).seams)).toBe(false);
     await expect(ask(fakeLms(() => ({ status: 403 })).seams)).rejects.toMatchObject({
       retry: false,
@@ -563,6 +599,43 @@ describe('lineItemExists', () => {
     await expect(ask(fakeLms(() => ({ status: 503 })).seams)).rejects.toMatchObject({
       retry: true,
     });
+  });
+
+  it("gradebook sync's recheck reads with the full line-item scope it already holds", async () => {
+    clearTokenCache();
+    const there = fakeLms(() => ({ status: 200, body: { id: ITEM } }));
+    expect(
+      await lineItemExists(
+        { install: INSTALL, apiOrigin: LMS, lineitemUrl: ITEM },
+        { db: keyDb, scope: AGS_LINEITEM_SCOPE, __testOnly: there.seams }
+      )
+    ).toBe(true);
+    expect(there.scopes).toEqual([AGS_LINEITEM_SCOPE]);
+  });
+
+  it('a token refused for a scope the install was not granted throws: never read as gone', async () => {
+    clearTokenCache();
+    const asked: string[] = [];
+    const seams: AgsFetchSeams = {
+      resolveAll: async () => [{ address: '93.184.216.34', family: 4 }],
+      send: async (url, _pinned, init) => {
+        const answer = (status: number, body?: unknown) => ({
+          status,
+          headers: {},
+          chunks: (async function* () {
+            if (body !== undefined) yield JSON.stringify(body);
+          })(),
+          destroy() {},
+        });
+        if (url.toString() === TOKEN_URL) {
+          asked.push(new URLSearchParams(init.body).get('scope') ?? '');
+          return answer(400, { error: 'invalid_scope' });
+        }
+        return answer(404);
+      },
+    };
+    await expect(ask(seams)).rejects.toBeInstanceOf(AgsError);
+    expect(asked).toEqual([AGS_LINEITEM_READ_SCOPE]);
   });
 });
 
@@ -597,6 +670,17 @@ describe('line items', () => {
   it('answers null when no item matches', async () => {
     const { seams } = fakeLms(() => ({ status: 200, body: [] }));
     expect(await findLineItem(ids, { db: keyDb, __testOnly: seams })).toBeNull();
+  });
+
+  it('refuses an item found only off the API origin, so no second column is made', async () => {
+    const { seams } = fakeLms(() => ({
+      status: 200,
+      body: [{ id: 'https://elsewhere.example.com/2', resourceId: 'asg-1', tag: 'classmoji' }],
+    }));
+    await expect(findLineItem(ids, { db: keyDb, __testOnly: seams })).rejects.toMatchObject({
+      code: 'lineitem_off_origin',
+      retry: false,
+    });
   });
 
   it('makes an item with resourceId, tag, a label and a maximum of 100', async () => {

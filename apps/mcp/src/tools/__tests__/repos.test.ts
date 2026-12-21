@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   setPublished: vi.fn(),
   findUsersByRole: vi.fn(),
   findStudentsWithGitLogin: vi.fn(),
+  countStudentsWithoutGitLogin: vi.fn(),
   teamIdsWithoutGitMember: vi.fn(),
   teamFindByTagId: vi.fn(),
   findGitReposByRepository: vi.fn(),
@@ -54,6 +55,7 @@ vi.mock('@classmoji/services', () => ({
       // The whole roster, learners included: repo_publish must not read it.
       findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a),
       findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
+      countStudentsWithoutGitLogin: (...a: unknown[]) => mocks.countStudentsWithoutGitLogin(...a),
     },
     gitRepo: { findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a) },
     module: { findById: (...a: unknown[]) => mocks.moduleFindById(...a) },
@@ -317,6 +319,41 @@ describe('repo_publish — publishing before students enrol', () => {
     // Provisioning is fire-and-forget with a `.catch` attached, so the handle
     // has to be a real promise.
     mocks.createRepositoriesTrigger.mockResolvedValue({ id: 'run-1' });
+  });
+
+  it('on Gitlab, says how many students have yet to connect Gitlab (web parity)', async () => {
+    const GITLAB_CTX = {
+      ...CTX,
+      classroom: {
+        ...CTX.classroom!,
+        classroom: {
+          settings: {},
+          slug: 'cs1-w26',
+          git_organization: { provider: 'GITLAB', login: 'dev-group' },
+        },
+      },
+    } as unknown as ToolContext;
+    mocks.countStudentsWithoutGitLogin.mockResolvedValue(3);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
+    mocks.repositoryFindById.mockResolvedValue(
+      repositoryRow({ assignments: [{ id: 'a-1', is_published: true, release_at: null }] })
+    );
+    const made = parse(
+      (await repoPublishTool.handler(PUBLISH_ARGS, GITLAB_CTX)) as {
+        content: Array<{ text: string }>;
+      }
+    );
+    expect(made.provisioning).toEqual({ repos_to_create: 1, students_without_gitlab: 3 });
+    expect(mocks.countStudentsWithoutGitLogin).toHaveBeenCalledWith('class-1');
+
+    // Github: no such count is read or answered.
+    mocks.countStudentsWithoutGitLogin.mockClear();
+    mocks.setPublished.mockResolvedValue({ id: 'repo-1', changed: true });
+    const github = parse(
+      (await repoPublishTool.handler(PUBLISH_ARGS, CTX)) as { content: Array<{ text: string }> }
+    );
+    expect(github.provisioning).toEqual({ repos_to_create: 1 });
+    expect(mocks.countStudentsWithoutGitLogin).not.toHaveBeenCalled();
   });
 
   it('publishes an INDIVIDUAL repo with an empty roster instead of erroring', async () => {

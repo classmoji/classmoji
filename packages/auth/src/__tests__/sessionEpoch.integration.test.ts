@@ -280,7 +280,12 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
   it('a ban signs out every cached copy once its sessions are deleted', async () => {
     const other = await signIn();
     const ctx = await auth.$context;
+    const epochOf = async () =>
+      (await db.user.findUniqueOrThrow({ where: { id: userId }, select: { session_epoch: true } }))
+        .session_epoch;
+    const before = await epochOf();
     await ctx.internalAdapter.updateUser(userId, { banned: true });
+    expect(await epochOf()).toBeGreaterThan(before);
     await db.session.deleteMany({ where: { user_id: userId } });
     expect(await sessionFor(other)).toBeNull();
     await db.user.update({ where: { id: userId }, data: { banned: false } });

@@ -75,7 +75,11 @@ HTML from a grant (`text/html`, `application/xhtml+xml`, 200 only) runs in
 **the box**: `Content-Security-Policy: sandbox allow-scripts allow-forms
 allow-popups allow-popups-to-escape-sandbox allow-modals allow-pointer-lock
 allow-downloads` (no `allow-same-origin`, so an opaque origin with no cookies),
-`Referrer-Policy: no-referrer`, and an in-memory `localStorage` /
+`Referrer-Policy: strict-origin` (every request, this host's own included,
+gets the host alone, never the signed path; not `no-referrer`, which Safari
+would hand to a tab the page opens, where Coursera's launch form would then
+post with `Origin: null`),
+and an in-memory `localStorage` /
 `sessionStorage` shim (`data-cm-storage-shim`) inserted after the doctype, or
 first when there is none. The file in the repo is never changed; the shim is
 added on the way out, so HTML is always served whole (no ranges) with its

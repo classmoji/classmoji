@@ -8,6 +8,7 @@ import {
   originOf,
   peekReducer,
   readPagesMessage,
+  readerPageUrl,
   resolveOpenTarget,
   sitePageUrl,
 } from '../pageLinks';
@@ -302,7 +303,15 @@ describe('peekReducer', () => {
       pageId: 'p1',
       title: 'Lab 1',
     });
-    expect(state).toEqual({ open: true, pageId: 'p1', currentPageId: 'p1', title: 'Lab 1' });
+    expect(state).toEqual({
+      open: true,
+      pageId: 'p1',
+      currentPageId: 'p1',
+      title: 'Lab 1',
+      deckTitle: null,
+      roleCeiling: null,
+      showsLexicon: false,
+    });
   });
 
   it('follows in-frame navigation without moving the iframe anchor', () => {
@@ -317,7 +326,42 @@ describe('peekReducer', () => {
       pageId: 'p1',
       currentPageId: 'p2',
       title: 'Resources',
+      deckTitle: null,
+      roleCeiling: null,
+      showsLexicon: false,
     });
+  });
+
+  // MUTATION: open the Lexicon as the current page → ↗ would point at a page
+  // view of "lexicon", and this fails.
+  it('opens on the Lexicon page with no current page, clamped to the view', () => {
+    const state = peekReducer(INITIAL_PEEK_STATE, { type: 'open-lexicon', roleCeiling: 'STUDENT' });
+    expect(state).toEqual({
+      open: true,
+      pageId: 'lexicon',
+      currentPageId: null,
+      title: 'Lexicon',
+      deckTitle: null,
+      roleCeiling: 'STUDENT',
+      showsLexicon: true,
+    });
+    // A page opened next carries no ceiling of its own.
+    expect(
+      peekReducer(state, { type: 'open', pageId: 'p1', title: 'Lab 1' }).roleCeiling
+    ).toBeNull();
+  });
+
+  // MUTATION: keep the deck's title past a page or the Lexicon → this fails.
+  it('names the drawer after a deck while the frame shows it, until a page or the Lexicon', () => {
+    const opened = peekReducer(INITIAL_PEEK_STATE, { type: 'open', pageId: 'p1', title: 'Lab 1' });
+    const onDeck = peekReducer(opened, { type: 'deck', title: 'Week 1' });
+    expect(onDeck).toEqual({ ...opened, deckTitle: 'Week 1' });
+    expect(peekReducer(onDeck, { type: 'deck', title: null })).toEqual(opened);
+    expect(peekReducer(onDeck, { type: 'nav', pageId: 'p2', title: 'R' }).deckTitle).toBeNull();
+    expect(peekReducer(onDeck, { type: 'lexicon', title: 'Lexicon' }).deckTitle).toBeNull();
+    expect(peekReducer(INITIAL_PEEK_STATE, { type: 'deck', title: 'Week 1' })).toBe(
+      INITIAL_PEEK_STATE
+    );
   });
 
   it('names the drawer after the Lexicon while the frame shows it, and a page again after', () => {
@@ -327,11 +371,16 @@ describe('peekReducer', () => {
       title: 'Lab 1',
     });
     const onLexicon = peekReducer(opened, { type: 'lexicon', title: 'Lexicon' });
-    expect(onLexicon).toEqual({ ...opened, title: 'Lexicon' });
+    expect(onLexicon).toEqual({ ...opened, title: 'Lexicon', showsLexicon: true });
     expect(peekReducer(opened, { type: 'lexicon', title: '' }).title).toBe('Lexicon');
     expect(peekReducer(onLexicon, { type: 'nav', pageId: 'p2', title: 'Resources' }).title).toBe(
       'Resources'
     );
+    // MUTATION: keep showsLexicon past a page → the close button would still
+    // name the Lexicon, and this fails.
+    expect(
+      peekReducer(onLexicon, { type: 'nav', pageId: 'p2', title: 'Resources' }).showsLexicon
+    ).toBe(false);
     // Stale from a closed drawer: never reopens it.
     expect(peekReducer(INITIAL_PEEK_STATE, { type: 'lexicon', title: 'Lexicon' })).toBe(
       INITIAL_PEEK_STATE
@@ -417,5 +466,39 @@ describe('the cover message (a host that draws the cover itself)', () => {
     expect(buildEmbedUrl({ pagesUrl: PAGES_URL, classSlug: 'cs52', pageRef: 'p1' })).not.toContain(
       'coverHost'
     );
+  });
+});
+
+describe('the no-session message and the new-tab address', () => {
+  const frameWindow = { name: 'frame' };
+  const ctx = { pagesOrigin: PAGES_ORIGIN, frameWindow, classSlug: 'cs52' };
+  const noSession = { type: 'classmoji:page-no-session', classroomSlug: 'cs52' };
+
+  it('accepts it from the pages origin, our own frame and this classroom only', () => {
+    expect(
+      readPagesMessage({ origin: PAGES_ORIGIN, data: noSession, source: frameWindow }, ctx)
+    ).toEqual(noSession);
+    for (const event of [
+      { origin: 'https://evil.example', data: noSession, source: frameWindow },
+      { origin: PAGES_ORIGIN, data: noSession, source: { name: 'other' } },
+      { origin: PAGES_ORIGIN, data: { ...noSession, classroomSlug: 'cs99' }, source: frameWindow },
+      { origin: PAGES_ORIGIN, data: { type: 'classmoji:page-no-session' }, source: frameWindow },
+    ]) {
+      expect(readPagesMessage(event, ctx)).toBeNull();
+    }
+  });
+
+  it('readerPageUrl is the page itself, with no embed params, clamped by the role ceiling', () => {
+    expect(readerPageUrl({ pagesUrl: `${PAGES_URL}/`, classSlug: 'cs 52', pageRef: 'p1' })).toBe(
+      `${PAGES_ORIGIN}/cs%2052/p1`
+    );
+    expect(
+      readerPageUrl({
+        pagesUrl: PAGES_URL,
+        classSlug: 'cs52',
+        pageRef: 'p1',
+        roleCeiling: 'ASSISTANT',
+      })
+    ).toBe(`${PAGES_ORIGIN}/cs52/p1?roleCeiling=ASSISTANT`);
   });
 });

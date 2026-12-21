@@ -9,7 +9,14 @@
  *     sync state), ids only, and none for a HEAD request;
  *   - View as: the screen read-only, every action refused and recorded as
  *     `impersonating`;
- *   - the mutation gate's recorder runs before the gate (a LOCKED classroom);
+ *   - the mutation gate's recorder runs before the gate (a LOCKED classroom),
+ *     both on the accepted role `rosterViewer` answers;
+ *   - a pick of anyone but the account the LMS user opened the class as is
+ *     invalid input: answered with the service's sentence, recorded nowhere;
+ *   - the change and view rows record the accepted role `rosterViewer`
+ *     answers, as the refusals do;
+ *   - a sync Trigger did not start answers its sentence; any other failure
+ *     is thrown on;
  *   - each intent calls the service with the gate's classroom (never one the
  *     request names) and the actor for its tool; the route writes no row;
  *   - a row or course link of another classroom answers like a missing one
@@ -76,7 +83,8 @@ vi.mock('~/hooks', () => ({
   useGlobalFetcher: () => ({ fetcher: null, notify: () => {} }),
 }));
 
-const { LtiGradebookRefusal } = await import('@classmoji/services/lti-gradebook');
+const { CourseSyncNotStarted, LtiGradebookRefusal } =
+  await import('@classmoji/services/lti-gradebook');
 const { loader, action } = await import('../route');
 const teacherRoute = await import('../../teacher.$class_.grades_.lms/route');
 
@@ -303,6 +311,25 @@ describe('the gate', () => {
     // Reading stays open in a LOCKED classroom.
     expect(await load()).toMatchObject({ view: 'roster' });
   });
+
+  it('reads the mutation rule on the accepted role rosterViewer answers', async () => {
+    // The gate and `rosterViewer` answer different roles here.
+    mocks.requireClassroomStaff.mockResolvedValue(
+      gate({ membership: { role: 'OWNER' } }, { status: 'LOCKED' })
+    );
+    mocks.rosterViewer.mockResolvedValue(TEACHER);
+    const locked = new Response('Locked', { status: 403 });
+    mocks.assertClassroomMutationAllowed.mockImplementation(() => {
+      throw locked;
+    });
+    expect(await caught(() => post('match', { member_id: 'm1', change: 'unmatch' }))).toBe(locked);
+    expect(mocks.assertClassroomMutationAllowed).toHaveBeenCalledWith({
+      status: 'LOCKED',
+      role: 'TEACHER',
+    });
+    expect(mocks.recordMutationRefusal.mock.calls[0][1]).toMatchObject({ role: 'TEACHER' });
+    expect(mocks.matchRosterMember).not.toHaveBeenCalled();
+  });
 });
 
 describe('the reads', () => {
@@ -325,6 +352,11 @@ describe('the reads', () => {
     });
   });
 
+  it('is read-only for a TEACHER in a LOCKED classroom, as its actions are', async () => {
+    mocks.requireClassroomStaff.mockResolvedValue(gate({}, { status: 'LOCKED' }));
+    expect(await load()).toMatchObject({ writable: false, impersonating: false });
+  });
+
   it('ignores a match filter it does not know', async () => {
     await load('?match=everyone');
     expect(mocks.rosterForStaff.mock.calls[0][0].match).toBeUndefined();
@@ -335,7 +367,10 @@ describe('the reads', () => {
     mocks.requireClassroomStaff.mockResolvedValue(viewed);
     await load(`?link=${LINK}&match=proposed`);
     expect(mocks.recordView).toHaveBeenCalledTimes(1);
-    expect(mocks.recordView.mock.calls[0][1]).toBe(viewed);
+    expect(mocks.recordView.mock.calls[0][1]).toMatchObject({
+      ...viewed,
+      membership: { role: 'TEACHER' },
+    });
     expect(mocks.recordView.mock.calls[0][2]).toEqual({
       resourceType: 'LTI_ROSTER',
       tool: 'web:grades.lms.roster',
@@ -458,6 +493,36 @@ describe('the actions', () => {
     });
   });
 
+  it('answers a pick of anyone but the account the LMS user opened the class as with its sentence, recording nothing', async () => {
+    const sentence =
+      'This LMS learner already opened the class from the LMS as Ada L: only Ada L can be matched to them.';
+    mocks.matchRosterMember.mockRejectedValueOnce(
+      new LtiGradebookRefusal('launch_paired', { message: sentence })
+    );
+    const answer = await post('match', { member_id: 'm1', change: 'pick', user_id: 'u2' });
+    expect(answer.status).toBe(400);
+    expect(answer.body.error).toBe(sentence);
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
+  });
+
+  it('records each change and read as the accepted role, not a higher pending one', async () => {
+    // A pending OWNER invite over an accepted TEACHER row: the gate reads OWNER.
+    mocks.requireClassroomStaff.mockResolvedValue(gate({ membership: { role: 'OWNER' } }));
+    mocks.rosterViewer.mockResolvedValue(TEACHER);
+    await post('match', { member_id: 'm1', change: 'unmatch' });
+    await post('sync', { course_link_id: 'l1' });
+    await post('remake', { course_link_id: 'l1', column_id: 'c1' });
+    expect(mocks.matchRosterMember.mock.calls[0][0].actor).toEqual(actor('web:grades.lms.match'));
+    expect(mocks.requestCourseSync.mock.calls[0][0].actor).toEqual(actor('web:grades.lms.sync'));
+    expect(mocks.remakeColumns.mock.calls[0][0].actor).toEqual(actor('web:grades.lms.remake'));
+    await load();
+    await load('?view=sync');
+    expect(mocks.recordView.mock.calls.map(c => c[1].membership)).toEqual([
+      { role: 'TEACHER' },
+      { role: 'TEACHER' },
+    ]);
+  });
+
   it('starts a course sync for the actor, and says so when one already started', async () => {
     expect((await post('sync', { course_link_id: 'l1' })).body).toEqual({
       success: 'Course sync started',
@@ -478,9 +543,29 @@ describe('the actions', () => {
     expect((await post('sync', {})).status).toBe(400);
   });
 
+  it('answers a sync Trigger did not start with a sentence, not the error page', async () => {
+    mocks.requestCourseSync.mockRejectedValueOnce(
+      new CourseSyncNotStarted({ cause: new Error('trigger down') })
+    );
+    expect(await post('sync', { course_link_id: 'l1' })).toEqual({
+      status: 503,
+      body: {
+        error: 'The course sync could not be started. Try again.',
+        action: 'sync-lti-course',
+      },
+    });
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
+  });
+
+  it('throws any other failure of a sync request on, never naming it a start Trigger refused', async () => {
+    const down = new Error('database down');
+    mocks.requestCourseSync.mockRejectedValueOnce(down);
+    expect(await caught(() => post('sync', { course_link_id: 'l1' }))).toBe(down);
+  });
+
   it('makes a removed column again in the gated classroom, for the actor', async () => {
     expect((await post('remake', { course_link_id: 'l1', column_id: 'c1' })).body).toEqual({
-      success: 'The column will be made again',
+      success: 'Course sync started: the column will be made again',
       action: 'remake-lti-column',
     });
     expect(mocks.remakeColumns).toHaveBeenCalledWith({
@@ -490,8 +575,9 @@ describe('the actions', () => {
       actor: actor('web:grades.lms.remake'),
     });
     mocks.remakeColumns.mockResolvedValueOnce({ remade: 1, syncStarted: false });
+    // The sync did not start: it says the next course sync makes it.
     expect((await post('remake', { course_link_id: 'l1', column_id: 'c1' })).body.success).toBe(
-      'The column will be made again'
+      'The column will be made again at the next course sync'
     );
     expect((await post('remake', { course_link_id: 'l1' })).status).toBe(400);
     expect((await post('remake', { column_id: 'c1' })).status).toBe(400);

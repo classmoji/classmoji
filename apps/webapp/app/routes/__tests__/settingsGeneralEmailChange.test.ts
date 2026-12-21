@@ -12,6 +12,9 @@
  *   - both codes are bound to the asking browser (the send sets the cookie);
  *   - a change deletes the user's other pending codes, writes the user's own
  *     `address.change` platform row (ids only) and mails the old address;
+ *   - an address another account takes meanwhile is answered as taken: before
+ *     the codes are used when the second check sees it, and after the write
+ *     refuses it (the unique index);
  *   - nothing of it runs while viewing as the user.
  */
 
@@ -265,6 +268,29 @@ describe('settings.general action: change-email with a verified address', () => 
       error: 'This email is already in use by another account.',
     });
     expect(mocks.checkCode).not.toHaveBeenCalled();
+  });
+
+  it('an address taken while the codes were checked is refused before either code is used', async () => {
+    // Free at the first check, taken by the second.
+    mocks.userFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'someone-else' });
+    expect(await post(CHANGE)).toEqual({
+      error: 'This email is already in use by another account.',
+    });
+    expect(mocks.checkCode.mock.calls.every(([c]) => c.mode === 'peek')).toBe(true);
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
+  it('an address taken between the last check and the write is answered as taken, not a failure', async () => {
+    mocks.userUpdate.mockRejectedValueOnce(Object.assign(new Error('unique'), { code: 'P2002' }));
+    expect(await post(CHANGE)).toEqual({
+      error: 'This email is already in use by another account.',
+    });
+    expect(mocks.burn).not.toHaveBeenCalled();
+    expect(mocks.platformAudit).not.toHaveBeenCalled();
+    expect(mocks.notice).not.toHaveBeenCalled();
+    // Any other failure still fails the request.
+    mocks.userUpdate.mockRejectedValueOnce(new Error('database down'));
+    await expect(post(CHANGE)).rejects.toThrow('database down');
   });
 
   it('a failed notice does not fail the change', async () => {

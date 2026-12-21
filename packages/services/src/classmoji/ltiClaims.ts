@@ -110,6 +110,56 @@ export function productFamilyMatches(kind: LtiPlatformKind, code: unknown): bool
 const text = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.length > 0 ? value.slice(0, max) : null;
 
+/** How many characters of a name "Continue as …?" shows (`launchDisplayName`). */
+export const DISPLAY_NAME_MAX = 80;
+
+/**
+ * The control and format characters a shown name loses outright: every
+ * control but white space, and every format character (bidi marks, embeddings,
+ * overrides and isolates, zero-width space, BOM, word joiner…) but the three
+ * that spell real names and reorder nothing: the soft hyphen (U+00AD), the
+ * zero-width non-joiner (U+200C, Persian among others) and joiner (U+200D,
+ * conjuncts and emoji sequences).
+ */
+const DROPPED_FROM_NAME = /(?![\t\n\v\f\r\u0085\u00AD\u200C\u200D])[\p{Cc}\p{Cf}]/gu;
+
+/**
+ * Text as shown: `DROPPED_FROM_NAME` removed (never made a space, which would
+ * split a word), runs of white space (the next-line control U+0085 among
+ * them) made one space, trimmed; null when nothing is left but white space
+ * and the three kept format characters.
+ */
+const shownText = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const shown = value
+    .replace(DROPPED_FROM_NAME, '')
+    .replace(/[\s\u0085]+/gu, ' ')
+    .trim();
+  return /[^\s\u00AD\u200C\u200D]/u.test(shown) ? shown : null;
+};
+
+/**
+ * The name a verified token gives its user, for "Continue as …?": its `name`,
+ * else its `given_name` and `family_name`, as `shownText` shows it, cut to
+ * `DISPLAY_NAME_MAX` characters (ending "…" when cut); null when it gives
+ * none. Only shown, never stored (the claims keep `name` alone).
+ */
+export function launchDisplayName(payload: Record<string, unknown>): string | null {
+  const name =
+    shownText(payload.name) ??
+    shownText(
+      [shownText(payload.given_name), shownText(payload.family_name)].filter(Boolean).join(' ')
+    );
+  if (!name) return null;
+  const chars = Array.from(name);
+  return chars.length > DISPLAY_NAME_MAX
+    ? `${chars
+        .slice(0, DISPLAY_NAME_MAX - 1)
+        .join('')
+        .trimEnd()}…`
+    : name;
+}
+
 /**
  * A key the launch is looked up by (`sub`, `context.id`, the deployment id,
  * the tenant guid) or stored under (the resource link's id): the value whole, or `'too_long'` past `max`. Never cut,
@@ -125,6 +175,28 @@ const record = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
+/**
+ * How long a launch's verified claims lead anywhere: past the longest chain of
+ * states a person may pass through after one launch, each used to its last
+ * second. That chain is 76 minutes: the launch's ticket and, inside the LMS's
+ * frame, its frame check (two minutes each), a handoff to a new tab (ten) and
+ * that tab's ticket (two), then a Join's ten minutes, the link screen's
+ * thirty, and the staff landing's and a Join's ten each. Past it they are
+ * answered as an expired launch, so nothing an LMS vouched for once enrols
+ * anyone long after.
+ */
+export const LAUNCH_CLAIMS_MAX_AGE_MS = 90 * 60 * 1000;
+
+/** Whether `claims` were verified within `LAUNCH_CLAIMS_MAX_AGE_MS` (claims with no time: no). */
+export function launchClaimsFresh(
+  claims: { verifiedAt?: unknown },
+  now: number = Date.now()
+): boolean {
+  const at = claims.verifiedAt;
+  // A time a little ahead (another server's clock) counts as fresh.
+  return typeof at === 'number' && now - at <= LAUNCH_CLAIMS_MAX_AGE_MS;
+}
+
 /** What a verified launch carries forward, every field capped. */
 export interface LaunchClaims {
   platformId: string;
@@ -134,6 +206,12 @@ export interface LaunchClaims {
    * after the verification (its keys URL or issuer among others) refuses it.
    */
   platformStamp: number;
+  /**
+   * When its id_token was verified (ms since the epoch). Every step after the
+   * launch carries the claims forward; past `LAUNCH_CLAIMS_MAX_AGE_MS` they
+   * open, enrol and lead nowhere (`launchClaimsFresh`).
+   */
+  verifiedAt: number;
   clientId: string;
   deploymentId: string;
   sub: string;
@@ -176,7 +254,9 @@ export type ClaimRefusal =
   | 'no_deployment'
   | 'product_family'
   | 'act_as'
+  | 'no_act_as_field'
   | 'no_tenant'
+  | 'no_course_role'
   | 'key_too_long';
 
 /**
@@ -205,7 +285,8 @@ export const hostOf = (value: string | null): string | null => {
  * Reads a verified payload for `platform`, or names the first check it fails:
  * message type, version, target link URI (ours), sub, context id, deployment
  * id, `product_family_code` matching the platform's kind, the Canvas act-as
- * field, and a tenant on a multi-tenant platform.
+ * field, a course role (a context role or an Instructor sub-role), and a
+ * tenant on a multi-tenant platform.
  */
 export function readLaunchClaims(
   payload: Record<string, unknown>,
@@ -240,13 +321,18 @@ export function readLaunchClaims(
   let actingId: string | null = null;
   if (platform.kind === 'canvas') {
     const field = custom.masquerading_user;
-    if (typeof field !== 'string') return { refused: 'act_as' };
+    // A tool set up without the field (no one is shown acting).
+    if (typeof field !== 'string') return { refused: 'no_act_as_field' };
     if (field !== CANVAS_MASQUERADING_UNEXPANDED) {
       // Only a course's fake student (Student View) may arrive acting.
       if (!(roles.testUser && isLearnerLaunch(roles))) return { refused: 'act_as' };
       actingId = field.slice(0, 64);
     }
   }
+
+  // No course role at all (Canvas launches a concluded enrollment with only
+  // `system/person#User`): neither a learner nor staff, so nothing here acts on it.
+  if (roles.context.length === 0 && !roles.instructorSubRole) return { refused: 'no_course_role' };
 
   const presentation = record(payload[CLAIM.launchPresentation]);
   const returnHost = hostOf(text(presentation.return_url, 2048));
@@ -269,6 +355,7 @@ export function readLaunchClaims(
   return {
     platformId: platform.id,
     platformStamp,
+    verifiedAt: Date.now(),
     clientId,
     deploymentId,
     sub,

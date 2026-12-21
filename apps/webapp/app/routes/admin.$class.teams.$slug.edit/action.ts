@@ -15,6 +15,7 @@ import { teamMembersSkippedNote, teamProviderSkippedNote } from '~/utils/gitWeb'
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 import { uuidString } from '@classmoji/utils/zod-formats';
+import getPrisma, { gitAccountFilter, type GitUsernameScope } from '@classmoji/database';
 
 /**
  * Every mutation here delegates to ClassmojiService.teamAdmin, which resolves
@@ -64,13 +65,45 @@ const toDisplayFailures = <T extends { error: TeamFailureReason }>(failed: T[]) 
 /** At most this many people per request, as `team_members_add` allows. */
 const MAX_MEMBERS = 100;
 
-/** A JSON list of logins (1–100 characters each), or none: anything else is dropped. */
+/**
+ * A JSON list of logins (1–100 characters each), or none: anything else is
+ * dropped, and a repeated login counts once.
+ */
 const loginList = (value: unknown): string[] =>
   Array.isArray(value)
-    ? value
-        .filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length <= 100)
-        .slice(0, MAX_MEMBERS)
+    ? [
+        ...new Set(
+          value.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length <= 100)
+        ),
+      ]
     : [];
+
+/** A login as the service looks it up: a leading @ and spaces dropped, case ignored. */
+const loginKey = (login: string) => login.replace('@', '').trim().toLowerCase();
+
+/**
+ * `logins` without those of the members of `classroomId` that `ids` names
+ * (their username on the classroom's git server, `scope`), so one person named
+ * both ways counts once toward MAX_MEMBERS.
+ */
+const loginsNotNamedById = async (
+  logins: string[],
+  ids: string[],
+  classroomId: string,
+  scope: GitUsernameScope
+) => {
+  const users = await getPrisma().user.findMany({
+    where: { id: { in: ids }, classroom_memberships: { some: { classroom_id: classroomId } } },
+    select: {
+      accounts: {
+        where: { ...gitAccountFilter(scope), username: { not: null } },
+        select: { username: true },
+      },
+    },
+  });
+  const named = new Set(users.flatMap(u => u.accounts.map(a => loginKey(a.username!))));
+  return logins.filter(login => !named.has(loginKey(login)));
+};
 
 const isUuid = (value: unknown): value is string => uuidString().safeParse(value).success;
 
@@ -137,12 +170,26 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       const { members, userIds } = data as { members?: unknown; userIds?: unknown };
 
       const picked = userIdList(userIds);
+      // One cap for both lists: logins take what the ids leave, and a login
+      // of someone an id names is not counted again (read only past the cap).
+      let logins = loginList(members);
+      if (picked.ids.length > 0 && picked.ids.length + logins.length > MAX_MEMBERS) {
+        logins = await loginsNotNamedById(
+          logins,
+          picked.ids,
+          classroom.id,
+          classroom.git_organization ?? null
+        );
+      }
+      const room = MAX_MEMBERS - picked.ids.length;
+      const named = { logins: logins.slice(0, room), dropped: Math.max(0, logins.length - room) };
+      const dropped = picked.dropped + named.dropped;
       const actor = await auditActor(request, gate, 'web:teams.add_members');
       const result = await run(ActionTypes.ADD_TEAM_MEMBER, () =>
         ClassmojiService.teamAdmin.addTeamMembers({
           classroomId: classroom.id,
           slugOrId: slug,
-          logins: loginList(members),
+          logins: named.logins,
           userIds: picked.ids,
           actor,
         })
@@ -160,7 +207,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       const displayFailed = toDisplayFailures(failed);
       if (succeeded.length === 0 && failed.length > 0) {
         return {
-          error: `Could not add ${failed.length} student(s) to @${slug}.${droppedNote(picked.dropped)}`,
+          error: `Could not add ${failed.length} student(s) to @${slug}.${droppedNote(dropped)}`,
           action: ActionTypes.ADD_TEAM_MEMBER,
           failed: displayFailed,
         };
@@ -173,7 +220,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         (noGitAccountUserIds.length > 0
           ? ` ${noGitAccountUserIds.length} with no Github or Gitlab account joined the team in Classmoji only.`
           : '') +
-        droppedNote(picked.dropped);
+        droppedNote(dropped);
       return {
         // Says which logins reached Github when its Github team went partway through.
         success: providerSkipped

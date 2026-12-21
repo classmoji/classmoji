@@ -48,7 +48,9 @@
  * is not already an accepted member of the classroom (a pending invite does
  * not count), is not enrolled at all: no
  * membership, team membership or repository link is written for them, and a
- * warning names them so the owner can add them from Students.
+ * warning names them so the owner can add them from Students. A student the
+ * owner removed from the classroom (their removal block) is not enrolled
+ * either, with a warning: only the owner lets them back in, from Students.
  */
 
 import getPrisma from '@classmoji/database';
@@ -60,6 +62,8 @@ import {
   slugify,
 } from './classroomSlug.ts';
 import { canCreateActive } from './classroomLifecycle.service.ts';
+import { hasBlockRow } from './ltiBlock.service.ts';
+import { lockClassroomUser } from './ltiLocks.ts';
 import { creatorMembershipRows } from './classroomStudents.ts';
 
 // ---------------------------------------------------------------------------
@@ -218,6 +222,12 @@ const loginAsText = (login: unknown): string =>
     .join('')
     .trim()
     .slice(0, 100);
+
+/** A person in a warning: `@login`, or their Github id when the login is empty. */
+const personText = (login: unknown, providerId: string): string => {
+  const text = loginAsText(login);
+  return text ? `@${text}` : `Github user ${providerId}`;
+};
 
 /** Reasons that say nothing about the organization: the check itself could not be made. */
 const CHECK_NOT_MADE: ReadonlySet<ImportOrganizationRefusal> = new Set([
@@ -904,6 +914,8 @@ async function importClassroomAttempt(args: {
       const skippedProviders = new Set<string>();
       const skippedPeople: string[] = [];
       const skippedLogins = new Set<string>();
+      // Students the owner removed (a block row, in effect or not): nothing is written.
+      const removedPeople: string[] = [];
       // Group state, deduped across assignments (a team is reused for every
       // assignment it did; its slug is recovered from the repo name).
       const teamIdBySlug = new Map<string, string>();
@@ -919,11 +931,22 @@ async function importClassroomAttempt(args: {
             const user = await resolveImportedUser(tx, s, ownerUserId, classroom.id, warnings);
             if (!user) {
               skippedProviders.add(s.providerId);
-              skippedPeople.push(loginAsText(s.login) || `Github user ${s.providerId}`);
+              skippedPeople.push(personText(s.login, s.providerId));
               skippedLogins.add(s.login.toLowerCase());
               continue;
             }
             const userId = user.id;
+            // A removed student does not come back through an import, nor
+            // does a teaching-team member removed as a student (their block
+            // waits on the staff role): any block row for them, checked under
+            // the lock a removal and a launch take.
+            await lockClassroomUser(tx, classroom.id, userId);
+            if (await hasBlockRow(tx, { classroomId: classroom.id, userId })) {
+              skippedProviders.add(s.providerId);
+              removedPeople.push(personText(s.login, s.providerId));
+              skippedLogins.add(s.login.toLowerCase());
+              continue;
+            }
             userIdByProvider.set(s.providerId, userId);
             summary.studentsEnrolled += 1;
 
@@ -1077,8 +1100,21 @@ async function importClassroomAttempt(args: {
           `${skippedPeople.length} people are already on Classmoji; add them by email from Students.`
         );
       } else {
-        for (const login of skippedPeople) {
-          warnings.push(`@${login} is already on Classmoji; add them by email from Students.`);
+        for (const person of skippedPeople) {
+          warnings.push(`${person} is already on Classmoji; add them by email from Students.`);
+        }
+      }
+
+      if (removedPeople.length > MAX_SKIPPED_PEOPLE_WARNINGS) {
+        warnings.push(
+          `${removedPeople.length} people were removed from this classroom and were not enrolled; ` +
+            'let them back in from Students.'
+        );
+      } else {
+        for (const person of removedPeople) {
+          warnings.push(
+            `${person} was removed from this classroom and was not enrolled; let them back in from Students.`
+          );
         }
       }
 

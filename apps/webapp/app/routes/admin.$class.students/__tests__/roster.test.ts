@@ -49,7 +49,14 @@ const pairingRefusal = vi.hoisted(
       }
     }
 );
-vi.mock('@classmoji/services/lti-pairing', () => ({ LtiPairingRefusal: pairingRefusal }));
+vi.mock('@classmoji/services/lti-pairing', async importOriginal => {
+  const real = await importOriginal<typeof import('@classmoji/services/lti-pairing')>();
+  return {
+    LtiPairingRefusal: pairingRefusal,
+    UNDO_NOT_ACCEPTED_TEXT: real.UNDO_NOT_ACCEPTED_TEXT,
+    undoPairingRefusal: real.undoPairingRefusal,
+  };
+});
 
 // The refusal recorder the lift calls under View as; the mutation recorder
 // stays real.
@@ -87,6 +94,7 @@ vi.mock('@classmoji/services', async () => ({
     },
     user: { findRegisteredEmails: (...a: unknown[]) => mocks.findRegisteredEmails(...a) },
     ltiBlock: {
+      StudentRemovalRefusal: (await import('@classmoji/services/lti-block')).StudentRemovalRefusal,
       writeBlockForRemoval: (...a: unknown[]) => mocks.writeBlockForRemoval(...a),
       recordBlockWrite: (...a: unknown[]) => mocks.recordBlockWrite(...a),
       listBlockedForOwner: (...a: unknown[]) => mocks.listBlockedForOwner(...a),
@@ -160,6 +168,7 @@ vi.mock('antd', () => ({ Button: () => null }));
 vi.mock('@ant-design/icons', () => ({ PlusCircleOutlined: () => null }));
 
 const { loader, action } = await import('../route.tsx');
+const realBlock = await import('@classmoji/services/lti-block');
 
 const CLASS_SLUG = 'cs52-26f';
 const CLASSROOM = { id: 'class-1', slug: CLASS_SLUG, status: 'ACTIVE' };
@@ -226,6 +235,11 @@ beforeEach(() => {
   mocks.listBlockedForOwner.mockResolvedValue([]);
   mocks.undoableUserIds.mockResolvedValue(new Set<string>());
 });
+
+/** A member of the teaching team removed as a student: what the answer says. */
+const STAYS =
+  "Their teaching-team role stays; once it goes, they can't rejoin as a student until " +
+  'you let them back in.';
 
 // ─── Loader: an invite nobody can claim is distinguishable from a patient one ─
 
@@ -776,8 +790,8 @@ describe('students action — removal payload', () => {
     expect(result).toEqual({
       action: 'remove-user',
       error:
-        'The removal did not finish. Launches from the LMS stay blocked for this student ' +
-        'until you remove them again or let them back in.',
+        'The removal did not finish. Please try again. Launches from the LMS and the class invite link stay ' +
+        'blocked for this student until you remove them again or let them back in.',
     });
     expect(mocks.recordBlockWrite).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'owner-1', role: 'OWNER', tool: 'web:students.remove' }),
@@ -841,6 +855,45 @@ describe('students action — the removal block', () => {
     );
   });
 
+  it('removes only the STUDENT row of a member of the teaching team: the block recorded, the run started, the role named', async () => {
+    mocks.writeBlockForRemoval.mockResolvedValue({ written: 1, keys: 0, staff: true });
+    const result = await action(actionArgs({ user: { id: 'student-1' } }, 'removeStudent'));
+    expect(mocks.recordBlockWrite).toHaveBeenCalledWith(expect.anything(), {
+      classroomId: 'class-1',
+      userId: 'student-1',
+      rows: 1,
+    });
+    expect(mocks.taskTrigger).toHaveBeenCalledWith(
+      'remove_user_from_organization',
+      expect.objectContaining({ payload: expect.objectContaining({ role: 'STUDENT' }) })
+    );
+    expect(result).toEqual({
+      action: 'remove-user',
+      success: 'Removed as a student. ' + STAYS,
+    });
+
+    // A run that failed leaves the STUDENT row and the block: the answer says so.
+    mocks.waitForRunCompletion.mockRejectedValueOnce(new Error('Task failed'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await action(actionArgs({ user: { id: 'student-1' } }, 'removeStudent'))).toEqual({
+      action: 'remove-user',
+      error: 'The removal did not finish. Please try again. ' + STAYS,
+    });
+  });
+
+  it('the block write refusing the owner’s student view starts no run, with its sentence', async () => {
+    mocks.writeBlockForRemoval.mockRejectedValue(
+      new realBlock.StudentRemovalRefusal('test_student')
+    );
+    const result = await action(actionArgs({ user: { id: 'student-1' } }, 'removeStudent'));
+    expect(mocks.taskTrigger).not.toHaveBeenCalled();
+    expect(mocks.recordBlockWrite).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      action: 'remove-user',
+      error: new realBlock.StudentRemovalRefusal('test_student').message,
+    });
+  });
+
   it('starts no removal when the block cannot be written, and says so', async () => {
     mocks.writeBlockForRemoval.mockRejectedValue(new Error('db down'));
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -865,6 +918,7 @@ describe('students loader — removed students', () => {
     image: null,
     removedAt: new Date('2026-12-01T00:00:00Z'),
     hasMembership: false,
+    staff: true,
   };
 
   it('lists them to an OWNER on the /admin prefix', async () => {
@@ -881,6 +935,7 @@ describe('students loader — removed students', () => {
         image: null,
         removedAt: '2026-12-01T00:00:00.000Z',
         hasMembership: false,
+        staff: true,
       },
     ]);
   });
@@ -927,7 +982,7 @@ describe('students action — letting a removed student back in', () => {
     });
     expect(result).toEqual({
       action: 'LIFT_BLOCK',
-      success: 'They can join this class from the LMS course again.',
+      success: 'They can join this class again.',
     });
     expect(mocks.recordRefusal).not.toHaveBeenCalled();
   });
@@ -1021,7 +1076,7 @@ describe("students action — undoing a student's LMS link", () => {
     mocks.requireClassroomAdmin.mockResolvedValue({
       userId: 'owner-1',
       classroom: CLASSROOM,
-      membership: { id: 'm-1', role: 'OWNER' },
+      membership: { id: 'm-1', role: 'OWNER', has_accepted_invite: true },
       ...over,
     });
   const ownerActor = (tool: string) => ({
@@ -1076,16 +1131,52 @@ describe("students action — undoing a student's LMS link", () => {
     });
   });
 
+  it('undo and remove of a member of the teaching team says their role stays', async () => {
+    owner();
+    mocks.undoPairing.mockResolvedValue({
+      keys: 1,
+      endedSessions: 0,
+      removal: { runId: 'run-9' },
+      blocked: true,
+      staff: true,
+      audit: { written: 3, missed: 0 },
+    });
+    const result = await action(actionArgs({ userId: 'student-1' }, 'undoLtiLinkAndRemove'));
+    expect(result).toEqual({
+      action: 'UNDO_LTI_LINK_REMOVE',
+      success: 'LMS link undone and removed as a student. ' + STAYS,
+    });
+  });
+
   it('says so when the removal did not start or did not finish', async () => {
     owner();
     mocks.undoPairing.mockResolvedValueOnce({
       keys: 1,
       endedSessions: 0,
       removal: { error: 'not_started' },
+      blocked: true,
       audit: { written: 2, missed: 0 },
     });
     const notStarted = await action(actionArgs({ userId: 'student-1' }, 'undoLtiLinkAndRemove'));
     expect(notStarted).toMatchObject({ error: expect.stringContaining('did not start') });
+    expect(notStarted).toMatchObject({
+      error: expect.stringContaining('the class invite link stay blocked'),
+    });
+
+    // A member of the teaching team: their role stays, and the block waits on it.
+    mocks.undoPairing.mockResolvedValueOnce({
+      keys: 1,
+      endedSessions: 0,
+      removal: { error: 'not_started' },
+      blocked: true,
+      staff: true,
+      audit: { written: 2, missed: 0 },
+    });
+    const staff = await action(actionArgs({ userId: 'student-1' }, 'undoLtiLinkAndRemove'));
+    expect(staff).toEqual({
+      action: 'UNDO_LTI_LINK_REMOVE',
+      error: 'The LMS link was undone, but the removal did not start. ' + STAYS,
+    });
 
     mocks.undoPairing.mockResolvedValueOnce({
       keys: 1,
@@ -1115,6 +1206,14 @@ describe("students action — undoing a student's LMS link", () => {
     mocks.undoPairing.mockRejectedValueOnce(new pairingRefusal('launch_only'));
     const launchOnly = await action(actionArgs({ userId: 'student-1' }, 'undoLtiLink'));
     expect(launchOnly).toEqual({ action: 'UNDO_LTI_LINK', error: 'refused: launch_only' });
+    expect(mocks.recordRefusal).not.toHaveBeenCalled();
+
+    mocks.undoPairing.mockRejectedValueOnce(new pairingRefusal('not_removable'));
+    const notRemovable = await action(actionArgs({ userId: 'student-1' }, 'undoLtiLinkAndRemove'));
+    expect(notRemovable).toEqual({
+      action: 'UNDO_LTI_LINK_REMOVE',
+      error: 'refused: not_removable',
+    });
     expect(mocks.recordRefusal).not.toHaveBeenCalled();
 
     mocks.undoPairing.mockRejectedValueOnce(new pairingRefusal('not_classmoji_mode'));
@@ -1152,6 +1251,25 @@ describe("students action — undoing a student's LMS link", () => {
         expect.any(Request),
         expect.objectContaining({ userId: 'owner-1', role: 'OWNER', impersonatedBy: 'admin-1' }),
         { tool: 'web:admin.students', reason: 'impersonating' }
+      );
+    }
+  );
+
+  it.each(['undoLtiLink', 'undoLtiLinkAndRemove'])(
+    'refuses %s for an OWNER whose invite is not accepted, recorded as role',
+    async intent => {
+      owner({ membership: { id: 'm-1', role: 'OWNER', has_accepted_invite: false } });
+
+      const result = await action(actionArgs({ userId: 'student-1' }, intent));
+
+      expect(result).toMatchObject({
+        error: 'Accept your invite to this class to undo an LMS link.',
+      });
+      expect(mocks.undoPairing).not.toHaveBeenCalled();
+      expect(mocks.recordRefusal).toHaveBeenCalledWith(
+        expect.any(Request),
+        expect.objectContaining({ userId: 'owner-1', role: 'OWNER' }),
+        { tool: 'web:admin.students', reason: 'role' }
       );
     }
   );

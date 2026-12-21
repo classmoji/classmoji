@@ -29,9 +29,10 @@ import { canMutateClassroom, type ClassroomStatusInput } from './predicates.ts';
 import { requestImpersonator } from './requestImpersonator.ts';
 
 /**
- * Why a member was refused: the same codes the MCP records
- * (apps/mcp/src/mcp/errors.ts), then the course bind's own (`lti:bind`, web
- * only): the class can't take a link.
+ * Why a member was refused: the codes the MCP records
+ * (apps/mcp/src/mcp/errors.ts) but its `role_ceiling` and `not_allowed`,
+ * then the course bind's own (`lti:bind`, web only): the class can't take a
+ * link.
  */
 export const WEB_REFUSAL_REASONS = [
   'role',

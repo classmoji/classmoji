@@ -58,15 +58,27 @@ export function crossSiteRefusesConfined(
  * or the request's own; with neither header it is refused. The one check for
  * every LTI post a page of ours makes (the launch's storage post, the new
  * tab's handoff, deep linking's picks and finish, "This isn't my account").
+ *
+ * `fromFramedPage`: the post is the new tab a page of ours opens from inside
+ * another site's frame (the handoff to `/lti/resume`). Safari sends that
+ * navigation as `Sec-Fetch-Site: cross-site` with the page's own `Origin`, so
+ * there a `cross-site` post counts when its `Origin` is exactly the webapp's
+ * (`WEBAPP_URL`'s origin): the browser sets `Origin` to the page that posted,
+ * which no other site can name.
  */
 export function sameOriginPost(
   request: Pick<Request, 'headers' | 'url'>,
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = process.env,
+  { fromFramedPage = false }: { fromFramedPage?: boolean } = {}
 ): boolean {
   const site = request.headers.get('sec-fetch-site');
-  if (site && site !== 'same-origin') return false;
   const origin = request.headers.get('origin');
-  if (!origin) return site === 'same-origin';
   const own = [env.WEBAPP_URL, request.url].map(originOf).filter(o => o !== null);
+  if (fromFramedPage && site === 'cross-site') {
+    const webapp = originOf(env.WEBAPP_URL);
+    return webapp !== null && origin === webapp;
+  }
+  if (site && site !== 'same-origin') return false;
+  if (!origin) return site === 'same-origin';
   return own.includes(origin);
 }

@@ -13,11 +13,17 @@
  * every picked item. Then both rows are used up and the signed response is
  * posted to the request's own return URL inside the frame, with one audit row
  * for the person who picked (`respond`). Every answer after the state is read
- * is a page the request's platform may frame.
+ * is a page the request's platform may frame, and so is the answer to a
+ * framed Finish with no ticket cookie (`deepLinkFinishWithoutTicket`: the
+ * browser keeps no cookie of ours in the LMS's frame, and cannot finish there)
+ * and to a framed Finish whose state is gone (`deepLinkFinishExpired`, framed
+ * by the request the form's signed frame claims name).
  */
 
 import { redirect, type ActionFunctionArgs } from 'react-router';
 import {
+  deepLinkFinishExpired,
+  deepLinkFinishWithoutTicket,
   deepLinkFrameOrigins,
   noticePage,
   sameOriginPost,
@@ -44,7 +50,15 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       consume: false,
     }
   );
-  if (!state) return redirect('/lti/notice?reason=expired');
+  if (!state) {
+    // A browser that kept no cookie of ours in the LMS's frame: said in the frame.
+    const noTicket = await deepLinkFinishWithoutTicket(request, stateId);
+    if (noTicket) return noTicket;
+    // Its ten minutes over, or another frame's ticket: said in the frame.
+    const frame = form.get('frame');
+    const expired = await deepLinkFinishExpired(request, typeof frame === 'string' ? frame : null);
+    return expired ?? redirect('/lti/notice?reason=expired');
+  }
 
   const frameSources = await deepLinkFrameOrigins(state.claims);
   const say = (notice: { reason: string } | { text: string }) =>
@@ -89,5 +103,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return say({ reason: 'expired' });
   }
   await ltiLaunch.dropState('deep-link-picks', stateId);
+  await ltiLaunch.dropState('deep-link-frame', stateId);
   return respond(request, { state, picked, gate, frameSources });
 };

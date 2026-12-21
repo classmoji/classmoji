@@ -11,6 +11,7 @@ import {
   useLoaderData,
   useRouteLoaderData,
   type MiddlewareFunction,
+  type Params,
   type RouterContextProvider,
 } from 'react-router';
 import React, { useEffect } from 'react';
@@ -26,8 +27,10 @@ import {
   serializeSentryConfig,
   type SentryBrowserConfig,
 } from '@classmoji/utils/sentry';
-import { prisma, getAuthSession, GIT_IDENTITY } from '~/utils/db.server.ts';
+import { prisma, frameCookieMiddleware, getAuthSession, GIT_IDENTITY } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
+import { slidesUrl } from '~/site/env.server.ts';
+import { noSessionFrameMiddleware } from '~/utils/noSessionFrame.server.ts';
 import { isImpersonatedSession } from '~/utils/pageSections.server.ts';
 import { confinementOf, sessionInClassroom, type ReaderConfinement } from '~/utils/confined.ts';
 import {
@@ -35,10 +38,10 @@ import {
   frameAncestorsMiddleware,
   keepInFrameContext,
 } from '~/utils/frameAncestors.server.ts';
-import { ownHostOrigins } from '@classmoji/utils/lti-frame';
+import { originOf, ownHostOrigins } from '@classmoji/utils/lti-frame';
 import { keepOwnLinksInFrame } from '@classmoji/utils/lti-keep-in-frame';
 import { classifyFormsPath } from '~/utils/formsPaths.ts';
-import { LEXICON_SEGMENT } from '~/routes/$classroomSlug/embedBridge.ts';
+import { keptLinkWithEmbedParams, LEXICON_SEGMENT } from '~/routes/$classroomSlug/embedBridge.ts';
 import { VIEW_PENDING_ATTRIBUTE } from '@classmoji/services/render-contract';
 import { isRenderDataRequest, renderDataRequestRefusal } from '~/render/headers.server.ts';
 import useStore from '~/store';
@@ -141,16 +144,72 @@ const findRootUser = async (userId: string, confined: ReaderConfinement | null =
   return user ? withLogin(user) : null;
 };
 
+/**
+ * The reader's routes as the root loader's `pattern` names the one React
+ * Router matched (the matched routes' paths joined, the root's empty one left
+ * out): a classroom's page index, a page view and the Lexicon page. The slug
+ * and the page id come from its `params`, decoded as the router decodes
+ * them. So the root reads the address the route serves, however it is
+ * spelled (any case, escaped letters, a trailing slash), and an address a
+ * static route takes (`/api/…`, `/_site/…`) is none of them.
+ */
+const CLASSROOM_ROUTE = ':classroomSlug';
+const PAGE_ROUTE = ':classroomSlug/:pageId';
+const LEXICON_ROUTE = `:classroomSlug/${LEXICON_SEGMENT}`;
+
+/**
+ * The longest slug the root looks up. The column is TEXT, with no limit; a
+ * slug is made from the class name, and this is far past any course's.
+ */
+const MAX_SLUG_LENGTH = 2000;
+
+/**
+ * The id of the classroom with this slug, or null when there is none or it
+ * cannot be read (reported). A slug Postgres cannot take as text (a NUL, as
+ * `%00` decodes) or past `MAX_SLUG_LENGTH` names none, unread.
+ */
+const classroomIdForSlug = async (slug: string): Promise<string | null> => {
+  if (slug.length > MAX_SLUG_LENGTH || slug.includes('\0')) return null;
+  try {
+    const classroom = await prisma.classroom.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+    return classroom?.id ?? null;
+  } catch (error) {
+    reportError(error, { surface: 'pages.root.address_classroom' });
+    return null;
+  }
+};
+
 /** The root's user for a session result (confined or full). */
 const rootUserFor = (authData: { userId: string } & object) =>
   findRootUser(authData.userId, confinementOf(authData));
 
-type RootArgs = { request: Request; url: URL; context?: Readonly<RouterContextProvider> };
+type RootArgs = {
+  request: Request;
+  url: URL;
+  /** The route React Router matched, its paths joined (`:classroomSlug/:pageId`). */
+  pattern: string;
+  params: Params;
+  context?: Readonly<RouterContextProvider>;
+};
 
-/** A response a confined session is served leaves with its platform's `frame-ancestors`. */
-export const middleware: MiddlewareFunction<Response>[] = [frameAncestorsMiddleware];
+/**
+ * A response a confined session is served leaves with its platform's
+ * `frame-ancestors`; every response expires the LMS frame's session cookie
+ * when the request carries it and it is not read (`frameCookieMiddleware`); a
+ * reader frame the webapp embeds that reads no session gets a page that tells
+ * the webapp, not the sign-in redirect no frame shows
+ * (`noSessionFrameMiddleware`).
+ */
+export const middleware: MiddlewareFunction<Response>[] = [
+  frameAncestorsMiddleware,
+  frameCookieMiddleware,
+  noSessionFrameMiddleware,
+];
 
-const loadRoot = async ({ request, url, context }: RootArgs) => {
+const loadRoot = async ({ request, url, pattern, params, context }: RootArgs) => {
   // Class websites are public, anonymous and script-less. This MUST come before
   // any auth work: the redirect below would otherwise bounce every visitor to
   // the webapp login. These paths are only reachable via the host middleware's
@@ -164,18 +223,15 @@ const loadRoot = async ({ request, url, context }: RootArgs) => {
     return { user: null, isSite: true };
   }
 
-  // Health check, API routes, and root index don't require auth from here.
-  // Their own route loaders handle responses appropriately.
-  if (url.pathname === '/health' || url.pathname.startsWith('/api/') || url.pathname === '/') {
-    // Still try to get user if available (non-blocking). The reader's API
-    // routes admit a confined session (each confines it to its classroom);
-    // the class picker at `/` does not.
+  // The health check and the class picker at `/` don't require auth from
+  // here. The user is read when there is one (non-blocking); a confined
+  // session is none. The API routes are resource routes, so this loader never
+  // runs for them: each reads its own session. An address the page route
+  // serves (`/api/<x>` is classroom `api`'s page `<x>`) is the reader's below.
+  if (url.pathname === '/health' || url.pathname === '/') {
     try {
-      const authData = allowConfinedFrame(
-        context,
-        await getAuthSession(request, {
-          allowConfined: url.pathname.startsWith('/api/'),
-        }).catch(sessionReadFailed)
+      const authData = await getAuthSession(request, { allowConfined: false }).catch(
+        sessionReadFailed
       );
       if (authData) {
         const user = await rootUserFor(authData);
@@ -188,10 +244,7 @@ const loadRoot = async ({ request, url, context }: RootArgs) => {
     return { user: null, isSite: false };
   }
 
-  // Forms are classified BEFORE the page-view branch, because `/{class}/forms`
-  // has the shape that branch matches and would otherwise be looked up as a
-  // Page id of 'forms' — a query that can only ever miss, on a code path whose
-  // public/private answer has nothing to do with forms.
+  // Forms are classified before the reader below.
   //
   // This does NOT weaken the gate. Admin forms paths (the list, the new-form
   // drawer, the builder, and every shape this classifier does not recognize)
@@ -228,23 +281,32 @@ const loadRoot = async ({ request, url, context }: RootArgs) => {
     };
   }
 
-  // Check if this is a page view route (/:classroomSlug/:pageId pattern)
-  // Allow public pages to be viewed without authentication
-  const pageViewMatch = formsRoute === null ? url.pathname.match(/^\/([^/]+)\/([^/]+)$/) : null;
-
-  // `/{class}/lexicon` has that shape too, but it is no page: members only,
-  // through the standard check below.
-  // A page view and a classroom's page index are the reader: an LMS learner's
-  // confined session reaches them (each loader confines it to its classroom).
-  // Every other path here treats it as signed out.
-  const isPageView = Boolean(pageViewMatch && pageViewMatch[2] !== LEXICON_SEGMENT);
-  const readerPath = isPageView || (formsRoute === null && /^\/[^/]+\/?$/.test(url.pathname));
-  // The viewed page's classroom, when the lookup below found the page.
+  // A page view, a classroom's page index and its Lexicon page are the
+  // reader: an LMS learner's confined session reaches them (each loader
+  // confines it to its classroom). Every other path here treats it as signed
+  // out. Each is the route React Router matched (`pattern`), its slug and page
+  // id as the route reads them (`params`), so every address that reaches one
+  // is read as that one here, and no other. The Lexicon page is no page:
+  // members only, through the standard check below. A public page that is not
+  // a draft opens without a session.
+  const isPageView = pattern === PAGE_ROUTE;
+  const isLexiconPage = pattern === LEXICON_ROUTE;
+  const readerPath = isPageView || isLexiconPage || pattern === CLASSROOM_ROUTE;
+  // The viewed page's classroom, when the lookup below found the page; for
+  // the Lexicon page, the classroom its address names.
   let pageClassroomId: string | null = null;
+  // The page lookup failed: the page's classroom is not known.
+  let pageUnread = false;
 
-  if (pageViewMatch && isPageView) {
-    const [, , pageId] = pageViewMatch;
+  if (isLexiconPage) {
+    // A confined session reads the Lexicon page of its own classroom only:
+    // anywhere else, and when the classroom cannot be read, it is no session
+    // (the sign-in redirect), as on another classroom's page.
+    pageClassroomId = await classroomIdForSlug(params.classroomSlug ?? '');
+  }
 
+  const pageId = isPageView ? params.pageId : undefined;
+  if (pageId) {
     try {
       // Look up the page to check if it's public
       const page = await prisma.page.findUnique({
@@ -279,15 +341,22 @@ const loadRoot = async ({ request, url, context }: RootArgs) => {
       }
     } catch {
       // If lookup fails, continue with normal auth flow
+      pageUnread = pageClassroomId === null;
     }
   }
 
-  // Standard auth via Better Auth. On another classroom's page a confined
-  // session is no session.
+  // Standard auth via Better Auth. A confined session reads its own
+  // classroom only: the found page's, else the one the address names (a page
+  // index, an id that names no page), looked up only for that session. On
+  // another classroom's page, index or Lexicon page, a slug of no classroom,
+  // or a page or classroom that could not be read, it is no session.
   const read = await getAuthSession(request, { allowConfined: readerPath });
+  if (!pageClassroomId && !pageUnread && !isLexiconPage && confinementOf(read)) {
+    pageClassroomId = await classroomIdForSlug(params.classroomSlug ?? '');
+  }
   const authData = allowConfinedFrame(
     context,
-    pageClassroomId ? sessionInClassroom(read, pageClassroomId) : read
+    pageClassroomId ? sessionInClassroom(read, pageClassroomId) : confinementOf(read) ? null : read
   );
 
   if (!authData) {
@@ -321,6 +390,9 @@ export const loader = async (args: RootArgs) => {
     // A partitioned confined session's page: inside a frame, our own hosts
     // open in it (a new tab would be signed out).
     keepInFrame: args.context?.get(keepInFrameContext) ? ownHostOrigins() : null,
+    // The slides app's origin, for those kept links: one to a deck from the
+    // reader's page carries the reader's mark (`keptLinkWithEmbedParams`).
+    keptSlidesOrigin: args.context?.get(keepInFrameContext) ? originOf(slidesUrl()) : null,
   };
 };
 
@@ -453,12 +525,17 @@ const App = () => {
 
   // A launch session inside the LMS page's frame: a new tab of ours would be
   // signed out (Canvas partitions its cookies), so our links open in the frame.
+  // One to this app keeps the reader's embed params, and one to a deck from
+  // the reader's page carries its mark (`keptLinkWithEmbedParams`).
   const keepInFrame = (data as { keepInFrame?: string[] | null }).keepInFrame ?? null;
   const keepKey = keepInFrame?.join(' ') ?? '';
+  const keptSlidesOrigin = (data as { keptSlidesOrigin?: string | null }).keptSlidesOrigin ?? null;
   useEffect(() => {
     if (!keepKey) return;
-    return keepOwnLinksInFrame(window, keepKey.split(' '));
-  }, [keepKey]);
+    return keepOwnLinksInFrame(window, keepKey.split(' '), {
+      rewrite: url => keptLinkWithEmbedParams(url, window.location, keptSlidesOrigin),
+    });
+  }, [keepKey, keptSlidesOrigin]);
 
   return (
     <html lang="en" suppressHydrationWarning>

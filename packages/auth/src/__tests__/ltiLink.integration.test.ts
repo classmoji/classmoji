@@ -122,6 +122,20 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
   const where = (response: Response) => response.headers.get('location') ?? '';
   const stateOf = (location: string) => new URL(location, WEBAPP).searchParams.get('state')!;
+  /** Makes the launch claims a stored state carries older than they may be. */
+  async function ageStateClaims(kind: string, stateId: string) {
+    const { LAUNCH_CLAIMS_MAX_AGE_MS } = await import('@classmoji/services/lti-claims');
+    const identifier = `lti:${kind}:${ltiLaunch.ltiHmac(kind, stateId)}`;
+    const row = await db.verification.findFirstOrThrow({ where: { identifier } });
+    type Aged = { verifiedAt: number };
+    const value = JSON.parse(row.value) as {
+      data: { claims?: Aged; linked?: { claims: Aged } };
+    };
+    // A staff landing carries them as `linked.claims`, every other state as `claims`.
+    const claims = value.data.claims ?? value.data.linked!.claims;
+    claims.verifiedAt = Date.now() - LAUNCH_CLAIMS_MAX_AGE_MS - 1000;
+    await db.verification.update({ where: { id: row.id }, data: { value: JSON.stringify(value) } });
+  }
   const linkCookie = (jar: Jar) => decodeURIComponent(jar.get('classmoji.lti_link') ?? '');
 
   /** A launch to the link screen: the jar, its state id and nonce. */
@@ -1213,6 +1227,51 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
   });
 
   describe('staff and launches never meet', () => {
+    // MUTATION: return the opening's token from the staff-linked branch → this fails.
+    it('a link confirm for a staff user opens no session and hands back no token', async () => {
+      const user = await account();
+      await h.createClassroom(user.id);
+      const sub = await learner();
+      const opened = await ltiLaunch.openLaunch(await h.claimsFor(install, { sub }), {
+        linkId: link.id,
+        test: false,
+        token: randomBytes(24).toString('base64url'),
+        ip: null,
+        userAgent: null,
+        pairWith: user.id,
+        joined: true,
+      });
+      if ('refused' in opened) throw new Error(opened.refused);
+      expect(opened).toMatchObject({ sessionId: null, token: null });
+      expect(opened.staff).toBeTruthy();
+      expect(await db.session.count({ where: { user_id: user.id } })).toBe(0);
+    });
+
+    // MUTATION: return the opening's token when the full session is kept → this fails.
+    it('a launch that keeps the linked user’s own full session hands back no token', async () => {
+      const user = await account();
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+      });
+      await db.ltiClassroomIdentity.create({
+        data: { classroom_id: classroom.id, user_id: user.id, user_key: key },
+      });
+      const token = randomBytes(24).toString('base64url');
+      const opened = await ltiLaunch.openLaunch(await h.claimsFor(install, { sub }), {
+        linkId: link.id,
+        test: false,
+        token,
+        ip: null,
+        userAgent: null,
+        keepSessionOf: user.id,
+      });
+      if ('refused' in opened) throw new Error(opened.refused);
+      expect(opened).toMatchObject({ userId: user.id, sessionId: null, token: null });
+      expect(await db.session.count({ where: { token } })).toBe(0);
+    });
+
     it('a linked user with staff powers gets no launch session', async () => {
       const user = await account();
       const sub = await learner();
@@ -1225,20 +1284,20 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       });
       const other = await h.createClassroom(user.id);
       expect(other).toBeTruthy();
-      const home = `/student/${encodeURIComponent(classroom.slug)}`;
+      const join = /^\/lti\/join\?state=/;
 
-      // Not a member here: their landing is the class's student home, whose gate decides.
+      // Not a member here: after its own sign-in, the Join screen.
       const signedOut = new Jar();
       const response = await h.launch(signedOut, install, { sub });
       const landing = new URL(where(response), WEBAPP).searchParams.get('redirect')!;
       expect(landing).toMatch(/^\/api\/auth\/lti\/staff-landing\?state=/);
       expect(signedOut.sessionToken()).toBeNull();
       await h.signIn(signedOut, user.id);
-      expect(where(await h.follow(signedOut, landing))).toBe(home);
+      expect(where(await h.follow(signedOut, landing))).toMatch(join);
 
       const asThem = new Jar();
       await h.signIn(asThem, user.id);
-      expect(where(await h.launch(asThem, install, { sub }))).toBe(home);
+      expect(where(await h.launch(asThem, install, { sub }))).toMatch(join);
 
       const asOther = new Jar();
       await h.signIn(asOther, owner.id);
@@ -1248,6 +1307,68 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(
         await db.session.count({ where: { user_id: user.id, lti_classroom_id: { not: null } } })
       ).toBe(0);
+    });
+
+    // MUTATION: drop the end of the launch sessions a signed-out staff-powers
+    // launch carries → the stray launch session stays; this fails.
+    it("a signed-out staff-powers launch ends the launch sessions under the cookie's other spelling", async () => {
+      const user = await account();
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+      });
+      await db.ltiClassroomIdentity.create({
+        data: { classroom_id: classroom.id, user_id: user.id, user_key: key },
+      });
+      await h.createClassroom(user.id);
+      // A launch session under the name better-auth does not read here (it
+      // reads one exact name), so the browser reads as signed out.
+      const stray = new Jar();
+      const strayToken = await h.signIn(stray, (await account()).id);
+      await db.session.update({
+        where: { token: strayToken },
+        data: { lti_classroom_id: classroom.id },
+      });
+      const jar = new Jar();
+      jar.set('__Secure-classmoji.session_token', stray.get('classmoji.session_token')!);
+      const landing = new URL(
+        where(await h.launch(jar, install, { sub })),
+        WEBAPP
+      ).searchParams.get('redirect');
+      expect(landing).toMatch(/^\/api\/auth\/lti\/staff-landing\?state=/);
+      expect(await db.session.count({ where: { token: strayToken } })).toBe(0);
+    });
+
+    // MUTATION: land a staff-powers launch's own full session before ending
+    // the launch sessions beside it → the stray one stays; this fails.
+    it('a staff-powers launch keeps its full session and ends the launch sessions beside it', async () => {
+      const user = await account();
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+      });
+      await db.ltiClassroomIdentity.create({
+        data: { classroom_id: classroom.id, user_id: user.id, user_key: key },
+      });
+      await h.createClassroom(user.id);
+      const own = new Jar();
+      const token = await h.signIn(own, user.id);
+      const stray = new Jar();
+      const strayToken = await h.signIn(stray, (await account()).id);
+      await db.session.update({
+        where: { token: strayToken },
+        data: { lti_classroom_id: classroom.id },
+      });
+      const jar = new Jar();
+      jar.set(
+        'classmoji.session_token',
+        `${own.get('classmoji.session_token')}; classmoji.session_token=${stray.get('classmoji.session_token')}`
+      );
+      expect(where(await h.launch(jar, install, { sub }))).toMatch(/^\/lti\/join\?state=/);
+      expect(await db.session.count({ where: { token: strayToken } })).toBe(0);
+      expect(await db.session.count({ where: { token } })).toBe(1);
     });
   });
 
@@ -1278,6 +1399,102 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     const code = await codeSentTo(email);
     return { ...screen, sub, email, made, code };
   }
+
+  describe('a removal block written for a member of the teaching team', () => {
+    // MUTATION: drop `clearKeyBlocks` from the OWNER's undo → the key's row
+    // stays, written for the TA, and applies once their role goes; this fails.
+    // MUTATION: read the block in `liveConfinedSession` with no staff filter →
+    // the learner's session ends at the key row written for the TA; this fails.
+    it('the undo frees the key: the learner it is linked to next keeps their way in after the TA’s role goes', async () => {
+      const block = await import('@classmoji/services/lti-block');
+      const pairing = await import('@classmoji/services/lti-pairing');
+      // A TA, also a student here, whom the learner's key was linked to.
+      const ta = await account();
+      await db.classroomMembership.createMany({
+        data: [
+          { classroom_id: classroom.id, user_id: ta.id, role: 'ASSISTANT' },
+          { classroom_id: classroom.id, user_id: ta.id, role: 'STUDENT' },
+        ],
+      });
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: ta.id, provider_id: 'lti-linked', account_id: key },
+      });
+      await db.ltiClassroomIdentity.create({
+        data: { classroom_id: classroom.id, user_id: ta.id, user_key: key },
+      });
+      // Removed as a student: rows for the TA and the key, held off by the staff row.
+      await expect(
+        block.writeBlockForRemoval(db, {
+          classroomId: classroom.id,
+          userId: ta.id,
+          writtenBy: owner.id,
+        })
+      ).resolves.toMatchObject({ written: 2, keys: 1, staff: true });
+      await db.classroomMembership.deleteMany({
+        where: { classroom_id: classroom.id, user_id: ta.id, role: 'STUDENT' },
+      });
+      // The plain undo ends the pairing and the key's row written for the TA,
+      // on record; the TA's own row stays.
+      await pairing.undoPairing({
+        classroomId: classroom.id,
+        userId: ta.id,
+        actor: { userId: owner.id, role: 'OWNER', tool: 'test:undo' },
+      });
+      expect(await db.ltiLaunchBlock.count({ where: { user_key: key } })).toBe(0);
+      expect(
+        await db.ltiLaunchBlock.count({ where: { classroom_id: classroom.id, user_id: ta.id } })
+      ).toBe(1);
+      const undoRow = await db.auditLog.findFirstOrThrow({
+        where: { classroom_id: classroom.id, resource_id: ta.id, resource_type: 'LTI_CONNECTION' },
+        select: { data: true },
+      });
+      expect(undoRow.data).toMatchObject({ keys: 1, key_blocks_cleared: 1 });
+
+      // The learner links their own account.
+      const user = await account();
+      const { jar, stateId } = await toLinkScreen(sub);
+      await signInFromLink(jar, user.email!, stateId);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const verified = await json(
+        await h.postJson(jar, '/lti/link/code/verify', {
+          state: stateId,
+          code: lastCodeTo(user.email!),
+        })
+      );
+      expect(verified.verified).toBe(true);
+      const confirmed = await json(await h.postJson(jar, '/lti/link/confirm', { state: stateId }));
+      expect(typeof confirmed.redirect).toBe('string');
+      const confined = await db.session.findUniqueOrThrow({
+        where: { token: jar.sessionToken()! },
+      });
+      expect(confined).toMatchObject({ user_id: user.id, lti_user_key: key });
+      expect(await ltiLaunch.liveConfinedSession(confined.id)).toMatchObject({
+        userId: user.id,
+      });
+
+      // A key row written for the TA (as a report leaves one) has no effect
+      // while the TA holds a staff row: the session reads it as every way in does.
+      const stray = await db.ltiLaunchBlock.create({
+        data: { classroom_id: classroom.id, user_key: key, written_for: ta.id },
+      });
+      expect(await ltiLaunch.liveConfinedSession(confined.id)).toMatchObject({
+        userId: user.id,
+      });
+      await db.ltiLaunchBlock.delete({ where: { id: stray.id } });
+
+      // The TA's staff role goes, which applies the TA's own block: the
+      // learner's session stands and their next launch opens the class.
+      await db.classroomMembership.deleteMany({
+        where: { classroom_id: classroom.id, user_id: ta.id },
+      });
+      expect(await ltiLaunch.liveConfinedSession(confined.id)).toMatchObject({
+        userId: user.id,
+      });
+      expect(where(await h.launch(new Jar(), install, { sub }))).toMatch(/^\/student\//);
+    });
+  });
 
   describe('View as never reaches the link flow', () => {
     it('a sign-in or sign-up from the link screen under View as is refused, and makes nothing', async () => {
@@ -1466,6 +1683,91 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(await db.session.count({ where: { user_id: made.id } })).toBe(0);
     });
 
+    // MUTATION: drop the age check from decideLaunch and openLaunch → the
+    // Join enrols the account and "This isn't my account" disowns it; fails.
+    it('a Join whose launch claims are past their age enrols nothing and disowns nothing', async () => {
+      const user = await account();
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+      });
+      for (const choice of ['join', 'not_mine'] as const) {
+        const jar = new Jar();
+        const screen = await h.launch(jar, install, { sub });
+        expect(where(screen)).toMatch(/^\/lti\/join\?state=/);
+        await ageStateClaims('join', stateOf(where(screen)));
+        const answer = await json(
+          await h.postJson(jar, '/lti/join', { state: stateOf(where(screen)), choice })
+        );
+        expect(answer.redirect).toBe('/lti/notice?reason=expired');
+      }
+      expect(
+        await db.classroomMembership.count({
+          where: { classroom_id: classroom.id, user_id: user.id },
+        })
+      ).toBe(0);
+      expect(
+        await db.account.count({
+          where: { provider_id: 'lti-linked', account_id: key, user_id: user.id },
+        })
+      ).toBe(1);
+    });
+
+    it('a Join opens only for the account it was shown for: one the key moved to is refused', async () => {
+      const shown = await account();
+      const other = await account();
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: other.id, provider_id: 'lti-linked', account_id: key },
+      });
+      const claims = await h.claimsFor(install, { sub });
+      const opened = await ltiLaunch.openLaunch(claims, {
+        linkId: link.id,
+        test: false,
+        token: randomBytes(16).toString('hex'),
+        ip: null,
+        userAgent: null,
+        joined: true,
+        expectUser: shown.id,
+      });
+      expect(opened).toEqual({ refused: 'expired' });
+      expect(
+        await db.classroomMembership.count({
+          where: { classroom_id: classroom.id, user_id: { in: [shown.id, other.id] } },
+        })
+      ).toBe(0);
+    });
+
+    // The Join's re-run of the launch's branches refuses it first; under the
+    // launch's locks `openLaunch`'s `expectUser` holds the same (the test above).
+    it('a Join enrols nobody when the key was linked to another account after the screen named one', async () => {
+      const shown = await account();
+      const other = await account();
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: shown.id, provider_id: 'lti-linked', account_id: key },
+      });
+      const jar = new Jar();
+      const screen = await h.launch(jar, install, { sub });
+      expect(where(screen)).toMatch(/^\/lti\/join\?state=/);
+      await db.account.updateMany({
+        where: { provider_id: 'lti-linked', account_id: key },
+        data: { user_id: other.id },
+      });
+      const answer = await json(
+        await h.postJson(jar, '/lti/join', { state: stateOf(where(screen)), choice: 'join' })
+      );
+      expect(answer.redirect).toBe('/lti/notice?reason=expired');
+      expect(
+        await db.classroomMembership.count({
+          where: { classroom_id: classroom.id, user_id: { in: [shown.id, other.id] } },
+        })
+      ).toBe(0);
+    });
+
     it('Join’s “This isn’t my account” refuses a stale state: the linked account stays', async () => {
       const user = await account();
       const sub = await learner();
@@ -1499,6 +1801,38 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       });
       return { user, sub, key };
     }
+
+    // MUTATION: read View as from the full session alone in the Join or the
+    // "Continue as" post → the View as session under the other spelling
+    // joins; this fails.
+    it('a View as session under the cookie’s other spelling refuses the Join and “Continue as”', async () => {
+      const { user, sub } = await joinScreen();
+      const alice = await account();
+      const jar = new Jar();
+      await h.signIn(jar, alice.id);
+      const screen = await h.launch(jar, install, { sub });
+      const toContinue = await json(
+        await h.postJson(jar, '/lti/join', { state: stateOf(where(screen)), choice: 'join' })
+      );
+      const continueState = stateOf(String(toContinue.redirect));
+      const viewing = new Jar();
+      await viewAs(viewing, (await account()).id);
+      jar.set('__Secure-classmoji.session_token', viewing.get('classmoji.session_token')!);
+      expect(
+        (await json(await h.postJson(jar, '/lti/continue-as', { state: continueState }))).redirect
+      ).toBe('/lti/notice?reason=viewing_as');
+
+      const joinAgain = stateOf(where(await h.launch(jar, install, { sub })));
+      expect(
+        (await json(await h.postJson(jar, '/lti/join', { state: joinAgain, choice: 'join' })))
+          .redirect
+      ).toBe('/lti/notice?reason=viewing_as');
+      expect(
+        await db.classroomMembership.count({
+          where: { classroom_id: classroom.id, user_id: user.id },
+        })
+      ).toBe(0);
+    });
 
     it('another user’s full session is asked first, never swapped silently', async () => {
       const { user, sub } = await joinScreen();
@@ -1550,28 +1884,20 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       ).toBe(0);
     });
 
-    it('another learner’s launch session is asked first, and ends as a launch session', async () => {
+    // MUTATION: answer a launch session on Join with "Continue as" → this fails.
+    it('another learner’s launch session is ended by the Join, without asking, as a launch session', async () => {
       const { user, sub } = await joinScreen();
       const jar = new Jar();
       const other = await launchSession(jar);
       const epoch = await h.epoch(other.userId);
       const screen = await h.launch(jar, install, { sub });
       expect(where(screen)).toMatch(/^\/lti\/join\?state=/);
+      // The Join screen stands: the other learner's session is kept until Join.
+      expect(await db.session.findUnique({ where: { token: other.token } })).not.toBeNull();
       const joined = await json(
         await h.postJson(jar, '/lti/join', { state: stateOf(where(screen)), choice: 'join' })
       );
-      expect(String(joined.redirect)).toMatch(/^\/lti\/continue-as\?state=/);
-      // The other learner's session stands; nothing joined yet.
-      expect(await db.session.findUnique({ where: { token: other.token } })).not.toBeNull();
-      expect(
-        await db.classroomMembership.count({
-          where: { classroom_id: classroom.id, user_id: user.id },
-        })
-      ).toBe(0);
-      const continued = await json(
-        await h.postJson(jar, '/lti/continue-as', { state: stateOf(String(joined.redirect)) })
-      );
-      expect(String(continued.redirect)).toMatch(/^\/student\//);
+      expect(String(joined.redirect)).toMatch(/^\/student\//);
       expect(await db.session.findUnique({ where: { token: other.token } })).toBeNull();
       expect(await h.epoch(other.userId)).toBeGreaterThan(epoch);
       expect(
@@ -1581,16 +1907,23 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       ).toMatchObject({ has_accepted_invite: true });
     });
 
-    it('a launch that replaces the learner’s own launch session ends it as a launch session', async () => {
+    it('a relaunch by the same learner refreshes their own launch session', async () => {
       const jar = new Jar();
       const first = await launchSession(jar);
-      const epoch = await h.epoch(first.userId);
+      const before = await db.session.findUniqueOrThrow({ where: { token: first.token } });
+      await db.session.update({
+        where: { id: before.id },
+        data: { expires_at: new Date(Date.now() + 60_000) },
+      });
       expect(
         where(await h.launch(jar, install, { sub: first.sub, contextId: first.contextId }))
       ).toMatch(/^\/student\//);
+      // The same row, under a new token.
       expect(jar.sessionToken()).not.toBe(first.token);
-      expect(await db.session.findUnique({ where: { token: first.token } })).toBeNull();
-      expect(await h.epoch(first.userId)).toBeGreaterThan(epoch);
+      expect(await db.session.count({ where: { token: first.token } })).toBe(0);
+      const after = await db.session.findUniqueOrThrow({ where: { token: jar.sessionToken()! } });
+      expect(after.id).toBe(before.id);
+      expect(after.expires_at.getTime()).toBeGreaterThan(Date.now() + 60_000);
     });
 
     /**
@@ -1791,6 +2124,306 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(where(await h.follow(jar, landing))).toBe(
         `/teacher/${encodeURIComponent(classroom.slug)}/dashboard`
       );
+    });
+  });
+
+  describe('a member of the teaching team removed as a student', () => {
+    /** Sam: a TEACHER and a student here, linked and paired to a fresh learner key. */
+    async function samBothRoles() {
+      const user = await account();
+      await db.classroomMembership.createMany({
+        data: (['TEACHER', 'STUDENT'] as const).map(role => ({
+          classroom_id: classroom.id,
+          user_id: user.id,
+          role,
+          has_accepted_invite: true,
+        })),
+      });
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+      });
+      await db.ltiClassroomIdentity.create({
+        data: { classroom_id: classroom.id, user_id: user.id, user_key: key },
+      });
+      return { user, sub };
+    }
+    const dropRole = (userId: string, role: 'TEACHER' | 'STUDENT') =>
+      db.classroomMembership.deleteMany({
+        where: { classroom_id: classroom.id, user_id: userId, role },
+      });
+    const signedInLaunch = async (userId: string, sub: string) => {
+      const jar = new Jar();
+      await h.signIn(jar, userId);
+      return where(await h.launch(jar, install, { sub }));
+    };
+
+    it('lands as staff while the role stays, and is refused once it goes', async () => {
+      const { user, sub } = await samBothRoles();
+      const ltiBlock = await import('@classmoji/services/lti-block');
+      await expect(
+        ltiBlock.writeBlockForRemoval(db, {
+          classroomId: classroom.id,
+          userId: user.id,
+          writtenBy: owner.id,
+        })
+      ).resolves.toMatchObject({ written: 2, staff: true });
+      await dropRole(user.id, 'STUDENT');
+      expect(await signedInLaunch(user.id, sub)).toBe(
+        `/teacher/${encodeURIComponent(classroom.slug)}/dashboard`
+      );
+      await dropRole(user.id, 'TEACHER');
+      expect(await signedInLaunch(user.id, sub)).toBe('/lti/notice?reason=ask_instructor');
+      expect(
+        await db.classroomMembership.count({
+          where: { classroom_id: classroom.id, user_id: user.id },
+        })
+      ).toBe(0);
+    });
+
+    it('the staff role removed first, then the student: refused the same way', async () => {
+      const { user, sub } = await samBothRoles();
+      await dropRole(user.id, 'TEACHER');
+      const ltiBlock = await import('@classmoji/services/lti-block');
+      await expect(
+        ltiBlock.writeBlockForRemoval(db, {
+          classroomId: classroom.id,
+          userId: user.id,
+          writtenBy: owner.id,
+        })
+      ).resolves.toMatchObject({ written: 2, staff: false });
+      await dropRole(user.id, 'STUDENT');
+      expect(await signedInLaunch(user.id, sub)).toBe('/lti/notice?reason=ask_instructor');
+    });
+  });
+
+  describe('a linked account with staff powers elsewhere joins in its own session', () => {
+    /** A user who owns another class, linked to a fresh learner key; `paired` here too. */
+    async function staffElsewhere({ paired = true }: { paired?: boolean } = {}) {
+      const user = await account();
+      await h.createClassroom(user.id);
+      const sub = await learner();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+      });
+      if (paired) {
+        await db.ltiClassroomIdentity.create({
+          data: { classroom_id: classroom.id, user_id: user.id, user_key: key },
+        });
+      }
+      return { user, sub, key };
+    }
+    const joinState = (location: string) => {
+      expect(location).toMatch(/^\/lti\/join\?state=/);
+      return stateOf(location);
+    };
+    const memberships = (userId: string) =>
+      db.classroomMembership.findMany({
+        where: { classroom_id: classroom.id, user_id: userId },
+        select: { role: true, has_accepted_invite: true },
+      });
+
+    // MUTATION: open a launch session for the staff Join, or skip its STUDENT
+    // row or audit row → one of the counts below fails.
+    it('Join adds the STUDENT row as a learner’s Join does, opens no launch session, and lands as STUDENT', async () => {
+      const { user, sub } = await staffElsewhere();
+      const jar = new Jar();
+      const own = await h.signIn(jar, user.id);
+      const state = joinState(where(await h.launch(jar, install, { sub })));
+      const joined = await json(await h.postJson(jar, '/lti/join', { state, choice: 'join' }));
+      expect(joined.redirect).toBe(`/student/${encodeURIComponent(classroom.slug)}`);
+      expect(await memberships(user.id)).toEqual([{ role: 'STUDENT', has_accepted_invite: true }]);
+      expect(
+        await db.auditLog.count({
+          where: {
+            classroom_id: classroom.id,
+            user_id: user.id,
+            resource_type: 'CLASSROOM_MEMBERSHIP',
+            action: 'CREATE',
+            data: { path: ['tool'], equals: 'lti:join' },
+          },
+        })
+      ).toBe(1);
+      expect(
+        await db.session.count({ where: { user_id: user.id, lti_classroom_id: { not: null } } })
+      ).toBe(0);
+      // Its own full session stays, and no session cookie is set.
+      expect(await db.session.count({ where: { token: own } })).toBe(1);
+      expect(jar.sessionToken()).toBe(own);
+      // The next launch lands as STUDENT, with no Join.
+      expect(where(await h.launch(jar, install, { sub }))).toBe(
+        `/student/${encodeURIComponent(classroom.slug)}`
+      );
+    });
+
+    it('the Join is offered after its own sign-in, and taken only in that session', async () => {
+      const { user, sub } = await staffElsewhere();
+      const jar = new Jar();
+      const landing = new URL(
+        where(await h.launch(jar, install, { sub })),
+        WEBAPP
+      ).searchParams.get('redirect')!;
+      await h.signIn(jar, user.id);
+      const state = joinState(where(await h.follow(jar, landing)));
+
+      // Another account's sign-in, then none: nothing is joined.
+      const otherToken = await h.signIn(jar, owner.id);
+      expect(otherToken).toBeTruthy();
+      expect(
+        (await json(await h.postJson(jar, '/lti/join', { state, choice: 'join' }))).redirect
+      ).toBe('/lti/notice?reason=signed_in_as_other');
+      expect(await memberships(user.id)).toEqual([]);
+    });
+
+    it('a signed-out browser, or one viewing as the account, joins nothing', async () => {
+      const { user, sub } = await staffElsewhere();
+      const jar = new Jar();
+      const token = await h.signIn(jar, user.id);
+      const state = joinState(where(await h.launch(jar, install, { sub })));
+      await db.session.update({ where: { token }, data: { impersonatedBy: owner.id } });
+      expect(
+        (await json(await h.postJson(jar, '/lti/join', { state, choice: 'join' }))).redirect
+      ).toBe('/lti/notice?reason=viewing_as');
+      expect(await memberships(user.id)).toEqual([]);
+
+      const fresh = new Jar();
+      await h.signIn(fresh, user.id);
+      const second = joinState(where(await h.launch(fresh, install, { sub })));
+      await db.session.deleteMany({ where: { user_id: user.id } });
+      expect(
+        (await json(await h.postJson(fresh, '/lti/join', { state: second, choice: 'join' })))
+          .redirect
+      ).toBe('/lti/notice?reason=expired');
+      expect(await memberships(user.id)).toEqual([]);
+    });
+
+    it("don't join enrols nothing; a key paired with it here has nothing to disown", async () => {
+      const { user, sub, key } = await staffElsewhere();
+      const jar = new Jar();
+      await h.signIn(jar, user.id);
+      const state = joinState(where(await h.launch(jar, install, { sub })));
+      expect(
+        (await json(await h.postJson(jar, '/lti/join', { state, choice: 'decline' }))).redirect
+      ).toBe('/lti/notice?reason=not_joined');
+      const again = joinState(where(await h.launch(jar, install, { sub })));
+      expect(
+        (await json(await h.postJson(jar, '/lti/join', { state: again, choice: 'not_mine' })))
+          .redirect
+      ).toBe('/lti/notice?reason=expired');
+      expect(await memberships(user.id)).toEqual([]);
+      expect(
+        await db.account.count({ where: { provider_id: 'lti-linked', account_id: key } })
+      ).toBe(1);
+    });
+
+    it("this isn't my account removes the key's link when the key pairs with it in no class here", async () => {
+      const { user, sub, key } = await staffElsewhere({ paired: false });
+      const jar = new Jar();
+      await h.signIn(jar, user.id);
+      const state = joinState(where(await h.launch(jar, install, { sub })));
+      const disowned = await json(
+        await h.postJson(jar, '/lti/join', { state, choice: 'not_mine' })
+      );
+      expect(String(disowned.redirect)).toMatch(/^\/lti\/link\?state=/);
+      expect(
+        await db.account.count({ where: { provider_id: 'lti-linked', account_id: key } })
+      ).toBe(0);
+      expect(await memberships(user.id)).toEqual([]);
+    });
+
+    it('a staff Join whose launch claims are past their age enrols nothing', async () => {
+      const { user, sub } = await staffElsewhere();
+      const jar = new Jar();
+      await h.signIn(jar, user.id);
+      const state = joinState(where(await h.launch(jar, install, { sub })));
+      await ageStateClaims('join', state);
+      expect(
+        (await json(await h.postJson(jar, '/lti/join', { state, choice: 'join' }))).redirect
+      ).toBe('/lti/notice?reason=expired');
+      expect(await memberships(user.id)).toEqual([]);
+    });
+
+    // MUTATION: drop the age check in linkedStaffLanding → the Join screen; this fails.
+    it('a staff landing whose launch claims are past their age gives the notice, not the Join', async () => {
+      const { user, sub } = await staffElsewhere();
+      const jar = new Jar();
+      const landing = new URL(
+        where(await h.launch(jar, install, { sub })),
+        WEBAPP
+      ).searchParams.get('redirect')!;
+      expect(landing).toMatch(/^\/api\/auth\/lti\/staff-landing\?state=/);
+      await h.signIn(jar, user.id);
+      await ageStateClaims('staff-landing', stateOf(landing));
+      expect(where(await h.follow(jar, landing))).toBe('/lti/notice?reason=expired');
+      expect(await memberships(user.id)).toEqual([]);
+    });
+
+    // Refused by the re-run of the launch's branches, as the learner's Join is.
+    it('a staff Join enrols nobody when the key was linked to another account after the screen', async () => {
+      const { user, sub } = await staffElsewhere({ paired: false });
+      const other = await account();
+      const key = await h.userKey(install.platform, sub);
+      const jar = new Jar();
+      await h.signIn(jar, user.id);
+      const state = joinState(where(await h.launch(jar, install, { sub })));
+      await db.account.updateMany({
+        where: { provider_id: 'lti-linked', account_id: key },
+        data: { user_id: other.id },
+      });
+      expect(
+        (await json(await h.postJson(jar, '/lti/join', { state, choice: 'join' }))).redirect
+      ).toBe('/lti/notice?reason=expired');
+      expect(await memberships(user.id)).toEqual([]);
+      expect(await memberships(other.id)).toEqual([]);
+    });
+
+    it('a class that takes no newcomers gives the notice, not the Join', async () => {
+      const { user, sub } = await staffElsewhere();
+      await db.classroom.update({ where: { id: classroom.id }, data: { status: 'LOCKED' } });
+      try {
+        const jar = new Jar();
+        await h.signIn(jar, user.id);
+        expect(where(await h.launch(jar, install, { sub }))).toBe(
+          '/lti/notice?reason=class_not_open'
+        );
+        expect(await memberships(user.id)).toEqual([]);
+      } finally {
+        await db.classroom.update({ where: { id: classroom.id }, data: { status: 'ACTIVE' } });
+      }
+    });
+
+    it('a pending staff invite here lands as before, with no Join', async () => {
+      const { user, sub } = await staffElsewhere();
+      await db.classroomMembership.create({
+        data: { classroom_id: classroom.id, user_id: user.id, role: 'TEACHER' },
+      });
+      const jar = new Jar();
+      await h.signIn(jar, user.id);
+      expect(where(await h.launch(jar, install, { sub }))).toBe(
+        `/student/${encodeURIComponent(classroom.slug)}`
+      );
+    });
+
+    it('a staff user who links on the link screen with no role here gets the Join after sign-in', async () => {
+      const user = await account();
+      await h.createClassroom(user.id);
+      const sub = await learner();
+      const { jar, stateId } = await toLinkScreen(sub);
+      await signInFromLink(jar, user.email!, stateId);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      await h.postJson(jar, '/lti/link/code/verify', {
+        state: stateId,
+        code: lastCodeTo(user.email!)!,
+      });
+      const confirmed = await json(await h.postJson(jar, '/lti/link/confirm', { state: stateId }));
+      const landing = new URL(String(confirmed.redirect), WEBAPP).searchParams.get('redirect')!;
+      await h.signIn(jar, user.id);
+      const state = joinState(where(await h.follow(jar, landing)));
+      const joined = await json(await h.postJson(jar, '/lti/join', { state, choice: 'join' }));
+      expect(joined.redirect).toBe(`/student/${encodeURIComponent(classroom.slug)}`);
+      expect(await memberships(user.id)).toEqual([{ role: 'STUDENT', has_accepted_invite: true }]);
     });
   });
 

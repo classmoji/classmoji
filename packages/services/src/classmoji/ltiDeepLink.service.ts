@@ -151,11 +151,20 @@ export interface DeepLinkItem {
   custom: Record<string, string>;
 }
 
+/** The most items each of the picker's lists shows (the first by title). */
+export const DEEP_LINK_LIST_MAX = 500;
+
 /** The picker's lists. */
 export interface DeepLinkItems {
   pages: DeepLinkItem[];
   decks: DeepLinkItem[];
   quizzes: DeepLinkItem[];
+}
+
+/** The picker's lists as it shows them. */
+export interface DeepLinkList extends DeepLinkItems {
+  /** The lists the class has more items for than `DEEP_LINK_LIST_MAX`. */
+  capped: ('pages' | 'decks' | 'quizzes')[];
 }
 
 /** The picked ids, by kind. */
@@ -169,28 +178,29 @@ export interface DeepLinkPickIds {
  * What the picker lists for a class: its pages, its slides and, where quizzes
  * show, its quiz assignments (by quiz id), drafts and unpublished ones marked
  * `draft` (a learner's launch of one opens the class home until it is
- * published).
+ * published). Each list holds the first `DEEP_LINK_LIST_MAX` by title, and
+ * `capped` names a list the class has more for.
  */
 export async function deepLinkItems(
   classroomId: string,
   db: Db = getPrisma()
-): Promise<DeepLinkItems> {
-  const [pages, decks, showQuizzes] = await Promise.all([
+): Promise<DeepLinkList> {
+  const [allPages, allDecks, showQuizzes] = await Promise.all([
     db.page.findMany({
       where: { classroom_id: classroomId },
       select: { id: true, title: true, slug: true, is_draft: true },
       orderBy: { title: 'asc' },
-      take: 500,
+      take: DEEP_LINK_LIST_MAX + 1,
     }),
     db.slide.findMany({
       where: { classroom_id: classroomId },
       select: { id: true, title: true, slug: true, is_draft: true },
       orderBy: { title: 'asc' },
-      take: 500,
+      take: DEEP_LINK_LIST_MAX + 1,
     }),
     quizzesVisible(classroomId),
   ]);
-  const quizzes = showQuizzes
+  const allQuizzes = showQuizzes
     ? await db.assignment.findMany({
         where: {
           type: 'QUIZ',
@@ -199,9 +209,19 @@ export async function deepLinkItems(
         },
         select: { quiz_id: true, title: true, slug: true, is_published: true },
         orderBy: { title: 'asc' },
-        take: 500,
+        take: DEEP_LINK_LIST_MAX + 1,
       })
     : [];
+  const capped = (
+    [
+      ['pages', allPages],
+      ['decks', allDecks],
+      ['quizzes', allQuizzes],
+    ] as const
+  ).flatMap(([key, rows]) => (rows.length > DEEP_LINK_LIST_MAX ? [key] : []));
+  const pages = allPages.slice(0, DEEP_LINK_LIST_MAX);
+  const decks = allDecks.slice(0, DEEP_LINK_LIST_MAX);
+  const quizzes = allQuizzes.slice(0, DEEP_LINK_LIST_MAX);
   // A quiz assignment's slug names it only when no other assignment of the
   // class has it (`resolveItem` takes exactly one match).
   const quizSlugs = quizzes.flatMap(q => (q.slug ? [q.slug] : []));
@@ -237,6 +257,7 @@ export async function deepLinkItems(
         ? { assignment: q.slug }
         : { quiz_id: q.quiz_id! }) as Record<string, string>,
     })),
+    capped,
   };
 }
 

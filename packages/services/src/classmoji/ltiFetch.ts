@@ -6,8 +6,10 @@
  *  - every address the host resolves to must be public, and the connection is
  *    pinned to the address checked (`@classmoji/services/public-address`), so
  *    a second DNS answer never reaches the socket;
- *  - no redirects (a 3xx is refused), a connect timeout, an overall deadline,
- *    and a byte cap on the bytes received, whatever `Content-Length` says;
+ *  - no redirects (a 3xx is refused); a connect timeout (from the DNS lookup
+ *    to the answer's status and headers), a body timeout (from those to the
+ *    last byte) and an overall deadline; a byte cap on the bytes received,
+ *    whatever `Content-Length` says;
  *  - a bearer token goes only to the origin it was issued for: a request that
  *    names a bearer for another origin is refused before anything is sent.
  *
@@ -18,7 +20,7 @@
  * none is needed: a Worker's fetch() cannot reach private or loopback
  * addresses, whatever a name resolves to. There it is one fetch() with
  * redirects returned, not followed (and refused like any 3xx), under the same
- * URL rules, IP-literal check, deadline and byte cap.
+ * URL rules, IP-literal check, timeouts and byte cap.
  *
  * Errors are `LtiFetchError` with a stable code; messages never carry a
  * response body, a token or a key.
@@ -126,7 +128,11 @@ export interface LtiFetchOptions {
   headers?: Record<string, string>;
   body?: string;
   maxBytes: number;
-  /** The whole request, DNS to the last byte. */
+  /** From the DNS lookup to the answer's status and headers (`CONNECT_TIMEOUT_MS`). */
+  connectTimeoutMs?: number;
+  /** From the answer's status and headers to its last byte (`BODY_TIMEOUT_MS`). */
+  bodyTimeoutMs?: number;
+  /** The whole request, DNS to the last byte (the two above together, unless set). */
   timeoutMs?: number;
   /** A bearer token and the one origin it may go to. */
   bearer?: { token: string; origin: string };
@@ -150,7 +156,15 @@ interface SendInit {
   signal: AbortSignal;
 }
 
-const DEFAULT_TIMEOUT_MS = 10_000;
+/**
+ * The connect and body timeouts. The connect timeout runs to the answer's
+ * headers, so it is the LMS's time to answer (a roster page it builds slowly
+ * included); the body of at most 1 MB then has 5 s. Together (15 s) they bound
+ * one request. A course sync bounds its requests together by its own LMS
+ * budget (`COURSE_SYNC_LMS_BUDGET_MS`), inside its task's 15-minute run.
+ */
+const CONNECT_TIMEOUT_MS = 10_000;
+const BODY_TIMEOUT_MS = 5_000;
 const MAX_URL_LENGTH = 4096;
 
 function parseUrl(raw: string): URL {
@@ -280,9 +294,20 @@ export async function ltiFetch(raw: string, opts: LtiFetchOptions): Promise<LtiF
     headers.authorization = `Bearer ${opts.bearer.token}`;
   }
 
+  // Each timeout aborts the request: the connect one until the answer's
+  // headers arrive, then the body one; the overall deadline throughout.
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  timer.unref?.();
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  const abortAfter = (ms: number) => {
+    const timer = setTimeout(() => deadline.abort(), ms);
+    timer.unref?.();
+    timers.push(timer);
+    return timer;
+  };
+  const connectMs = opts.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
+  const bodyMs = opts.bodyTimeoutMs ?? BODY_TIMEOUT_MS;
+  abortAfter(opts.timeoutMs ?? connectMs + bodyMs);
+  const connectTimer = abortAfter(connectMs);
   let response: RawResponse | null = null;
   try {
     const init: SendInit = {
@@ -317,6 +342,9 @@ export async function ltiFetch(raw: string, opts: LtiFetchOptions): Promise<LtiF
       if (error instanceof LtiFetchError) throw error;
       throw new LtiFetchError(deadline.signal.aborted ? 'TIMEOUT' : 'FETCH_FAILED');
     }
+    // Connected: the body has its own time from here.
+    clearTimeout(connectTimer);
+    abortAfter(bodyMs);
     const { status } = response;
     if (status >= 300 && status < 400) throw new LtiFetchError('REDIRECT_REFUSED', status);
     if (status < 200 || status >= 300) {
@@ -347,7 +375,7 @@ export async function ltiFetch(raw: string, opts: LtiFetchOptions): Promise<LtiF
     }
     return { status, headers: response.headers, body: Buffer.concat(parts).toString('utf8') };
   } finally {
-    clearTimeout(timer);
+    for (const timer of timers) clearTimeout(timer);
     try {
       response?.destroy();
     } catch {

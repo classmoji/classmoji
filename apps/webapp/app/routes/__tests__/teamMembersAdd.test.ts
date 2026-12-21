@@ -14,6 +14,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   requireClassroomAdmin: vi.fn(),
   addTeamMembers: vi.fn(),
+  findUsers: vi.fn(),
+}));
+
+vi.mock('@classmoji/database', () => ({
+  default: () => ({ user: { findMany: (...a: unknown[]) => mocks.findUsers(...a) } }),
+  gitAccountFilter: () => ({ provider_id: 'github' }),
 }));
 
 vi.mock('@classmoji/auth/request-impersonator', () => ({ requestImpersonator: async () => null }));
@@ -46,6 +52,7 @@ const post = (body: Record<string, unknown>) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.findUsers.mockResolvedValue([]);
   mocks.requireClassroomAdmin.mockResolvedValue({
     userId: 'owner-x',
     classroom: { id: 'class-x', status: 'ACTIVE' },
@@ -166,7 +173,66 @@ describe('addMembersToTeam', () => {
 
     const args = mocks.addTeamMembers.mock.calls[0][0] as { userIds: string[]; logins: string[] };
     expect(args.userIds).toEqual(ids.slice(0, 100));
+    // The ids filled the 100: no login is passed beside them.
+    expect(args.logins).toEqual([]);
+
+    await post({ userIds: ids.slice(0, 2), members: ['ada', 'x'.repeat(101)] });
+    const second = mocks.addTeamMembers.mock.calls[1][0] as { logins: string[] };
+    expect(second.logins).toEqual(['ada']);
+  });
+
+  it('counts ids and logins toward one cap, and says how many past it were not added', async () => {
+    const ids = Array.from(
+      { length: 99 },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+    );
+    mocks.addTeamMembers.mockResolvedValue({
+      succeeded: ids.map(user_id => ({ login: null, user_id })),
+      failed: [],
+      noGitAccountUserIds: [],
+    });
+
+    const result = await post({ userIds: ids, members: ['ada', 'grace', 'ada', 'linus'] });
+
+    const args = mocks.addTeamMembers.mock.calls[0][0] as { userIds: string[]; logins: string[] };
     expect(args.logins).toEqual(['ada']);
+    expect(result.success).toContain(
+      '2 more were not added: at most 100 people can be added at a time.'
+    );
+  });
+
+  it('counts a person named by id and by login once toward the cap', async () => {
+    const ids = Array.from(
+      { length: 99 },
+      (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+    );
+    mocks.findUsers.mockResolvedValue([
+      { accounts: [{ username: 'Grace' }] },
+      { accounts: [{ username: 'linus' }] },
+    ]);
+    mocks.addTeamMembers.mockResolvedValue({
+      succeeded: ids.map(user_id => ({ login: null, user_id })),
+      failed: [],
+      noGitAccountUserIds: [],
+    });
+
+    const result = await post({ userIds: ids, members: ['ada', '@grace', 'linus'] });
+
+    // Only members of this classroom, read by the ids the picker sent.
+    expect(mocks.findUsers).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { in: ids }, classroom_memberships: { some: { classroom_id: 'class-x' } } },
+      })
+    );
+    const args = mocks.addTeamMembers.mock.calls[0][0] as { userIds: string[]; logins: string[] };
+    expect(args.logins).toEqual(['ada']);
+    expect(result.success).not.toContain('not added');
+  });
+
+  it('reads no one while the two lists stay within the cap', async () => {
+    mocks.addTeamMembers.mockResolvedValue({ succeeded: [], failed: [], noGitAccountUserIds: [] });
+    await post({ userIds: [U_A], members: ['ada'] });
+    expect(mocks.findUsers).not.toHaveBeenCalled();
   });
 
   it('says how many people past the first 100 were not added', async () => {

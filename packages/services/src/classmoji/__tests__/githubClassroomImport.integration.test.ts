@@ -1291,6 +1291,67 @@ describe.skipIf(!RUN)('GitHub Classroom import: which classroom a re-import upda
       ).toBe(1);
     });
 
+    it('a student the owner removed (a removal block) is not enrolled again, with a warning', async () => {
+      const world = makeWorld('course id');
+      const ownerId = await makeUser(`owner-${world.tag}`);
+      const first = await runImport(ownerId, world.bundle());
+      const s1 = world.students[0];
+      const s1Id = await userIdOf(s1.providerId);
+      // The owner removed s1 and the removal has not finished: their block is
+      // written, their membership not yet deleted.
+      await prisma.ltiLaunchBlock.create({
+        data: { classroom_id: first.classroomId, user_id: s1Id, written_for: s1Id },
+      });
+
+      const result = await runImport(ownerId, world.bundle());
+
+      expect(result.classroomId).toBe(first.classroomId);
+      expect(result.studentsEnrolled).toBe(2);
+      expect(result.reposLinked).toBe(2);
+      expect(result.warnings).toContain(
+        `@${s1.login} was removed from this classroom and was not enrolled; let them back in from Students.`
+      );
+    });
+
+    // MUTATION: read the block through `isBlocked` (rows in effect only) → the
+    // TA is a student again beside a block waiting on their role; this fails.
+    it('a teaching-team member removed as a student is not enrolled again while their block waits on the staff role', async () => {
+      const world = makeWorld('course id');
+      const ownerId = await makeUser(`owner-${world.tag}`);
+      const first = await runImport(ownerId, world.bundle());
+      const s1 = world.students[0];
+      const s1Id = await userIdOf(s1.providerId);
+      // s1 is also an assistant here; the owner removed them as a student.
+      await prisma.classroomMembership.create({
+        data: {
+          classroom_id: first.classroomId,
+          user_id: s1Id,
+          role: 'ASSISTANT',
+          has_accepted_invite: true,
+        },
+      });
+      await prisma.ltiLaunchBlock.create({
+        data: { classroom_id: first.classroomId, user_id: s1Id, written_for: s1Id },
+      });
+      await prisma.classroomMembership.deleteMany({
+        where: { classroom_id: first.classroomId, user_id: s1Id, role: 'STUDENT' },
+      });
+
+      const result = await runImport(ownerId, world.bundle());
+
+      expect(result.classroomId).toBe(first.classroomId);
+      expect(result.studentsEnrolled).toBe(2);
+      expect(
+        await prisma.classroomMembership.findMany({
+          where: { classroom_id: first.classroomId, user_id: s1Id },
+          select: { role: true },
+        })
+      ).toEqual([{ role: 'ASSISTANT' }]);
+      expect(result.warnings).toContain(
+        `@${s1.login} was removed from this classroom and was not enrolled; let them back in from Students.`
+      );
+    });
+
     it('a pending invite to this classroom does not count; an accepted membership does', async () => {
       const world = makeWorld('course id');
       const ownerId = await makeUser(`owner-${world.tag}`);
