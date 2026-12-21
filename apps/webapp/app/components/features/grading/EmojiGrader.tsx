@@ -50,7 +50,7 @@ const EmojiGrader = ({
     return (
       <Tooltip
         title={OPEN_REGRADE_GRADING_REFUSED_MESSAGE}
-        color="red"
+        color="#ff4d4f" // --danger (literal: antd's own color parser can't read a var() string)
         trigger={['hover', 'click']}
       >
         <span

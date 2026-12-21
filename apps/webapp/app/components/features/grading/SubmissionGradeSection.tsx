@@ -456,7 +456,11 @@ const SubmissionGradeSection = ({
                 while a regrade is open, and must not be disabled by its own
                 regrade. */}
             {!onStage && regradeOpen ? (
-              <Tooltip title={OPEN_REGRADE_GRADING_REFUSED_MESSAGE} color="red" trigger={['hover']}>
+              <Tooltip
+                title={OPEN_REGRADE_GRADING_REFUSED_MESSAGE}
+                color="#ff4d4f" // --danger (literal: antd's own color parser can't read a var() string)
+                trigger={['hover']}
+              >
                 <span data-testid="submission-detail-grade-open-regrade-tooltip">
                   <EmojiGradeOptions
                     repositoryAssignment={{

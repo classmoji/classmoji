@@ -514,7 +514,7 @@ const RegradeRequestedButton = ({
                     // in place of an empty row.
                     <IconGhost
                       size={14}
-                      className="text-gray-300 dark:text-gray-600"
+                      className="text-ink-ghost"
                       data-testid="submission-panel-regrade-was-ghost"
                     />
                   )}
@@ -548,7 +548,7 @@ const RegradeRequestedButton = ({
             <div className="py-8 text-center text-sm text-ink-3">Loading…</div>
           )}
           {detail.status === 'error' && (
-            <div className="py-8 text-center text-sm text-red-600 dark:text-red-400">
+            <div className="py-8 text-center text-sm text-rose-ink">
               Couldn&apos;t load this submission.
             </div>
           )}

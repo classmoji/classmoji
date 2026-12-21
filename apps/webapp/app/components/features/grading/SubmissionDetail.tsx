@@ -164,7 +164,7 @@ const SubmissionDetail = ({
           {submitted && submission.closed_at && <span>Submitted {when(submission.closed_at)}</span>}
         </div>
         {lateLine.length > 0 && (
-          <span className={`text-xs ${late ? 'text-amber-700 dark:text-amber-300' : 'text-ink-3'}`}>
+          <span className={`text-xs ${late ? 'text-amber-ink' : 'text-ink-3'}`}>
             {lateLine.join(' · ')}
           </span>
         )}
@@ -263,7 +263,7 @@ const SubmissionDetail = ({
           <div className="flex items-center gap-3" data-testid="submission-detail-autograding">
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-bar-track">
               <div
-                className={`h-full rounded-full ${allPassed ? 'bg-green-500' : 'bg-red-500'}`}
+                className={`h-full rounded-full ${allPassed ? 'bg-mint-ink' : 'bg-rose-ink'}`}
                 style={{ width: total > 0 ? `${(passed / total) * 100}%` : '0%' }}
               />
             </div>
