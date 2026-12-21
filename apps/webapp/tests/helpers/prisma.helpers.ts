@@ -31,7 +31,9 @@ export function getTestPrisma(): ReturnType<typeof getPrisma> {
  * row — the same lookup `test-login`'s own `?as=<username>` path uses — never
  * a (nonexistent) `User.login` column.
  */
-export async function getUserByLogin(login: string): Promise<{ id: string; login: string }> {
+export async function getUserByLogin(
+  login: string
+): Promise<{ id: string; login: string; name: string | null }> {
   const prisma = getTestPrisma();
   const account = await prisma.account.findFirst({
     where: { provider_id: 'github', username: login },
@@ -42,7 +44,7 @@ export async function getUserByLogin(login: string): Promise<{ id: string; login
       `Test user '${login}' not found in database. Run \`npm run db:seed\` or sign in once.`
     );
   }
-  return { id: account.user.id, login: account.username ?? login };
+  return { id: account.user.id, login: account.username ?? login, name: account.user.name };
 }
 
 /**

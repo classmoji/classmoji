@@ -265,11 +265,14 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
       await openResolveDrawer(page, testOrg, setup.assignmentId);
       // Design-gap fix #1: one combined "before" step (both emoji, one name
       // — the most-recently-touched grader — one date), never an arrow
-      // between the two prior graders.
+      // between the two prior graders, and never the earlier grader's own
+      // name alongside it (that would mean two separate chips, not one).
       await expect(page.getByTestId('submission-detail-grade-arrow')).toHaveCount(0);
       const before = gradeHistoryText(page);
       await expect(before).toContainText('⭐');
       await expect(before).toContainText('🟡');
+      if (otherGrader.name) await expect(before).toContainText(otherGrader.name);
+      if (ta.name) await expect(before).not.toContainText(ta.name);
 
       await stageEmoji(page, '🟢');
       // Now exactly one arrow: before → after.

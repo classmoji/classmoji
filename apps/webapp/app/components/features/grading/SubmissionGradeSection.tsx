@@ -381,6 +381,31 @@ const SubmissionGradeSection = ({
           node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
         });
       });
+    } else if (missingPrevious.length === 0 && (priorGradeRows?.length ?? 0) > 0) {
+      // An open regrade, not yet touched (or one resolved with no real
+      // change): every row this regrade's own snapshot names is still here,
+      // untouched — one combined step, exactly the same rule as the
+      // activelyStaging branch above, not a chip per original grader (which
+      // would wrongly imply a sequence between graders who both simply
+      // predate the regrade).
+      const priorIds = new Set(priorGradeRows!.map(g => g.id));
+      steps.push({
+        key: 'current-before',
+        arrow: false,
+        node: (
+          <GroupChip
+            group={{ graderId: 'current-before', grades: priorGradeRows! }}
+            byScoreDesc={byScoreDesc}
+          />
+        ),
+      });
+      groupByGrader(currentGrades.filter(g => !priorIds.has(g.id))).forEach(group => {
+        steps.push({
+          key: `other-${group.graderId}`,
+          arrow: false,
+          node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
+        });
+      });
     } else {
       groupByGrader(currentGrades).forEach((group, i) => {
         steps.push({

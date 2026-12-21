@@ -103,7 +103,8 @@ const detailPayload = (
     grader_id: string;
     grader_name: string;
     created_at?: string;
-  }[] = []
+  }[] = [],
+  previousGrade: string[] = ['red']
 ) => ({
   submission: {
     id: 'sub-1',
@@ -155,7 +156,7 @@ const detailPayload = (
   regrade: {
     id: 'req-1',
     student_comment: 'Please take another look.',
-    previous_grade: ['red'],
+    previous_grade: previousGrade,
     created_at: '2026-12-01T00:00:00.000Z',
     status: regradeStatus,
     resolved_by: regradeStatus === 'IN_REVIEW' ? null : { id: 'ta-9', name: 'TA' },
@@ -185,7 +186,8 @@ afterEach(async () => {
 const stubFetch = (
   ownEmoji: string | string[] | null,
   regradeStatus?: 'IN_REVIEW' | 'APPROVED' | 'DENIED',
-  otherGrades?: Parameters<typeof detailPayload>[2]
+  otherGrades?: Parameters<typeof detailPayload>[2],
+  previousGrade?: Parameters<typeof detailPayload>[3]
 ) => {
   vi.stubGlobal(
     'fetch',
@@ -193,7 +195,7 @@ const stubFetch = (
       async () =>
         ({
           ok: true,
-          json: async () => detailPayload(ownEmoji, regradeStatus, otherGrades),
+          json: async () => detailPayload(ownEmoji, regradeStatus, otherGrades, previousGrade),
         }) as unknown as Response
     )
   );
@@ -347,6 +349,43 @@ describe('RegradeRequestedButton: the Grade history above the picker', () => {
     const text = gradeHistory()!.textContent!;
     // The removed grade (red) leads, the arrow, then what's left (green).
     expect(text.indexOf(':red:')).toBeLessThan(text.indexOf(':green:'));
+  });
+
+  it('two original graders, before anything is staged, combine into one "before" step named for whoever touched it last', async () => {
+    // Nothing clicked yet: both rows predate the regrade (Other TA's
+    // explicitly, by an earlier created_at; the viewer's own defaults to the
+    // regrade's own moment), and the regrade's own previous_grade snapshot
+    // names exactly this set, so nothing differs yet — the state the drawer
+    // is actually in the instant it opens on an untouched, multi-grader
+    // regrade, not only once the viewer has picked something.
+    stubFetch(
+      'red',
+      undefined,
+      [
+        {
+          id: 'g-other-1',
+          emoji: 'green',
+          grader_id: 'ta-other',
+          grader_name: 'Other TA',
+          created_at: '2026-11-01T00:00:00.000Z',
+        },
+      ],
+      ['red', 'green']
+    );
+    await render();
+    await act(async () => openButton().click());
+    await flush();
+
+    expect(gradeHistoryArrows()).toBe(0);
+    const text = gradeHistory()!.textContent!;
+    expect(text).toContain(':red:');
+    expect(text).toContain(':green:');
+    // One combined chip, named for the latest toucher (the viewer's own row,
+    // dated after Other TA's) — never a second chip under Other TA's own
+    // name, which would wrongly imply two prior graders touched it in
+    // sequence rather than both simply predating the regrade.
+    expect(text).not.toContain('Other TA');
+    expect(text.match(/(?<!Other )\bTA\b/g)).toHaveLength(1);
   });
 
   it("a different grader's own grade stands beside a staged change, untouched and unarrowed", async () => {
