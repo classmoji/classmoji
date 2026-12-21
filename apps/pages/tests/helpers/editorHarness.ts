@@ -25,6 +25,7 @@ const STYLESHEETS = [
   path.join(APP_DIR, 'styles/blocknote-overrides.css'),
   path.join(APP_DIR, 'styles/page-sections.css'),
   path.join(APP_DIR, 'styles/lexicon.css'),
+  path.join(APP_DIR, 'components/comments/comments.css'),
 ];
 
 let bundle: Promise<string> | null = null;
@@ -73,6 +74,8 @@ function editorBundle(): Promise<string> {
 /**
  * Mount the editor and wait until it is drawn: on the harness's default
  * document, or on `blocks` (stored page blocks, as `content.json` holds them).
+ * `comments`: with a comments bridge that lets the reader write. `reader`: the
+ * document read-only in the reader's viewer, with a member's tick boxes.
  */
 export async function mountEditor(
   page: Page,
@@ -81,7 +84,16 @@ export async function mountEditor(
     blocks,
     lexicon,
     dark = false,
-  }: { live?: boolean; blocks?: unknown[]; lexicon?: unknown; dark?: boolean } = {}
+    comments = false,
+    reader = false,
+  }: {
+    live?: boolean;
+    blocks?: unknown[];
+    lexicon?: unknown;
+    dark?: boolean;
+    comments?: boolean;
+    reader?: boolean;
+  } = {}
 ): Promise<void> {
   if (!routed.has(page)) {
     routed.add(page);
@@ -102,7 +114,9 @@ export async function mountEditor(
   if (blocks) query.set('blocks', JSON.stringify(blocks));
   if (lexicon) query.set('lexicon', JSON.stringify(lexicon));
   if (dark) query.set('dark', '1');
+  if (comments) query.set('comments', '1');
+  if (reader) query.set('reader', '1');
   await page.goto(`${ORIGIN}/${query.size ? `?${query}` : ''}`);
   await page.waitForFunction(() => (window as unknown as { __ready?: boolean }).__ready === true);
-  await page.locator('.bn-editor[contenteditable="true"]').waitFor();
+  await page.locator(`.bn-editor[contenteditable="${reader ? 'false' : 'true'}"]`).waitFor();
 }
