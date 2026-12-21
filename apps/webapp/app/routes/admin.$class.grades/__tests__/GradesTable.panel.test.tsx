@@ -189,7 +189,7 @@ describe('gradebook repo cells', () => {
     const html = render({
       assignments: [repoColumn('a1')],
       students: [ada],
-      openRegrades: { submissions: { 'sub-ada': 'req-1' }, quizzes: {} },
+      openRegrades: { submissions: { 'sub-ada': 'req-1' } },
     });
 
     expect(html).toContain('pill pill-indigo">Regrade ·<');
@@ -210,7 +210,7 @@ describe('gradebook repo cells', () => {
     expect(html).toContain('1 to grade · Start');
   });
 
-  it("shows a quiz cell's open regrade request no differently than any other cell", () => {
+  it('shows nothing regrade-related in a quiz cell', () => {
     const html = render({
       assignments: [
         {
@@ -224,11 +224,11 @@ describe('gradebook repo cells', () => {
         },
       ],
       students: [student('ada', 'Ada', [])],
-      openRegrades: { submissions: {}, quizzes: { 'a-quiz': { ada: 'req-q' } } },
     });
 
     // Resolved on the per-assignment page, the grading queue, or the
-    // Regrade/Resubmit Requests tab — never a fourth place in the gradebook.
+    // Regrade/Resubmit Requests tab — never a fourth place in the gradebook;
+    // the gradebook's own data no longer carries quiz regrade ids at all.
     expect(html).not.toContain('data-testid="gradebook-quiz-regrade"');
     expect(html).not.toContain('regrade-requests?resolve=');
   });

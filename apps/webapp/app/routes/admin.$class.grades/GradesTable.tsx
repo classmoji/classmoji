@@ -79,12 +79,9 @@ export interface GradebookTeam {
   member_ids: string[];
 }
 
-/** Open regrade requests by where they show: ids only. */
+/** Open repo-assignment regrade requests: submission id → request id. */
 export interface GradebookOpenRegrades {
-  /** Submission id → request id. */
   submissions: Record<string, string>;
-  /** Quiz assignment id → student id → request id. */
-  quizzes: Record<string, Record<string, string>>;
 }
 
 interface Membership {
@@ -348,7 +345,7 @@ const MISSING_TINT = 'bg-red-50 dark:bg-red-950/30';
 // Stable defaults, so a missing prop does not defeat the memoized grid.
 const NO_MODULES: GradebookModule[] = [];
 const NO_ACTIVITY: GradebookActivity = { quiz: {}, form: {} };
-const NO_REGRADES: GradebookOpenRegrades = { submissions: {}, quizzes: {} };
+const NO_REGRADES: GradebookOpenRegrades = { submissions: {} };
 const NO_TEAMS: GradebookTeam[] = [];
 const PAGE_SIZE = 50;
 
