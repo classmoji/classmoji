@@ -1,31 +1,53 @@
-# feat/regrade-redesign — handoff, 2026-12-21
+# feat/regrade-redesign — handoff, 2026-12-21 (updated: rebase done)
 
 Branch `feat/regrade-redesign`, worktree
 `/Users/kate/classmoji-dashboard-daybook-feat/regrade-redesign` (devport id 1,
-`.dev-context` has the ports/DB). 21 commits ahead of its merge-base with
-`origin/main` (`d4fa6101c`), **none pushed**, **no PR open yet**. The original
+`.dev-context` has the ports/DB). 23 commits ahead of its merge-base with
+`origin/main` (`9087942df`), **none pushed**, **no PR open yet**. The original
 plan this branch worked from: `/Users/kate/.claude/plans/peaceful-cooking-volcano.md`.
+
+## Status: rebased onto origin/main, verified
+
+The rebase onto current `origin/main` (177 commits, done in one pass with no
+`--force` concerns since nothing was pushed) is complete. Conflicts came
+mostly from main's own independent, unrelated work landing on the same files
+while this branch was in flight: the new proportional-table column-sizing
+system (`useProportionalTable`/`pickActiveColumns`, replacing
+`useEvenColumnSpacing` everywhere) and a neutral-color token sweep. Resolved
+by keeping main's infrastructure and re-applying this branch's own column/
+content changes on top of it.
+
+One follow-up commit on top of the rebase
+(`fix(webapp,services): wire the Feedback column into the proportional-table
+system, update tests for the open-regrade gate`) fixes gaps the rebase's
+clean (non-conflicting) auto-merges silently introduced — notably the
+Feedback column losing its `SubmissionColumnKey`/weight/min entries in two
+files, so `pickActiveColumns` dropped it entirely — plus some pre-existing
+test debt in the original branch (stale `~/hooks` mocks missing
+`useProportionalTable`/`SegmentedControl`, two `token.gradeLedger.integration.
+test.ts` cases that predated the open-regrade gate and asserted its old,
+now-superseded behavior).
+
+Verified clean: `npm run typecheck` (22/22 packages), `npm run lint` (only
+pre-existing warnings/errors in files this branch never touches),
+`./scripts/devport.sh run npm run web:test:unit -w apps/webapp` (5064 tests,
+only 2 pre-existing failures in `dashboard/daybook/__tests__/hydration.test.
+tsx` — byte-identical to `origin/main`, date-dependent, unrelated),
+`npm run test -- --filter=@classmoji/services` for every regrade-specific
+file (`helper.regrade.test.ts`, `regradeRequest.findLatestByGitRepoAssignmentIds.
+integration.test.ts`, `token.gradeLedger.integration.test.ts`: 23/23 — the
+wider full-package run is flakey/order-dependent in this devport regardless of
+branch, unrelated to regrades), and `npm run web:build`.
 
 ## Next task
 
-**Rebase onto current `origin/main`.** `staging` was just promoted into `main`,
-so the usual "base is always staging" rule (AGENTS.md) doesn't apply for this
-one rebase — go straight onto `origin/main`, which now holds everything
-`staging` had. `git fetch origin main` first; as of this handoff the branch is
-177 commits behind it and the merge-base is `d4fa6101c`.
-
-Nothing is pushed, so there is no shared history to protect — a plain
-`git rebase origin/main` is fine, no `--force` considerations, no one else's
-work to lose. After it:
-1. `npm run typecheck`, `npm run lint`.
-2. `./scripts/devport.sh run npm run web:test:unit -w apps/webapp` (or the
-   package-scoped suites below) and `npm run test -- --filter=@classmoji/services`.
-3. `npm run web:build` (routes/imports changed enough this branch deserves it).
-4. The new Playwright spec (below) and `RegradeRequestedButton.test.tsx`.
-5. Re-run the review fan-out (AGENTS.md) before opening the PR — this branch
+1. The new Playwright spec (below) and `RegradeRequestedButton.test.tsx`
+   haven't been re-run since the rebase — do that next.
+2. Re-run the review fan-out (AGENTS.md) before opening the PR — this branch
    never got one; a wide one (three staff surfaces, a server-side gate,
    several schema-shaped changes to `RegradeRequestRowData`) deserves the full
    lens set, not the small-fix shortcut.
+3. Push and open the PR once the above are clean.
 
 ## What this branch did, in order
 
