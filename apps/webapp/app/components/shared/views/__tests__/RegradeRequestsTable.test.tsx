@@ -308,6 +308,13 @@ describe('RegradeRequestsTable, staff', () => {
     expect(html).toContain('Resolved');
   });
 
+  it('a filter with no matches shows one line, not a second "pick another filter" subtitle', () => {
+    const html = render([repoRow()], '/admin/cs1/regrade-requests', true, 'resolved');
+    const flat = text(html);
+    expect(flat).toContain('Nothing matches this filter.');
+    expect(flat).not.toContain('Pick another filter');
+  });
+
   it('defaults to In Review when no filter is given at all', () => {
     const html = renderToStaticMarkup(
       <RouterProvider

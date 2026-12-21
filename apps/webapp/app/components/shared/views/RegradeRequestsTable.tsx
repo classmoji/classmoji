@@ -529,22 +529,21 @@ const RegradeRequestsTable = ({
               showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} requests`,
             }}
             locale={{
-              emptyText: (
-                <div className="text-center py-12 text-ink-3">
-                  <div className="font-medium">
-                    {requests.length === 0
-                      ? 'No regrade/resubmit requests yet'
-                      : 'Nothing matches this filter'}
-                  </div>
-                  <div className="text-sm">
-                    {requests.length === 0
-                      ? isStudent
+              emptyText:
+                requests.length === 0 ? (
+                  <div className="text-center py-12 text-ink-3">
+                    <div className="font-medium">No regrade/resubmit requests yet</div>
+                    <div className="text-sm">
+                      {isStudent
                         ? 'Submit your first request to get started.'
-                        : "Students haven't submitted any requests yet."
-                      : 'Pick another filter.'}
+                        : "Students haven't submitted any requests yet."}
+                    </div>
                   </div>
-                </div>
-              ),
+                ) : (
+                  <div className="text-center py-12 text-ink-3">
+                    <div className="font-medium">Nothing matches this filter.</div>
+                  </div>
+                ),
             }}
           />
           <div {...overlayProps} />
