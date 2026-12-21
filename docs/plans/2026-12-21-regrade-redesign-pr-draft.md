@@ -18,10 +18,12 @@ reply in the shared resolve drawer instead, and the before/after grade in
 the Grade cell) — 03-regrade-tab.png (owner, Resolved) reflects that; only
 05-student-readonly.png (the student's own page) shows those two columns.
 
-STATUS: draft, not yet opened — the review fan-out hasn't run on the final
-state yet. Dark mode intentionally not re-verified visually this round (the
-screenshot pass was scoped to light mode only); no raw/neutral colors were
-introduced, only the project's existing light/dark tokens.
+STATUS: draft, ready to open. The review fan-out (all 7 AGENTS.md lenses) has
+run on the final state and every actionable finding is fixed or recorded
+below, under "Not changed, by decision". Dark mode intentionally not
+re-verified visually this round (the screenshot pass was scoped to light
+mode only); no raw/neutral colors were introduced, only the project's
+existing light/dark tokens.
 -->
 
 ## What changed?
@@ -102,7 +104,7 @@ Found by the review fan-out, discussed with the team: one reviewed and accepted 
   - [x] No data crosses users or classrooms, and students see nothing unreleased — Grader Reply is scoped to the submission's own classroom/owner like the rest of submission feedback.
   - [x] Changes and staff reads are audit-logged
   - [x] The MCP server offers the same thing, under the same rules — the gate and resolution both have MCP parity.
-- [ ] Ready for review — pending the review fan-out re-run.
+- [x] Ready for review
 
 ---
 
