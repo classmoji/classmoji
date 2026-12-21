@@ -1,0 +1,95 @@
+<!--
+PR draft for feat/regrade-redesign. Follows .github/PULL_REQUEST_TEMPLATE.md.
+Copy the body below the next `---` line in as-is to open the PR.
+
+Base: staging. (origin/staging and origin/main are currently identical —
+confirmed via `git log origin/main..origin/staging` / the reverse, both
+empty aside from merge commits — so the branch's earlier "rebase onto main
+directly" exception no longer applies; this targets staging per AGENTS.md's
+normal rule.)
+
+Screenshot convention: PNGs pushed to the `regrade-redesign-screenshots`
+branch on the fork (ksalesin/classmoji), at its root, referenced with
+<img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/<file>.png" width="...">.
+01-resolve-drawer.png is untouched by this update; 02-05 were recaptured
+after the Note-column redesign, caption rename, and gradebook pill removal.
+
+STATUS: draft, not yet opened — the review fan-out hasn't run on the final
+state yet. Dark mode intentionally not re-verified visually this round (the
+screenshot pass was scoped to light mode only); no raw/neutral colors were
+introduced, only the project's existing light/dark tokens.
+-->
+
+## What changed?
+
+**The regrade-resolution drawer and its correctness**
+- Fixed a real fetcher-race where `update_regrade_request` silently never fired after a stacked add+remove — caught by a new Playwright E2E matrix (`apps/webapp/tests/owner/assignments/regrade-resolution.spec.ts`, real dev server/Postgres/browser; jsdom/RTL alone missed it), plus a cross-surface smoke spec.
+- Made resolution atomic end-to-end and removed the client-trusted `skipOpenRegradeReplace` bypass.
+- Merged simultaneous prior graders into one combined "before" step (staged and at rest) instead of one chip per grader, which wrongly implied a sequence.
+- A row the drawer just resolved now fades out of "In Review" instead of vanishing; its validation message arrives with a brief amber glow instead of a filled background.
+
+**A server-enforced open-regrade gate**
+- Ordinary (non-regrade) grading is now refused — server and UI both — everywhere a grader could otherwise touch a submission with an `IN_REVIEW` regrade on it: the per-assignment page, the grading queue, a repository's Submissions table, and the Regrade/Resubmit tab, including a 5th gap found and closed mid-branch.
+- MCP parity and audit logging for the gate and for resolution itself.
+
+**Three-way surface parity**
+- Extracted `SubmissionGradeCell` (and `SubmissionFeedbackCell`) as the one place Grade-column JSX is written, and ported the grading queue and the Regrade/Resubmit tab's repo rows onto it, replacing three drifting copies.
+
+**Regrade/Resubmit table redesign**
+- Dropped the Previous Grade column — redundant once the Grade column already shows the full prior → new path.
+- Renamed Student Comment to My Comment, and added a new **Grader Reply** column (icon-only note popup, same pattern as Extension Tokens' note column, with a byline of who replied and when) — previously a student had no way to read a grader's written reply to their request at all.
+- Left-aligned every column and rebalanced widths with the proportional-table hook; fixed the status filter's segmented control stretching full width with no sibling in its row.
+
+**Smaller fixes**
+- The regrade caption now shows the same rotate icon as the sidebar's own Regrade/Resubmit tab, and reads "Regrade" / "Regraded" instead of "Resolve regrade" / "Regrade resolved" everywhere it appears.
+- Removed the gradebook's quiz-cell regrade indicator entirely — its submission panel was already read-only, and the indicator was a fourth, divergent trace of a resolve surface; resolving stays on the per-assignment page, the grading queue, and the Regrade/Resubmit tab.
+- Fixed a tooltip-contrast bug: antd picks black text on a custom (non-preset) `color` by a luminance formula, and our literal `--danger` hex landed just past its threshold — forced white.
+
+## Why?
+
+The fetcher race and the client-trusted bypass meant a regrade could silently get stuck mid-resolution, or be resolved in a way the server never actually enforced. Three independently-built surfaces (grading page, queue, Regrade/Resubmit tab) could show a submission's regrade state differently and drift further apart over time. Students had a Student Comment column to show what *they'd* written, but nowhere to read what the grader wrote back — the whole point of a request going IN_REVIEW. And the gradebook had quietly become a fourth place that gestured at resolving a regrade, once the other three were already consistent with each other; better to make it say nothing there than keep it a fourth, divergent entry point.
+
+## Related Issue
+
+None.
+
+## Screenshots (if UI changes)
+
+**Light mode:**
+
+| | |
+| --- | --- |
+| **Resolve drawer** — merged "before" step, amber validation glow. | **Grading queue** — Regrade/Graded caption with the rotate/check icon. |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/01-resolve-drawer.png" width="360"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/02-grading-queue.png" width="360"> |
+| **Regrade/Resubmit tab (owner)** — Previous Grade gone, My Comment / Grader Reply added, left-aligned. | **Open-regrade tooltip** — white text on red, confirmed fixed. |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/03-regrade-tab.png" width="360"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/04-blocked-tooltip.png" width="360"> |
+| **Student's own Regrade/Resubmit page** — can now read the grader's reply. | |
+| <img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/05-student-readonly.png" width="360"> | |
+
+**Dark mode:** not verified this round (explicit scope decision for this screenshot pass); no raw/neutral colors were introduced — only the project's existing light/dark tokens, which this branch's earlier color-token sweep commit already covers.
+
+## How to test
+
+1. As owner/teacher, open the per-assignment grading page for "Hello World Part 2" (`classmoji-dev-winter-2025` seed) and resolve an open regrade request (Approve or Deny) — the row fades out of "In Review" instead of vanishing, and its status flips to Resolved within a few seconds.
+2. On a submission with two prior graders, open its drawer before resolving — both should appear merged into one "before" step, not two sequential chips.
+3. Try grading a submission with an `IN_REVIEW` regrade directly (not through the drawer) from the grading queue, the per-assignment page, and a repository's Submissions table — each refuses, with the red tooltip's text legible (white, not black) on hover.
+4. Open the Regrade/Resubmit tab as owner/teacher, filter to Resolved — no Previous Grade or Student Comment column; My Comment and Grader Reply are icon-only, each opens a popup with its text (Grader Reply also shows who replied and when); every column is left-aligned, headers don't wrap.
+5. As the student who filed one of those requests, open their own Regrade/Resubmit page and read the grader's reply via the same Grader Reply icon.
+6. Open the gradebook for a quiz assignment with an open regrade on it — the cell shows nothing regrade-related; a repo assignment's own "Regrade"/"Regrade ·" pill is unchanged.
+7. Call an MCP grade-set tool against a submission with an open regrade, as a client — same refusal and audit row as the web UI.
+
+## Checklist
+
+- [x] Tests added/updated (if applicable) — `regrade-resolution.spec.ts` (new E2E matrix), `regrade-resolution-smoke.spec.ts`, `RegradeRequestsTable.test.tsx`/`.interactive.test.tsx`, `RegradeRequestedButton` suites, `GradesTable.panel.test.tsx`, `TokensLog.test.ts`, plus the services/MCP suites for the gate and resolution.
+- [ ] Dark mode support added (if UI changes) — not visually re-verified this round; see the Screenshots section above.
+- [ ] Documentation updated (if needed) — AGENTS.md's existing description of the gradebook as "a read-first overview" already matches; nothing to change there.
+- [x] For a new feature or action (see "Every new feature must" in `AGENTS.md`):
+  - [x] Each action and read checks who may do it — the open-regrade gate is enforced server-side on every surface, not just the UI.
+  - [x] No data crosses users or classrooms, and students see nothing unreleased — Grader Reply is scoped to the submission's own classroom/owner like the rest of submission feedback.
+  - [x] Changes and staff reads are audit-logged
+  - [x] The MCP server offers the same thing, under the same rules — the gate and resolution both have MCP parity.
+- [ ] Ready for review — pending the review fan-out re-run.
+
+---
+
+💡 **First-time contributor?** Welcome! Don't worry if you're not sure about something - we're here to help. Feel free to ask questions in the comments!
