@@ -8,7 +8,13 @@
  * awareness update a peer's caret move delivers; `window.__remoteSetAttribute`
  * changes a block's attribute in the live document as a peer's update would,
  * and `window.__liveAttributes` reads them back. `window.__recoverUnknownTerms`
- * is the editor's answer to a save refused for a term mark.
+ * is the editor's answer to a save refused for a term mark. With `comments=1`
+ * the editor gets a comments bridge that lets the reader write (the selection
+ * and block buttons), `window.__startedThreads` lists the drafts its
+ * buttons started, and `window.__publishCounts(counts)` hands it each block's
+ * thread count, as a thread arriving live does (the block's bubble). With `reader=1` the same document is drawn read-only in the
+ * reader's viewer instead, with a member's section tick boxes on
+ * (`window.__toggled` lists the blocks ticked).
  *
  * The document is the default below, or the blocks a spec passes in the
  * `blocks` query parameter (JSON).
@@ -20,8 +26,12 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protoc
 import { FRAGMENT } from '@classmoji/page-schema/constants';
 import { pageContentToYDoc } from '@classmoji/page-schema/server';
 
+import { CommentsBridge } from '~/components/comments/commentsBridge.ts';
+import type { NewThreadDraft } from '~/components/comments/types.ts';
 import PageEditor, { type PageEditorHandle } from '~/components/editor/PageEditor.tsx';
 import type { EditorLexicon } from '~/components/lexicon/types.ts';
+import BlockNoteViewer from '~/components/viewer/BlockNoteViewer.tsx';
+import { NO_READER_SECTIONS, type ReaderSectionsValue } from '~/hooks/useReaderSections.tsx';
 
 const params = new URLSearchParams(location.search);
 const text = (t: string) => [{ type: 'text', text: t, styles: {} }];
@@ -47,6 +57,26 @@ const blocks: unknown[] = params.has('blocks') ? JSON.parse(params.get('blocks')
 const lexicon: EditorLexicon | null = params.has('lexicon')
   ? (JSON.parse(params.get('lexicon')!) as EditorLexicon)
   : null;
+
+const comments =
+  params.get('comments') === '1'
+    ? (() => {
+        const bridge = new CommentsBridge();
+        const started: NewThreadDraft[] = [];
+        (window as unknown as { __startedThreads: NewThreadDraft[] }).__startedThreads = started;
+        bridge.actions = { ...bridge.actions, startThread: draft => started.push(draft) };
+        const publish = (counts: Record<string, number>) =>
+          bridge.publish({
+            input: { anchors: [], counts, activeId: null, draft: null },
+            canWrite: true,
+          });
+        publish({});
+        (
+          window as unknown as { __publishCounts: (counts: Record<string, number>) => void }
+        ).__publishCounts = publish;
+        return bridge;
+      })()
+    : null;
 
 const live = params.get('collab') === '1';
 const collab = live
@@ -105,6 +135,43 @@ if (collab) {
     ].map(element => (element as Y.XmlElement).getAttribute(attribute));
 }
 
+const reader = params.get('reader') === '1';
+
+/** The reader's viewer, as a member who can tick sections reads the page. */
+function Reader() {
+  const [checked, setChecked] = useState<ReadonlySet<string>>(() => new Set());
+  const toggled: string[] = ((window as unknown as { __toggled?: string[] }).__toggled ??= []);
+  const sections: ReaderSectionsValue = {
+    ...NO_READER_SECTIONS,
+    known: true,
+    pageId: 'page-1',
+    signedIn: true,
+    member: true,
+    showChecks: true,
+    canCheck: true,
+    checked,
+    toggleCheck: id => {
+      toggled.push(id);
+      setChecked(previous => {
+        const next = new Set(previous);
+        if (!next.delete(id)) next.add(id);
+        return next;
+      });
+    },
+  };
+  return (
+    <div className="site-article" style={{ width: 700, padding: 40 }}>
+      <BlockNoteViewer
+        content={blocks}
+        pageId="page-1"
+        darkMode={false}
+        readerSections={sections}
+        comments={comments}
+      />
+    </div>
+  );
+}
+
 function Page() {
   const [renders, setRenders] = useState(0);
   // The editor's document as the page route would save it (`getContent`).
@@ -137,10 +204,11 @@ function Page() {
         darkMode={document.documentElement.classList.contains('dark')}
         collab={collab as never}
         lexicon={lexicon}
+        comments={comments}
       />
     </div>
   );
 }
 
-createRoot(document.getElementById('root')!).render(<Page />);
+createRoot(document.getElementById('root')!).render(reader ? <Reader /> : <Page />);
 (window as unknown as { __ready: boolean }).__ready = true;
