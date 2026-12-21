@@ -699,8 +699,11 @@ const GradesTable = (props: GradesTableProps) => {
     if (!sub) {
       body = <span className="text-ink-4">–</span>;
     } else if (isGraded(sub)) {
+      // Read-only: the student's current grade, regraded or not — no
+      // regrade marker here. An open regrade is why EmojiGrader below is
+      // disabled, with its own tooltip explaining it.
       const numeric = calculateAssignmentGrade(sub, emojiMappings, settings);
-      const grade =
+      body =
         display === 'emoji' ? (
           <span className="inline-flex items-center gap-0.5" data-testid="gradebook-cell-emoji">
             {(sub.grades ?? []).map((g, i) => (
@@ -712,14 +715,6 @@ const GradesTable = (props: GradesTableProps) => {
             {numeric === null ? '–' : Math.round(numeric * 10) / 10}
           </span>
         );
-      body = regradeOpen ? (
-        <span className="inline-flex items-center gap-1.5">
-          <Pill hue="indigo">Regrade ·</Pill>
-          {grade}
-        </span>
-      ) : (
-        grade
-      );
       if (isLate(sub)) tint = LATE_TINT;
       if (sub.is_late_override)
         body = (
@@ -728,8 +723,6 @@ const GradesTable = (props: GradesTableProps) => {
             <Pill hue="orchid">Waived</Pill>
           </span>
         );
-    } else if (regradeOpen) {
-      body = <Pill hue="indigo">Regrade</Pill>;
     } else if (isSubmitted(sub)) {
       body = (
         <Pill hue={isLate(sub) ? 'amber' : 'indigo'}>
