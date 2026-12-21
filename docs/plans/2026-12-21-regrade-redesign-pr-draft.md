@@ -13,6 +13,10 @@ branch on the fork (ksalesin/classmoji), at its root, referenced with
 <img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/<file>.png" width="...">.
 01-resolve-drawer.png is untouched by this update; 02-05 were recaptured
 after the Note-column redesign, caption rename, and gradebook pill removal.
+My Comment/Grader Reply are student-only columns (staff get the comment/
+reply in the shared resolve drawer instead, and the before/after grade in
+the Grade cell) — 03-regrade-tab.png (owner, Resolved) reflects that; only
+05-student-readonly.png (the student's own page) shows those two columns.
 
 STATUS: draft, not yet opened — the review fan-out hasn't run on the final
 state yet. Dark mode intentionally not re-verified visually this round (the
@@ -36,9 +40,9 @@ introduced, only the project's existing light/dark tokens.
 - Extracted `SubmissionGradeCell` (and `SubmissionFeedbackCell`) as the one place Grade-column JSX is written, and ported the grading queue and the Regrade/Resubmit tab's repo rows onto it, replacing three drifting copies.
 
 **Regrade/Resubmit table redesign**
-- Dropped the Previous Grade column — redundant once the Grade column already shows the full prior → new path.
-- Renamed Student Comment to My Comment, and added a new **Grader Reply** column (icon-only note popup, same pattern as Extension Tokens' note column, with a byline of who replied and when) — previously a student had no way to read a grader's written reply to their request at all.
-- Left-aligned every column and rebalanced widths with the proportional-table hook; fixed the status filter's segmented control stretching full width with no sibling in its row.
+- Dropped the Previous Grade column (staff and student both saw it) — redundant once the Grade column already shows the full prior → new path. Staff never see Previous Grade, My Comment or Grader Reply as columns at all: staff get the before/after grade in the Grade cell and the comment/reply in the shared resolve drawer instead (unchanged by this PR).
+- On the student's own table, renamed Student Comment to My Comment, and added a new **Grader Reply** column (icon-only note popup, same pattern as Extension Tokens' note column, with a byline of who replied and when) — previously a student had no way to read a grader's written reply to their request at all.
+- Left-aligned every column (both the staff and student column sets) and rebalanced widths with the proportional-table hook; fixed the status filter's segmented control stretching full width with no sibling in its row.
 
 **Smaller fixes**
 - The regrade caption now shows the same rotate icon as the sidebar's own Regrade/Resubmit tab, and reads "Regrade" / "Regraded" instead of "Resolve regrade" / "Regrade resolved" everywhere it appears.
@@ -61,7 +65,7 @@ None.
 | --- | --- |
 | **Resolve drawer** — merged "before" step, amber validation glow. | **Grading queue** — Regrade/Graded caption with the rotate/check icon. |
 | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/01-resolve-drawer.png" width="360"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/02-grading-queue.png" width="360"> |
-| **Regrade/Resubmit tab (owner)** — Previous Grade gone, My Comment / Grader Reply added, left-aligned. | **Open-regrade tooltip** — white text on red, confirmed fixed. |
+| **Regrade/Resubmit tab (owner)** — Previous Grade gone, before→after Grade cell, left-aligned. | **Open-regrade tooltip** — white text on red, confirmed fixed. |
 | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/03-regrade-tab.png" width="360"> | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/04-blocked-tooltip.png" width="360"> |
 | **Student's own Regrade/Resubmit page** — can now read the grader's reply. | |
 | <img src="https://raw.githubusercontent.com/ksalesin/classmoji/regrade-redesign-screenshots/05-student-readonly.png" width="360"> | |
@@ -73,8 +77,8 @@ None.
 1. As owner/teacher, open the per-assignment grading page for "Hello World Part 2" (`classmoji-dev-winter-2025` seed) and resolve an open regrade request (Approve or Deny) — the row fades out of "In Review" instead of vanishing, and its status flips to Resolved within a few seconds.
 2. On a submission with two prior graders, open its drawer before resolving — both should appear merged into one "before" step, not two sequential chips.
 3. Try grading a submission with an `IN_REVIEW` regrade directly (not through the drawer) from the grading queue, the per-assignment page, and a repository's Submissions table — each refuses, with the red tooltip's text legible (white, not black) on hover.
-4. Open the Regrade/Resubmit tab as owner/teacher, filter to Resolved — no Previous Grade or Student Comment column; My Comment and Grader Reply are icon-only, each opens a popup with its text (Grader Reply also shows who replied and when); every column is left-aligned, headers don't wrap.
-5. As the student who filed one of those requests, open their own Regrade/Resubmit page and read the grader's reply via the same Grader Reply icon.
+4. Open the Regrade/Resubmit tab as owner/teacher, filter to Resolved — no Previous Grade column; the Grade cell shows the full before → after path; every column is left-aligned.
+5. As the student who filed one of those requests, open their own Regrade/Resubmit page, filter to Resolved — no Previous Grade or Student Comment column; My Comment and Grader Reply are icon-only, each opens a popup with its text (Grader Reply also shows who replied and when); every column is left-aligned, headers don't wrap.
 6. Open the gradebook for a quiz assignment with an open regrade on it — the cell shows nothing regrade-related; a repo assignment's own "Regrade"/"Regrade ·" pill is unchanged.
 7. Call an MCP grade-set tool against a submission with an open regrade, as a client — same refusal and audit row as the web UI.
 
