@@ -237,8 +237,8 @@ describe('the Grade cell: an open regrade request', () => {
     ).not.toBeNull();
 
     // Approve needs a new grade staged (see gradeCellRegrade's own
-    // RegradeRequestedButton tests for the full save-then-resolve chain this
-    // kicks off): pick one first.
+    // RegradeRequestedButton tests for the full resolve chain this kicks
+    // off, finalGrades and all): pick one first.
     await act(async () =>
       document
         .querySelector<HTMLButtonElement>('[data-testid="emoji-grade-option-green"] button')!
@@ -246,8 +246,8 @@ describe('the Grade cell: an open regrade request', () => {
     );
     await act(async () => approve!.click());
     expect(fetchers.submit).toHaveBeenCalledWith(
-      expect.objectContaining({ grade: 'green' }),
-      expect.objectContaining({ action: '/api/gitRepoAssignment/cs52?action=addGrade' })
+      expect.objectContaining({ status: 'APPROVED', finalGrades: ['green'] }),
+      expect.objectContaining({ action: '/api/operation/?action=updateRegradeRequest' })
     );
   });
 

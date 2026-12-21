@@ -343,6 +343,28 @@ describe('regrade_resolve idempotency (U11)', () => {
     expect(payload.regrade_request.status).toBe('APPROVED');
     expect(payload.already_resolved).toBeUndefined();
   });
+
+  it('passes final_grades through to the task as data.final_grades, when given', async () => {
+    mocks.findMany.mockResolvedValue(requestWithStatus('IN_REVIEW'));
+    mocks.trigger.mockResolvedValue({ id: 'run-1' });
+    mocks.retrieve.mockResolvedValue({ status: 'COMPLETED', output: {} });
+
+    await regradeResolveTool.handler({ ...RESOLVE_ARGS, final_grades: ['✅', '⭐'] }, CTX);
+    expect(mocks.trigger).toHaveBeenCalledWith(
+      'update_regrade_request',
+      expect.objectContaining({ data: expect.objectContaining({ final_grades: ['✅', '⭐'] }) })
+    );
+  });
+
+  it('omits final_grades from the task payload when not given', async () => {
+    mocks.findMany.mockResolvedValue(requestWithStatus('IN_REVIEW'));
+    mocks.trigger.mockResolvedValue({ id: 'run-1' });
+    mocks.retrieve.mockResolvedValue({ status: 'COMPLETED', output: {} });
+
+    await regradeResolveTool.handler(RESOLVE_ARGS, CTX);
+    const [, payload] = mocks.trigger.mock.calls[0] as [string, { data: Record<string, unknown> }];
+    expect(payload.data).not.toHaveProperty('final_grades');
+  });
 });
 
 // ─── Quiz targets ────────────────────────────────────────────────────────────

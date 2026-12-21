@@ -195,12 +195,6 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           studentId: gitRepoAssignment.git_repo.student_id ?? undefined,
           teamId: gitRepoAssignment.git_repo.team_id ?? undefined,
           actor: await auditActor(request, gate, 'web:grades.add'),
-          // Set only by the regrade-resolution drawer's own staged queue
-          // (`RegradeRequestedButton`): it has already computed the exact
-          // add/remove pair needed to reach its staged set, kept rows
-          // included, so the usual "replace while a regrade is open" rule
-          // must not run a second time on this specific call.
-          skipOpenRegradeReplace: data.skipOpenRegradeReplace === true,
         });
       } catch (error) {
         // Outside the classroom's grading scale: the caller's mistake, said
@@ -212,8 +206,13 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           );
         }
         // A submission with an open regrade request: refused, said plainly —
-        // the grade changes only through that regrade's own Approve/Deny.
+        // the grade changes only through that regrade's own resolution.
         if (error instanceof OpenRegradeGradingRefusedError) {
+          await recordRefusal(
+            request,
+            { userId, classroom, role: membership?.role, impersonatedBy: gate.impersonatedBy },
+            { tool: 'web:api.gitRepoAssignment', reason: 'open_regrade' }
+          );
           return errorResponse(
             { action: ActionTypes.ADD_GRADE_TO_GIT_REPO_ASSIGNMENT, error: error.message },
             { status: 400 }
@@ -224,12 +223,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
       return {
         action: ActionTypes.ADD_GRADE_TO_GIT_REPO_ASSIGNMENT,
-        // The regrade-resolution drawer's staged queue sends several of these
-        // calls back to back on the one shared fetcher before its own final
-        // resolve call; a `success` here would make that shared fetcher's
-        // generic completion effect reset it mid-queue, dropping every call
-        // after the first. `silent` opts out of the toast for that caller only.
-        ...(data.silent === true ? {} : { success: 'Added grade successfully!' }),
+        success: 'Added grade successfully!',
       };
     },
 
@@ -298,13 +292,14 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           },
           grade: gradeRecord,
           actor: await auditActor(request, gate, 'web:grades.remove'),
-          // See the matching comment in addGrade: set only by the
-          // regrade-resolution drawer's own staged queue, which has already
-          // computed the exact add/remove pair its staged set needs.
-          skipOpenRegradeReplace: data.skipOpenRegradeReplace === true,
         });
       } catch (error) {
         if (error instanceof OpenRegradeGradingRefusedError) {
+          await recordRefusal(
+            request,
+            { userId: gate.userId, classroom, role: membership?.role, impersonatedBy: gate.impersonatedBy },
+            { tool: 'web:api.gitRepoAssignment', reason: 'open_regrade' }
+          );
           return errorResponse(
             { action: ActionTypes.REMOVE_GRADE_FROM_GIT_REPO_ASSIGNMENT, error: error.message },
             { status: 400 }
@@ -315,9 +310,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 
       return {
         action: ActionTypes.REMOVE_GRADE_FROM_GIT_REPO_ASSIGNMENT,
-        // See the matching comment in addGrade: `silent` is for the
-        // regrade-resolution drawer's own queued calls only.
-        ...(data.silent === true ? {} : { success: 'Removed grade successfully!' }),
+        success: 'Removed grade successfully!',
       };
     },
 

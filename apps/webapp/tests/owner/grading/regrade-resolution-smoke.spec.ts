@@ -156,6 +156,54 @@ test.describe('Regrade resolution smoke — grading queue parity', () => {
     }
   });
 
+  test('case 8c: a prior grade timestamped after the regrade request still merges into "before" and gets replaced, not stacked', async ({
+    authenticatedPage: page,
+    testOrg,
+  }) => {
+    // Same regression as the per-assignment roster's own case 8c: a grade
+    // given after the regrade request opened (an already-open request from
+    // before the open-regrade gate shipped, or reconstructed data) must
+    // still merge into the combined "before" step, not stand apart as a
+    // genuinely unrelated row.
+    const prisma = getTestPrisma();
+    const setup = await seedSubmission('qa-queue-regrade-case8c');
+    const owner = await getUserByLogin('ksalesin');
+    const requestedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const gradedAfter = new Date(Date.now() - 60 * 60 * 1000);
+    const regrade = await seedRegradeRequest(
+      setup.gitRepoAssignmentId,
+      setup.classroomId,
+      setup.studentId,
+      ['⭐'],
+      { createdAt: requestedAt }
+    );
+    await seedAssignmentGradeAt(setup.gitRepoAssignmentId, '⭐', owner.id, gradedAfter);
+
+    try {
+      await openResolveDrawerFromQueue(page, testOrg, `${setup.title}-repo`);
+      await expect(page.getByTestId('submission-detail-grade-arrow')).toHaveCount(0);
+      await expect(gradeHistoryText(page)).toContainText('⭐');
+
+      await stageEmoji(page, '🟢');
+      await expect(page.getByTestId('submission-detail-grade-arrow')).toHaveCount(1);
+
+      await page.getByTestId('submission-panel-regrade-approve').click();
+      await expect
+        .poll(async () => {
+          const grades = await prisma.assignmentGrade.findMany({
+            where: { git_repo_assignment_id: setup.gitRepoAssignmentId },
+          });
+          return grades.map(g => g.emoji).sort();
+        })
+        .toEqual(['🟢']);
+
+      const final = await prisma.regradeRequest.findUnique({ where: { id: regrade.id } });
+      expect(final).toBeTruthy();
+    } finally {
+      await deleteRepositoryById(setup.repositoryId);
+    }
+  });
+
   test("case 10a: the row's grade badge shows the open-regrade refusal tooltip, no popover", async ({
     authenticatedPage: page,
     testOrg,

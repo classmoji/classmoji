@@ -272,11 +272,12 @@ interface GitRepoAssignmentRef {
 
 /**
  * Thrown by `addGradeInTransaction` and `removeGradeFromGitRepoAssignment`
- * when the submission's latest regrade request is still open (`IN_REVIEW`)
- * and the caller is not the regrade drawer's own staged queue
- * (`skipOpenRegradeReplace`): once a regrade is open, no other grader may
- * touch the grade directly — it changes only through that regrade's own
- * Approve/Deny. Writes nothing.
+ * when the submission's latest regrade request is still open (`IN_REVIEW`):
+ * once a regrade is open, no grader may touch the grade directly through the
+ * ordinary add/remove path — it changes only through that regrade's own
+ * resolution (`resolveRepo`'s `finalGrades`, applied under the regrade
+ * request's own row lock, in the same transaction as its status flip).
+ * Writes nothing.
  */
 export class OpenRegradeGradingRefusedError extends Error {
   code = 'open_regrade' as const;
@@ -288,15 +289,17 @@ export class OpenRegradeGradingRefusedError extends Error {
 
 /**
  * Throws `OpenRegradeGradingRefusedError` when the submission's latest
- * regrade request is open and `skipOpenRegradeReplace` isn't set — shared by
- * the add and remove paths so the gate reads identically either way.
+ * regrade request is open — shared by the add and remove paths so the gate
+ * reads identically either way. Unconditional: the only way to change a
+ * grade while a regrade is open is through that regrade's own resolution,
+ * which writes the grade directly (`applyRegradeResolutionGrades`, under the
+ * regrade request's own locked transaction) rather than through this gate at
+ * all, so there is no caller left that needs to skip it.
  */
-async function assertNoOpenRegradeUnlessSkipped(
+async function assertNoOpenRegrade(
   tx: Prisma.TransactionClient,
-  gitRepoAssignmentId: string,
-  skipOpenRegradeReplace: boolean | undefined
+  gitRepoAssignmentId: string
 ): Promise<void> {
-  if (skipOpenRegradeReplace) return;
   const latest = await ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentId(
     gitRepoAssignmentId,
     tx
@@ -313,17 +316,6 @@ interface GradeAssignmentPayload {
   teamId?: string;
   /** Who the change is recorded for; null writes no audit row (no person acting). */
   actor: AuditActor | null;
-  /**
-   * Skip the "no grading while a regrade is open" refusal below
-   * (`assertNoOpenRegradeUnlessSkipped`) for the regrade-resolution drawer's
-   * own staged add/remove calls only: those already carry the exact,
-   * deliberate add/remove pair needed to turn the real rows into the staged
-   * set (which can itself be a stack, kept rows included), computed from the
-   * current rows, not a fresh click on the ordinary picker. Every other
-   * caller is refused outright while a regrade is open, never silently
-   * replaced into it.
-   */
-  skipOpenRegradeReplace?: boolean;
 }
 
 interface EmojiMappingWithTokens {
@@ -369,14 +361,6 @@ interface RemoveGradePayload {
   grade: GradeWithTokenTransaction;
   /** Who the removal is recorded for; null writes no audit row (no person acting). */
   actor: AuditActor | null;
-  /**
-   * Skip the "no grading while a regrade is open" refusal
-   * (`assertNoOpenRegradeUnlessSkipped`), for the regrade-resolution
-   * drawer's own staged remove calls only — see the matching flag on
-   * `GradeAssignmentPayload`. Every other caller is refused outright while
-   * the submission's latest regrade request is still open.
-   */
-  skipOpenRegradeReplace?: boolean;
 }
 
 /** What one `removeGradeFromGitRepoAssignment` call did. */
@@ -482,39 +466,6 @@ async function removeGradeRowInScope(
       },
       tx
     );
-  }
-  return removed;
-}
-
-/**
- * If the submission's latest regrade request is still open (IN_REVIEW),
- * remove the grades that predate it, with their token rewards, inside the
- * caller's transaction. Answers the rows it removed. The latest one, not
- * merely an open one: an older request some later one has since superseded
- * (the student filed again before the first was resolved) is a dead row by
- * now and must never again clear grades on its account.
- */
-async function clearStaleGradesInScope(
-  tx: Prisma.TransactionClient,
-  scope: GradeScope
-): Promise<RemovedGrade[]> {
-  const latest = await ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentId(
-    scope.gitRepoAssignmentId,
-    tx
-  );
-  const openRequest = latest?.status === 'IN_REVIEW' ? latest : null;
-  if (!openRequest) return [];
-
-  const grades = await ClassmojiService.assignmentGrade.findByAssignmentId(
-    scope.gitRepoAssignmentId,
-    tx
-  );
-  const removed: RemovedGrade[] = [];
-  for (const grade of grades) {
-    if (grade.created_at <= openRequest.created_at) {
-      const row = await removeGradeRowInScope(tx, scope, grade.id);
-      if (row) removed.push(row);
-    }
   }
   return removed;
 }
@@ -1372,20 +1323,151 @@ class HelperService {
   }
 
   /**
-   * If the assignment has an open (IN_REVIEW) regrade request, remove the grades
-   * that predate the request so a fresh grade replaces — rather than averages
-   * with — the original. Grades applied after the request (deliberate multi-emoji
-   * grading during the re-grade) are left untouched. Each grade's token reward is
-   * reversed with it, in one transaction.
+   * A regrade request's own resolution, applied to its submission's grades:
+   * every grade currently on the submission that isn't in `finalGrades` is
+   * removed, and every emoji in `finalGrades` not already present is added,
+   * so the submission's resulting grade set becomes exactly `finalGrades`.
+   * Every current grade counts, whoever gave it or whenever: the open-regrade
+   * gate (`assertNoOpenRegrade`) refuses grade_add/grade_remove outright
+   * while this request is IN_REVIEW, so nothing else can change the
+   * submission's grades between the request opening and this resolution —
+   * there is no "genuinely unrelated, given after the request" row to leave
+   * aside; every row still standing is this regrade's own prior grade. (A
+   * grade timestamped after the request's own `created_at` only happens for
+   * a request that was already open when this gate first deployed — read as
+   * a prior grade here too, not excluded by its timestamp.) Each removed
+   * grade's token reward is reversed with it; each added grade pays its own.
+   *
+   * Runs inside the caller's own transaction (`tx`) — `regradeRequest.
+   * service.ts`'s `resolveRepo`, which already holds the regrade request's
+   * own row lock and has confirmed it's still `IN_REVIEW` before calling
+   * this — so the grade change and the request's status flip commit
+   * together, atomically, under one lock: there is no window where the
+   * grade has changed but the request hasn't resolved, or the reverse. Not
+   * gated by `assertNoOpenRegrade`: this IS the regrade's own resolution,
+   * not the ordinary add/remove path that gate protects.
+   *
+   * Scale-checked like `addGradeToGitRepoAssignment`: an emoji outside the
+   * classroom's grading scale throws before anything is written.
    */
-  static async clearGradesForOpenRegradeRequest(
-    classroom: HelperClassroomRef,
-    gitRepoAssignment: GitRepoAssignmentRef
+  static async applyRegradeResolutionGrades(
+    tx: Prisma.TransactionClient,
+    params: {
+      classroom: HelperClassroomRef;
+      gitRepoAssignment: GitRepoAssignmentRef;
+      finalGrades: string[];
+      graderId: string;
+    }
+  ): Promise<{ removed: RemovedGrade[]; created: { id: string; emoji: string }[] }> {
+    const { classroom, gitRepoAssignment, finalGrades, graderId } = params;
+
+    const scale = (await ClassmojiService.emojiMapping.findByClassroomId(
+      classroom.id,
+      true
+    )) as EmojiMappingWithTokens[];
+    for (const grade of finalGrades) {
+      if (scale.length > 0 && !scale.some(mapping => mapping.emoji === grade)) {
+        throw new Error(`"${grade}" is not in this classroom's grading scale`);
+      }
+    }
+
+    const scope = await openGradeScope(tx, classroom.id, gitRepoAssignment.id);
+    // Every current row is this regrade's own prior grade (see the doc
+    // comment above): no timestamp filter.
+    const priorRows = await ClassmojiService.assignmentGrade.findByAssignmentId(
+      gitRepoAssignment.id,
+      tx
+    );
+    const priorEmojis = new Set(priorRows.map(g => g.emoji));
+    const wanted = new Set(finalGrades);
+
+    const removed: RemovedGrade[] = [];
+    for (const row of priorRows) {
+      if (wanted.has(row.emoji)) continue;
+      const removedRow = await removeGradeRowInScope(tx, scope, row.id);
+      if (removedRow) removed.push(removedRow);
+    }
+
+    const created: { id: string; emoji: string }[] = [];
+    for (const emoji of finalGrades) {
+      // Already a prior row being kept: nothing to add.
+      if (priorEmojis.has(emoji)) continue;
+      if (await ClassmojiService.assignmentGrade.doesGradeExist(gitRepoAssignment.id, emoji, tx)) {
+        continue;
+      }
+      const reward = scale.find(mapping => mapping.emoji === emoji)?.extra_tokens ?? 0;
+      const assignmentGrade = await ClassmojiService.assignmentGrade.addGrade(
+        gitRepoAssignment.id,
+        graderId,
+        emoji,
+        tx
+      );
+      created.push({ id: assignmentGrade.id, emoji: assignmentGrade.emoji });
+
+      if (reward <= 0) continue;
+      let firstTransaction: { id: string } | null = null;
+      for (const studentId of scope.recipients) {
+        const tokenTransaction = await ClassmojiService.token.assignToStudent(
+          {
+            classroomId: classroom.id,
+            studentId,
+            amount: reward,
+            description: `Tokens for getting a ${emoji}.`,
+            repositoryAssignmentId: gitRepoAssignment.id,
+          },
+          tx
+        );
+        firstTransaction ??= tokenTransaction;
+      }
+      if (firstTransaction) {
+        await ClassmojiService.assignmentGrade.update(
+          assignmentGrade.id,
+          { token_transaction_id: firstTransaction.id },
+          tx
+        );
+      }
+    }
+    return { removed, created };
+  }
+
+  /**
+   * One audit row per grade `applyRegradeResolutionGrades` changed (GIT_REPO_
+   * ASSIGNMENT, CREATE for each added grade, DELETE for each removed one) —
+   * the same shape `addGradeToGitRepoAssignment`/`removeGradeFromGitRepoAssignment`
+   * write for an ordinary grade change, so a submission's grade history reads
+   * the same whether the change came from the ordinary picker or a regrade's
+   * resolution. Called after the resolve transaction commits (the grade
+   * change already landed; this only records it), for `actor` — `null` writes
+   * nothing, same as everywhere else.
+   */
+  static async auditRegradeResolutionGrades(
+    actor: AuditActor | null,
+    params: {
+      classroomId: string;
+      gitRepoAssignmentId: string;
+      removed: RemovedGrade[];
+      created: { id: string; emoji: string }[];
+    }
   ): Promise<void> {
-    await getPrisma().$transaction(async tx => {
-      const scope = await openGradeScope(tx, classroom.id, gitRepoAssignment.id);
-      await clearStaleGradesInScope(tx, scope);
-    }, GRADE_TX);
+    const { classroomId, gitRepoAssignmentId } = params;
+    for (const grade of params.created) {
+      await recordForActor(actor, {
+        classroomId,
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        resourceId: gitRepoAssignmentId,
+        action: 'CREATE',
+        data: { emoji: grade.emoji, grade_id: grade.id },
+      });
+    }
+    for (const grade of params.removed) {
+      await recordForActor(actor, {
+        classroomId,
+        resourceType: 'GIT_REPO_ASSIGNMENT',
+        resourceId: gitRepoAssignmentId,
+        action: 'DELETE',
+        data: { emoji: grade.emoji, grade_id: grade.id },
+      });
+    }
   }
 
   /**
@@ -1435,7 +1517,7 @@ class HelperService {
   private static async addGradeInTransaction(
     payload: GradeAssignmentPayload
   ): Promise<Omit<AddGradeOutcome, 'audit'>> {
-    const { classroom, gitRepoAssignment, graderId, grade, skipOpenRegradeReplace } = payload;
+    const { classroom, gitRepoAssignment, graderId, grade } = payload;
 
     // Only emojis in the classroom's grading scale are grades. A classroom
     // with no scale yet (fresh import) accepts anything, as before.
@@ -1457,17 +1539,14 @@ class HelperService {
       // This is unrelated to a regrade, so it runs whether or not one is open.
       const isNumeric = parseScoreEmoji(grade) !== null;
 
-      // Once a submission has an open (IN_REVIEW) regrade request, no other
-      // grader may add a grade to it directly — the grade changes only
-      // through that regrade's own staged Approve/Deny. Skipped for the
-      // regrade drawer's own staged calls (`skipOpenRegradeReplace`): it has
-      // already computed exactly which of this regrade's own predating rows
-      // to keep and which to drop as part of reaching its staged set, so the
-      // gate below would otherwise refuse its own resolution. A numeric
-      // score is never gated by a regrade (quiz/number scales don't use the
-      // regrade flow this gate protects).
+      // Once a submission has an open (IN_REVIEW) regrade request, no
+      // grader may add a grade to it directly through this path — the grade
+      // changes only through that regrade's own resolution
+      // (`applyRegradeResolutionGrades`, under the regrade request's own
+      // locked transaction). A numeric score is never gated by a regrade
+      // (quiz/number scales don't use the regrade flow this gate protects).
       if (!isNumeric) {
-        await assertNoOpenRegradeUnlessSkipped(tx, scope.gitRepoAssignmentId, skipOpenRegradeReplace);
+        await assertNoOpenRegrade(tx, scope.gitRepoAssignmentId);
       }
 
       const removed: RemovedGrade[] = [];
@@ -1543,7 +1622,7 @@ class HelperService {
   static async removeGradeFromGitRepoAssignment(
     payload: RemoveGradePayload
   ): Promise<RemoveGradeOutcome> {
-    const { classroom, gitRepoAssignment, grade, actor, skipOpenRegradeReplace } = payload;
+    const { classroom, gitRepoAssignment, grade, actor } = payload;
 
     const row = await getPrisma().$transaction(async tx => {
       const scope = await openGradeScope(tx, classroom.id, gitRepoAssignment.id);
@@ -1551,7 +1630,7 @@ class HelperService {
       // matching note in addGradeInTransaction); the emoji this grade is
       // decides whether the gate applies, not which caller it came from.
       if (parseScoreEmoji(grade.emoji) === null) {
-        await assertNoOpenRegradeUnlessSkipped(tx, scope.gitRepoAssignmentId, skipOpenRegradeReplace);
+        await assertNoOpenRegrade(tx, scope.gitRepoAssignmentId);
       }
       return removeGradeRowInScope(tx, scope, grade.id);
     }, GRADE_TX);

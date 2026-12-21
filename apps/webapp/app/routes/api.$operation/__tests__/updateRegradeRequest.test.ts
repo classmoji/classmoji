@@ -159,6 +159,41 @@ describe('updateRegradeRequest', () => {
     });
   });
 
+  it('passes finalGrades through to the task as data.final_grades', async () => {
+    mocks.findMany.mockResolvedValue([repoRequest]);
+    await post({ request: { id: 'rr-repo' }, status: 'APPROVED', finalGrades: ['green', 'red'] });
+    expect(mocks.trigger).toHaveBeenCalledWith(
+      'update_regrade_request',
+      expect.objectContaining({ data: { status: 'APPROVED', final_grades: ['green', 'red'] } })
+    );
+  });
+
+  it('omits final_grades from the task payload when finalGrades is not given', async () => {
+    mocks.findMany.mockResolvedValue([repoRequest]);
+    await post({ request: { id: 'rr-repo' }, status: 'APPROVED' });
+    const [, payload] = mocks.trigger.mock.calls[0] as [string, { data: Record<string, unknown> }];
+    expect(payload.data).not.toHaveProperty('final_grades');
+  });
+
+  it('rejects a malformed finalGrades before anything is triggered', async () => {
+    mocks.findMany.mockResolvedValue([repoRequest]);
+    const { body, status } = unwrap(
+      await post({ request: { id: 'rr-repo' }, status: 'APPROVED', finalGrades: ['green', ''] })
+    );
+    expect(status).toBe(400);
+    expect(body.error).toBe('finalGrades must be a list of grade emojis');
+    expect(mocks.trigger).not.toHaveBeenCalled();
+  });
+
+  it('rejects finalGrades that is not an array, before anything is triggered', async () => {
+    mocks.findMany.mockResolvedValue([repoRequest]);
+    const { status } = unwrap(
+      await post({ request: { id: 'rr-repo' }, status: 'APPROVED', finalGrades: 'green' })
+    );
+    expect(status).toBe(400);
+    expect(mocks.trigger).not.toHaveBeenCalled();
+  });
+
   it('names the session user as the resolver even when the body names someone else', async () => {
     mocks.findMany.mockResolvedValue([repoRequest]);
     const body = (await post({

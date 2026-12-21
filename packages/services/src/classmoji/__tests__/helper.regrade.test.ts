@@ -1,12 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Prisma } from '@classmoji/database/client';
 
-// HelperService.addGradeToGitRepoAssignment must replace (not average with) the
-// original grade when the submission's latest regrade request is still open
+// HelperService.addGradeToGitRepoAssignment/removeGradeFromGitRepoAssignment
+// must refuse outright while the submission's latest regrade request is open
 // (IN_REVIEW) — never merely because some older, superseded request happens
-// to still carry that status. We mock the ClassmojiService aggregator and the
-// Prisma client so we can assert exactly which grade rows get cleared before
-// the new grade is added, and that the clearing, its token reversals and the
-// new grade share one transaction.
+// to still carry that status — and HelperService.applyRegradeResolutionGrades
+// (the regrade's own resolution path, called under its own locked
+// transaction) must apply exactly the clear-and-apply diff a `finalGrades`
+// set implies. We mock the ClassmojiService aggregator and the Prisma client
+// so we can assert exactly which grade rows get cleared or added, and that
+// the clearing, its token reversals and the new grade share one transaction.
 const findLatestByGitRepoAssignmentIdMock = vi.fn();
 const findByAssignmentIdMock = vi.fn();
 const doesGradeExistMock = vi.fn();
@@ -45,6 +48,8 @@ const tx = {
   teamMembership: { findMany: vi.fn() },
   assignmentGrade: { findFirst: vi.fn(), deleteMany: vi.fn() },
 };
+// The mock only implements what HelperService actually calls on a tx.
+const txClient = tx as unknown as Prisma.TransactionClient;
 
 // helper imports the git provider transitively; it is never exercised here.
 vi.mock('../../git/index.ts', () => ({ getGitProvider: () => ({}) }));
@@ -98,11 +103,11 @@ const requestedAt = new Date('2026-06-01T00:00:00Z');
 
 describe('addGradeToGitRepoAssignment with an open regrade request', () => {
   it('refuses an ordinary add outright while the latest request is open, writing nothing', async () => {
-    // Once a regrade is open, no other grader may add a grade to the
-    // submission directly — the grade changes only through that regrade's
-    // own staged Approve/Deny (see `assertNoOpenRegradeUnlessSkipped`). A
-    // fresh click on the ordinary picker (no `skipOpenRegradeReplace`) is
-    // refused, not silently replaced into the regrade the way it used to be.
+    // Once a regrade is open, no grader may add a grade to the submission
+    // directly through this path — the grade changes only through that
+    // regrade's own resolution (see `assertNoOpenRegrade`,
+    // `applyRegradeResolutionGrades`). A fresh click on the ordinary picker
+    // is refused outright, never silently replaced into the regrade.
     findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
       id: 'req-1',
       status: 'IN_REVIEW',
@@ -203,36 +208,6 @@ describe('addGradeToGitRepoAssignment with an open regrade request', () => {
     expect(addGradeMock).toHaveBeenCalledWith('gra-1', 'grader-1', '✅', tx);
   });
 
-  it('skipOpenRegradeReplace keeps every existing grade even while the latest request is open', async () => {
-    // The regrade-resolution drawer's own staged queue already decided
-    // exactly which rows to keep (a stack: the original emoji plus a new
-    // one) — this call must not additionally strip the kept, pre-request
-    // row just because a regrade is still open, the way a fresh click on
-    // the ordinary picker would.
-    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
-      id: 'req-1',
-      status: 'IN_REVIEW',
-      created_at: requestedAt,
-    });
-    findByAssignmentIdMock.mockResolvedValue([
-      { id: 'kept-grade', emoji: '❌', created_at: new Date('2026-05-30T00:00:00Z') },
-    ]);
-
-    const outcome = await HelperService.addGradeToGitRepoAssignment({
-      actor: null,
-      classroom,
-      gitRepoAssignment,
-      graderId: 'grader-1',
-      grade: '✅',
-      studentId: 'student-1',
-      skipOpenRegradeReplace: true,
-    });
-
-    expect(findByAssignmentIdMock).not.toHaveBeenCalled();
-    expect(tx.assignmentGrade.deleteMany).not.toHaveBeenCalled();
-    expect(addGradeMock).toHaveBeenCalledWith('gra-1', 'grader-1', '✅', tx);
-    expect(outcome.removed).toEqual([]);
-  });
 });
 
 describe('removeGradeFromGitRepoAssignment with an open regrade request', () => {
@@ -254,30 +229,6 @@ describe('removeGradeFromGitRepoAssignment with an open regrade request', () => 
 
     expect(tx.assignmentGrade.deleteMany).not.toHaveBeenCalled();
     expect(assignToStudentMock).not.toHaveBeenCalled();
-  });
-
-  it('skipOpenRegradeReplace (the regrade drawer\'s own queued removes) still goes through', async () => {
-    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
-      id: 'req-1',
-      status: 'IN_REVIEW',
-      created_at: requestedAt,
-    });
-    tx.assignmentGrade.findFirst.mockResolvedValue({
-      emoji: '✅',
-      grader_id: 'grader-1',
-      token_transaction: null,
-    });
-
-    const outcome = await HelperService.removeGradeFromGitRepoAssignment({
-      actor: null,
-      classroom,
-      gitRepoAssignment,
-      grade: { id: 'some-grade', emoji: '✅' },
-      skipOpenRegradeReplace: true,
-    });
-
-    expect(tx.assignmentGrade.deleteMany).toHaveBeenCalledTimes(1);
-    expect(outcome.removed).toBe(true);
   });
 
   it('a numeric score is never gated by a regrade', async () => {
@@ -305,28 +256,101 @@ describe('removeGradeFromGitRepoAssignment with an open regrade request', () => 
   });
 });
 
-describe('clearGradesForOpenRegradeRequest', () => {
-  it('clears stale grades and their tokens in one locked transaction', async () => {
-    findLatestByGitRepoAssignmentIdMock.mockResolvedValue({
-      id: 'req-1',
-      status: 'IN_REVIEW',
-      created_at: requestedAt,
-    });
+describe('applyRegradeResolutionGrades', () => {
+  it('removes a prior grade not in finalGrades and adds one in finalGrades not already present, reversing/paying tokens', async () => {
     findByAssignmentIdMock.mockResolvedValue([
-      { id: 'old-grade', emoji: '✅', created_at: new Date('2026-05-30T00:00:00Z') },
+      { id: 'old-grade', emoji: '❌', created_at: requestedAt },
     ]);
     tx.assignmentGrade.findFirst.mockResolvedValue({
-      emoji: '✅',
+      emoji: '❌',
+      grader_id: null,
       token_transaction: { amount: 4 },
     });
+    findEmojiMappingsMock.mockResolvedValue([{ emoji: '✅', extra_tokens: 10 }]);
+    addGradeMock.mockResolvedValue({ id: 'new-grade', emoji: '✅' });
 
-    await HelperService.clearGradesForOpenRegradeRequest(classroom, gitRepoAssignment);
+    const outcome = await HelperService.applyRegradeResolutionGrades(txClient, {
+      classroom,
+      gitRepoAssignment,
+      finalGrades: ['✅'],
+      graderId: 'grader-1',
+    });
 
-    expect(transactionMock).toHaveBeenCalledTimes(1);
     expect(lockLedgersMock).toHaveBeenCalledWith(tx, 'class-1', ['student-1']);
+    expect(tx.assignmentGrade.deleteMany).toHaveBeenCalledTimes(1);
     expect(assignToStudentMock).toHaveBeenCalledWith(
       expect.objectContaining({ studentId: 'student-1', amount: -4, type: 'REMOVAL' }),
       tx
     );
+    expect(addGradeMock).toHaveBeenCalledWith('gra-1', 'grader-1', '✅', tx);
+    expect(assignToStudentMock).toHaveBeenCalledWith(
+      expect.objectContaining({ studentId: 'student-1', amount: 10 }),
+      tx
+    );
+    expect(outcome.removed).toEqual([{ id: 'old-grade', emoji: '❌', grader_id: null }]);
+    expect(outcome.created).toEqual([{ id: 'new-grade', emoji: '✅' }]);
+  });
+
+  it('keeps a prior grade that is in finalGrades: neither removed nor re-added', async () => {
+    findByAssignmentIdMock.mockResolvedValue([
+      { id: 'kept-grade', emoji: '✅', created_at: requestedAt },
+    ]);
+
+    const outcome = await HelperService.applyRegradeResolutionGrades(txClient, {
+      classroom,
+      gitRepoAssignment,
+      finalGrades: ['✅'],
+      graderId: 'grader-1',
+    });
+
+    expect(tx.assignmentGrade.deleteMany).not.toHaveBeenCalled();
+    expect(addGradeMock).not.toHaveBeenCalled();
+    expect(outcome.removed).toEqual([]);
+    expect(outcome.created).toEqual([]);
+  });
+
+  it('removes a grade timestamped after the request too: every current row is this regrade\'s own prior grade, no timestamp filter', async () => {
+    // The open-regrade gate refuses grade_add/grade_remove outright while
+    // this request is IN_REVIEW, so nothing legitimate can give a submission
+    // a grade between the request opening and this resolution — a row whose
+    // created_at happens to be later (an already-open request from before
+    // this gate shipped, or reconstructed data) is still cleared like any
+    // other prior row, not left standing just because of its timestamp.
+    const afterRequest = new Date(requestedAt.getTime() + 60_000);
+    findByAssignmentIdMock.mockResolvedValue([
+      { id: 'later-grade', emoji: '🎉', created_at: afterRequest, grader_id: null },
+    ]);
+    tx.assignmentGrade.findFirst.mockResolvedValue({
+      emoji: '🎉',
+      grader_id: null,
+      token_transaction: null,
+    });
+
+    const outcome = await HelperService.applyRegradeResolutionGrades(txClient, {
+      classroom,
+      gitRepoAssignment,
+      finalGrades: ['✅'],
+      graderId: 'grader-1',
+    });
+
+    expect(tx.assignmentGrade.deleteMany).toHaveBeenCalledTimes(1);
+    expect(outcome.removed).toEqual([{ id: 'later-grade', emoji: '🎉', grader_id: null }]);
+    expect(addGradeMock).toHaveBeenCalledWith('gra-1', 'grader-1', '✅', tx);
+  });
+
+  it('throws for a grade outside the classroom\'s scale, before reading or writing anything', async () => {
+    findEmojiMappingsMock.mockResolvedValue([{ emoji: '✅', extra_tokens: 0 }]);
+
+    await expect(
+      HelperService.applyRegradeResolutionGrades(txClient, {
+        classroom,
+        gitRepoAssignment,
+        finalGrades: ['👽'],
+        graderId: 'grader-1',
+      })
+    ).rejects.toThrow("grading scale");
+
+    expect(findByAssignmentIdMock).not.toHaveBeenCalled();
+    expect(lockSubmissionMock).not.toHaveBeenCalled();
   });
 });

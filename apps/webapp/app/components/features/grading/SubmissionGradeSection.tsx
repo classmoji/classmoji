@@ -138,12 +138,16 @@ export interface SubmissionGradeSectionProps {
    */
   gradeValidationWaveKey?: number;
   /**
-   * This regrade's own prior grade rows — recorded before the request was
-   * filed, whoever gave them, real and not yet actually gone even for one
-   * the staged set drops (Approve is what actually removes it) — the
-   * "before" side of the arrow while a change is actively staged. Given
-   * (possibly empty) exactly when `stagedAfterRows` is; omitted wherever
-   * grading is immediate or nothing can be staged.
+   * This regrade's own prior grade rows — every grade currently on the
+   * submission, whoever gave them, real and not yet actually gone even for
+   * one the staged set drops (Approve is what actually removes it) — the
+   * "before" side of the arrow while a change is actively staged. No
+   * timestamp filter: the open-regrade gate refuses grade_add/grade_remove
+   * outright while this request is open, so every current grade is this
+   * regrade's own prior grade; the caller passes `submission.grades` in
+   * full, never a subset filtered by when a row was given. Given (possibly
+   * empty) exactly when `stagedAfterRows` is; omitted wherever grading is
+   * immediate or nothing can be staged.
    */
   priorGradeRows?: GradeWithGrader[];
   /**
@@ -201,17 +205,18 @@ export interface SubmissionGradeSectionProps {
  * one set of details, never a chip repeated per emoji. An arrow shows only
  * where something is actually changing: while a regrade on this submission
  * is actively staged (`stagedAfterRows` non-empty), this regrade's own prior
- * grade (`priorGradeRows`, every row recorded before the request was filed,
- * whoever gave it — real, not yet actually gone even for one the staged set
- * drops) leads to the viewer's whole current staged selection, entirely
- * under their own name: resolving a regrade is always the resolving
- * grader's own fresh call on the whole thing, a separate grader assigning
- * their own (possibly stacked) grade, whatever any kept emoji's row was
- * attributed to before — never split across the old grader's name and the
- * new one's, even for an emoji the viewer re-picked unchanged. Every other,
- * genuinely unrelated row (a different grader's own contribution this
- * regrade's prior grade never concerned, postdating the request) stands
- * beside it, untouched and unarrowed, grouped by whoever actually gave it. A
+ * grade (`priorGradeRows`, every grade currently on the submission, whoever
+ * gave it — real, not yet actually gone even for one the staged set drops)
+ * leads to the viewer's whole current staged selection, entirely under
+ * their own name: resolving a regrade is always the resolving grader's own
+ * fresh call on the whole thing, a separate grader assigning their own
+ * (possibly stacked) grade, whatever any kept emoji's row was attributed to
+ * before — never split across the old grader's name and the new one's, even
+ * for an emoji the viewer re-picked unchanged. Every current row folds into
+ * this one combined "before" group: the open-regrade gate refuses
+ * grade_add/grade_remove outright while this request is open, so there is
+ * no genuinely unrelated row to stand apart from it (a different grader's
+ * own grade, however it got there, is this regrade's prior grade too). A
  * change with no "before" to lead from (nothing of this regrade's own prior
  * grade was ever a real row) shows alone. Outside any active staging —
  * nothing picked yet, or a regrade already resolved — a regrade's
@@ -273,22 +278,25 @@ const SubmissionGradeSection = ({
 
   const steps: { key: string; node: React.ReactNode; arrow: boolean }[] = [];
   if (activelyStaging) {
-    // This regrade's own prior grade, every row of it, whoever gave it,
-    // right now — still real until Approve actually happens — leads to the
-    // viewer's whole staged selection, one merged group entirely under
-    // their own name: a resolution is always the resolving grader's own
-    // fresh call on the whole thing, never split across an old grader's
-    // name and the new one's just because one emoji happens to repeat.
+    // This regrade's own prior grade, every grade currently on the
+    // submission, whoever gave it, right now — still real until Approve
+    // actually happens — leads to the viewer's whole staged selection, one
+    // merged group entirely under their own name: a resolution is always
+    // the resolving grader's own fresh call on the whole thing, never split
+    // across an old grader's name and the new one's just because one emoji
+    // happens to repeat.
     //
     // Every prior row is ONE combined "before" step, whether it's one
-    // grader's own stack or several distinct graders' rows that predate the
-    // regrade (ordinary grading, before any regrade existed): one chip,
-    // every emoji together, one arrow to the "after" step — never an arrow
-    // between simultaneous prior graders, which would imply a sequence that
-    // never happened (GroupChip itself picks the combined chip's name and
-    // date from whichever row was touched last).
+    // grader's own stack or several distinct graders' rows (ordinary
+    // grading, before this resolution): one chip, every emoji together, one
+    // arrow to the "after" step — never an arrow between simultaneous prior
+    // graders, which would imply a sequence that never happened (GroupChip
+    // itself picks the combined chip's name and date from whichever row was
+    // touched last). There is no separate "genuinely unrelated" row to
+    // stand apart from it: the open-regrade gate refuses grade_add/
+    // grade_remove outright while this request is open, so every current
+    // row is this regrade's own prior grade.
     const priorGradeRowsList = priorGradeRows ?? [];
-    const priorIds = new Set(priorGradeRowsList.map(g => g.id));
     const hasBefore = priorGradeRowsList.length > 0;
     if (hasBefore) {
       steps.push({
@@ -311,17 +319,6 @@ const SubmissionGradeSection = ({
           byScoreDesc={byScoreDesc}
         />
       ),
-    });
-    // Every other, genuinely unrelated row — a different grader's own
-    // contribution this regrade's prior grade never concerned — stands
-    // beside it exactly as it stands now, untouched and unarrowed, grouped
-    // by whoever actually gave it.
-    groupByGrader(submission.grades.filter(g => !priorIds.has(g.id))).forEach(group => {
-      steps.push({
-        key: `other-${group.graderId}`,
-        arrow: false,
-        node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
-      });
     });
   } else {
     // Nothing is actively staged: every current grade, one group per grader
@@ -391,12 +388,11 @@ const SubmissionGradeSection = ({
       });
     } else if (missingPrevious.length === 0 && (priorGradeRows?.length ?? 0) > 0) {
       // An open regrade, not yet touched (or one resolved with no real
-      // change): every row this regrade's own snapshot names is still here,
-      // untouched — one combined step, exactly the same rule as the
+      // change): every grade currently on the submission is this regrade's
+      // own prior grade — one combined step, exactly the same rule as the
       // activelyStaging branch above, not a chip per original grader (which
-      // would wrongly imply a sequence between graders who both simply
-      // predate the regrade).
-      const priorIds = new Set(priorGradeRows!.map(g => g.id));
+      // would wrongly imply a sequence between graders who both simply gave
+      // it before this resolution).
       steps.push({
         key: 'current-before',
         arrow: false,
@@ -406,13 +402,6 @@ const SubmissionGradeSection = ({
             byScoreDesc={byScoreDesc}
           />
         ),
-      });
-      groupByGrader(currentGrades.filter(g => !priorIds.has(g.id))).forEach(group => {
-        steps.push({
-          key: `other-${group.graderId}`,
-          arrow: false,
-          node: <GroupChip group={group} byScoreDesc={byScoreDesc} />,
-        });
       });
     } else {
       groupByGrader(currentGrades).forEach((group, i) => {

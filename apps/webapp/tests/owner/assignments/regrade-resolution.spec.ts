@@ -282,6 +282,70 @@ test.describe('Regrade resolution — staging and the live drawer', () => {
     }
   });
 
+  test('case 8c: a prior grade timestamped after the regrade request still merges into "before" and gets replaced, not stacked', async ({
+    authenticatedPage: page,
+    testOrg,
+  }) => {
+    // The real-world shape of this bug: one grader gave the submission its
+    // only grade AFTER the regrade request was already open (an already-open
+    // request from before the open-regrade gate shipped, or reconstructed
+    // data — the gate itself refuses this combination going forward, but
+    // already-open requests can still carry it). `priorGradeRows` and
+    // `applyRegradeResolutionGrades` must not exclude this row from "before"
+    // just because its timestamp is later than the request's own
+    // `created_at`: every grade currently on the submission is this
+    // regrade's own prior grade, full stop, so it still merges into one
+    // combined "before" step and the resolution still clears it when the
+    // final grade set leaves it out.
+    const prisma = getTestPrisma();
+    const setup = await seedSubmission('qa-regrade-case8c');
+    const owner = await getUserByLogin('ksalesin');
+    const requestedAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const gradedAfter = new Date(Date.now() - 60 * 60 * 1000);
+    const regrade = await seedRegradeRequest(
+      setup.gitRepoAssignmentId,
+      setup.classroomId,
+      setup.studentId,
+      ['⭐'],
+      { createdAt: requestedAt }
+    );
+    await seedAssignmentGradeAt(setup.gitRepoAssignmentId, '⭐', owner.id, gradedAfter);
+
+    try {
+      await openResolveDrawer(page, testOrg, setup.assignmentId);
+      // Before staging anything: the open regrade's own prior grade shows,
+      // untouched, with no arrow yet (nothing staged).
+      await expect(page.getByTestId('submission-detail-grade-arrow')).toHaveCount(0);
+      await expect(gradeHistoryText(page)).toContainText('⭐');
+
+      await stageEmoji(page, '🟢');
+      // The bug: this arrow used to be missing, because the star's
+      // created_at postdated the regrade's own — it was wrongly treated as
+      // a genuinely unrelated row standing beside the change, not this
+      // regrade's own prior grade leading into it.
+      await expect(page.getByTestId('submission-detail-grade-arrow')).toHaveCount(1);
+      await expect(wasNowFooter(page)).toContainText('🟢');
+
+      await page.getByTestId('submission-panel-regrade-approve').click();
+
+      // Functional half of the same bug: server-side, the star must
+      // actually be cleared (replaced, not stacked alongside the new pick).
+      await expect
+        .poll(async () => {
+          const grades = await prisma.assignmentGrade.findMany({
+            where: { git_repo_assignment_id: setup.gitRepoAssignmentId },
+          });
+          return grades.map(g => g.emoji).sort();
+        })
+        .toEqual(['🟢']);
+
+      const final = await prisma.regradeRequest.findUnique({ where: { id: regrade.id } });
+      expect(final).toBeTruthy();
+    } finally {
+      await deleteRepositoryById(setup.repositoryId);
+    }
+  });
+
   test('case 11: no prior grade at all — footer shows the ghost icon, not an empty row', async ({
     authenticatedPage: page,
     testOrg,

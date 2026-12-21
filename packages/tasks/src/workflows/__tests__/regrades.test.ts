@@ -319,6 +319,37 @@ describe('update_regrade_request', () => {
     });
   });
 
+  it('passes final_grades through to resolveRepo as finalGrades, string entries only', async () => {
+    mocks.resolveRepo.mockResolvedValue({
+      request: { id: 'rr-1', status: 'APPROVED' },
+      alreadyResolved: false,
+    });
+    await updateTask.run({
+      request: { id: 'rr-1', student: { email: 'ada@school.edu' } },
+      data: { status: 'APPROVED', final_grades: ['✅', 42, '⭐'] },
+      resolved_by_id: 'ta-1',
+      tool: 'web:api.updateRegradeRequest',
+      impersonated_by: null,
+    });
+    expect(mocks.resolveRepo).toHaveBeenCalledWith(
+      expect.objectContaining({ finalGrades: ['✅', '⭐'] })
+    );
+  });
+
+  it('omits finalGrades (undefined) when the payload carries none', async () => {
+    mocks.resolveRepo.mockResolvedValue({
+      request: { id: 'rr-1', status: 'APPROVED' },
+      alreadyResolved: false,
+    });
+    await updateTask.run({
+      request: { id: 'rr-1', student: { email: 'ada@school.edu' } },
+      data: { status: 'APPROVED' },
+    });
+    expect(mocks.resolveRepo).toHaveBeenCalledWith(
+      expect.objectContaining({ finalGrades: undefined })
+    );
+  });
+
   it('still resolves a payload queued without a resolver (null, no name shown)', async () => {
     mocks.resolveRepo.mockResolvedValue({
       request: { id: 'rr-1', status: 'APPROVED' },

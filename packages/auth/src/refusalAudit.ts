@@ -39,6 +39,7 @@ export const WEB_REFUSAL_REASONS = [
   'other_classroom',
   'self',
   'impersonating',
+  'open_regrade',
 ] as const;
 
 export type WebRefusalReason = (typeof WEB_REFUSAL_REASONS)[number];

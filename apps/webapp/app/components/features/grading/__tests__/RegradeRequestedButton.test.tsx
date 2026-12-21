@@ -388,7 +388,14 @@ describe('RegradeRequestedButton: the Grade history above the picker', () => {
     expect(text.match(/(?<!Other )\bTA\b/g)).toHaveLength(1);
   });
 
-  it("a different grader's own grade stands beside a staged change, untouched and unarrowed", async () => {
+  it("a different grader's own grade merges into one combined before group with the viewer's own, not a separate untouched one", async () => {
+    // Both the viewer's own red and Other TA's own red are, right now,
+    // "before" the staged change — the open-regrade gate refuses
+    // grade_add/grade_remove outright while this request is open, so
+    // neither row could have arrived after it through anything but this
+    // resolution. Other TA's row is the later-touched of the two, so the
+    // combined group's name and date are theirs (GroupChip's own rule),
+    // even though the viewer's own red sits in the same group.
     stubFetch('red', undefined, [
       { id: 'g-other-1', emoji: 'red', grader_id: 'ta-other', grader_name: 'Other TA' },
     ]);
@@ -396,18 +403,15 @@ describe('RegradeRequestedButton: the Grade history above the picker', () => {
     await act(async () => openButton().click());
     await flush();
 
-    // The viewer swaps their own red for green; the other grader's own red
-    // is a different group entirely — untouched, so it never joins the
-    // viewer's own arrow, and it's never mistaken for the viewer's "before".
     await act(async () => emojiOption('green').click());
 
     expect(gradeHistoryArrows()).toBe(1);
     const text = gradeHistory()!.textContent!;
     expect(text).toContain('Other TA');
-    // One name per group: "TA" (the viewer's own) shows twice — once for
-    // their "before", once for their "after" — and "Other TA" once for the
-    // untouched grader, never repeated for a second emoji in that group.
-    expect(text.match(/(?<!Other )\bTA\b/g)).toHaveLength(2);
+    // One combined "before" group (both reds, Other TA's name since they
+    // touched last) and one "after" group (green, the viewer's own): "TA"
+    // (not "Other TA") appears once, for the "after" step only.
+    expect(text.match(/(?<!Other )\bTA\b/g)).toHaveLength(1);
     expect(text.match(/Other TA/g)).toHaveLength(1);
   });
 
@@ -495,14 +499,15 @@ describe('RegradeRequestedButton: the Grade history above the picker', () => {
 });
 
 describe('RegradeRequestedButton: committing a staged set', () => {
-  it('Approve replays the add/remove calls it takes to reach the staged set, then resolves, then closes', async () => {
+  it('Approve sends the staged set as finalGrades on a single resolve call, then closes', async () => {
     stubFetch('red');
     await render();
     await act(async () => openButton().click());
     await flush();
 
-    // A single click on green, nothing else: approving swaps red for green
-    // entirely (one remove, one add), not just an add.
+    // A single click on green, nothing else: approving sends finalGrades:
+    // ['green'] — the server applies the clear-and-apply diff atomically,
+    // not this component.
     await act(async () => emojiOption('green').click());
     await act(async () => {
       approveButton()!.click();
@@ -510,19 +515,15 @@ describe('RegradeRequestedButton: committing a staged set', () => {
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
     });
 
-    expect(calls).toHaveLength(3);
-    expect(calls[0].action).toBe('/api/gitRepoAssignment/cs52?action=removeGrade');
-    expect(calls[0].body).toMatchObject({ grade: { id: 'g-ta-9' } });
-    expect(calls[1].action).toBe('/api/gitRepoAssignment/cs52?action=addGrade');
-    expect(calls[1].body).toMatchObject({ grade: 'green' });
-    expect(calls[2].action).toBe('/api/operation/?action=updateRegradeRequest');
-    expect(calls[2].body).toMatchObject({ request: { id: 'req-1' }, status: 'APPROVED' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].action).toBe('/api/operation/?action=updateRegradeRequest');
+    expect(calls[0].body).toMatchObject({
+      request: { id: 'req-1' },
+      status: 'APPROVED',
+      finalGrades: ['green'],
+    });
 
     // The resolve succeeded (no error queued): the drawer closes.
     expect(
@@ -530,7 +531,7 @@ describe('RegradeRequestedButton: committing a staged set', () => {
     ).toBeNull();
   });
 
-  it("Approve removes a different grader's own prior pick, not only the viewer's, when that's what the regrade's prior grade was", async () => {
+  it("Approve's finalGrades carries the staged set regardless of whose prior grade it replaces", async () => {
     stubFetch(null, undefined, [
       {
         id: 'g-other-1',
@@ -551,21 +552,18 @@ describe('RegradeRequestedButton: committing a staged set', () => {
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
     });
 
-    expect(calls).toHaveLength(3);
-    expect(calls[0].action).toBe('/api/gitRepoAssignment/cs52?action=removeGrade');
-    expect(calls[0].body).toMatchObject({ grade: { id: 'g-other-1' } });
-    expect(calls[1].action).toBe('/api/gitRepoAssignment/cs52?action=addGrade');
-    expect(calls[1].body).toMatchObject({ grade: 'green', graderId: 'ta-9' });
-    expect(calls[2].action).toBe('/api/operation/?action=updateRegradeRequest');
+    // Whichever grader gave the prior red is the server's concern
+    // (applyRegradeResolutionGrades clears every prior row not in
+    // finalGrades, whoever gave it): this component only stages and sends
+    // the resulting set.
+    expect(calls).toHaveLength(1);
+    expect(calls[0].action).toBe('/api/operation/?action=updateRegradeRequest');
+    expect(calls[0].body).toMatchObject({ status: 'APPROVED', finalGrades: ['green'] });
   });
 
-  it('stacking the real grade back in alongside a new one needs only one add — no remove for the kept grade', async () => {
+  it('stacking the real grade back in alongside a new one sends both in finalGrades, in one call', async () => {
     stubFetch('red');
     await render();
     await act(async () => openButton().click());
@@ -582,13 +580,12 @@ describe('RegradeRequestedButton: committing a staged set', () => {
       await Promise.resolve();
     });
 
-    expect(calls).toHaveLength(2);
-    expect(calls[0].action).toBe('/api/gitRepoAssignment/cs52?action=addGrade');
-    expect(calls[0].body).toMatchObject({ grade: 'green' });
-    expect(calls[1].body).toMatchObject({ status: 'APPROVED' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].action).toBe('/api/operation/?action=updateRegradeRequest');
+    expect(calls[0].body).toMatchObject({ status: 'APPROVED', finalGrades: ['green', 'red'] });
   });
 
-  it("a failed staged save doesn't resolve the request or close the drawer", async () => {
+  it("a failed resolve doesn't close the drawer", async () => {
     stubFetch('red');
     responses = [{ error: 'boom' }];
     await render();
@@ -604,10 +601,8 @@ describe('RegradeRequestedButton: committing a staged set', () => {
       await Promise.resolve();
     });
 
-    // The remove (red -> nothing yet) is attempted first and fails: the
-    // queued add for green never fires, nothing resolves.
     expect(calls).toHaveLength(1);
-    expect(calls[0].action).toBe('/api/gitRepoAssignment/cs52?action=removeGrade');
+    expect(calls[0].action).toBe('/api/operation/?action=updateRegradeRequest');
     // Still open, resolve controls still there: nothing was resolved.
     expect(approveButton()).not.toBeNull();
   });

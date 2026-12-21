@@ -331,12 +331,16 @@ export const regradeCreateTool: ToolDefinition<RegradeCreateArgs> = {
   },
 };
 
+/** Longest `final_grades` a single resolution may set. */
+const FINAL_GRADES_MAX_COUNT = 20;
+
 interface RegradeResolveArgs {
   classroom: string;
   regrade_request_id: string;
   resolution: 'APPROVED' | 'DENIED';
   emoji?: string;
   comment?: string;
+  final_grades?: string[];
 }
 
 /** regrade_resolve on a quiz request: the service writes and audits; the task emails. */
@@ -452,9 +456,13 @@ export const regradeResolveTool: ToolDefinition<RegradeResolveArgs> = {
     'effort: email_queued says whether it was queued; the resolution stands either way). ' +
     'comment is your reply, which the student reads (required for a quiz request; at most ' +
     `${QUIZ_REGRADE_REPLY_MAX_LENGTH} characters on a quiz request, ${REPO_REPLY_MAX_LENGTH} on a ` +
-    'submission request). A submission ' +
-    'request: after approving, add the new grade with grade_add; it replaces the pre-request ' +
-    'grades rather than averaging with them. A quiz request (target quiz in ' +
+    'submission request). A submission request: grade_add and grade_remove refuse outright ' +
+    'while the request is IN_REVIEW, so set the submission\'s resulting grades here instead, ' +
+    'with final_grades (every emoji from your classroom scale that should remain or be added; ' +
+    'a prior grade you leave out is removed and its tokens reversed, one not already present is ' +
+    'added and paid once, and one named in both is left untouched) — applied atomically with ' +
+    'the resolution, whichever way you resolve it. Omit final_grades to leave the submission\'s ' +
+    'grades exactly as they are. A quiz request (target quiz in ' +
     'list_regrade_requests): APPROVED needs emoji, the new grade on the classroom scale ' +
     "(get_quiz_attempt's emoji_scale), which becomes the attempt's " +
     'grade ("Score adjusted"); the grade_emoji it already shows keeps the score and resolves ' +
@@ -482,6 +490,15 @@ export const regradeResolveTool: ToolDefinition<RegradeResolveArgs> = {
         `Your reply to the student (required for quiz requests): at most ${QUIZ_REGRADE_REPLY_MAX_LENGTH} ` +
           `characters on a quiz request, ${REPO_REPLY_MAX_LENGTH} on a submission request`
       ),
+    final_grades: z
+      .array(z.string().min(1).max(100))
+      .max(FINAL_GRADES_MAX_COUNT)
+      .optional()
+      .describe(
+        'Submission requests only: the resulting grade set, applied atomically with this ' +
+          "resolution. Every emoji must be in the classroom's grading scale; leave it out to " +
+          "leave the submission's grades untouched."
+      ),
   },
   handler: async (args, ctx) => {
     const request = await loadRegradeRequestInClassroom(args.regrade_request_id, ctx);
@@ -491,9 +508,10 @@ export const regradeResolveTool: ToolDefinition<RegradeResolveArgs> = {
     if (request.status === 'IN_REVIEW' && args.emoji !== undefined) {
       throw new ToolError(
         'invalid_params',
-        'emoji is for quiz requests; add a submission grade with grade_add'
+        'emoji is for quiz requests; set the submission\'s grades with final_grades'
       );
     }
+    const finalGrades = args.final_grades;
     const reply = args.comment?.trim() || null;
 
     // Idempotency (U11): waitForRunCompletion below is a 60s client-side
@@ -529,6 +547,9 @@ export const regradeResolveTool: ToolDefinition<RegradeResolveArgs> = {
         status: args.resolution,
         // The reply the student reads, when one is given.
         ...(reply ? { grader_comment: reply } : {}),
+        // The submission's resulting grades, applied atomically with this
+        // resolution by the task (resolveRepo -> applyRegradeResolutionGrades).
+        ...(finalGrades ? { final_grades: finalGrades } : {}),
       },
       // Who resolved it: the token's user, whom the teaching-team gate
       // admitted; and this tool, for the audit row resolveRepo writes.

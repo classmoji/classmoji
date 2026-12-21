@@ -15,9 +15,10 @@
  * resolve a request on their own attempt. In a classroom that does not show
  * quizzes, quiz requests are refused and left out of every list
  * (`findManyForDisplay`). A quiz
- * request never enters the repo grade-clearing path
- * (`clearStaleGradesInScope` / `clearGradesForOpenRegradeRequest` in
- * helper/index.ts), which reads repo submissions only. Audited here:
+ * request never enters the repo grade-resolution path
+ * (`HelperService.applyRegradeResolutionGrades` in helper/index.ts, applied
+ * by `resolveRepo`'s own `finalGrades`), which reads repo submissions only.
+ * Audited here:
  * `regrade_create` and `regrade_resolve` (resource REGRADE_REQUEST, with the
  * caller's `data.tool`), for repo requests too (`create`, for the actor the
  * `request_regrade` payload carries, and `resolveRepo`); emails stay with the
@@ -43,6 +44,7 @@ import {
   type Role,
 } from '@classmoji/database/client';
 import * as audit from './audit.service.ts';
+import HelperService, { type RemovedGrade } from '../helper/index.ts';
 import { findScaleByClassroomId } from './emojiMapping.service.ts';
 import { quizzesVisibleOrThrow } from './entitlement.service.ts';
 import * as notificationService from './notification.service.ts';
@@ -385,9 +387,10 @@ const SELECT_REGRADE_SUMMARY = {
  * The latest repo regrade request on a submission, whatever its status: open
  * (IN_REVIEW), so a grader can still resolve it, or already resolved, so a
  * "Regrade resolved" can still show its outcome. Used by the webapp's own
- * submission-detail reads (`panel.server.ts`) and by grade-clearing
- * (`clearStaleGradesInScope`, `addGradeInTransaction` in `helper/index.ts`),
- * which only treats a regrade as open when this, the latest one, still is —
+ * submission-detail reads (`panel.server.ts`) and by grade resolution
+ * (`applyRegradeResolutionGrades`, `addGradeInTransaction`'s own gate in
+ * `helper/index.ts`), which only treats a regrade as open when this, the
+ * latest one, still is —
  * an older row some other regrade has since superseded (one the student
  * filed again before the first was resolved) never again special-cases
  * grading on its own. The MCP's own idempotency check keeps
@@ -940,6 +943,7 @@ export const resolveRepo = async ({
   resolvedById,
   tool,
   impersonatedBy,
+  finalGrades,
 }: {
   id: string;
   status: 'APPROVED' | 'DENIED';
@@ -949,9 +953,26 @@ export const resolveRepo = async ({
   tool?: string | null;
   /** The admin user id behind an impersonated session, when there is one. */
   impersonatedBy?: string | null;
-}): Promise<{ request: RegradeRequest; alreadyResolved: boolean }> => {
+  /**
+   * The complete grade set the submission should end up with, applied
+   * atomically with this resolution (`HelperService.
+   * applyRegradeResolutionGrades`, under this same locked transaction —
+   * never through the ordinary add/remove path, which refuses outright
+   * while this request is open). Omitted (not an empty array) leaves the
+   * grade untouched: a Deny with nothing to change. Requires `resolvedById`
+   * (grading needs an identity).
+   */
+  finalGrades?: string[];
+}): Promise<{
+  request: RegradeRequest;
+  alreadyResolved: boolean;
+  gradeChange?: { removed: RemovedGrade[]; created: { id: string; emoji: string }[] };
+}> => {
   if (status !== 'APPROVED' && status !== 'DENIED') {
     throw new Error('Resolution must be APPROVED or DENIED');
+  }
+  if (finalGrades && !resolvedById) {
+    throw new Error('finalGrades requires resolvedById');
   }
   const reply = typeof graderComment === 'string' ? graderComment.trim() : '';
 
@@ -969,8 +990,22 @@ export const resolveRepo = async ({
         stored.resolved_by_id === resolvedById &&
         stored.status === status &&
         (!reply || stored.grader_comment === reply);
-      return { request: stored, alreadyResolved: !sameResolution, role };
+      return { request: stored, alreadyResolved: !sameResolution, role, gradeChange: undefined };
     }
+    if (!stored.git_repo_assignment_id) {
+      throw new Error('A quiz regrade request is resolved with resolveQuiz');
+    }
+    // finalGrades requires resolvedById (checked above, before the transaction
+    // opened); the resolvedById check here is for the type checker only.
+    const gradeChange =
+      finalGrades && resolvedById
+        ? await HelperService.applyRegradeResolutionGrades(tx, {
+            classroom: { id: stored.classroom_id },
+            gitRepoAssignment: { id: stored.git_repo_assignment_id },
+            finalGrades,
+            graderId: resolvedById,
+          })
+        : undefined;
     const updated = await tx.regradeRequest.update({
       where: { id },
       data: {
@@ -980,9 +1015,9 @@ export const resolveRepo = async ({
         resolved_at: new Date(),
       },
     });
-    return { request: updated, alreadyResolved: false, role };
+    return { request: updated, alreadyResolved: false, role, gradeChange };
   });
-  const { request: stored, alreadyResolved, role } = outcome;
+  const { request: stored, alreadyResolved, role, gradeChange } = outcome;
   if (alreadyResolved) return { request: stored, alreadyResolved };
 
   if (resolvedById && role) {
@@ -1006,7 +1041,23 @@ export const resolveRepo = async ({
         },
       }
     );
+    if (gradeChange && (gradeChange.removed.length > 0 || gradeChange.created.length > 0)) {
+      await HelperService.auditRegradeResolutionGrades(
+        {
+          userId: resolvedById,
+          role,
+          tool: tool || 'update_regrade_request',
+          impersonatedBy: impersonatedBy ?? null,
+        },
+        {
+          classroomId: stored.classroom_id,
+          gitRepoAssignmentId: stored.git_repo_assignment_id!,
+          removed: gradeChange.removed,
+          created: gradeChange.created,
+        }
+      );
+    }
   }
 
-  return { request: stored, alreadyResolved: false };
+  return { request: stored, alreadyResolved: false, gradeChange };
 };

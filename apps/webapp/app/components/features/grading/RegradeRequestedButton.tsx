@@ -60,18 +60,23 @@ export interface RegradeRequestedButtonProps {
  * it shows regardless — so a click is a fresh pick for this decision, not an
  * edit of the existing grade; several emojis can be stacked, a click adds or
  * removes just that one, the same as grading immediately allows. What a pick
- * replaces is this regrade's own prior grade (every row recorded before the
- * request was filed, whoever gave it — the grader resolving it and the one
- * who gave the original pick are often the same person, but never assumed
- * to be), not only whatever the viewer resolving it happens to already have
- * of their own: a regrade answers "what should the grade be now" for the
- * whole submission. Nothing posts until Approve or Deny, though: picks made
- * here while that decision is still pending are staged, reaching the server
- * only as part of that submit (replaying whatever adds and removes it takes
- * to turn the prior grades into the staged set, in order, then resolving),
- * so closing the drawer first (or a pick never getting resolved) leaves the
- * stored grade(s) exactly as they were, the same as the reply draft
- * `RegradeBox` already held back this way. The two must agree
+ * replaces is this regrade's own prior grade (every grade currently on the
+ * submission, whoever gave it — the open-regrade gate refuses grade_add/
+ * grade_remove outright while this request is open, so nothing else can
+ * have changed the submission's grades since; the grader resolving it and
+ * the one who gave the original pick are often the same person, but never
+ * assumed to be), not only whatever the viewer resolving it happens to
+ * already have of their own: a regrade answers "what should the grade be
+ * now" for the whole submission. Nothing posts until Approve or Deny, though: a pick made
+ * here while that decision is still pending is staged client-side only,
+ * reaching the server as a single `finalGrades` set on the resolve submit
+ * itself — the server applies the clear-and-apply diff atomically, under the
+ * regrade request's own locked transaction, alongside the status flip
+ * (`HelperService.applyRegradeResolutionGrades`), so there is no window
+ * where the grade has changed but the request hasn't resolved, or the
+ * reverse. Closing the drawer first (or a pick never getting resolved)
+ * leaves the stored grade(s) exactly as they were, the same as the reply
+ * draft `RegradeBox` already held back this way. The two must agree
  * with each other too — Deny only keeps the set as it was, Approve only
  * changes it — so a pick that contradicts the button just clicked (a new set
  * staged then Deny, or Approve with nothing staged, or with a staged set
@@ -128,21 +133,15 @@ const RegradeRequestedButton = ({
   const { fetcher } = useGlobalFetcher();
   const { user } = useUser();
   const classroom = useStore(state => state.classroom);
-  // Which of the shared fetcher's submissions is in flight for this drawer,
-  // so its completion is handled once, the right way, and not mistaken for
-  // some other submission elsewhere in the app finishing. 'stage-grade' is the
-  // first half of an Approve/Deny that also commits a staged pick: its own
-  // completion fires the resolve submit next, the status for which lives in
-  // `resolveAfterGradeRef`.
-  const pendingRef = useRef<'resolve' | 'grade' | 'stage-grade' | null>(null);
-  const resolveAfterGradeRef = useRef<'APPROVED' | 'DENIED' | null>(null);
-  // The add/remove calls still needed to turn the real staged-off set into
-  // the one staged here, in order; drained one at a time as each finishes
-  // (see the fetcher-completion effect below), then the actual resolve
-  // fires once none are left.
-  const stageQueueRef = useRef<
-    Array<{ action: 'addGrade'; emoji: string } | { action: 'removeGrade'; gradeId: string }>
-  >([]);
+  // Which of the shared fetcher's submissions is in flight, so its
+  // completion is handled once, the right way, and not mistaken for some
+  // other submission elsewhere in the app finishing. 'resolve' is this
+  // drawer's own Approve/Deny submit (carries `finalGrades` directly — the
+  // server does the clear-and-apply diff, not this component); 'grade' is
+  // some other grading UI on the page sharing the same global fetcher (the
+  // gradebook panel's own picker, say), which this drawer only needs to
+  // notice so it can re-fetch its own detail in step.
+  const pendingRef = useRef<'resolve' | 'grade' | null>(null);
   const busy = Boolean(fetcher && fetcher.state !== 'idle' && pendingRef.current);
 
   // Fetches (or re-fetches) this submission's detail; `cancelled` lets the
@@ -187,10 +186,7 @@ const RegradeRequestedButton = ({
       if (fetcher.formAction?.includes('updateRegradeRequest')) {
         pendingRef.current = 'resolve';
       } else if (fetcher.formAction?.includes('/api/gitRepoAssignment/')) {
-        // Don't clobber 'stage-grade': this is the staged pick's own submit,
-        // on its way to the resolve that follows it below, not some other
-        // grade change elsewhere on the page.
-        if (pendingRef.current !== 'stage-grade') pendingRef.current = 'grade';
+        pendingRef.current = 'grade';
       }
       return;
     }
@@ -207,28 +203,15 @@ const RegradeRequestedButton = ({
       setDrawerOpen(false);
       return;
     }
-    if (finished === 'stage-grade') {
-      // One queued add/remove just finished: a failure stops here, the rest
-      // of the queue dropped, nothing resolved, whatever's already saved
-      // stays saved — the picker still shows the full staged set, so the
-      // grader can just retry Approve/Deny to pick up where this left off.
-      if ((fetcher.data as { error?: string } | undefined)?.error) {
-        stageQueueRef.current = [];
-        resolveAfterGradeRef.current = null;
-        return;
-      }
-      submitNextQueued();
-      return;
-    }
-    // A grade changed elsewhere on the page (this drawer's own picker never
-    // submits on its own while staged): re-fetch so it shows up here too,
+    // 'grade': some other grading UI on the page (sharing this one global
+    // fetcher) just changed a grade — re-fetch so it shows up here too,
     // without closing and reopening — this detail is fetched once on open,
     // not kept live by any loader.
     if (drawerOpen && classroom?.slug) loadDetail(classroom.slug, () => false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetcher?.state, fetcher?.formAction]);
 
-  const submitResolve = (status: 'APPROVED' | 'DENIED') => {
+  const submitResolve = (status: 'APPROVED' | 'DENIED', finalGrades?: string[]) => {
     if (detail.status !== 'ready' || !detail.data.regrade) return;
     pendingRef.current = 'resolve';
     fetcher!.submit(
@@ -236,6 +219,7 @@ const RegradeRequestedButton = ({
         request: { id: detail.data.regrade.id },
         status,
         ...(reply.trim() ? { comment: reply.trim() } : {}),
+        ...(finalGrades ? { finalGrades } : {}),
       },
       {
         method: 'post',
@@ -243,74 +227,6 @@ const RegradeRequestedButton = ({
         encType: 'application/json',
       }
     );
-  };
-
-  // Fires the next queued add/remove, or, once the queue is drained, the
-  // actual resolve those calls were building up to.
-  const submitNextQueued = () => {
-    const next = stageQueueRef.current.shift();
-    if (!next) {
-      const status = resolveAfterGradeRef.current;
-      resolveAfterGradeRef.current = null;
-      if (status) submitResolve(status);
-      return;
-    }
-    if (detail.status !== 'ready') return;
-    pendingRef.current = 'stage-grade';
-    const gitRepoAssignment = {
-      id: submissionId,
-      assignment_id: detail.data.assignment.id,
-      studentId: detail.data.submission.student_id ?? null,
-      teamId: detail.data.submission.team_id ?? null,
-    };
-    if (next.action === 'addGrade') {
-      fetcher!.submit(
-        {
-          repoName: detail.data.submission.repo_name,
-          gitRepoAssignment,
-          graderId: user!.id,
-          grade: next.emoji,
-          studentId: detail.data.submission.student_id ?? null,
-          teamId: detail.data.submission.team_id ?? null,
-          // This queue already computed the exact add/remove pair needed to
-          // reach the staged set (a kept row included, for a stack): the
-          // server's own "replace while a regrade is open" rule, meant for a
-          // fresh click on the ordinary picker, would otherwise undo that
-          // kept row a second time.
-          skipOpenRegradeReplace: true,
-          // This queue and the final resolve share the app's one global
-          // fetcher; a `success` response here would make that fetcher's own
-          // completion effect reset it mid-queue (racing this component's own
-          // effect above), dropping every queued call after this one.
-          silent: true,
-        },
-        {
-          method: 'post',
-          action: `/api/gitRepoAssignment/${classroom?.slug}?action=addGrade`,
-          encType: 'application/json',
-        }
-      );
-    } else {
-      fetcher!.submit(
-        {
-          repoName: detail.data.submission.repo_name,
-          gitRepoAssignment,
-          grade: { id: next.gradeId },
-          // The server now refuses an ordinary removeGrade outright while a
-          // regrade is open (see the matching flag on addGrade above): this
-          // queue's own removes are exactly the diff this resolution needs,
-          // not a fresh click on the ordinary picker.
-          skipOpenRegradeReplace: true,
-          // See the matching comment in the addGrade branch above.
-          silent: true,
-        },
-        {
-          method: 'post',
-          action: `/api/gitRepoAssignment/${classroom?.slug}?action=removeGrade`,
-          encType: 'application/json',
-        }
-      );
-    }
   };
 
   const canResolve =
@@ -325,19 +241,18 @@ const RegradeRequestedButton = ({
     detail.status === 'ready' &&
     Boolean(detail.data.regrade) &&
     detail.data.regrade!.status !== 'IN_REVIEW';
-  // This regrade's own prior grade rows — recorded before the request was
-  // ever filed, whoever gave them (matches the server's own rule for what a
-  // resolution clears, `clearStaleGradesInScope`) — and just their emojis,
-  // for set comparisons below. A regrade answers "what should the grade be
+  // This regrade's own prior grade rows — every grade currently on the
+  // submission, whoever gave them (matches the server's own rule for what a
+  // resolution clears, `applyRegradeResolutionGrades`): no timestamp filter,
+  // since the open-regrade gate refuses grade_add/grade_remove outright
+  // while this request is IN_REVIEW, so nothing else can have changed the
+  // submission's grades since it opened — every row still here is this
+  // regrade's own prior grade. A regrade answers "what should the grade be
   // now" for the whole submission, not only whichever grader happens to be
   // the one resolving it: the grader who gave the original pick and the one
   // resolving it are often the same person, but never assumed to be.
   const priorGradeRows =
-    detail.status === 'ready' && detail.data.regrade
-      ? detail.data.submission.grades.filter(
-          g => new Date(g.created_at) <= new Date(detail.data.regrade!.created_at)
-        )
-      : [];
+    detail.status === 'ready' && detail.data.regrade ? detail.data.submission.grades : [];
   const priorGrades = priorGradeRows.map(g => g.emoji);
   // What the picker (and the history preview below) shows as picked: nothing,
   // until the grader actually clicks something — the real grade(s) stay
@@ -411,25 +326,11 @@ const RegradeRequestedButton = ({
       return;
     }
     setGradeValidationMessage(null);
-    if (!changed) {
-      // DENIED with nothing staged: resolve carries no grade change of its own.
-      submitResolve(status);
-      return;
-    }
-    // APPROVED with a different set staged: save every add and remove it
-    // takes to reach that set first, the resolve only once they've all
-    // succeeded, so a save failure never resolves the request out from
-    // under a still-unsaved pick.
-    resolveAfterGradeRef.current = status;
-    stageQueueRef.current = [
-      ...priorGradeRows
-        .filter(g => !stagedSelection.includes(g.emoji))
-        .map(g => ({ action: 'removeGrade' as const, gradeId: g.id })),
-      ...stagedSelection
-        .filter(emoji => !priorGrades.includes(emoji))
-        .map(emoji => ({ action: 'addGrade' as const, emoji })),
-    ];
-    submitNextQueued();
+    // DENIED with nothing staged carries no grade change; APPROVED with a
+    // different set staged carries the whole set, applied atomically with
+    // the resolution server-side (`applyRegradeResolutionGrades`) — this
+    // component no longer computes or replays the add/remove diff itself.
+    submitResolve(status, changed ? stagedSelection : undefined);
   };
 
   // What the grade was when the regrade was requested, and what it will
