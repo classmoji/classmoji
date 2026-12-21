@@ -186,14 +186,19 @@ type SubmissionColumnKey =
  * column (~2x Grade, Submission, Graders, Delete), but sits just
  * under Repo on purpose: repo names run longer than people's names, so Repo
  * keeps a sliver more room; see `proportionalColumnWidths`. The issue number,
- * when there is one, rides inside the Repo cell instead of its own column. */
+ * when there is one, rides inside the Repo cell instead of its own column.
+ * Grade's own weight accounts for more than its main row (the grade badges):
+ * a submission with an open or resolved regrade also carries the
+ * `RegradeRequestedButton` caption ("Resolve regrade" / "Regrade resolved",
+ * plus an icon) beneath it, which needs real room of its own to stay on one
+ * line at a normal viewport width. */
 const SUBMISSION_COLUMN_WEIGHTS: Record<SubmissionColumnKey, number> = {
   member: 1.8,
   repo: 2.0,
   autograding: 1.0,
   imported: 0.9,
   submission: 1.2,
-  grade: 0.8,
+  grade: 1.1,
   feedback: 0.65,
   graders: 1.2,
   delete: 1.2,
