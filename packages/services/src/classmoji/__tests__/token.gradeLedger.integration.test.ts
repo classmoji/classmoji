@@ -151,7 +151,7 @@ describe.skipIf(!RUN)('grade changes and the token ledger (integration)', () => 
   const add = (
     gitRepoAssignmentId: string,
     grade: string,
-    owner: { studentId?: string; teamId?: string } = {}
+    owner: { studentId?: string; teamId?: string; skipOpenRegradeReplace?: boolean } = {}
   ) =>
     HelperService.addGradeToGitRepoAssignment({
       actor: null,
@@ -165,8 +165,9 @@ describe.skipIf(!RUN)('grade changes and the token ledger (integration)', () => 
   const remove = async (
     gitRepoAssignmentId: string,
     gradeId: string,
-    owner: { studentId?: string; teamId?: string } = {}
+    owner: { studentId?: string; teamId?: string; skipOpenRegradeReplace?: boolean } = {}
   ) => {
+    const { skipOpenRegradeReplace, ...gitRepoAssignmentOwner } = owner;
     const grade = await prisma.assignmentGrade.findUniqueOrThrow({
       where: { id: gradeId },
       include: { token_transaction: true },
@@ -174,8 +175,9 @@ describe.skipIf(!RUN)('grade changes and the token ledger (integration)', () => 
     return HelperService.removeGradeFromGitRepoAssignment({
       actor: null,
       classroom: classroom(),
-      gitRepoAssignment: { id: gitRepoAssignmentId, ...owner },
+      gitRepoAssignment: { id: gitRepoAssignmentId, ...gitRepoAssignmentOwner },
       grade,
+      skipOpenRegradeReplace,
     });
   };
 
@@ -402,7 +404,12 @@ describe.skipIf(!RUN)('grade changes and the token ledger (integration)', () => 
       },
     });
 
-    await add(submission, '⭐', { studentId });
+    // An ordinary add no longer auto-clears a stale predating grade (the
+    // open-regrade gate refuses it outright instead): the regrade-resolution
+    // drawer's own staged queue computes this exact remove/add pair itself,
+    // each call skipping the gate for its own deliberate step.
+    await remove(submission, old.id, { studentId, skipOpenRegradeReplace: true });
+    await add(submission, '⭐', { studentId, skipOpenRegradeReplace: true });
 
     const after = await grades(submission);
     expect(after).toHaveLength(1);
@@ -416,7 +423,7 @@ describe.skipIf(!RUN)('grade changes and the token ledger (integration)', () => 
     expect(await expectChained(studentId)).toBe(START + 5);
   });
 
-  it('replaces a score cleared for an open regrade request when the grader gives the same score', async () => {
+  it('a numeric score is never gated by a regrade: the same score again is still a no-op', async () => {
     const studentId = await makeStudent();
     const submission = await makeSubmission({ studentId });
     await add(submission, 'score-80', { studentId });
@@ -438,18 +445,17 @@ describe.skipIf(!RUN)('grade changes and the token ledger (integration)', () => 
       },
     });
 
-    // The same score again: the stale grade is cleared inside the transaction,
-    // so the grader's earlier score is no longer there and a new grade is
-    // written.
+    // The open-regrade gate is for the emoji scale's stack-vs-replace rule
+    // only: a numeric score is never gated or cleared by a regrade, open or
+    // not, so the grader's own earlier score is left exactly as it was.
     await add(submission, 'score-80', { studentId });
 
     const after = await grades(submission);
     expect(after.map(g => g.emoji)).toEqual(['score-80']);
-    expect(after[0].id).not.toBe(old.id);
-    expect(after[0].token_transaction_id).not.toBeNull();
+    expect(after[0].id).toBe(old.id);
     const rows = await rowsOf(studentId, submission);
-    expect(rows.filter(r => r.type === 'REMOVAL').map(r => r.amount)).toEqual([-2]);
-    expect(rows.filter(r => r.type === 'GAIN')).toHaveLength(2);
+    expect(rows.filter(r => r.type === 'REMOVAL')).toHaveLength(0);
+    expect(rows.filter(r => r.type === 'GAIN')).toHaveLength(1);
     expect(await expectChained(studentId)).toBe(START + 2);
   });
 

@@ -64,11 +64,11 @@ export const buildLoader =
     // Grade cell's "add a grade" icon can gate itself shut while one is
     // IN_REVIEW, matching the assignment page and the grading queue.
     const regrades = await ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentIds(
-      reposWithAutograding.flatMap(r => (r.assignments ?? []).map((a: { id: string }) => a.id))
+      reposWithAutograding.flatMap(r => (r.assignments ?? []).map(a => a.id))
     );
     const reposWithRegrades = reposWithAutograding.map(r => ({
       ...r,
-      assignments: (r.assignments ?? []).map((a: { id: string; [key: string]: unknown }) => ({
+      assignments: (r.assignments ?? []).map(a => ({
         ...a,
         regrade: regrades.get(a.id) ?? null,
       })),

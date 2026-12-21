@@ -234,22 +234,23 @@ const emptyStates: Record<TabKey, EmptyState> = {
 /** "See distribution" (the grade popover trigger)'s own "text, not a box" style. */
 const smallTextActionClass =
   'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
-type GradingColumnKey = 'student' | 'repository' | 'issue' | 'status' | 'grades' | 'graders';
+type GradingColumnKey = 'student' | 'repository' | 'status' | 'grades' | 'feedback' | 'graders';
 
 /** Each column's rough weight — bigger content need, bigger share. Same
  * weights as SubmissionsTable's (the per-assignment grading page), minus its
  * Delete column, which this read-mostly queue doesn't have: Student is the
  * sticky first column and the anchor against every small/content column
- * (~2x Grades, Issue, Status, Graders), but sits just under Repository on
- * purpose — repo names run longer than people's names. Shared across every
- * group's own `<Table>` (one per assignment) — computed once here, not per
- * group; see `proportionalColumnWidths`. */
+ * (~2x Grades, Feedback, Status, Graders), but sits just under Repository on
+ * purpose — repo names run longer than people's names. The issue number,
+ * when there is one, rides inside the Repository cell instead of its own
+ * column. Shared across every group's own `<Table>` (one per assignment) —
+ * computed once here, not per group; see `proportionalColumnWidths`. */
 const GRADING_COLUMN_WEIGHTS: Record<GradingColumnKey, number> = {
   student: 1.8,
   repository: 2.0,
-  issue: 0.65,
   status: 1.2,
   grades: 0.8,
+  feedback: 0.65,
   graders: 1.2,
 };
 const GRADING_COLUMN_WIDTHS = proportionalColumnWidths<GradingColumnKey>(GRADING_COLUMN_WEIGHTS);
@@ -257,9 +258,9 @@ const GRADING_COLUMN_WIDTHS = proportionalColumnWidths<GradingColumnKey>(GRADING
 const GRADING_COLUMN_MINS: Partial<Record<GradingColumnKey, number>> = {
   student: 140,
   repository: 160,
-  issue: 70,
   status: 125,
   grades: 90,
+  feedback: 70,
   graders: 130,
 };
 const GRADING_TABLE_MIN_WIDTH = proportionalTableMinWidth(

@@ -174,6 +174,7 @@ describe('api.gitRepoAssignment.$class: each grading intent passes its actor', (
       grade: '🟢',
       studentId: 's-1',
       teamId: undefined,
+      skipOpenRegradeReplace: false,
       actor: { userId: 'ta-1', role: 'ASSISTANT', tool: 'web:grades.add', impersonatedBy: null },
     });
   });
@@ -192,6 +193,7 @@ describe('api.gitRepoAssignment.$class: each grading intent passes its actor', (
       classroom: CLASSROOM,
       gitRepoAssignment: { id: 'gra-1', studentId: 's-1', teamId: undefined },
       grade: { id: 'g-1', emoji: '🟢', git_repo_assignment_id: 'gra-1' },
+      skipOpenRegradeReplace: false,
       actor: {
         userId: 'ta-1',
         role: 'ASSISTANT',

@@ -37,17 +37,10 @@ vi.mock('~/hooks', async importOriginal => {
       fetcher: { submit: fetchers.submit, state: 'idle' },
       notify: vi.fn(),
     }),
-    useEvenColumnSpacing: (columns: unknown) => ({
-      columns,
-      widths: null,
-      scrollX: undefined,
-      tableLayout: 'auto' as const,
-      containerRef: { current: null },
-    }),
-    withEvenColumnSpacing: (columns: unknown) => columns,
   };
 });
-vi.mock('~/components', async () => ({
+vi.mock('~/components', async importOriginal => ({
+  ...(await importOriginal<typeof import('~/components')>()),
   UserThumbnailView: ({ user }: { user: { name?: string } }) => <span>{user.name}</span>,
   EmojiGrader: () => <span>grader</span>,
   SearchInput: () => null,

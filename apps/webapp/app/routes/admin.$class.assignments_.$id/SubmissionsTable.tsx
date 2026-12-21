@@ -177,6 +177,7 @@ type SubmissionColumnKey =
   | 'imported'
   | 'submission'
   | 'grade'
+  | 'feedback'
   | 'graders'
   | 'delete';
 
@@ -193,6 +194,7 @@ const SUBMISSION_COLUMN_WEIGHTS: Record<SubmissionColumnKey, number> = {
   imported: 0.9,
   submission: 1.2,
   grade: 0.8,
+  feedback: 0.65,
   graders: 1.2,
   delete: 1.2,
 };
@@ -211,6 +213,7 @@ const SUBMISSION_COLUMN_MINS: Partial<Record<SubmissionColumnKey, number>> = {
   imported: 90,
   submission: 125,
   grade: 90,
+  feedback: 70,
   graders: 130,
   delete: 130,
 };
@@ -430,7 +433,7 @@ const SubmissionsTable = ({
     const keys: SubmissionColumnKey[] = ['member', 'repo'];
     if (autogradingEnabled) keys.push('autograding');
     if (anyImported) keys.push('imported');
-    keys.push('submission', 'grade', 'graders');
+    keys.push('submission', 'grade', 'feedback', 'graders');
     if (canDeleteSubmissions) keys.push('delete');
     return keys;
   }, [autogradingEnabled, anyImported, canDeleteSubmissions]);
@@ -483,7 +486,6 @@ const SubmissionsTable = ({
               rel="noreferrer"
               important
               className="inline-flex items-center gap-1.5 min-w-0"
-              important
             >
               {web.isGitLab ? (
                 <GitlabLogo size={14} />
@@ -671,6 +673,7 @@ const SubmissionsTable = ({
     {
       title: 'Feedback',
       key: 'feedback',
+      width: columnWidths.feedback,
       render: (_: unknown, repo) => {
         const s = repo.submission;
         if (!s) return null;
