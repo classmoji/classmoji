@@ -122,11 +122,11 @@ const REGRADE_COLUMN_WEIGHTS: Record<RegradeColumnKey, number> = {
 const REGRADE_COLUMN_MINS: Record<RegradeColumnKey, number> = {
   student: 200,
   student_count: 80,
-  assignment: 220,
+  assignment: 200,
   // The pill, plus a resolved quiz's remedy line ("Score adjusted 🙂 → 😀")
   // underneath it.
   status: 130,
-  new_grade: 110,
+  new_grade: 120,
   // The "My Comment"/"Grader Reply" header, not the single icon button
   // beneath it: the real worst case at this font (see the weights' comment).
   student_comment: 120,

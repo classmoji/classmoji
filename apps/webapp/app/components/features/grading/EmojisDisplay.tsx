@@ -5,6 +5,7 @@ import { useRole } from '~/hooks';
 import Emoji from '../../ui/display/Emoji';
 import EmojiGradeOptions, { type GraderRepositoryAssignment } from './EmojiGradeOptions';
 import OpenRegradeTooltip from './OpenRegradeTooltip';
+import { byScoreDesc } from './gradeDisplay';
 
 interface Grade {
   id?: string;
@@ -47,11 +48,7 @@ const EmojisDisplay = ({
   }
 
   // Without a scale to sort by, keep the server's own order.
-  const sortedGrades = emojiMappings
-    ? [...grades].sort(
-        (a, b) => Number(emojiMappings[b.emoji] ?? 0) - Number(emojiMappings[a.emoji] ?? 0)
-      )
-    : grades;
+  const sortedGrades = emojiMappings ? [...grades].sort(byScoreDesc(emojiMappings)) : grades;
 
   return (
     <div className="flex gap-1 flex-wrap items-center">
