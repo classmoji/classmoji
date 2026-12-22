@@ -85,6 +85,10 @@ const lmsLoginOf = ({ name, email }: LmsIdentity) => {
   return email ? `“${shown}” (${email})` : `“${shown}”`;
 };
 
+/** The sentence after a login the LMS gave no email for (the link is for Canvas classes only). */
+const noLmsEmail = (identity: LmsIdentity | null) =>
+  identity?.email ? '' : ' Canvas gave no email address for this login.';
+
 /**
  * The lead line of an address code's email: what the code does, then "Never
  * share it.". `change-current` names the new address in full; `link` is the
@@ -104,7 +108,7 @@ export const addressCodeLead = (
       return `This code confirms this address for your Classmoji account. ${NEVER_SHARE}`;
     case 'link':
       if (!lmsIdentity) throw new Error('addressCodeLead: link needs the LMS identity');
-      return `This code links your Classmoji account to the LMS login of ${lmsLoginOf(lmsIdentity)}. If that isn't you, don't use it. ${NEVER_SHARE}`;
+      return `This code links your Classmoji account to the LMS login of ${lmsLoginOf(lmsIdentity)}.${noLmsEmail(lmsIdentity)} If that isn't you, don't use it. ${NEVER_SHARE}`;
   }
 };
 
@@ -156,7 +160,7 @@ export const linkNoticeEmail = ({
   subject: `A Classmoji account was linked for ${classroomName}`,
   html: messageHtml({
     heading: `A Classmoji account was linked for ${classroomName}`,
-    lead: `${maskedAccount} was linked to the LMS login of ${lmsIdentity ? lmsLoginOf(lmsIdentity) : 'an unnamed LMS user'} for ${classroomName}. If this is your Classmoji account and you didn't link it, sign in to Classmoji and choose "This isn't me" on that LMS account under Settings → Connected accounts. If you opened the class from Canvas and that isn't your account, open the class from Canvas and choose "This isn't my account" in the account menu.`,
+    lead: `${maskedAccount} was linked to the LMS login of ${lmsIdentity ? lmsLoginOf(lmsIdentity) : 'an unnamed LMS user'} for ${classroomName}.${noLmsEmail(lmsIdentity)} If this is your Classmoji account and you didn't link it, sign in to Classmoji and choose "This isn't me" on that LMS account under Settings → Connected accounts. If you opened the class from Canvas and that isn't your account, open the class from Canvas and choose "This isn't my account" in the account menu.`,
   }),
 });
 

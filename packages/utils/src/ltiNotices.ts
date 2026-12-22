@@ -81,6 +81,13 @@ export const LTI_NOTICES = {
       'To link your Classmoji account, the Classmoji tool in Canvas has to share names. Tell ' +
       "your instructor: your school's Canvas admin can set the tool's privacy level to Public.",
   },
+  // An email claim that is not a plausible address: no link asks about it.
+  unusable_email: {
+    title: "Classmoji can't use your Canvas email",
+    body:
+      'To link your Classmoji account, Canvas has to give an email address Classmoji can use. ' +
+      'Set one in your Canvas account settings, or ask your instructor, then open the class again.',
+  },
   staff_account: {
     title: "This account can't open the class here",
     body: 'An account with a staff role opens its classes in Classmoji itself.',

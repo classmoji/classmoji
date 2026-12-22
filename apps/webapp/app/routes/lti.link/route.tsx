@@ -163,6 +163,9 @@ interface Refusal {
 /** Refusals that opening the class again does not change: no "start again" line. */
 const NO_FRESH_START = new Set(['viewing_as', 'ask_instructor', 'blocked', 'class_not_open']);
 
+/** The git provider `classesWith` names. */
+const PROVIDER_NAMES: Record<string, string | undefined> = { github: 'Github', gitlab: 'Gitlab' };
+
 const FAILED = "That didn't work. Try again.";
 const SIGN_IN_FAILED = "That sign-in didn't work. Try again.";
 
@@ -214,6 +217,8 @@ const LtiLink = () => {
   // A refusal that ended the link state: its message, and no more controls.
   const [ended, setEnded] = useState<{ message: string; freshStart: boolean } | null>(null);
   const [cancelled, setCancelled] = useState(false);
+  // Linked, and the address came from an account with classes of its own: said before leaving.
+  const [linked, setLinked] = useState<{ redirect: string; provider: string } | null>(null);
   // Set once the browser is sent elsewhere, so nothing posts again meanwhile.
   const [leaving, setLeaving] = useState(false);
   const locked = busy || leaving;
@@ -346,7 +351,9 @@ const LtiLink = () => {
       });
       // The create path's verify finishes and links the account: it answers where to go.
       if (ok && isSitePath(body.redirect)) {
-        leave(body.redirect);
+        const provider = PROVIDER_NAMES[String(body.classesWith)];
+        if (provider) setLinked({ redirect: body.redirect, provider });
+        else leave(body.redirect);
         return;
       }
       if (ok && body.verified === true) {
@@ -406,11 +413,13 @@ const LtiLink = () => {
 
   // Each step's heading takes the focus when the step replaces another here.
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const shownStep = cancelled
-    ? 'cancelled'
-    : ended
-      ? 'ended'
-      : `${step}:${form}:${createAsk !== null}`;
+  const shownStep = linked
+    ? 'linked'
+    : cancelled
+      ? 'cancelled'
+      : ended
+        ? 'ended'
+        : `${step}:${form}:${createAsk !== null}`;
   const lastStep = useRef(shownStep);
   useEffect(() => {
     if (lastStep.current === shownStep) return;
@@ -714,7 +723,8 @@ const LtiLink = () => {
             {data.lmsEmail && <bdi>{data.lmsEmail}</bdi>}
             {data.lmsName && data.lmsEmail && ')'}
           </span>
-          . If that isn&rsquo;t you, stop here and open the class from your own Canvas.
+          .{!data.lmsEmail && ' Canvas gave no email address for this login.'} If that isn&rsquo;t
+          you, stop here and open the class from your own Canvas.
         </div>
         <dl className="mt-4 space-y-3 rounded-lg px-4 py-3 text-sm ring-1 ring-line">
           {row('Canvas', data.lmsName, data.lmsEmail)}
@@ -742,7 +752,25 @@ const LtiLink = () => {
   };
 
   let body: ReactNode;
-  if (cancelled) {
+  if (linked) {
+    body = (
+      <div className="text-center">
+        {heading('Your account is ready')}
+        <p className="mt-2 text-sm text-ink-2">
+          Your other classes are on the Classmoji account you open with {linked.provider}. To see
+          them, sign in to Classmoji with {linked.provider}.
+        </p>
+        <Button
+          variant="primary"
+          className="mt-6 w-full justify-center"
+          onClick={() => leave(linked.redirect)}
+          disabled={locked}
+        >
+          Open the class
+        </Button>
+      </div>
+    );
+  } else if (cancelled) {
     body = (
       <div className="text-center">
         {heading('Not linked')}

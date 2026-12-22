@@ -186,11 +186,11 @@ export function loginNamesUser(
 export interface LmsIdentity {
   /** The name as shown (`launchDisplayName`), or null. */
   name: string | null;
-  /** The email, or null: a claim that is not a plausible address counts as none. */
+  /** The email, or null: none given, or not a plausible address (`linkIdentityRefusal`). */
   email: string | null;
 }
 
-/** The launch's LMS identity, or null when the LMS gave neither a name nor an email. */
+/** The launch's LMS identity, or null when the LMS gave neither a name nor an email to show. */
 export function lmsIdentity(claims: Pick<LaunchClaims, 'shownName' | 'email'>): LmsIdentity | null {
   const name = claims.shownName;
   const given = (claims.email ?? '').trim();
@@ -200,15 +200,18 @@ export function lmsIdentity(claims: Pick<LaunchClaims, 'shownName' | 'email'>): 
 }
 
 /**
- * The identity a launch may link by, or null (the `no_identity` notice): the
- * LMS gave neither a name nor an email, or only an email and the login names
- * another user than the token does (`loginMatches`), so only a name would do.
+ * Why a launch may not link by its LMS identity (the notice it gets), or null:
+ *  - `unusable_email`: the LMS gave an email that is not a plausible address;
+ *  - `no_identity`: it gave neither a name nor an email, or only an email and
+ *    the login names another user than the token does (`loginMatches`), so
+ *    only a name would do.
  */
-export function linkableIdentity(
+export function linkIdentityRefusal(
   claims: Pick<LaunchClaims, 'shownName' | 'email' | 'loginMatches'>
-): LmsIdentity | null {
+): 'no_identity' | 'unusable_email' | null {
   const identity = lmsIdentity(claims);
-  return identity?.name || claims.loginMatches === true ? identity : null;
+  if (claims.email?.trim() && !identity?.email) return 'unusable_email';
+  return identity?.name || (identity && claims.loginMatches === true) ? null : 'no_identity';
 }
 
 /** A name as compared: letters and numbers only, no case, accents, spacing or punctuation. */
@@ -242,7 +245,7 @@ export function linkAskFor(
   const otherEmail = email !== null && lowered(email) !== lowered(address);
   const byName = email === null || claims.loginMatches !== true;
   if (!otherEmail && !byName) return null;
-  // With no name to ask for, a launch never gets here (`linkableIdentity`),
+  // With no name to ask for, a launch never gets here (`linkIdentityRefusal`),
   // and an empty one is answered by nothing.
   return { email: otherEmail ? email : null, name: byName ? (name ?? '') : null };
 }

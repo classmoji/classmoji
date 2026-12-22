@@ -29,7 +29,12 @@ import { isLaunchOnlyUser, LAUNCH_ONLY_REFUSED_MESSAGE } from '@classmoji/servic
 import { clientIpHeader } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import { noteSeen } from './lastSeen.ts';
-import { addressOutcome, applyProvenAddress, SIGN_IN_PROVIDERS } from './addressProof.ts';
+import {
+  addressOutcome,
+  applyProvenAddress,
+  SIGN_IN_PROVIDERS,
+  type OnMove,
+} from './addressProof.ts';
 import { onAuthApiError } from './apiErrorHook.ts';
 import { rememberSessionImpersonator, sessionImpersonator } from './requestImpersonator.ts';
 
@@ -1175,14 +1180,15 @@ async function settleProvenAddress(ctx: BeforeHookContext): Promise<void> {
 
 /**
  * Applies what a proven address does (applyProvenAddress) and records it.
- * `moveOnly`: only when it goes to a new account. That account's id, or null.
+ * `onMove`: only when it goes to a new account, in the move's transaction.
+ * That account's id, or null.
  */
 async function applyAndRecordProof(
   email: string,
   path: string | undefined,
-  { moveOnly = false }: { moveOnly?: boolean } = {}
+  onMove?: OnMove
 ): Promise<string | null> {
-  const applied = await applyProvenAddress(getPrisma(), email, DEFAULT_USER_ROLE, { moveOnly });
+  const applied = await applyProvenAddress(getPrisma(), email, DEFAULT_USER_ROLE, onMove);
   if (!applied) return null;
   await auditService.recordPlatformAudit({
     actor_id: null,
@@ -1217,7 +1223,7 @@ const linkAddressProof = {
     const outcome = (await addressOutcome(getPrisma(), email))?.outcome;
     return outcome === 'moved' || outcome === 'released';
   },
-  settle: (email: string) => applyAndRecordProof(email, LTI_LINK_VERIFY_PATH, { moveOnly: true }),
+  settle: (email: string, store: OnMove) => applyAndRecordProof(email, LTI_LINK_VERIFY_PATH, store),
 };
 
 /** The parts of the `hooks.before` context the rules in BEFORE_HOOK_RULES read. */

@@ -5,8 +5,7 @@
  *  - the LMS email is the Classmoji account's own verified address, and the
  *    launch's login names the user its token does: linked as ever, nothing to
  *    type;
- *  - another email: that email is typed; no email (or none that is an
- *    address), or a login that names someone else or no one: the name; both
+ *  - another email: that email is typed; no email, or a login that names someone else or no one: the name; both
  *    when both hold. On the sign-in path at
  *    the confirm, on the create path before the sign-up and for the address it
  *    was typed beside; a step that skips it is refused and leaves the link to
@@ -16,7 +15,8 @@
  *    login;
  *  - an account linked already and a staff launch are never asked;
  *  - an LMS user with neither a name nor an email gets the notice, and so does
- *    one with an email alone under a login that names someone else;
+ *    one with an email alone under a login that names someone else; an email
+ *    that is not an address gets a notice of its own;
  *  - "This isn't me" ends the link.
  * Github and Gitlab: ltiLinkProvider.integration.test.ts.
  *
@@ -241,12 +241,6 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
       typed: TYPED,
     },
     {
-      label: 'an email that is not an address',
-      options: () => ({ email: 'mal@lms' }),
-      ask: ASK_NAME,
-      typed: TYPED,
-    },
-    {
       label: 'the same email under a login that names someone else',
       options: email => ({ email, legacyUserId: 'someone-else' }),
       ask: ASK_NAME,
@@ -278,7 +272,9 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
       });
       // Both emails give the LMS login's name and its email.
       const lms = (await screenOf(jar, stateId)).lmsEmail;
-      const login = `the LMS login of “${NAME}”${lms ? ` (${lms})` : ''}`;
+      const login = lms ? `the LMS login of “${NAME}” (${lms})` : `the LMS login of “${NAME}”`;
+      const noEmail = 'Canvas gave no email address for this login.';
+      expect(lastCodeTo(user.email).html.includes(noEmail)).toBe(!lms);
       expect(lastCodeTo(user.email).html).toContain(login);
       for (const wrong of [
         undefined,
@@ -355,14 +351,27 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
           omit: ['name'],
         })
       );
-    for (const options of [
-      { legacyUserId: 'someone-else' },
-      { legacyUserId: null },
-      { email: 'mal@lms' },
-    ]) {
+    for (const options of [{ legacyUserId: 'someone-else' }, { legacyUserId: null }]) {
       expect(await nameless(options)).toBe('/lti/notice?reason=no_identity');
     }
     expect(await nameless({})).toMatch(/^\/lti\/link\?state=/);
+  });
+
+  it('an email that is not an address gets its own notice, whatever the name and the login', async () => {
+    for (const options of [
+      {},
+      { legacyUserId: 'someone-else' },
+      { omit: ['name'] },
+    ] as LaunchOptions[]) {
+      const { sub } = await learner();
+      const response = await h.launch(new Jar(), install, {
+        sub,
+        name: NAME,
+        email: 'mal@lms',
+        ...options,
+      });
+      expect(where(response)).toBe('/lti/notice?reason=unusable_email');
+    }
   });
 
   it('“This isn’t me” ends the link, its session and its cookie, in its own browser only', async () => {

@@ -33,7 +33,7 @@ import {
   isLearnerLaunch,
   isPrincipalInstructor,
   launchClaimsFresh,
-  linkableIdentity,
+  linkIdentityRefusal,
   type LaunchClaims,
 } from './ltiClaims.ts';
 import { queueGradeSync, type GradeSyncScope } from './ltiGradeQueue.ts';
@@ -258,7 +258,7 @@ export async function readState<T extends Record<string, unknown>>(
   id: string | null | undefined,
   binding: string | null | undefined,
   { consume }: { consume: boolean },
-  db: Db = getPrisma()
+  db: Db | Tx = getPrisma()
 ): Promise<T | null> {
   if (!id || !binding || id.length > 100) return null;
   const identifier = identifierFor(kind, id);
@@ -290,7 +290,7 @@ export async function rewriteState(
   id: string,
   binding: string,
   data: Record<string, unknown>,
-  db: Db = getPrisma()
+  db: Db | Tx = getPrisma()
 ): Promise<boolean> {
   if (!(await readState(kind, id, binding, { consume: false }, db))) return false;
   const { count } = await db.verification.updateMany({
@@ -824,7 +824,8 @@ export async function decideLaunch(
     // No account pairs with this LMS user here: the link screen.
     if (!userId) {
       // A link names whose LMS login it is: one the LMS names in no way has none.
-      if (!linkableIdentity(claims)) return learnerNotice('no_identity');
+      const unnamed = linkIdentityRefusal(claims);
+      if (unnamed) return learnerNotice(unnamed);
       return { kind: 'link', linkId: link.id, classroomId: link.classroom_id, userKey };
     }
     // A launch-only account never pairs in a Classmoji-accounts classroom.

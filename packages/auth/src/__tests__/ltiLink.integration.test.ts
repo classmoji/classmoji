@@ -458,6 +458,8 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
           await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
         );
         expect(String(opened.redirect)).toMatch(/^\/student\//);
+        // Said only of an account whose classes Github still opens.
+        expect(opened.classesWith).toBe(inClass ? 'github' : undefined);
         const finished = await db.user.findUniqueOrThrow({ where: { email: email! } });
         h.track('users', finished.id);
         expect(finished).toMatchObject({ emailVerified: true, name: 'New Learner' });
@@ -483,6 +485,86 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         expect(await db.platformAuditLog.count({ where: { target_id: finished.id } })).toBe(0);
       }
     );
+
+    it('a finish that fails after the address moved is tried again with a new code', async () => {
+      const holder = await h.createUser('Elsewhere');
+      const { email } = await db.user.update({
+        where: { id: holder.id },
+        data: { emailVerified: false },
+      });
+      await db.account.create({
+        data: {
+          user_id: holder.id,
+          provider_id: 'gitlab',
+          account_id: `gl-${randomUUID()}`,
+          username: `gl-${randomBytes(3).toString('hex')}`,
+        },
+      });
+      await db.classroomMembership.create({
+        data: { classroom_id: classroom.id, user_id: holder.id, role: 'STUDENT' },
+      });
+      const { jar, stateId, nonce } = await toLinkScreen(await learner());
+      expect((await signUp(jar, stateId, email!)).status).toBe(200);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const first = (await codeSentTo(email!))!;
+
+      const { applyProvenAddress } = await import('../addressProof.ts');
+      const addressProof = {
+        moves: async () => true,
+        settle: async (address: string, store: Parameters<typeof applyProvenAddress>[3]) =>
+          (await applyProvenAddress(db, address, 'user', store))?.changes.newUserId ?? null,
+      };
+      // The finish's own transaction fails; the move's does not go through this client.
+      const failing = new Proxy(db, {
+        get: (target, prop) => {
+          if (prop === '$transaction') return () => Promise.reject(new Error('finish failed'));
+          const value = Reflect.get(target, prop) as unknown;
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      }) as typeof db;
+      const state = (await ltiLink.readLink(stateId, nonce))!;
+      const step = { stateId, nonce, state, ip: null, token: 'unused', userAgent: null };
+      await expect(
+        ltiLink.verifyCreateCode({ ...step, code: first, addressProof }, failing)
+      ).rejects.toThrow('finish failed');
+      const made = await db.user.findUniqueOrThrow({ where: { email: email! } });
+      h.track('users', made.id);
+      expect(made).toMatchObject({ emailVerified: false });
+      expect(made.id).not.toBe(holder.id);
+
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      const second = await vi.waitFor(() => {
+        const code = lastCodeTo(email!);
+        if (!code || code === first) throw new Error('no new code yet');
+        return code;
+      });
+      const opened = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: second })
+      );
+      expect(String(opened.redirect)).toMatch(/^\/student\//);
+      expect(opened.classesWith).toBe('gitlab');
+      expect(await db.ltiClassroomIdentity.count({ where: { user_id: made.id } })).toBe(1);
+    });
+
+    it('moves nothing when what is stored with the move fails', async () => {
+      const holder = await h.createUser('Elsewhere');
+      const { email } = await db.user.update({
+        where: { id: holder.id },
+        data: { emailVerified: false },
+      });
+      await db.account.create({
+        data: { user_id: holder.id, provider_id: 'lti-linked', account_id: `k-${randomUUID()}` },
+      });
+      const { applyProvenAddress } = await import('../addressProof.ts');
+      await expect(
+        applyProvenAddress(db, email!, 'user', async () => {
+          throw new Error('ended');
+        })
+      ).rejects.toThrow('ended');
+      expect(await db.user.findUniqueOrThrow({ where: { email: email! } })).toMatchObject({
+        id: holder.id,
+      });
+    });
 
     it('finishes a password-only account found at the address once its password is gone', async () => {
       // Made elsewhere (an earlier attempt, or by someone who knows the
@@ -2117,7 +2199,10 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(
         named('Sara Lee”. Ask „why“ «now» "it" 「here」 \u{1F676}so\u{1F677} ’’ O’Neil', address)
       ).toContain('of “Sara Lee. Ask why now it here so O’Neil” (ada@lms.example) for');
-      expect(named('Ada', null)).toContain('of “Ada” for');
+      expect(named('Ada', null)).toMatch(
+        /of “Ada” for C\. Canvas gave no email address for this login\./
+      );
+      expect(named('Ada', address)).not.toContain('gave no email');
       // A name of quotation marks only names no one.
       for (const none of [null, '“”', '’’']) {
         expect(named(none, address)).toContain('of ada@lms.example for');

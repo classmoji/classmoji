@@ -713,6 +713,20 @@ describe('link screen', () => {
       expect(button('This isn’t me').disabled).toBe(false);
     });
 
+    it('says beside the name that Canvas gave no email', async () => {
+      mocks.loaderData = linkData({
+        ...asks,
+        ask: { email: null, name: 'Mallory Reed' },
+        lmsEmail: null,
+        codeSent: true,
+        verified: true,
+      });
+      await render(LinkScreen);
+      expect(container.querySelector('[role=note]')?.textContent).toBe(
+        'This Canvas login belongs to Mallory Reed. Canvas gave no email address for this login. If that isn’t you, stop here and open the class from your own Canvas.'
+      );
+    });
+
     it('nothing to ask: the confirm as it is, with no name to type', async () => {
       mocks.loaderData = linkData({ codeSent: true, verified: true });
       await render(LinkScreen);
@@ -779,6 +793,25 @@ describe('link screen', () => {
     await click(button(/^Send a code to/));
     expect(container.textContent).toContain('Ask your instructor.');
     expect(container.textContent).not.toContain('To start again');
+  });
+
+  it('says once where the classes of the address’s other account are, then opens the class', async () => {
+    mocks.loaderData = linkData({
+      signedIn: false,
+      account: null,
+      create: { maskedAddress: 'sa…@example.com', codeSent: true },
+    });
+    await render(LinkScreen);
+    await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
+    fetchMock.mockReturnValueOnce(answer({ redirect: '/student/web-dev', classesWith: 'gitlab' }));
+    await click(button('Link and open the class'));
+    expect(assign).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(
+      'Your other classes are on the Classmoji account you open with Gitlab. To see them, sign in to Classmoji with Gitlab.'
+    );
+    expect(document.activeElement).toBe(container.querySelector('h1'));
+    await click(button('Open the class'));
+    expect(assign).toHaveBeenCalledWith('/student/web-dev');
   });
 
   it('Cancel ends the link', async () => {

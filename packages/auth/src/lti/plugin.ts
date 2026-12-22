@@ -626,13 +626,15 @@ async function refuseViewingAs(ctx: Ctx, stateId: string) {
  * browser holds (a launch session through `endLaunchSessions`), as every open
  * replaces it. A staff user signs in as usual and lands on the launched item
  * as their role (only their own sign-in lands); anyone else gets the confined
- * session and the item.
+ * session and the item. `classesWith`: what opens the classes of the account
+ * the proven address was on, said once on the screen.
  */
 async function linkOpened(
   ctx: Ctx,
   opened: ltiLaunch.OpenedSession,
   token: string,
-  { claims, linkId }: { claims: LaunchClaims; linkId: string }
+  { claims, linkId }: { claims: LaunchClaims; linkId: string },
+  classesWith?: ltiLink.LinkState['classesWith']
 ) {
   setLinkCookie(ctx, null);
   await endReplacedSession(ctx, await browserSession(ctx));
@@ -654,6 +656,7 @@ async function linkOpened(
   await setConfinedSessionCookies(ctx, token);
   return ctx.json({
     redirect: landingAllowed(opened.path) ? opened.path : '/',
+    ...(classesWith ? { classesWith } : {}),
   });
 }
 
@@ -1085,7 +1088,7 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
               addressProof,
             });
             if ('refused' in opened) return linkRefused(ctx, opened.refused, link);
-            return linkOpened(ctx, opened, token, link.state);
+            return linkOpened(ctx, opened, token, link.state, opened.classesWith);
           }
           const result = await ltiLink.verifyLinkCode({
             ...link,

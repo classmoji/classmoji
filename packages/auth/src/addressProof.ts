@@ -32,7 +32,7 @@
  * So no account that holds a class is left without a way to sign in.
  */
 
-import type { PrismaClient } from '@classmoji/database/client';
+import type { Prisma, PrismaClient } from '@classmoji/database/client';
 import { burnPendingAddressCodes } from '@classmoji/services/address-code';
 import { bumpSessionEpoch } from '@classmoji/services/session-epoch';
 
@@ -41,6 +41,14 @@ const GIT_PROVIDERS = ['github', 'gitlab'];
 const LMS_PROVIDERS = ['lti', 'lti-linked'];
 /** The accounts a person signs in with (the LMS logins and the repo accounts are none). */
 export const SIGN_IN_PROVIDERS: ReadonlySet<string> = new Set(['credential', ...GIT_PROVIDERS]);
+
+type GitProvider = 'github' | 'gitlab';
+
+/** What a move does in its own transaction (`applyProvenAddress`). */
+export type OnMove = (
+  tx: Prisma.TransactionClient,
+  moved: { newUserId: string; classesWith: GitProvider | null }
+) => Promise<void>;
 
 export type AddressOutcome = 'stays' | 'cleared' | 'moved' | 'released';
 
@@ -51,7 +59,12 @@ const runsAClass = { classrooms: { some: {} } };
 export async function addressOutcome(
   db: Pick<PrismaClient, 'user'>,
   email: string
-): Promise<{ id: string; outcome: AddressOutcome } | null> {
+): Promise<{
+  id: string;
+  outcome: AddressOutcome;
+  /** The git provider that opens the account's classes, when it has any. */
+  classesWith: GitProvider | null;
+} | null> {
   const user = await db.user.findUnique({
     where: { email },
     include: {
@@ -66,21 +79,27 @@ export async function addressOutcome(
     },
   });
   if (!user) return null;
-  const answer = (outcome: AddressOutcome) => ({ id: user.id, outcome });
-
+  // A placeholder with no username is one no Github sign-in can claim.
+  const git = user.accounts.filter(
+    a =>
+      GIT_PROVIDERS.includes(a.provider_id) &&
+      (a.username || !a.account_id.startsWith('unresolved:'))
+  );
+  const hasGit = git.length > 0;
+  const classesWith: GitProvider | null =
+    !hasGit || user.classroom_memberships.length === 0
+      ? null
+      : git.some(a => a.provider_id === 'github')
+        ? 'github'
+        : 'gitlab';
   const hasLms =
     user.lti_classroom_identities.length > 0 ||
     user.accounts.some(a => LMS_PROVIDERS.includes(a.provider_id));
+  const answer = (outcome: AddressOutcome) => ({ id: user.id, outcome, classesWith });
   if (hasLms) return answer(user.emailVerified ? 'stays' : 'moved');
 
   const signedIn = Boolean(
     user.first_sign_in_at || user.last_seen_at || user.onboarding_completed_at
-  );
-  // A placeholder with no username is one no Github sign-in can claim.
-  const hasGit = user.accounts.some(
-    a =>
-      GIT_PROVIDERS.includes(a.provider_id) &&
-      (a.username || !a.account_id.startsWith('unresolved:'))
   );
   if (!hasGit) return answer(signedIn && !user.emailVerified ? 'cleared' : 'stays');
 
@@ -108,22 +127,23 @@ export async function addressOutcome(
  * Applies the outcome in one transaction, decided again under a lock on the
  * account's row, so two at once apply it once. Null when nothing changes.
  * An account it changes is read again from its rows everywhere (its session
- * epoch), and its pending address codes go. `moveOnly`: nothing but a move or
- * a release is applied. `viewAs`: the "View as" sessions ended, for the
+ * epoch), and its pending address codes go. `onMove`: nothing but a move or a
+ * release is applied, and it runs in the same transaction, given the new
+ * account's id; when it throws, nothing changes. `viewAs`: the "View as" sessions ended, for the
  * caller to record, with the name the account had.
  */
 export async function applyProvenAddress(
   prisma: PrismaClient,
   email: string,
   role: string,
-  { moveOnly = false }: { moveOnly?: boolean } = {}
+  onMove?: OnMove
 ) {
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT "id" FROM "users" WHERE "email" = ${email} FOR UPDATE`;
     const found = await addressOutcome(tx, email);
     if (!found || found.outcome === 'stays') return null;
-    const { id, outcome } = found;
-    if (moveOnly && outcome === 'cleared') return null;
+    const { id, outcome, classesWith } = found;
+    if (onMove && outcome === 'cleared') return null;
 
     let signInsRemoved = 0;
     let appConnectionsRemoved = 0;
@@ -159,6 +179,7 @@ export async function applyProvenAddress(
     } else {
       await tx.user.update({ where: { id }, data: { email: null, emailVerified: false } });
       newUserId = (await tx.user.create({ data: { email, role }, select: { id: true } })).id;
+      await onMove?.(tx, { newUserId, classesWith });
     }
     return {
       id,

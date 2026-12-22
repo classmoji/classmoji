@@ -120,6 +120,8 @@ export interface LinkState extends Record<string, unknown> {
    * (`confirmIdentity`).
    */
   confirmedAddress?: string;
+  /** The git provider that opens the classes of the account the proven address was on. */
+  classesWith?: 'github' | 'gitlab';
   /** Set once the create form's address was prefilled from the launch's email claim. */
   prefillTaken?: boolean;
 }
@@ -945,6 +947,15 @@ async function createdUser(state: LinkState, db: Db): Promise<Candidate | null> 
   };
 }
 
+/** An address that went to a new account, and what opens the classes left on the old one. */
+export interface MovedAddress {
+  newUserId: string;
+  classesWith: 'github' | 'gitlab' | null;
+}
+
+/** The link state ended before the address moved: nothing moves. */
+class LinkStateGone extends Error {}
+
 /**
  * The rule for a proven address that an account opened another way (Github,
  * Gitlab, an LMS login) holds unconfirmed (@classmoji/auth's addressProof.ts,
@@ -954,8 +965,15 @@ async function createdUser(state: LinkState, db: Db): Promise<Candidate | null> 
 export interface LinkAddressProof {
   /** Whether proving `address` moves it off the account that holds it. */
   moves(address: string): Promise<boolean>;
-  /** Moves it, with its audit row: the new account's id, or null (nothing moved). */
-  settle(address: string): Promise<string | null>;
+  /**
+   * Moves it, with its audit row: the new account's id, or null (nothing
+   * moved). `store` runs in the move's own transaction; when it throws,
+   * nothing moves.
+   */
+  settle(
+    address: string,
+    store: (tx: Tx, moved: MovedAddress) => Promise<void>
+  ): Promise<string | null>;
 }
 
 /**
@@ -1060,7 +1078,7 @@ export async function verifyCreateCode(
     addressProof?: LinkAddressProof;
   },
   db: Db = getPrisma()
-): Promise<OpenedSession | { refused: LinkRefusal }> {
+): Promise<(OpenedSession & Pick<LinkState, 'classesWith'>) | { refused: LinkRefusal }> {
   if (!state.typedAddress || state.codeAddress !== state.typedAddress) {
     return { refused: 'wrong_code' };
   }
@@ -1088,9 +1106,28 @@ export async function verifyCreateCode(
   const own = await createdUser(state, db);
   if (own && own.id !== codeUserId) return { refused: 'address_taken' };
   if (!own) {
-    const createdUserId = await addressProof?.settle(state.typedAddress);
-    if (!createdUserId) return { refused: 'address_taken' };
-    state = { ...state, createdUserId, resetUserId: undefined };
+    // The new account's id is stored with the move: a finish that fails after
+    // it leaves a state whose next code finishes that account.
+    const before = state;
+    let moved: LinkState | null = null;
+    const settled = await addressProof
+      ?.settle(state.typedAddress, async (tx, to) => {
+        const next: LinkState = {
+          ...before,
+          createdUserId: to.newUserId,
+          resetUserId: undefined,
+          classesWith: to.classesWith ?? undefined,
+        };
+        if (!(await rewriteState('link', stateId, nonce, next, tx))) throw new LinkStateGone();
+        moved = next;
+      })
+      .catch((error: unknown) => {
+        if (error instanceof LinkStateGone) return 'gone' as const;
+        throw error;
+      });
+    if (settled === 'gone') return { refused: 'expired' };
+    if (!moved) return { refused: 'address_taken' };
+    state = moved;
   }
   const user = own ?? (await createdUser(state, db));
   if (!user) return { refused: 'address_taken' };
@@ -1154,7 +1191,11 @@ export async function verifyCreateCode(
   }
   const next: LinkState = { ...state, verifiedUserId: user.id };
   if (!(await rewriteState('link', stateId, nonce, next, db))) return { refused: 'expired' };
-  return pairAndOpen({ stateId, nonce, state: next, candidate: user, token, ip, userAgent }, db);
+  const opened = await pairAndOpen(
+    { stateId, nonce, state: next, candidate: user, token, ip, userAgent },
+    db
+  );
+  return 'refused' in opened ? opened : { ...opened, classesWith: next.classesWith };
 }
 
 // ─── The Join screen ──────────────────────────────────────────────────────────

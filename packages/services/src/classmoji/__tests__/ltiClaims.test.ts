@@ -15,7 +15,7 @@ import {
   courseKeyFor,
   launchClaimsFresh,
   launchDisplayName,
-  linkableIdentity,
+  linkIdentityRefusal,
   linkAskFor,
   lmsIdentity,
   loginNamesUser,
@@ -526,7 +526,7 @@ describe('whose LMS login a launch is', () => {
     expect(named(null)).toBeNull();
   });
 
-  it('counts an email that is not a plausible address as none', () => {
+  it('shows no email that is not a plausible address', () => {
     for (const email of [
       'ada@school',
       'ada',
@@ -549,12 +549,20 @@ describe('whose LMS login a launch is', () => {
   });
 
   it('may link by a name, or by an email alone when the login names the same user', () => {
-    expect(linkableIdentity(claims({ loginMatches: false }))).not.toBeNull();
-    expect(linkableIdentity(claims({ email: null }))).not.toBeNull();
-    expect(linkableIdentity(claims({ shownName: null }))).not.toBeNull();
-    expect(linkableIdentity(claims({ shownName: null, loginMatches: false }))).toBeNull();
-    expect(linkableIdentity(claims({ shownName: null, email: null }))).toBeNull();
-    expect(linkableIdentity(claims({ shownName: null, email: 'mal@school' }))).toBeNull();
+    const refusal = (over: Record<string, unknown>) => linkIdentityRefusal(claims(over));
+    expect(refusal({ loginMatches: false })).toBeNull();
+    for (const none of [null, '', '  ']) expect(refusal({ email: none })).toBeNull();
+    expect(refusal({ shownName: null })).toBeNull();
+    expect(refusal({ shownName: null, loginMatches: false })).toBe('no_identity');
+    expect(refusal({ shownName: null, email: null })).toBe('no_identity');
+  });
+
+  it('may not link when the LMS gives an email that is not an address, name or not', () => {
+    for (const email of ['mal@school', 'mal\u202E@school.edu', '\u200B', 'a b@school.edu']) {
+      for (const shownName of ['Mal Reed', null]) {
+        expect(linkIdentityRefusal(claims({ email, shownName }))).toBe('unusable_email');
+      }
+    }
   });
 
   it('asks for another email, for the name under a login that names someone else, or both', () => {
@@ -564,10 +572,7 @@ describe('whose LMS login a launch is', () => {
     const other = { loginMatches: false };
     expect(linkAskFor(claims(other), 'sara@school.edu')).toEqual({ email, name });
     expect(linkAskFor(claims(other), 'mal@school.edu')).toEqual({ email: null, name });
-    // No email, or none that is an address: the name.
-    for (const none of [null, 'mal@school', 'mal\u202E@school.edu']) {
-      expect(linkAskFor(claims({ email: none }), 'mal@school.edu')).toEqual({ email: null, name });
-    }
+    expect(linkAskFor(claims({ email: null }), 'mal@school.edu')).toEqual({ email: null, name });
     // Asked for a name there is none of, nothing answers.
     const nameless = linkAskFor(claims({ ...other, shownName: null }), 'mal@school.edu')!;
     for (const typed of ['', 'Mal@school.edu', '\u0301']) {
