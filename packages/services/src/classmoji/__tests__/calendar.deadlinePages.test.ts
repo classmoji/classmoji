@@ -19,6 +19,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const assignmentFindMany = vi.fn();
+const isLaunchOnlyUser = vi.fn();
+
+vi.mock('../launchOnly.ts', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => isLaunchOnlyUser(...a),
+}));
 
 vi.mock('@classmoji/database', () => ({
   default: () => ({
@@ -37,6 +42,7 @@ const include = () => assignmentFindMany.mock.calls[0][0].include;
 beforeEach(() => {
   vi.clearAllMocks();
   assignmentFindMany.mockResolvedValue([]);
+  isLaunchOnlyUser.mockResolvedValue(false);
 });
 
 describe('getDeadlinesForRange', () => {
@@ -78,5 +84,55 @@ describe('getDeadlinesForRange', () => {
 
     expect(include().pages.where).toEqual({ page: { is_draft: false } });
     expect(include().slides.where).toEqual({ slide: { is_draft: false } });
+  });
+});
+
+describe('getDeadlinesForRange — a learner with no git account', () => {
+  const due = (type: 'REPO' | 'FORM') => ({
+    id: `a-${type}`,
+    title: 'PS1',
+    type,
+    is_published: true,
+    release_at: null,
+    student_deadline: new Date('2026-09-10T00:00:00Z'),
+    module: {
+      title: 'Week 1',
+      classroom: { git_namespace: null, git_organization: { login: 'org', provider: 'GITHUB' } },
+    },
+    repository: type === 'REPO' ? { id: 'r1', title: 'PS1', is_published: true } : null,
+    form: type === 'FORM' ? { status: 'PUBLISHED' } : null,
+    pages: [{ page: { id: 'p1', title: 'Spec', is_draft: false } }],
+    slides: [{ slide: { id: 's1', title: 'Deck', is_draft: false } }],
+    git_repo_assignments: [{ provider_issue_number: 3, git_repo: { name: 'ps1-ada' } }],
+  });
+
+  beforeEach(() => assignmentFindMany.mockResolvedValue([due('REPO'), due('FORM')]));
+
+  it('says a repository deadline needs one, with no page, deck or issue link', async () => {
+    isLaunchOnlyUser.mockResolvedValue(true);
+    const [repo, form] = await getDeadlinesForRange('class-1', START, END, 'learner');
+    expect(isLaunchOnlyUser).toHaveBeenCalledWith('learner');
+    expect(repo).toMatchObject({
+      title: 'Due: PS1',
+      needs_git_account: true,
+      pages: [],
+      slides: [],
+      github_issue_url: null,
+    });
+    // Any other deadline keeps its own.
+    expect(form.needs_git_account).toBeUndefined();
+    expect(form.pages).toHaveLength(1);
+  });
+
+  it('leaves a learner with a git account theirs', async () => {
+    const [repo] = await getDeadlinesForRange('class-1', START, END, 'student');
+    expect(repo.needs_git_account).toBeUndefined();
+    expect(repo.pages).toHaveLength(1);
+    expect(repo.github_issue_url).toContain('/ps1-ada/issues/3');
+  });
+
+  it('asks about nobody when no viewer is named (the feed, the staff reads)', async () => {
+    await getDeadlinesForRange('class-1', START, END);
+    expect(isLaunchOnlyUser).not.toHaveBeenCalled();
   });
 });

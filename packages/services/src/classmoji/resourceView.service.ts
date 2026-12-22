@@ -1,7 +1,13 @@
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { displayUsername, isReleased, openToStudents } from '@classmoji/utils';
+import {
+  assignmentNeedsGitAccount,
+  displayUsername,
+  isReleased,
+  openToStudents,
+} from '@classmoji/utils';
 import type { Prisma, Role } from '@classmoji/database/client';
 import * as entitlementService from './entitlement.service.ts';
+import { isLaunchOnlyUser } from './launchOnly.ts';
 
 /**
  * Resource View Service
@@ -374,12 +380,15 @@ export interface RecentlyViewedItem {
   kind: RecentlyViewedKind;
   id: string;
   title: string;
-  href: string;
+  /** Null for work the viewer cannot open yet (`needsGitAccount`). */
+  href: string | null;
   /** Another app's own origin (slides, the pages app's form fill page) — open in a new tab. */
   external: boolean;
   viewedAt: Date;
   /** `kind: 'assignment'` only — REPO/QUIZ/FORM, so the card can draw the same per-type icon `ASSIGNMENT_TYPE_META` does elsewhere. */
   assignmentType?: string;
+  /** A repository assignment, for a learner with no Github or Gitlab account: no link. */
+  needsGitAccount?: boolean;
 }
 
 /** `resource_path`'s own first segment (see `normalizePath`) for each kind this card shows. */
@@ -449,10 +458,11 @@ interface RecentContentRow {
   kind: RecentlyViewedKind;
   id: string;
   title: string;
-  href: string;
+  href: string | null;
   external: boolean;
   at: Date;
   assignmentType?: string;
+  needsGitAccount?: boolean;
 }
 
 /**
@@ -471,8 +481,11 @@ async function resolveRecentContentRows(
     classSlug,
     pagesUrl,
     slidesUrl,
+    learnerId = null,
   }: {
     classroomId: string;
+    /** The student whose list this is; null for staff, who always have the links. */
+    learnerId?: string | null;
     includeDrafts: boolean;
     rolePrefix: string;
     classSlug: string;
@@ -598,6 +611,13 @@ async function resolveRecentContentRows(
     }
   }
 
+  // Asked only when it can matter. A failed lookup keeps the links, as on the
+  // student screens.
+  const launchOnly =
+    learnerId !== null && visibleAssignments.some(a => assignmentNeedsGitAccount(a.type, true))
+      ? await isLaunchOnlyUser(learnerId).catch(() => false)
+      : false;
+
   const ctx = { rolePrefix, classSlug, pagesUrl, slidesUrl };
   const rows: RecentContentRow[] = [];
   for (const { kind, id, at } of seen.values()) {
@@ -608,14 +628,17 @@ async function resolveRecentContentRows(
       kind === 'form' ? (formSlugByRef.get(id) ?? id) : id,
       ctx
     );
+    const assignmentType = kind === 'assignment' ? assignmentTypeById.get(id) : undefined;
+    const needsGitAccount = assignmentNeedsGitAccount(assignmentType, launchOnly);
     rows.push({
       kind,
       id,
       title,
-      href,
+      href: needsGitAccount ? null : href,
       external,
       at,
-      assignmentType: kind === 'assignment' ? assignmentTypeById.get(id) : undefined,
+      assignmentType,
+      ...(needsGitAccount ? { needsGitAccount: true } : {}),
     });
   }
   return rows;
@@ -668,6 +691,7 @@ export async function getRecentlyViewedByUser({
 
   const resolved = await resolveRecentContentRows(seen, {
     classroomId,
+    learnerId: includeDrafts ? null : userId,
     includeDrafts,
     rolePrefix,
     classSlug,
@@ -683,7 +707,7 @@ export interface RecentlyEditedItem {
   kind: RecentlyViewedKind;
   id: string;
   title: string;
-  href: string;
+  href: string | null;
   external: boolean;
   editedAt: Date;
   assignmentType?: string;

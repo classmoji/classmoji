@@ -247,9 +247,16 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
       >
         <IconFolder className="size-4 shrink-0 text-ink-3" strokeWidth={2} />
         {card.href ? (
-          <Link to={card.href} className="text-sm font-medium !text-ink-0 hover:underline truncate">
+          // The git host, never in this window: an LMS may be framing it, and the
+          // host refuses to be framed.
+          <a
+            href={card.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-sm font-medium !text-ink-0 hover:underline truncate"
+          >
             {card.title}
-          </Link>
+          </a>
         ) : (
           <span className="text-sm font-medium text-ink-0 truncate">{card.title}</span>
         )}

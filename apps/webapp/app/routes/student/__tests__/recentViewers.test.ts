@@ -77,7 +77,7 @@ describe('recent viewers in the student layout', () => {
     recentViewersMock.mockResolvedValue([
       viewer('other', 'Grace Hopper', 'ghopper'),
       viewer('me', 'Ada Lovelace', 'ada'),
-      viewer('staff-1', 'Tim Teacher', 'tteach'),
+      viewer('staff-1', 'Terry Teacher', 'tteach'),
     ]);
   });
 
@@ -86,7 +86,7 @@ describe('recent viewers in the student layout', () => {
     expect(rows.map(r => [r.user.id, r.user.name, r.user.login])).toEqual([
       ['other', 'Grace H.', null],
       ['me', 'Ada Lovelace', 'ada'],
-      ['staff-1', 'Tim Teacher', 'tteach'],
+      ['staff-1', 'Terry Teacher', 'tteach'],
     ]);
   });
 
@@ -96,7 +96,7 @@ describe('recent viewers in the student layout', () => {
     expect(rows.map(r => [r.user.name, r.user.login])).toEqual([
       ['Grace Hopper', 'ghopper'],
       ['Ada Lovelace', 'ada'],
-      ['Tim Teacher', 'tteach'],
+      ['Terry Teacher', 'tteach'],
     ]);
   });
 });

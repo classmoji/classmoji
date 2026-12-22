@@ -184,3 +184,15 @@ describe('DaybookSpine — a learner with no git account', () => {
     expect(html).toContain('Not submitted');
   });
 });
+
+describe('DaybookSpine — repository cards', () => {
+  it('opens the git host in a new tab, never in this window (an LMS may be framing it)', () => {
+    const html = render({
+      isRepoOnly: true,
+      repositories: [{ id: 'r1', title: 'Lab repo', url: 'https://github.com/org/lab-ada' }],
+    });
+    const anchor = html.match(/<a [^>]*github\.com[^>]*>/)?.[0];
+    expect(anchor).toContain('target="_blank"');
+    expect(anchor).toContain('rel="noopener noreferrer"');
+  });
+});

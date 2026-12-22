@@ -431,7 +431,12 @@ describe('generateWeekSummary — due soon', () => {
   it('excludes anything not NOT_SUBMITTED, and anything already past due', () => {
     const result = generateWeekSummary(
       [
-        row({ title: 'Submitted already', status: 'SUBMITTED', deadline: '2026-12-02T12:00:00' }),
+        row({
+          title: 'Submitted already',
+          status: 'SUBMITTED',
+          done: true,
+          deadline: '2026-12-02T12:00:00',
+        }),
         row({ title: 'Overdue', status: 'NOT_SUBMITTED', deadline: '2026-11-30T12:00:00' }),
       ],
       [],
@@ -439,7 +444,12 @@ describe('generateWeekSummary — due soon', () => {
       [],
       NOW
     );
-    expect(result.clauses).toHaveLength(0);
+    // No reminder for either; with nothing else to say, the finished one is
+    // named as finished.
+    expect(result.clauses.map(text)).toEqual([
+      "Submitted already is due tomorrow, and you've finished it.",
+    ]);
+    expect(result.clauses[0].chip).toBeNull();
   });
 
   it('omits the chip when the row has no href', () => {
@@ -676,17 +686,30 @@ describe('generateWeekSummary — composition', () => {
 });
 
 describe('generateWeekSummary — a learner with no git account', () => {
-  it('never asks for work they cannot submit, and still says when it opens', () => {
+  const needsGit = (overrides: Partial<StudentCourseworkRow> = {}) => ({
+    ...row({ title: 'Lab 1', status: 'NOT_SUBMITTED', deadline: '2026-12-02T23:59:00' }),
+    ...overrides,
+    needsGitAccount: true,
+  });
+
+  it('says why, without asking for it, when that is the only work due this week', () => {
+    const { clauses } = generateWeekSummary([needsGit()], [], [], [], NOW);
+    expect(clauses.map(text)).toEqual([
+      'Lab 1 is due tomorrow, but it needs a Github or Gitlab account.',
+    ]);
+    expect(clauses[0].chip).toBeNull();
+  });
+
+  it('leaves it to the daybook card when there is anything else to say', () => {
     const { clauses } = generateWeekSummary(
       [
-        {
-          ...row({ title: 'Lab 1', status: 'NOT_SUBMITTED', deadline: '2026-12-02T23:59:00' }),
-          needsGitAccount: true,
-        },
-        {
-          ...row({ title: 'Lab 2', status: 'SCHEDULED', opensAt: '2026-12-03T09:00:00' }),
-          needsGitAccount: true,
-        },
+        needsGit(),
+        needsGit({
+          title: 'Lab 2',
+          status: 'SCHEDULED',
+          deadline: null,
+          opensAt: '2026-12-03T09:00:00',
+        }),
       ],
       [],
       [],
@@ -695,6 +718,60 @@ describe('generateWeekSummary — a learner with no git account', () => {
     );
     expect(clauses.map(text).join(' ')).not.toContain('Lab 1');
     expect(clauses.map(text).join(' ')).toContain('Lab 2 opens');
-    expect(clauses.every(c => c.chip === null)).toBe(true);
+  });
+});
+
+describe('generateWeekSummary — never empty while something is due this week', () => {
+  it('names a quiz not started yet, which no other clause covers', () => {
+    const { clauses } = generateWeekSummary(
+      [
+        row({
+          type: 'QUIZ',
+          title: 'Quiz 3',
+          status: 'NOT_STARTED',
+          deadline: '2026-12-02T23:59:00',
+          href: '/student/cs31/quizzes/q3',
+        }),
+      ],
+      [],
+      [],
+      [],
+      NOW
+    );
+    expect(clauses.map(text)).toEqual(['Quiz 3 is due tomorrow.']);
+    expect(clauses[0].chip).toEqual({ label: 'Open Quiz 3', href: '/student/cs31/quizzes/q3' });
+  });
+
+  it('says so when what is due is already done, after what is not', () => {
+    const { clauses } = generateWeekSummary(
+      [
+        row({ title: 'Lab 0', done: true, status: 'SUBMITTED', deadline: '2026-12-01T23:59:00' }),
+        row({
+          type: 'QUIZ',
+          title: 'Quiz 3',
+          status: 'NOT_STARTED',
+          deadline: '2026-12-02T23:59:00',
+        }),
+      ],
+      [],
+      [],
+      [],
+      NOW
+    );
+    expect(clauses.map(text)).toEqual([
+      'Quiz 3 is due tomorrow.',
+      "Lab 0 is due today, and you've finished it.",
+    ]);
+  });
+
+  it('stays quiet when nothing is due before the week ends', () => {
+    const { clauses } = generateWeekSummary(
+      [row({ title: 'Lab 9', status: 'NOT_STARTED', deadline: '2026-12-20T23:59:00' })],
+      [],
+      [],
+      [],
+      NOW
+    );
+    expect(clauses).toEqual([]);
   });
 });

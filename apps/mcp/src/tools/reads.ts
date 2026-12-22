@@ -244,13 +244,13 @@ export const listReposTool = mirrorResourceTool({
     'moves it) and feedback_place; students see published-only repositories they ' +
     'have a git repo for, with their own submission status per assignment (grades and ' +
     'feedback only after release: {place:"IN_APP",text,author_name,updated_at}, ' +
-    '{place:"ISSUE",url} or null) and its availability (OPEN; SCHEDULED, opening at opens_at; or PREPARING, ' +
-    'released but not in their repository yet). A repository whose assignments are all still ' +
-    'scheduled has no student repositories yet, so it is not listed: see list_modules. Each assignment has tokens_per_hour (its own extension price; null = follows the ' +
+    '{place:"ISSUE",url} or null) and its availability (OPEN; SCHEDULED, opening at opens_at; ' +
+    'PREPARING, not in their repository yet; NEEDS_GIT_ACCOUNT, no Github or Gitlab account, so ' +
+    'no links). A repository whose assignments are all still scheduled is not listed: see ' +
+    'list_modules. Each assignment has tokens_per_hour (its own extension price; null = the ' +
     "classroom's default) and effective_tokens_per_hour (what one extension hour costs). " +
-    'Repositories and assignments carry `url`, where each opens in the app for your role (an ' +
-    "owner's or assistant's repository page, else the repositories list; null for a scheduled " +
-    'assignment). Any member.',
+    'Repositories and assignments carry `url`, where each opens in the app for your role (null ' +
+    'for a scheduled assignment). Any member.',
 });
 
 export const myGradesTool = mirrorResourceTool({
@@ -393,6 +393,8 @@ export const listCalendarTool = mirrorResourceTool({
     'Any member; ' +
     'staff reads also include ' +
     'linked draft pages/decks and links to unpublished assignments, flagged as such. ' +
+    'needs_git_account: true marks a repo deadline you need a Github or Gitlab account for; it ' +
+    'has no links. ' +
     '`featured_resource` is the one link the month view shows under an event, or null. Staff ' +
     "set an occurrence's links and star with calendar_event_links_set.",
 });
@@ -497,8 +499,9 @@ export const myRecentlyViewedTool: ToolDefinition<MyRecentlyViewedArgs> = {
     'teaching team (owner, teacher, assistant) sees drafts and scheduled items too. Each row ' +
     'has kind (page|slide|assignment|quiz|form), id, title, href (a relative Classmoji path ' +
     'for a page, assignment or quiz; an absolute URL for a slide deck or form, which live on ' +
-    'another app — external says which), viewed_at, and assignment_type (REPO|QUIZ|FORM) for ' +
-    'an assignment row. An empty list with recently_viewed_enabled: false means the owner ' +
+    'another app — external says which; null, with needs_git_account: true, for a repo ' +
+    'assignment when you have no Github or Gitlab account), viewed_at, and assignment_type ' +
+    '(REPO|QUIZ|FORM) for an assignment row. An empty list with recently_viewed_enabled: false means the owner ' +
     'turned Recently Viewed off for this classroom. Not audited: this is only ever your own ' +
     'history (a View as read of it is recorded).',
   scope: 'read',
@@ -548,6 +551,7 @@ export const myRecentlyViewedTool: ToolDefinition<MyRecentlyViewedArgs> = {
         external: item.external,
         viewed_at: item.viewedAt,
         assignment_type: item.assignmentType,
+        ...(item.needsGitAccount ? { needs_git_account: true } : {}),
       })),
     });
   },

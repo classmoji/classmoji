@@ -1,5 +1,6 @@
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import {
+  assignmentNeedsGitAccount,
   gitContextFor,
   gitWeb,
   localTimeParts,
@@ -13,6 +14,7 @@ import { Prisma } from '@classmoji/database/client';
 import type { AssignmentType, EventType } from '@classmoji/database/client';
 import { pagesUrl } from '../emails/escape.ts';
 import * as entitlementService from './entitlement.service.ts';
+import { isLaunchOnlyUser } from './launchOnly.ts';
 import {
   addToDescription,
   CalendarMeetingLinkError,
@@ -278,6 +280,11 @@ interface CalendarDeadlineItem {
    */
   featured_resource: null;
   github_issue_url: string | null;
+  /**
+   * A repository assignment, for a learner with no Github or Gitlab account:
+   * the item says it needs one and carries no page, deck or issue link.
+   */
+  needs_git_account?: true;
 }
 
 /**
@@ -1365,7 +1372,15 @@ export const getDeadlinesForRange = async (
       (includeUnpublished || openToStudents(assignment, now, { quizzesVisible: showQuizzes }))
   );
 
+  // The named viewer's own account, asked only when a repository deadline is in
+  // range. A failed lookup keeps the links, as on the other student screens.
+  const launchOnly =
+    userId !== null && shown.some(a => assignmentNeedsGitAccount(a.type, true))
+      ? await isLaunchOnlyUser(userId).catch(() => false)
+      : false;
+
   return shown.map(assignment => {
+    const needsGitAccount = assignmentNeedsGitAccount(assignment.type, launchOnly);
     const repoAssignment = (
       'git_repo_assignments' in assignment ? (assignment.git_repo_assignments?.[0] ?? null) : null
     ) as DeadlineRepositoryAssignment | null;
@@ -1375,7 +1390,7 @@ export const getDeadlinesForRange = async (
     // The student's submission on GitHub: their issue (ISSUE mode) or their
     // repo (REPO mode, no issue exists).
     let github_issue_url = null;
-    if (repoAssignment && gitOrgLogin) {
+    if (repoAssignment && gitOrgLogin && !needsGitAccount) {
       // Github org or GitLab class subgroup, whichever the classroom is on.
       const web = gitWeb(gitContextFor(classroomRow as ClassroomLike));
       github_issue_url =
@@ -1401,16 +1416,17 @@ export const getDeadlinesForRange = async (
       repository_id: assignment.repository?.id ?? null,
       // Built entry by entry, like the event-link leg: the stored link row
       // carries columns (ids, ordering, timestamps) the calendar never renders.
-      pages: assignment.pages.flatMap(l =>
+      pages: (needsGitAccount ? [] : assignment.pages).flatMap(l =>
         l.page ? [{ page: { id: l.page.id, title: l.page.title, is_draft: l.page.is_draft } }] : []
       ),
-      slides: assignment.slides.flatMap(l =>
+      slides: (needsGitAccount ? [] : assignment.slides).flatMap(l =>
         l.slide
           ? [{ slide: { id: l.slide.id, title: l.slide.title, is_draft: l.slide.is_draft } }]
           : []
       ),
       featured_resource: null,
       github_issue_url,
+      ...(needsGitAccount ? { needs_git_account: true as const } : {}),
     };
 
     return deadline;

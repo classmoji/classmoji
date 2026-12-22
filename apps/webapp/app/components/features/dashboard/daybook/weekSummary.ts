@@ -93,7 +93,8 @@ export const generateWeekSummary = (
   // started": a repo/issue assignment only tracks submitted/not-submitted,
   // so "not started" would be wrong for a student who has pushed commits.
   // Not a repository assignment the learner has no git account for: they
-  // cannot submit it, and its daybook card says what it needs.
+  // cannot submit it, and its daybook card says what it needs (clause 6 says
+  // it here when there is nothing else to report).
   const dueSoon = coursework
     .filter(
       row =>
@@ -171,6 +172,37 @@ export const generateWeekSummary = (
   [...dueLater, ...openingLater]
     .sort((a, b) => a.date.valueOf() - b.date.valueOf())
     .forEach(({ segments, chip }) => candidates.push({ segments, chip }));
+
+  // 6. Nothing above covers what is due this week (a quiz not started, work
+  // still being set up or already done, a repository assignment the learner has
+  // no git account for): name it, so the quiet line never sits over a Due card.
+  if (candidates.length === 0) {
+    coursework
+      .filter(
+        row =>
+          row.deadline &&
+          !dayOf(row.deadline, today).isBefore(today, 'day') &&
+          !dayOf(row.deadline, today).isAfter(endOfWeek, 'day')
+      )
+      .sort(
+        (a, b) =>
+          Number(a.done) - Number(b.done) ||
+          dayjs(a.deadline!).valueOf() - dayjs(b.deadline!).valueOf()
+      )
+      .slice(0, 2)
+      .forEach(row => {
+        const due = ` is due ${relativeDayPhrase(dayOf(row.deadline!, today), today)}`;
+        const end = row.needsGitAccount
+          ? ', but it needs a Github or Gitlab account.'
+          : row.done
+            ? ", and you've finished it."
+            : '.';
+        candidates.push({
+          segments: [strong(row.title), plain(`${due}${end}`)],
+          chip: row.href && !row.done ? { label: `Open ${row.title}`, href: row.href } : null,
+        });
+      });
+  }
 
   return { clauses: chooseClauses(candidates) };
 };

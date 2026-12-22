@@ -174,6 +174,8 @@ export interface CalendarEventWithLinks {
   /** The one linked resource the month view draws under this event, if any. */
   featured_resource?: CalendarFeaturedResource | null;
   github_issue_url?: string | null;
+  /** A repository deadline for a learner with no Github or Gitlab account: it says so, with no links. */
+  needs_git_account?: boolean;
   _rawPageLinks?: CalendarRawPageLink[];
   _rawSlideLinks?: CalendarRawSlideLink[];
   _rawAssignmentLinks?: CalendarRawAssignmentLink[];

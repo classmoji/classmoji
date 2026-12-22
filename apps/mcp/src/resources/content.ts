@@ -61,6 +61,7 @@ import getPrisma from '@classmoji/database';
 import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
 import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import {
+  assignmentNeedsGitAccount,
   countingQuizScore,
   effectiveDeadline,
   effectiveTokensPerHour,
@@ -249,7 +250,13 @@ interface ModuleRow {
  * quiz items are hidden a gap would say one sits there (exactly so after a
  * reorder, which renumbers 0..n-1 over the full list).
  */
-function moduleItemSummary(item: ModuleItemRow, position: number, links: ClassroomLinks) {
+function moduleItemSummary(
+  item: ModuleItemRow,
+  position: number,
+  links: ClassroomLinks,
+  /** The caller has no git account: a repository item has no link. */
+  launchOnly = false
+) {
   const target = item.page ?? item.slide ?? item.quiz ?? item.repository ?? item.form ?? null;
   const title =
     item.page?.title ??
@@ -264,7 +271,10 @@ function moduleItemSummary(item: ModuleItemRow, position: number, links: Classro
     position,
     target_id: target?.id ?? null,
     title,
-    url: moduleItemUrl(item, links),
+    url:
+      item.repository && assignmentNeedsGitAccount('REPO', launchOnly)
+        ? null
+        : moduleItemUrl(item, links),
   };
 }
 
@@ -392,7 +402,7 @@ function moduleAssignmentSummary(
         materials: [],
       };
     }
-    if (assignment.type === 'REPO' && needsGitAccount) {
+    if (assignmentNeedsGitAccount(assignment.type, needsGitAccount)) {
       // No link either: the web gives this learner's row none.
       return {
         ...base,
@@ -512,7 +522,7 @@ export const modulesResource: ResourceDefinition = {
         // listed for nobody (listForClassroom leaves them out too).
         items: m.items
           .filter(item => item.item_type !== 'QUIZ')
-          .map((item, index) => moduleItemSummary(item, index, links)),
+          .map((item, index) => moduleItemSummary(item, index, links, needsGitAccount)),
         assignments: (m.assignments ?? [])
           .filter(a => quizzesVisible || a.type !== 'QUIZ')
           .map(a =>
@@ -1029,6 +1039,7 @@ interface CalendarRow {
   assignment_id?: string;
   repository_id?: string;
   github_issue_url?: string | null;
+  needs_git_account?: boolean;
   pages?: CalendarLinkedPage[];
   slides?: CalendarLinkedSlide[];
   assignments?: CalendarLinkedAssignment[];
@@ -1137,6 +1148,8 @@ function shapeCalendarRow(row: CalendarRow, staff: boolean) {
           assignment_id: row.assignment_id ?? null,
           repository_id: row.repository_id ?? null,
           github_issue_url: row.github_issue_url ?? null,
+          // A repo deadline for a learner with no git account: no links on it.
+          ...(row.needs_git_account ? { needs_git_account: true } : {}),
           ...(staff ? { is_unpublished: row.is_unpublished ?? false } : {}),
         }
       : {}),

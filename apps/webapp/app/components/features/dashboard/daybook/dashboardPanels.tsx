@@ -5,6 +5,7 @@ import { IconFileText, IconPresentation, IconClipboardList } from '@tabler/icons
 import type { RecentlyViewedKind } from '@classmoji/services';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import ListRow from '~/components/ui/lists/ListRow';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 
 // Every card below renders a `.fromNow()` relative time; extended once here
@@ -98,10 +99,13 @@ export interface RecentContentRow {
   kind: RecentlyViewedKind;
   id: string;
   title: string;
-  href: string;
+  /** Null when the row has no link (`needsGitAccount`). */
+  href: string | null;
   external: boolean;
   at: Date | string;
   assignmentType?: string;
+  /** A repository assignment for a learner with no Github or Gitlab account: the caption says so. */
+  needsGitAccount?: boolean;
 }
 
 const RECENT_CONTENT_KIND_ICON = {
@@ -158,7 +162,9 @@ export const RecentContentPanel = ({
               // other table in the app uses, rather than a separate trailing
               // "View" action.
               title={
-                item.external ? (
+                item.href === null ? (
+                  item.title
+                ) : item.external ? (
                   <a
                     href={item.href}
                     target="_blank"
@@ -173,7 +179,11 @@ export const RecentContentPanel = ({
                   </Link>
                 )
               }
-              caption={dayjs(item.at).fromNow()}
+              caption={
+                item.needsGitAccount
+                  ? `${NEEDS_GIT_ACCOUNT_MESSAGE} · ${dayjs(item.at).fromNow()}`
+                  : dayjs(item.at).fromNow()
+              }
             />
           );
         })}

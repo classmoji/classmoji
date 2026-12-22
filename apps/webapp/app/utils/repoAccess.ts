@@ -5,6 +5,8 @@
  * no repository, issue or team link, no clone or accept step, no extension.
  */
 
+import { assignmentNeedsGitAccount } from '@classmoji/utils';
+
 /** What a learner with no git account sees for a repository assignment. */
 export const NEEDS_GIT_ACCOUNT_MESSAGE = 'This assignment needs a Github or Gitlab account';
 
@@ -34,7 +36,7 @@ export function withRepoAccess<T extends RepoLinkFields>(
 ): WithRepoAccess<T>[] {
   if (!needsGitAccount) return rows;
   return rows.map(row =>
-    row.type !== 'REPO'
+    !assignmentNeedsGitAccount(row.type, needsGitAccount)
       ? row
       : {
           ...row,

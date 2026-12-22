@@ -41,8 +41,8 @@
  * under a confined session or a View as session; any other mint for it is
  * refused, and apps/mcp refuses such a token too.
  *
- * WHAT A FULL ACCOUNT'S TOKEN DOES *NOT* CONFINE (intended v1 behaviour — finding 15)
- * ----------------------------------------------------------------------------------
+ * WHAT A FULL ACCOUNT'S TOKEN DOES *NOT* CONFINE (intended v1 behaviour)
+ * ----------------------------------------------------------------------
  * Outside a confined session the token carries a user and a scope set. It
  * carries NO classroom confinement
  * and NO role ceiling. A user who is a STUDENT in classroom A and an ASSISTANT in

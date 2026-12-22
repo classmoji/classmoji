@@ -77,11 +77,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // Its repository assignments say only that they need one.
     const coursework = withRepoAccess(courseworkRead, launchOnly);
 
-    // The soonest-due, not-yet-done assignment, same pick and order as the
-    // dashboard's "Up next" card — before `score` is stripped below, since
-    // upNext only reads `tracked`/`done`/`action`/`deadline`/`title`. Picked
-    // from the rows as read, so a repository assignment still owed by a
-    // learner with no git account counts, as it does in Up next.
+    // The soonest-due assignment the student still owes (`upNext`), picked
+    // before `score` is stripped below, since it only reads
+    // `tracked`/`done`/`action`/`deadline`/`title`. Picked from the rows as
+    // read, so a repository assignment still owed by a learner with no git
+    // account counts: its row below says it needs one.
     const [nextDueRow] = ClassmojiService.studentCoursework.upNext(courseworkRead, 1);
     const nextDue: NextDue | null = nextDueRow
       ? { title: nextDueRow.title, deadline: nextDueRow.deadline }

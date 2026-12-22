@@ -986,7 +986,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(await db.ltiCourseLink.count({ where: { platform_id: c.p.id } })).toBe(0);
     });
 
-    // plan-tests: two binds into one classroom at once write one mode; the
+    // Two binds into one classroom at once write one mode; the
     // second writes nothing and is shown its screen again with that mode.
     it('two binds into one classroom at once write one mode', async () => {
       const coOwner = await h.createUser('Co-owner');
@@ -1064,7 +1064,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(modes[classroom.id]).toBe(links[0]!.learner_accounts);
     });
 
-    // plan-tests: with every pending link gone, the next bind chooses again.
+    // With every pending link gone, the next bind chooses again.
     it.each(['rejected', 'unbound', 'deleted by another classroom’s approval'] as const)(
       'with the pending link %s, the next bind chooses the mode again',
       async how => {

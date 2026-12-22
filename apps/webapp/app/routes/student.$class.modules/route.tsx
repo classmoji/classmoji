@@ -4,7 +4,7 @@ import { useLocation } from 'react-router';
 import { Button, Panel } from '@classmoji/ui-components';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
-import { isReleased, resolveRepoAssignmentHref } from '@classmoji/utils';
+import { assignmentNeedsGitAccount, isReleased, resolveRepoAssignmentHref } from '@classmoji/utils';
 import { withNavFrom } from '~/utils/navFrom';
 import PageTitle from '~/components/ui/display/PageTitle';
 import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
@@ -80,7 +80,7 @@ const moduleView = (
     const scheduled = opensAt !== null;
     // A REPO row for a viewer with no git account: its title and dates, and
     // that it needs one. No setup state, no attached page or deck.
-    const needsGit = needsGitAccount && a.type === 'REPO';
+    const needsGit = assignmentNeedsGitAccount(a.type, needsGitAccount);
     return {
       id: a.id,
       type: a.type,

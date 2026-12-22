@@ -158,7 +158,11 @@ interface AssignmentOut {
 }
 type Payload = {
   enabled: boolean;
-  modules: Array<{ id: string; items: Array<{ id: string }>; assignments: AssignmentOut[] }>;
+  modules: Array<{
+    id: string;
+    items: Array<{ id: string; type?: string; url?: string | null }>;
+    assignments: AssignmentOut[];
+  }>;
 };
 
 const URI = new URL('classmoji://org/w26/modules');
@@ -616,6 +620,15 @@ describe('modules read — what has not reached the student yet', () => {
     ]);
     expect(assignments[0]).toMatchObject({ url: null, opens_at: null, materials: [] });
     expect(JSON.stringify(assignments)).not.toContain('p-spec');
+  });
+
+  it('links no repository item for a learner with no git account', async () => {
+    const repoItem = async () =>
+      (await read('STUDENT')).modules[0].items.find(i => i.type === 'REPOSITORY');
+    expect((await repoItem())?.url).toContain('/student/');
+
+    mocks.isLaunchOnlyUser.mockResolvedValueOnce(true);
+    expect((await repoItem())?.url).toBeNull();
   });
 
   it('reads only the caller’s own submission rows, in the authorized classroom', async () => {
