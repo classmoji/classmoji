@@ -5,7 +5,8 @@ import { useKeyboardOpenFocus } from '@classmoji/ui-components/menu-key';
  * antd's Dropdown for an actions menu: opened from the keyboard, focus moves
  * into the menu so the arrow keys move through its items at once; opened with
  * the mouse, focus stays on the trigger and no item is drawn active. Each open
- * starts fresh: no item is remembered from the last one.
+ * starts fresh: no item is remembered from the last one. Closed from inside the
+ * menu (Escape, or an item chosen), focus returns to the trigger.
  */
 export default function MenuDropdown({
   onOpenChange,

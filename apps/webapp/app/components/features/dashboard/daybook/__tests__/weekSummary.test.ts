@@ -764,6 +764,54 @@ describe('generateWeekSummary — never empty while something is due this week',
     ]);
   });
 
+  it('never says a form or quiz that closed unanswered was finished', () => {
+    const { clauses } = generateWeekSummary(
+      [
+        row({
+          type: 'FORM',
+          title: 'Survey',
+          done: true,
+          status: 'CLOSED',
+          deadline: '2026-12-01T12:00:00',
+          href: 'https://pages.test/cs31/forms/survey',
+        }),
+      ],
+      [],
+      [],
+      [],
+      NOW
+    );
+    expect(clauses.map(text)).toEqual(['Survey is closed.']);
+    expect(clauses[0].chip).toBeNull();
+  });
+
+  it('names work the learner can do before work that needs a git account', () => {
+    const lab = (title: string, deadline: string) => ({
+      ...row({ title, status: 'PREPARING', deadline }),
+      needsGitAccount: true,
+    });
+    const { clauses } = generateWeekSummary(
+      [
+        lab('Lab 1', '2026-12-01T23:59:00'),
+        lab('Lab 2', '2026-12-02T23:59:00'),
+        row({
+          type: 'QUIZ',
+          title: 'Quiz 1',
+          status: 'NOT_STARTED',
+          deadline: '2026-12-03T23:59:00',
+        }),
+      ],
+      [],
+      [],
+      [],
+      NOW
+    );
+    expect(clauses.map(text)).toEqual([
+      'Quiz 1 is due Thursday.',
+      'Lab 1 is due today, but it needs a Github or Gitlab account.',
+    ]);
+  });
+
   it('stays quiet when nothing is due before the week ends', () => {
     const { clauses } = generateWeekSummary(
       [row({ title: 'Lab 9', status: 'NOT_STARTED', deadline: '2026-12-20T23:59:00' })],

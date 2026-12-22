@@ -177,6 +177,10 @@ export const generateWeekSummary = (
   // still being set up or already done, a repository assignment the learner has
   // no git account for): name it, so the quiet line never sits over a Due card.
   if (candidates.length === 0) {
+    // What they can still do, then what needs an account they do not have,
+    // then what is over.
+    const rank = (row: WithRepoAccess<StudentCourseworkRow>) =>
+      row.done ? 2 : row.needsGitAccount ? 1 : 0;
     coursework
       .filter(
         row =>
@@ -185,16 +189,19 @@ export const generateWeekSummary = (
           !dayOf(row.deadline, today).isAfter(endOfWeek, 'day')
       )
       .sort(
-        (a, b) =>
-          Number(a.done) - Number(b.done) ||
-          dayjs(a.deadline!).valueOf() - dayjs(b.deadline!).valueOf()
+        (a, b) => rank(a) - rank(b) || dayjs(a.deadline!).valueOf() - dayjs(b.deadline!).valueOf()
       )
       .slice(0, 2)
       .forEach(row => {
+        // `done` is also a form or quiz that closed with nothing submitted.
+        if (row.status === 'CLOSED') {
+          candidates.push({ segments: [strong(row.title), plain(' is closed.')], chip: null });
+          return;
+        }
         const due = ` is due ${relativeDayPhrase(dayOf(row.deadline!, today), today)}`;
         const end = row.needsGitAccount
           ? ', but it needs a Github or Gitlab account.'
-          : row.done
+          : row.status === 'SUBMITTED'
             ? ", and you've finished it."
             : '.';
         candidates.push({

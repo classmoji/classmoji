@@ -101,6 +101,8 @@ export interface CalendarLinkedAssignment {
      * hidden by its absence; an assignment without it draws a link as before.
      */
     type?: 'REPO' | 'QUIZ' | 'FORM';
+    /** A repository assignment, for a learner with no Github or Gitlab account: no link, and why. */
+    needs_git_account?: boolean;
   };
   repository?: {
     slug?: string | null;

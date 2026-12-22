@@ -50,8 +50,13 @@ const kindOf = (node: ModuleTreeNode): { label: string; icon: Icon } => {
 
 // Assignment rows share one grid with their header: icon, title, status, due, grade, action.
 // The status column fits the longest pill, a scheduled row's "Opens Tue, Nov 10, 10:21 PM".
+// Under 880px of the card's own width (not the window's: an LMS frame or the
+// sidebar takes some of it) those columns leave the title no room, so a row
+// wraps instead: the title on its own line, the rest under it (indented past
+// the icon), no header.
 const ASSIGNMENT_GRID =
-  'grid grid-cols-[18px_minmax(0,1fr)_13.5rem_6rem_6rem_7rem] items-center gap-3';
+  'items-center gap-3 @min-[880px]:grid @min-[880px]:grid-cols-[18px_minmax(0,1fr)_13.5rem_6rem_6rem_7rem]';
+const ASSIGNMENT_ROW = `flex flex-wrap ${ASSIGNMENT_GRID} @max-[880px]:gap-y-1.5 @max-[880px]:pl-[calc(1.25rem+18px)]`;
 
 /** Which heading a leaf sits under: assignments, quizzes and forms are assignments. */
 const groupOf = (node: ModuleTreeNode): 'Assignments' | 'Content' =>
@@ -105,7 +110,7 @@ const StudentModuleCard = ({
       </button>
 
       {expanded && (
-        <div className="border-t border-line px-4 sm:px-5 pb-3">
+        <div className="@container border-t border-line px-4 sm:px-5 pb-3">
           {module.description && (
             <p className="mt-3 mb-1 text-sm text-ink-2 whitespace-pre-wrap">{module.description}</p>
           )}
@@ -128,7 +133,7 @@ const StudentModuleCard = ({
                 const tableHeader =
                   startsGroup && isTable ? (
                     <li
-                      className={`${ASSIGNMENT_GRID} px-2 -mx-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-4`}
+                      className={`hidden ${ASSIGNMENT_GRID} px-2 -mx-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-4`}
                     >
                       <span />
                       {/* No label over the title column: the "Assignments"
@@ -193,19 +198,25 @@ const StudentModuleCard = ({
                       {isTable ? (
                         <div
                           {...rowProps}
-                          className={`${ASSIGNMENT_GRID} ${LIST_ROW_SHELL_CLASS} ${hover}`}
+                          className={`${ASSIGNMENT_ROW} ${LIST_ROW_SHELL_CLASS} ${hover}`}
                         >
-                          <RowIcon size={18} className="text-ink-3" />
-                          <span className="min-w-0 truncate text-ink-1">
+                          <RowIcon
+                            size={18}
+                            className="text-ink-3 shrink-0 @max-[880px]:-ml-[calc(0.75rem+18px)]"
+                          />
+                          <span className="min-w-0 text-ink-1 @min-[880px]:truncate @max-[880px]:basis-full">
                             <span className="font-semibold">{label}: </span>
                             {node.name}
                           </span>
                           <span className="min-w-0">{node.submissionNode ?? node.statusNode}</span>
-                          <span className="text-xs text-ink-3 whitespace-nowrap">
+                          <span className="text-xs text-ink-3 whitespace-nowrap @max-[880px]:empty:hidden">
+                            {node.dueText && <span className="@min-[880px]:hidden">Due </span>}
                             {node.dueText}
                           </span>
-                          <span>{node.gradeNode}</span>
-                          <span className="flex justify-end">{action}</span>
+                          <span className="@max-[880px]:empty:hidden">{node.gradeNode}</span>
+                          <span className="flex justify-end @max-[880px]:ml-auto @max-[880px]:empty:hidden">
+                            {action}
+                          </span>
                         </div>
                       ) : (
                         <div

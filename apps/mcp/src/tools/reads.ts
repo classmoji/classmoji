@@ -393,7 +393,7 @@ export const listCalendarTool = mirrorResourceTool({
     'Any member; ' +
     'staff reads also include ' +
     'linked draft pages/decks and links to unpublished assignments, flagged as such. ' +
-    'needs_git_account: true marks a repo deadline you need a Github or Gitlab account for; it ' +
+    'needs_git_account: true marks a repo deadline or linked assignment you need a Github or Gitlab account for; it ' +
     'has no links. ' +
     '`featured_resource` is the one link the month view shows under an event, or null. Staff ' +
     "set an occurrence's links and star with calendar_event_links_set.",

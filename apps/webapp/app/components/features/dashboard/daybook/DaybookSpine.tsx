@@ -12,7 +12,11 @@ import { Panel } from '@classmoji/ui-components';
 import type { PillHue } from '@classmoji/ui-components';
 import { useHydrated } from '~/hooks/useHydrated';
 import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
-import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
+import type { CourseworkStatus } from '@classmoji/services';
+import {
+  COURSEWORK_STATUS_LABEL,
+  CourseworkStatusPill,
+} from '~/components/features/assignments/CourseworkTags';
 import ResourceLink, {
   type CalendarResource,
   type ResourceLinkContext,
@@ -154,6 +158,18 @@ const ContentCardView = ({
   );
 };
 
+/**
+ * A due card's status: the row's own, as the Assignments page shows it. `done`
+ * alone cannot tell submitted from closed with nothing handed in; it decides
+ * only for a row that carries no status.
+ */
+const dueStatus = ({ status, done }: { status?: string | null; done?: boolean }) =>
+  status && status in COURSEWORK_STATUS_LABEL
+    ? (status as CourseworkStatus)
+    : done
+      ? 'SUBMITTED'
+      : 'NOT_SUBMITTED';
+
 /** A repository assignment for a learner with no Github or Gitlab account: all it can say. */
 const NeedsGitAccount = () => (
   <p className="text-xs text-ink-2" data-testid="assignment-needs-git-account">
@@ -197,7 +213,7 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
           {/* Omitted for a classroom-wide staff view: no single student's
               completion to report, so no pill rather than a misleading one. */}
           {card.done !== undefined && !card.needsGitAccount && (
-            <CourseworkStatusPill status={card.done ? 'SUBMITTED' : 'NOT_SUBMITTED'} />
+            <CourseworkStatusPill status={dueStatus(card)} />
           )}
         </p>
         {card.needsGitAccount && <NeedsGitAccount />}

@@ -196,3 +196,20 @@ describe('DaybookSpine — repository cards', () => {
     expect(anchor).toContain('rel="noopener noreferrer"');
   });
 });
+
+describe('DaybookSpine — a due card names the row’s own status', () => {
+  const due = (over: Partial<StudentCourseworkRow>) =>
+    render({ coursework: [row({ title: 'Survey', deadline: '2026-12-01T23:59:00', ...over })] });
+
+  it('says Closed, not Submitted, for work that closed unanswered', () => {
+    const html = due({ type: 'FORM', status: 'CLOSED', done: true });
+    expect(html).toContain('Closed');
+    expect(html).not.toContain('Submitted');
+  });
+
+  it('uses the Assignments page’s word for a quiz not started', () => {
+    const html = due({ type: 'QUIZ', status: 'NOT_STARTED' });
+    expect(html).toContain('Not started');
+    expect(html).not.toContain('Not submitted');
+  });
+});

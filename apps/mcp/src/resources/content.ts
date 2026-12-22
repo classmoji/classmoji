@@ -996,6 +996,7 @@ interface CalendarLinkedAssignment {
     title?: string | null;
     slug?: string | null;
     is_published?: boolean;
+    needs_git_account?: boolean;
   } | null;
   repository?: {
     id: string;
@@ -1098,6 +1099,7 @@ function shapeCalendarRow(row: CalendarRow, staff: boolean) {
               id: l.assignment.id,
               title: l.assignment.title ?? null,
               slug: l.assignment.slug ?? null,
+              ...(l.assignment.needs_git_account ? { needs_git_account: true } : {}),
               ...(staff ? { is_published: l.assignment.is_published !== false } : {}),
             },
             repository: l.repository

@@ -108,6 +108,11 @@ interface AssignmentsTabsCardProps {
    * its date instead.
    */
   narrowDue?: boolean;
+  /**
+   * The student page's: under about 1000px of the table's own width, each row
+   * stacks (its title on a line of its own) rather than squeezing the title.
+   */
+  stacksWhenNarrow?: boolean;
 }
 
 const TAB_LABEL: Record<TabKey, string> = {
@@ -189,6 +194,7 @@ const AssignmentsTabsCard = ({
   showActions = true,
   renderRowAction,
   narrowDue = false,
+  stacksWhenNarrow = false,
 }: AssignmentsTabsCardProps) => {
   const reducedMotion = useReducedMotion();
   const { class: classSlug } = useParams();
@@ -289,7 +295,11 @@ const AssignmentsTabsCard = ({
             {copy[active]}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          // The student's page: its fixed columns leave the title no room in a
+          // narrow one (a small window, or an LMS frame, whose own width
+          // decides), so there each assignment reads as a title line with the
+          // rest under it (`cm-stacked-rows`, in global.css).
+          <div className={`overflow-x-auto ${stacksWhenNarrow ? 'cm-stacked-rows' : ''}`}>
             {/*
               Fixed layout + an explicit width on every column but
               Assignment: that one column absorbs whatever is left, so
@@ -331,6 +341,12 @@ const AssignmentsTabsCard = ({
                     !unopened && tabOf(row) === 'current' ? 'current' : 'completed';
                   const isFocused = row.assignmentId === focusAssignmentId;
                   const repo = row.repo;
+                  // The grade cell holds more than a dash.
+                  const hasGrade = repo
+                    ? row.done ||
+                      repo.feedback !== null ||
+                      (repo.gradesReleased && repo.grades.length > 0)
+                    : Boolean(row.scoreEmoji);
                   const canRequestRegrade =
                     !!repo && row.done && repo.gradesReleased && !!classSlug;
                   // Late by the hours left after any the student bought: a
@@ -355,6 +371,11 @@ const AssignmentsTabsCard = ({
                           isLateOverride: row.isLateOverride,
                           closedAt: row.submittedAt,
                         });
+                  const dueText = !row.deadline
+                    ? ''
+                    : note?.inWindow
+                      ? dayjs(row.deadline).format('ddd MMM D, h:mm A')
+                      : formatDeadline(row.deadline, tab);
                   // REPO: the module name (and Extra credit) only — the repo
                   // name, commit count and Individual/Group used to repeat
                   // here too, all of it already on the row (and, once a repo
@@ -434,7 +455,11 @@ const AssignmentsTabsCard = ({
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 hidden lg:table-cell">
+                      <td
+                        className="px-4 py-3 hidden lg:table-cell"
+                        data-stacked-label={gradeColumnLabel}
+                        data-stacked-empty={hasGrade ? undefined : ''}
+                      >
                         {row.gradesReleasedState !== undefined ? (
                           // Classroom-wide viewer: whether this assignment's
                           // grades are released, not any one student's.
@@ -494,7 +519,11 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showGraders && (
-                        <td className="px-4 py-3 hidden lg:table-cell text-ink-2">
+                        <td
+                          className="px-4 py-3 hidden lg:table-cell text-ink-2"
+                          data-stacked-label="Graders"
+                          data-stacked-empty={repo?.gradersSummary ? undefined : ''}
+                        >
                           {repo?.gradersSummary ? (
                             <span className="block truncate max-w-[10rem]">
                               {repo.gradersSummary}
@@ -504,13 +533,18 @@ const AssignmentsTabsCard = ({
                           )}
                         </td>
                       )}
-                      <td className="px-4 py-3 hidden sm:table-cell text-ink-2">
+                      <td
+                        className="px-4 py-3 hidden sm:table-cell text-ink-2"
+                        data-stacked-empty={row.deadline ? undefined : ''}
+                      >
                         {row.deadline ? (
-                          <div className="flex flex-col items-start gap-1">
+                          <div className="cm-stacked-due flex flex-col items-start gap-1">
                             <span>
-                              {note?.inWindow
-                                ? dayjs(row.deadline).format('ddd MMM D, h:mm A')
-                                : formatDeadline(row.deadline, tab)}
+                              {!/due/i.test(dueText) && (
+                                // Under the column's own header there is no need to say it.
+                                <span className="cm-stacked-only">Due </span>
+                              )}
+                              {dueText}
                             </span>
                             {note && <Pill hue={NOTE_HUE[note.tone]}>{note.text}</Pill>}
                           </div>
@@ -519,7 +553,7 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showActions && (
-                        <td className="pl-4 pr-6 py-3">
+                        <td className="pl-4 pr-6 py-3 cm-stacked-actions">
                           {
                             renderRowAction ? (
                               renderRowAction(row)

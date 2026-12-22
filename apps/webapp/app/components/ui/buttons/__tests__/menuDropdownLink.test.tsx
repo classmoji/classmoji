@@ -244,3 +244,47 @@ describe('a link item in an actions menu, from the keyboard', () => {
     expect(chosen).not.toHaveBeenCalled();
   }, 30_000);
 });
+
+describe('closing an actions menu', () => {
+  beforeEach(() => chosen.mockClear());
+
+  // MUTATION: leave the focus where the menu was → it is gone with the menu
+  // and the next Tab starts from the top of the page; these fail.
+  it('returns focus to the button on Escape', async () => {
+    mount();
+    await openFromKeyboard();
+    expect(menu()!.contains(document.activeElement)).toBe(true);
+    key(document.activeElement!, 'Escape');
+    expect(document.activeElement).toBe(trigger());
+    await endMotion();
+    expect(document.activeElement).toBe(trigger());
+  }, 30_000);
+
+  it('returns focus to the button on Escape from a link in an item', async () => {
+    mount();
+    await openFromKeyboard();
+    key(document.activeElement!, 'ArrowDown');
+    await settle();
+    expect(document.activeElement?.tagName).toBe('A');
+    key(document.activeElement!, 'Escape');
+    expect(document.activeElement).toBe(trigger());
+  }, 30_000);
+
+  it('has the button focused as an item is chosen, so a dialog gives focus back to it', async () => {
+    mount();
+    await openFromKeyboard();
+    key(document.activeElement!, 'Enter');
+    expect(chosen).toHaveBeenCalledWith('calculate');
+    expect(document.activeElement).toBe(trigger());
+  }, 30_000);
+
+  it('leaves focus that is already elsewhere on the page alone', async () => {
+    mount();
+    await openFromKeyboard();
+    const other = document.createElement('button');
+    document.body.appendChild(other);
+    other.focus();
+    key(other, 'Escape');
+    expect(document.activeElement).toBe(other);
+  }, 30_000);
+});

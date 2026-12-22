@@ -171,6 +171,8 @@ export type DaybookAssignmentCard =
       deadline: string | Date;
       /** Omitted for a classroom-wide staff view, which has no single student's completion to report — the card then renders with no completion pill. */
       done?: boolean;
+      /** The row's own status, for the pill: the word the Assignments page shows. */
+      status?: string | null;
       /** The learner has no git account: the card says it needs one, with no completion pill. */
       needsGitAccount?: boolean;
     }
@@ -378,6 +380,7 @@ export const buildDaybook = (
         relativeDay: relativeDayPhrase(dayOf(row.deadline, today), today),
         deadline: row.deadline,
         done: row.done,
+        ...(row.status ? { status: row.status } : {}),
         ...(row.needsGitAccount ? { needsGitAccount: true } : {}),
       });
     }

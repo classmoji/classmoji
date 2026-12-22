@@ -180,9 +180,14 @@ export const RecentContentPanel = ({
                 )
               }
               caption={
-                item.needsGitAccount
-                  ? `${NEEDS_GIT_ACCOUNT_MESSAGE} · ${dayjs(item.at).fromNow()}`
-                  : dayjs(item.at).fromNow()
+                item.needsGitAccount ? (
+                  // The time first, and the reason wraps: neither is cut.
+                  <span className="whitespace-normal">
+                    {dayjs(item.at).fromNow()} · {NEEDS_GIT_ACCOUNT_MESSAGE}
+                  </span>
+                ) : (
+                  dayjs(item.at).fromNow()
+                )
               }
             />
           );

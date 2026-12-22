@@ -641,3 +641,21 @@ describe('AssignmentsTabsCard', () => {
     });
   });
 });
+
+describe('AssignmentsTabsCard — stacked rows in a narrow page', () => {
+  it('is the student page’s alone: the staff table keeps its columns at every width', () => {
+    const card = (stacksWhenNarrow?: boolean) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <AssignmentsTabsCard
+            rows={[REPO_LATE]}
+            balance={0}
+            showActions
+            stacksWhenNarrow={stacksWhenNarrow}
+          />
+        </MemoryRouter>
+      );
+    expect(card()).not.toContain('cm-stacked-rows');
+    expect(card(true)).toContain('cm-stacked-rows');
+  });
+});

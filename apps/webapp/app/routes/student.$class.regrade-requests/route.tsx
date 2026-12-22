@@ -1,7 +1,9 @@
 import { Outlet } from 'react-router';
 
 import type { Route } from './+types/route';
+import { assignmentNeedsGitAccount } from '@classmoji/utils';
 import { ClassmojiService } from '@classmoji/services';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import { RegradeRequestsTable } from '~/components/';
 import { requireStudentAccess } from '~/utils/helpers';
 import { loadStudentRegradeRows } from '~/utils/regradeRequestRows.server';
@@ -20,7 +22,15 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     studentId: userId,
     scale,
   });
-  return { regradeRequests, org: classroom.git_organization?.login };
+  // The table links a repository request to the git host only when it has the
+  // organization: a learner with no git account gets no such link.
+  const launchOnly = await isLaunchOnlyUser(userId).catch(() => false);
+  return {
+    regradeRequests,
+    org: assignmentNeedsGitAccount('REPO', launchOnly)
+      ? null
+      : (classroom.git_organization?.login ?? null),
+  };
 };
 
 const StudentRegradeRequests = ({ loaderData }: Route.ComponentProps) => {

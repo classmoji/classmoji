@@ -325,6 +325,44 @@ describe('student assignments loader — a learner with no git account', () => {
     expect(quiz.needsGitAccount).toBeUndefined();
   });
 
+  it('names work still waiting for a git account as next due, saying so', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    // As listForStudent builds a released row with no repo yet: no action, so
+    // upNext never picks it.
+    const waiting = {
+      ...row('repo-wait', 'REPO', false, 'PREPARING', true, '2026-12-22T23:59:00.000Z'),
+      action: null,
+      extend: null,
+      teamHref: null,
+    };
+    listForStudentMock.mockResolvedValue([waiting]);
+    let data = await (await loader(loaderArgs())).data;
+    expect(data.nextDue).toEqual({
+      title: 'repo-wait',
+      deadline: '2026-12-22T23:59:00.000Z',
+      needsGitAccount: true,
+    });
+
+    // Whichever is due sooner is next: a quiz the day before is.
+    const quiz = { ...quizRow(), deadline: '2026-12-21T23:59:00.000Z' };
+    upNextMock.mockReturnValue([quiz]);
+    listForStudentMock.mockResolvedValue([waiting, quiz]);
+    data = await (await loader(loaderArgs())).data;
+    expect(data.nextDue).toEqual({ title: 'quiz-open', deadline: '2026-12-21T23:59:00.000Z' });
+  });
+
+  it('names nothing as next due that is scheduled or has no date', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    listForStudentMock.mockResolvedValue([
+      {
+        ...row('later', 'REPO', false, 'SCHEDULED', true, '2026-12-22T23:59:00.000Z'),
+        action: null,
+      },
+      { ...row('undated', 'REPO', false, 'PREPARING'), action: null },
+    ]);
+    expect((await (await loader(loaderArgs())).data).nextDue).toBeNull();
+  });
+
   it('leaves every row untouched for a learner with a git account', async () => {
     listForStudentMock.mockResolvedValue([repoRow()]);
 

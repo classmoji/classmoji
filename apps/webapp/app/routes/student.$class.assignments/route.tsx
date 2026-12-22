@@ -4,6 +4,7 @@ import { Await, useSearchParams } from 'react-router';
 import { Skeleton } from 'antd';
 import { namedAction } from '~/utils/namedAction.server';
 import PageTitle from '~/components/ui/display/PageTitle';
+import { assignmentNeedsGitAccount } from '@classmoji/utils';
 import { ClassmojiService, type StudentCourseworkRow } from '@classmoji/services';
 import type { Route } from './+types/route';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
@@ -81,10 +82,27 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // before `score` is stripped below, since it only reads
     // `tracked`/`done`/`action`/`deadline`/`title`. Picked from the rows as
     // read, so a repository assignment still owed by a learner with no git
-    // account counts: its row below says it needs one.
-    const [nextDueRow] = ClassmojiService.studentCoursework.upNext(courseworkRead, 1);
+    // account counts.
+    const [actionable] = ClassmojiService.studentCoursework.upNext(courseworkRead, 1);
+    // Such a learner's work usually has no repo, and so no action for `upNext`
+    // to pick: due sooner, it is what is next, and the tile says what it needs.
+    const [waiting] = coursework
+      .filter(r => r.needsGitAccount && r.tracked && !r.done)
+      .filter(r => r.status !== 'SCHEDULED' && r.deadline !== null)
+      .sort((a, b) => new Date(a.deadline!).getTime() - new Date(b.deadline!).getTime());
+    const waitingIsNext =
+      waiting &&
+      (!actionable?.deadline ||
+        new Date(waiting.deadline!).getTime() < new Date(actionable.deadline).getTime());
+    const nextDueRow = waitingIsNext ? waiting : actionable;
     const nextDue: NextDue | null = nextDueRow
-      ? { title: nextDueRow.title, deadline: nextDueRow.deadline }
+      ? {
+          title: nextDueRow.title,
+          deadline: nextDueRow.deadline,
+          ...(assignmentNeedsGitAccount(nextDueRow.type, launchOnly)
+            ? { needsGitAccount: true }
+            : {}),
+        }
       : null;
 
     // A quiz row's raw percentage (`score`) stays on the server: the page
@@ -138,6 +156,7 @@ const StudentAssignments = ({ loaderData }: Route.ComponentProps) => {
                 balance={d.balance}
                 focusAssignmentId={focusAssignmentId}
                 showGraders={false}
+                stacksWhenNarrow
               />
             </div>
           )}

@@ -21,6 +21,11 @@ const mocks = vi.hoisted(() => ({
   quizzesVisibleOrThrow: vi.fn(),
   findScaleByClassroomId: vi.fn(),
   lateness: vi.fn(),
+  isLaunchOnlyUser: vi.fn(),
+}));
+
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => mocks.isLaunchOnlyUser(...a),
 }));
 
 vi.mock('@classmoji/database', async () =>
@@ -299,5 +304,48 @@ describe('regrade read tool descriptions', () => {
       expect(Buffer.byteLength(tool.description, 'utf8'), tool.name).toBeLessThan(1500);
       expect(tool.description, tool.name).toContain('quiz');
     }
+  });
+});
+
+describe('the submission link of a repository request', () => {
+  const withIssue = {
+    ...repoRequest,
+    git_repo_assignment: { ...repoRequest.git_repo_assignment, provider_issue_number: 7 },
+  };
+  const gitCtx = (role: 'TEACHER' | 'STUDENT') => {
+    const c = ctx(role);
+    (c.classroom as unknown as { classroom: unknown }).classroom = {
+      settings: {},
+      git_organization: { login: 'org', provider: 'GITHUB' },
+    };
+    return c;
+  };
+  const issueUrlOf = (payload: unknown) =>
+    (payload as { requests: Array<{ submission: { issue_url: string | null } }> }).requests[0]
+      .submission.issue_url;
+
+  beforeEach(() => {
+    mocks.findMany.mockResolvedValue([withIssue]);
+    mocks.isLaunchOnlyUser.mockReset().mockResolvedValue(false);
+  });
+
+  it('is there for a student with a git account', async () => {
+    expect(issueUrlOf(await regradeMineResource.handler(VARS, gitCtx('STUDENT'), URI))).toContain(
+      '/lab-1-ada/issues/7'
+    );
+  });
+
+  it('is left out for a learner with no git account', async () => {
+    mocks.isLaunchOnlyUser.mockResolvedValue(true);
+    const payload = await regradeMineResource.handler(VARS, gitCtx('STUDENT'), URI);
+    expect(mocks.isLaunchOnlyUser).toHaveBeenCalledWith('stu-1');
+    expect(issueUrlOf(payload)).toBeNull();
+  });
+
+  it('is never asked about for staff', async () => {
+    expect(issueUrlOf(await regradeQueueResource.handler(VARS, gitCtx('TEACHER'), URI))).toContain(
+      '/issues/7'
+    );
+    expect(mocks.isLaunchOnlyUser).not.toHaveBeenCalled();
   });
 });
