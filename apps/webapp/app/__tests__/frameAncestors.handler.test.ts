@@ -32,7 +32,8 @@ const framedPage = (kind: string | undefined) => {
       frameSources: CANVAS,
     });
   }
-  if (kind === 'open-tab') return openTabPage({ handoff: 'h.b', frameSources: CANVAS, finish: 'f1' });
+  if (kind === 'open-tab')
+    return openTabPage({ handoff: 'h.b', frameSources: CANVAS, finish: 'f1' });
   return deepLinkResponsePage({
     jwt: 'a.b.c',
     returnUrl: 'https://school.instructure.com/courses/1/deep_linking_response',
