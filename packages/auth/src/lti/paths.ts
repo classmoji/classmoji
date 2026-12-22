@@ -13,6 +13,8 @@ export const LTI_LINK_NAME_PATH = '/lti/link/name';
 export const LTI_LINK_SEND_PATH = '/lti/link/code/send';
 export const LTI_LINK_VERIFY_PATH = '/lti/link/code/verify';
 export const LTI_LINK_CONFIRM_PATH = '/lti/link/confirm';
+/** "This isn't me": ends the link. */
+export const LTI_LINK_CANCEL_PATH = '/lti/link/cancel';
 export const LTI_JOIN_PATH = '/lti/join';
 /**
  * The LTI endpoints: a confined session, and a link session, may reach them
@@ -26,5 +28,6 @@ export const LTI_ENDPOINT_PATHS: ReadonlySet<string> = new Set([
   LTI_LINK_SEND_PATH,
   LTI_LINK_VERIFY_PATH,
   LTI_LINK_CONFIRM_PATH,
+  LTI_LINK_CANCEL_PATH,
   LTI_JOIN_PATH,
 ]);

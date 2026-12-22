@@ -387,7 +387,8 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
           (lmsLinked
             ? 'Their account and any LMS login linked to it here are blocked; if they are still in ' +
               'the LMS course, remove them there too, or they could join with a new account.'
-            : 'Their account is blocked until roster_block_lift lets them back in.'),
+            : 'Their account is blocked until roster_block_lift lets them back in. While the class ' +
+              'invite link is on, they could join again with a new account.'),
     });
   },
 };

@@ -6,6 +6,7 @@
  */
 
 import type { LtiPlatformKind } from '@classmoji/database/client';
+import { isValidEmail } from '@classmoji/utils/email';
 
 const LTI = 'https://purl.imsglobal.org/spec/lti/claim/';
 /** The AGS scope that lets a tool post scores to a line item. */
@@ -185,17 +186,29 @@ export function loginNamesUser(
 export interface LmsIdentity {
   /** The name as shown (`launchDisplayName`), or null. */
   name: string | null;
+  /** The email, or null: a claim that is not a plausible address counts as none. */
   email: string | null;
-  /** What names them in one line: the name, else the email. */
-  label: string;
 }
 
 /** The launch's LMS identity, or null when the LMS gave neither a name nor an email. */
 export function lmsIdentity(claims: Pick<LaunchClaims, 'shownName' | 'email'>): LmsIdentity | null {
   const name = claims.shownName;
-  const email = shownText(claims.email);
-  const label = name ?? email;
-  return label ? { name, email, label } : null;
+  const given = (claims.email ?? '').trim();
+  // As given only when it is shown whole (`shownText` drops characters no screen shows).
+  const email = isValidEmail(given) && shownText(given) === given ? given : null;
+  return name || email ? { name, email } : null;
+}
+
+/**
+ * The identity a launch may link by, or null (the `no_identity` notice): the
+ * LMS gave neither a name nor an email, or only an email and the login names
+ * another user than the token does (`loginMatches`), so only a name would do.
+ */
+export function linkableIdentity(
+  claims: Pick<LaunchClaims, 'shownName' | 'email' | 'loginMatches'>
+): LmsIdentity | null {
+  const identity = lmsIdentity(claims);
+  return identity?.name || claims.loginMatches === true ? identity : null;
 }
 
 /** A name as compared: letters and numbers only, no case, accents, spacing or punctuation. */
@@ -205,49 +218,55 @@ const comparable = (value: string) => {
   return folded.replace(/[^\p{L}\p{N}]/gu, '') || folded.replace(/\s/gu, '');
 };
 
-/** What the link step asks to type before it links: the LMS login's email, or its name. */
+/** What the link step asks to type before it links: the LMS login's email, its name, or both. */
 export interface LinkAsk {
-  kind: 'email' | 'name';
-  /** The email or the name, as shown and as typed. */
-  text: string;
+  /** The email as shown and as typed, or null: not asked. */
+  email: string | null;
+  name: string | null;
 }
 
-const lowered = (value: string | null) => (value ?? '').trim().toLowerCase();
+const lowered = (value: string) => value.trim().toLowerCase();
 
 /**
  * What linking the launch's LMS login to the account at `address` (that
  * account's own verified address) asks to be typed first, or null:
- *  - the LMS login's email is another one: that email;
- *  - the LMS gave no email: its name;
- *  - the same email, and the login names the user the token does
- *    (`loginMatches`): nothing. Without that match, the name (the email when
- *    there is none), since the person's own email names no one else.
+ *  - its email, when that is another one;
+ *  - its name, when the LMS gave no email or the login does not name the user
+ *    the token does (`loginMatches`).
  */
 export function linkAskFor(
   claims: Pick<LaunchClaims, 'shownName' | 'email' | 'loginMatches'>,
   address: string
 ): LinkAsk | null {
-  const identity = lmsIdentity(claims);
-  const email = identity?.email ?? null;
-  if (email !== null && lowered(email) !== lowered(address)) return { kind: 'email', text: email };
-  if (
-    email !== null &&
-    lowered(claims.email) === lowered(address) &&
-    claims.loginMatches === true
-  ) {
-    return null;
-  }
-  // A launch that names no one never gets here (`decideLaunch`).
-  if (identity?.name) return { kind: 'name', text: identity.name };
-  return { kind: 'email', text: email ?? '' };
+  const { name = null, email = null } = lmsIdentity(claims) ?? {};
+  const otherEmail = email !== null && lowered(email) !== lowered(address);
+  const byName = email === null || claims.loginMatches !== true;
+  if (!otherEmail && !byName) return null;
+  // With no name to ask for, a launch never gets here (`linkableIdentity`),
+  // and an empty one is answered by nothing.
+  return { email: otherEmail ? email : null, name: byName ? (name ?? '') : null };
 }
 
-/** Whether `typed` answers `ask`: the email in any case, or the name as `comparable` reads it. */
-export function askAnswered(ask: LinkAsk, typed: unknown): boolean {
-  if (typeof typed !== 'string' || !typed.trim() || typed.length > 400) return false;
-  return ask.kind === 'email'
-    ? lowered(typed) === lowered(ask.text)
-    : comparable(typed) === comparable(ask.text);
+/** What was typed for a `LinkAsk`, as posted. */
+export interface LinkAnswer {
+  email?: unknown;
+  name?: unknown;
+}
+
+/** Whether `typed` answers all of `ask`: the email in any case, the name as `comparable` reads it. */
+export function askAnswered(ask: LinkAsk, typed: LinkAnswer | undefined): boolean {
+  const matches = (
+    asked: string | null,
+    given: unknown,
+    read: (value: string) => string
+  ): boolean =>
+    asked === null ||
+    (asked !== '' &&
+      typeof given === 'string' &&
+      given.trim() !== '' &&
+      given.length <= 400 &&
+      read(given) === read(asked));
+  return matches(ask.email, typed?.email, lowered) && matches(ask.name, typed?.name, comparable);
 }
 
 /**

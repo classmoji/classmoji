@@ -564,11 +564,12 @@ describe('link screen', () => {
 
   describe('when the link asks whose LMS login it is', () => {
     const asks = {
-      ask: { kind: 'email', text: 'mal@school.edu' },
+      ask: { email: 'mal@school.edu', name: null },
       lmsName: 'Mallory Reed',
       lmsEmail: 'mal@school.edu',
     };
-    const typed = () => container.querySelector<HTMLInputElement>('#link-lms-typed');
+    const typed = () => container.querySelector<HTMLInputElement>('#link-lms-email');
+    const typedName = () => container.querySelector<HTMLInputElement>('#link-lms-name');
 
     it('sign-in path: the confirm shows both accounts, and posts the name typed', async () => {
       // What is asked is known only once the code was checked.
@@ -596,9 +597,14 @@ describe('link screen', () => {
         'CanvasMallory Reed, mal@school.edu',
         'Your Classmoji accountSara Lee, a***@example.com',
       ]);
-      expect(container.querySelector('label[for=link-lms-typed]')?.textContent).toBe(
-        'Type mal@school.edu to link them.'
+      expect(container.querySelector('label[for=link-lms-email]')?.textContent).toBe(
+        "Type this Canvas login's email address:"
       );
+      expect(container.querySelector('#link-lms-email-shown')?.textContent).toBe('mal@school.edu');
+      expect(typed()!.getAttribute('aria-describedby')).toContain('link-lms-email-shown');
+      expect(typedName()).toBeNull();
+      // The step's heading has the focus.
+      expect(document.activeElement).toBe(container.querySelector('h1'));
       expect(button('Link and open the class').disabled).toBe(true);
 
       await type(typed()!, 'Sara Lee');
@@ -608,7 +614,7 @@ describe('link screen', () => {
       await click(button('Link and open the class'));
       expect(posted(1)).toEqual({
         path: '/api/auth/lti/link/confirm',
-        body: { state: STATE, typed: 'Sara Lee' },
+        body: { state: STATE, typed: { email: 'Sara Lee' } },
       });
       expect(container.querySelector('[role=alert]')?.textContent).toBe("That doesn't match.");
       expect(typed()!.value).toBe('Sara Lee');
@@ -617,7 +623,7 @@ describe('link screen', () => {
       await type(typed()!, 'mal@school.edu');
       fetchMock.mockReturnValueOnce(answer({ redirect: '/student/web-dev' }));
       await click(button('Link and open the class'));
-      expect(posted(2).body).toEqual({ state: STATE, typed: 'mal@school.edu' });
+      expect(posted(2).body).toEqual({ state: STATE, typed: { email: 'mal@school.edu' } });
       expect(assign).toHaveBeenCalledWith('/student/web-dev');
     });
 
@@ -648,7 +654,7 @@ describe('link screen', () => {
       await click(button('Create account'));
       expect(posted(1)).toEqual({
         path: '/api/auth/lti/link/name',
-        body: { state: STATE, email: 'sara@example.com', typed: 'Sara Lee' },
+        body: { state: STATE, email: 'sara@example.com', typed: { email: 'Sara Lee' } },
       });
       expect(fetchMock).toHaveBeenCalledTimes(2);
 
@@ -661,12 +667,50 @@ describe('link screen', () => {
       expect(mocks.revalidate).toHaveBeenCalled();
     });
 
-    it('“This isn’t me” posts nothing', async () => {
+    it('asked for both, each has its own instruction, and both are posted', async () => {
+      mocks.loaderData = linkData({
+        ...asks,
+        ask: { email: 'mal@school.edu', name: 'Mallory Reed' },
+        codeSent: true,
+        verified: true,
+      });
+      await render(LinkScreen);
+      expect(container.querySelector('label[for=link-lms-name]')?.textContent).toBe(
+        'Type the name on this Canvas login:'
+      );
+      expect(container.querySelector('#link-lms-name-shown')?.textContent).toBe('Mallory Reed');
+      await type(typed()!, 'mal@school.edu');
+      expect(button('Link and open the class').disabled).toBe(true);
+      await type(typedName()!, 'Mallory Reed');
+      fetchMock.mockReturnValueOnce(answer({ redirect: '/student/web-dev' }));
+      await click(button('Link and open the class'));
+      expect(posted(0).body).toEqual({
+        state: STATE,
+        typed: { email: 'mal@school.edu', name: 'Mallory Reed' },
+      });
+    });
+
+    it('“This isn’t me” ends the link, and says to open the class from your own Canvas', async () => {
       mocks.loaderData = linkData({ ...asks, codeSent: true, verified: true });
       await render(LinkScreen);
+      // The first step shown leaves the focus where the page load put it.
+      expect(document.activeElement).not.toBe(container.querySelector('h1'));
+      fetchMock.mockReturnValueOnce(answer({ cancelled: true }));
       await click(button('This isn’t me'));
-      expect(fetchMock).not.toHaveBeenCalled();
-      expect(container.textContent).toContain('Not linked');
+      expect(posted(0)).toEqual({ path: '/api/auth/lti/link/cancel', body: { state: STATE } });
+      expect(container.querySelector('h1')?.textContent).toBe('Not linked');
+      expect(document.activeElement).toBe(container.querySelector('h1'));
+      expect(container.textContent).toContain('open the class from your own Canvas');
+      expect(container.querySelectorAll('button, input')).toHaveLength(0);
+    });
+
+    it('“This isn’t me” that did not reach the server says so and stays', async () => {
+      mocks.loaderData = linkData({ ...asks, codeSent: true, verified: true });
+      await render(LinkScreen);
+      fetchMock.mockReturnValueOnce(Promise.reject(new Error('offline')));
+      await click(button('This isn’t me'));
+      expect(container.querySelector('[role=alert]')?.textContent).toContain("didn't work");
+      expect(button('This isn’t me').disabled).toBe(false);
     });
 
     it('nothing to ask: the confirm as it is, with no name to type', async () => {
@@ -737,12 +781,13 @@ describe('link screen', () => {
     expect(container.textContent).not.toContain('To start again');
   });
 
-  it('Cancel posts nothing', async () => {
+  it('Cancel ends the link', async () => {
     mocks.loaderData = linkData({ codeSent: true, verified: true });
     await render(LinkScreen);
+    fetchMock.mockReturnValueOnce(answer({ cancelled: true }));
     await click(button('Cancel'));
     expect(container.textContent).toContain('You can close this tab.');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(posted(0).path).toBe('/api/auth/lti/link/cancel');
   });
 });
 

@@ -39,8 +39,8 @@
  *
  * Whose LMS login it is (`linkAskFor`, ./ltiClaims.ts): unless the launch's
  * email is the Classmoji account's own verified address, and its login names
- * the user its token does, the learner types the LMS login's email (or name)
- * before anything is linked, seeing both accounts: with the confirm on the
+ * the user its token does, the learner types the LMS login's email, its name
+ * or both before anything is linked, seeing both accounts: with the confirm on the
  * sign-in path, and before the sign-up on the create path (`confirmIdentity`,
  * kept on the state for the one address it was typed beside). Checked here
  * against the verified claims, at the sign-up and again at the step that
@@ -66,6 +66,7 @@ import {
   linkAskFor,
   lmsIdentity,
   type LaunchClaims,
+  type LinkAnswer,
   type LinkAsk,
 } from './ltiClaims.ts';
 import { platformStamp } from './lti.service.ts';
@@ -210,8 +211,8 @@ export async function takePrefill(
   state: LinkState,
   db: Db = getPrisma()
 ): Promise<string | null> {
-  const email = state.claims.email?.trim();
-  if (state.prefillTaken || !email || email.length > 320) return null;
+  const email = lmsIdentity(state.claims)?.email;
+  if (state.prefillTaken || !email) return null;
   const taken = await rewriteState('link', stateId, nonce, { ...state, prefillTaken: true }, db);
   return taken ? email : null;
 }
@@ -548,7 +549,7 @@ export async function sendLinkCode(
     address: candidate.email,
     binding: codeBinding(stateId, nonce),
     classroomName: link.classroom.name,
-    lmsIdentity: lmsIdentity(state.claims)?.label,
+    lmsIdentity: lmsIdentity(state.claims),
   });
   if (!sent.sent) return { refused: 'send_limit' };
   const next: LinkState = {
@@ -628,8 +629,8 @@ export async function confirmLink(
     nonce: string;
     state: LinkState;
     userId: string;
-    /** The LMS login's email or name as typed (read only when the link asks). */
-    typed?: unknown;
+    /** The LMS login's email and name as typed (read only when the link asks). */
+    typed?: LinkAnswer;
     token: string;
     ip: string | null;
     userAgent: string | null;
@@ -696,12 +697,12 @@ async function sendLinkNotices(state: LinkState, account: Candidate, db: Db) {
   const email = linkNoticeEmail({
     classroomName: classroom?.name ?? 'your class',
     maskedAccount: account.masked,
-    lmsIdentity: lmsIdentity(state.claims)?.label ?? 'an unnamed LMS user',
+    lmsIdentity: lmsIdentity(state.claims),
   });
   const send = (to: string) =>
     tasks.trigger('send_email', { to, subject: email.subject, html: email.html });
   await send(account.email);
-  const claim = state.claims.email?.trim();
+  const claim = lmsIdentity(state.claims)?.email;
   if (!claim || claim.toLowerCase() === account.email.toLowerCase()) return;
   if (!(await hitLimit('link_notice_key', ltiHmac('link-notice', state.userKey), db))) return;
   const addressKey = ltiHmac('link-notice-address', claim.toLowerCase());
@@ -744,7 +745,7 @@ export async function confirmIdentity(
     state,
     address,
     typed,
-  }: { stateId: string; nonce: string; state: LinkState; address: unknown; typed?: unknown },
+  }: { stateId: string; nonce: string; state: LinkState; address: unknown; typed?: LinkAnswer },
   db: Db = getPrisma()
 ): Promise<{ confirmed: true } | { ask: LinkAsk } | { refused: LinkRefusal }> {
   if (!isAddress(address)) return { refused: 'wrong_name' };
@@ -990,7 +991,7 @@ export async function sendCreateCode(
       address,
       binding: codeBinding(stateId, nonce),
       classroomName: link.classroom.name,
-      lmsIdentity: lmsIdentity(state.claims)?.label,
+      lmsIdentity: lmsIdentity(state.claims),
     });
   })().catch(error => reportError(error, { surface: 'lti.link_create_send' }));
   return { sent: true, maskedAddress };

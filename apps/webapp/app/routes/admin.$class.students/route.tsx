@@ -323,7 +323,11 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
       />
 
       {canManage && removedStudents.length > 0 && (
-        <RemovedStudents students={removedStudents} lmsLinked={lmsLinked} />
+        <RemovedStudents
+          students={removedStudents}
+          lmsLinked={lmsLinked}
+          inviteLinkOn={joinLink?.enabled ?? false}
+        />
       )}
     </div>
   );

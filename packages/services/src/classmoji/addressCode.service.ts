@@ -58,6 +58,7 @@ import {
   supportChangedNoticeEmail,
 } from './authEmail.service.ts';
 import { claimPendingInvites } from './classroomInvite.service.ts';
+import type { LmsIdentity } from './ltiClaims.ts';
 import { userHoldsStaffPowers } from './staffPowers.ts';
 
 // ─── Purposes, prefixes, lifetimes ────────────────────────────────────────
@@ -361,7 +362,7 @@ export type AddressCodeSend =
  * `link` with no classroom name or LMS identity, or a missing binding.
  */
 export async function sendAddressCode(
-  target: CodeTarget & { classroomName?: string; lmsIdentity?: string }
+  target: CodeTarget & { classroomName?: string; lmsIdentity?: LmsIdentity | null }
 ): Promise<AddressCodeSend> {
   const t = normalizedTarget(target);
   if (!isValidEmail(t.address) || (t.newAddress && !isValidEmail(t.newAddress))) {

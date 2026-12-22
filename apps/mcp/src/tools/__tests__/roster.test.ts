@@ -355,9 +355,11 @@ describe('roster_remove_student', () => {
     const plain = JSON.stringify(await rosterRemoveStudentTool.handler(ARGS, CTX));
     expect(plain).toContain('Their account is blocked until roster_block_lift');
     expect(plain).not.toContain('LMS');
+    expect(plain).toContain('While the class invite link is on, they could join again');
     mocks.hasCourseLink.mockResolvedValueOnce(true);
     const linked = JSON.stringify(await rosterRemoveStudentTool.handler(ARGS, CTX));
     expect(linked).toContain('remove them there too');
+    expect(linked).not.toContain('invite link');
     expect(mocks.hasCourseLink).toHaveBeenLastCalledWith('class-1');
   });
 

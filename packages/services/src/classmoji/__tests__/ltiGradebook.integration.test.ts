@@ -2763,6 +2763,33 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         expect(await blocked({ userKey: key })).toBe(false);
       });
 
+      it('is freed by picking the same student again, once no other row names the first', async () => {
+        const { c, a, b, key, match, blocked } = await removedMatch();
+        await match({ kind: 'pick', userId: b });
+        // Left by another course's row, since gone with its sync.
+        await db.ltiLaunchBlock.create({
+          data: { classroom_id: c.classroomId, user_key: key, written_for: a },
+        });
+        expect(await match({ kind: 'pick', userId: b })).toMatchObject({ changed: true });
+        expect(await blocked({ userKey: key })).toBe(false);
+        const last = await db.auditLog.findFirst({
+          where: { classroom_id: c.classroomId, resource_type: 'LTI_ROSTER' },
+          orderBy: { timestamp: 'desc' },
+        });
+        expect(last!.data).toMatchObject({ key_blocks_cleared: 1 });
+        // With nothing to free, a pick again changes nothing.
+        expect(await match({ kind: 'pick', userId: b })).toMatchObject({ changed: false });
+      });
+
+      it('is not freed while the student’s own account holds the link a launch made elsewhere', async () => {
+        const { a, b, key, match, blocked } = await removedMatch();
+        await db.account.create({
+          data: { user_id: a, provider_id: 'lti-linked', account_id: key },
+        });
+        await match({ kind: 'pick', userId: b });
+        expect(await blocked({ userKey: key })).toBe(true);
+      });
+
       it('is not freed when a launch had linked it here, though the link was since undone', async () => {
         const { c, b, key, blocked } = await removedMatch();
         await db.ltiRosterMember.deleteMany({ where: { user_key: key } });

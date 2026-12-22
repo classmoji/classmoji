@@ -33,7 +33,7 @@ import {
   isLearnerLaunch,
   isPrincipalInstructor,
   launchClaimsFresh,
-  lmsIdentity,
+  linkableIdentity,
   type LaunchClaims,
 } from './ltiClaims.ts';
 import { queueGradeSync, type GradeSyncScope } from './ltiGradeQueue.ts';
@@ -824,7 +824,7 @@ export async function decideLaunch(
     // No account pairs with this LMS user here: the link screen.
     if (!userId) {
       // A link names whose LMS login it is: one the LMS names in no way has none.
-      if (!lmsIdentity(claims)) return learnerNotice('no_identity');
+      if (!linkableIdentity(claims)) return learnerNotice('no_identity');
       return { kind: 'link', linkId: link.id, classroomId: link.classroom_id, userKey };
     }
     // A launch-only account never pairs in a Classmoji-accounts classroom.

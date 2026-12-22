@@ -15,6 +15,7 @@ import {
   courseKeyFor,
   launchClaimsFresh,
   launchDisplayName,
+  linkableIdentity,
   linkAskFor,
   lmsIdentity,
   loginNamesUser,
@@ -517,51 +518,85 @@ describe('whose LMS login a launch is', () => {
   const named = (shownName: string | null, email: string | null = null) =>
     lmsIdentity({ shownName, email });
 
-  it('is the name, else the email, else no one', () => {
-    expect(named('Ada', 'ada@x.edu')).toEqual({ name: 'Ada', email: 'ada@x.edu', label: 'Ada' });
-    expect(named(null, 'ada@x.edu')?.label).toBe('ada@x.edu');
+  it('is the name and the email, either alone, or no one', () => {
+    expect(named('Ada', ' ada@x.edu ')).toEqual({ name: 'Ada', email: 'ada@x.edu' });
+    expect(named(null, 'ada@x.edu')).toEqual({ name: null, email: 'ada@x.edu' });
+    expect(named('Ada')).toEqual({ name: 'Ada', email: null });
     expect(named(null, ' \u200B ')).toBeNull();
     expect(named(null)).toBeNull();
   });
 
-  it('asks for the email when it is another address, and nothing for the same one', () => {
-    const claims = (over: Record<string, unknown> = {}) => ({
-      shownName: 'Mal Reed',
-      email: 'Mal@school.edu',
-      loginMatches: true,
-      ...over,
-    });
+  it('counts an email that is not a plausible address as none', () => {
+    for (const email of [
+      'ada@school',
+      'ada',
+      'a b@school.edu',
+      '"ada"@school.edu',
+      'ada@x@school.edu',
+      'ada\u202E@school.edu',
+      `${'a'.repeat(260)}@school.edu`,
+    ]) {
+      expect(named('Ada', email)).toEqual({ name: 'Ada', email: null });
+      expect(named(null, email)).toBeNull();
+    }
+  });
+
+  const claims = (over: Record<string, unknown> = {}) => ({
+    shownName: 'Mal Reed' as string | null,
+    email: 'Mal@school.edu' as string | null,
+    loginMatches: true,
+    ...over,
+  });
+
+  it('may link by a name, or by an email alone when the login names the same user', () => {
+    expect(linkableIdentity(claims({ loginMatches: false }))).not.toBeNull();
+    expect(linkableIdentity(claims({ email: null }))).not.toBeNull();
+    expect(linkableIdentity(claims({ shownName: null }))).not.toBeNull();
+    expect(linkableIdentity(claims({ shownName: null, loginMatches: false }))).toBeNull();
+    expect(linkableIdentity(claims({ shownName: null, email: null }))).toBeNull();
+    expect(linkableIdentity(claims({ shownName: null, email: 'mal@school' }))).toBeNull();
+  });
+
+  it('asks for another email, for the name under a login that names someone else, or both', () => {
+    const [email, name] = ['Mal@school.edu', 'Mal Reed'];
     expect(linkAskFor(claims(), 'mal@school.edu')).toBeNull();
-    expect(linkAskFor(claims(), 'sara@school.edu')).toEqual({
-      kind: 'email',
-      text: 'Mal@school.edu',
-    });
-    // The login makes no difference to another address.
-    expect(linkAskFor(claims({ loginMatches: false }), 'sara@school.edu')?.kind).toBe('email');
-    // The same address under a login that names someone else, or no address: the name.
-    const name = { kind: 'name', text: 'Mal Reed' };
-    expect(linkAskFor(claims({ loginMatches: false }), 'mal@school.edu')).toEqual(name);
-    expect(linkAskFor(claims({ email: null }), 'mal@school.edu')).toEqual(name);
-    expect(linkAskFor(claims({ loginMatches: false, shownName: null }), 'mal@school.edu')).toEqual({
-      kind: 'email',
-      text: 'Mal@school.edu',
-    });
-    // An address that only looks the same is not it: shown without its hidden characters.
-    expect(linkAskFor(claims({ email: 'mal\u202E@school.edu' }), 'mal@school.edu')).toEqual(name);
+    expect(linkAskFor(claims(), 'sara@school.edu')).toEqual({ email, name: null });
+    const other = { loginMatches: false };
+    expect(linkAskFor(claims(other), 'sara@school.edu')).toEqual({ email, name });
+    expect(linkAskFor(claims(other), 'mal@school.edu')).toEqual({ email: null, name });
+    // No email, or none that is an address: the name.
+    for (const none of [null, 'mal@school', 'mal\u202E@school.edu']) {
+      expect(linkAskFor(claims({ email: none }), 'mal@school.edu')).toEqual({ email: null, name });
+    }
+    // Asked for a name there is none of, nothing answers.
+    const nameless = linkAskFor(claims({ ...other, shownName: null }), 'mal@school.edu')!;
+    for (const typed of ['', 'Mal@school.edu', '\u0301']) {
+      expect(askAnswered(nameless, { email: typed, name: typed })).toBe(false);
+    }
+  });
+
+  it('is answered only by all it asks', () => {
+    const both = { email: 'mal@school.edu', name: 'Mal Reed' };
+    expect(askAnswered(both, { email: 'mal@school.edu', name: 'mal reed' })).toBe(true);
+    expect(askAnswered(both, { email: 'mal@school.edu' })).toBe(false);
+    expect(askAnswered(both, { name: 'mal reed' })).toBe(false);
+    expect(askAnswered(both, { email: 'mal reed', name: 'mal@school.edu' })).toBe(false);
+    expect(askAnswered(both, undefined)).toBe(false);
   });
 
   it('takes an email in any case and nothing less', () => {
-    const ask = { kind: 'email', text: 'Mal.Reed@school.edu' } as const;
+    const ask = { email: 'Mal.Reed@school.edu', name: null };
     for (const typed of ['mal.reed@school.edu', ' MAL.REED@SCHOOL.EDU ']) {
-      expect(askAnswered(ask, typed)).toBe(true);
+      expect(askAnswered(ask, { email: typed })).toBe(true);
     }
     for (const typed of ['malreed@school.edu', 'mal.reed', 'Mal Reed', '', undefined]) {
-      expect(askAnswered(ask, typed)).toBe(false);
+      expect(askAnswered(ask, { email: typed })).toBe(false);
     }
   });
 
   it('takes a name in any case, accents, spacing and punctuation, and nothing less', () => {
-    const takes = (text: string, typed: unknown) => askAnswered({ kind: 'name', text }, typed);
+    const takes = (text: string, typed: unknown) =>
+      askAnswered({ email: null, name: text }, { name: typed });
     for (const typed of ['Zoë O’Brien-Lee', "zoe o'brien lee", ' ZOE OBRIENLEE ']) {
       expect(takes('Zoë O’Brien-Lee', typed)).toBe(true);
     }

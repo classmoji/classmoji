@@ -180,7 +180,8 @@ const linkedKeys = async (tx: Tx, classroomId: string, userId: string) => {
  * the key's block rows written for anyone but `now` (all of them, since a row
  * removed with its learner and made again no longer knows whom it named), or,
  * naming no one, the one written for `before`. A block stays while the login is
- * that student's by a launch (it pairs with them here), while another row of
+ * that student's by a launch (it pairs with them here, or their account holds
+ * the link a launch made in any class), while another row of
  * the classroom names them for it (`staffMatchOf`), and, for anyone but
  * `before`, when a launch linked the login here and that link was undone or
  * reported. The caller holds the key's lock. Returns how many rows went.
@@ -206,10 +207,14 @@ export async function freeUnmatchedKeyInTx(
     where: { classroom_id_user_key: { classroom_id: classroomId, user_key: userKey } },
     select: { user_id: true },
   });
+  const linked = await tx.account.findFirst({
+    where: { provider_id: 'lti-linked', account_id: userKey },
+    select: { user_id: true },
+  });
   const free: string[] = [];
   for (const { id, written_for } of candidates) {
     const userId = written_for!;
-    if (pairing?.user_id === userId) continue;
+    if (pairing?.user_id === userId || linked?.user_id === userId) continue;
     if (pairing && pairing.user_id === null && userId !== before) continue;
     const named = await tx.ltiRosterMember.findFirst({
       where: {

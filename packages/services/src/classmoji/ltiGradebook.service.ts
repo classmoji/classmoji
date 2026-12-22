@@ -1475,7 +1475,12 @@ export async function matchRosterMember(
     }
     // Nothing to do: undoing where staff matched no one, or picking the
     // student staff's confirmed match already names.
-    if (before === userId && (userId === null ? !held : row.match === 'confirmed')) {
+    // Except that a pick again frees the login of a block another row's change left on it.
+    const free = () =>
+      freeUnmatchedKeyInTx(tx, { classroomId, userKey: row.user_key, before, now: userId });
+    const same = before === userId && (userId === null ? !held : row.match === 'confirmed');
+    const freedAgain = same && userId !== null ? await free() : 0;
+    if (same && freedAgain === 0) {
       return {
         changed: false as const,
         row,
@@ -1508,12 +1513,7 @@ export async function matchRosterMember(
             confirmed_at: null,
           },
     });
-    const freed = await freeUnmatchedKeyInTx(tx, {
-      classroomId,
-      userKey: row.user_key,
-      before,
-      now: userId,
-    });
+    const freed = freedAgain || (await free());
     const targets = await syncColumnTargets(tx, row.course_link_id);
     return {
       changed: true as const,

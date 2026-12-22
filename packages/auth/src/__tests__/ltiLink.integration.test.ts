@@ -2048,17 +2048,27 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       const { html } = linkNoticeEmail({
         classroomName: 'Linking 101',
         maskedAccount: 'a…@x',
-        lmsIdentity: `<b>Ada</b>${'y'.repeat(200)}`,
+        lmsIdentity: { name: `<b>Ada</b>${'y'.repeat(200)}`, email: 'ada@lms.example' },
       });
       // Its own quotation marks go, so none ends the quotation.
-      const quoted = linkNoticeEmail({
-        classroomName: 'C',
-        maskedAccount: 'a…@x',
-        lmsIdentity: 'Sara Lee”. Ask „why“ «now» "it" 「here」 O’Neil',
-      }).html;
-      expect(quoted).toContain('of “Sara Lee. Ask why now it here O’Neil” for');
+      const named = (name: string | null, email: string | null) =>
+        linkNoticeEmail({
+          classroomName: 'C',
+          maskedAccount: 'a…@x',
+          lmsIdentity: name || email ? { name, email } : null,
+        }).html;
+      const address = 'ada@lms.example';
+      expect(
+        named('Sara Lee”. Ask „why“ «now» "it" 「here」 \u{1F676}so\u{1F677} ’’ O’Neil', address)
+      ).toContain('of “Sara Lee. Ask why now it here so O’Neil” (ada@lms.example) for');
+      expect(named('Ada', null)).toContain('of “Ada” for');
+      // A name of quotation marks only names no one.
+      for (const none of [null, '“”', '’’']) {
+        expect(named(none, address)).toContain('of ada@lms.example for');
+        expect(named(none, null)).toContain('of an unnamed LMS user for');
+      }
       // The LMS identity, escaped and cut to 80 characters.
-      expect(html).toContain(`“&lt;b&gt;Ada&lt;/b&gt;${'y'.repeat(69)}…”`);
+      expect(html).toContain(`“&lt;b&gt;Ada&lt;/b&gt;${'y'.repeat(69)}…” (ada@lms.example)`);
       expect(html).toMatch(/Connected accounts/);
       expect(html).toMatch(/in the account menu/);
     });

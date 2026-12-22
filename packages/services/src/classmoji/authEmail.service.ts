@@ -12,6 +12,7 @@
 
 import { tasks } from '@trigger.dev/sdk';
 import { escapeHtml } from '../emails/escape.ts';
+import type { LmsIdentity } from './ltiClaims.ts';
 
 export type AuthOtpType = 'sign-in' | 'email-verification' | 'forget-password' | 'change-email';
 
@@ -65,18 +66,23 @@ export const resetPasswordHtml = (code: string): string =>
 /** The purposes of addressCode.service.ts's codes, each with its own email wording. */
 export type AddressCodeEmailPurpose = 'sign-up' | 'change-current' | 'change-new' | 'link';
 
-/** Every double quotation mark, straight, curly, angled, low or full width. */
+/**
+ * Every double quotation mark, straight, curly, angled, low, ornamental or
+ * full width, and single ones in a row, which look like one.
+ */
 const QUOTATION_MARKS =
-  /["\u00AB\u00BB\u201C-\u201F\u2033\u2036\u2039\u203A\u275D\u275E\u2E42\u300C-\u300F\u301D-\u301F\uFF02]/g;
+  /["\u00AB\u00BB\u201C-\u201F\u2033\u2034\u2036\u2037\u2039\u203A\u2057\u275D\u275E\u2E42\u300C-\u300F\u301D-\u301F\uFF02\u{1F676}-\u{1F678}]|['`\u00B4\u02B9-\u02BD\u2018-\u201B\u2032\u2035\u275B\u275C\uFF07\uFF40]{2,}/gu;
 
 /**
- * An LMS identity as an email names it: in quotation marks, its own taken out
- * so none ends the quotation, at most 80 characters (escaped with the rest).
+ * An LMS identity as an email names it (escaped with the rest): the name in
+ * quotation marks, its own taken out so none ends the quotation and at most 80
+ * characters, then the email (a plausible address, `lmsIdentity`).
  */
-const boundedIdentity = (value: string) => {
-  const identity = value.replace(QUOTATION_MARKS, '').replace(/\s+/g, ' ').trim();
-  const chars = Array.from(identity);
-  return `“${chars.length > 80 ? `${chars.slice(0, 79).join('')}…` : identity}”`;
+const lmsLoginOf = ({ name, email }: LmsIdentity) => {
+  const chars = Array.from((name ?? '').replace(QUOTATION_MARKS, '').replace(/\s+/g, ' ').trim());
+  const shown = chars.length > 80 ? `${chars.slice(0, 79).join('')}…` : chars.join('');
+  if (!shown) return email ?? 'an unnamed LMS user';
+  return email ? `“${shown}” (${email})` : `“${shown}”`;
 };
 
 /**
@@ -86,7 +92,7 @@ const boundedIdentity = (value: string) => {
  */
 export const addressCodeLead = (
   purpose: AddressCodeEmailPurpose,
-  { newAddress, lmsIdentity }: { newAddress?: string; lmsIdentity?: string } = {}
+  { newAddress, lmsIdentity }: { newAddress?: string; lmsIdentity?: LmsIdentity | null } = {}
 ): string => {
   switch (purpose) {
     case 'sign-up':
@@ -98,7 +104,7 @@ export const addressCodeLead = (
       return `This code confirms this address for your Classmoji account. ${NEVER_SHARE}`;
     case 'link':
       if (!lmsIdentity) throw new Error('addressCodeLead: link needs the LMS identity');
-      return `This code links your Classmoji account to the LMS login of ${boundedIdentity(lmsIdentity)}. If that isn't you, don't use it. ${NEVER_SHARE}`;
+      return `This code links your Classmoji account to the LMS login of ${lmsLoginOf(lmsIdentity)}. If that isn't you, don't use it. ${NEVER_SHARE}`;
   }
 };
 
@@ -110,7 +116,7 @@ export const addressCodeEmail = (
     newAddress,
     classroomName,
     lmsIdentity,
-  }: { newAddress?: string; classroomName?: string; lmsIdentity?: string } = {}
+  }: { newAddress?: string; classroomName?: string; lmsIdentity?: LmsIdentity | null } = {}
 ): { subject: string; html: string } => {
   if (purpose === 'link' && !classroomName) {
     throw new Error('addressCodeEmail: a link code names its classroom');
@@ -135,7 +141,7 @@ export const addressCodeEmail = (
 /**
  * The notice of a new LMS link (Classmoji accounts): to the account's address
  * and, once, to the launch's email claim. It names the classroom, the account,
- * masked, and the LMS identity it was linked to (its name, else its email).
+ * masked, and the name and email of the LMS login it was linked to.
  */
 export const linkNoticeEmail = ({
   classroomName,
@@ -144,12 +150,13 @@ export const linkNoticeEmail = ({
 }: {
   classroomName: string;
   maskedAccount: string;
-  lmsIdentity: string;
+  /** Null: the LMS named no one. */
+  lmsIdentity: LmsIdentity | null;
 }): { subject: string; html: string } => ({
   subject: `A Classmoji account was linked for ${classroomName}`,
   html: messageHtml({
     heading: `A Classmoji account was linked for ${classroomName}`,
-    lead: `${maskedAccount} was linked to the LMS login of ${boundedIdentity(lmsIdentity)} for ${classroomName}. If this is your Classmoji account and you didn't link it, sign in to Classmoji and choose "This isn't me" on that LMS account under Settings → Connected accounts. If you opened the class from Canvas and that isn't your account, open the class from Canvas and choose "This isn't my account" in the account menu.`,
+    lead: `${maskedAccount} was linked to the LMS login of ${lmsIdentity ? lmsLoginOf(lmsIdentity) : 'an unnamed LMS user'} for ${classroomName}. If this is your Classmoji account and you didn't link it, sign in to Classmoji and choose "This isn't me" on that LMS account under Settings → Connected accounts. If you opened the class from Canvas and that isn't your account, open the class from Canvas and choose "This isn't my account" in the account menu.`,
   }),
 });
 

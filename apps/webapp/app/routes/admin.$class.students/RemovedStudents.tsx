@@ -23,10 +23,13 @@ export interface RemovedStudent {
 const RemovedStudents = ({
   students,
   lmsLinked,
+  inviteLinkOn,
 }: {
   students: RemovedStudent[];
   /** The class is linked to an LMS course: the LMS side is said only then. */
   lmsLinked: boolean;
+  /** The class invite link is on: a new account could join by it. */
+  inviteLinkOn: boolean;
 }) => {
   const { fetcher, notify } = useGlobalFetcher();
 
@@ -44,7 +47,10 @@ const RemovedStudents = ({
       <p className="text-sm text-ink-3 mt-1">
         {lmsLinked
           ? 'Their Classmoji account, and any LMS login linked to it here, stays blocked until you let them back in or add them back. Someone still in the LMS course could join with a new account, so remove them there too.'
-          : 'Their Classmoji account stays blocked until you let them back in or add them back.'}{' '}
+          : 'Their Classmoji account stays blocked until you let them back in or add them back.'}
+        {!lmsLinked &&
+          inviteLinkOn &&
+          ' While the invite link is on, they could join again with a new account.'}{' '}
         For someone on the teaching team this applies once they are no longer on it.
       </p>
       <ul className="mt-4 divide-y divide-line">

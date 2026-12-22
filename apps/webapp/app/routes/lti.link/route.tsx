@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { redirect, useLoaderData, useRevalidator } from 'react-router';
 
 import { Button, Logo, Panel } from '@classmoji/ui-components';
@@ -21,11 +21,12 @@ import type { Route } from './+types/route';
  *    Its email box is filled with the launch's LMS address on the first
  *    signed-out load only. A LOCKED or archived class offers sign-in only.
  *
- * Unless the LMS login's email is the Classmoji account's own (`ask`,
- * `linkAskFor`), "Link these accounts?" shows both accounts and asks the
- * learner to type that email (or name) before anything is linked: at the
+ * Unless the LMS login's email is the Classmoji account's own and the login
+ * is the launch's (`ask`, `linkAskFor`), "Link these accounts?" shows both
+ * accounts and asks the learner to type that email, the LMS login's name or
+ * both before anything is linked: at the
  * confirm of the sign-in path, and before the sign-up of the create path. The
- * endpoints check what was typed.
+ * endpoints check what was typed. "This isn't me" ends the link.
  *
  * A wrong code or name asks again (a code checked counts toward the limits on tries).
  * Every other refusal of a step ends the link: the screen says so, with no
@@ -88,11 +89,18 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
 };
 
 /** What the link step asks to type (`linkAskFor`). */
-type Ask = { kind: 'email' | 'name'; text: string };
+type Ask = { email: string | null; name: string | null };
 const isAsk = (value: unknown): value is Ask => {
   const ask = value as Partial<Ask> | null | undefined;
-  return (ask?.kind === 'email' || ask?.kind === 'name') && typeof ask.text === 'string';
+  return typeof ask?.email === 'string' || typeof ask?.name === 'string';
 };
+type Answer = { email: string; name: string };
+const NO_ANSWER: Answer = { email: '', name: '' };
+/** What was typed for the parts `ask` asks. */
+const answerTo = (ask: Ask, typed: Answer): Partial<Answer> => ({
+  ...(ask.email === null ? {} : { email: typed.email }),
+  ...(ask.name === null ? {} : { name: typed.name }),
+});
 
 export type LinkStep =
   | 'sign_in'
@@ -196,8 +204,8 @@ const LtiLink = () => {
   const [newEmail, setNewEmail] = useState(data.prefillEmail ?? '');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
-  // What the learner typed for the LMS login's email or name, when the link asks.
-  const [typed, setTyped] = useState('');
+  // What the learner typed for the LMS login's email and name, when the link asks.
+  const [typed, setTyped] = useState(NO_ANSWER);
   // The create form is filled in, and linking its address asks this before the sign-up.
   const [createAsk, setCreateAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
@@ -282,7 +290,7 @@ const LtiLink = () => {
       callbackURL,
     });
     setCreateAsk(null);
-    setTyped('');
+    setTyped(NO_ANSWER);
     if (!ok) {
       setError(messageOf(body, FAILED));
       return;
@@ -301,7 +309,7 @@ const LtiLink = () => {
   };
 
   /** Whether linking the new address asks anything, or `answer` answers it; then the sign-up. */
-  const askThenCreate = async (answer?: string) => {
+  const askThenCreate = async (answer?: Partial<Answer>) => {
     const { ok, body } = await post('/api/auth/lti/link/name', {
       state: data.stateId,
       email: newEmail,
@@ -309,7 +317,7 @@ const LtiLink = () => {
     });
     if (ok && body.confirmed === true) return createAccount();
     if (ok && isAsk(body.ask)) {
-      setTyped('');
+      setTyped(NO_ANSWER);
       setCreateAsk(body.ask);
       return;
     }
@@ -355,10 +363,21 @@ const LtiLink = () => {
     run(async () => {
       const { ok, body } = await post('/api/auth/lti/link/confirm', {
         state: data.stateId,
-        ...(data.ask ? { typed } : {}),
+        ...(data.ask ? { typed: answerTo(data.ask, typed) } : {}),
       });
       if (ok && isSitePath(body.redirect)) {
         leave(body.redirect);
+        return;
+      }
+      refused(body as Refusal);
+    });
+
+  /** "This isn't me": the link ends on the server, then the screen says so. */
+  const cancel = () =>
+    run(async () => {
+      const { ok, body } = await post('/api/auth/lti/link/cancel', { state: data.stateId });
+      if ((ok && body.cancelled === true) || body.refused === 'expired') {
+        setCancelled(true);
         return;
       }
       refused(body as Refusal);
@@ -371,7 +390,7 @@ const LtiLink = () => {
     setSentAddress(null);
     setForm('create');
     setCreateAsk(null);
-    setTyped('');
+    setTyped(NO_ANSWER);
     setLocal({ ...NO_PROGRESS, newAddress: true });
   };
 
@@ -385,8 +404,28 @@ const LtiLink = () => {
     ? `${data.lmsName}${data.lmsEmail ? ` (${data.lmsEmail})` : ''}`
     : (data.lmsEmail ?? 'your LMS account');
 
+  // Each step's heading takes the focus when the step replaces another here.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const shownStep = cancelled
+    ? 'cancelled'
+    : ended
+      ? 'ended'
+      : `${step}:${form}:${createAsk !== null}`;
+  const lastStep = useRef(shownStep);
+  useEffect(() => {
+    if (lastStep.current === shownStep) return;
+    lastStep.current = shownStep;
+    headingRef.current?.focus();
+  }, [shownStep]);
+
   const heading = (text: string) => (
-    <h1 className="text-center text-lg font-semibold text-ink-0">{text}</h1>
+    <h1
+      ref={headingRef}
+      tabIndex={-1}
+      className="text-center text-lg font-semibold text-ink-0 outline-none"
+    >
+      {text}
+    </h1>
   );
   const lead = (content: ReactNode) => (
     <p className="mt-2 text-center text-sm text-ink-2">{content}</p>
@@ -598,7 +637,7 @@ const LtiLink = () => {
 
   /**
    * "Link these accounts?" when the link asks whose LMS login it is: both
-   * accounts, and the LMS login's email or name to type. `mine` is the
+   * accounts, and the LMS login's email, name or both to type. `mine` is the
    * Classmoji side.
    */
   const askStep = ({
@@ -626,6 +665,39 @@ const LtiLink = () => {
         </dd>
       </div>
     );
+    const typeIt = (kind: keyof Ask, label: string) => {
+      const id = `link-lms-${kind}`;
+      return (
+        ask[kind] !== null && (
+          <div>
+            <label htmlFor={id} className={labelClass}>
+              {label}
+            </label>
+            <div
+              id={`${id}-shown`}
+              className="mt-1.5 break-words rounded-lg border border-line bg-paper px-3.5 py-2 text-sm font-semibold text-ink-0"
+            >
+              <bdi>{ask[kind]}</bdi>
+            </div>
+            <input
+              id={id}
+              aria-describedby={`${id}-shown link-lms-warning`}
+              type="text"
+              inputMode={kind === 'email' ? 'email' : 'text'}
+              className={`mt-2 ${fieldClass}`}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              maxLength={400}
+              value={typed[kind]}
+              onChange={e => setTyped(t => ({ ...t, [kind]: e.target.value }))}
+              required
+            />
+          </div>
+        )
+      );
+    };
+    const answered = Object.values(answerTo(ask, typed)).every(text => text.trim() !== '');
     return (
       <>
         {heading('Link these accounts?')}
@@ -650,38 +722,18 @@ const LtiLink = () => {
         </dl>
         {note && <p className="mt-4 text-sm text-ink-2">{note}</p>}
         {messages}
-        <form onSubmit={onSubmit} className="mt-5 flex flex-col gap-2">
-          <label htmlFor="link-lms-typed" className="text-sm text-ink-1">
-            Type <bdi className="break-words font-semibold text-ink-0">{ask.text}</bdi> to link
-            them.
-          </label>
-          <input
-            id="link-lms-typed"
-            aria-describedby="link-lms-warning"
-            type="text"
-            inputMode={ask.kind === 'email' ? 'email' : 'text'}
-            className={fieldClass}
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            maxLength={400}
-            value={typed}
-            onChange={e => setTyped(e.target.value)}
-            required
-          />
+        <form onSubmit={onSubmit} className="mt-5 flex flex-col gap-4">
+          {typeIt('email', "Type this Canvas login's email address:")}
+          {typeIt('name', 'Type the name on this Canvas login:')}
           <Button
             type="submit"
             variant="primary"
             className="mt-2 w-full justify-center"
-            disabled={locked || !typed.trim()}
+            disabled={locked || !answered}
           >
             {locked ? busyLabel : submitLabel}
           </Button>
-          <Button
-            className="w-full justify-center"
-            onClick={() => setCancelled(true)}
-            disabled={locked}
-          >
+          <Button className="-mt-2 w-full justify-center" onClick={cancel} disabled={locked}>
             This isn&rsquo;t me
           </Button>
         </form>
@@ -695,7 +747,7 @@ const LtiLink = () => {
       <div className="text-center">
         {heading('Not linked')}
         <p className="mt-2 text-sm text-ink-2" role="status">
-          You can close this tab.
+          To link your own account, open the class from your own Canvas. You can close this tab.
         </p>
       </div>
     );
@@ -726,7 +778,7 @@ const LtiLink = () => {
       busyLabel: 'Creating…',
       onSubmit: e => {
         e.preventDefault();
-        void run(() => askThenCreate(typed));
+        void run(() => askThenCreate(answerTo(createAsk, typed)));
       },
     });
   } else if (step === 'sign_in' && !data.signedIn && data.createOffered && form === 'create') {
@@ -897,11 +949,7 @@ const LtiLink = () => {
           >
             {locked ? 'Linking…' : 'Link and open the class'}
           </Button>
-          <Button
-            className="w-full justify-center"
-            onClick={() => setCancelled(true)}
-            disabled={locked}
-          >
+          <Button className="w-full justify-center" onClick={cancel} disabled={locked}>
             Cancel
           </Button>
         </div>

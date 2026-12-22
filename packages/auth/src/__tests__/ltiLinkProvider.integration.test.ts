@@ -233,7 +233,10 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
       );
       expect(await db.ltiClassroomIdentity.count({ where: { user_id: user.id } })).toBe(0);
       const opened = await json(
-        await h.postJson(jar, '/lti/link/confirm', { state: stateId, typed: 'Ada@lms.example' })
+        await h.postJson(jar, '/lti/link/confirm', {
+          state: stateId,
+          typed: { email: 'Ada@lms.example' },
+        })
       );
       expect(String(opened.redirect)).toMatch(/^\/student\//);
       expect(await db.ltiClassroomIdentity.count({ where: { user_id: user.id } })).toBe(1);

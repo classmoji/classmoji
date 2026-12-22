@@ -70,6 +70,7 @@ import {
   LTI_CONTINUE_AS_PATH,
   LTI_CONTINUE_PATH,
   LTI_JOIN_PATH,
+  LTI_LINK_CANCEL_PATH,
   LTI_LINK_CONFIRM_PATH,
   LTI_LINK_NAME_PATH,
   LTI_LINK_SEND_PATH,
@@ -82,6 +83,7 @@ export {
   LTI_CONTINUE_PATH,
   LTI_ENDPOINT_PATHS,
   LTI_JOIN_PATH,
+  LTI_LINK_CANCEL_PATH,
   LTI_LINK_CONFIRM_PATH,
   LTI_LINK_NAME_PATH,
   LTI_LINK_SEND_PATH,
@@ -538,7 +540,7 @@ async function linkedStaffLanding(
   const state = await ltiLaunch.storeState(
     'join',
     {
-      claims: { ...linked.claims, email: null },
+      claims: linked.claims,
       linkId: linked.linkId,
       userId,
       staff: { paired: linked.paired },
@@ -645,7 +647,7 @@ async function linkOpened(
       custom: claims.custom,
       userId: opened.userId,
       // The confirm paired the key with this account here.
-      linked: { linkId, claims: { ...claims, email: null }, paired: true },
+      linked: { linkId, claims, paired: true },
     });
     return ctx.json({ redirect });
   }
@@ -680,13 +682,7 @@ async function disownAndRelink(
     confined: false,
     viewingAs: false,
   });
-  // `no_identity`: a Join of a staff account keeps no LMS email, so the claims
-  // may name no one here; the launch itself says so when it is the LMS.
-  if (next.kind !== 'link') {
-    return notice(
-      next.kind === 'notice' && next.reason !== 'no_identity' ? next.reason : 'expired'
-    );
-  }
+  if (next.kind !== 'link') return notice(next.kind === 'notice' ? next.reason : 'expired');
   const started = await ltiLink.startLink(data.claims, next);
   setLinkCookie(ctx, ltiLink.linkCookieValue(started.stateId, started.nonce));
   return `${LTI_LINK_SCREEN_PATH}?state=${encodeURIComponent(started.stateId)}`;
@@ -748,6 +744,11 @@ async function staffJoin(
 }
 
 const linkBody = z.object({ state: z.string().max(100) });
+/** What was typed for the link's ask (`linkAskFor`). */
+const linkAnswer = z.object({
+  email: z.string().max(400).optional(),
+  name: z.string().max(400).optional(),
+});
 
 /**
  * The "Continue as" screen's state: the launch's claims, its LMS address left
@@ -950,7 +951,7 @@ export const lti = () =>
               // in that full session (`linkedStaffLanding`).
               const linked: LinkedLanding = {
                 linkId: outcome.linkId,
-                claims: { ...claims, email: null },
+                claims,
                 paired: outcome.paired,
               };
               if (full) {
@@ -1017,7 +1018,7 @@ export const lti = () =>
             state: z.string().max(100),
             email: z.string().max(320),
             // The answer, once the link asked (`linkAskFor`).
-            typed: z.string().max(400).optional(),
+            typed: linkAnswer.optional(),
           }),
         },
         async ctx => {
@@ -1099,8 +1100,8 @@ export const lti = () =>
         LTI_LINK_CONFIRM_PATH,
         {
           method: 'POST',
-          // `typed`: the LMS login's email or name, when the link asks (`linkAskFor`).
-          body: linkBody.extend({ typed: z.string().max(400).optional() }),
+          // `typed`: the LMS login's email and name, when the link asks (`linkAskFor`).
+          body: linkBody.extend({ typed: linkAnswer.optional() }),
         },
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
@@ -1120,6 +1121,22 @@ export const lti = () =>
           });
           if ('refused' in opened) return linkRefused(ctx, opened.refused, link);
           return linkOpened(ctx, opened, token, link.state);
+        }
+      ),
+
+      // "This isn't me" on the link screen: the link ends as on a final refusal.
+      ltiLinkCancel: createAuthEndpoint(
+        LTI_LINK_CANCEL_PATH,
+        { method: 'POST', body: linkBody },
+        async ctx => {
+          ctx.setHeader('cache-control', 'no-store');
+          const viewing = await refuseViewingAs(ctx, ctx.body.state);
+          if (viewing) return viewing;
+          const link = await linkRequest(ctx, ctx.body.state);
+          if (!link) return linkRefused(ctx, 'expired', null);
+          await ltiLink.endLink(link.stateId, link.nonce);
+          setLinkCookie(ctx, null);
+          return ctx.json({ cancelled: true as const });
         }
       ),
 

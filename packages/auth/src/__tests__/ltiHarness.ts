@@ -512,7 +512,7 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
   }
 
   /** The LMS email of each jar's last `launch`. */
-  const launchEmails = new WeakMap<Jar, string>();
+  const launchEmails = new WeakMap<Jar, { email: string }>();
 
   /**
    * `postJson` as a learner who types the LMS login's email whenever the link
@@ -532,7 +532,7 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
 
   /** A whole launch; answers the last response (the launch's, or continue's redirect). */
   async function launch(jar: Jar, install: FakeInstall, o: LaunchOptions = {}) {
-    launchEmails.set(jar, o.email ?? 'ada@lms.example');
+    launchEmails.set(jar, { email: o.email ?? 'ada@lms.example' });
     const { state, nonce, location } = await login(jar, install);
     expect(location).not.toBeNull();
     const launched = await post(jar, state, await idToken(install, nonce, o));
