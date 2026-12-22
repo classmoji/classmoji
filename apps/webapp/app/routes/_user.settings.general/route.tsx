@@ -7,7 +7,7 @@ import { IconId } from '@tabler/icons-react';
 import useStore from '~/store';
 import { TextLink } from '~/components';
 import { useCallout, Button as AppButton } from '@classmoji/ui-components';
-import { auth, isViewingAsAnotherUser, requireAuth } from '@classmoji/auth/server';
+import { auth, isSessionOpen, isViewingAsAnotherUser, requireAuth } from '@classmoji/auth/server';
 import { authClient } from '@classmoji/auth/client';
 import getPrisma from '@classmoji/database';
 import { equalsIgnoringCase } from '@classmoji/database/text-match';
@@ -25,6 +25,7 @@ import type { Route } from './+types/route';
 
 const MIN_PASSWORD_LENGTH = 8;
 
+const SESSION_ENDED_MESSAGE = 'Your session has ended. Sign in again and retry.';
 const EMAIL_IN_USE_MESSAGE = 'This email is already in use by another account.';
 
 /**
@@ -118,6 +119,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
   }
 
   if (body.intent === 'change-email') {
+    if (!(await isSessionOpen(request, userId))) return { error: SESSION_ENDED_MESSAGE };
     if (await heldByAnotherAccount(email, userId)) return { error: EMAIL_IN_USE_MESSAGE };
     const code = typeof body.code === 'string' ? body.code.trim() : '';
     if (!(await consumeEmailVerificationCode(email, code))) {

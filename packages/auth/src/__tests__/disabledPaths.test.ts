@@ -677,3 +677,20 @@ describe('sign-in rate limits', () => {
     }
   });
 });
+
+describe('the session cookie cache', () => {
+  const version = auth.options.session!.cookieCache!.version as unknown as (
+    session: unknown,
+    user: { emailVerified: boolean }
+  ) => string;
+
+  it('serves a verified account, and matches the caches written before versions were set', () => {
+    expect(version({}, { emailVerified: true })).toBe('1');
+  });
+
+  it('never matches for an account whose address is not verified', () => {
+    const written = version({}, { emailVerified: false });
+    expect(written).not.toBe('1');
+    expect(version({}, { emailVerified: false })).not.toBe(written);
+  });
+});

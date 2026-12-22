@@ -92,6 +92,7 @@ const ACTIONS: Record<string, Entry> = {
   '_user.settings.notifications#*': 'exempt:own notification preferences',
   'registration#send-code': OWN_ACCOUNT,
   'registration#verify-code': OWN_ACCOUNT,
+  'registration#set-name': OWN_ACCOUNT,
   // The account's own fields; the classroom memberships its invites hold are
   // recorded by the invite claim.
   'registration#*': 'service:classroomInvite.claimPendingInvites',
