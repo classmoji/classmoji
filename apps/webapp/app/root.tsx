@@ -144,7 +144,7 @@ const accountSetupRedirect = (user: AppUser, url: URL): string | null => {
   if (url.pathname === '/') return null;
   const params = new URLSearchParams();
   const next = `${url.pathname}${url.search}`;
-  if (!user.email || !user.emailVerified) {
+  if (!user.email || !user.emailVerified || !user.name?.trim()) {
     if (isUnder(url.pathname, EMAIL_STEP_PATHS)) return null;
     // A roster invite link lands on the picker with a signed invite token;
     // hand it to registration or the address is never prefilled (#343).

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { EditorView } from 'prosemirror-view';
+import { COPY_BUTTON_CLASS, COPY_TOGGLE_CLASS } from '@classmoji/page-schema';
 
 import type { CommentsBridge } from './commentsBridge.ts';
 import {
@@ -13,6 +14,7 @@ import {
 import { occurrenceAt, quoteForSelection } from './quoteAnchor.ts';
 import { QUOTE_MAX, type NewThreadDraft } from './types.ts';
 import { buildScrollMessage } from '../../routes/$classroomSlug/embedBridge.ts';
+import { TERM_CLASS, TERM_DEFINED_ATTR } from '../lexicon/termRender.ts';
 
 import './comments.css';
 
@@ -23,7 +25,8 @@ import './comments.css';
  * document without touching it:
  *
  * - "Comment" under a text selection that stays inside one block;
- * - a small comment button beside the hovered block (a block-level thread);
+ * - a small comment button beside the block under the mouse, or the block a
+ *   touch or a pen tapped (a block-level thread);
  * - a flash over a block the panel asked to show.
  *
  * Clicks on the plugin's bubbles and highlights are caught here too
@@ -57,6 +60,26 @@ interface CommentsHostProps {
 }
 
 const BLOCK_OUTER = '.bn-block-outer[data-id]';
+/**
+ * What a tap is for already: no block comment button after one. Besides
+ * links and controls: a video or audio player, a callout's emoji (the
+ * editor's emoji picker), a lexicon term (opens its card) and a comment
+ * highlight (opens its thread in the reader; in the editor a tap there
+ * places the caret, and draws no button either, as on any other highlight's
+ * text, to keep one rule for both).
+ */
+const TAP_CONTROLS =
+  'a[href], button, input, select, textarea, label, summary, video, audio, .callout-emoji, ' +
+  `[role="button"], [role="checkbox"], [data-comment-thread], .${TERM_CLASS}[${TERM_DEFINED_ATTR}]`;
+/**
+ * A control in a block's own top-right corner (a code block's Copy), where
+ * the button goes in the corner layout: a tap there shows no button, so the
+ * next tap meant for the control reaches it. A reader still comments on the
+ * block by selecting its text.
+ */
+const CORNER_CONTROLS = `:scope > .bn-block > .bn-block-content :is(.${COPY_BUTTON_CLASS}, .${COPY_TOGGLE_CLASS})`;
+/** How long after a tap shows the button a scroll leaves it (the editor's focus scroll). */
+const TAP_SCROLL_GRACE_MS = 400;
 
 interface SelectionTarget {
   draft: NewThreadDraft;
@@ -69,6 +92,8 @@ interface HoverTarget {
   blockId: string;
   top: number;
   left: number;
+  /** Shown by a tap (it stays until the next tap or a scroll), not by a mouse. */
+  tapped: boolean;
 }
 
 interface Flash {
@@ -272,48 +297,168 @@ export function CommentsHost({
   // the block's top-right corner (phones, full-width pages): see `relayout`.
   const outsideRef = useRef(false);
 
-  // The block under the pointer, for its comment button.
+  // The block under a mouse, or the block a touch or a pen tapped, for its
+  // comment button.
   const [hover, setHover] = useState<HoverTarget | null>(null);
-  useEffect(() => {
-    if (!container || !canWrite) {
-      setHover(null);
-      return;
-    }
-    const onMove = (event: MouseEvent) => {
-      const target = event.target as Element | null;
-      if (target?.closest?.('.pg-comment-block-button')) return;
-      const outer = target?.closest?.(BLOCK_OUTER) as HTMLElement | null;
-      if (!outer || !container.contains(outer)) return;
-      const blockId = outer.dataset.id;
+  // When a tap last showed the button (`TAP_SCROLL_GRACE_MS`).
+  const tappedAt = useRef(0);
+  // Where a block's button goes, from where the block is now. Null: no such
+  // block on the page, or one with a bubble, which is its button already.
+  const placeFor = useCallback(
+    (outer: HTMLElement | null): { top: number; left: number } | null => {
+      if (!container || !outer || !outer.isConnected || !container.contains(outer)) return null;
+      if (outer.classList.contains('pg-comment-block')) return null;
       const block = outer.querySelector(':scope > .bn-block') as HTMLElement | null;
       // A toggle block's content sits in its frame (BlockNote's toggle frame).
       const content = block?.querySelector(
         ':scope > .bn-block-content, :scope > .bn-toggle-frame > .bn-toggle-slot > .bn-block-content'
       ) as HTMLElement | null;
-      if (!blockId || !block || !content) return;
-      // A block with a bubble already has its button (the bubble).
-      if (outer.classList.contains('pg-comment-block')) {
-        setHover(null);
-        return;
-      }
+      if (!block || !content) return null;
       const box = (anchorRef.current ?? container).getBoundingClientRect();
       const top = content.getBoundingClientRect().top - box.top;
       const right = block.getBoundingClientRect().right - box.left;
-      const left = outsideRef.current ? right + 10 : right - INSIDE_BUTTON;
+      return { top, left: outsideRef.current ? right + 10 : right - INSIDE_BUTTON };
+    },
+    [container]
+  );
+  const outerFor = useCallback(
+    (blockId: string) =>
+      (container?.querySelector(`.bn-block-outer[data-id="${CSS.escape(blockId)}"]`) ??
+        null) as HTMLElement | null,
+    [container]
+  );
+  useEffect(() => {
+    if (!container || !canWrite) {
+      setHover(null);
+      return;
+    }
+    const showFor = (target: Element | null, tapped: boolean) => {
+      if (target?.closest?.('.pg-comment-block-button')) return;
+      const outer = target?.closest?.(BLOCK_OUTER) as HTMLElement | null;
+      if (!outer || !container.contains(outer)) return;
+      const blockId = outer.dataset.id;
+      if (!blockId || !outer.querySelector(':scope > .bn-block')) return;
+      const place = placeFor(outer);
+      if (!place || (tapped && !outsideRef.current && outer.querySelector(CORNER_CONTROLS))) {
+        setHover(null);
+        return;
+      }
       setHover(previous =>
-        previous && previous.blockId === blockId && previous.top === top && previous.left === left
+        previous &&
+        previous.blockId === blockId &&
+        previous.top === place.top &&
+        previous.left === place.left &&
+        previous.tapped === tapped
           ? previous
-          : { blockId, top, left }
+          : { blockId, ...place, tapped }
       );
+      if (tapped) tappedAt.current = performance.now();
     };
-    const onLeave = () => setHover(null);
-    container.addEventListener('mousemove', onMove);
-    container.addEventListener('mouseleave', onLeave);
+    // A mouse only. A tap on iOS sends a mousemove before its click, and
+    // Safari drops the click when that mousemove changes the page: a link
+    // would take two taps, the first only showing this button.
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') showFor(event.target as Element | null, false);
+    };
+    // A touch or a pen has no hover: a tap on a block shows its button once
+    // the tap's click has been handled, so it never stands in for the click.
+    // A tap on a link or a control does what it is for, and a tap there or
+    // off every block hides the button.
+    // The last pointer down (cleared when a scroll or a long press cancels
+    // it), else the click's own pointer type: iOS Safari reports a tap's
+    // click as "mouse", so the click's own type cannot be trusted first.
+    let lastPointer = '';
+    const onDown = (event: PointerEvent) => {
+      lastPointer = event.pointerType;
+    };
+    const onCancel = () => {
+      lastPointer = '';
+    };
+    const onTap = (event: MouseEvent) => {
+      const own = 'pointerType' in event ? (event as PointerEvent).pointerType : '';
+      const pointer = lastPointer || own;
+      lastPointer = '';
+      if (pointer !== 'touch' && pointer !== 'pen') return;
+      const target = event.target as Element | null;
+      if (target?.closest?.('.pg-comment-block-button')) return;
+      if (target?.closest?.(TAP_CONTROLS) || !target?.closest?.(BLOCK_OUTER)) {
+        setHover(null);
+        return;
+      }
+      showFor(target, true);
+    };
+    // The mouse leaving, not a tap's own boundary events (a touch pointer
+    // leaves as it lifts, and a browser may put its mouse back after a tap).
+    const onLeave = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') setHover(null);
+    };
+    container.addEventListener('pointermove', onMove);
+    container.addEventListener('pointerdown', onDown);
+    container.addEventListener('pointercancel', onCancel);
+    // In the capture phase: a control that stops its click (a section's
+    // check box) still hides the button.
+    container.addEventListener('click', onTap, true);
+    container.addEventListener('pointerleave', onLeave);
     return () => {
-      container.removeEventListener('mousemove', onMove);
-      container.removeEventListener('mouseleave', onLeave);
+      container.removeEventListener('pointermove', onMove);
+      container.removeEventListener('pointerdown', onDown);
+      container.removeEventListener('pointercancel', onCancel);
+      container.removeEventListener('click', onTap, true);
+      container.removeEventListener('pointerleave', onLeave);
     };
-  }, [container, canWrite]);
+  }, [container, canWrite, placeFor]);
+
+  // The shown button follows its block: placed again when the block or the
+  // document's blocks change size (a block above growing moves it; the host
+  // itself may not grow, having a minimum height), and gone with the block or
+  // once the block gets a bubble (a thread arriving), which is its button.
+  const hoverBlockId = hover?.blockId ?? null;
+  useEffect(() => {
+    if (!container || !hoverBlockId) return;
+    const outer = outerFor(hoverBlockId);
+    if (!outer) {
+      setHover(null);
+      return;
+    }
+    const replace = () => {
+      const place = placeFor(outerFor(hoverBlockId));
+      setHover(previous => {
+        if (!previous || previous.blockId !== hoverBlockId) return previous;
+        if (!place) return null;
+        return previous.top === place.top && previous.left === place.left
+          ? previous
+          : { ...previous, ...place };
+      });
+    };
+    const resize = new ResizeObserver(replace);
+    resize.observe(container);
+    const blocks = container.querySelector('.bn-editor > .bn-block-group');
+    if (blocks) resize.observe(blocks);
+    resize.observe(outer);
+    const bubble = new MutationObserver(replace);
+    bubble.observe(outer, { attributes: true, attributeFilter: ['class'] });
+    return () => {
+      resize.disconnect();
+      bubble.disconnect();
+    };
+  }, [container, hoverBlockId, outerFor, placeFor]);
+
+  // A tap-shown button goes when the page scrolls (the window or any scrolling
+  // box: scroll events do not bubble, so in the capture phase). The button is
+  // placed in the page and scrolls with it, so it would stay right; hiding it
+  // is a choice, as a reader who scrolls on has moved past it. Not for a
+  // short moment after the tap (the editor scrolls its caret into view on
+  // focus). A mouse's button stays as it is.
+  const tapShown = hover?.tapped ?? false;
+  useEffect(() => {
+    if (!tapShown) return;
+    const onScroll = () => {
+      if (performance.now() - tappedAt.current < TAP_SCROLL_GRACE_MS) return;
+      setHover(previous => (previous?.tapped ? null : previous));
+    };
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => window.removeEventListener('scroll', onScroll, { capture: true });
+  }, [tapShown]);
 
   // The panel asks: show this block.
   const [flash, setFlash] = useState<Flash | null>(null);

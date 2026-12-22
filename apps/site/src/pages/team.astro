@@ -6,8 +6,12 @@ import { Image } from 'astro:assets';
 import { GithubMark } from '../components/how-it-works/components/demo-kit/GithubMark';
 import brigidPhoto from '../assets/team/brigid-odonnell.jpg';
 import ericPhoto from '../assets/team/eric-lu.jpg';
+import elliePhoto from '../assets/team/ellie-huang.png';
 import joycePhoto from '../assets/team/joyce-zou.jpg';
 import joyPhoto from '../assets/team/joy-maina.jpg';
+import katePhoto from '../assets/team/kate-salesin.jpg';
+import kensingtonPhoto from '../assets/team/kensington-tekrony.png';
+import luisPhoto from '../assets/team/luis-aguero.png';
 import timPhoto from '../assets/team/tim-tregubov.jpg';
 import moizPhoto from '../assets/team/muhammad-moiz.png';
 import papePhoto from '../assets/team/pape-sow-traore.png';
@@ -40,15 +44,19 @@ type Member = {
 const active: Member[] = [
   { name: 'Tim Tregubov', github: 'timofei7', role: 'Faculty, Developer', years: '2022-present', emoji: '😅', photo: timPhoto },
   { name: 'Pape Sow Traoré', github: 'pape98', role: 'Staff, Developer', years: '2022-present', emoji: '👋🏾', photo: papePhoto },
-  { name: 'Sophie Park', github: 'sophp516', role: 'Developer', years: '2026-present', emoji: '💀', photo: sophiePhoto },
-  { name: 'Joyce Zou', github: 'floodywaves', role: 'Developer', years: '2026-present', emoji: '🥚', photo: joycePhoto },
   { name: 'Muhammad Moiz', github: 'MuhammadMoiz20', role: 'Developer', years: '2026-present', emoji: '🔥', photo: moizPhoto },
-  { name: 'Joy Maina', github: 'Joywambui-maina', role: 'Developer', years: '2026-present', emoji: '🥰', photo: joyPhoto },
+  { name: 'Kate Salesin', github: 'ksalesin', role: 'Faculty, Developer', years: '2026-present', photo: katePhoto },
+  { name: 'Ellie Huang', github: 'elliejhuang', role: 'Product Manager', years: '2026-present', photo: elliePhoto },
+  { name: 'Kensington TeKrony', github: 'kjtekrony', role: 'Designer', years: '2026-present', photo: kensingtonPhoto },
+  { name: 'Luis Aguero', github: 'luisagd', role: 'Developer', years: '2026-present', photo: luisPhoto },
 ];
 
 // People who are no longer on the project. The section hides itself while this
 // is empty, so the page reads correctly before anyone is listed.
 const past: Member[] = [
+  { name: 'Sophie Park', github: 'sophp516', role: 'Developer', years: '2026', emoji: '💀', photo: sophiePhoto },
+  { name: 'Joyce Zou', github: 'floodywaves', role: 'Developer', years: '2026', emoji: '🥚', photo: joycePhoto },
+  { name: 'Joy Maina', github: 'Joywambui-maina', role: 'Developer', years: '2026', emoji: '🥰', photo: joyPhoto },
   { name: "Brigid O'Donnell", role: 'Product Manager', years: '2026', photo: brigidPhoto },
   { name: 'Rahee Sikder', github: 'prahee', role: 'Designer, Developer', years: '2026', photo: raheePhoto },
   { name: 'Yaying Yu', role: 'Designer', years: '2026', emoji: '☃️', photo: yayingPhoto },
@@ -96,7 +104,7 @@ const handleLink =
           <h2 id="active-team-heading" class="text-[1.25rem] font-bold tracking-tight text-ink-0">Active team</h2>
           <span class="text-[0.875rem] text-ink-3">{active.length} people</span>
         </div>
-        <ul class="mt-10 grid grid-cols-2 gap-x-6 gap-y-12 sm:grid-cols-3 lg:grid-cols-5">
+        <ul class="mt-10 grid grid-cols-2 gap-x-6 gap-y-12 sm:grid-cols-3 lg:grid-cols-6">
           {
             active.map(member => (
               <li class="flex flex-col items-center text-center">

@@ -104,6 +104,7 @@ const EXPECTED_RULES: ReadonlyArray<
   },
   { name: 'send-code-type', only: ['/email-otp/send-verification-otp'] },
   { name: 'sign-up-plain-text', only: ['/sign-up/email'] },
+  { name: 'address-proof', only: ['/email-otp/verify-email', '/email-otp/reset-password'] },
   // The three endpoints that can issue a code. A saved authorization is
   // resumed by oauth-provider dispatching /oauth2/authorize, which runs the
   // hook with that path.
