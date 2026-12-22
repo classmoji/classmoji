@@ -17,7 +17,11 @@
  *   - sign-in and sign-up name this screen as `callbackURL`;
  *   - the create path: sign-up → send → one verify that answers where to go;
  *     "Use a different address" shows the sign-up form again, and "I already
- *     have an account" the sign-in options.
+ *     have an account" the sign-in options;
+ *   - whose LMS login it is, when the loader says to ask: both accounts and
+ *     the name to type on "Link these accounts?", posted with the confirm on
+ *     the sign-in path and before the sign-up on the create path; nothing of
+ *     it when there is nothing to ask.
  * Join screen: each choice posts once and follows the answer's path.
  * Bind screen: a class offering both modes asks, and posts the one picked.
  * The endpoints' own checks are tested in packages/auth.
@@ -93,11 +97,13 @@ const linkData = (over: Record<string, unknown> = {}) => ({
   classroomName: 'Web Dev',
   lmsName: 'Ada Lovelace',
   lmsEmail: 'ada@school.edu',
+  typeToLink: null,
   signedIn: true,
   account: {
     masked: 'ada-gh',
     maskedAddress: 'a***@example.com',
     staffSee: 'your name, your Classmoji address and your git username',
+    name: null,
   },
   refusalMessage: null,
   member: false,
@@ -551,6 +557,118 @@ describe('link screen', () => {
     await click(button('Link and open the class'));
     expect(posted(2)).toEqual({ path: '/api/auth/lti/link/confirm', body: { state: STATE } });
     expect(assign).toHaveBeenCalledWith('/student/web-dev');
+  });
+
+  describe('when the link asks whose LMS login it is', () => {
+    const asks = {
+      typeToLink: 'Mallory Reed',
+      lmsName: 'Mallory Reed',
+      lmsEmail: 'mal@school.edu',
+    };
+    const typed = () => container.querySelector<HTMLInputElement>('#link-lms-name');
+
+    it('sign-in path: the confirm shows both accounts, and posts the name typed', async () => {
+      mocks.loaderData = linkData({ ...asks, codeSent: true });
+      await render(LinkScreen);
+      expect(typed()).toBeNull();
+      await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
+      fetchMock.mockReturnValueOnce(answer({ verified: true }));
+      // The loader gives the account's name once the code was checked.
+      mocks.revalidate.mockImplementationOnce(async () => {
+        mocks.loaderData = linkData({
+          ...asks,
+          verified: true,
+          account: { ...linkData().account, name: 'Sara Lee' },
+        });
+      });
+      await click(button('Continue'));
+      expect(mocks.revalidate).toHaveBeenCalledTimes(1);
+
+      expect(container.querySelector('h1')?.textContent).toBe('Link these accounts?');
+      expect(container.querySelector('[role=note]')?.textContent).toBe(
+        'This Canvas login belongs to Mallory Reed'
+      );
+      expect([...container.querySelectorAll('dl > div')].map(row => row.textContent)).toEqual([
+        'CanvasMallory Reed, mal@school.edu',
+        'Your Classmoji accountSara Lee, a***@example.com',
+      ]);
+      expect(container.querySelector('label[for=link-lms-name]')?.textContent).toBe(
+        'Type Mallory Reed to link them.'
+      );
+      expect(container.textContent).toContain(
+        'If this isn’t you, stop here and open the class from your own Canvas.'
+      );
+      expect(button('Link and open the class').disabled).toBe(true);
+
+      await type(typed()!, 'Sara Lee');
+      fetchMock.mockReturnValueOnce(
+        answer({ refused: 'wrong_name', message: "That doesn't match.", final: false })
+      );
+      await click(button('Link and open the class'));
+      expect(posted(1)).toEqual({
+        path: '/api/auth/lti/link/confirm',
+        body: { state: STATE, lmsName: 'Sara Lee' },
+      });
+      expect(container.querySelector('[role=alert]')?.textContent).toBe("That doesn't match.");
+      expect(typed()!.value).toBe('Sara Lee');
+
+      await type(typed()!, 'mallory reed');
+      fetchMock.mockReturnValueOnce(answer({ redirect: '/student/web-dev' }));
+      await click(button('Link and open the class'));
+      expect(posted(2).body).toEqual({ state: STATE, lmsName: 'mallory reed' });
+      expect(assign).toHaveBeenCalledWith('/student/web-dev');
+    });
+
+    it('create path: the name first, then the sign-up; a refused name signs up no one', async () => {
+      mocks.loaderData = linkData({ ...asks, signedIn: false, account: null });
+      await render(LinkScreen);
+      await click(button('Create a Classmoji account'));
+      await type(container.querySelector<HTMLInputElement>('#link-name')!, 'Sara Lee');
+      await type(container.querySelector<HTMLInputElement>('#link-new-email')!, 'sara@example.com');
+      await type(container.querySelector<HTMLInputElement>('#link-new-password')!, 'pw-12345678');
+      await click(button('Create account'));
+      // Nothing posted yet: both accounts, as just entered.
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect([...container.querySelectorAll('dl > div')].map(row => row.textContent)).toEqual([
+        'CanvasMallory Reed, mal@school.edu',
+        'Your Classmoji accountSara Lee, sara@example.com',
+      ]);
+
+      await type(typed()!, 'Sara Lee');
+      fetchMock.mockReturnValueOnce(
+        answer({ refused: 'wrong_name', message: "That doesn't match.", final: false })
+      );
+      await click(button('Create account'));
+      expect(posted(0)).toEqual({
+        path: '/api/auth/lti/link/name',
+        body: { state: STATE, email: 'sara@example.com', lmsName: 'Sara Lee' },
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      await type(typed()!, 'Mallory Reed');
+      fetchMock.mockReturnValueOnce(answer({ confirmed: true }));
+      fetchMock.mockReturnValueOnce(answer({ token: null }));
+      await click(button('Create account'));
+      expect(posted(1).path).toBe('/api/auth/lti/link/name');
+      expect(posted(2).path).toBe('/api/auth/sign-up/email');
+      expect(mocks.revalidate).toHaveBeenCalledTimes(1);
+    });
+
+    it('Cancel posts nothing', async () => {
+      mocks.loaderData = linkData({ ...asks, codeSent: true, verified: true });
+      await render(LinkScreen);
+      await click(button('Cancel'));
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(container.textContent).toContain('Not linked');
+    });
+
+    it('nothing to ask: the confirm as it is, with no name to type', async () => {
+      mocks.loaderData = linkData({ codeSent: true, verified: true });
+      await render(LinkScreen);
+      expect(typed()).toBeNull();
+      expect(container.querySelector('[role=note]')).toBeNull();
+      expect(container.textContent).toContain('Ada Lovelace (ada@school.edu)');
+    });
   });
 
   it('a member is not told what staff will see', async () => {

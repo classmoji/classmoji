@@ -106,7 +106,8 @@ import {
   type WithGitAccounts,
 } from '@classmoji/utils';
 import { findClassroomGitProvider } from './classroomGitProvider.ts';
-import { lockCourseRoster as lockRoster } from './ltiLocks.ts';
+import { freeUnmatchedKeyInTx } from './ltiBlock.service.ts';
+import { lockClassroomUserKey, lockCourseRoster as lockRoster } from './ltiLocks.ts';
 import { maskAddress } from './ltiMask.ts';
 import { readMemberships, type RosterEntry } from './ltiNrps.ts';
 import { ltiUserKey, platformStamp } from './lti.service.ts';
@@ -1367,12 +1368,16 @@ export type MatchChange =
  * the classroom (a conflict's candidate or any other), or undo staff's match
  * (a confirmed one, or one a conflict set aside). A launch's match is not
  * changed here (undo the LMS link instead). Refused (`self`), before any other
- * check of the student, when the caller is the student staff's match names
- * before (a held conflict's: the one it set aside) or after: a person never
- * matches their own account, whatever other role they hold. The audit row
+ * check of the change, when the row names the caller (the student staff's
+ * match names, the one it proposes, any of a conflict's candidates) or the
+ * change picks them, whatever other role they hold. A row that names no one
+ * is anyone's on the teaching team to match. A key a removal blocked for the
+ * student the row named is freed when the row names them no more
+ * (`freeUnmatchedKeyInTx`). The audit row
  * names the student after, else before. The row's column targets follow at
  * once (made, and queued, or deleted); the scores already sent stay in the
- * LMS. Audited for `actor` (`LTI_ROSTER` UPDATE on the student, ids only).
+ * LMS. Audited for `actor` (`LTI_ROSTER` UPDATE on the student, ids only, and
+ * `key_blocks_cleared` when it freed one).
  */
 export async function matchRosterMember(
   {
@@ -1393,9 +1398,18 @@ export async function matchRosterMember(
 ) {
   const outcome = await db.$transaction(async (tx: Tx) => {
     const first = await memberInClassroom(tx, memberId, classroomId);
+    // The key's lock, then the roster's: the order a removal and an undo take.
+    await lockClassroomUserKey(tx, classroomId, first.user_key);
     await lockRoster(tx, first.course_link_id);
     const row = await memberInClassroom(tx, memberId, classroomId);
     if (row.match === 'launch') return refuse('launch_match');
+    if (
+      callerId === row.matched_user_id ||
+      callerId === row.proposed_user_id ||
+      row.candidate_user_ids.includes(callerId)
+    ) {
+      return refuse('self');
+    }
     const userId =
       change.kind === 'unmatch'
         ? null
@@ -1409,7 +1423,7 @@ export async function matchRosterMember(
     // conflict set aside (its one candidate, kept with staff's confirmation).
     const held = row.match === 'conflict' && !!row.confirmed_at;
     const before = held ? (row.candidate_user_ids[0] ?? null) : row.matched_user_id;
-    if (callerId === before || callerId === userId) return refuse('self');
+    if (callerId === userId) return refuse('self');
     if (userId) {
       const student = await tx.classroomMembership.findFirst({
         where: { classroom_id: classroomId, user_id: userId, role: 'STUDENT' },
@@ -1469,6 +1483,7 @@ export async function matchRosterMember(
         before,
         userId,
         pairs: [] as GradePair[],
+        freed: 0,
       };
     }
     await tx.ltiRosterMember.update({
@@ -1494,6 +1509,10 @@ export async function matchRosterMember(
             confirmed_at: null,
           },
     });
+    const freed =
+      before && before !== userId
+        ? await freeUnmatchedKeyInTx(tx, { classroomId, userId: before, userKey: row.user_key })
+        : 0;
     const targets = await syncColumnTargets(tx, row.course_link_id);
     return {
       changed: true as const,
@@ -1501,6 +1520,7 @@ export async function matchRosterMember(
       before,
       userId,
       pairs: targets.pairs,
+      freed,
     };
   });
   if (!outcome.changed) return { changed: false, audit: { written: 0, missed: 0 } };
@@ -1518,6 +1538,7 @@ export async function matchRosterMember(
       ...(outcome.before && outcome.before !== outcome.userId
         ? { previous_user_id: outcome.before }
         : {}),
+      ...(outcome.freed > 0 ? { key_blocks_cleared: outcome.freed } : {}),
     },
   });
   return { changed: true, audit };

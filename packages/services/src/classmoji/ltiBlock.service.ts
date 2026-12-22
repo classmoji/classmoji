@@ -3,9 +3,14 @@
  * classroom (`lti_launch_blocks`). Every staff removal of a student, in any
  * classroom, writes it in the removal request itself, before the request
  * starts the `remove_user_from_organization` run: one row for the user and one
- * per LMS user key the user pairs with in that classroom
- * (`lti_classroom_identities`), each written for that user. The write ends the
- * user's launch sessions in that classroom.
+ * per LMS user key linked to the user in that classroom (`linkedKeys`: the
+ * keys they pair with, and the keys staff matched to them on an LMS course's
+ * roster), each written for that user. The write ends the user's launch
+ * sessions in that classroom.
+ *
+ * It blocks a person's Classmoji account and those LMS logins, not the person:
+ * someone still in the LMS course whose login was never linked here may join
+ * with another account.
  *
  * A row takes effect once the user it was written for holds no staff row in
  * that classroom (any role but STUDENT, an invite not yet accepted included):
@@ -23,7 +28,8 @@
  * re-creates a membership a removal is deleting.
  *
  * An undo of an LMS link (`ltiPairing`) deletes the key rows written for the
- * user it unlinks, so the key's next account is not blocked for them; that is
+ * user it unlinks (and whose roster matches it clears), so each key's next
+ * account is not blocked for them; that is
  * not a lift, since the user's own row stays.
  *
  * Only the classroom's OWNER lifts a block: "Removed students" on the Students
@@ -104,23 +110,99 @@ export async function studentRemovalKind(
   return 'student';
 }
 
-/** The LMS user keys the user pairs with in the classroom, sorted (the lock order). */
-const pairedKeys = async (tx: Tx, classroomId: string, userId: string) => {
-  const rows = await tx.ltiClassroomIdentity.findMany({
-    where: { classroom_id: classroomId, user_id: userId },
-    select: { user_key: true },
-  });
-  return [...new Set(rows.map(row => row.user_key))].sort();
+/**
+ * A roster row staff matched to this user: `confirmed`, or their match a later
+ * conflict set aside (`confirmed_at` kept, the user its candidate), as the
+ * course sync leaves it once the user is no longer a student.
+ */
+export const staffMatchOf = (userId: string): Prisma.LtiRosterMemberWhereInput => ({
+  OR: [
+    { match: 'confirmed', matched_user_id: userId },
+    { match: 'conflict', confirmed_at: { not: null }, candidate_user_ids: { has: userId } },
+  ],
+});
+
+/**
+ * The LMS user keys linked to the user in the classroom, sorted (the lock
+ * order): the ones they pair with, and the ones staff matched to them on the
+ * roster of an LMS course of this classroom (`staffMatchOf`; never a proposal,
+ * a plain conflict or an unmatched row, which nobody has said is them). Left
+ * out: a matched key that is someone else's (it pairs with them here, or is
+ * linked to their account), and a match set aside for a user who pairs with
+ * another key here (their own launch says that match was not them).
+ */
+const linkedKeys = async (tx: Tx, classroomId: string, userId: string) => {
+  const paired = (
+    await tx.ltiClassroomIdentity.findMany({
+      where: { classroom_id: classroomId, user_id: userId },
+      select: { user_key: true },
+    })
+  ).map(row => row.user_key);
+  const matched = (
+    await tx.ltiRosterMember.findMany({
+      where: { ...staffMatchOf(userId), course_link: { classroom_id: classroomId } },
+      select: { user_key: true, match: true },
+    })
+  )
+    .filter(row => row.match === 'confirmed' || paired.length === 0)
+    .map(row => row.user_key);
+  if (matched.length === 0) return [...new Set(paired)].sort();
+  const [pairings, accounts] = await Promise.all([
+    tx.ltiClassroomIdentity.findMany({
+      where: {
+        classroom_id: classroomId,
+        user_key: { in: matched },
+        user_id: { not: null },
+        NOT: { user_id: userId },
+      },
+      select: { user_key: true },
+    }),
+    tx.account.findMany({
+      where: {
+        provider_id: 'lti-linked',
+        account_id: { in: matched },
+        user_id: { not: userId },
+      },
+      select: { account_id: true },
+    }),
+  ]);
+  const theirs = new Set([
+    ...pairings.map(row => row.user_key),
+    ...accounts.map(row => row.account_id),
+  ]);
+  return [...new Set([...paired, ...matched.filter(key => !theirs.has(key))])].sort();
 };
 
 /**
+ * Staff changed who a roster row is, so its key is no longer blocked for the
+ * student it named before: deletes the key's block row written for them, and
+ * no one else's. Not while the key pairs with them here (their own launch says
+ * it is theirs). The caller holds the key's lock. Returns how many rows went.
+ */
+export async function freeUnmatchedKeyInTx(
+  tx: Tx,
+  { classroomId, userId, userKey }: { classroomId: string; userId: string; userKey: string }
+): Promise<number> {
+  const paired = await tx.ltiClassroomIdentity.count({
+    where: { classroom_id: classroomId, user_id: userId, user_key: userKey },
+  });
+  if (paired > 0) return 0;
+  const { count } = await tx.ltiLaunchBlock.deleteMany({
+    where: { classroom_id: classroomId, user_key: userKey, written_for: userId },
+  });
+  return count;
+}
+
+/**
  * Writes the block for a student's removal: one row for the user and one per
- * key the user pairs with in the classroom, each `written_for` the user. Takes
+ * key linked to the user in the classroom (`linkedKeys`), each `written_for`
+ * the user. Takes
  * the user's lock first, then reads the keys and takes each key's lock, in
- * the transaction `db` is (or a new one). A row that exists already (for the
- * user, or for the key) is not written again. Ends the user's launch sessions
- * in the classroom. Returns how many rows it wrote, how many keys the user
- * pairs with there, and whether the user is on the teaching team (`staff`:
+ * the transaction `db` is (or a new one). A row already written for this user
+ * is not written again; a key blocked for someone else too gets this user's
+ * own row, so letting one of them back in frees nothing of the other's. Ends the user's launch sessions
+ * in the classroom. Returns how many rows it wrote, how many keys are linked
+ * to the user there, and whether the user is on the teaching team (`staff`:
  * the rows wait on their staff role, `isBlocked`). Throws
  * `StudentRemovalRefusal`, writing nothing, for the OWNER's student view.
  */
@@ -139,14 +221,14 @@ export async function writeBlockForRemoval(
     if (kind === 'test_student') throw new StudentRemovalRefusal(kind);
     // Read after the user's lock: a launch pairing a new key with this user
     // holds that lock while it writes the pairing.
-    const keys = await pairedKeys(tx, classroomId, userId);
-    for (const key of keys) await lockClassroomUserKey(tx, classroomId, key);
+    const found = await linkedKeys(tx, classroomId, userId);
+    for (const key of found) await lockClassroomUserKey(tx, classroomId, key);
+    // Again under their locks: staff may have corrected a match meanwhile.
+    const linked = new Set(await linkedKeys(tx, classroomId, userId));
+    const keys = found.filter(key => linked.has(key));
 
     const existing = await tx.ltiLaunchBlock.findMany({
-      where: {
-        classroom_id: classroomId,
-        OR: [{ user_id: userId }, ...(keys.length > 0 ? [{ user_key: { in: keys } }] : [])],
-      },
+      where: { classroom_id: classroomId, written_for: userId },
       select: { user_id: true, user_key: true },
     });
     const blockedKeys = new Set(existing.map(row => row.user_key).filter(Boolean));

@@ -93,6 +93,21 @@ const EXPECTED_RULES: ReadonlyArray<
       '/lti/link/code/send',
       '/lti/link/code/verify',
       '/lti/link/confirm',
+      '/lti/link/name',
+      '/lti/join',
+    ],
+  },
+  // The endpoints that open a session from an LMS launch take no authorization query.
+  {
+    name: 'lti-no-app-connection',
+    only: [
+      '/lti/continue',
+      '/lti/continue-as',
+      '/lti/bind',
+      '/lti/link/code/send',
+      '/lti/link/code/verify',
+      '/lti/link/confirm',
+      '/lti/link/name',
       '/lti/join',
     ],
   },
@@ -106,6 +121,7 @@ const EXPECTED_RULES: ReadonlyArray<
   { name: 'register-open', only: ['/oauth2/register'] },
   { name: 'authorize-no-dpop', only: ['/oauth2/authorize'] },
   { name: 'token-no-dpop-proof', only: ['/oauth2/token'] },
+  { name: 'token-no-confined-grant', only: ['/oauth2/token'] },
   { name: 'oauth-resource', only: ['/oauth2/authorize', '/oauth2/token'] },
   { name: 'oauth-offline-access', only: ['/oauth2/authorize'] },
   { name: 'view-as-caller-and-target', only: ['/admin/impersonate-user'] },
@@ -184,6 +200,7 @@ const EXPECTED_DECLARED_PATHS = [
   '/lti/link/code/send',
   '/lti/link/code/verify',
   '/lti/link/confirm',
+  '/lti/link/name',
   '/lti/staff-landing',
   '/oauth2/authorize',
   '/oauth2/client/rotate-keys',
@@ -333,11 +350,12 @@ describe('the hooks.before rules', () => {
     expect(actual).toEqual(expected);
   });
 
-  it('runs no rule on the token-issuing path but the frame read, the DPoP and resource rules', () => {
+  it('runs no rule on the token-issuing path but the frame read, the DPoP, grant and resource rules', () => {
     expect(actualRulesFor('/oauth2/token')).toEqual([
       'lti-frame-session',
       'lti-confined',
       'token-no-dpop-proof',
+      'token-no-confined-grant',
       'oauth-resource',
     ]);
   });

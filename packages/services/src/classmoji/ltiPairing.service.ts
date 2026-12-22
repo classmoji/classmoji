@@ -58,6 +58,7 @@ import {
 import {
   StudentRemovalRefusal,
   recordBlockWrite,
+  staffMatchOf,
   writeBlockForRemoval,
 } from './ltiBlock.service.ts';
 import { PAIRING_PROVIDER } from './ltiLaunch.service.ts';
@@ -150,11 +151,13 @@ interface Unpaired {
  * pairing with that key. Returns null when the user pairs with no key there
  * (or not with `onlyKey`): nothing is written.
  *
- * `clearKeyBlocks` (the OWNER's and a platform admin's undo) also deletes the
- * block rows on those keys that were written for this user: the key was
- * blocked only because it was this user's, and once it pairs with no one the
- * next account it links to must not inherit this user's removal. The user's
- * own row stays. A learner's report never clears them: a removed learner
+ * `clearKeyBlocks` (the OWNER's and a platform admin's undo) also deletes
+ * every key's block row written for this user in the classroom: the paired
+ * key's, and those of the logins staff had matched to them on a course roster
+ * (`linkedKeys`, ./ltiBlock.service.ts), whose matches this clears. A key was
+ * blocked only because it was this user's, and once it is no one's the next
+ * account it links to must not inherit this user's removal. The user's own
+ * row stays. A learner's report never clears them: a removed learner
  * could otherwise free their key and link another account.
  */
 async function unpairInTx(
@@ -172,7 +175,18 @@ async function unpairInTx(
   const pairings = onlyKey ? rows.filter(row => row.user_key === onlyKey) : rows;
   if (pairings.length === 0) return null;
   const keys = [...new Set(pairings.map(row => row.user_key))].sort();
-  for (const key of keys) await lockClassroomUserKey(tx, classroomId, key);
+  // Read under the user's lock, which every removal holds while it writes them.
+  const blockedKeys = clearKeyBlocks
+    ? (
+        await tx.ltiLaunchBlock.findMany({
+          where: { classroom_id: classroomId, written_for: userId, user_key: { not: null } },
+          select: { user_key: true },
+        })
+      ).map(row => row.user_key!)
+    : [];
+  for (const key of [...new Set([...keys, ...blockedKeys])].sort()) {
+    await lockClassroomUserKey(tx, classroomId, key);
+  }
 
   await tx.ltiClassroomIdentity.updateMany({
     where: { id: { in: pairings.map(row => row.id) } },
@@ -180,7 +194,7 @@ async function unpairInTx(
   });
   const keyBlocks = clearKeyBlocks
     ? await tx.ltiLaunchBlock.deleteMany({
-        where: { classroom_id: classroomId, user_key: { in: keys }, written_for: userId },
+        where: { classroom_id: classroomId, user_key: { in: blockedKeys }, written_for: userId },
       })
     : null;
   const onClassroomLinks = { course_link: { classroom_id: classroomId } };
@@ -200,7 +214,7 @@ async function unpairInTx(
       OR: [
         { matched_user_id: userId },
         { proposed_user_id: userId },
-        { match: 'conflict', confirmed_at: { not: null }, candidate_user_ids: { has: userId } },
+        staffMatchOf(userId),
         { user_key: { in: keys }, match: { not: 'none' } },
       ],
     },

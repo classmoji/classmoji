@@ -8,6 +8,8 @@ export const LTI_CONTINUE_AS_PATH = '/lti/continue-as';
 export const LTI_BIND_PATH = '/lti/bind';
 /** Where a signed-out staff launch comes back to after sign-in. */
 export const LTI_STAFF_LANDING_PATH = '/lti/staff-landing';
+/** The create path's answer to whose LMS login it is, before its sign-up. */
+export const LTI_LINK_NAME_PATH = '/lti/link/name';
 export const LTI_LINK_SEND_PATH = '/lti/link/code/send';
 export const LTI_LINK_VERIFY_PATH = '/lti/link/code/verify';
 export const LTI_LINK_CONFIRM_PATH = '/lti/link/confirm';
@@ -20,6 +22,7 @@ export const LTI_ENDPOINT_PATHS: ReadonlySet<string> = new Set([
   LTI_CONTINUE_PATH,
   LTI_CONTINUE_AS_PATH,
   LTI_BIND_PATH,
+  LTI_LINK_NAME_PATH,
   LTI_LINK_SEND_PATH,
   LTI_LINK_VERIFY_PATH,
   LTI_LINK_CONFIRM_PATH,

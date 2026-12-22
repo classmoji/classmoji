@@ -112,12 +112,19 @@ export interface LaunchOptions {
   ags?: { lineitems?: string; lineitem?: string; scope?: string[] };
   /** The roster service claim's memberships URL (NRPS), when the launch carries one. */
   nrps?: string;
-  /** Canvas's LTI 1.1 user id claims (`lti11_legacy_user_id`, `lti1p1.user_id`); left out by default. */
-  legacyUserId?: string;
+  /**
+   * Canvas's LTI 1.1 user id claims (`lti11_legacy_user_id`, `lti1p1.user_id`):
+   * by default a Canvas token's first is the login's own hint, as Canvas sends
+   * it; `null` leaves it out.
+   */
+  legacyUserId?: string | null;
   lti1p1UserId?: string;
   /** Claims to drop from the payload. */
   omit?: string[];
 }
+
+/** The `login_hint` every fake login carries. */
+export const LOGIN_HINT = 'hint';
 
 const DEFAULT_FAMILY: Record<Kind, string | null> = {
   canvas: 'canvas',
@@ -347,7 +354,7 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
     const url = new URL(`${WEBAPP}/lti/login`);
     const params = new URLSearchParams({
       iss: install.platform.issuer,
-      login_hint: 'hint',
+      login_hint: LOGIN_HINT,
       client_id: install.clientId,
       ...extra,
     });
@@ -407,7 +414,11 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
       },
     };
     if (o.azp !== undefined) claims.azp = o.azp;
-    if (o.legacyUserId !== undefined) claims[`${LTI}lti11_legacy_user_id`] = o.legacyUserId;
+    const legacy =
+      o.legacyUserId === undefined && install.platform.kind === 'canvas'
+        ? LOGIN_HINT
+        : o.legacyUserId;
+    if (legacy) claims[`${LTI}lti11_legacy_user_id`] = legacy;
     if (o.lti1p1UserId !== undefined) claims[`${LTI}lti1p1`] = { user_id: o.lti1p1UserId };
     if (o.ags) claims['https://purl.imsglobal.org/spec/lti-ags/claim/endpoint'] = o.ags;
     if (o.nrps) {
@@ -449,6 +460,7 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
         clientId: install.clientId,
         launchUrl: `${WEBAPP}/lti/launch`,
         platformStamp: lti.platformStamp(row),
+        isLoginHint: value => value === LOGIN_HINT,
       }
     );
     if ('refused' in read) throw new Error(`claims refused: ${read.refused}`);

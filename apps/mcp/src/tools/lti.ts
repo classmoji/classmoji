@@ -131,7 +131,8 @@ export const ltiConnectionsListTool: ToolDefinition<{ classroom: string }> = {
     "this class's linked LMS courses (course_links: id, course key, learner accounts, embedded, " +
     'gradebook_sync, state), how many other classes use its Github organization or Gitlab group (each ' +
     'Coursera course needs one of its own), the tool URLs to give the LMS (with the Canvas ' +
-    'custom field), and the LTI Advantage permissions to grant (permissions: scope URL, name, ' +
+    'custom field, and the Canvas privacy level that shares names and emails, which linking a ' +
+    'Classmoji account needs), and the LTI Advantage permissions to grant (permissions: scope URL, name, ' +
     'needed: always, gradebook_sync, or roster: for gradebook sync or Classmoji accounts; use). ' +
     'Owner only.',
   scope: 'read',
@@ -156,6 +157,7 @@ export const ltiConnectionsListTool: ToolDefinition<{ classroom: string }> = {
         target_link_url: view.toolUrls.targetLinkUrl,
         jwks_url: view.toolUrls.jwksUrl,
         canvas_custom_fields: view.toolUrls.canvasCustomFields,
+        canvas_privacy_level: 'Public',
       },
       permissions: view.permissions,
     });
@@ -444,7 +446,7 @@ function removalAnswer(kind: 'started' | 'not_started' | 'timed_out', staff: boo
   const undone = staff
     ? 'the LMS link was undone; their teaching-team role stays, and once it goes they cannot ' +
       'join as a student again until roster_block_lift lets them back in'
-    : 'the LMS link was undone and they cannot join again (LMS launches, the class invite link)';
+    : 'the LMS link was undone and their account is blocked (LMS launches, the class invite link)';
   return kind === 'not_started'
     ? `not_started: ${undone}, but the removal did not start. Call roster_remove_student, or ` +
         'roster_block_lift to let them back in.'

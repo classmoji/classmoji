@@ -160,6 +160,60 @@ export function launchDisplayName(payload: Record<string, unknown>): string | nu
     : name;
 }
 
+const LTI11_USER_ID = `${LTI}lti11_legacy_user_id`;
+const LTI1P1 = `${LTI}lti1p1`;
+
+/**
+ * Whether a verified Canvas token names, by its LTI 1.1 user id, the user its
+ * login was started for: `isLoginHint` tells whether a value is the login's
+ * own `login_hint`, which Canvas sets to that id. Every LTI 1.1 id the token
+ * carries must be it, and it must carry one: a token with none, or with
+ * another (a merged Canvas user's differ too), answers false. Read by the
+ * link step alone (`LaunchClaims.loginMatches`).
+ */
+export function loginNamesUser(
+  payload: Record<string, unknown>,
+  isLoginHint: (value: string) => boolean
+): boolean {
+  const ids = [payload[LTI11_USER_ID], record(payload[LTI1P1]).user_id].filter(
+    value => value !== undefined && value !== null
+  );
+  return ids.length > 0 && ids.every(id => typeof id === 'string' && isLoginHint(id));
+}
+
+/** Who a launch's LMS login belongs to, as its screens, codes and notices name them. */
+export interface LmsIdentity {
+  /** The name as shown (`launchDisplayName`), or null. */
+  name: string | null;
+  email: string | null;
+  /** What names them in one line, and what the link step asks to type: the name, else the email. */
+  label: string;
+}
+
+/** The launch's LMS identity, or null when the LMS gave neither a name nor an email. */
+export function lmsIdentity(claims: Pick<LaunchClaims, 'shownName' | 'email'>): LmsIdentity | null {
+  const name = claims.shownName;
+  const email = shownText(claims.email);
+  const label = name ?? email;
+  return label ? { name, email, label } : null;
+}
+
+/** A name as compared: letters and numbers only, no case, accents, spacing or punctuation. */
+const comparable = (value: string) => {
+  const folded = value.normalize('NFKD').toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
+  // A name with no letter or number at all is compared as it is, less its spacing.
+  return folded.replace(/[^\p{L}\p{N}]/gu, '') || folded.replace(/\s/gu, '');
+};
+
+/** Whether `typed` is the identity's name as shown (its email, in any case, when it has no name). */
+export function typedIdentityMatches(identity: LmsIdentity, typed: unknown): boolean {
+  if (typeof typed !== 'string' || !typed.trim() || typed.length > 400) return false;
+  if (identity.name === null) {
+    return typed.trim().toLowerCase() === (identity.email ?? '').toLowerCase();
+  }
+  return comparable(typed) === comparable(identity.name);
+}
+
 /**
  * A key the launch is looked up by (`sub`, `context.id`, the deployment id,
  * the tenant guid) or stored under (the resource link's id): the value whole, or `'too_long'` past `max`. Never cut,
@@ -220,7 +274,16 @@ export interface LaunchClaims {
   /** The host of the signed return URL (Canvas), for the proof's record. */
   returnHost: string | null;
   name: string | null;
+  /** The name as screens show it (`launchDisplayName`), or null. */
+  shownName: string | null;
   email: string | null;
+  /**
+   * Canvas: whether the login this launch answers was started for the user its
+   * token names (`loginNamesUser`), set by the launch from its signed login
+   * state. The link step alone reads it (`linkAsks`, ./ltiLink.service.ts):
+   * anything but true asks the learner to type the LMS identity's name.
+   */
+  loginMatches: boolean;
   roles: LaunchRoles;
   contextId: string;
   courseKey: string;
@@ -295,7 +358,14 @@ export function readLaunchClaims(
     clientId,
     launchUrl,
     platformStamp,
-  }: { clientId: string; launchUrl: string; platformStamp: number }
+    isLoginHint = () => false,
+  }: {
+    clientId: string;
+    launchUrl: string;
+    platformStamp: number;
+    /** Whether a value is the login's own `login_hint` (`loginNamesUser`). */
+    isLoginHint?: (value: string) => boolean;
+  }
 ): LaunchClaims | { refused: ClaimRefusal } {
   if (payload[CLAIM.messageType] !== 'LtiResourceLinkRequest') return { refused: 'bad_message' };
   if (payload[CLAIM.version] !== '1.3.0') return { refused: 'bad_version' };
@@ -362,7 +432,9 @@ export function readLaunchClaims(
     tenant,
     returnHost,
     name: text(payload.name, 200),
+    shownName: launchDisplayName(payload),
     email: text(payload.email, 320),
+    loginMatches: platform.kind === 'canvas' && loginNamesUser(payload, isLoginHint),
     roles,
     contextId,
     courseKey: courseKeyFor(platform.kind, contextId),

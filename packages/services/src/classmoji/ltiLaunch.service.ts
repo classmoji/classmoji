@@ -33,6 +33,7 @@ import {
   isLearnerLaunch,
   isPrincipalInstructor,
   launchClaimsFresh,
+  lmsIdentity,
   type LaunchClaims,
 } from './ltiClaims.ts';
 import { queueGradeSync, type GradeSyncScope } from './ltiGradeQueue.ts';
@@ -822,6 +823,8 @@ export async function decideLaunch(
   if (classmojiLearner) {
     // No account pairs with this LMS user here: the link screen.
     if (!userId) {
+      // A link names whose LMS login it is: one the LMS names in no way has none.
+      if (!lmsIdentity(claims)) return learnerNotice('no_identity');
       return { kind: 'link', linkId: link.id, classroomId: link.classroom_id, userKey };
     }
     // A launch-only account never pairs in a Classmoji-accounts classroom.
@@ -2429,7 +2432,7 @@ export interface ConfinedSessionInfo {
  */
 export async function liveConfinedSession(
   sessionId: string,
-  db: Db = getPrisma()
+  db: Db | Tx = getPrisma()
 ): Promise<ConfinedSessionInfo | null> {
   const row = await db.session.findUnique({
     where: { id: sessionId },

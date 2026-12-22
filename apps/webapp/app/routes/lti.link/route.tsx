@@ -21,7 +21,13 @@ import type { Route } from './+types/route';
  *    Its email box is filled with the launch's LMS address on the first
  *    signed-out load only. A LOCKED or archived class offers sign-in only.
  *
- * A wrong code asks again (a code checked counts toward the limits on tries).
+ * When the launch's own login does not name the LMS user it opened as
+ * (`typeToLink`), "Link these accounts?" shows both accounts and asks the
+ * learner to type the LMS user's name before anything is linked: at the
+ * confirm of the sign-in path, and before the sign-up of the create path. The
+ * endpoints check what was typed.
+ *
+ * A wrong code or name asks again (a code checked counts toward the limits on tries).
  * Every other refusal of a step ends the link: the screen says so, with no
  * more controls, and the learner opens the class from Canvas again. A
  * browser viewing as someone gets the View as notice.
@@ -38,7 +44,8 @@ import type { Route } from './+types/route';
  * sign-up makes no session and records the typed address on the state.
  *
  * The loader returns only what the screen shows: the class, the LMS side
- * (name and email from the launch) and the Classmoji side masked.
+ * (name and email from the launch) and the Classmoji side masked, with the
+ * account's name once its code was checked.
  */
 
 export const headers = () => ({
@@ -59,6 +66,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     classroomName: view.classroomName,
     lmsName: view.lmsName,
     lmsEmail: view.lmsEmail,
+    typeToLink: view.typeToLink,
     signedIn: link.userId !== null,
     account: view.account,
     refusalMessage: view.refusal ? ltiLink.LINK_REFUSAL_MESSAGES[view.refusal] : null,
@@ -181,6 +189,10 @@ const LtiLink = () => {
   const [newEmail, setNewEmail] = useState(data.prefillEmail ?? '');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
+  // What the learner typed for the LMS user's name, when the link asks.
+  const [typedName, setTypedName] = useState('');
+  // The create form is filled in, and the link asks before the sign-up.
+  const [naming, setNaming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(data.signInError);
   const [notice, setNotice] = useState<string | null>(null);
@@ -222,7 +234,7 @@ const LtiLink = () => {
     const message = typeof body.message === 'string' ? body.message : FAILED;
     if (body.final === false) {
       setError(message);
-      setCode('');
+      if (body.refused !== 'wrong_name') setCode('');
       return;
     }
     setEnded({ message, freshStart: !NO_FRESH_START.has(String(body.refused)) });
@@ -254,25 +266,48 @@ const LtiLink = () => {
       setError(messageOf(body, SIGN_IN_FAILED));
     });
 
+  const createAccount = async () => {
+    const { ok, body } = await post('/api/auth/sign-up/email', {
+      name,
+      email: newEmail,
+      password,
+      callbackURL,
+    });
+    setNaming(false);
+    setTypedName('');
+    if (!ok) {
+      setError(messageOf(body, FAILED));
+      return;
+    }
+    // No session is made: the state now holds the typed address.
+    setPassword('');
+    setCode('');
+    setSentAddress(null);
+    setLocal(NO_PROGRESS);
+    await revalidator.revalidate();
+  };
+
   const signUp = (e: FormEvent) => {
     e.preventDefault();
+    if (data.typeToLink) {
+      setError(null);
+      setNaming(true);
+      return;
+    }
+    void run(createAccount);
+  };
+
+  /** The create path's typed name: checked first, then the sign-up runs. */
+  const nameThenCreate = (e: FormEvent) => {
+    e.preventDefault();
     void run(async () => {
-      const { ok, body } = await post('/api/auth/sign-up/email', {
-        name,
+      const { ok, body } = await post('/api/auth/lti/link/name', {
+        state: data.stateId,
         email: newEmail,
-        password,
-        callbackURL,
+        lmsName: typedName,
       });
-      if (!ok) {
-        setError(messageOf(body, FAILED));
-        return;
-      }
-      // No session is made: the state now holds the typed address.
-      setPassword('');
-      setCode('');
-      setSentAddress(null);
-      setLocal(NO_PROGRESS);
-      await revalidator.revalidate();
+      if (ok && body.confirmed === true) return createAccount();
+      refused(body as Refusal);
     });
   };
 
@@ -302,6 +337,8 @@ const LtiLink = () => {
         return;
       }
       if (ok && body.verified === true) {
+        // The next step names the account, which the loader gives only now.
+        if (data.typeToLink) await revalidator.revalidate();
         setLocal(l => ({ ...l, verified: true }));
         return;
       }
@@ -311,7 +348,10 @@ const LtiLink = () => {
 
   const confirm = () =>
     run(async () => {
-      const { ok, body } = await post('/api/auth/lti/link/confirm', { state: data.stateId });
+      const { ok, body } = await post('/api/auth/lti/link/confirm', {
+        state: data.stateId,
+        ...(data.typeToLink ? { lmsName: typedName } : {}),
+      });
       if (ok && isSitePath(body.redirect)) {
         leave(body.redirect);
         return;
@@ -325,6 +365,8 @@ const LtiLink = () => {
     setCode('');
     setSentAddress(null);
     setForm('create');
+    setNaming(false);
+    setTypedName('');
     setLocal({ ...NO_PROGRESS, newAddress: true });
   };
 
@@ -549,6 +591,90 @@ const LtiLink = () => {
     </>
   );
 
+  /**
+   * "Link these accounts?" when the link asks whose LMS login it is: both
+   * accounts, and the LMS user's name to type. `mine` is the Classmoji side.
+   */
+  const nameStep = ({
+    mine,
+    note,
+    submitLabel,
+    busyLabel,
+    onSubmit,
+  }: {
+    mine: { name: string | null; address: string };
+    note: ReactNode;
+    submitLabel: string;
+    busyLabel: string;
+    onSubmit: (e: FormEvent) => void;
+  }) => {
+    const row = (term: string, name: string | null, address: string | null) => (
+      <div>
+        <dt className="text-xs text-ink-3">{term}</dt>
+        <dd className="break-words text-ink-0">
+          {name && <bdi>{name}</bdi>}
+          {name && address && ', '}
+          {address && <bdi>{address}</bdi>}
+        </dd>
+      </div>
+    );
+    return (
+      <>
+        {heading('Link these accounts?')}
+        {lead(<>For {classroom}.</>)}
+        <div
+          role="note"
+          className="mt-5 rounded-lg border border-amber-bord bg-amber-bg px-3.5 py-2.5 text-sm text-amber-ink"
+        >
+          This Canvas login belongs to{' '}
+          <bdi className="break-words font-semibold">{data.typeToLink}</bdi>
+        </div>
+        <dl className="mt-4 space-y-3 rounded-lg px-4 py-3 text-sm ring-1 ring-line">
+          {row('Canvas', data.lmsName, data.lmsEmail)}
+          {row('Your Classmoji account', mine.name, mine.address)}
+        </dl>
+        {note && <p className="mt-4 text-sm text-ink-2">{note}</p>}
+        {messages}
+        <form onSubmit={onSubmit} className="mt-5 flex flex-col gap-2">
+          <label htmlFor="link-lms-name" className="text-sm text-ink-1">
+            Type <bdi className="break-words font-semibold text-ink-0">{data.typeToLink}</bdi> to
+            link them.
+          </label>
+          <p id="link-lms-stop" className="text-sm font-medium text-amber-ink">
+            If this isn&rsquo;t you, stop here and open the class from your own Canvas.
+          </p>
+          <input
+            id="link-lms-name"
+            aria-describedby="link-lms-stop"
+            className={fieldClass}
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            maxLength={400}
+            value={typedName}
+            onChange={e => setTypedName(e.target.value)}
+            required
+          />
+          <Button
+            type="submit"
+            variant="primary"
+            className="mt-2 w-full justify-center"
+            disabled={locked || !typedName.trim()}
+          >
+            {locked ? busyLabel : submitLabel}
+          </Button>
+          <Button
+            className="w-full justify-center"
+            onClick={() => setCancelled(true)}
+            disabled={locked}
+          >
+            Cancel
+          </Button>
+        </form>
+      </>
+    );
+  };
+
   let body: ReactNode;
   if (cancelled) {
     body = (
@@ -571,6 +697,20 @@ const LtiLink = () => {
         )}
       </div>
     );
+  } else if (
+    step === 'sign_in' &&
+    !data.signedIn &&
+    data.createOffered &&
+    form === 'create' &&
+    naming
+  ) {
+    body = nameStep({
+      mine: { name: name.trim() || null, address: newEmail },
+      note: NEW_ACCOUNT_STAFF_SEE,
+      submitLabel: 'Create account',
+      busyLabel: 'Creating…',
+      onSubmit: nameThenCreate,
+    });
   } else if (step === 'sign_in' && !data.signedIn && data.createOffered && form === 'create') {
     body = (
       <>
@@ -699,6 +839,17 @@ const LtiLink = () => {
         </div>
       </>
     );
+  } else if (data.typeToLink) {
+    body = nameStep({
+      mine: { name: data.account?.name ?? null, address: data.account?.maskedAddress ?? '' },
+      note: !data.member && data.account ? `Its staff will see ${data.account.staffSee}.` : null,
+      submitLabel: 'Link and open the class',
+      busyLabel: 'Linking…',
+      onSubmit: e => {
+        e.preventDefault();
+        void confirm();
+      },
+    });
   } else {
     body = (
       <>

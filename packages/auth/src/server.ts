@@ -50,6 +50,7 @@ import {
   applyAppConnectionRules,
   IMPERSONATE_USER_PATH,
   OAUTH_AUTHORIZE_PATH,
+  refuseOAuthQuery,
   type AppConnectionSession,
   type BeforeHookContextChange,
 } from './appConnectionGuard.ts';
@@ -61,6 +62,7 @@ import {
   offlineAccessChange,
   openRegistrationChange,
   refuseBackchannelLogout,
+  refuseConfinedGrant,
   refuseDpopBoundAuthorization,
   refuseDpopBoundRegistration,
   resourceParamChange,
@@ -86,6 +88,7 @@ import { isFramedRequest, parseCookieHeader } from './lti/cookies.ts';
 import { lti } from './lti/plugin.ts';
 import { crossSiteRefusesConfined } from './lti/crossSite.ts';
 export { firstPartyOrigin } from './lti/crossSite.ts';
+import { LTI_ENDPOINT_PATHS } from './lti/paths.ts';
 import {
   dropSetCookies,
   LINK_NO_SIGN_UP_MESSAGE,
@@ -100,7 +103,11 @@ import { SIGN_UP_PASSWORD_LENGTH } from './signUpRules.ts';
 import * as ltiLinkService from '@classmoji/services/lti-link';
 
 export { AUTH_SECRET, COOKIE_PREFIX };
-export { CONNECT_APP_VIEWING_AS_MESSAGE } from './appConnectionGuard.ts';
+export {
+  CONNECT_APP_LAUNCH_SESSION_MESSAGE,
+  CONNECT_APP_VIEWING_AS_MESSAGE,
+  LAUNCH_NO_APP_CONNECTION_MESSAGE,
+} from './appConnectionGuard.ts';
 export { AUTH_ISSUER, MCP_RESOURCE } from './mcpResource.ts';
 export {
   BACKCHANNEL_LOGOUT_REFUSED_MESSAGE,
@@ -207,7 +214,8 @@ async function lookupBothSessionsForHook(ctx: {
  *   2. the cookie cache read, and 3. the database read
  *      (lookupBothSessionsForHook).
  * A rule that refuses while viewing as someone refuses when any of them is a
- * platform admin viewing as another user (`impersonatedBy`).
+ * platform admin viewing as another user (`impersonatedBy`); connecting an app
+ * is refused too when any of them is a confined session (`lti_classroom_id`).
  */
 async function lookupViewAsSessionsForHook(ctx: {
   context: { session?: unknown };
@@ -1178,8 +1186,16 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
     run: async ctx => confinedPathRule(ctx),
   },
   {
-    // A sign-in naming the LTI link screen names the link state the browser's
-    // cookie holds; a provider sign-in carries it to the callback in the
+    // The LTI endpoints open confined sessions, and a confined session
+    // connects no app: none of them takes an authorization query, which
+    // oauth-provider would keep and resume for the session the answer sets.
+    name: 'lti-no-app-connection',
+    paths: { only: LTI_ENDPOINT_PATHS },
+    run: async ctx => refuseOAuthQuery(ctx),
+  },
+  {
+    // A sign-in naming the LTI link screen carries no authorization query, and
+    // names the link state the browser's cookie holds; a provider sign-in carries it to the callback in the
     // OAuth state's server context; an email sign-up there records the
     // address it typed on the state (./lti/linkHooks.ts).
     name: 'lti-link-sign-in',
@@ -1215,6 +1231,13 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
     name: 'token-no-dpop-proof',
     paths: { only: new Set([OAUTH_TOKEN_PATH]) },
     run: async ctx => dpopProofIgnored(ctx),
+  },
+  {
+    // No token is issued for a code or refresh token bound to a confined
+    // session, before the grant is read for anything else.
+    name: 'token-no-confined-grant',
+    paths: { only: new Set([OAUTH_TOKEN_PATH]) },
+    run: async ctx => refuseConfinedGrant(ctx),
   },
   {
     // Every authorization and token request names the MCP resource, so every
@@ -1322,7 +1345,8 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
   },
   {
     // Connecting apps: the consent page is always shown, and no app is
-    // connected while viewing as another user (./appConnectionGuard.ts). On
+    // connected while viewing as another user or by a confined launch
+    // session (./appConnectionGuard.ts). On
     // the three endpoints that can issue a code. An authorization saved
     // across a sign-in is resumed by oauth-provider dispatching
     // /oauth2/authorize, and so are consent and continue; `hooks.before` runs

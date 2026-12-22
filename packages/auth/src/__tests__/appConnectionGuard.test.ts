@@ -10,9 +10,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   applyAppConnectionRules,
   authorizeParameterSource,
+  CONNECT_APP_LAUNCH_SESSION_MESSAGE,
   CONNECT_APP_VIEWING_AS_MESSAGE,
   isClientAuthorizeRequest,
   promptWithConsent,
+  refuseOAuthQuery,
 } from '../appConnectionGuard.ts';
 import {
   BACKCHANNEL_LOGOUT_REFUSED_MESSAGE,
@@ -31,6 +33,7 @@ import { MCP_RESOURCE } from '../mcpResource.ts';
 
 const VIEWING_AS = { session: { impersonatedBy: 'platform-admin-1' } };
 const OWN = { session: { impersonatedBy: null } };
+const LAUNCH = { session: { impersonatedBy: null, lti_classroom_id: 'class-1' } };
 
 const reads = (...sessions: unknown[]) => vi.fn(async () => sessions as never);
 
@@ -118,6 +121,31 @@ describe('the app-connection rule', () => {
         statusCode: 403,
         body: { error: 'access_denied', error_description: CONNECT_APP_VIEWING_AS_MESSAGE },
       });
+    }
+  });
+
+  it.each([
+    ['the client’s authorize', authorize()],
+    ['a dispatched authorize', authorize({ authorizeSettings: {} })],
+    ['an approving consent', { path: '/oauth2/consent', body: { accept: true } }],
+    ['continue', { path: '/oauth2/continue', body: {} }],
+  ])('refuses %s when any session read is a launch session', async (_label, ctx) => {
+    for (const sessions of [
+      [LAUNCH, null, null],
+      [null, LAUNCH, OWN],
+      [OWN, OWN, LAUNCH],
+    ]) {
+      await expect(applyAppConnectionRules(ctx, reads(...sessions))).rejects.toMatchObject({
+        statusCode: 403,
+        body: { error: 'access_denied', error_description: CONNECT_APP_LAUNCH_SESSION_MESSAGE },
+      });
+    }
+  });
+
+  it('refuseOAuthQuery refuses a body that carries one, and no other', () => {
+    expect(() => refuseOAuthQuery({ body: { oauth_query: 'client_id=c1&sig=s' } })).toThrow();
+    for (const body of [undefined, null, {}, { state: 's' }, { oauth_query: '' }]) {
+      expect(() => refuseOAuthQuery({ body })).not.toThrow();
     }
   });
 

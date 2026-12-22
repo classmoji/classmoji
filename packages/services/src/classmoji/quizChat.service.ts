@@ -59,6 +59,7 @@ import {
   classroomAllowsTurn,
   findStoredMessage,
   grantHolds as chatGrantHolds,
+  grantSessionStands,
   isObject,
   nextCreatedAt,
   replyStateAfter,
@@ -313,7 +314,8 @@ const grantHolds = (attempt: LockedAttempt, now: number): boolean =>
  *   deadline (permanent);
  * - its owner is still a member of the quiz's classroom with an allowed role
  *   (permanent); with several roles, the strongest one decides below;
- * - the chat grant still holds (temporary: the session route writes a new one);
+ * - the chat grant still holds, and the launch session it was issued under
+ *   still stands (temporary: the session route writes a new one);
  * - the classroom's status lets that role act (temporary: LOCKED or
  *   UNPUBLISHED can be lifted);
  * - a student's quiz is still open to them (temporary): its assignment is
@@ -349,7 +351,15 @@ const revalidate = async (
   const role = memberships
     .map(m => m.role as AllowedRole)
     .reduce((a, b) => (ALLOWED_ROLES.indexOf(b) > ALLOWED_ROLES.indexOf(a) ? b : a));
-  if (!grantHolds(attempt, now)) throw new QuizChatRefusal('temporary', 'session_ended');
+  if (
+    !grantHolds(attempt, now) ||
+    !(await grantSessionStands(tx, attempt.chat_grant, {
+      userId: attempt.user_id,
+      classroomId: attempt.quiz.classroom_id,
+    }))
+  ) {
+    throw new QuizChatRefusal('temporary', 'session_ended');
+  }
   const status = attempt.quiz.classroom.status;
   if (!classroomAllowsTurn({ status, role })) {
     throw new QuizChatRefusal(

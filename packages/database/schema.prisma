@@ -4014,7 +4014,7 @@ model LtiRosterMember {
 }
 
 /// A staff removal's block on launches into a classroom: one row for the user
-/// and one per LMS user key it paired with there (exactly one of the two, CHECK
+/// and one per LMS user key linked to it there (exactly one of the two, CHECK
 /// `lti_launch_blocks_one_subject`). Lifting deletes every row written for that
 /// user.
 model LtiLaunchBlock {

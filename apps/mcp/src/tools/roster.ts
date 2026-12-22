@@ -178,9 +178,11 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
     'Github org, removes them from the org entirely (revoking access and DELETING their private ' +
     'forks) — this is not cleanly reversible. Deletes the classroom membership. Runs in the ' +
     'background; does not delete their assignment repos, but org removal revokes access. Also ' +
-    'stops them joining again (LMS launches, the class invite link) until roster_block_lift or ' +
-    'roster_add_student lets them back in. For a member of the teaching team only the STUDENT ' +
-    'membership goes: their staff role stays, and that stop takes effect once it goes. The ' +
+    'blocks their Classmoji account, and any LMS login linked to it here, from LMS launches and ' +
+    'the class invite link until roster_block_lift or roster_add_student lets them back in; ' +
+    'someone still in the LMS course could join with a new account, so remove them there too. ' +
+    'For a member of the teaching team only the STUDENT ' +
+    'membership goes: their staff role stays, and that block takes effect once it goes. The ' +
     "owner's student view is never removed.",
   scope: 'write',
   roles: OWNER_ONLY,
@@ -326,7 +328,7 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
             (block.staff
               ? 'Their teaching-team role stays; once it goes, they cannot join as a student ' +
                 'again until roster_block_lift lets them back in. '
-              : 'Either way, they cannot join again (LMS launches, the class invite link) ' +
+              : 'Either way, their account and any LMS login linked to it here are blocked ' +
                 'until roster_block_lift lets them back in. ') +
             'Check get_roster in a minute; calling roster_remove_student again within two ' +
             'minutes will not start a second removal.',
@@ -343,8 +345,8 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
               'cannot join as a student again until roster_block_lift lets them back in. Call ' +
               'roster_remove_student again; a repeat starts at most one removal.'
           : 'The removal was not started: the background job service did not accept it. The ' +
-              'student is still enrolled, and cannot join again (LMS launches, the class invite ' +
-              'link) until the removal goes through or roster_block_lift lets them back in. Call ' +
+              'student is still enrolled, and their account and any LMS login linked to it here ' +
+              'are blocked until roster_block_lift lets them back in. Call ' +
               'roster_remove_student again; a repeat starts at most one removal.',
         undefined,
         undefined,
@@ -377,7 +379,9 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
         ? 'Removal of their STUDENT membership queued. They are on the teaching team: that role ' +
           'stays. Once it goes, they cannot join as a student again until roster_block_lift or ' +
           'roster_add_student lets them back in.'
-        : `Student removal queued — removing ${gitTermsFor(ctx).platform} access and the membership in the background.`,
+        : `Student removal queued — removing ${gitTermsFor(ctx).platform} access and the membership in the background. ` +
+          'Their account and any LMS login linked to it here are blocked; if they are still in ' +
+          'the LMS course, remove them there too, or they could join with a new account.',
     });
   },
 };

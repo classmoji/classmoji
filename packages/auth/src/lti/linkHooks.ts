@@ -7,7 +7,8 @@
  *    then carries that state across the provider round trip in the OAuth
  *    state's server context (which no client can set); an email sign-up
  *    there (the create path) records the address it typed on the state, and
- *    is refused in a LOCKED or archived class. A browser viewing as someone
+ *    is refused in a LOCKED or archived class, and for an address the learner
+ *    did not confirm when the link asks whose LMS login it is. A browser viewing as someone
  *    is refused.
  *  - `linkStampFor` (`session.create.before`): the stamp of a session made by
  *    such a sign-in (`/sign-in/email` naming the link screen, or a provider
@@ -30,6 +31,7 @@
 import { APIError, addOAuthServerContext, getOAuthState, isAPIError } from 'better-auth/api';
 import * as z from 'zod';
 import * as ltiLink from '@classmoji/services/lti-link';
+import { refuseOAuthQuery } from '../appConnectionGuard.ts';
 import { GITLAB_INSTANCE_CALLBACK_PATH } from '../gitlabInstances.ts';
 import { AUTH_SECRET } from '../secret.ts';
 import { SIGN_UP_PASSWORD_LENGTH } from '../signUpRules.ts';
@@ -44,6 +46,8 @@ export const LINK_VIEWING_AS_MESSAGE = "This can't be done while viewing as some
 /** A LOCKED or archived class links only an account already in it: no new account there. */
 export const LINK_CLASS_CLOSED_MESSAGE =
   "This class isn't taking new accounts. Sign in to the Classmoji account you use in it.";
+/** The link asks whose LMS login it is, and this address was not confirmed (`confirmIdentity`). */
+export const LINK_UNNAMED_MESSAGE = 'Type the name on the Canvas login first.';
 export const LINK_NO_SIGN_UP_MESSAGE =
   'No Classmoji account uses this sign-in. Sign in with the account you use, or create one with your email and a password.';
 
@@ -129,6 +133,9 @@ const callbackOf = (body: unknown) =>
 export async function linkSignInRule(ctx: RuleContext) {
   const stateId = linkStateOfCallback(callbackOf(ctx.body));
   if (stateId === null) return undefined;
+  // The session it makes is confined (a link session): it resumes no app
+  // connection, here or after a provider round trip.
+  refuseOAuthQuery(ctx);
   // Never under View as: no sign-in, sign-up or account is made for the link
   // screen in a browser viewing as someone.
   if (await requestViewingAs(ctx.headers, AUTH_SECRET)) {
@@ -157,6 +164,9 @@ export async function linkSignInRule(ctx: RuleContext) {
     );
     if (noted === 'closed') {
       throw new APIError('FORBIDDEN', { message: LINK_CLASS_CLOSED_MESSAGE });
+    }
+    if (noted === 'unnamed') {
+      throw new APIError('FORBIDDEN', { message: LINK_UNNAMED_MESSAGE });
     }
     if (noted !== 'noted') throw new APIError('FORBIDDEN', { message: LINK_EXPIRED_MESSAGE });
   }

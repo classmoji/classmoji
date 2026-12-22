@@ -356,8 +356,8 @@ describe('roster_remove_student', () => {
         kind: 'internal',
         message:
           'The removal was not started: the background job service did not accept it. The ' +
-          'student is still enrolled, and cannot join again (LMS launches, the class invite ' +
-          'link) until the removal goes through or roster_block_lift lets them back in. Call ' +
+          'student is still enrolled, and their account and any LMS login linked to it here ' +
+          'are blocked until roster_block_lift lets them back in. Call ' +
           'roster_remove_student again; a repeat starts at most one removal.',
       });
       expect(mocks.auditCreate).not.toHaveBeenCalled();
@@ -386,8 +386,8 @@ describe('roster_remove_student', () => {
         kind: 'internal',
         message:
           'The background job service did not answer in time, so the removal may or may not ' +
-          'have started. Either way, they cannot join again (LMS launches, the class invite ' +
-          'link) until roster_block_lift lets them back in. Check get_roster in a minute; ' +
+          'have started. Either way, their account and any LMS login linked to it here are ' +
+          'blocked until roster_block_lift lets them back in. Check get_roster in a minute; ' +
           'calling roster_remove_student again within two minutes will not start a second ' +
           'removal.',
       });

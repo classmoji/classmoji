@@ -65,14 +65,20 @@ export const resetPasswordHtml = (code: string): string =>
 /** The purposes of addressCode.service.ts's codes, each with its own email wording. */
 export type AddressCodeEmailPurpose = 'sign-up' | 'change-current' | 'change-new' | 'link';
 
+/** An LMS identity as an email names it: in quotes, at most 80 characters (escaped with the rest). */
+const boundedIdentity = (identity: string) => {
+  const chars = Array.from(identity);
+  return `“${chars.length > 80 ? `${chars.slice(0, 79).join('')}…` : identity}”`;
+};
+
 /**
  * The lead line of an address code's email: what the code does, then "Never
  * share it.". `change-current` names the new address in full; `link` is the
- * only wording that speaks of an LMS.
+ * only wording that speaks of an LMS, and names whose LMS login it links.
  */
 export const addressCodeLead = (
   purpose: AddressCodeEmailPurpose,
-  { newAddress }: { newAddress?: string } = {}
+  { newAddress, lmsIdentity }: { newAddress?: string; lmsIdentity?: string } = {}
 ): string => {
   switch (purpose) {
     case 'sign-up':
@@ -83,15 +89,20 @@ export const addressCodeLead = (
     case 'change-new':
       return `This code confirms this address for your Classmoji account. ${NEVER_SHARE}`;
     case 'link':
-      return `This code links your Classmoji account to your school's LMS. ${NEVER_SHARE}`;
+      if (!lmsIdentity) throw new Error('addressCodeLead: link needs the LMS identity');
+      return `This code links your Classmoji account to the LMS login of ${boundedIdentity(lmsIdentity)}. If that isn't you, don't use it. ${NEVER_SHARE}`;
   }
 };
 
-/** An address code's email: subject and HTML. A `link` code's names the classroom. */
+/** An address code's email: subject and HTML. A `link` code's names the classroom and the LMS identity. */
 export const addressCodeEmail = (
   purpose: AddressCodeEmailPurpose,
   code: string,
-  { newAddress, classroomName }: { newAddress?: string; classroomName?: string } = {}
+  {
+    newAddress,
+    classroomName,
+    lmsIdentity,
+  }: { newAddress?: string; classroomName?: string; lmsIdentity?: string } = {}
 ): { subject: string; html: string } => {
   if (purpose === 'link' && !classroomName) {
     throw new Error('addressCodeEmail: a link code names its classroom');
@@ -106,7 +117,7 @@ export const addressCodeEmail = (
     subject,
     html: messageHtml({
       heading: subject,
-      lead: addressCodeLead(purpose, { newAddress }),
+      lead: addressCodeLead(purpose, { newAddress, lmsIdentity }),
       code,
       footer: CODE_FOOTER,
     }),
@@ -115,20 +126,22 @@ export const addressCodeEmail = (
 
 /**
  * The notice of a new LMS link (Classmoji accounts): to the account's address
- * and, once, to the launch's email claim. Fixed text: the classroom and the
- * account, masked, never the claim.
+ * and, once, to the launch's email claim. It names the classroom, the account,
+ * masked, and the LMS identity it was linked to (its name, else its email).
  */
 export const linkNoticeEmail = ({
   classroomName,
   maskedAccount,
+  lmsIdentity,
 }: {
   classroomName: string;
   maskedAccount: string;
+  lmsIdentity: string;
 }): { subject: string; html: string } => ({
   subject: `A Classmoji account was linked for ${classroomName}`,
   html: messageHtml({
     heading: `A Classmoji account was linked for ${classroomName}`,
-    lead: `${maskedAccount} was linked to an LMS account for ${classroomName}. If this is your Classmoji account and you didn't link it, sign in to Classmoji and choose "This isn't me" on that LMS account under Settings → Connected accounts. If you opened the class from Canvas and that isn't your account, open the class from Canvas and choose "This isn't my account" in the account menu.`,
+    lead: `${maskedAccount} was linked to the LMS login of ${boundedIdentity(lmsIdentity)} for ${classroomName}. If this is your Classmoji account and you didn't link it, sign in to Classmoji and choose "This isn't me" on that LMS account under Settings → Connected accounts. If you opened the class from Canvas and that isn't your account, open the class from Canvas and choose "This isn't my account" in the account menu.`,
   }),
 });
 

@@ -71,6 +71,7 @@ import {
   LTI_CONTINUE_PATH,
   LTI_JOIN_PATH,
   LTI_LINK_CONFIRM_PATH,
+  LTI_LINK_NAME_PATH,
   LTI_LINK_SEND_PATH,
   LTI_LINK_VERIFY_PATH,
   LTI_STAFF_LANDING_PATH,
@@ -82,6 +83,7 @@ export {
   LTI_ENDPOINT_PATHS,
   LTI_JOIN_PATH,
   LTI_LINK_CONFIRM_PATH,
+  LTI_LINK_NAME_PATH,
   LTI_LINK_SEND_PATH,
   LTI_LINK_VERIFY_PATH,
   LTI_STAFF_LANDING_PATH,
@@ -581,7 +583,8 @@ async function linkRequest(ctx: Ctx, stateId: string) {
 /**
  * A link endpoint's refusal: its code and message, and `final`. A wrong code
  * is not final: the link stays, and the screen asks again (a code checked
- * counts toward the limits that end it, `too_many_tries`). Every other
+ * counts toward the limits that end it, `too_many_tries`). Nor is a wrong
+ * name (the LMS identity, which the screen shows). Every other
  * refusal leaves nothing to retry on that screen and ends the link: the
  * state, its link sessions and its cookie (the learner opens the class from
  * Canvas again). A request naming a state its cookie doesn't hold ends
@@ -593,7 +596,8 @@ async function linkRefused(
   link: { stateId: string; nonce: string } | null
 ) {
   const message = ltiLink.LINK_REFUSAL_MESSAGES[refused];
-  if (refused === 'wrong_code' && link) return ctx.json({ refused, message, final: false });
+  if ((refused === 'wrong_code' || refused === 'wrong_name') && link)
+    return ctx.json({ refused, message, final: false });
   if (link) {
     await ltiLink.endLink(link.stateId, link.nonce);
     setLinkCookie(ctx, null);
@@ -676,7 +680,13 @@ async function disownAndRelink(
     confined: false,
     viewingAs: false,
   });
-  if (next.kind !== 'link') return notice(next.kind === 'notice' ? next.reason : 'expired');
+  // `no_identity`: a Join of a staff account keeps no LMS email, so the claims
+  // may name no one here; the launch itself says so when it is the LMS.
+  if (next.kind !== 'link') {
+    return notice(
+      next.kind === 'notice' && next.reason !== 'no_identity' ? next.reason : 'expired'
+    );
+  }
   const started = await ltiLink.startLink(data.claims, next);
   setLinkCookie(ctx, ltiLink.linkCookieValue(started.stateId, started.nonce));
   return `${LTI_LINK_SCREEN_PATH}?state=${encodeURIComponent(started.stateId)}`;
@@ -999,6 +1009,32 @@ export const lti = () =>
         }
       ),
 
+      ltiLinkName: createAuthEndpoint(
+        LTI_LINK_NAME_PATH,
+        {
+          method: 'POST',
+          body: z.object({
+            state: z.string().max(100),
+            email: z.string().max(320),
+            lmsName: z.string().max(400),
+          }),
+        },
+        async ctx => {
+          ctx.setHeader('cache-control', 'no-store');
+          const viewing = await refuseViewingAs(ctx, ctx.body.state);
+          if (viewing) return viewing;
+          const link = await linkRequest(ctx, ctx.body.state);
+          if (!link) return linkRefused(ctx, 'expired', null);
+          const result = await ltiLink.confirmIdentity({
+            ...link,
+            address: ctx.body.email,
+            lmsName: ctx.body.lmsName,
+          });
+          if ('refused' in result) return linkRefused(ctx, result.refused, link);
+          return ctx.json({ confirmed: true as const });
+        }
+      ),
+
       ltiLinkSend: createAuthEndpoint(
         LTI_LINK_SEND_PATH,
         { method: 'POST', body: linkBody },
@@ -1060,7 +1096,11 @@ export const lti = () =>
 
       ltiLinkConfirm: createAuthEndpoint(
         LTI_LINK_CONFIRM_PATH,
-        { method: 'POST', body: linkBody },
+        {
+          method: 'POST',
+          // `lmsName`: the LMS identity typed, when the link asks (`linkAsks`).
+          body: linkBody.extend({ lmsName: z.string().max(400).optional() }),
+        },
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
           const viewing = await refuseViewingAs(ctx, ctx.body.state);
@@ -1072,6 +1112,7 @@ export const lti = () =>
           const opened = await ltiLink.confirmLink({
             ...link,
             userId: link.userId,
+            lmsName: ctx.body.lmsName,
             token,
             ip: ctx.headers ? clientIp(ctx.headers) : null,
             userAgent: ctx.headers?.get('user-agent') ?? null,

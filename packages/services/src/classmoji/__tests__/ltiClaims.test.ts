@@ -14,6 +14,9 @@ import {
   courseKeyFor,
   launchClaimsFresh,
   launchDisplayName,
+  lmsIdentity,
+  loginNamesUser,
+  typedIdentityMatches,
   isLearnerLaunch,
   isPrincipalInstructor,
   productFamilyMatches,
@@ -485,5 +488,67 @@ describe('the name "Continue as …?" shows (launchDisplayName)', () => {
     expect(launchDisplayName({ name: 'क्\u200Dष' })).toBe('क्\u200Dष');
     // A soft hyphen.
     expect(launchDisplayName({ name: 'Ada Love\u00ADlace' })).toBe('Ada Love\u00ADlace');
+  });
+});
+
+describe('whose LMS login a launch is', () => {
+  const LTI = 'https://purl.imsglobal.org/spec/lti/claim/';
+  const isHint = (value: string) => value === 'hint';
+
+  it('the login names the user when every LTI 1.1 id the token carries is its hint, and it carries one', () => {
+    const legacy = `${LTI}lti11_legacy_user_id`;
+    const lti1p1 = `${LTI}lti1p1`;
+    expect(loginNamesUser({ [legacy]: 'hint' }, isHint)).toBe(true);
+    expect(loginNamesUser({ [lti1p1]: { user_id: 'hint' } }, isHint)).toBe(true);
+    expect(loginNamesUser({ [legacy]: 'hint', [lti1p1]: { user_id: 'hint' } }, isHint)).toBe(true);
+    for (const payload of [
+      {},
+      { [lti1p1]: {} },
+      { [legacy]: 'other' },
+      { [legacy]: 'hint', [lti1p1]: { user_id: 'other' } },
+      { [legacy]: 7 },
+      { [legacy]: '' },
+    ]) {
+      expect(loginNamesUser(payload, isHint)).toBe(false);
+    }
+  });
+
+  const named = (shownName: string | null, email: string | null = null) =>
+    lmsIdentity({ shownName, email });
+
+  it('is the name, else the email, else no one', () => {
+    expect(named('Ada', 'ada@x.edu')).toEqual({ name: 'Ada', email: 'ada@x.edu', label: 'Ada' });
+    expect(named(null, 'ada@x.edu')?.label).toBe('ada@x.edu');
+    expect(named(null, ' \u200B ')).toBeNull();
+    expect(named(null)).toBeNull();
+  });
+
+  it('takes the name in any case, accents, spacing and punctuation, and nothing less', () => {
+    const zoe = named('Zoë  O’Brien-Lee', 'zoe@x.edu')!;
+    for (const typed of ['Zoë O’Brien-Lee', "zoe o'brien lee", ' ZOE OBRIENLEE ']) {
+      expect(typedIdentityMatches(zoe, typed)).toBe(true);
+    }
+    for (const typed of [
+      '',
+      '  ',
+      'Zoë',
+      'Zoe O Brien Leee',
+      'zoe@x.edu',
+      null,
+      7,
+      'z'.repeat(401),
+    ]) {
+      expect(typedIdentityMatches(zoe, typed)).toBe(false);
+    }
+    // A name with no Latin letter, and one with no letter at all.
+    expect(typedIdentityMatches(named('李 小龙')!, '李小龙')).toBe(true);
+    expect(typedIdentityMatches(named('李 小龙')!, '李')).toBe(false);
+    expect(typedIdentityMatches(named('👩\u200D💻')!, '...')).toBe(false);
+    expect(typedIdentityMatches(named('👩\u200D💻')!, '👩\u200D💻')).toBe(true);
+    // A name shown cut is typed as shown.
+    const long = launchDisplayName({ name: 'n'.repeat(200) })!;
+    expect(typedIdentityMatches(named(long)!, 'n'.repeat(79))).toBe(true);
+    expect(typedIdentityMatches(named(null, 'ada@x.edu')!, ' ADA@x.edu')).toBe(true);
+    expect(typedIdentityMatches(named(null, 'a.da@x.edu')!, 'ada@x.edu')).toBe(false);
   });
 });

@@ -444,6 +444,11 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
               value={toolUrls.canvasCustomFields}
               hint="Canvas only: add it to the tool's custom fields."
             />
+            <p className="text-sm text-ink-2">
+              In Canvas, set the tool&rsquo;s privacy level to Public, so it shares names and
+              emails: a learner can&rsquo;t link a Classmoji account without them. Your
+              school&rsquo;s Canvas admin can change it.
+            </p>
           </div>
         ) : (
           <p className="text-sm text-ink-3">This server has no address set for its tool URLs.</p>

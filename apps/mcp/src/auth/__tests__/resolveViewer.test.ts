@@ -479,6 +479,7 @@ describe('a JWT access token', () => {
       { banned: boolean; ban_expires_at: Date | null; lti_created_at?: Date | null }
     >;
     consents?: Array<{ clientId: string; userId: string; createdAt: Date }>;
+    sessions?: Record<string, { lti_classroom_id: string | null }>;
   };
   const live = (rows: Rows = {}) => {
     const clients = rows.clients ?? { 'client-1': { disabled: false } };
@@ -491,6 +492,9 @@ describe('a JWT access token', () => {
         findUnique: (a: { where: { clientId: string } }) => clients[a.where.clientId] ?? null,
       },
       user: { findUnique: (a: { where: { id: string } }) => users[a.where.id] ?? null },
+      session: {
+        findUnique: (a: { where: { id: string } }) => rows.sessions?.[a.where.id] ?? null,
+      },
       oauthConsent: {
         findFirst: (a: { where: { clientId: string; userId: string } }) =>
           consents
@@ -687,6 +691,19 @@ describe('a JWT access token', () => {
       users: { 'user-1': { banned: false, ban_expires_at: null, lti_created_at: new Date() } },
     });
     await refused(signed(claims()));
+  });
+
+  // MUTATION: drop the `sid` session read → the first resolves; fails.
+  it('refuses a token naming a launch session, not one naming a full or ended session', async () => {
+    live({
+      sessions: { launch: { lti_classroom_id: 'class-1' }, own: { lti_classroom_id: null } },
+    });
+    await refused(signed(claims({ sid: 'launch' })));
+    for (const sid of ['own', 'ended']) {
+      expect(await resolveViewer(bearer(signed(claims({ sid }))))).toMatchObject({
+        userId: 'user-1',
+      });
+    }
   });
 
   it('refuses a token once the app is disconnected (no consent)', async () => {

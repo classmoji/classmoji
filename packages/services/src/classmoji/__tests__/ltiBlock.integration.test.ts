@@ -3,6 +3,9 @@
  *   - a removal writes one row for the user and one per LMS user key the user
  *     pairs with in that classroom, each written for the user; a second
  *     removal writes nothing more;
+ *   - a key staff matched to the student on an LMS course's roster is blocked
+ *     too: a confirmed match in that classroom only, never a proposed, a set
+ *     aside or another student's one; lifting frees it;
  *   - `isBlocked` reads it by user and by key, in that classroom only;
  *   - a launch-style transaction that takes the same locks and re-checks the
  *     block cannot enrol while a removal is writing, and a removal that waits
@@ -182,6 +185,107 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
       expect((await blockRows(ids.classY)).filter(row => row.written_for === ids.s5)).toEqual([
         { user_id: ids.s5, user_key: null, written_for: ids.s5, written_by: ids.owner },
       ]);
+    });
+
+    it('blocks the LMS logins staff matched to the student here, and a lift frees them', async () => {
+      const platform = await db.ltiPlatform.create({
+        data: {
+          name: `P ${suite}`,
+          issuer: `https://lms-${suite}.example`,
+          auth_url: `https://lms-${suite}.example/auth`,
+          keys_url: `https://lms-${suite}.example/jwks`,
+          api_origin: `https://lms-${suite}.example`,
+          token_url: `https://lms-${suite}.example/token`,
+          kind: 'canvas',
+        },
+      });
+      try {
+        const install = await db.ltiInstall.create({
+          data: {
+            platform_id: platform.id,
+            client_id: 'c',
+            deployment_id: 'd',
+            registered_by: ids.owner,
+          },
+        });
+        const courseLink = (classroomId: string, course_key: string) =>
+          db.ltiCourseLink.create({
+            data: {
+              install_id: install.id,
+              platform_id: platform.id,
+              tenant: '',
+              course_key,
+              classroom_id: classroomId,
+              bound_by: ids.owner,
+              learner_accounts: 'classmoji',
+            },
+          });
+        const here = await courseLink(ids.classX, 'x');
+        const here2 = await courseLink(ids.classX, 'x2');
+        const elsewhere = await courseLink(ids.classY, 'y');
+        const key = (tag: string) => `rk-${tag}-${suite}`;
+        const row = (
+          course_link_id: string,
+          tag: string,
+          data: Partial<Parameters<typeof db.ltiRosterMember.create>[0]['data']>
+        ) =>
+          db.ltiRosterMember.create({
+            data: { course_link_id, user_key: key(tag), lms_user_id: tag, ...data } as never,
+          });
+        const confirmed = { match: 'confirmed' as const, confirmed_at: new Date() };
+        await row(here.id, 'yes', { ...confirmed, matched_user_id: ids.s2 });
+        // Matched, and since paired with someone else's account here: theirs.
+        await row(here2.id, 'taken', { ...confirmed, matched_user_id: ids.s2 });
+        await db.ltiClassroomIdentity.create({
+          data: { classroom_id: ids.classX, user_id: ids.s4, user_key: key('taken') },
+        });
+        await row(here.id, 'proposed', { match: 'proposed', proposed_user_id: ids.s2 });
+        await row(here.id, 'conflict', {
+          match: 'conflict',
+          candidate_user_ids: [ids.s2, ids.s3],
+        });
+        await row(here.id, 'none', {});
+        await row(here.id, 'other', { ...confirmed, matched_user_id: ids.s3 });
+        await row(elsewhere.id, 'classY', { ...confirmed, matched_user_id: ids.s2 });
+
+        await expect(
+          block.writeBlockForRemoval(db, {
+            classroomId: ids.classX,
+            userId: ids.s2,
+            writtenBy: ids.owner,
+          })
+        ).resolves.toEqual({ written: 2, keys: 1, staff: false });
+        const blocked = async () => {
+          const tags = ['yes', 'taken', 'proposed', 'conflict', 'none', 'other', 'classY'];
+          const found: string[] = [];
+          for (const tag of tags) {
+            if (await block.isBlocked(db, { classroomId: ids.classX, userKey: key(tag) })) {
+              found.push(tag);
+            }
+          }
+          return found;
+        };
+        expect(await blocked()).toEqual(['yes']);
+        expect(
+          (await blockRows(ids.classX)).filter(r => r.written_for === ids.s2).map(r => r.user_key)
+        ).toEqual([key('yes'), null]);
+
+        await block.liftBlock({
+          classroomId: ids.classX,
+          userId: ids.s2,
+          actor: ownerActor('test'),
+        });
+        expect(await blocked()).toEqual([]);
+        expect(await block.isBlocked(db, { classroomId: ids.classX, userId: ids.s2 })).toBe(false);
+      } finally {
+        await db.auditLog.deleteMany({
+          where: { classroom_id: ids.classX, resource_id: ids.s2 },
+        });
+        await db.ltiClassroomIdentity.deleteMany({ where: { user_id: ids.s4 } });
+        await db.ltiCourseLink.deleteMany({ where: { platform_id: platform.id } });
+        await db.ltiInstall.deleteMany({ where: { platform_id: platform.id } });
+        await db.ltiPlatform.delete({ where: { id: platform.id } });
+      }
     });
 
     it('reads the block by user and by key, in that classroom only', async () => {

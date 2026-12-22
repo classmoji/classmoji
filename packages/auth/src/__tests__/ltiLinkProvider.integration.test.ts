@@ -116,12 +116,12 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
   const where = (response: Response) => response.headers.get('location') ?? '';
 
   /** A fresh learner's link screen: the jar, its state id and nonce. */
-  async function linkScreen() {
+  async function linkScreen(options: { legacyUserId?: string } = {}) {
     const sub = `prov-${randomBytes(4).toString('hex')}`;
     SUBS.push(await h.userKey(install.platform, sub));
     await db.ltiInstall.update({ where: { id: install.id }, data: { prerollout_user_keys: SUBS } });
     const jar = new Jar();
-    const response = await h.launch(jar, install, { sub });
+    const response = await h.launch(jar, install, { sub, ...options });
     expect(where(response)).toMatch(/^\/lti\/link\?state=/);
     const stateId = new URL(where(response), WEBAPP).searchParams.get('state')!;
     const cookie = ltiLink.parseLinkCookie(
@@ -207,6 +207,34 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
           where: { classroom_id: classroom.id, user_key: key, user_id: user.id },
         })
       ).toBe(1);
+    }
+  );
+
+  it.each(['github', 'gitlab'] as const)(
+    '%s: a launch whose login names another LMS user links once its name is typed',
+    async provider => {
+      const id = 100_000 + Math.floor(Math.random() * 1_000_000);
+      const login = `${provider}-${randomBytes(3).toString('hex')}`;
+      const user = await providerAccount(provider, String(id), login);
+      if (provider === 'github')
+        profiles.github = { ...profiles.github, id, login, email: user.email! };
+      else profiles.gitlab = { ...profiles.gitlab, id, username: login, email: user.email! };
+      const { jar, stateId } = await linkScreen({ legacyUserId: 'someone-else' });
+      await signInWith(provider, jar, stateId);
+      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+      await h.postJson(jar, '/lti/link/code/verify', {
+        state: stateId,
+        code: lastCodeTo(user.email!),
+      });
+      expect(await json(await h.postJson(jar, '/lti/link/confirm', { state: stateId }))).toEqual(
+        expect.objectContaining({ refused: 'wrong_name', final: false })
+      );
+      expect(await db.ltiClassroomIdentity.count({ where: { user_id: user.id } })).toBe(0);
+      const opened = await json(
+        await h.postJson(jar, '/lti/link/confirm', { state: stateId, lmsName: 'ada learner' })
+      );
+      expect(String(opened.redirect)).toMatch(/^\/student\//);
+      expect(await db.ltiClassroomIdentity.count({ where: { user_id: user.id } })).toBe(1);
     }
   );
 

@@ -2043,7 +2043,13 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
     it('say where to undo it on both sides', async () => {
       const { linkNoticeEmail } = await import('@classmoji/services/auth-email');
-      const { html } = linkNoticeEmail({ classroomName: 'Linking 101', maskedAccount: 'a…@x' });
+      const { html } = linkNoticeEmail({
+        classroomName: 'Linking 101',
+        maskedAccount: 'a…@x',
+        lmsIdentity: `<b>Ada</b>${'y'.repeat(200)}`,
+      });
+      // The LMS identity, escaped and cut to 80 characters.
+      expect(html).toContain(`“&lt;b&gt;Ada&lt;/b&gt;${'y'.repeat(69)}…”`);
       expect(html).toMatch(/Connected accounts/);
       expect(html).toMatch(/in the account menu/);
     });
@@ -2949,26 +2955,28 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       });
     });
 
-    it('notices per key: past the cap, the link goes through and no notice goes out', async () => {
+    it('notices per key: past the cap the account’s own address still gets its notice, the claim none', async () => {
       const { sub, user } = await linkWithNotices(async sub =>
         fill(
           'link_notice_key',
           ltiLaunch.ltiHmac('link-notice', await h.userKey(install.platform, sub))
         )
       );
-      expect(noticesTo(user.email!)).toBe(0);
+      expect(noticesTo(user.email!)).toBe(1);
       expect(noticesTo(`${sub}@lms.example`)).toBe(0);
     });
 
-    it('notices per address: past the cap that address gets none, the other still does', async () => {
-      const { sub, user } = await linkWithNotices(async (_sub, user) =>
-        fill(
-          'link_notice_address',
-          ltiLaunch.ltiHmac('link-notice-address', user.email!.toLowerCase())
-        )
-      );
-      expect(noticesTo(user.email!)).toBe(0);
-      expect(noticesTo(`${sub}@lms.example`)).toBe(1);
+    it('notices per address: past the cap the claim’s address gets none, the account’s own always does', async () => {
+      const { sub, user } = await linkWithNotices(async (sub, user) => {
+        for (const address of [user.email!, `${sub}@lms.example`]) {
+          await fill(
+            'link_notice_address',
+            ltiLaunch.ltiHmac('link-notice-address', address.toLowerCase())
+          );
+        }
+      });
+      expect(noticesTo(user.email!)).toBe(1);
+      expect(noticesTo(`${sub}@lms.example`)).toBe(0);
     });
   });
 });

@@ -2597,6 +2597,151 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       });
     });
 
+    it('a row that proposes a person, or holds them as a candidate, is not theirs to change', async () => {
+      const c = await course();
+      const teacher = await user('self-prop');
+      await enrol(c.classroomId, teacher, 'TEACHER');
+      await enrol(c.classroomId, teacher, 'STUDENT');
+      const other = await user('self-prop-other');
+      await enrol(c.classroomId, other);
+      await sync(c, lmsFor([learner('sp-1', { name: 'One' })]));
+      const [row] = await rosterRows(c);
+      const set = (data: Record<string, unknown>) =>
+        db.ltiRosterMember.update({ where: { id: row!.id }, data });
+      const as = (callerId: string, change: Parameters<typeof gb.matchRosterMember>[0]['change']) =>
+        gb.matchRosterMember({
+          classroomId: c.classroomId,
+          memberId: row!.id,
+          change,
+          callerId,
+          actor: actor(callerId, 'TEACHER'),
+        });
+      const states = [
+        { match: 'proposed', proposed_user_id: teacher, candidate_user_ids: [] },
+        // In any place of the candidates, held or not.
+        { match: 'conflict', proposed_user_id: null, candidate_user_ids: [other, teacher] },
+      ];
+      for (const state of states) {
+        await set(state);
+        for (const change of [
+          { kind: 'confirm' as const },
+          { kind: 'pick' as const, userId: other },
+          { kind: 'unmatch' as const },
+        ]) {
+          await expect(as(teacher, change)).rejects.toMatchObject({ code: 'self' });
+        }
+        expect((await rosterRows(c))[0]).toMatchObject(state);
+      }
+      // Anyone else on the teaching team may.
+      await as(c.ownerId, { kind: 'pick', userId: other });
+      expect((await rosterRows(c))[0]).toMatchObject({ matched_user_id: other });
+    });
+
+    describe('a login a removal blocked for the student a row named', () => {
+      /** An LMS user matched by the owner to `a`, who is then removed. */
+      async function removedMatch() {
+        const block = await import('../ltiBlock.service.ts');
+        const c = await course({ accounts: 'classmoji' });
+        const [a, b] = [await user('blk-a'), await user('blk-b')];
+        await enrol(c.classroomId, a);
+        await enrol(c.classroomId, b);
+        const lms = lmsFor([learner('blk-1', { name: 'Kay' })]);
+        await sync(c, lms);
+        const row = (await rosterRows(c))[0]!;
+        const match = (change: Parameters<typeof gb.matchRosterMember>[0]['change']) =>
+          gb.matchRosterMember({
+            classroomId: c.classroomId,
+            memberId: row.id,
+            change,
+            callerId: c.ownerId,
+            actor: actor(c.ownerId),
+          });
+        const remove = async (userId: string) => {
+          const written = await block.writeBlockForRemoval(db, {
+            classroomId: c.classroomId,
+            userId,
+            writtenBy: c.ownerId,
+          });
+          await db.classroomMembership.deleteMany({
+            where: { classroom_id: c.classroomId, user_id: userId },
+          });
+          await sync(c, lms);
+          return written;
+        };
+        const blocked = (over: { userId?: string; userKey?: string }) =>
+          block.isBlocked(db, { classroomId: c.classroomId, ...over });
+        const lift = (userId: string) =>
+          block.liftBlock({ classroomId: c.classroomId, userId, actor: null });
+        await match({ kind: 'pick', userId: a });
+        expect(await remove(a)).toMatchObject({ keys: 1 });
+        expect(await blocked({ userKey: row.user_key })).toBe(true);
+        return { c, a, b, key: row.user_key, match, remove, blocked, lift };
+      }
+
+      it.each([
+        ['another student', (b: string) => ({ kind: 'pick' as const, userId: b })],
+        ['no one', () => ({ kind: 'unmatch' as const })],
+      ])('is freed when staff correct the row to %s; the student stays blocked', async (_l, to) => {
+        const { c, a, b, key, match, blocked } = await removedMatch();
+        await match(to(b));
+        expect(await blocked({ userKey: key })).toBe(false);
+        expect(await blocked({ userId: a })).toBe(true);
+        const rows = await db.auditLog.findMany({
+          where: { classroom_id: c.classroomId, resource_type: 'LTI_ROSTER' },
+          orderBy: { timestamp: 'desc' },
+          take: 1,
+        });
+        expect(rows[0]!.data).toMatchObject({ key_blocks_cleared: 1 });
+      });
+
+      it('blocked for two people, it stays blocked until both are let back in', async () => {
+        const { c, a, b, key, match, remove, blocked, lift } = await removedMatch();
+        await match({ kind: 'pick', userId: b });
+        // The first person's row still there (their own launch had proved the login).
+        await db.ltiLaunchBlock.create({
+          data: { classroom_id: c.classroomId, user_key: key, written_for: a },
+        });
+        expect(await remove(b)).toMatchObject({ written: 2, keys: 1 });
+        await lift(a);
+        expect(await blocked({ userKey: key })).toBe(true);
+        await lift(b);
+        expect(await blocked({ userKey: key })).toBe(false);
+      });
+
+      it('is blocked again by a second removal, once the sync set the match aside', async () => {
+        const { c, a, key, remove, blocked, lift } = await removedMatch();
+        expect((await rosterRows(c))[0]).toMatchObject({ match: 'conflict' });
+        await lift(a);
+        expect(await blocked({ userKey: key })).toBe(false);
+        await enrol(c.classroomId, a);
+        expect(await remove(a)).toMatchObject({ written: 2, keys: 1 });
+        expect(await blocked({ userKey: key })).toBe(true);
+      });
+
+      it('is not blocked for a student who launched here as another LMS user', async () => {
+        const { c, a, key, remove, blocked, lift } = await removedMatch();
+        await lift(a);
+        await enrol(c.classroomId, a);
+        await db.ltiClassroomIdentity.create({
+          data: { classroom_id: c.classroomId, user_id: a, user_key: `own-${key}` },
+        });
+        expect(await remove(a)).toMatchObject({ keys: 1 });
+        expect(await blocked({ userKey: `own-${key}` })).toBe(true);
+        expect(await blocked({ userKey: key })).toBe(false);
+      });
+
+      it('is not blocked when it is linked to someone else’s account', async () => {
+        const { c, a, b, key, remove, blocked, lift } = await removedMatch();
+        await lift(a);
+        await enrol(c.classroomId, a);
+        await db.account.create({
+          data: { user_id: b, provider_id: 'lti-linked', account_id: key },
+        });
+        expect(await remove(a)).toMatchObject({ keys: 0 });
+        expect(await blocked({ userKey: key })).toBe(false);
+      });
+    });
+
     it('picking yourself answers self before any other check', async () => {
       const c = await course();
       const teacher = await user('self-first');

@@ -74,6 +74,13 @@ export const LTI_NOTICES = {
       'If you teach this course, add the masquerading_user custom field (in Classmoji under ' +
       'Settings, LTI) to the Classmoji tool in Canvas. Otherwise, tell your instructor.',
   },
+  // Canvas shares a user's name and email as the tool's privacy level allows.
+  no_identity: {
+    title: "Canvas didn't say who you are",
+    body:
+      'To link your Classmoji account, the Classmoji tool in Canvas has to share names. Tell ' +
+      "your instructor: your school's Canvas admin can set the tool's privacy level to Public.",
+  },
   staff_account: {
     title: "This account can't open the class here",
     body: 'An account with a staff role opens its classes in Classmoji itself.',

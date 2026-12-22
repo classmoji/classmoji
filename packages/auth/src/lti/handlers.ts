@@ -253,6 +253,9 @@ export async function linkScreen(request: Request, stateId: string | null) {
   return { stateId, state, userId, prefillEmail };
 }
 
+/** What the signed login state keeps of a Canvas `login_hint`. */
+const loginHintMark = (hint: string) => ltiLaunch.ltiHmac('login_hint', hint);
+
 /** GET|POST /lti/login. */
 export async function handleLtiLogin(request: Request): Promise<Response> {
   if (!(await ltiLaunch.hitLimit('login_ip', ipKey(request)))) return refuse('rate_limited');
@@ -291,6 +294,9 @@ export async function handleLtiLogin(request: Request): Promise<Response> {
     c: clientId,
     e: Date.now() + LTI_STATE_TTL_S * 1000,
     ...(unconfirmed ? { u: 1 } : {}),
+    // Canvas: the login's hint, keyed-hashed, for the launch to compare with
+    // its token's LTI 1.1 user id (`LaunchClaims.loginMatches`). Never the hint.
+    ...(platform.kind === 'canvas' ? { h: loginHintMark(loginHint) } : {}),
   });
   const urls = ltiToolUrls();
   if (!urls) return refuse('not_set_up');
@@ -500,6 +506,7 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
     clientId,
     launchUrl: urls.targetLinkUrl,
     platformStamp: stamp,
+    isLoginHint: value => loginHintMark(value) === state.h,
   });
   if ('refused' in claims) return refuse(claims.refused, expire, await clientSources());
   // From here, framed by the verified launch's own platform.

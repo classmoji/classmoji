@@ -14,8 +14,9 @@ export interface RemovedStudent {
 }
 
 /**
- * "Removed students": the students a removal blocked from joining this class
- * again (LTI launches and the class invite link). Shown to the OWNER only, on the /admin
+ * "Removed students": the students whose account, and any LMS login linked to
+ * it here, a removal blocked from this class (LTI launches and the class
+ * invite link). Shown to the OWNER only, on the /admin
  * prefix. "Let back in" lifts the block; adding the student back on the roster
  * lifts it too.
  */
@@ -34,9 +35,10 @@ const RemovedStudents = ({ students }: { students: RemovedStudent[] }) => {
     <Panel className="shadow-sm p-5 sm:p-6 mt-4">
       <h2 className="text-base font-semibold text-ink-1">Removed students</h2>
       <p className="text-sm text-ink-3 mt-1">
-        A removed student cannot join this class again, from an LMS course or the class invite link,
-        until you let them back in or add them back. For someone on the teaching team this applies
-        once they are no longer on it.
+        Their Classmoji account, and any LMS login linked to it here, stays blocked until you let
+        them back in or add them back. Someone still in the LMS course could join with a new
+        account, so remove them there too. For someone on the teaching team this applies once they
+        are no longer on it.
       </p>
       <ul className="mt-4 divide-y divide-line">
         {students.map(student => (

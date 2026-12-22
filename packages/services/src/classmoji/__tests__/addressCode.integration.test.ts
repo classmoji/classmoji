@@ -238,12 +238,13 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
         address: addr('wording-link'),
         binding: B1,
         classroomName: 'CS 52 <Fall>',
+        lmsIdentity: 'Ada <b>',
       });
       expect(text(lastMail().html)).toContain(
-        "This code links your Classmoji account to your school's LMS. Never share it."
+        "This code links your Classmoji account to the LMS login of “Ada <b>”. If that isn't you, don't use it. Never share it."
       );
       expect(text(lastMail().html)).toContain('CS 52 <Fall>');
-      expect(lastMail().html).not.toContain('<Fall>');
+      expect(lastMail().html).not.toMatch(/<Fall>|<b>/);
       const [row] = await rowsOf(u);
       expect(row.identifier.startsWith(`lti:address-code:link:${u}:`)).toBe(true);
       const code = codeIn(lastMail().html);
@@ -991,6 +992,7 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
         address: addr('sc-confirm'),
         binding: B1,
         classroomName: 'C',
+        lmsIdentity: 'Ada',
       });
       const link = await issue(u, addr('sc-confirm-new'));
       expect(await rowsOf(u)).toHaveLength(3);

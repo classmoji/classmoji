@@ -358,10 +358,10 @@ export type AddressCodeSend =
  * is written or sent.
  *
  * Throws for an invalid address, a `change-current` with no new address, a
- * `link` with no classroom name, or a missing binding.
+ * `link` with no classroom name or LMS identity, or a missing binding.
  */
 export async function sendAddressCode(
-  target: CodeTarget & { classroomName?: string }
+  target: CodeTarget & { classroomName?: string; lmsIdentity?: string }
 ): Promise<AddressCodeSend> {
   const t = normalizedTarget(target);
   if (!isValidEmail(t.address) || (t.newAddress && !isValidEmail(t.newAddress))) {
@@ -370,8 +370,8 @@ export async function sendAddressCode(
   if (t.purpose === 'change-current' ? !t.newAddress : Boolean(t.newAddress)) {
     throw new Error('sendAddressCode: only change-current names a new address');
   }
-  if (t.purpose === 'link' && !target.classroomName) {
-    throw new Error('sendAddressCode: a link code names its classroom');
+  if (t.purpose === 'link' && !(target.classroomName && target.lmsIdentity)) {
+    throw new Error('sendAddressCode: a link code names its classroom and LMS identity');
   }
   if (!t.binding) throw new Error('sendAddressCode: a code is bound to a browser');
 
@@ -402,6 +402,7 @@ export async function sendAddressCode(
   const email = addressCodeEmail(t.purpose, code, {
     newAddress: t.newAddress || undefined,
     classroomName: target.classroomName,
+    lmsIdentity: target.lmsIdentity,
   });
   try {
     await tasks.trigger('send_email', { to: t.address, subject: email.subject, html: email.html });

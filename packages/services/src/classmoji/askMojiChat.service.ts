@@ -92,6 +92,7 @@ import {
   findStoredMessage,
   grantConfinedSessionId,
   grantHolds,
+  grantSessionStands,
   isObject,
   nextCreatedAt,
   replyStateAfter,
@@ -984,7 +985,15 @@ export const admitUserMessage = async (i: {
       if (!row || !grant) throw new Refused('NOT_FOUND');
       if (row.status !== 'ACTIVE') throw new Refused('CONVERSATION_ENDED');
       const now = new Date();
-      if (!holds(grant, row, now.getTime())) throw new Refused('SESSION_ENDED');
+      if (
+        !holds(grant, row, now.getTime()) ||
+        !(await grantSessionStands(tx, grant, {
+          userId: row.user_id,
+          classroomId: row.classroom_id,
+        }))
+      ) {
+        throw new Refused('SESSION_ENDED');
+      }
 
       const memberships = await tx.classroomMembership.findMany({
         where: {

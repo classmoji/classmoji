@@ -370,7 +370,7 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
         'its LTI 1.1 user id differs from the login_hint (a merged user)',
         { legacyUserId: 'current-id', lti1p1UserId: 'current-id' },
       ],
-      ['it carries no LTI 1.1 user id', {}],
+      ['it carries no LTI 1.1 user id', { legacyUserId: null }],
       [
         'Student View: the Test Student',
         { legacyUserId: 'hint', roles: [ROLE('Learner'), TEST_USER] },

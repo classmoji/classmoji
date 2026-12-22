@@ -36,6 +36,14 @@
  *    address; it verifies it (refused if another account holds it), finishes
  *    the account and confirms the link in one step. The code step answers
  *    the same whether or not an account holds the address.
+ *
+ * Whose LMS login it is: when the launch's login does not name the user its
+ * token does (`LaunchClaims.loginMatches`), the learner types the LMS
+ * identity's name (its email when it has none) before anything is linked
+ * (`linkAsks`), seeing both accounts: with the confirm on the sign-in path,
+ * and before the sign-up on the create path (`confirmIdentity`, kept on the
+ * state for the one address it was typed beside). Checked here against the
+ * verified claims, at the sign-up and again at the step that links.
  */
 
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -52,7 +60,7 @@ import {
 import { recordForActor, recordPlatformAudit } from './audit.service.ts';
 import { linkNoticeEmail } from './authEmail.service.ts';
 import { isBlocked } from './ltiBlock.service.ts';
-import type { LaunchClaims } from './ltiClaims.ts';
+import { lmsIdentity, typedIdentityMatches, type LaunchClaims } from './ltiClaims.ts';
 import { platformStamp } from './lti.service.ts';
 import {
   classroomTakesNewcomers,
@@ -99,6 +107,12 @@ export interface LinkState extends Record<string, unknown> {
    * password it removed (`resetUnverifiedPasswordAccount`), when it found one.
    */
   resetUserId?: string;
+  /**
+   * The address the learner typed the LMS identity's name beside, on the
+   * create path (`confirmIdentity`): the only one that path takes when the
+   * link asks (`linkAsks`).
+   */
+  confirmedAddress?: string;
   /** Set once the create form's address was prefilled from the launch's email claim. */
   prefillTaken?: boolean;
 }
@@ -161,6 +175,31 @@ export async function readLink(
   if (!data || typeof data.expiresAt !== 'number' || data.expiresAt <= Date.now()) return null;
   return data;
 }
+
+/**
+ * What the learner must type before this state links anything, or null when
+ * the launch's own login already names the same LMS user. Its label is the
+ * identity's name, else its email.
+ */
+export const linkAsks = (state: Pick<LinkState, 'claims'>) =>
+  state.claims.loginMatches === true ? null : lmsIdentity(state.claims);
+
+/**
+ * Whether the state links on `typed`: nothing to ask, or the LMS identity as
+ * it was shown. A launch that names no one never links (`decideLaunch`).
+ */
+function identityConfirmed(state: LinkState, typed: unknown): boolean {
+  if (state.claims.loginMatches === true) return true;
+  const identity = lmsIdentity(state.claims);
+  return identity !== null && typedIdentityMatches(identity, typed);
+}
+
+/**
+ * Whether the create path may go on with `address`: nothing to ask, or the
+ * learner typed the LMS identity beside that address on this state.
+ */
+const addressConfirmed = (state: LinkState, address: string) =>
+  state.claims.loginMatches === true || state.confirmedAddress === address;
 
 /** Whether a session row is a link session (by id or by token). */
 export async function isLinkSession(
@@ -292,13 +331,14 @@ export type LinkRefusal =
   | 'not_verified'
   | 'send_limit'
   | 'wrong_code'
+  | 'wrong_name'
   | 'too_many_tries'
   | 'address_taken'
   | OpenRefusal;
 
 /**
- * What each refusal says: the reason only. A wrong code leaves the link
- * screen asking again; every other refusal of a link endpoint ends the link
+ * What each refusal says: the reason only. A wrong code or a wrong name
+ * leaves the link screen asking again; every other refusal of a link endpoint ends the link
  * flow (its state and cookie), and the screen then says to open the class
  * from Canvas again. The link screen's own view shows some of them beside
  * the sign-in options (another account may still be linked).
@@ -314,6 +354,7 @@ export const LINK_REFUSAL_MESSAGES: Record<LinkRefusal, string> = {
   not_verified: "The code wasn't checked.",
   send_limit: 'Too many codes requested. Try again later.',
   wrong_code: "That code didn't work. Try again, or send a new code.",
+  wrong_name: "That doesn't match. Type it as it's shown.",
   too_many_tries: 'Too many tries. Try again later.',
   address_taken: "This address can't be used for a new Classmoji account.",
   not_set_up: 'This class is not set up for this link.',
@@ -326,6 +367,7 @@ export const LINK_REFUSAL_MESSAGES: Record<LinkRefusal, string> = {
 
 interface Candidate {
   id: string;
+  name: string | null;
   email: string;
   masked: string;
   maskedAddress: string;
@@ -343,6 +385,7 @@ async function linkCandidate(
     where: { id: userId },
     select: {
       id: true,
+      name: true,
       email: true,
       emailVerified: true,
       lti_created_at: true,
@@ -371,6 +414,7 @@ async function linkCandidate(
   const login = maskLogin(user.accounts);
   return {
     id: user.id,
+    name: user.name,
     email: user.email,
     masked: maskAccount({ login, email: user.email }),
     maskedAddress: maskAddress(user.email) ?? 'your address',
@@ -393,7 +437,15 @@ export async function linkView(
   classroomName: string;
   lmsName: string | null;
   lmsEmail: string | null;
-  account: { masked: string; maskedAddress: string; staffSee: string } | null;
+  /** What to type before anything is linked (`linkAsks`), or null: nothing to ask. */
+  typeToLink: string | null;
+  /** `name`: the account's own, only once its code was verified. */
+  account: {
+    masked: string;
+    maskedAddress: string;
+    staffSee: string;
+    name: string | null;
+  } | null;
   refusal: LinkRefusal | null;
   member: boolean;
   codeSent: boolean;
@@ -411,10 +463,12 @@ export async function linkView(
     select: { name: true, status: true, is_archived: true },
   });
   const createOffered = classroom ? classroomTakesNewcomers(classroom) : false;
+  const identity = lmsIdentity(state.claims);
   const base = {
     classroomName: classroom?.name ?? 'this class',
-    lmsName: state.claims.name,
-    lmsEmail: state.claims.email,
+    lmsName: identity?.name ?? null,
+    lmsEmail: identity?.email ?? null,
+    typeToLink: linkAsks(state)?.label ?? null,
     create: null,
     createOffered,
   };
@@ -451,17 +505,19 @@ export async function linkView(
     where: { classroom_id: state.classroomId, user_id: userId, has_accepted_invite: true },
     select: { id: true },
   });
+  const verified = state.verifiedUserId === userId && state.codeAddress === candidate.email;
   return {
     ...base,
     account: {
       masked: candidate.masked,
       maskedAddress: candidate.maskedAddress,
       staffSee: candidate.staffSee,
+      name: verified ? candidate.name : null,
     },
     refusal: null,
     member: Boolean(member),
     codeSent: state.codeUserId === userId && state.codeAddress === candidate.email,
-    verified: state.verifiedUserId === userId && state.codeAddress === candidate.email,
+    verified,
   };
 }
 
@@ -503,6 +559,7 @@ export async function sendLinkCode(
     address: candidate.email,
     binding: codeBinding(stateId, nonce),
     classroomName: link.classroom.name,
+    lmsIdentity: lmsIdentity(state.claims)?.label,
   });
   if (!sent.sent) return { refused: 'send_limit' };
   const next: LinkState = {
@@ -562,7 +619,8 @@ export async function verifyLinkCode(
 
 /**
  * The confirm: the link session's user, whose `link` code under this state
- * was verified, is paired with the LMS user here and enrolled (`openLaunch`,
+ * was verified, and who typed the LMS identity when the link asks
+ * (`lmsName`, `linkAsks`), is paired with the LMS user here and enrolled (`openLaunch`,
  * which runs the launch's branches again under its locks). Then every link
  * session of this state and the state itself end, and the notices go out.
  * A staff user is linked and opens no launch session (`opened.staff`).
@@ -573,6 +631,7 @@ export async function confirmLink(
     nonce,
     state,
     userId,
+    lmsName,
     token,
     ip,
     userAgent,
@@ -581,6 +640,8 @@ export async function confirmLink(
     nonce: string;
     state: LinkState;
     userId: string;
+    /** What the learner typed for the LMS identity (read only when the link asks). */
+    lmsName?: unknown;
     token: string;
     ip: string | null;
     userAgent: string | null;
@@ -588,6 +649,7 @@ export async function confirmLink(
   db: Db = getPrisma()
 ): Promise<OpenedSession | { refused: LinkRefusal }> {
   if (state.verifiedUserId !== userId) return { refused: 'not_verified' };
+  if (!identityConfirmed(state, lmsName)) return { refused: 'wrong_name' };
   if (!(await linkStillLeads(state, db))) return { refused: 'not_set_up' };
   const candidate = await linkCandidate(userId, state, db);
   if ('refused' in candidate) return candidate;
@@ -631,9 +693,10 @@ async function pairAndOpen(
 }
 
 /**
- * The notices of a new link: to the account's address and, once, to the
- * launch's email claim when it differs. Capped per LMS user key (a link
- * counts once) and per address (an HMAC of it).
+ * The notices of a new link. The account's own address always gets one: no
+ * cap holds it back. The launch's email claim, when it differs, gets one too,
+ * capped per LMS user key and per address (an HMAC of it), since the LMS alone
+ * says whose it is.
  */
 async function sendLinkNotices(state: LinkState, account: Candidate, db: Db) {
   const classroom = await db.classroom.findUnique({
@@ -643,17 +706,16 @@ async function sendLinkNotices(state: LinkState, account: Candidate, db: Db) {
   const email = linkNoticeEmail({
     classroomName: classroom?.name ?? 'your class',
     maskedAccount: account.masked,
+    lmsIdentity: lmsIdentity(state.claims)?.label ?? 'an unnamed LMS user',
   });
-  const addresses = [account.email];
+  const send = (to: string) =>
+    tasks.trigger('send_email', { to, subject: email.subject, html: email.html });
+  await send(account.email);
   const claim = state.claims.email?.trim();
-  if (claim && claim.toLowerCase() !== account.email.toLowerCase()) addresses.push(claim);
-  // One link counts once against the key's cap, however many addresses it tells.
+  if (!claim || claim.toLowerCase() === account.email.toLowerCase()) return;
   if (!(await hitLimit('link_notice_key', ltiHmac('link-notice', state.userKey), db))) return;
-  for (const to of addresses) {
-    const addressKey = ltiHmac('link-notice-address', to.toLowerCase());
-    if (!(await hitLimit('link_notice_address', addressKey, db))) continue;
-    await tasks.trigger('send_email', { to, subject: email.subject, html: email.html });
-  }
+  const addressKey = ltiHmac('link-notice-address', claim.toLowerCase());
+  if (await hitLimit('link_notice_address', addressKey, db)) await send(claim);
 }
 
 // ─── The create path ──────────────────────────────────────────────────────────
@@ -676,11 +738,38 @@ async function createPathOpen(state: LinkState, db: Db): Promise<boolean> {
 /** The longest name the create path keeps from a sign-up. */
 const TYPED_NAME_MAX = 200;
 
+const isAddress = (address: unknown): address is string =>
+  typeof address === 'string' && address.length <= 320 && address.includes('@');
+
+/**
+ * The create path's answer to `linkAsks`, before its sign-up: `lmsName` is the
+ * LMS identity as shown, typed beside the address the learner is about to use,
+ * which the state then keeps as the one that sign-up may name. Nothing is made
+ * or linked here.
+ */
+export async function confirmIdentity(
+  {
+    stateId,
+    nonce,
+    state,
+    address,
+    lmsName,
+  }: { stateId: string; nonce: string; state: LinkState; address: unknown; lmsName: unknown },
+  db: Db = getPrisma()
+): Promise<{ confirmed: true } | { refused: LinkRefusal }> {
+  if (!isAddress(address) || !identityConfirmed(state, lmsName)) return { refused: 'wrong_name' };
+  const next: LinkState = { ...state, confirmedAddress: normalizeAddress(address) };
+  if (!(await rewriteState('link', stateId, nonce, next, db))) return { refused: 'expired' };
+  return { confirmed: true };
+}
+
 /**
  * Records the address (and the name) an email sign-up on this link screen
  * typed, before the sign-up runs; better-auth answers it the same whether or
  * not an account holds the address. `gone` when the state is gone or the
- * address is not one; `closed` when the class takes no new account.
+ * address is not one; `closed` when the class takes no new account; `unnamed`
+ * when the link asks whose LMS login it is and this address was not confirmed
+ * (`confirmIdentity`).
  */
 export async function noteTypedAddress(
   stateId: string,
@@ -688,12 +777,13 @@ export async function noteTypedAddress(
   address: unknown,
   db: Db = getPrisma(),
   name?: unknown
-): Promise<'noted' | 'gone' | 'closed'> {
-  if (typeof address !== 'string' || address.length > 320 || !address.includes('@')) return 'gone';
+): Promise<'noted' | 'gone' | 'closed' | 'unnamed'> {
+  if (!isAddress(address)) return 'gone';
   const state = await readLink(stateId, nonce, db);
   if (!state) return 'gone';
   if (!(await createPathOpen(state, db))) return 'closed';
   const typedAddress = normalizeAddress(address);
+  if (!addressConfirmed(state, typedAddress)) return 'unnamed';
   const sameAddress = typedAddress === state.typedAddress;
   const resetUserId = await passwordOnlyHolder(typedAddress, db);
   const typedName =
@@ -849,6 +939,7 @@ async function createdUser(state: LinkState, db: Db): Promise<Candidate | null> 
   const masked = maskAddress(state.typedAddress) ?? 'your address';
   return {
     id: user.id,
+    name: state.typedName ?? null,
     email: state.typedAddress,
     masked,
     maskedAddress: masked,
@@ -904,6 +995,7 @@ export async function sendCreateCode(
       address,
       binding: codeBinding(stateId, nonce),
       classroomName: link.classroom.name,
+      lmsIdentity: lmsIdentity(state.claims)?.label,
     });
   })().catch(error => reportError(error, { surface: 'lti.link_create_send' }));
   return { sent: true, maskedAddress };
@@ -950,6 +1042,8 @@ export async function verifyCreateCode(
   if (!state.typedAddress || state.codeAddress !== state.typedAddress) {
     return { refused: 'wrong_code' };
   }
+  // The sign-up took no other address; nothing is finished or linked for one either.
+  if (!addressConfirmed(state, state.typedAddress)) return { refused: 'wrong_name' };
   if (!(await linkStillLeads(state, db))) return { refused: 'not_set_up' };
   if (!(await createPathOpen(state, db))) return { refused: 'class_not_open' };
   // Counted before anything depends on the address, and the code check's own

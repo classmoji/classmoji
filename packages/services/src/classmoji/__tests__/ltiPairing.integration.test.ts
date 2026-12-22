@@ -632,6 +632,35 @@ describe.skipIf(!RUN)('ending a pairing (real database)', async () => {
       });
     });
 
+    // MUTATION: free the paired key alone → the matched login stays blocked; this fails.
+    it('the undo also frees a login the removal blocked for a roster match it clears', async () => {
+      const { userId, key } = await seedRemoved();
+      const matched = `matched-${key}`;
+      const row = await db.ltiRosterMember.create({
+        data: {
+          course_link_id: ids.linkX,
+          user_key: matched,
+          lms_user_id: matched,
+          // As the course sync leaves staff's match of someone no longer a student.
+          match: 'conflict',
+          confirmed_at: new Date(),
+          candidate_user_ids: [userId],
+        },
+      });
+      await db.ltiLaunchBlock.create({
+        data: { classroom_id: ids.classX, user_key: matched, written_for: userId },
+      });
+      await pairing.undoPairing({ classroomId: ids.classX, userId, actor: ownerActor });
+      await userBlockedKeyFreed(userId, key);
+      expect(await ltiBlock.isBlocked(db, { classroomId: ids.classX, userKey: matched })).toBe(
+        false
+      );
+      expect((await pairingRows(ids.classX, userId))[0]!.data).toMatchObject({
+        key_blocks_cleared: 2,
+      });
+      await db.ltiRosterMember.delete({ where: { id: row.id } });
+    });
+
     // MUTATION: drop `written_for` from the undo's key-row delete → the other row goes; this fails.
     it("the undo leaves a key row written for someone else, and says it cleared only the user's", async () => {
       const { userId, key } = await seedRemoved();

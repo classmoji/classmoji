@@ -489,6 +489,7 @@ describe('the tools', () => {
         login_url: 'https://app.example/lti/login',
         jwks_url: 'https://app.example/lti/jwks.json',
         canvas_custom_fields: 'masquerading_user=$Canvas.masqueradingUser.userId',
+        canvas_privacy_level: 'Public',
       },
       // The same permissions list the setup screen shows.
       permissions: [
