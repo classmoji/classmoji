@@ -49,6 +49,7 @@ vi.mock('@classmoji/auth/server', () => ({
   auth: { api: {} },
   requireAuth: vi.fn(),
   isViewingAsAnotherUser: vi.fn(),
+  isSessionOpen: vi.fn(),
 }));
 vi.mock('@classmoji/auth/client', () => ({ authClient: {} }));
 vi.mock('@classmoji/auth/request-impersonator', () => ({ requestImpersonator: vi.fn() }));

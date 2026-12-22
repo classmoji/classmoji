@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   requireAuth: vi.fn(),
   isViewingAs: vi.fn(),
+  isSessionOpen: vi.fn(),
   setPassword: vi.fn(),
   userFindFirst: vi.fn(),
   userUpdate: vi.fn(),
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@classmoji/auth/server', () => ({
   requireAuth: (...a: unknown[]) => mocks.requireAuth(...a),
   isViewingAsAnotherUser: (...a: unknown[]) => mocks.isViewingAs(...a),
+  isSessionOpen: (...a: unknown[]) => mocks.isSessionOpen(...a),
   auth: { api: { setPassword: (...a: unknown[]) => mocks.setPassword(...a) } },
 }));
 vi.mock('@classmoji/database', () => ({
@@ -63,6 +65,7 @@ beforeEach(() => {
   Object.values(mocks).forEach(m => m.mockReset());
   mocks.requireAuth.mockResolvedValue({ userId: 'me' });
   mocks.isViewingAs.mockResolvedValue(false);
+  mocks.isSessionOpen.mockResolvedValue(true);
   mocks.setPassword.mockResolvedValue({ status: true });
   mocks.userFindFirst.mockResolvedValue(null);
   mocks.consumeCode.mockResolvedValue(true);
@@ -71,6 +74,15 @@ beforeEach(() => {
 });
 
 describe('settings.general action: change email', () => {
+  it('changes nothing once the session has ended, and leaves the code unused', async () => {
+    mocks.isSessionOpen.mockResolvedValue(false);
+    expect(await post({ intent: 'change-email', email: 'new@school.edu', code: '123456' })).toEqual(
+      { error: 'Your session has ended. Sign in again and retry.' }
+    );
+    expect(mocks.consumeCode).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
   it('rejects a malformed address before doing anything', async () => {
     expect(await post({ intent: 'send-code', email: 'not-an-email' })).toEqual({
       error: 'Please enter a valid email address.',
