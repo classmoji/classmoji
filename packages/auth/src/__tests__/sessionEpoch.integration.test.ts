@@ -119,10 +119,12 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
     const session = await sessionFor(cookie);
     if (!session) throw new Error('signed-in session not found');
     const token = (session.session as { token: string }).token;
-    expect(await sessionCacheVersion({ token }, { id: userId })).toMatch(/^e\d+$/);
+    expect(await sessionCacheVersion({ token }, { id: userId, emailVerified: true })).toMatch(
+      /^e\d+$/
+    );
     await db.session.deleteMany({ where: { token } });
-    const written = await sessionCacheVersion({ token }, { id: userId });
-    const read = await sessionCacheVersion({ token }, { id: userId });
+    const written = await sessionCacheVersion({ token }, { id: userId, emailVerified: true });
+    const read = await sessionCacheVersion({ token }, { id: userId, emailVerified: true });
     expect(written).toMatch(/^none:/);
     expect(read).not.toBe(written);
   });
@@ -137,10 +139,22 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
   it("never answers better-auth's default version, which every older cookie carries", async () => {
     const { sessionCacheVersion } = await import('../server.ts');
     await db.user.update({ where: { id: userId }, data: { session_epoch: 1 } });
-    expect(await sessionCacheVersion(null, { id: userId })).toBe('e1');
-    const missing = await sessionCacheVersion(null, { id: 'no-such-user' });
+    expect(await sessionCacheVersion(null, { id: userId, emailVerified: true })).toBe('e1');
+    const missing = await sessionCacheVersion(null, { id: 'no-such-user', emailVerified: true });
     expect(missing).toMatch(/^none:/);
-    expect(await sessionCacheVersion(null, { id: 'no-such-user' })).not.toBe(missing);
+    expect(await sessionCacheVersion(null, { id: 'no-such-user', emailVerified: true })).not.toBe(
+      missing
+    );
+  });
+
+  it('never matches for an account whose address is not verified, though its session lives', async () => {
+    const { sessionCacheVersion } = await import('../server.ts');
+    const cookie = await signIn();
+    const token = ((await sessionFor(cookie))!.session as { token: string }).token;
+    const unverified = { id: userId, emailVerified: false };
+    const written = await sessionCacheVersion({ token }, unverified);
+    expect(written).toMatch(/^none:/);
+    expect(await sessionCacheVersion({ token }, unverified)).not.toBe(written);
   });
 
   it('a live session survives a bump (its row is read and cached again)', async () => {

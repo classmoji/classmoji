@@ -432,6 +432,16 @@ describe('root loader on a client-navigation (.data) request', () => {
   const location = (result: unknown) =>
     result instanceof Response ? result.headers.get('Location') : null;
 
+  it('sends a signed-in person with no name to registration, which asks for it', async () => {
+    findUniqueMock.mockImplementation(async (query: { include?: Row; select?: Row }) =>
+      project({ ...USER_ROW, name: null }, query)
+    );
+    expect(location(await load('/select-organization'))).toBe('/registration');
+    expect(location(await load('/student/test-class/dashboard'))).toBe(
+      '/registration?next=%2Fstudent%2Ftest-class%2Fdashboard'
+    );
+  });
+
   it('builds url the way React Router 8 does', () => {
     expect(routerUrl('http://localhost/_.data?_routes=root').href).toBe('http://localhost/');
     expect(routerUrl('http://localhost/feedback/_.data').pathname).toBe('/feedback/');

@@ -31,6 +31,7 @@ vi.mock('@classmoji/auth/server', () => ({
   auth: { api: {} },
   requireAuth: async () => ({ userId: session.userId }),
   isViewingAsAnotherUser: async () => false,
+  isSessionOpen: async () => true,
 }));
 vi.mock('@classmoji/auth/client', () => ({ authClient: {} }));
 vi.mock('@classmoji/auth/request-impersonator', () => ({

@@ -214,13 +214,13 @@ const loadClassroom = async (classroomId: string) => {
  * Resolves the login against the git provider, ensures the classroom staff
  * team exists, adds (already-org-members) or invites (everyone else) them, then
  * upserts the User + Account and creates the membership at the requested role.
+ * A new user has no email: the person adds their own at their first sign-in.
  *
  * Idempotent PER ROLE: an existing membership at THIS role in this classroom
  * returns `{ created: false, alreadyExists: true }` instead of a
  * unique-constraint error. A membership at a DIFFERENT role is not a conflict —
- * the new role is granted alongside it. `name`/`email` are the
- * instructor-supplied overrides from the web form; when omitted the git
- * profile's name and email are used.
+ * the new role is granted alongside it. `name` is the
+ * instructor's optional override; when omitted the git profile's name is used.
  */
 /**
  * Report a failed staff org invite, unless it is the provider saying no (a
@@ -243,7 +243,6 @@ export const addStaff = async ({
   login: string;
   role: StaffRole;
   name?: string | null;
-  email?: string | null;
   /**
    * Who the new membership is recorded for (STAFF, CREATE, on the person);
    * null records nothing. A call that finds the role already held writes no
@@ -274,13 +273,11 @@ const addStaffMembership = async ({
   login,
   role,
   name,
-  email,
 }: {
   classroomId: string;
   login: string;
   role: StaffRole;
   name?: string | null;
-  email?: string | null;
 }): Promise<AddStaffResult> => {
   assertStaffRole(role);
 
@@ -289,7 +286,7 @@ const addStaffMembership = async ({
   const cleanLogin = login.replace('@', '').trim();
 
   if (gitOrganization.provider === 'GITLAB') {
-    return addGitLabStaff({ classroom, username: cleanLogin, role, name, email });
+    return addGitLabStaff({ classroom, username: cleanLogin, role, name });
   }
 
   // Idempotency BEFORE any GitHub write: re-inviting existing staff would
@@ -433,7 +430,6 @@ const addStaffMembership = async ({
       data: {
         name: name || gitUser.name || gitUser.login,
         role: 'user',
-        email: email ?? null,
         image: gitUser.avatar_url ?? null,
         accounts: {
           create: {
@@ -533,13 +529,11 @@ const addGitLabStaff = async ({
   username,
   role,
   name,
-  email,
 }: {
   classroom: Awaited<ReturnType<typeof loadClassroom>>;
   username: string;
   role: StaffRole;
   name?: string | null;
-  email?: string | null;
 }): Promise<AddStaffResult> => {
   if (!classroom.git_namespace) {
     throw new StaffServiceError(
@@ -600,7 +594,6 @@ const addGitLabStaff = async ({
         name: name || gitlabUser.name || gitlabUser.username,
         image: gitlabUser.avatar_url ?? null,
         role: 'user',
-        email: email ? email.toLowerCase() : null,
         // Git identity lives on the account; their first Gitlab sign-in lands
         // on it through better-auth's (provider_id, account_id) lookup.
         accounts: {

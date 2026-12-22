@@ -345,7 +345,9 @@ export const LINK_REFUSAL_MESSAGES: Record<LinkRefusal, string> = {
   wrong_code: "That code didn't work. Try again, or send a new code.",
   wrong_name: "That doesn't match. Type it as it's shown.",
   too_many_tries: 'Too many tries. Try again later.',
-  address_taken: "This address can't be used for a new Classmoji account.",
+  address_taken:
+    'This address is on another Classmoji account. To confirm it is yours, choose Forgot password ' +
+    'on Classmoji’s sign-in page, then use that account here.',
   not_set_up: 'This class is not set up for this link.',
   class_not_open: 'This class is not open.',
   ask_instructor: 'Ask your instructor to add you back to this class.',
@@ -944,13 +946,32 @@ async function createdUser(state: LinkState, db: Db): Promise<Candidate | null> 
 }
 
 /**
+ * The rule for a proven address that an account opened another way (Github,
+ * Gitlab, an LMS login) holds unconfirmed (@classmoji/auth's addressProof.ts,
+ * handed in by the endpoints): it goes to a new account, which the create path
+ * finishes as its own.
+ */
+export interface LinkAddressProof {
+  /** Whether proving `address` moves it off the account that holds it. */
+  moves(address: string): Promise<boolean>;
+  /** Moves it, with its audit row: the new account's id, or null (nothing moved). */
+  settle(address: string): Promise<string | null>;
+}
+
+/**
  * The create path's code: to the typed address when the state's user holds
- * it; the same answer when no account (or a verified one) does. Capped per
- * LMS user key. The answer depends on nothing about the address: the account
- * is read, and its code sent, after it, not awaited.
+ * it, or when proving it moves it here (`LinkAddressProof`); the same answer
+ * when no account (or a verified one) does. Capped per LMS user key. The
+ * answer depends on nothing about the address: the account is read, and its
+ * code sent, after it, not awaited.
  */
 export async function sendCreateCode(
-  { stateId, nonce, state }: { stateId: string; nonce: string; state: LinkState },
+  {
+    stateId,
+    nonce,
+    state,
+    addressProof,
+  }: { stateId: string; nonce: string; state: LinkState; addressProof?: LinkAddressProof },
   db: Db = getPrisma()
 ): Promise<{ sent: true; maskedAddress: string } | { refused: LinkRefusal }> {
   if (!state.typedAddress) return { refused: 'not_signed_in' };
@@ -984,10 +1005,11 @@ export async function sendCreateCode(
   const address = state.typedAddress;
   void (async () => {
     const user = await createdUser(state, db);
-    if (!user) return;
+    if (!user && !(await addressProof?.moves(address))) return;
     await sendAddressCode({
       purpose: 'link',
-      userId: user.id,
+      // With no account of its own yet, the state's stand-in.
+      userId: user?.id ?? createCodeUserId(stateId, state),
       address,
       binding: codeBinding(stateId, nonce),
       classroomName: link.classroom.name,
@@ -999,8 +1021,9 @@ export async function sendCreateCode(
 
 /**
  * The account a create-path code is checked against: the one this state's
- * sign-up made or found at the typed address, else a stand-in that no code
- * is ever made for. Read from the state alone.
+ * sign-up made or found at the typed address, else a stand-in, which a code
+ * is made for only when proving the address moves it. Read from the state
+ * alone.
  */
 const createCodeUserId = (stateId: string, state: LinkState) =>
   state.createdUserId ?? state.resetUserId ?? `lti-create:${ltiHmac('link-create-none', stateId)}`;
@@ -1011,9 +1034,10 @@ const createCodeUserId = (stateId: string, state: LinkState) =>
  * has none) and confirms the link. The code is checked first, against the
  * account the state names (`createCodeUserId`), so a wrong code takes the
  * same steps whatever the address; the account is read only once the code
- * matched, and one that can no longer be finished then (`createdUser`, or
- * another account holding the address by then) ends the link
- * (`address_taken`).
+ * matched. An address that an account opened another way holds unconfirmed
+ * then goes to a new account, which is finished (`LinkAddressProof`). An
+ * account that can no longer be finished (`createdUser`, or another one
+ * holding the address by then) ends the link (`address_taken`).
  */
 export async function verifyCreateCode(
   {
@@ -1024,6 +1048,7 @@ export async function verifyCreateCode(
     ip,
     token,
     userAgent,
+    addressProof,
   }: {
     stateId: string;
     nonce: string;
@@ -1032,6 +1057,7 @@ export async function verifyCreateCode(
     ip: string | null;
     token: string;
     userAgent: string | null;
+    addressProof?: LinkAddressProof;
   },
   db: Db = getPrisma()
 ): Promise<OpenedSession | { refused: LinkRefusal }> {
@@ -1059,8 +1085,15 @@ export async function verifyCreateCode(
     mode: 'consume',
   });
   if (!check.ok) return { refused: 'wrong_code' };
-  const user = await createdUser(state, db);
-  if (!user || user.id !== codeUserId) return { refused: 'address_taken' };
+  const own = await createdUser(state, db);
+  if (own && own.id !== codeUserId) return { refused: 'address_taken' };
+  if (!own) {
+    const createdUserId = await addressProof?.settle(state.typedAddress);
+    if (!createdUserId) return { refused: 'address_taken' };
+    state = { ...state, createdUserId, resetUserId: undefined };
+  }
+  const user = own ?? (await createdUser(state, db));
+  if (!user) return { refused: 'address_taken' };
   type Finish = { done: false; expired?: true } | { done: true; ended: Record<string, number> };
   const finished = await db.$transaction(async (tx): Promise<Finish> => {
     // The platform first (the order a platform edit takes it, before the
@@ -1092,8 +1125,7 @@ export async function verifyCreateCode(
         tx.gitLabConnection.deleteMany({ where: { user_id: user.id } }),
       ]);
     // The name this sign-up typed: a stripped account's name, set by whoever
-    // made it, does not carry over (registration, which asks for a name,
-    // is skipped once the address is verified).
+    // made it, does not carry over (registration asks for one when there is none).
     const name = state.typedName ?? (state.resetUserId === user.id ? null : undefined);
     await tx.user.update({ where: { id: user.id }, data: { emailVerified: true, name } });
     await tx.subscription.create({ data: { id: randomUUID(), tier: 'FREE', user_id: user.id } });

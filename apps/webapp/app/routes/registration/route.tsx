@@ -8,6 +8,7 @@ import { IconId, IconInfoCircle } from '@tabler/icons-react';
 
 import type { Route } from './+types/route';
 import { Logo } from '@classmoji/ui-components';
+import { SUPPORT_EMAIL } from '~/components/features/support/SupportModal';
 import { getAuthSession, isViewingAsAnotherUser } from '@classmoji/auth/server';
 import getPrisma, { GIT_IDENTITY, whereGitUsername } from '@classmoji/database';
 import { equalsIgnoringCase } from '@classmoji/database/text-match';
@@ -24,13 +25,22 @@ import {
   sendAddressCode,
 } from '@classmoji/services/address-code';
 import { verifyInviteToken, inviteTokenMatchesEmail } from '@classmoji/auth/invite-token';
+import { signOut } from '@classmoji/auth/client';
 import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import { normalizeEmail, INVALID_EMAIL_MESSAGE } from '~/utils/email';
 import { ACCOUNT_DETAILS_IMPERSONATION_MESSAGE } from '~/utils/impersonationSession';
 
-/** Every intent's answer to an account that already has a verified address. */
+/** The answer to an account that already has a verified address, to every intent but `set-name`. */
 export const ALREADY_VERIFIED_MESSAGE =
   'Your account already has a verified address. Change it in account settings.';
+const NAME_MAX_LENGTH = 200;
+
+/** Another account has this address (however it is cased). */
+const heldByAnotherAccount = async (email: string, userId: string): Promise<boolean> =>
+  !!(await getPrisma().user.findFirst({
+    where: { email: equalsIgnoringCase(email), NOT: { id: userId } },
+    select: { id: true },
+  }));
 
 /** Where to go once registered: a same-site path from `?next=`, else the picker. */
 const safeNext = (value: unknown): string => safeReturnPath(value, '/select-organization');
@@ -49,8 +59,11 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   if (!user) return redirect('/');
   const githubLogin = gitUsername(user, 'GITHUB');
 
+  // An account can have a confirmed address and no name (a code confirmed the
+  // address, and nobody gave a name): it is asked for the name only.
+  const confirmedEmail = user.emailVerified ? user.email : null;
   // Already registered: nothing to do here.
-  if (user.email && user.emailVerified) return redirect(next);
+  if (confirmedEmail && user.name?.trim()) return redirect(next);
 
   // In local dev, skip the registration form entirely — auto-register using GitHub profile data.
   // Gated on an explicit allow flag in addition to NODE_ENV to avoid a misconfigured
@@ -214,13 +227,41 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     suggestedEmail: invite?.email ?? user.email ?? null,
     invitedEmail: invite?.email ?? null,
     inviteToken: invite ? inviteToken : null,
+    confirmedEmail,
     next,
   };
 };
 
+/** The form, begun again from the email when another one is chosen. */
 const Registration = ({ loaderData }: Route.ComponentProps) => {
-  const { githubLogin, gitlabLogin, name, suggestedEmail, invitedEmail, inviteToken, next } =
-    loaderData;
+  const [startedOver, setStartedOver] = useState(0);
+  return (
+    <RegistrationForm
+      key={startedOver}
+      loaderData={
+        startedOver > 0
+          ? { ...loaderData, suggestedEmail: null, invitedEmail: null, inviteToken: null }
+          : loaderData
+      }
+      onDifferentEmail={() => setStartedOver(count => count + 1)}
+    />
+  );
+};
+
+const RegistrationForm = ({
+  loaderData,
+  onDifferentEmail,
+}: Pick<Route.ComponentProps, 'loaderData'> & { onDifferentEmail: () => void }) => {
+  const {
+    githubLogin,
+    gitlabLogin,
+    name,
+    suggestedEmail,
+    invitedEmail,
+    inviteToken,
+    confirmedEmail,
+    next,
+  } = loaderData;
   // The provider username shown (display only; the server never reads it back).
   const gitLogin = githubLogin ?? gitlabLogin;
   const isGitLab = !githubLogin && Boolean(gitlabLogin);
@@ -231,9 +272,8 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
   const [form] = Form.useForm();
   // An invite token pre-verifies the invited address. Choosing a different
   // address drops it, and the code flow takes over for the new one.
-  const [useInvite, setUseInvite] = useState(inviteToken !== null);
   const [verifiedEmail, setVerifiedEmail] = useState<string | null>(
-    inviteToken ? invitedEmail : null
+    confirmedEmail ?? (inviteToken ? invitedEmail : null)
   );
 
   const codeSent = codeFetcher.data?.codeSent === true;
@@ -241,21 +281,17 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
   const verifyError = verifyFetcher.data?.verifyError;
   const codeError = codeFetcher.data?.error;
 
-  const useDifferentEmail = () => {
-    setUseInvite(false);
-    setVerifiedEmail(null);
-    form.setFieldsValue({ email: '' });
-  };
-
   const isSubmitting = ['submitting', 'loading'].includes(fetcher.state);
   const actionError = fetcher.data?.error;
+  // The address is theirs, and on another account of theirs.
+  const emailInUse = verifyFetcher.data?.emailInUse === true || fetcher.data?.emailInUse === true;
 
   // Handle successful registration redirect
   useEffect(() => {
-    if (fetcher.state === 'idle' && fetcher.data && !fetcher.data.error) {
+    if (fetcher.state === 'idle' && fetcher.data && !fetcher.data.error && !emailInUse) {
       navigate(next);
     }
-  }, [fetcher.state, fetcher.data, navigate, next]);
+  }, [fetcher.state, fetcher.data, emailInUse, navigate, next]);
 
   const handleSendCode = () => {
     const email = form.getFieldValue('email');
@@ -283,9 +319,11 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
     setVerifiedEmail(form.getFieldValue('email'));
   }
 
-  const onFinish = (values: Record<string, unknown>) => {
+  const onFinish = (values: Record<string, string>) => {
     fetcher.submit(
-      { ...values, intent: 'register', invite_token: useInvite ? inviteToken : null, next },
+      confirmedEmail
+        ? { intent: 'set-name', name: values.name, next }
+        : { ...values, intent: 'register', invite_token: inviteToken, next },
       {
         method: 'POST',
         encType: 'application/json',
@@ -301,16 +339,64 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
           <div className="flex justify-center mb-4">
             <Logo size={48} />
           </div>
-          <h1 className="text-xl font-semibold mb-2 text-ink-0">Create Your Account</h1>
-          <p className="text-ink-2 text-sm">Complete your profile to get started</p>
+          <h1 className="text-xl font-semibold mb-2 text-ink-0">
+            {confirmedEmail ? 'What’s your name?' : 'Create Your Account'}
+          </h1>
+          <p className="text-ink-2 text-sm">
+            {confirmedEmail
+              ? 'It’s how your instructors and classmates know you.'
+              : 'Complete your profile to get started'}
+          </p>
         </div>
 
         {/* Main Form Card */}
         <Card className="shadow-xs border border-line" styles={{ body: { padding: '24px' } }}>
-          <Spin spinning={isSubmitting} description="Setting up your account..." fullscreen />
+          <Spin
+            spinning={isSubmitting && !confirmedEmail}
+            description="Setting up your account..."
+            fullscreen
+          />
 
           {actionError && (
             <Alert title={actionError} type="error" showIcon style={{ marginBottom: 12 }} />
+          )}
+
+          {emailInUse && (
+            <Alert
+              type="warning"
+              showIcon
+              title="Another Classmoji account already uses this email"
+              description={
+                <div className="flex flex-col gap-3">
+                  <p className="m-0">
+                    Use a different email for this account
+                    {gitLogin ? ` (@${gitLogin})` : ''}. Any classes on it stay with it.
+                  </p>
+                  <p className="m-0">
+                    To use this email here instead, sign out, sign in with this email, and change
+                    that account&apos;s email in Settings. Then come back with{' '}
+                    {isGitLab ? 'Gitlab' : 'Github'}.
+                  </p>
+                  <p className="m-0">
+                    If neither works for you, contact support at{' '}
+                    <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="primary" className="!text-white" onClick={onDifferentEmail}>
+                      Use a different email
+                    </Button>
+                    <Button
+                      onClick={async () => {
+                        await signOut();
+                        window.location.href = window.location.origin;
+                      }}
+                    >
+                      Sign out
+                    </Button>
+                  </div>
+                </div>
+              }
+            />
           )}
 
           <Form
@@ -324,6 +410,8 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
               name: name ?? undefined,
             }}
             disabled={isSubmitting}
+            // Kept mounted: the fetchers above read its fields.
+            className={emailInUse ? 'hidden' : undefined}
           >
             {/* Which address to use: a roster match needs the one the instructor
                 pasted; an invite link works with any. */}
@@ -386,12 +474,12 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
               )}
             </Form.Item>
 
-            {useInvite && emailVerified && (
+            {inviteToken && !confirmedEmail && emailVerified && (
               <p className="-mt-1 mb-4 text-xs text-ink-3">
                 Verified through your invitation.{' '}
                 <button
                   type="button"
-                  onClick={useDifferentEmail}
+                  onClick={onDifferentEmail}
                   className="text-accent hover:underline cursor-pointer"
                 >
                   Use a different email
@@ -481,19 +569,21 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
 
                 {/* School ID: optional; instructors may use it to match grades with
                     the registrar, and it can be added later in Settings. */}
-                <Form.Item
-                  label={
-                    <span className="flex items-center gap-2 font-medium text-ink-1 text-sm">
-                      <IconId size={14} />
-                      School ID
-                      <span className="font-normal text-ink-3">(optional)</span>
-                    </span>
-                  }
-                  name="school_id"
-                  className="mb-6"
-                >
-                  <Input placeholder="Enter your school ID" maxLength={64} />
-                </Form.Item>
+                {!confirmedEmail && (
+                  <Form.Item
+                    label={
+                      <span className="flex items-center gap-2 font-medium text-ink-1 text-sm">
+                        <IconId size={14} />
+                        School ID
+                        <span className="font-normal text-ink-3">(optional)</span>
+                      </span>
+                    }
+                    name="school_id"
+                    className="mb-6"
+                  >
+                    <Input placeholder="Enter your school ID" maxLength={64} />
+                  </Form.Item>
+                )}
 
                 {/* Submit Button */}
                 <Button
@@ -502,7 +592,13 @@ const Registration = ({ loaderData }: Route.ComponentProps) => {
                   disabled={isSubmitting}
                   type="primary"
                 >
-                  {isSubmitting ? 'Creating Account...' : 'Complete Registration'}
+                  {confirmedEmail
+                    ? isSubmitting
+                      ? 'Saving...'
+                      : 'Continue'
+                    : isSubmitting
+                      ? 'Creating Account...'
+                      : 'Complete Registration'}
                 </Button>
               </>
             )}
@@ -559,7 +655,8 @@ export const action = async ({ request }: Route.ActionArgs) => {
 
   // Registration sets a first address. An account that already has a
   // verified one changes it only in settings (both addresses' codes), so
-  // every intent refuses it, with a code or an invite token for a new one.
+  // every intent but the name's refuses it, with a code or an invite token
+  // for a new one.
   const account = await getPrisma().user.findUnique({
     where: { id: authData.userId },
     select: { email: true, emailVerified: true, lti_created_at: true },
@@ -567,10 +664,19 @@ export const action = async ({ request }: Route.ActionArgs) => {
   // An account an LMS launch made is never given an address (and so never
   // claims an invite): refused before any code is sent or anything written.
   if (account?.lti_created_at != null) return { error: LAUNCH_ONLY_REFUSED_MESSAGE };
-  if (account?.emailVerified && account.email) return { error: ALREADY_VERIFIED_MESSAGE };
 
   const formData = await request.json();
   const { intent } = formData;
+
+  // ── Give a name to an account whose address is confirmed ────────────────
+  if (intent === 'set-name') {
+    const name = typeof formData.name === 'string' ? formData.name.trim() : '';
+    if (!name || name.length > NAME_MAX_LENGTH) return { error: 'Enter your full name.' };
+    if (!account?.emailVerified) return { error: 'Confirm your email first.' };
+    await getPrisma().user.update({ where: { id: authData.userId }, data: { name } });
+    return redirect(safeNext(formData.next));
+  }
+  if (account?.emailVerified && account.email) return { error: ALREADY_VERIFIED_MESSAGE };
 
   // Normalized once (trimmed, lower-cased) and used for every step, so the
   // address a code is sent to is the one it is verified, consumed and stored
@@ -610,6 +716,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
       mode: 'peek',
     });
     if (!check.ok) return { verifyError: addressCodeCheckMessage(check) };
+    if (await heldByAnotherAccount(email, authData.userId)) return { emailInUse: true };
     return { verified: true };
   }
 
@@ -638,16 +745,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
     }
   }
 
-  // Check if email is already in use by another user
-  const existingUserWithEmail = await getPrisma().user.findFirst({
-    where: {
-      email: equalsIgnoringCase(email),
-      NOT: { id: authData.userId },
-    },
-  });
-  if (existingUserWithEmail) {
-    return { error: 'This email is already in use by another account.' };
-  }
+  if (await heldByAnotherAccount(email, authData.userId)) return { emailInUse: true };
 
   const user = await getPrisma().user.update({
     where: { id: authData.userId },

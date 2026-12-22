@@ -49,7 +49,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { PrismaClient } from '@classmoji/database/client';
+import type { Prisma, PrismaClient } from '@classmoji/database/client';
 import { createPgPrismaClient } from '@classmoji/database/pg-client';
 import { serializeSignedCookie } from 'better-call';
 import { withConfigArgs } from './helpers/prismaCliArgs.ts';
@@ -1814,7 +1814,7 @@ describe.skipIf(!DATABASE_URL)('signing in to resume an app connection (real Pos
   async function gitlabCallback(
     start: Response,
     profile: Record<string, unknown>,
-    host = GITLAB
+    { host = GITLAB, session }: { host?: string; session?: string } = {}
   ): Promise<Response> {
     expect(start.status).toBe(200);
     const { url } = (await start.clone().json()) as { url: string };
@@ -1829,7 +1829,11 @@ describe.skipIf(!DATABASE_URL)('signing in to resume an app connection (real Pos
     const state = new URL(url).searchParams.get('state');
     return server.auth.handler(
       new Request(`${BASE}/gitlab-instance/callback?code=gl-code&state=${state}`, {
-        headers: { cookie: cookiesOf(start), 'sec-fetch-mode': 'navigate', accept: 'text/html' },
+        headers: {
+          cookie: [cookiesOf(start), session].filter(Boolean).join('; '),
+          'sec-fetch-mode': 'navigate',
+          accept: 'text/html',
+        },
       })
     );
   }
@@ -1970,7 +1974,7 @@ describe.skipIf(!DATABASE_URL)('signing in to resume an app connection (real Pos
     const res = await gitlabCallback(
       start,
       { id: 77, username: 'setup-gl', name: 'Setup', email: 'setup-gl@example.org' },
-      'https://gitlab.setup.example.edu'
+      { host: 'https://gitlab.setup.example.edu' }
     );
 
     expect(res.status).toBe(302);
@@ -2011,12 +2015,11 @@ describe.skipIf(!DATABASE_URL)('signing in to resume an app connection (real Pos
     const { url } = (await start.clone().json()) as { url: string };
     expect((await storedState(url)).link).toMatchObject({ userId: user.id, email: user.email });
 
-    const res = await gitlabCallback(start, {
-      id: 5151,
-      username: 'linked-gl',
-      name: 'Linked',
-      email: 'linked-gl@example.org',
-    });
+    const res = await gitlabCallback(
+      start,
+      { id: 5151, username: 'linked-gl', name: 'Linked', email: 'linked-gl@example.org' },
+      { session: cookie }
+    );
 
     expect(res.status).toBe(302);
     expect(new URL(res.headers.get('location')!).pathname).toBe('/settings/connections');
@@ -2026,6 +2029,44 @@ describe.skipIf(!DATABASE_URL)('signing in to resume an app connection (real Pos
         select: { user_id: true },
       })
     ).toEqual({ user_id: user.id });
+  });
+
+  it.each([
+    ['its session ended', { ended: true }],
+    ['the session is an admin viewing as them', { viewedBy: 'u-1' }],
+    ['the session is somebody else’s', { other: true }],
+  ])('a self-managed Gitlab link finished once %s connects nothing', async (_, how) => {
+    const session = async (userId: string, impersonatedBy?: string) => {
+      const token = randomUUID();
+      const expires_at = new Date(Date.now() + 3_600_000);
+      await db.session.create({ data: { token, user_id: userId, impersonatedBy, expires_at } });
+      const name = `${server.COOKIE_PREFIX}.session_token`;
+      const signed = await serializeSignedCookie(name, token, process.env.BETTER_AUTH_SECRET!);
+      return signed.split(';')[0]!;
+    };
+    const { id } = await db.user.create({ data: { email: `${randomUUID()}@example.org` } });
+    const started = await session(id);
+    const start = await post(
+      '/gitlab-instance/link',
+      { instanceId: 'inst-it', callbackURL: '/settings/connections' },
+      started
+    );
+    await db.session.deleteMany({ where: { user_id: id } });
+    const { viewedBy, other } = how as { viewedBy?: string; other?: boolean };
+    const finishing = viewedBy
+      ? await session(id, viewedBy)
+      : other
+        ? await session('u-3')
+        : started;
+
+    const res = await gitlabCallback(
+      start,
+      { id: 5252, username: 'late-gl', email: 'late-gl@example.org' },
+      { session: finishing }
+    );
+
+    expect(res.headers.get('location')).toContain('error=unable_to_link_account');
+    expect(await db.account.count({ where: { user_id: id } })).toBe(0);
   });
 });
 
@@ -2482,6 +2523,531 @@ describe.skipIf(!DATABASE_URL)(
       expect(await passwordsOf(user.id)).toBe(1);
       expect((await signIn('a2-owner@example.org', 'owner-password-2')).status).toBe(200);
       expect(await resetRows(user.id)).toHaveLength(1);
+    });
+  }
+);
+
+describe.skipIf(!DATABASE_URL)(
+  'an address belongs to whoever proves it (addressProof.ts, real Postgres)',
+  () => {
+    type Auth = typeof import('../server.ts');
+    let server: Auth;
+    // Loaded with the server: its database client reads the environment set above.
+    let addressOutcome: typeof import('../addressProof.ts').addressOutcome;
+    let db: PrismaClient;
+    let classroomId: string;
+    let organizationId: string;
+    const BASE = 'http://localhost:3000/api/auth';
+    /** The Github account that signs in next, as Github's API describes it. */
+    let github = { id: 0, login: '', email: '' };
+
+    beforeAll(async () => {
+      db = createPgPrismaClient(DATABASE_URL!);
+      server = await import('../server.ts');
+      ({ addressOutcome } = await import('../addressProof.ts'));
+      const organization = await db.gitOrganization.create({
+        data: { provider: 'GITHUB', provider_id: 'ap-org', login: 'ap-org' },
+      });
+      const classroom = await db.classroom.create({
+        data: {
+          name: 'Proof 101',
+          slug: 'proof-101',
+          content_namespace: 'proof-101',
+          content_repo: 'proof-101-content',
+          git_org_id: organization.id,
+        },
+      });
+      classroomId = classroom.id;
+      organizationId = organization.id;
+      const realFetch = globalThis.fetch;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.startsWith('https://github.com/login/oauth/access_token')) {
+          return Response.json({ access_token: `gh-${github.id}`, token_type: 'bearer' });
+        }
+        if (url === 'https://api.github.com/user') {
+          return Response.json({ ...github, name: github.login, avatar_url: null });
+        }
+        if (url === 'https://api.github.com/user/emails') {
+          return Response.json([{ email: github.email, primary: true, verified: true }]);
+        }
+        return realFetch(input, init);
+      });
+    }, 120_000);
+
+    afterAll(async () => {
+      vi.restoreAllMocks();
+      await db?.$disconnect();
+    });
+
+    const cookiesOf = (res: Response) =>
+      res.headers
+        .getSetCookie()
+        .filter(c => !/max-age=0/i.test(c))
+        .map(c => c.split(';')[0]!)
+        .join('; ');
+
+    const post = (path: string, body: unknown, cookie?: string) =>
+      server.auth.handler(
+        new Request(`${BASE}${path}`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: 'http://localhost:3000',
+            ...(cookie ? { cookie } : {}),
+          },
+          body: JSON.stringify(body),
+        })
+      );
+
+    /** Signs in with Github as `account`; the browser's cookies afterwards. */
+    async function signInWithGithub(account: typeof github): Promise<string> {
+      github = account;
+      const start = await post('/sign-in/social', { provider: 'github', callbackURL: '/' });
+      expect(start.status).toBe(200);
+      const { url } = (await start.clone().json()) as { url: string };
+      const state = new URL(url).searchParams.get('state');
+      const back = await server.auth.handler(
+        new Request(`${BASE}/callback/github?code=gh-code&state=${state}`, {
+          headers: { cookie: cookiesOf(start) },
+        })
+      );
+      expect(back.status).toBe(302);
+      expect(back.headers.get('location')).not.toContain('error');
+      return cookiesOf(back);
+    }
+
+    /** Whose session these cookies are, as every app reads it; null when signed out. */
+    const whoIs = async (cookie: string): Promise<string | null> => {
+      const session = await server.auth.api.getSession({ headers: new Headers({ cookie }) });
+      return session?.user.id ?? null;
+    };
+
+    async function codeFor(email: string, type: 'email-verification' | 'forget-password') {
+      const res =
+        type === 'email-verification'
+          ? await post('/email-otp/send-verification-otp', { email, type })
+          : await post('/email-otp/request-password-reset', { email });
+      expect(res.status).toBe(200);
+      return services.sentCodes.filter(c => c.email === email && c.type === type).at(-1)!.otp;
+    }
+
+    const verify = async (email: string, cookie?: string) =>
+      post(
+        '/email-otp/verify-email',
+        { email, otp: await codeFor(email, 'email-verification') },
+        cookie
+      );
+    const reset = async (email: string, cookie?: string) =>
+      post(
+        '/email-otp/reset-password',
+        { email, otp: await codeFor(email, 'forget-password'), password: 'after-password-1' },
+        cookie
+      );
+    const PROOFS = [
+      { how: 'a code', path: '/email-otp/verify-email', prove: verify },
+      { how: 'a password reset', path: '/email-otp/reset-password', prove: reset },
+    ];
+
+    let next = 70_000;
+    interface State {
+      git?: boolean;
+      /** An LMS login linked to it, or one a classroom still pairs it with. */
+      lms?: 'linked' | 'paired';
+      password?: boolean;
+      inClass?: boolean;
+      signedIn?: boolean;
+      verified?: boolean;
+    }
+    /** An account in this state, with an open session if it was signed in to. */
+    async function accountIn(state: State) {
+      const id = String(++next);
+      const email = `ap-${id}@example.org`;
+      const github = { id: next, login: `ap-${id}`, email: `ap-${id}@users.example.org` };
+      const { password } = await server.auth.$context;
+      const user = await db.user.create({
+        data: {
+          id: `ap-user-${id}`,
+          name: 'Before',
+          email,
+          emailVerified: state.verified ?? false,
+          first_sign_in_at: state.signedIn ? new Date('2026-11-01') : null,
+          accounts: {
+            create: [
+              ...(state.git
+                ? [{ provider_id: 'github', account_id: id, username: github.login }]
+                : []),
+              ...(state.lms === 'linked'
+                ? [{ provider_id: 'lti-linked', account_id: `lms-${id}` }]
+                : []),
+              ...(state.password
+                ? [
+                    {
+                      provider_id: 'credential',
+                      account_id: `ap-user-${id}`,
+                      password: await password.hash('before-password-1'),
+                    },
+                  ]
+                : []),
+            ],
+          },
+          lti_classroom_identities:
+            state.lms === 'paired'
+              ? { create: { classroom_id: classroomId, user_key: `lms-${id}` } }
+              : undefined,
+          classroom_memberships: state.inClass
+            ? { create: { classroom_id: classroomId, role: 'STUDENT' } }
+            : undefined,
+        },
+      });
+      const cookie = state.signedIn ? await sessionOf(user.id) : null;
+      return { user, email, github, cookie };
+    }
+
+    /** A new session of this user, as a cookie; one of an admin viewing as them with `viewedBy`. */
+    async function sessionOf(userId: string, viewedBy?: string): Promise<string> {
+      const token = randomUUID();
+      const expires_at = new Date(Date.now() + 3_600_000);
+      await db.session.create({
+        data: { token, user_id: userId, impersonatedBy: viewedBy, expires_at },
+      });
+      const secret = process.env.BETTER_AUTH_SECRET!;
+      const name = `${server.COOKIE_PREFIX}.session_token`;
+      return (await serializeSignedCookie(name, token, secret)).split(';')[0]!;
+    }
+
+    const holderOf = async (email: string) =>
+      (await db.user.findUniqueOrThrow({ where: { email } })).id;
+    const outcomes = async (userId: string) =>
+      (
+        await db.platformAuditLog.findMany({
+          where: { action: 'address.proven', target_id: userId },
+        })
+      ).map(row => (row.data as { outcome: string }).outcome);
+
+    // One row per row of the table in ../addressProof.ts, in a class wherever
+    // that is possible: the class must never be left where nobody can sign in.
+    const ROWS: (State & { row: string; outcome: string })[] = [
+      { row: 'an email sign-up', password: true, inClass: true, outcome: 'stays' },
+      {
+        row: 'a password account, verified',
+        password: true,
+        inClass: true,
+        verified: true,
+        outcome: 'stays',
+      },
+      {
+        row: 'no git account, unverified, signed in before',
+        password: true,
+        inClass: true,
+        signedIn: true,
+        outcome: 'cleared',
+      },
+      {
+        row: 'a git account, verified and used',
+        git: true,
+        inClass: true,
+        signedIn: true,
+        verified: true,
+        outcome: 'stays',
+      },
+      {
+        row: 'a git account, unverified, in a class',
+        git: true,
+        inClass: true,
+        signedIn: true,
+        outcome: 'moved',
+      },
+      {
+        row: 'a git account nobody has signed in to, in a class',
+        git: true,
+        inClass: true,
+        verified: true,
+        outcome: 'moved',
+      },
+      {
+        row: 'a git account, unverified, in no class',
+        git: true,
+        signedIn: true,
+        outcome: 'released',
+      },
+      {
+        row: 'an LMS login, verified, not signed in to yet',
+        lms: 'linked',
+        inClass: true,
+        verified: true,
+        outcome: 'stays',
+      },
+      {
+        row: 'an LMS login, unverified',
+        lms: 'linked',
+        password: true,
+        inClass: true,
+        signedIn: true,
+        outcome: 'moved',
+      },
+      { row: 'an LMS login, unverified, in no class', lms: 'linked', outcome: 'moved' },
+      {
+        row: 'an LMS login only a classroom names',
+        lms: 'paired',
+        inClass: true,
+        signedIn: true,
+        outcome: 'moved',
+      },
+      {
+        row: 'a git account and an LMS login, unverified, in no class',
+        git: true,
+        lms: 'linked',
+        signedIn: true,
+        outcome: 'moved',
+      },
+    ];
+    describe.each(PROOFS)('proven by $how', ({ how, prove }) => {
+      it.each(ROWS)('$row: $outcome', async ({ row: _row, outcome, ...state }) => {
+        const { user, email, github: account, cookie } = await accountIn(state);
+
+        expect((await prove(email)).status).toBe(200);
+
+        const moves = outcome === 'moved' || outcome === 'released';
+        const owner = await holderOf(email);
+        expect(owner === user.id).toBe(!moves);
+        expect(await outcomes(user.id)).toEqual(outcome === 'stays' ? [] : [outcome]);
+
+        // What was there before opens the account it was on, or nothing.
+        if (state.git) {
+          const git = await whoIs(await signInWithGithub(account));
+          if (outcome === 'released') expect([user.id, owner]).not.toContain(git);
+          else expect(git).toBe(user.id);
+        }
+        if (cookie) {
+          const open = outcome === 'moved' || (outcome === 'stays' && how === 'a code');
+          expect(await whoIs(cookie)).toBe(open ? user.id : null);
+        }
+        const signIn = (password: string) => post('/sign-in/email', { email, password });
+        if (state.password) {
+          const kept = outcome === 'stays' && how === 'a code';
+          expect((await signIn('before-password-1')).status).toBe(kept ? 200 : 401);
+        }
+        if (how !== 'a code') {
+          expect(await whoIs(cookiesOf(await signIn('after-password-1')))).toBe(owner);
+        }
+
+        // The class stays where it was, on an account somebody can sign in to.
+        const classes = await db.classroomMembership.findMany({
+          where: { user_id: { in: [user.id, owner] } },
+          select: { user_id: true },
+        });
+        expect(classes).toEqual(state.inClass ? [{ user_id: user.id }] : []);
+        if (state.inClass) expect(!moves || state.git || state.lms).toBeTruthy();
+        // The LMS login opens the account it always did.
+        expect(
+          await db.account.count({ where: { user_id: user.id, provider_id: 'lti-linked' } })
+        ).toBe(state.lms === 'linked' ? 1 : 0);
+        // A changed account is read from its rows again.
+        const { session_epoch } = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+        if (outcome !== 'stays') expect(session_epoch).toBeGreaterThan(user.session_epoch);
+      });
+
+      it('from the account’s own session: it keeps everything', async () => {
+        const {
+          user,
+          email,
+          github: account,
+          cookie,
+        } = await accountIn({
+          git: true,
+          signedIn: true,
+        });
+        expect((await prove(email, cookie!)).status).toBe(200);
+        expect(await holderOf(email)).toBe(user.id);
+        expect(await whoIs(await signInWithGithub(account))).toBe(user.id);
+        expect(await outcomes(user.id)).toEqual([]);
+      });
+
+      it('from a "View as" session of it: not its own, and ended by the system', async () => {
+        const { user, email } = await accountIn({ git: true });
+        await prove(email, await sessionOf(user.id, 'u-1'));
+        expect(await outcomes(user.id)).toEqual(['released']);
+        const ends = await db.platformAuditLog.findMany({
+          where: { action: 'impersonate.end', target_id: user.id },
+        });
+        expect(ends.map(row => (row.data as { endedBy: string }).endedBy)).toEqual(['system']);
+      });
+    });
+
+    it('registration, which verifies the account it is signed in as, ends nothing in either browser', async () => {
+      const account = { id: ++next, login: `ap-${next}`, email: `ap-${next}@example.org` };
+      const [here, there] = [await signInWithGithub(account), await signInWithGithub(account)];
+      const id = (await whoIs(here))!;
+      // What the registration action writes once its own code is right.
+      await db.user.update({ where: { id }, data: { emailVerified: true } });
+      expect([await whoIs(here), await whoIs(there)]).toEqual([id, id]);
+    });
+
+    /** The `cleared` row, with an app connection and a Gitlab one. */
+    async function clearable() {
+      const made = await accountIn({ password: true, inClass: true, signedIn: true });
+      const { id } = made.user;
+      const now = new Date();
+      await db.oauthConsent.create({
+        data: {
+          id: `ap-consent-${id}`,
+          clientId: 'pubclient',
+          userId: id,
+          scopes: ['read'],
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await db.gitLabConnection.create({
+        data: { user_id: id, gitlab_user_id: '1', gitlab_username: 'ap', access_token: 'x' },
+      });
+      return made;
+    }
+    const resetTo = async (email: string, password: string, otp: string) =>
+      (await post('/email-otp/reset-password', { email, otp, password })).status;
+    const signInWith = async (email: string, password: string) =>
+      (await post('/sign-in/email', { email, password })).status;
+
+    it('clearing happens once: a retry after a password that is too short keeps the new one', async () => {
+      const { user, email } = await clearable();
+      const viewing = await sessionOf(user.id, 'u-1');
+      const otp = await codeFor(email, 'forget-password');
+      expect(await resetTo(email, 'short', otp)).toBe(400);
+      expect(await resetTo(email, 'after-password-1', otp)).toBe(200);
+
+      expect(await signInWith(email, 'after-password-1')).toBe(200);
+      expect(await whoIs(viewing)).toBeNull();
+      expect(await db.gitLabConnection.count({ where: { user_id: user.id } })).toBe(0);
+      const rows = await db.platformAuditLog.findMany({ where: { target_id: user.id } });
+      const data = (action: string) => rows.filter(r => r.action === action).map(r => r.data);
+      expect(data('address.proven')).toEqual([
+        expect.objectContaining({ outcome: 'cleared', appConnectionsRemoved: 2, sessionsEnded: 2 }),
+      ]);
+      // The viewed person by the name they had, never by the address.
+      expect(data('impersonate.end')).toEqual([expect.objectContaining({ targetName: 'Before' })]);
+    });
+
+    it('a reset and a verification at once clear once, and the new password works', async () => {
+      for (let round = 0; round < 6; round++) {
+        const { user, email } = await clearable();
+        const verifyCode = await codeFor(email, 'email-verification');
+        const resetCode = await codeFor(email, 'forget-password');
+        const [status] = await Promise.all([
+          resetTo(email, 'after-password-1', resetCode),
+          post('/email-otp/verify-email', { email, otp: verifyCode }),
+        ]);
+        expect(status).toBe(200);
+        expect(await outcomes(user.id)).toEqual(['cleared']);
+        expect(await signInWith(email, 'after-password-1')).toBe(200);
+      }
+    }, 20_000);
+
+    it('isSessionOpen reads the session’s row, and passes no launch or link session', async () => {
+      const { user, email } = await accountIn({ password: true, verified: true });
+      const signedIn = await post('/sign-in/email', { email, password: 'before-password-1' });
+      const cookie = cookiesOf(signedIn);
+      const open = (who: string) =>
+        server.isSessionOpen(new Request('http://localhost:3000/', { headers: { cookie } }), who);
+      expect([await open(user.id), await open('u-1')]).toEqual([true, false]);
+      // Held to one classroom: a launch session, and a link session with its mark.
+      for (const lti_link_nonce of [null, 'mark']) {
+        await db.session.updateMany({
+          where: { user_id: user.id },
+          data: { lti_classroom_id: classroomId, lti_link_nonce },
+        });
+        expect(await open(user.id)).toBe(false);
+      }
+      await db.session.updateMany({
+        where: { user_id: user.id },
+        data: { lti_classroom_id: null, lti_link_nonce: null },
+      });
+      expect(await open(user.id)).toBe(true);
+      await db.session.deleteMany({ where: { user_id: user.id } });
+      expect(await open(user.id)).toBe(false);
+    });
+
+    it('each sign of use keeps a verified address where it is', async () => {
+      const signs: Prisma.UserUpdateInput[] = [
+        { last_seen_at: new Date() },
+        { onboarding_completed_at: new Date() },
+        { stripe_customer_id: 'cus_ap' },
+        { accounts: { updateMany: { where: {}, data: { access_token: 'gh' } } } },
+        // What clearing a refused token leaves.
+        { accounts: { updateMany: { where: {}, data: { access_token_expires_at: new Date(0) } } } },
+      ];
+      for (const data of signs) {
+        const { user, email } = await accountIn({ git: true, verified: true });
+        expect((await addressOutcome(db, email))?.outcome).toBe('released');
+        await db.user.update({ where: { id: user.id }, data });
+        expect((await addressOutcome(db, email))?.outcome, JSON.stringify(data)).toBe('stays');
+      }
+    });
+
+    it('what an account holds outside a membership keeps its git sign-in too', async () => {
+      const repository = await db.repository.create({
+        data: {
+          title: 'ap',
+          slug: 'ap',
+          classroom_id: classroomId,
+          template: '',
+          type: 'INDIVIDUAL',
+        },
+      });
+      const holdings: ((id: string) => Promise<unknown>)[] = [
+        id =>
+          db.gitRepo.create({
+            data: {
+              provider: 'GITHUB',
+              provider_id: `ap-${id}`,
+              name: 'ap',
+              classroom_id: classroomId,
+              repository_id: repository.id,
+              student_id: id,
+            },
+          }),
+        id => db.classroom.update({ where: { id: classroomId }, data: { created_by: id } }),
+        id => db.classroom.update({ where: { id: classroomId }, data: { plan_owner_id: id } }),
+        id => db.user.update({ where: { id }, data: { stripe_customer_id: 'cus_ap_held' } }),
+        id =>
+          db.gitLabConnection.create({
+            data: {
+              user_id: id,
+              gitlab_user_id: '1',
+              gitlab_username: 'ap',
+              access_token: 'x',
+              git_organizations: { connect: { id: organizationId } },
+            },
+          }),
+      ];
+      for (const [i, hold] of holdings.entries()) {
+        const { user, email } = await accountIn({ git: true });
+        await hold(user.id);
+        expect((await addressOutcome(db, email))?.outcome, `holding ${i}`).toBe('moved');
+      }
+    });
+
+    it('a wrong code changes nothing, and answers as it does for any address', async () => {
+      const { user, email } = await accountIn({ git: true });
+      const plain = (await accountIn({ password: true })).email;
+      const answers = [];
+      for (const address of [email, plain]) {
+        const right = await codeFor(address, 'email-verification');
+        const otp = right === '000000' ? '111111' : '000000';
+        const res = await post('/email-otp/verify-email', { email: address, otp });
+        answers.push([res.status, await res.json()]);
+      }
+      expect(answers[0]).toEqual(answers[1]);
+      expect(answers[0]![0]).toBe(400);
+      expect(await holderOf(email)).toBe(user.id);
+    });
+
+    it('the same code sent twice at once moves the address once', async () => {
+      const { user, email } = await accountIn({ git: true });
+      const otp = await codeFor(email, 'email-verification');
+      await Promise.all([1, 2].map(() => post('/email-otp/verify-email', { email, otp })));
+      expect(await outcomes(user.id)).toEqual(['released']);
+      expect(await holderOf(email)).not.toBe(user.id);
     });
   }
 );

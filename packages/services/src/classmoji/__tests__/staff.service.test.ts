@@ -150,7 +150,6 @@ describe('staff.addStaff', () => {
       login: '@ada',
       role: 'ASSISTANT',
       name: 'Ada Lovelace',
-      email: 'ada@school.edu',
     });
 
     // The '@' is stripped and the profile comes from the provider, not the caller.
@@ -158,10 +157,11 @@ describe('staff.addStaff', () => {
     expect(inviteToOrganization).toHaveBeenCalledWith('cs1-org', '999', [42]);
     expect(addTeamMember).not.toHaveBeenCalled();
 
-    // Instructor-supplied name/email win; the git profile fills the account's email.
+    // The instructor's name wins; the git profile fills the account's email.
+    // The user gets none: the person confirms their own.
+    expect(userCreate.mock.calls[0][0].data).not.toHaveProperty('email');
     expect(userCreate.mock.calls[0][0].data).toMatchObject({
       name: 'Ada Lovelace',
-      email: 'ada@school.edu',
       accounts: {
         create: {
           provider_id: 'github',

@@ -61,9 +61,9 @@ const parseGraderFlag = (value: unknown): boolean | null =>
   typeof value === 'boolean' ? value : null;
 
 /**
- * The instructor's optional overrides. Absent and empty both mean "use the git
- * profile", which is what the service does with a null; anything that is not a
- * string is not an override at all.
+ * The instructor's optional name for the person. Absent and empty both mean
+ * "use the git profile", which is what the service does with a null; anything
+ * that is not a string is not an override at all.
  */
 const parseOverride = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
@@ -268,7 +268,6 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           login,
           role,
           name: parseOverride(data.name),
-          email: parseOverride(data.email),
           // The service records the new membership for this owner.
           actor: await auditActor(request, gate, 'web:staff.create'),
         });

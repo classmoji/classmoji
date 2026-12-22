@@ -7,7 +7,7 @@ import { IconId } from '@tabler/icons-react';
 import useStore from '~/store';
 import { TextLink } from '~/components';
 import { useCallout, Button as AppButton } from '@classmoji/ui-components';
-import { auth, isViewingAsAnotherUser } from '@classmoji/auth/server';
+import { auth, isSessionOpen, isViewingAsAnotherUser } from '@classmoji/auth/server';
 import { requireAccountSession } from '~/utils/confinedSession.server';
 import { authClient } from '@classmoji/auth/client';
 import getPrisma from '@classmoji/database';
@@ -34,6 +34,7 @@ import type { Route } from './+types/route';
 
 const MIN_PASSWORD_LENGTH = 8;
 
+const SESSION_ENDED_MESSAGE = 'Your session has ended. Sign in again and retry.';
 const EMAIL_IN_USE_MESSAGE = 'This email is already in use by another account.';
 const SAME_ADDRESS_MESSAGE = 'That is already your address.';
 const NEW_CODE_WRONG = 'The code sent to the new address is invalid or expired. Try resending.';
@@ -164,6 +165,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
   }
 
   if (body.intent === 'change-email') {
+    if (!(await isSessionOpen(request, userId))) return { error: SESSION_ENDED_MESSAGE };
     if (await heldByAnotherAccount(email, userId)) return { error: EMAIL_IN_USE_MESSAGE };
     const current = await verifiedAddressOf(userId);
     if (current === email) return { error: SAME_ADDRESS_MESSAGE };

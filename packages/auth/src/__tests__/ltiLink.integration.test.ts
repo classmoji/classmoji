@@ -392,41 +392,97 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(await db.ltiClassroomIdentity.count({ where: { user_id: taken.id } })).toBe(0);
     });
 
-    it('never sends to or finishes an unverified account someone can still sign in to, or one it did not strip', async () => {
-      // Made elsewhere, by anyone: one with a Github sign-in, one with a
-      // password and a Github sign-in (the sign-up removes only the
-      // password), and one with no sign-in method this sign-up removed.
-      const github = () => ({
-        provider_id: 'github',
-        account_id: `gh-${randomUUID()}`,
-        username: `gh-${randomBytes(3).toString('hex')}`,
-      });
-      const withGithub = await h.createUser('Elsewhere');
-      await db.user.update({ where: { id: withGithub.id }, data: { emailVerified: false } });
-      await db.account.create({ data: { user_id: withGithub.id, ...github() } });
-      const passwordAndGithub = await account({ verified: false });
-      await db.account.create({ data: { user_id: passwordAndGithub.id, ...github() } });
+    it('never sends to or finishes an unverified account with no sign-in method it did not strip', async () => {
       const bare = await h.createUser('No sign-in');
-      await db.user.update({ where: { id: bare.id }, data: { emailVerified: false } });
-      for (const holder of [withGithub, passwordAndGithub, bare]) {
-        const row = await db.user.findUniqueOrThrow({ where: { id: holder.id } });
-        const sub = await learner();
-        const { jar, stateId } = await toLinkScreen(sub);
-        expect((await signUp(jar, stateId, row.email!)).status).toBe(200);
-        const sent = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
-        expect(sent.sent).toBe(true);
-        // The send is not awaited: give one the time it would take.
-        await new Promise(resolve => setTimeout(resolve, 300));
-        expect(lastCodeTo(row.email!)).toBeNull();
+      const row = await db.user.update({
+        where: { id: bare.id },
+        data: { emailVerified: false },
+      });
+      const { jar, stateId } = await toLinkScreen(await learner());
+      expect((await signUp(jar, stateId, row.email!)).status).toBe(200);
+      const sent = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
+      expect(sent.sent).toBe(true);
+      // The send is not awaited: give one the time it would take.
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(lastCodeTo(row.email!)).toBeNull();
+      const wrong = await json(
+        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: '00000000' })
+      );
+      expect(wrong.redirect).toBeUndefined();
+      expect((await db.user.findUniqueOrThrow({ where: { id: bare.id } })).emailVerified).toBe(
+        false
+      );
+      expect(await db.ltiClassroomIdentity.count({ where: { user_id: bare.id } })).toBe(0);
+    });
+
+    it.each([
+      { way: 'a Github account in a class', git: true, inClass: true, outcome: 'moved' },
+      { way: 'a Github account in no class', git: true, inClass: false, outcome: 'released' },
+      { way: 'an LMS login', git: false, inClass: false, outcome: 'moved' },
+    ])(
+      'an address held unconfirmed on $way goes to a new account, which is linked, once the code proves it',
+      async ({ git, inClass, outcome }) => {
+        const holder = await h.createUser('Elsewhere');
+        const { email } = await db.user.update({
+          where: { id: holder.id },
+          data: { emailVerified: false },
+        });
+        const wayIn = await db.account.create({
+          data: git
+            ? {
+                user_id: holder.id,
+                provider_id: 'github',
+                account_id: `gh-${randomUUID()}`,
+                username: `gh-${randomBytes(3).toString('hex')}`,
+              }
+            : { user_id: holder.id, provider_id: 'lti-linked', account_id: `k-${randomUUID()}` },
+        });
+        if (inClass) {
+          const other = await h.createClassroom(owner.id);
+          await db.classroomMembership.create({
+            data: { classroom_id: other.id, user_id: holder.id, role: 'ASSISTANT' },
+          });
+        }
+        const { jar, stateId } = await toLinkScreen(await learner());
+        expect((await signUp(jar, stateId, email!)).status).toBe(200);
+        await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+        const code = await codeSentTo(email!);
+        // Nothing moves before the right code.
         const wrong = await json(
           await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: '00000000' })
         );
-        expect(wrong.redirect).toBeUndefined();
-        const after = await db.user.findUniqueOrThrow({ where: { id: holder.id } });
-        expect(after.emailVerified).toBe(false);
+        expect(wrong).toMatchObject({ refused: 'wrong_code', final: false });
+        expect((await db.user.findUniqueOrThrow({ where: { id: holder.id } })).email).toBe(email);
+
+        const opened = await json(
+          await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
+        );
+        expect(String(opened.redirect)).toMatch(/^\/student\//);
+        const finished = await db.user.findUniqueOrThrow({ where: { email: email! } });
+        h.track('users', finished.id);
+        expect(finished).toMatchObject({ emailVerified: true, name: 'New Learner' });
+        expect(finished.id).not.toBe(holder.id);
+        expect(await db.ltiClassroomIdentity.count({ where: { user_id: finished.id } })).toBe(1);
+
+        // The account it was on: no address, never linked here, its class and way in kept.
+        expect(await db.user.findUniqueOrThrow({ where: { id: holder.id } })).toMatchObject({
+          email: null,
+          emailVerified: false,
+        });
         expect(await db.ltiClassroomIdentity.count({ where: { user_id: holder.id } })).toBe(0);
+        expect(await db.classroomMembership.count({ where: { user_id: holder.id } })).toBe(
+          inClass ? 1 : 0
+        );
+        expect(await db.account.count({ where: { id: wayIn.id } })).toBe(
+          outcome === 'moved' ? 1 : 0
+        );
+        const rows = await db.platformAuditLog.findMany({ where: { target_id: holder.id } });
+        expect(rows.map(row => [row.action, (row.data as { outcome?: string }).outcome])).toEqual([
+          ['address.proven', outcome],
+        ]);
+        expect(await db.platformAuditLog.count({ where: { target_id: finished.id } })).toBe(0);
       }
-    });
+    );
 
     it('finishes a password-only account found at the address once its password is gone', async () => {
       // Made elsewhere (an earlier attempt, or by someone who knows the

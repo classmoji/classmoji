@@ -25,6 +25,7 @@ const BINDING = 'b'.repeat(43);
 const mocks = vi.hoisted(() => ({
   requireAuth: vi.fn(),
   isViewingAs: vi.fn(),
+  isSessionOpen: vi.fn(),
   setPassword: vi.fn(),
   userFindFirst: vi.fn(),
   userFindUnique: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock('@classmoji/auth/server', () => ({
   // Signed out: no confined launch session either.
   getAuthSession: async () => null,
   isViewingAsAnotherUser: (...a: unknown[]) => mocks.isViewingAs(...a),
+  isSessionOpen: (...a: unknown[]) => mocks.isSessionOpen(...a),
   auth: { api: { setPassword: (...a: unknown[]) => mocks.setPassword(...a) } },
 }));
 vi.mock('@classmoji/database', () => ({
@@ -120,6 +122,7 @@ beforeEach(() => {
   Object.values(mocks).forEach(m => m.mockReset());
   mocks.requireAuth.mockResolvedValue({ userId: 'me' });
   mocks.isViewingAs.mockResolvedValue(false);
+  mocks.isSessionOpen.mockResolvedValue(true);
   mocks.setPassword.mockResolvedValue({ status: true });
   mocks.userFindFirst.mockResolvedValue(null);
   mocks.userFindUnique.mockResolvedValue({ email: 'Old@School.edu', emailVerified: true });
@@ -129,6 +132,17 @@ beforeEach(() => {
   mocks.notice.mockResolvedValue(undefined);
   mocks.allowEmailChangeStep.mockResolvedValue(true);
   mocks.platformAudit.mockResolvedValue({ written: true });
+});
+
+describe('settings.general action: change email', () => {
+  it('changes nothing once the session has ended, and leaves the code unused', async () => {
+    mocks.isSessionOpen.mockResolvedValue(false);
+    expect(await post({ intent: 'change-email', email: 'new@school.edu', code: '123456' })).toEqual(
+      { error: 'Your session has ended. Sign in again and retry.' }
+    );
+    expect(mocks.checkCode).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
 });
 
 describe('settings.general action: send-code', () => {

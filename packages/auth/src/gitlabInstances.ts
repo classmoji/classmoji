@@ -28,6 +28,7 @@ import {
   addOAuthServerContext,
   APIError,
   createAuthEndpoint,
+  getSessionFromCtx,
   sensitiveSessionMiddleware,
 } from 'better-auth/api';
 import { getOAuthProviderState } from '@better-auth/oauth-provider';
@@ -436,7 +437,24 @@ export const gitlabInstances = () =>
 
           // "Connect Gitlab" from settings: attach this GitLab account to the
           // signed-in user who started the round trip, instead of signing in.
+          // They must still be signed in: the session is read from its row,
+          // here and not earlier, since the round trip can take minutes.
           if (state.link) {
+            const live = (await getSessionFromCtx(ctx, {
+              disableCookieCache: true,
+              disableRefresh: true,
+            })) as {
+              user: { id: string };
+              session: { impersonatedBy?: unknown; lti_classroom_id?: unknown };
+            } | null;
+            // Never a "View as" session, nor a confined launch or link session.
+            if (
+              live?.user.id !== state.link.userId ||
+              live.session.impersonatedBy ||
+              live.session.lti_classroom_id
+            ) {
+              return fail('unable_to_link_account');
+            }
             const adapter = ctx.context.internalAdapter;
             const existing = await adapter.findAccountByKey({ providerId: 'gitlab', accountId });
             if (existing && existing.userId !== state.link.userId) {

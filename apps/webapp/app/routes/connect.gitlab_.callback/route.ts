@@ -1,4 +1,5 @@
 import { redirect } from 'react-router';
+import { isSessionOpen } from '@classmoji/auth/server';
 import { ClassmojiService } from '@classmoji/services';
 import { requireAccountSession } from '~/utils/confinedSession.server';
 import {
@@ -76,6 +77,8 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       return finish(saved.returnTo, 'missing_scope');
     }
     const gitlabUser = await svc.fetchTokenUser(client.host, tokens.accessToken);
+    // Checked again here, from the session's row: the calls above take time.
+    if (!(await isSessionOpen(request, userId))) return finish(saved.returnTo, 'error');
     await svc.saveConnection(userId, tokens, gitlabUser, instanceId);
   } catch (error: unknown) {
     console.error(

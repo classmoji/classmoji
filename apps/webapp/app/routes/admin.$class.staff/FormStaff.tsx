@@ -2,7 +2,7 @@ import { Form, Input, Button, Space, Typography, Radio, Popconfirm } from 'antd'
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { useState } from 'react';
 
-import { IconMail, IconUser, IconBrandGithubCopilot } from '@tabler/icons-react';
+import { IconUser, IconBrandGithubCopilot } from '@tabler/icons-react';
 
 import { useGlobalFetcher } from '~/hooks';
 import { Button as ClassmojiButton, useCallout } from '@classmoji/ui-components';
@@ -75,21 +75,21 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
   // click. Same convention as the row-level removals and the danger zone.
   const grantsOwnership = role === 'OWNER';
 
-  const onFinish = (values: { name?: string; login: string; email?: string }) => {
-    // Only the login, the role and the instructor's optional overrides.
+  const onFinish = (values: { name?: string; login: string }) => {
+    // Only the login, the role and the instructor's optional name.
     // Everything the membership is keyed to — the provider id above all — is
     // the server's to decide from the login it resolves.
     const login = values.login.replace('@', '').trim();
 
     // A touched-then-cleared field hands back '' rather than undefined, and an
-    // empty string is not nullish — posting one would write an empty email onto
+    // empty string is not nullish — posting one would write an empty name onto
     // the new user record instead of falling back to the git profile.
     const optional = (value?: string) => value?.trim() || null;
 
     notify(ActionTypes.SAVE_USER, 'Adding new staff member...');
 
     fetcher!.submit(
-      { login, role, name: optional(values.name), email: optional(values.email) },
+      { login, role, name: optional(values.name) },
       {
         method: 'post',
         action: '?/createStaff',
@@ -169,8 +169,9 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
       )}
 
       {/* The username is the whole input: everything else about the person is
-          resolved from their git profile, so the other two fields stay empty
-          unless the instructor wants to override what GitHub says. */}
+          resolved from their git profile, so the name stays empty unless the
+          instructor wants to override what GitHub says. No email is asked for:
+          the person confirms their own when they sign in. */}
       <Form.Item
         label={`${platform} Username`}
         name="login"
@@ -202,27 +203,14 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
         />
       </Form.Item>
 
-      {/* OPTIONAL OVERRIDES. These were required back when the form filled them
-          in itself from a client-side GitHub lookup; that lookup is gone (the
-          service resolves the profile server-side and `addStaff` falls back to
-          the git profile's name and email), so demanding them only stopped an
-          instructor inviting someone whose real name they did not have to
-          hand. */}
+      {/* OPTIONAL OVERRIDE. The service resolves the profile server-side and
+          `addStaff` falls back to the git profile's name, so requiring one
+          would only stop an instructor inviting someone whose real name they
+          do not have to hand. */}
       <Form.Item label="Name (optional)" name="name">
         <Input
           placeholder={`Defaults to their ${web.isGitLab ? 'Gitlab' : 'GitHub'} name`}
           prefix={<IconUser size={16} />}
-        />
-      </Form.Item>
-
-      <Form.Item
-        label="Email (optional)"
-        name="email"
-        rules={[{ type: 'email', message: 'Please enter a valid email address' }]}
-      >
-        <Input
-          placeholder={`Defaults to their ${web.isGitLab ? 'Gitlab' : 'GitHub'} email`}
-          prefix={<IconMail size={16} />}
         />
       </Form.Item>
 

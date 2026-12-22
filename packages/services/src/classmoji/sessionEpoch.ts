@@ -10,7 +10,8 @@
  * The events: a sign-out, a View as stopped, a password reset, a password
  * change that signs out the other sessions, a revoke of one, several or the
  * other sessions, a ban, an unconfirmed sign-up's reset of an unverified
- * account, and each change that ends launch sessions (`endLaunchSessions`: a
+ * account, a proven address that clears or leaves the account it was on
+ * (`applyProvenAddress` in @classmoji/auth), and each change that ends launch sessions (`endLaunchSessions`: a
  * course link unbound, rejected, deleted by another link's approval or
  * switched off, an install or platform switched off, a platform's issuer,
  * auth URL, keys URL or `multi_tenant` edited, a classroom deleted, a learner

@@ -138,7 +138,6 @@ interface StaffAddArgs {
   login: string;
   role: StaffRole;
   name?: string;
-  email?: string;
   confirm?: true;
 }
 
@@ -164,7 +163,6 @@ const staffAddShape = {
     .max(200)
     .optional()
     .describe('Display name override (defaults to their GitHub profile name)'),
-  email: z.string().email().optional().describe('Contact email override'),
   confirm: z
     .literal(true)
     .optional()
@@ -234,7 +232,6 @@ export const staffAddTool: ToolDefinition<StaffAddArgs> = {
         login: parsed.data.login,
         role: parsed.data.role,
         name: parsed.data.name,
-        email: parsed.data.email,
         // The service records the new membership (STAFF, CREATE) for this
         // caller once it is saved; an existing one records nothing.
         actor: serviceActor(ctx, 'staff_add'),

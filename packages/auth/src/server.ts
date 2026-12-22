@@ -29,6 +29,7 @@ import { isLaunchOnlyUser, LAUNCH_ONLY_REFUSED_MESSAGE } from '@classmoji/servic
 import { clientIpHeader } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import { noteSeen } from './lastSeen.ts';
+import { addressOutcome, applyProvenAddress, SIGN_IN_PROVIDERS } from './addressProof.ts';
 import { onAuthApiError } from './apiErrorHook.ts';
 import { rememberSessionImpersonator, sessionImpersonator } from './requestImpersonator.ts';
 
@@ -88,7 +89,7 @@ import { isFramedRequest, parseCookieHeader } from './lti/cookies.ts';
 import { lti } from './lti/plugin.ts';
 import { crossSiteRefusesConfined } from './lti/crossSite.ts';
 export { firstPartyOrigin } from './lti/crossSite.ts';
-import { LTI_ENDPOINT_PATHS } from './lti/paths.ts';
+import { LTI_ENDPOINT_PATHS, LTI_LINK_VERIFY_PATH } from './lti/paths.ts';
 import {
   dropSetCookies,
   LINK_NO_SIGN_UP_MESSAGE,
@@ -359,7 +360,7 @@ export const UNLINK_ACCOUNT_PATH = '/unlink-account';
  * The others (the LMS identities `lti` and `lti-linked`, the repo accounts)
  * only the LTI endpoints add and remove.
  */
-export const SIGN_IN_PROVIDERS: ReadonlySet<string> = new Set(['credential', 'github', 'gitlab']);
+export { SIGN_IN_PROVIDERS };
 
 export const UNLINK_NOT_HERE_MESSAGE = "This account can't be removed here.";
 export const UNLINK_LAST_SIGN_IN_MESSAGE = 'Add another way to sign in before removing this one.';
@@ -499,6 +500,28 @@ export async function isViewingAsAnotherUser(headers: Headers): Promise<boolean>
 }
 
 /**
+ * Whether `userId`'s own session is still open, read from its row: an ended
+ * session can stay in the cookie cache for up to its maxAge. For a change that
+ * finishes something begun earlier. Never true for a "View as" session, nor for
+ * a confined launch session or a link session.
+ */
+export async function isSessionOpen(request: Request, userId: string): Promise<boolean> {
+  const stored = await auth.api.getSession({
+    headers: request.headers,
+    query: { disableRefresh: true, disableCookieCache: true },
+  });
+  if (!stored && process.env.NODE_ENV === 'development') {
+    // test-login's cookie is unsigned, so better-auth finds no session for it.
+    return (await getAuthSession(request))?.userId === userId;
+  }
+  return (
+    stored?.user.id === userId &&
+    !(stored.session as { impersonatedBy?: unknown }).impersonatedBy &&
+    !confinedMarkerOf(stored)
+  );
+}
+
+/**
  * The signed query an authorization sent the browser with (to the consent
  * page, or to sign in), read from that page's address: the parameters its
  * `ba_param` entries name, plus `sig` and `ba_param`. That is what the auth
@@ -553,7 +576,8 @@ function viewAsEndRowId(sessionId: string): string {
  * (the row's actor stays the platform admin, as on the start row):
  *   - 'system': the row had expired; better-auth removes an expired row when
  *     a request reads it. Or a sign-up for the viewed user's unverified
- *     address ended it (resetUnverifiedPasswordAccount).
+ *     address ended it (resetUnverifiedPasswordAccount), or a code entered
+ *     for that address did (settleProvenAddress).
  *   - 'admin': the platform admin, who holds the viewing session. Stop
  *     (/admin/stop-impersonating) and /sign-out delete the session the
  *     request was made with, and any request made with a viewing session is
@@ -632,13 +656,16 @@ async function recordViewAs(
   action: 'impersonate.start' | 'impersonate.end',
   session: ViewAsSessionRow,
   path: string | undefined,
-  endedBy: ViewAsEndedBy = null
+  endedBy: ViewAsEndedBy = null,
+  viewedName?: string
 ): Promise<void> {
   const targetId = String(session.userId);
-  const target = await getPrisma().user.findUnique({
-    where: { id: targetId },
-    select: { name: true, email: true },
-  });
+  const target = viewedName
+    ? { name: viewedName, email: null }
+    : await getPrisma().user.findUnique({
+        where: { id: targetId },
+        select: { name: true, email: true },
+      });
   const expiresAt = session.expiresAt ? new Date(session.expiresAt).toISOString() : null;
   await getPrisma().platformAuditLog.create({
     data: {
@@ -1109,6 +1136,90 @@ async function resetUnverifiedPasswordAccount(user: {
   });
 }
 
+/** The emailOTP plugin's endpoints an emailed code is entered at. */
+const VERIFY_EMAIL_CODE_PATH = '/email-otp/verify-email';
+const RESET_PASSWORD_CODE_PATH = '/email-otp/reset-password';
+
+/**
+ * Before an emailed code verifies an address or resets a password: settles
+ * which account the address is on (./addressProof.ts has the rule), so that
+ * the endpoint then finds, verifies and signs in to that one.
+ *
+ * Nothing changes for a request with a session of the account itself, read
+ * from the database row and not a "View as" session. The code is checked
+ * first, by the plugin's own check, which leaves a right code usable for the
+ * endpoint and counts and refuses a wrong one as the endpoint does.
+ *
+ * One PlatformAuditLog row (`address.proven`) on the account the address was
+ * on: the outcome, the new account's id and counts, never the address
+ * (applyAndRecordProof).
+ */
+async function settleProvenAddress(ctx: BeforeHookContext): Promise<void> {
+  const { email: typed, otp } = isRecord(ctx.body) ? ctx.body : {};
+  if (typeof typed !== 'string' || typeof otp !== 'string') return;
+  const email = typed.toLowerCase();
+  if (!z.email().safeParse(email).success) return;
+
+  const prisma = getPrisma();
+  const holder = await addressOutcome(prisma, email);
+  if (!holder || holder.outcome === 'stays') return;
+  const own = await lookupSessionForHook(ctx as Parameters<typeof lookupSessionForHook>[0], {
+    fromDatabase: true,
+  });
+  if (own?.user?.id === holder.id && !own.session?.impersonatedBy) return;
+
+  const type = ctx.path === RESET_PASSWORD_CODE_PATH ? 'forget-password' : 'email-verification';
+  await auth.api.checkVerificationOTP({ body: { email, otp, type } });
+  await applyAndRecordProof(email, ctx.path);
+}
+
+/**
+ * Applies what a proven address does (applyProvenAddress) and records it.
+ * `moveOnly`: only when it goes to a new account. That account's id, or null.
+ */
+async function applyAndRecordProof(
+  email: string,
+  path: string | undefined,
+  { moveOnly = false }: { moveOnly?: boolean } = {}
+): Promise<string | null> {
+  const applied = await applyProvenAddress(getPrisma(), email, DEFAULT_USER_ROLE, { moveOnly });
+  if (!applied) return null;
+  await auditService.recordPlatformAudit({
+    actor_id: null,
+    action: 'address.proven',
+    target_type: 'user',
+    target_id: applied.id,
+    classroom_id: null,
+    data: {
+      tool: 'auth:address.proven',
+      path: path ?? null,
+      ...applied.changes,
+    },
+  });
+  for (const { id, impersonatedBy, expires_at: expiresAt } of applied.viewAs) {
+    const row = { id, userId: applied.id, impersonatedBy, expiresAt };
+    // The name before the change, never the address.
+    const viewed = applied.name ?? applied.id;
+    await recordViewAs('impersonate.end', row, path, 'system', viewed).catch(error =>
+      console.error('[auth] View as end not recorded', error)
+    );
+  }
+  return applied.changes.newUserId;
+}
+
+/**
+ * The same rule for the LTI link screen's create path (./lti/plugin.ts), whose
+ * own code proves the address. That path asks for a new account, so whose
+ * session the browser holds makes no difference there.
+ */
+const linkAddressProof = {
+  moves: async (email: string) => {
+    const outcome = (await addressOutcome(getPrisma(), email))?.outcome;
+    return outcome === 'moved' || outcome === 'released';
+  },
+  settle: (email: string) => applyAndRecordProof(email, LTI_LINK_VERIFY_PATH, { moveOnly: true }),
+};
+
 /** The parts of the `hooks.before` context the rules in BEFORE_HOOK_RULES read. */
 export interface BeforeHookContext extends OAuthRuleContext {
   /** better-auth's context; `secret` is the one it signs cookies with. */
@@ -1342,6 +1453,14 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
         }
       }
     },
+  },
+  {
+    // Which account a proven address is on (settleProvenAddress).
+    name: 'address-proof',
+    paths: {
+      only: new Set([VERIFY_EMAIL_CODE_PATH, RESET_PASSWORD_CODE_PATH]),
+    },
+    run: ctx => settleProvenAddress(ctx),
   },
   {
     // Connecting apps: the consent page is always shown, and no app is
@@ -1668,6 +1787,10 @@ const CIMD_PLUGIN_OPTIONS: Parameters<typeof cimd>[0] = {
  * even one written during another failed read) and the session is read from
  * its row instead.
  *
+ * For an account whose address is not verified it is new each time too: each
+ * read goes to the session row, so registration, which can take minutes, never
+ * finishes for an account from a cookie alone.
+ *
  * With the session's token it is the epoch only while the session's row
  * exists (readSessionEpochFor): a cache written after a switch-off deleted the
  * row and bumped the epoch (the row read first, the version after) is never
@@ -1676,9 +1799,9 @@ const CIMD_PLUGIN_OPTIONS: Parameters<typeof cimd>[0] = {
  */
 export async function sessionCacheVersion(
   session: { token?: unknown } | null | undefined,
-  user: { id?: unknown } | null | undefined
+  user: { id?: unknown; emailVerified?: unknown } | null | undefined
 ): Promise<string> {
-  if (!user?.id) return `none:${randomUUID()}`;
+  if (!user?.id || !user.emailVerified) return `none:${randomUUID()}`;
   try {
     const version =
       typeof session?.token === 'string' && session.token
@@ -2179,7 +2302,9 @@ export const auth = betterAuth({
    * viewing as someone), and the authorizing endpoints /oauth2/authorize,
    * /oauth2/consent (when approving) and /oauth2/continue. Each of these
    * reads it from the cookie cache and from the database
-   * (lookupBothSessionsForHook). /oauth2/authorize also reads the client
+   * (lookupBothSessionsForHook). The two paths that take an emailed code read
+   * it from the database, when the address may change accounts
+   * (settleProvenAddress). /oauth2/authorize also reads the client
    * (oauth-offline-access), and /oauth2/token the presented refresh token
    * (oauth-resource).
    *
@@ -2360,7 +2485,7 @@ export const auth = betterAuth({
     mcp(MCP_PLUGIN_OPTIONS),
     cimd(CIMD_PLUGIN_OPTIONS),
     // The LTI launch's continue, continue-as and bind (./lti/plugin.ts).
-    lti(),
+    lti({ addressProof: linkAddressProof }),
   ],
 });
 

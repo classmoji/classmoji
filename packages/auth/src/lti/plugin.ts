@@ -760,7 +760,8 @@ interface ContinueAsState extends Record<string, unknown> {
   join?: { linkId: string; userId: string };
 }
 
-export const lti = () =>
+/** `addressProof`: who holds an address the create path's code proves (../addressProof.ts). */
+export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof } = {}) =>
   ({
     id: 'classmoji-lti',
     endpoints: {
@@ -1051,7 +1052,7 @@ export const lti = () =>
           const result = link.userId
             ? await ltiLink.sendLinkCode({ ...link, userId: link.userId })
             : link.state.typedAddress
-              ? await ltiLink.sendCreateCode(link)
+              ? await ltiLink.sendCreateCode({ ...link, addressProof })
               : ({ refused: 'not_signed_in' } as const);
           if ('refused' in result) return linkRefused(ctx, result.refused, link);
           return ctx.json({ sent: true as const, maskedAddress: result.maskedAddress });
@@ -1081,6 +1082,7 @@ export const lti = () =>
               ip,
               token,
               userAgent: ctx.headers?.get('user-agent') ?? null,
+              addressProof,
             });
             if ('refused' in opened) return linkRefused(ctx, opened.refused, link);
             return linkOpened(ctx, opened, token, link.state);
