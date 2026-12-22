@@ -191,14 +191,13 @@ describe('staff action — createStaff', () => {
       alreadyOrgMember: false,
     });
 
-    await run('createStaff', { login: 'ada', role, name: 'Ada', email: 'ada@school.test' });
+    await run('createStaff', { login: 'ada', role, name: 'Ada' });
 
     expect(mocks.addStaff).toHaveBeenCalledWith({
       classroomId: 'class-1',
       login: 'ada',
       role,
       name: 'Ada',
-      email: 'ada@school.test',
       actor: actor('web:staff.create'),
     });
   });
@@ -396,11 +395,10 @@ describe('staff action — the sibling body fields', () => {
     // The service falls back to the git profile on a null, which is the whole
     // point of the fields being optional. An empty string is not nullish, so it
     // would have been written to the user record as an empty name.
-    await run('createStaff', { login: 'ada', role: 'ASSISTANT', name: '  ', email: 42 });
+    await run('createStaff', { login: 'ada', role: 'ASSISTANT', name: '  ' });
+    await run('createStaff', { login: 'ada', role: 'ASSISTANT', name: 42 });
 
-    expect(mocks.addStaff).toHaveBeenCalledWith(
-      expect.objectContaining({ name: null, email: null })
-    );
+    expect(mocks.addStaff.mock.calls.map(([input]) => input.name)).toEqual([null, null]);
   });
 
   it('keeps a real override', async () => {
@@ -408,12 +406,9 @@ describe('staff action — the sibling body fields', () => {
       login: 'ada',
       role: 'ASSISTANT',
       name: ' Ada Lovelace ',
-      email: 'ada@school.test',
     });
 
-    expect(mocks.addStaff).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'Ada Lovelace', email: 'ada@school.test' })
-    );
+    expect(mocks.addStaff).toHaveBeenCalledWith(expect.objectContaining({ name: 'Ada Lovelace' }));
   });
 
   it('refuses a grader flag that is not a boolean', async () => {

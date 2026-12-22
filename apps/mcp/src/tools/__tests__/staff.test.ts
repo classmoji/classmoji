@@ -146,7 +146,6 @@ describe('staff_add', () => {
     login: 'ta-ann',
     role: 'ASSISTANT' as const,
     name: 'Ann',
-    email: 'ann@x.edu',
   };
 
   it('adds via the service using ctx classroomId and reports the pending org invite', async () => {
@@ -194,7 +193,6 @@ describe('staff_add', () => {
       login: 'ta-ann',
       role: 'ASSISTANT',
       name: 'Ann',
-      email: 'ann@x.edu',
       // The service records the new membership for the caller.
       actor: ACTOR('staff_add'),
     });
