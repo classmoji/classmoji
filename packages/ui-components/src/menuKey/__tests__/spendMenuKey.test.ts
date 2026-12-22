@@ -59,6 +59,24 @@ describe('spendMenuKey', () => {
     expect(repeat.domEvent.preventDefault).toHaveBeenCalledOnce();
     expect(repeat.domEvent.stopPropagation).toHaveBeenCalledOnce();
     expect(onClick).not.toHaveBeenCalled();
+    // MUTATION: leave the later repeats alone → each would press the menu's
+    // button, focused again as the menu closed, and reopen it; this fails.
+    expect(keydown('Enter', true).defaultPrevented).toBe(true);
+    keyup('Enter');
+    expect(keydown('Enter', true).defaultPrevented).toBe(false);
+  });
+
+  it('leaves Enter on a button in an item, or in a confirm it opened, to that button', () => {
+    const button = document.createElement('button');
+    const icon = document.createElement('span');
+    button.append(icon);
+    const onClick = vi.fn();
+    for (const target of [button, icon]) {
+      const pressed = info('keydown', { target });
+      spendMenuKey(onClick)(pressed);
+      expect(pressed.domEvent.preventDefault).not.toHaveBeenCalled();
+    }
+    expect(onClick).not.toHaveBeenCalled();
   });
 
   it('leaves Enter on a link in an item alone, so the link is followed', () => {

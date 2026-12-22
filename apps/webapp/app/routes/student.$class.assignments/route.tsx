@@ -80,21 +80,25 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
     // The soonest-due assignment the student still owes (`upNext`), picked
     // before `score` is stripped below, since it only reads
-    // `tracked`/`done`/`action`/`deadline`/`title`. Picked from the rows as
-    // read, so a repository assignment still owed by a learner with no git
-    // account counts.
-    const [actionable] = ClassmojiService.studentCoursework.upNext(courseworkRead, 1);
-    // Such a learner's work usually has no repo, and so no action for `upNext`
-    // to pick: due sooner, it is what is next, and the tile says what it needs.
+    // `tracked`/`done`/`action`/`deadline`/`title`. Only work this learner can
+    // do: with no git account, that leaves out their repository assignments.
+    const [actionable] = ClassmojiService.studentCoursework.upNext(
+      coursework.filter(r => !r.needsGitAccount),
+      1
+    );
+    // With nothing else to do, the tile names one that waits for the account,
+    // and says so: the soonest still ahead, else the soonest already past.
+    const isPast = (r: { deadline: string | Date | null }) =>
+      new Date(r.deadline!).getTime() < Date.now();
     const [waiting] = coursework
       .filter(r => r.needsGitAccount && r.tracked && !r.done)
       .filter(r => r.status !== 'SCHEDULED' && r.deadline !== null)
-      .sort((a, b) => new Date(a.deadline!).getTime() - new Date(b.deadline!).getTime());
-    const waitingIsNext =
-      waiting &&
-      (!actionable?.deadline ||
-        new Date(waiting.deadline!).getTime() < new Date(actionable.deadline).getTime());
-    const nextDueRow = waitingIsNext ? waiting : actionable;
+      .sort(
+        (a, b) =>
+          Number(isPast(a)) - Number(isPast(b)) ||
+          new Date(a.deadline!).getTime() - new Date(b.deadline!).getTime()
+      );
+    const nextDueRow = actionable ?? waiting;
     const nextDue: NextDue | null = nextDueRow
       ? {
           title: nextDueRow.title,

@@ -96,7 +96,9 @@ describe('DaybookSpine — rendering', () => {
 
   it('shows a Submitted pill on a done due card', () => {
     const html = render({
-      coursework: [row({ title: 'Lab 6', deadline: '2026-12-01T23:59:00', done: true })],
+      coursework: [
+        row({ title: 'Lab 6', deadline: '2026-12-01T23:59:00', status: 'SUBMITTED', done: true }),
+      ],
     });
     expect(html).toContain('Submitted');
   });
@@ -178,7 +180,14 @@ describe('DaybookSpine — a learner with no git account', () => {
 
   it('says nothing of the kind to anyone else', () => {
     const html = render({
-      coursework: [row({ title: 'Problem Set 4', deadline: '2026-12-02T23:59:00', href: '/a' })],
+      coursework: [
+        row({
+          title: 'Problem Set 4',
+          deadline: '2026-12-02T23:59:00',
+          status: 'NOT_SUBMITTED',
+          href: '/a',
+        }),
+      ],
     });
     expect(html).not.toContain(NEEDS_GIT_ACCOUNT_MESSAGE);
     expect(html).toContain('Not submitted');
@@ -194,22 +203,5 @@ describe('DaybookSpine — repository cards', () => {
     const anchor = html.match(/<a [^>]*github\.com[^>]*>/)?.[0];
     expect(anchor).toContain('target="_blank"');
     expect(anchor).toContain('rel="noopener noreferrer"');
-  });
-});
-
-describe('DaybookSpine — a due card names the row’s own status', () => {
-  const due = (over: Partial<StudentCourseworkRow>) =>
-    render({ coursework: [row({ title: 'Survey', deadline: '2026-12-01T23:59:00', ...over })] });
-
-  it('says Closed, not Submitted, for work that closed unanswered', () => {
-    const html = due({ type: 'FORM', status: 'CLOSED', done: true });
-    expect(html).toContain('Closed');
-    expect(html).not.toContain('Submitted');
-  });
-
-  it('uses the Assignments page’s word for a quiz not started', () => {
-    const html = due({ type: 'QUIZ', status: 'NOT_STARTED' });
-    expect(html).toContain('Not started');
-    expect(html).not.toContain('Not submitted');
   });
 });

@@ -319,7 +319,8 @@ export const myRegradeRequestsTool = mirrorResourceTool({
     'comment, grader_comment (the staff reply) with resolved_by_name and resolved_at (who ' +
     'replied, when), previous_grade and new_grade (emoji), and the ' +
     'submission or the quiz attempt (quiz_id, quiz_name, attempt_id, attempt_number, ' +
-    'current_emoji, adjusted, original_emoji). Grades are emoji, never numbers. Ask with ' +
+    'current_emoji, adjusted, original_emoji). Grades are emoji, never numbers. A repo ' +
+    "submission's issue_url is null until you have a Github or Gitlab account. Ask with " +
     'regrade_create. Students only.',
 });
 
@@ -409,7 +410,9 @@ export const listCalendarRangeTool = mirrorResourceTool({
     "classroom's time zone. Recurring events expanded, deadlines merged. Event times and " +
     'deadlines have a `<field>_local` rendering in that zone. Any member; staff reads also include linked draft ' +
     'pages/decks and links ' +
-    'to unpublished assignments, flagged as such. `featured_resource` is the one link the month ' +
+    'to unpublished assignments, flagged as such. needs_git_account: true marks a repo deadline ' +
+    'or linked assignment you need a Github or Gitlab account for; it has no links. ' +
+    '`featured_resource` is the one link the month ' +
     "view shows under an event, or null. Staff set an occurrence's links and star with " +
     'calendar_event_links_set.',
   extraInput: {

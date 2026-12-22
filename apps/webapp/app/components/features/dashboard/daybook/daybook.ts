@@ -24,6 +24,8 @@ export interface DaybookCourseworkRow {
   deadline: string | Date | null;
   status?: string | null;
   opensAt?: string | Date | null;
+  /** Set while a self-formed group assignment waits for the student to join a team. */
+  teamHref?: string | null;
   done?: boolean;
   /** A REPO row for a learner with no Github or Gitlab account (`withRepoAccess`): its card says it needs one. */
   needsGitAccount?: boolean;
@@ -173,6 +175,9 @@ export type DaybookAssignmentCard =
       done?: boolean;
       /** The row's own status, for the pill: the word the Assignments page shows. */
       status?: string | null;
+      /** With `status`, what the pill's word is read from (`courseworkStatus`). */
+      opensAt?: string | Date | null;
+      teamHref?: string | null;
       /** The learner has no git account: the card says it needs one, with no completion pill. */
       needsGitAccount?: boolean;
     }
@@ -381,6 +386,8 @@ export const buildDaybook = (
         deadline: row.deadline,
         done: row.done,
         ...(row.status ? { status: row.status } : {}),
+        ...(row.opensAt ? { opensAt: row.opensAt } : {}),
+        ...(row.teamHref ? { teamHref: row.teamHref } : {}),
         ...(row.needsGitAccount ? { needsGitAccount: true } : {}),
       });
     }

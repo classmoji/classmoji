@@ -43,6 +43,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Let Enter go: held on, its repeats stay spent into the next test.
+  document.body.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
   act(() => root.unmount());
   container.remove();
   document.body.innerHTML = '';
@@ -242,6 +244,25 @@ describe('a link item in an actions menu, from the keyboard', () => {
       await settle();
     }
     expect(chosen).not.toHaveBeenCalled();
+  }, 30_000);
+
+  // MUTATION: spend only the repeat that reached the item → the next presses
+  // the button, focused again as the menu closed, and it opens and closes for
+  // as long as Enter is held; this fails.
+  it('does not reopen on the repeats of an Enter held on the trigger', async () => {
+    mount();
+    await openFromKeyboard();
+    let opened = 0;
+    const count = () => opened++;
+    trigger().addEventListener('click', count);
+    for (let i = 0; i < 4; i++) {
+      const target = document.activeElement ?? document.body;
+      const repeat = key(target, 'Enter', true);
+      // What a browser does with a keydown on a button that nothing spent.
+      if (target === trigger() && !repeat.defaultPrevented) act(() => trigger().click());
+      await settle();
+    }
+    expect(opened).toBe(0);
   }, 30_000);
 });
 

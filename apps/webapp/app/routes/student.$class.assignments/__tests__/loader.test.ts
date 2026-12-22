@@ -306,8 +306,8 @@ describe('student assignments loader — a learner with no git account', () => {
     const data = await (await loader(loaderArgs())).data;
 
     const [repo, quiz] = data.rows;
-    // Still owed, so it is still what is due next.
-    expect(data.nextDue?.title).toBe(repoRow().title);
+    // The quiz is the one they can do.
+    expect(data.nextDue?.title).toBe('quiz-open');
     expect(repo).toMatchObject({
       assignmentId: 'repo-open',
       needsGitAccount: true,
@@ -336,19 +336,53 @@ describe('student assignments loader — a learner with no git account', () => {
       teamHref: null,
     };
     listForStudentMock.mockResolvedValue([waiting]);
-    let data = await (await loader(loaderArgs())).data;
+    const data = await (await loader(loaderArgs())).data;
     expect(data.nextDue).toEqual({
       title: 'repo-wait',
       deadline: '2026-12-22T23:59:00.000Z',
       needsGitAccount: true,
     });
+  });
 
-    // Whichever is due sooner is next: a quiz the day before is.
-    const quiz = { ...quizRow(), deadline: '2026-12-21T23:59:00.000Z' };
-    upNextMock.mockReturnValue([quiz]);
-    listForStudentMock.mockResolvedValue([waiting, quiz]);
-    data = await (await loader(loaderArgs())).data;
-    expect(data.nextDue).toEqual({ title: 'quiz-open', deadline: '2026-12-21T23:59:00.000Z' });
+  describe('with work they can do beside work that waits for an account', () => {
+    const waiting = (id: string, deadline: string) => ({
+      ...row(id, 'REPO', false, 'PREPARING', true, deadline),
+      action: null,
+      extend: null,
+      teamHref: null,
+    });
+    const nextDue = async (rows: unknown[]) => {
+      isLaunchOnlyMock.mockResolvedValue(true);
+      upNextMock.mockImplementation((given: Array<{ done: boolean; action: unknown }>) =>
+        given.filter(r => !r.done && r.action !== null).slice(0, 1)
+      );
+      listForStudentMock.mockResolvedValue(rows);
+      return (await (await loader(loaderArgs())).data).nextDue;
+    };
+
+    it('names the work they can do, whichever is due sooner', async () => {
+      const quiz = { ...quizRow(), deadline: '2099-01-10T00:00:00.000Z' };
+      for (const deadline of ['2020-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z']) {
+        expect(await nextDue([waiting('lab', deadline), quiz])).toEqual({
+          title: 'quiz-open',
+          deadline: '2099-01-10T00:00:00.000Z',
+        });
+      }
+      // A repository assignment that already has its repo is no exception.
+      expect((await nextDue([{ ...repoRow(), deadline: '2020-01-01' }, quiz]))?.title).toBe(
+        'quiz-open'
+      );
+    });
+
+    it('names a waiting one still ahead before one already past', async () => {
+      const rows = [
+        waiting('old', '2020-01-01T00:00:00.000Z'),
+        waiting('later', '2099-02-01T00:00:00.000Z'),
+        waiting('soon', '2099-01-01T00:00:00.000Z'),
+      ];
+      expect(await nextDue(rows)).toMatchObject({ title: 'soon', needsGitAccount: true });
+      expect(await nextDue(rows.slice(0, 1))).toMatchObject({ title: 'old' });
+    });
   });
 
   it('names nothing as next due that is scheduled or has no date', async () => {

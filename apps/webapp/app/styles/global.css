@@ -906,7 +906,8 @@ label {
    sidebar takes some of it) that is too little to read. Each row then stacks:
    the title on a line of its own, and its status, grade, due date and action
    on the next, wrapping as they need. The header row, whose columns are gone,
-   stays for screen readers. */
+   and every empty cell stay for screen readers, unseen: a value is under its
+   own header only while each row has all its cells. */
 .cm-stacked-rows {
   container-type: inline-size;
 }
@@ -926,7 +927,12 @@ label {
     overflow: hidden;
     clip-path: inset(50%);
   }
+  /* Also the columns a narrow window hides when not stacked. */
+  .cm-stacked-rows > table > thead > tr > th {
+    display: table-cell;
+  }
   .cm-stacked-rows > table > tbody > tr {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -942,22 +948,27 @@ label {
     flex: 1 0 calc(100% + 0.75rem + 18px);
     margin-left: calc(-0.75rem - 18px);
   }
-  .cm-stacked-rows > table > tbody > tr > td[data-stacked-empty],
-  .cm-stacked-rows > table > tbody > tr > td:empty {
-    display: none;
-  }
   .cm-stacked-rows > table > tbody > tr > td[data-stacked-label] {
     display: flex;
     align-items: center;
     gap: 0.35rem;
   }
-  .cm-stacked-rows > table > tbody > tr > td[data-stacked-label][data-stacked-empty] {
-    display: none;
-  }
   .cm-stacked-rows > table > tbody > tr > td[data-stacked-label]::before {
     content: attr(data-stacked-label);
     font-size: 0.75rem;
     color: var(--ink-3);
+  }
+  /* Out of the flex line, so it leaves no gap there. */
+  .cm-stacked-rows > table > tbody > tr > td[data-stacked-empty],
+  .cm-stacked-rows > table > tbody > tr > td:empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .cm-stacked-rows > table > tbody > tr > td[data-stacked-empty]::before {
+    content: none;
   }
   .cm-stacked-rows .cm-stacked-only {
     display: inline;

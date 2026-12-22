@@ -61,6 +61,13 @@ const builtInThemeOptions = BUILTIN_THEMES.map(t => ({
   value: t,
 }));
 
+/**
+ * Choosing a saved snippet or theme only closes its menu (Edit and Delete are
+ * buttons of its own), but the key that chose it is spent all the same: it
+ * would press the menu's button, focused again by then, and reopen the menu.
+ */
+const closeMenu = spendMenuKey(() => {});
+
 export default function SlideProperties({ element }: { element: HTMLElement }) {
   const {
     onContentChange,
@@ -510,6 +517,7 @@ export default function SlideProperties({ element }: { element: HTMLElement }) {
                   ...(snippets && snippets.length > 0 ? [{ type: 'divider' as const }] : []),
                   ...(snippets || []).map(s => ({
                     key: s.id,
+                    onClick: closeMenu,
                     label: (
                       <div className="flex items-center justify-between w-full min-w-[180px]">
                         <span className="truncate">{s.name}</span>
@@ -636,6 +644,7 @@ export default function SlideProperties({ element }: { element: HTMLElement }) {
                   ...(cssThemes && cssThemes.length > 0 ? [{ type: 'divider' as const }] : []),
                   ...(cssThemes || []).map(t => ({
                     key: t.id,
+                    onClick: closeMenu,
                     label: (
                       <div className="flex items-center justify-between w-full min-w-[180px]">
                         <span className="truncate">
