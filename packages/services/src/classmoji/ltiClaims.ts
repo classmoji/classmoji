@@ -186,7 +186,7 @@ export interface LmsIdentity {
   /** The name as shown (`launchDisplayName`), or null. */
   name: string | null;
   email: string | null;
-  /** What names them in one line, and what the link step asks to type: the name, else the email. */
+  /** What names them in one line: the name, else the email. */
   label: string;
 }
 
@@ -205,13 +205,49 @@ const comparable = (value: string) => {
   return folded.replace(/[^\p{L}\p{N}]/gu, '') || folded.replace(/\s/gu, '');
 };
 
-/** Whether `typed` is the identity's name as shown (its email, in any case, when it has no name). */
-export function typedIdentityMatches(identity: LmsIdentity, typed: unknown): boolean {
-  if (typeof typed !== 'string' || !typed.trim() || typed.length > 400) return false;
-  if (identity.name === null) {
-    return typed.trim().toLowerCase() === (identity.email ?? '').toLowerCase();
+/** What the link step asks to type before it links: the LMS login's email, or its name. */
+export interface LinkAsk {
+  kind: 'email' | 'name';
+  /** The email or the name, as shown and as typed. */
+  text: string;
+}
+
+const lowered = (value: string | null) => (value ?? '').trim().toLowerCase();
+
+/**
+ * What linking the launch's LMS login to the account at `address` (that
+ * account's own verified address) asks to be typed first, or null:
+ *  - the LMS login's email is another one: that email;
+ *  - the LMS gave no email: its name;
+ *  - the same email, and the login names the user the token does
+ *    (`loginMatches`): nothing. Without that match, the name (the email when
+ *    there is none), since the person's own email names no one else.
+ */
+export function linkAskFor(
+  claims: Pick<LaunchClaims, 'shownName' | 'email' | 'loginMatches'>,
+  address: string
+): LinkAsk | null {
+  const identity = lmsIdentity(claims);
+  const email = identity?.email ?? null;
+  if (email !== null && lowered(email) !== lowered(address)) return { kind: 'email', text: email };
+  if (
+    email !== null &&
+    lowered(claims.email) === lowered(address) &&
+    claims.loginMatches === true
+  ) {
+    return null;
   }
-  return comparable(typed) === comparable(identity.name);
+  // A launch that names no one never gets here (`decideLaunch`).
+  if (identity?.name) return { kind: 'name', text: identity.name };
+  return { kind: 'email', text: email ?? '' };
+}
+
+/** Whether `typed` answers `ask`: the email in any case, or the name as `comparable` reads it. */
+export function askAnswered(ask: LinkAsk, typed: unknown): boolean {
+  if (typeof typed !== 'string' || !typed.trim() || typed.length > 400) return false;
+  return ask.kind === 'email'
+    ? lowered(typed) === lowered(ask.text)
+    : comparable(typed) === comparable(ask.text);
 }
 
 /**
@@ -280,8 +316,7 @@ export interface LaunchClaims {
   /**
    * Canvas: whether the login this launch answers was started for the user its
    * token names (`loginNamesUser`), set by the launch from its signed login
-   * state. The link step alone reads it (`linkAsks`, ./ltiLink.service.ts):
-   * anything but true asks the learner to type the LMS identity's name.
+   * state. The link step alone reads it (`linkAskFor`).
    */
   loginMatches: boolean;
   roles: LaunchRoles;

@@ -49,6 +49,7 @@ import { uuidString } from '@classmoji/utils/zod-formats';
 import { isValidEmail } from '@classmoji/utils/email';
 import { reportError } from '@classmoji/utils/error-report';
 import { LaunchOnlyRefusal } from '@classmoji/services/launch-only';
+import { hasCourseLink } from '@classmoji/services/lti-gradebook';
 import {
   REMOVAL_IDEMPOTENCY_TTL,
   REMOVAL_TRIGGER_TIMEOUT_MS,
@@ -180,7 +181,8 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
     'background; does not delete their assignment repos, but org removal revokes access. Also ' +
     'blocks their Classmoji account, and any LMS login linked to it here, from LMS launches and ' +
     'the class invite link until roster_block_lift or roster_add_student lets them back in; ' +
-    'someone still in the LMS course could join with a new account, so remove them there too. ' +
+    'if the class is linked to an LMS, someone still in that course could join with a new ' +
+    'account, so remove them there too. ' +
     'For a member of the teaching team only the STUDENT ' +
     'membership goes: their staff role stays, and that block takes effect once it goes. The ' +
     "owner's student view is never removed.",
@@ -370,6 +372,8 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
       },
     });
 
+    // Read after the removal is queued: a failed read leaves the LMS sentence out.
+    const lmsLinked = await hasCourseLink(classroom.classroomId).catch(() => false);
     return ok({
       success: true,
       queued: true,
@@ -380,8 +384,10 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
           'stays. Once it goes, they cannot join as a student again until roster_block_lift or ' +
           'roster_add_student lets them back in.'
         : `Student removal queued — removing ${gitTermsFor(ctx).platform} access and the membership in the background. ` +
-          'Their account and any LMS login linked to it here are blocked; if they are still in ' +
-          'the LMS course, remove them there too, or they could join with a new account.',
+          (lmsLinked
+            ? 'Their account and any LMS login linked to it here are blocked; if they are still in ' +
+              'the LMS course, remove them there too, or they could join with a new account.'
+            : 'Their account is blocked until roster_block_lift lets them back in.'),
     });
   },
 };

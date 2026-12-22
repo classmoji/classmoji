@@ -20,7 +20,14 @@ export interface RemovedStudent {
  * prefix. "Let back in" lifts the block; adding the student back on the roster
  * lifts it too.
  */
-const RemovedStudents = ({ students }: { students: RemovedStudent[] }) => {
+const RemovedStudents = ({
+  students,
+  lmsLinked,
+}: {
+  students: RemovedStudent[];
+  /** The class is linked to an LMS course: the LMS side is said only then. */
+  lmsLinked: boolean;
+}) => {
   const { fetcher, notify } = useGlobalFetcher();
 
   const letBackIn = (student: RemovedStudent) => {
@@ -35,10 +42,10 @@ const RemovedStudents = ({ students }: { students: RemovedStudent[] }) => {
     <Panel className="shadow-sm p-5 sm:p-6 mt-4">
       <h2 className="text-base font-semibold text-ink-1">Removed students</h2>
       <p className="text-sm text-ink-3 mt-1">
-        Their Classmoji account, and any LMS login linked to it here, stays blocked until you let
-        them back in or add them back. Someone still in the LMS course could join with a new
-        account, so remove them there too. For someone on the teaching team this applies once they
-        are no longer on it.
+        {lmsLinked
+          ? 'Their Classmoji account, and any LMS login linked to it here, stays blocked until you let them back in or add them back. Someone still in the LMS course could join with a new account, so remove them there too.'
+          : 'Their Classmoji account stays blocked until you let them back in or add them back.'}{' '}
+        For someone on the teaching team this applies once they are no longer on it.
       </p>
       <ul className="mt-4 divide-y divide-line">
         {students.map(student => (

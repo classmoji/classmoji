@@ -47,7 +47,7 @@ export const LINK_VIEWING_AS_MESSAGE = "This can't be done while viewing as some
 export const LINK_CLASS_CLOSED_MESSAGE =
   "This class isn't taking new accounts. Sign in to the Classmoji account you use in it.";
 /** The link asks whose LMS login it is, and this address was not confirmed (`confirmIdentity`). */
-export const LINK_UNNAMED_MESSAGE = 'Type the name on the Canvas login first.';
+export const LINK_UNNAMED_MESSAGE = 'Confirm whose Canvas login this is first.';
 export const LINK_NO_SIGN_UP_MESSAGE =
   'No Classmoji account uses this sign-in. Sign in with the account you use, or create one with your email and a password.';
 

@@ -65,8 +65,16 @@ export const resetPasswordHtml = (code: string): string =>
 /** The purposes of addressCode.service.ts's codes, each with its own email wording. */
 export type AddressCodeEmailPurpose = 'sign-up' | 'change-current' | 'change-new' | 'link';
 
-/** An LMS identity as an email names it: in quotes, at most 80 characters (escaped with the rest). */
-const boundedIdentity = (identity: string) => {
+/** Every double quotation mark, straight, curly, angled, low or full width. */
+const QUOTATION_MARKS =
+  /["\u00AB\u00BB\u201C-\u201F\u2033\u2036\u2039\u203A\u275D\u275E\u2E42\u300C-\u300F\u301D-\u301F\uFF02]/g;
+
+/**
+ * An LMS identity as an email names it: in quotation marks, its own taken out
+ * so none ends the quotation, at most 80 characters (escaped with the rest).
+ */
+const boundedIdentity = (value: string) => {
+  const identity = value.replace(QUOTATION_MARKS, '').replace(/\s+/g, ' ').trim();
   const chars = Array.from(identity);
   return `“${chars.length > 80 ? `${chars.slice(0, 79).join('')}…` : identity}”`;
 };

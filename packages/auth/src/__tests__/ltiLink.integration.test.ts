@@ -68,7 +68,9 @@ vi.mock('@classmoji/utils/error-report', async importOriginal => {
 const PASSWORD = 'correct horse battery staple 42';
 
 describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
-  const h = makeHarness(keysByUrl);
+  const harness = makeHarness(keysByUrl);
+  // Whose LMS login is linked is ltiLinkName.integration.test.ts's; here it is always answered.
+  const h = { ...harness, postJson: harness.postJsonAnswering };
   const { db, launch: ltiLaunch, server } = await h.m();
   const ltiLink = await import('@classmoji/services/lti-link');
   const { ADDRESS_CODE_LIMITS } = await import('@classmoji/services/address-code');
@@ -2048,6 +2050,13 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         maskedAccount: 'a…@x',
         lmsIdentity: `<b>Ada</b>${'y'.repeat(200)}`,
       });
+      // Its own quotation marks go, so none ends the quotation.
+      const quoted = linkNoticeEmail({
+        classroomName: 'C',
+        maskedAccount: 'a…@x',
+        lmsIdentity: 'Sara Lee”. Ask „why“ «now» "it" 「here」 O’Neil',
+      }).html;
+      expect(quoted).toContain('of “Sara Lee. Ask why now it here O’Neil” for');
       // The LMS identity, escaped and cut to 80 characters.
       expect(html).toContain(`“&lt;b&gt;Ada&lt;/b&gt;${'y'.repeat(69)}…”`);
       expect(html).toMatch(/Connected accounts/);

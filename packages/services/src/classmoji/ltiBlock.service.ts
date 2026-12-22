@@ -174,23 +174,55 @@ const linkedKeys = async (tx: Tx, classroomId: string, userId: string) => {
 };
 
 /**
- * Staff changed who a roster row is, so its key is no longer blocked for the
- * student it named before: deletes the key's block row written for them, and
- * no one else's. Not while the key pairs with them here (their own launch says
- * it is theirs). The caller holds the key's lock. Returns how many rows went.
+ * Staff changed who a roster row's LMS login is: its key is no longer blocked
+ * for a student nobody here says it is. After the row is written, for `now`
+ * (the student it names; null: no one) and `before` (the one it named): deletes
+ * the key's block rows written for anyone but `now` (all of them, since a row
+ * removed with its learner and made again no longer knows whom it named), or,
+ * naming no one, the one written for `before`. A block stays while the login is
+ * that student's by a launch (it pairs with them here), while another row of
+ * the classroom names them for it (`staffMatchOf`), and, for anyone but
+ * `before`, when a launch linked the login here and that link was undone or
+ * reported. The caller holds the key's lock. Returns how many rows went.
  */
 export async function freeUnmatchedKeyInTx(
   tx: Tx,
-  { classroomId, userId, userKey }: { classroomId: string; userId: string; userKey: string }
+  {
+    classroomId,
+    userKey,
+    before,
+    now,
+  }: { classroomId: string; userKey: string; before: string | null; now: string | null }
 ): Promise<number> {
-  const paired = await tx.ltiClassroomIdentity.count({
-    where: { classroom_id: classroomId, user_id: userId, user_key: userKey },
+  const blocks = await tx.ltiLaunchBlock.findMany({
+    where: { classroom_id: classroomId, user_key: userKey, written_for: { not: null } },
+    select: { id: true, written_for: true },
   });
-  if (paired > 0) return 0;
-  const { count } = await tx.ltiLaunchBlock.deleteMany({
-    where: { classroom_id: classroomId, user_key: userKey, written_for: userId },
+  const candidates = blocks.filter(row =>
+    now === null ? row.written_for === before : row.written_for !== now
+  );
+  if (candidates.length === 0) return 0;
+  const pairing = await tx.ltiClassroomIdentity.findUnique({
+    where: { classroom_id_user_key: { classroom_id: classroomId, user_key: userKey } },
+    select: { user_id: true },
   });
-  return count;
+  const free: string[] = [];
+  for (const { id, written_for } of candidates) {
+    const userId = written_for!;
+    if (pairing?.user_id === userId) continue;
+    if (pairing && pairing.user_id === null && userId !== before) continue;
+    const named = await tx.ltiRosterMember.findFirst({
+      where: {
+        ...staffMatchOf(userId),
+        user_key: userKey,
+        course_link: { classroom_id: classroomId },
+      },
+      select: { id: true },
+    });
+    if (!named) free.push(id);
+  }
+  if (free.length === 0) return 0;
+  return (await tx.ltiLaunchBlock.deleteMany({ where: { id: { in: free } } })).count;
 }
 
 /**

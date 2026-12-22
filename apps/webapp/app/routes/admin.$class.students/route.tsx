@@ -10,6 +10,7 @@ import { Button } from '@classmoji/ui-components';
 import { buildRemoveUserPayload, ClassmojiService } from '@classmoji/services';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { gitUsername } from '@classmoji/utils';
+import { hasCourseLink } from '@classmoji/services/lti-gradebook';
 import StudentsTable from './StudentsTable';
 import InviteLinkModal from './InviteLinkModal';
 import RemovedStudents from './RemovedStudents';
@@ -171,6 +172,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         staff: r.staff,
       }))
     : [];
+  // What "Removed students" says of the LMS side, only in a class linked to one.
+  const lmsLinked = removedStudents.length > 0 && (await hasCourseLink(classroom.id));
 
   // Students whose LMS link the OWNER may undo here (a class whose LMS
   // learners sign in with their Classmoji account): the OWNER's, on /admin.
@@ -201,6 +204,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     canManage,
     joinLink,
     removedStudents,
+    lmsLinked,
     undoableLinks,
   };
 };
@@ -214,6 +218,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
     canManage,
     joinLink,
     removedStudents,
+    lmsLinked,
     undoableLinks,
   } = loaderData;
   const [inviteLinkOpen, setInviteLinkOpen] = useState(false);
@@ -317,7 +322,9 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
         blockedUserIds={removedStudents.map(r => r.userId)}
       />
 
-      {canManage && removedStudents.length > 0 && <RemovedStudents students={removedStudents} />}
+      {canManage && removedStudents.length > 0 && (
+        <RemovedStudents students={removedStudents} lmsLinked={lmsLinked} />
+      )}
     </div>
   );
 };

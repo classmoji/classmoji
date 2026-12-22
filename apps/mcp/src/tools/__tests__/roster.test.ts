@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   taskTrigger: vi.fn(),
   writeBlockForRemoval: vi.fn(),
   recordBlockWrite: vi.fn(),
+  hasCourseLink: vi.fn(async (_classroomId: string) => false),
 }));
 
 // The payload builder is pure and has no dependencies, so the REAL one is used
@@ -33,6 +34,10 @@ const mocks = vi.hoisted(() => ({
 // the task payload is the narrowed one.
 const { buildRemoveUserPayload } = await import('@classmoji/services/remove-user-payload');
 const { StudentRemovalRefusal } = await import('@classmoji/services/lti-block');
+
+vi.mock('@classmoji/services/lti-gradebook', () => ({
+  hasCourseLink: (id: string) => mocks.hasCourseLink(id),
+}));
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
@@ -343,6 +348,17 @@ describe('roster_remove_student', () => {
       idempotencyKeyTTL: '2m',
     });
     expect(requestOptions).toEqual({ retry: { maxAttempts: 1 } });
+  });
+
+  it('speaks of the LMS course only in a class linked to one', async () => {
+    enrolled();
+    const plain = JSON.stringify(await rosterRemoveStudentTool.handler(ARGS, CTX));
+    expect(plain).toContain('Their account is blocked until roster_block_lift');
+    expect(plain).not.toContain('LMS');
+    mocks.hasCourseLink.mockResolvedValueOnce(true);
+    const linked = JSON.stringify(await rosterRemoveStudentTool.handler(ARGS, CTX));
+    expect(linked).toContain('remove them there too');
+    expect(mocks.hasCourseLink).toHaveBeenLastCalledWith('class-1');
   });
 
   it('a trigger that fails: an error saying nothing was started, and no row', async () => {

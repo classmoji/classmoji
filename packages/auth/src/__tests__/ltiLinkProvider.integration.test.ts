@@ -116,12 +116,12 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
   const where = (response: Response) => response.headers.get('location') ?? '';
 
   /** A fresh learner's link screen: the jar, its state id and nonce. */
-  async function linkScreen(options: { legacyUserId?: string } = {}) {
+  async function linkScreen() {
     const sub = `prov-${randomBytes(4).toString('hex')}`;
     SUBS.push(await h.userKey(install.platform, sub));
     await db.ltiInstall.update({ where: { id: install.id }, data: { prerollout_user_keys: SUBS } });
     const jar = new Jar();
-    const response = await h.launch(jar, install, { sub, ...options });
+    const response = await h.launch(jar, install, { sub });
     expect(where(response)).toMatch(/^\/lti\/link\?state=/);
     const stateId = new URL(where(response), WEBAPP).searchParams.get('state')!;
     const cookie = ltiLink.parseLinkCookie(
@@ -199,7 +199,9 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
         })
       );
       expect(verified).toEqual({ verified: true });
-      const opened = await json(await h.postJson(jar, '/lti/link/confirm', { state: stateId }));
+      const opened = await json(
+        await h.postJsonAnswering(jar, '/lti/link/confirm', { state: stateId })
+      );
       expect(String(opened.redirect)).toMatch(/^\/student\//);
       const key = await h.userKey(install.platform, sub);
       expect(
@@ -211,7 +213,7 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
   );
 
   it.each(['github', 'gitlab'] as const)(
-    '%s: a launch whose login names another LMS user links once its name is typed',
+    '%s: an LMS login under another email links once that email is typed',
     async provider => {
       const id = 100_000 + Math.floor(Math.random() * 1_000_000);
       const login = `${provider}-${randomBytes(3).toString('hex')}`;
@@ -219,7 +221,7 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
       if (provider === 'github')
         profiles.github = { ...profiles.github, id, login, email: user.email! };
       else profiles.gitlab = { ...profiles.gitlab, id, username: login, email: user.email! };
-      const { jar, stateId } = await linkScreen({ legacyUserId: 'someone-else' });
+      const { jar, stateId } = await linkScreen();
       await signInWith(provider, jar, stateId);
       await h.postJson(jar, '/lti/link/code/send', { state: stateId });
       await h.postJson(jar, '/lti/link/code/verify', {
@@ -231,7 +233,7 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
       );
       expect(await db.ltiClassroomIdentity.count({ where: { user_id: user.id } })).toBe(0);
       const opened = await json(
-        await h.postJson(jar, '/lti/link/confirm', { state: stateId, lmsName: 'ada learner' })
+        await h.postJson(jar, '/lti/link/confirm', { state: stateId, typed: 'Ada@lms.example' })
       );
       expect(String(opened.redirect)).toMatch(/^\/student\//);
       expect(await db.ltiClassroomIdentity.count({ where: { user_id: user.id } })).toBe(1);

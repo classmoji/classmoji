@@ -161,6 +161,10 @@ vi.mock('~/constants', () => ({ ActionTypes: { REMOVE_USER: 'remove-user' } }));
 
 // The loader/action are what is under test; the view layer only needs to be
 // importable.
+const hasCourseLink = vi.hoisted(() => vi.fn(async (_classroomId: string) => false));
+vi.mock('@classmoji/services/lti-gradebook', () => ({
+  hasCourseLink: (id: string) => hasCourseLink(id),
+}));
 vi.mock('../StudentsTable', () => ({ default: () => null }));
 vi.mock('../RemovedStudents', () => ({ default: () => null }));
 vi.mock('~/components', () => ({ SearchInput: () => null }));
@@ -938,6 +942,11 @@ describe('students loader — removed students', () => {
         staff: true,
       },
     ]);
+    // The LMS side is said only in a class linked to an LMS course.
+    expect(data.lmsLinked).toBe(false);
+    hasCourseLink.mockResolvedValueOnce(true);
+    expect((await loader(loaderArgs())).lmsLinked).toBe(true);
+    expect(hasCourseLink).toHaveBeenCalledWith('class-1');
   });
 
   it.each([

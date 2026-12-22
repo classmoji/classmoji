@@ -2708,6 +2708,78 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         expect(await blocked({ userKey: key })).toBe(false);
       });
 
+      it('is freed when the row was removed and made again, once staff say whose it is', async () => {
+        const { c, a, b, key, blocked } = await removedMatch();
+        // The learner left the LMS course and came back: a new row, naming no one.
+        await db.ltiRosterMember.deleteMany({ where: { user_key: key } });
+        await sync(c, lmsFor([learner('blk-1', { name: 'Kay' })]));
+        const row = (await rosterRows(c))[0]!;
+        expect(row).toMatchObject({ user_key: key, match: 'none', candidate_user_ids: [] });
+        expect(await blocked({ userKey: key })).toBe(true);
+        await gb.matchRosterMember({
+          classroomId: c.classroomId,
+          memberId: row.id,
+          change: { kind: 'pick', userId: b },
+          callerId: c.ownerId,
+          actor: actor(c.ownerId),
+        });
+        expect(await blocked({ userKey: key })).toBe(false);
+        expect(await blocked({ userId: a })).toBe(true);
+      });
+
+      it('stays blocked while another course’s row still names the student', async () => {
+        const { c, a, b, key, match, blocked } = await removedMatch();
+        const link = await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } });
+        const other = await db.ltiCourseLink.create({
+          data: {
+            install_id: link.install_id,
+            platform_id: link.platform_id,
+            tenant: link.tenant,
+            course_key: `${link.course_key}-2`,
+            classroom_id: c.classroomId,
+            bound_by: c.ownerId,
+            learner_accounts: 'classmoji',
+          },
+        });
+        const second = await db.ltiRosterMember.create({
+          data: {
+            course_link_id: other.id,
+            user_key: key,
+            lms_user_id: 'blk-1',
+            match: 'conflict',
+            confirmed_at: new Date(),
+            candidate_user_ids: [a],
+          },
+        });
+        await match({ kind: 'pick', userId: b });
+        expect(await blocked({ userKey: key })).toBe(true);
+        await gb.matchRosterMember({
+          classroomId: c.classroomId,
+          memberId: second.id,
+          change: { kind: 'unmatch' },
+          callerId: c.ownerId,
+          actor: actor(c.ownerId),
+        });
+        expect(await blocked({ userKey: key })).toBe(false);
+      });
+
+      it('is not freed when a launch had linked it here, though the link was since undone', async () => {
+        const { c, b, key, blocked } = await removedMatch();
+        await db.ltiRosterMember.deleteMany({ where: { user_key: key } });
+        await db.ltiClassroomIdentity.create({
+          data: { classroom_id: c.classroomId, user_id: null, user_key: key },
+        });
+        await sync(c, lmsFor([learner('blk-1', { name: 'Kay' })]));
+        await gb.matchRosterMember({
+          classroomId: c.classroomId,
+          memberId: (await rosterRows(c))[0]!.id,
+          change: { kind: 'pick', userId: b },
+          callerId: c.ownerId,
+          actor: actor(c.ownerId),
+        });
+        expect(await blocked({ userKey: key })).toBe(true);
+      });
+
       it('is blocked again by a second removal, once the sync set the match aside', async () => {
         const { c, a, key, remove, blocked, lift } = await removedMatch();
         expect((await rosterRows(c))[0]).toMatchObject({ match: 'conflict' });

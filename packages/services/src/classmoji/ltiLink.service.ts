@@ -37,13 +37,14 @@
  *    the account and confirms the link in one step. The code step answers
  *    the same whether or not an account holds the address.
  *
- * Whose LMS login it is: when the launch's login does not name the user its
- * token does (`LaunchClaims.loginMatches`), the learner types the LMS
- * identity's name (its email when it has none) before anything is linked
- * (`linkAsks`), seeing both accounts: with the confirm on the sign-in path,
- * and before the sign-up on the create path (`confirmIdentity`, kept on the
- * state for the one address it was typed beside). Checked here against the
- * verified claims, at the sign-up and again at the step that links.
+ * Whose LMS login it is (`linkAskFor`, ./ltiClaims.ts): unless the launch's
+ * email is the Classmoji account's own verified address, and its login names
+ * the user its token does, the learner types the LMS login's email (or name)
+ * before anything is linked, seeing both accounts: with the confirm on the
+ * sign-in path, and before the sign-up on the create path (`confirmIdentity`,
+ * kept on the state for the one address it was typed beside). Checked here
+ * against the verified claims, at the sign-up and again at the step that
+ * links, once the address is proven.
  */
 
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -60,7 +61,13 @@ import {
 import { recordForActor, recordPlatformAudit } from './audit.service.ts';
 import { linkNoticeEmail } from './authEmail.service.ts';
 import { isBlocked } from './ltiBlock.service.ts';
-import { lmsIdentity, typedIdentityMatches, type LaunchClaims } from './ltiClaims.ts';
+import {
+  askAnswered,
+  linkAskFor,
+  lmsIdentity,
+  type LaunchClaims,
+  type LinkAsk,
+} from './ltiClaims.ts';
 import { platformStamp } from './lti.service.ts';
 import {
   classroomTakesNewcomers,
@@ -108,9 +115,8 @@ export interface LinkState extends Record<string, unknown> {
    */
   resetUserId?: string;
   /**
-   * The address the learner typed the LMS identity's name beside, on the
-   * create path (`confirmIdentity`): the only one that path takes when the
-   * link asks (`linkAsks`).
+   * The address the learner answered `linkAskFor` beside, on the create path
+   * (`confirmIdentity`).
    */
   confirmedAddress?: string;
   /** Set once the create form's address was prefilled from the launch's email claim. */
@@ -177,29 +183,11 @@ export async function readLink(
 }
 
 /**
- * What the learner must type before this state links anything, or null when
- * the launch's own login already names the same LMS user. Its label is the
- * identity's name, else its email.
- */
-export const linkAsks = (state: Pick<LinkState, 'claims'>) =>
-  state.claims.loginMatches === true ? null : lmsIdentity(state.claims);
-
-/**
- * Whether the state links on `typed`: nothing to ask, or the LMS identity as
- * it was shown. A launch that names no one never links (`decideLaunch`).
- */
-function identityConfirmed(state: LinkState, typed: unknown): boolean {
-  if (state.claims.loginMatches === true) return true;
-  const identity = lmsIdentity(state.claims);
-  return identity !== null && typedIdentityMatches(identity, typed);
-}
-
-/**
- * Whether the create path may go on with `address`: nothing to ask, or the
- * learner typed the LMS identity beside that address on this state.
+ * Whether the create path may go on with `address`: linking it asks nothing
+ * (`linkAskFor`), or the learner answered beside that address on this state.
  */
 const addressConfirmed = (state: LinkState, address: string) =>
-  state.claims.loginMatches === true || state.confirmedAddress === address;
+  linkAskFor(state.claims, address) === null || state.confirmedAddress === address;
 
 /** Whether a session row is a link session (by id or by token). */
 export async function isLinkSession(
@@ -437,8 +425,8 @@ export async function linkView(
   classroomName: string;
   lmsName: string | null;
   lmsEmail: string | null;
-  /** What to type before anything is linked (`linkAsks`), or null: nothing to ask. */
-  typeToLink: string | null;
+  /** What to type before the link (`linkAskFor`), once the code was verified; null: nothing. */
+  ask: LinkAsk | null;
   /** `name`: the account's own, only once its code was verified. */
   account: {
     masked: string;
@@ -468,7 +456,7 @@ export async function linkView(
     classroomName: classroom?.name ?? 'this class',
     lmsName: identity?.name ?? null,
     lmsEmail: identity?.email ?? null,
-    typeToLink: linkAsks(state)?.label ?? null,
+    ask: null,
     create: null,
     createOffered,
   };
@@ -508,6 +496,7 @@ export async function linkView(
   const verified = state.verifiedUserId === userId && state.codeAddress === candidate.email;
   return {
     ...base,
+    ask: verified ? linkAskFor(state.claims, candidate.email) : null,
     account: {
       masked: candidate.masked,
       maskedAddress: candidate.maskedAddress,
@@ -619,8 +608,7 @@ export async function verifyLinkCode(
 
 /**
  * The confirm: the link session's user, whose `link` code under this state
- * was verified, and who typed the LMS identity when the link asks
- * (`lmsName`, `linkAsks`), is paired with the LMS user here and enrolled (`openLaunch`,
+ * was verified, and who answered `linkAskFor` when it asks (`typed`), is paired with the LMS user here and enrolled (`openLaunch`,
  * which runs the launch's branches again under its locks). Then every link
  * session of this state and the state itself end, and the notices go out.
  * A staff user is linked and opens no launch session (`opened.staff`).
@@ -631,7 +619,7 @@ export async function confirmLink(
     nonce,
     state,
     userId,
-    lmsName,
+    typed,
     token,
     ip,
     userAgent,
@@ -640,8 +628,8 @@ export async function confirmLink(
     nonce: string;
     state: LinkState;
     userId: string;
-    /** What the learner typed for the LMS identity (read only when the link asks). */
-    lmsName?: unknown;
+    /** The LMS login's email or name as typed (read only when the link asks). */
+    typed?: unknown;
     token: string;
     ip: string | null;
     userAgent: string | null;
@@ -649,11 +637,13 @@ export async function confirmLink(
   db: Db = getPrisma()
 ): Promise<OpenedSession | { refused: LinkRefusal }> {
   if (state.verifiedUserId !== userId) return { refused: 'not_verified' };
-  if (!identityConfirmed(state, lmsName)) return { refused: 'wrong_name' };
   if (!(await linkStillLeads(state, db))) return { refused: 'not_set_up' };
   const candidate = await linkCandidate(userId, state, db);
   if ('refused' in candidate) return candidate;
   if (candidate.email !== state.codeAddress) return { refused: 'not_verified' };
+  // The account's own address, which the code has just proven.
+  const ask = linkAskFor(state.claims, candidate.email);
+  if (ask && !askAnswered(ask, typed)) return { refused: 'wrong_name' };
   return pairAndOpen({ stateId, nonce, state, candidate, token, ip, userAgent }, db);
 }
 
@@ -742,10 +732,10 @@ const isAddress = (address: unknown): address is string =>
   typeof address === 'string' && address.length <= 320 && address.includes('@');
 
 /**
- * The create path's answer to `linkAsks`, before its sign-up: `lmsName` is the
- * LMS identity as shown, typed beside the address the learner is about to use,
- * which the state then keeps as the one that sign-up may name. Nothing is made
- * or linked here.
+ * Before the create path's sign-up: whether linking the address the learner is
+ * about to use asks anything (`linkAskFor`; `ask`, when nothing was typed), or
+ * whether `typed` answers it; the state then keeps that address as the one the
+ * sign-up may name. Nothing is made or linked here.
  */
 export async function confirmIdentity(
   {
@@ -753,12 +743,17 @@ export async function confirmIdentity(
     nonce,
     state,
     address,
-    lmsName,
-  }: { stateId: string; nonce: string; state: LinkState; address: unknown; lmsName: unknown },
+    typed,
+  }: { stateId: string; nonce: string; state: LinkState; address: unknown; typed?: unknown },
   db: Db = getPrisma()
-): Promise<{ confirmed: true } | { refused: LinkRefusal }> {
-  if (!isAddress(address) || !identityConfirmed(state, lmsName)) return { refused: 'wrong_name' };
-  const next: LinkState = { ...state, confirmedAddress: normalizeAddress(address) };
+): Promise<{ confirmed: true } | { ask: LinkAsk } | { refused: LinkRefusal }> {
+  if (!isAddress(address)) return { refused: 'wrong_name' };
+  const confirmedAddress = normalizeAddress(address);
+  const ask = linkAskFor(state.claims, confirmedAddress);
+  if (!ask) return { confirmed: true };
+  if (typed === undefined) return { ask };
+  if (!askAnswered(ask, typed)) return { refused: 'wrong_name' };
+  const next: LinkState = { ...state, confirmedAddress };
   if (!(await rewriteState('link', stateId, nonce, next, db))) return { refused: 'expired' };
   return { confirmed: true };
 }
@@ -1042,7 +1037,7 @@ export async function verifyCreateCode(
   if (!state.typedAddress || state.codeAddress !== state.typedAddress) {
     return { refused: 'wrong_code' };
   }
-  // The sign-up took no other address; nothing is finished or linked for one either.
+  // Asked again of the address the code proves: nothing is finished or linked otherwise.
   if (!addressConfirmed(state, state.typedAddress)) return { refused: 'wrong_name' };
   if (!(await linkStillLeads(state, db))) return { refused: 'not_set_up' };
   if (!(await createPathOpen(state, db))) return { refused: 'class_not_open' };

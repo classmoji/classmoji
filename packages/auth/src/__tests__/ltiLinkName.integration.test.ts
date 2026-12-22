@@ -2,14 +2,15 @@
  * Whose LMS login the link screen links, on a real database, through the real
  * handlers and the real exported `auth` (a Classmoji-accounts class on a
  * `canvas` platform):
- *  - the launch's login names the LMS user its token does: linked as ever,
- *    with nothing to type;
- *  - it names another one, or the token carries no LTI 1.1 id: nothing links
- *    until the LMS user's name (its email when it has none) is typed, on the
- *    sign-in path at the confirm and on the create path before the sign-up,
- *    for the address it was typed beside; a step that skips it is refused and
- *    leaves the link to be answered;
- *  - the answer travels with the launch: in the LMS frame, its new tab, and
+ *  - the LMS email is the Classmoji account's own verified address, and the
+ *    launch's login names the user its token does: linked as ever, nothing to
+ *    type;
+ *  - another email: that email is typed; no email, or the same one under a
+ *    login that names someone else or no one: the name. On the sign-in path at
+ *    the confirm, on the create path before the sign-up and for the address it
+ *    was typed beside; a step that skips it is refused and leaves the link to
+ *    be answered;
+ *  - what the login named travels with the launch: in the LMS frame, its new tab, and
  *    the Join screen's "This isn't my account"; a changed login state is no
  *    login;
  *  - an account linked already and a staff launch are never asked;
@@ -42,6 +43,7 @@ vi.mock('@trigger.dev/sdk', async importOriginal => {
 const PASSWORD = 'correct horse battery staple 42';
 const NAME = 'Zoë O’Brien-Lee';
 const TYPED = '  zoe obrien lee ';
+const EMAIL = 'mal.reed@lms.example';
 type LaunchOptions = Parameters<ReturnType<typeof makeHarness>['launch']>[2];
 
 describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
@@ -81,9 +83,12 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
     return { sub, key };
   }
 
-  async function account() {
+  async function account(email?: string) {
     const user = await h.createUser('Sara Lee');
-    await db.user.update({ where: { id: user.id }, data: { emailVerified: true } });
+    const row = await db.user.update({
+      where: { id: user.id },
+      data: { emailVerified: true, ...(email ? { email } : {}) },
+    });
     await db.account.create({
       data: {
         user_id: user.id,
@@ -92,14 +97,19 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
         password: passwordHash,
       },
     });
-    return { id: user.id, email: user.email! };
+    return { id: user.id, email: row.email! };
   }
 
   /** A launch to the link screen, and what that screen reads. */
   async function toLinkScreen(options: LaunchOptions = {}) {
     const who = await learner();
     const jar = new Jar();
-    const response = await h.launch(jar, install, { sub: who.sub, name: NAME, ...options });
+    const response = await h.launch(jar, install, {
+      sub: who.sub,
+      name: NAME,
+      email: EMAIL,
+      ...options,
+    });
     expect(where(response)).toMatch(/^\/lti\/link\?state=/);
     return { jar, ...who, stateId: stateOf(where(response)) };
   }
@@ -112,6 +122,12 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
     return ltiLink.linkView(link.state, link.userId);
   };
 
+  /** Whether the link state's login names the user its token does. */
+  const loginOf = async (jar: Jar, stateId: string) => {
+    const cookie = ltiLink.parseLinkCookie(decodeURIComponent(jar.get('classmoji.lti_link') ?? ''));
+    return (await ltiLink.readLink(stateId, cookie!.nonce))?.claims.loginMatches;
+  };
+
   function lastCodeTo(to: string) {
     const call = trigger.mock.calls
       .filter(c => c[0] === 'send_email' && (c[1] as { to: string }).to === to)
@@ -121,15 +137,15 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
   }
 
   /** Signs in on the link screen and checks the code: the confirm is next. */
-  async function toConfirm(jar: Jar, stateId: string) {
-    const user = await account();
+  async function toConfirm(jar: Jar, stateId: string, email?: string) {
+    const user = await account(email);
     await h.postJson(jar, '/sign-in/email', {
       email: user.email,
       password: PASSWORD,
       callbackURL: `/lti/link?state=${stateId}`,
     });
-    // The account's name is not read out before its code is checked.
-    expect((await screenOf(jar, stateId)).account?.name).toBeNull();
+    // Neither the account's name nor what is asked is read out before its code is checked.
+    expect(await screenOf(jar, stateId)).toMatchObject({ ask: null, account: { name: null } });
     await h.postJson(jar, '/lti/link/code/send', { state: stateId });
     await h.postJson(jar, '/lti/link/code/verify', {
       state: stateId,
@@ -137,138 +153,156 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
     });
     return user;
   }
-  const confirm = async (jar: Jar, stateId: string, lmsName?: string) =>
-    json(await h.postJson(jar, '/lti/link/confirm', { state: stateId, lmsName }));
+  const confirm = async (jar: Jar, stateId: string, typed?: string) =>
+    json(await h.postJson(jar, '/lti/link/confirm', { state: stateId, typed }));
   const paired = (userId: string) => db.ltiClassroomIdentity.count({ where: { user_id: userId } });
 
-  const ASKED: [string, LaunchOptions][] = [
-    ['names another LMS user', { legacyUserId: 'someone-else' }],
-    ['is matched by one LTI 1.1 id and not the other', { lti1p1UserId: 'someone-else' }],
-    ['cannot be compared: the token carries no LTI 1.1 id', { legacyUserId: null }],
-  ];
+  const own = () => `own-${randomUUID()}@school.example`;
+  const signUpAs = (jar: Jar, stateId: string, email: string) =>
+    h.postJson(jar, '/sign-up/email', {
+      name: 'New Person',
+      email,
+      password: PASSWORD,
+      callbackURL: `/lti/link?state=${stateId}`,
+    });
+  const name = async (jar: Jar, stateId: string, email: string, typed?: string) =>
+    json(await h.postJson(jar, '/lti/link/name', { state: stateId, email, typed }));
 
-  it('a login that names its own LMS user links with nothing to type', async () => {
-    const { jar, stateId } = await toLinkScreen({ lti1p1UserId: 'hint' });
-    expect((await screenOf(jar, stateId)).typeToLink).toBeNull();
-    const user = await toConfirm(jar, stateId);
-    expect(String((await confirm(jar, stateId)).redirect)).toMatch(/^\/student\//);
-    expect(await paired(user.id)).toBe(1);
+  describe('the same email, and a login that names the same user', () => {
+    it('sign-in path: links with nothing to type, the address in any case', async () => {
+      const email = own();
+      const { jar, stateId } = await toLinkScreen({
+        email: email.toUpperCase(),
+        lti1p1UserId: 'hint',
+      });
+      const user = await toConfirm(jar, stateId, email);
+      expect((await screenOf(jar, stateId)).ask).toBeNull();
+      expect(String((await confirm(jar, stateId)).redirect)).toMatch(/^\/student\//);
+      expect(await paired(user.id)).toBe(1);
+    });
+
+    it('create path: the sign-up asks nothing, and the code links', async () => {
+      const email = own();
+      const { jar, stateId } = await toLinkScreen({ email });
+      expect(await name(jar, stateId, email)).toEqual({ confirmed: true });
+      // Another address on the same screen is asked about.
+      expect(await name(jar, stateId, own())).toEqual({ ask: { kind: 'email', text: email } });
+      expect((await signUpAs(jar, stateId, own())).status).toBe(403);
+      expect((await signUpAs(jar, stateId, email)).status).toBe(200);
+      const made = await db.user.findFirstOrThrow({ where: { email } });
+      h.track('users', made.id);
+      await linkByCode(jar, stateId, email);
+      expect(await paired(made.id)).toBe(1);
+    });
   });
 
-  describe.each(ASKED)('a login that %s', (_label, options) => {
-    it('sign-in path: the confirm links only once the name is typed', async () => {
-      const { jar, stateId } = await toLinkScreen(options);
-      const user = await toConfirm(jar, stateId);
+  /** The create path's last step: the code to `email`, which links. */
+  async function linkByCode(jar: Jar, stateId: string, email: string) {
+    await h.postJson(jar, '/lti/link/code/send', { state: stateId });
+    const code = await vi.waitFor(() => {
+      const sent = lastCodeTo(email);
+      if (!sent.code) throw new Error('no code yet');
+      return sent.code;
+    });
+    const opened = await json(
+      await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
+    );
+    expect(String(opened.redirect)).toMatch(/^\/student\//);
+  }
+
+  const ASKED: {
+    label: string;
+    options: (email: string) => LaunchOptions;
+    ask: (email: string) => { kind: string; text: string };
+    typed: string | ((email: string) => string);
+  }[] = [
+    {
+      label: 'another email, whatever the login names',
+      options: () => ({ legacyUserId: 'hint' }),
+      ask: () => ({ kind: 'email', text: EMAIL }),
+      typed: ' MAL.reed@lms.example ',
+    },
+    {
+      label: 'no email',
+      options: () => ({ omit: ['email'] }),
+      ask: () => ({ kind: 'name', text: NAME }),
+      typed: TYPED,
+    },
+    {
+      label: 'the same email under a login that names someone else',
+      options: email => ({ email, legacyUserId: 'someone-else' }),
+      ask: () => ({ kind: 'name', text: NAME }),
+      typed: TYPED,
+    },
+    {
+      label: 'the same email under a login one of whose two ids is someone else’s',
+      options: email => ({ email, lti1p1UserId: 'someone-else' }),
+      ask: () => ({ kind: 'name', text: NAME }),
+      typed: TYPED,
+    },
+    {
+      label: 'the same email and no LTI 1.1 id to compare',
+      options: email => ({ email, legacyUserId: null }),
+      ask: () => ({ kind: 'name', text: NAME }),
+      typed: TYPED,
+    },
+  ];
+
+  describe.each(ASKED)('$label', ({ options, ask, typed }) => {
+    it('sign-in path: the confirm links only once it is typed', async () => {
+      const email = own();
+      const { jar, stateId } = await toLinkScreen(options(email));
+      const user = await toConfirm(jar, stateId, email);
       expect(await screenOf(jar, stateId)).toMatchObject({
-        typeToLink: NAME,
+        ask: ask(email),
         lmsName: NAME,
-        lmsEmail: 'ada@lms.example',
         account: { name: 'Sara Lee' },
       });
-      // Both emails name the LMS identity.
+      // Both emails name the LMS user.
       expect(lastCodeTo(user.email).html).toContain(`“${NAME}”`);
-
-      for (const typed of [undefined, '', 'Sara Lee', 'Zoë', 'ada@lms.example']) {
-        expect(await confirm(jar, stateId, typed)).toMatchObject({
+      for (const wrong of [undefined, '', 'Sara Lee', email, 'yes']) {
+        expect(await confirm(jar, stateId, wrong)).toMatchObject({
           refused: 'wrong_name',
           final: false,
         });
       }
       expect(await paired(user.id)).toBe(0);
       expect(await db.classroomMembership.count({ where: { user_id: user.id } })).toBe(0);
-
-      expect(String((await confirm(jar, stateId, TYPED)).redirect)).toMatch(/^\/student\//);
+      expect(String((await confirm(jar, stateId, String(typed))).redirect)).toMatch(/^\/student\//);
       expect(await paired(user.id)).toBe(1);
       expect(lastCodeTo(user.email).html).toContain(`the LMS login of “${NAME}”`);
     });
 
-    it('create path: no account is made, finished or linked before the name is typed', async () => {
-      const { jar, stateId } = await toLinkScreen(options);
-      const email = `new-${randomUUID()}@example.test`;
-      const signUp = (address = email) =>
-        h.postJson(jar, '/sign-up/email', {
-          name: 'New Person',
-          email: address,
-          password: PASSWORD,
-          callbackURL: `/lti/link?state=${stateId}`,
-        });
-      const name = async (lmsName: string) =>
-        json(await h.postJson(jar, '/lti/link/name', { state: stateId, email, lmsName }));
-
-      expect((await signUp()).status).toBe(403);
-      expect(await name('New Person')).toMatchObject({ refused: 'wrong_name', final: false });
-      expect((await signUp()).status).toBe(403);
+    it('create path: no account is made before it is typed, for the address it was typed beside', async () => {
+      const email = own();
+      const { jar, stateId } = await toLinkScreen(options(email));
+      expect((await signUpAs(jar, stateId, email)).status).toBe(403);
+      expect(await name(jar, stateId, email)).toEqual({ ask: ask(email) });
+      expect(await name(jar, stateId, email, 'New Person')).toMatchObject({
+        refused: 'wrong_name',
+        final: false,
+      });
+      expect((await signUpAs(jar, stateId, email)).status).toBe(403);
       expect(await db.user.count({ where: { email } })).toBe(0);
-      // Later steps on their own make nothing either.
-      expect(
-        await json(await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code: '1' }))
-      ).toMatchObject({ refused: 'not_signed_in' });
-    });
 
-    it('create path: the typed name holds for the address it was typed beside, and links', async () => {
-      const { jar, stateId } = await toLinkScreen(options);
-      const email = `new-${randomUUID()}@example.test`;
-      const signUp = (address: string) =>
-        h.postJson(jar, '/sign-up/email', {
-          name: 'New Person',
-          email: address,
-          password: PASSWORD,
-          callbackURL: `/lti/link?state=${stateId}`,
-        });
-      expect(
-        await json(
-          await h.postJson(jar, '/lti/link/name', { state: stateId, email, lmsName: TYPED })
-        )
-      ).toEqual({ confirmed: true });
-      expect((await signUp(`other-${email}`)).status).toBe(403);
-      expect((await signUp(email)).status).toBe(200);
+      expect(await name(jar, stateId, email, String(typed))).toEqual({ confirmed: true });
+      expect((await signUpAs(jar, stateId, `other-${email}`)).status).toBe(403);
+      expect((await signUpAs(jar, stateId, email)).status).toBe(200);
       const made = await db.user.findFirstOrThrow({ where: { email } });
       h.track('users', made.id);
-      await h.postJson(jar, '/lti/link/code/send', { state: stateId });
-      const code = await vi.waitFor(() => {
-        const sent = lastCodeTo(email);
-        if (!sent.code) throw new Error('no code yet');
-        return sent.code;
-      });
-      const opened = await json(
-        await h.postJson(jar, '/lti/link/code/verify', { state: stateId, code })
-      );
-      expect(String(opened.redirect)).toMatch(/^\/student\//);
+      await linkByCode(jar, stateId, email);
       expect(await paired(made.id)).toBe(1);
     });
   });
 
-  it('a name typed on one link state answers no other', async () => {
-    const one = await toLinkScreen({ legacyUserId: 'someone-else' });
-    const two = await toLinkScreen({ legacyUserId: 'someone-else' });
-    const email = `new-${randomUUID()}@example.test`;
-    // The second state, named from the first one's browser.
-    expect(
-      await json(
-        await h.postJson(one.jar, '/lti/link/name', { state: two.stateId, email, lmsName: TYPED })
-      )
-    ).toMatchObject({ refused: 'expired' });
-    await h.postJson(one.jar, '/lti/link/name', { state: one.stateId, email, lmsName: TYPED });
-    const signUp = await h.postJson(two.jar, '/sign-up/email', {
-      name: 'New Person',
-      email,
-      password: PASSWORD,
-      callbackURL: `/lti/link?state=${two.stateId}`,
-    });
-    expect(signUp.status).toBe(403);
-  });
-
-  it('with no name, the email is asked for; a name of given and family names counts', async () => {
-    const { jar, stateId } = await toLinkScreen({ legacyUserId: null, omit: ['name'] });
-    expect(await screenOf(jar, stateId)).toMatchObject({
-      typeToLink: 'ada@lms.example',
-      lmsName: null,
-    });
-    await toConfirm(jar, stateId);
-    expect(await confirm(jar, stateId, 'ada')).toMatchObject({ refused: 'wrong_name' });
-    expect(String((await confirm(jar, stateId, ' ADA@lms.example ')).redirect)).toMatch(
-      /^\/student\//
-    );
+  it('an answer on one link state counts on no other', async () => {
+    const one = await toLinkScreen();
+    const two = await toLinkScreen();
+    const email = own();
+    // The second state, answered from the first one's browser.
+    expect(await name(one.jar, two.stateId, email, EMAIL)).toMatchObject({ refused: 'expired' });
+    expect(await name(one.jar, one.stateId, email, EMAIL)).toEqual({ confirmed: true });
+    expect((await signUpAs(two.jar, two.stateId, email)).status).toBe(403);
   });
 
   it('an LMS user with neither a name nor an email gets the notice, and no link state', async () => {
@@ -283,12 +317,12 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
     }
   });
 
-  it('in the LMS frame: the question goes with the launch to its new tab', async () => {
+  it('in the LMS frame: what the login named goes with the launch to its new tab', async () => {
     const FRAMED = { 'sec-fetch-dest': 'iframe' };
     const SAME = { origin: WEBAPP, 'sec-fetch-site': 'same-origin' };
-    for (const [legacyUserId, asks] of [
-      ['someone-else', true],
-      ['hint', false],
+    for (const [legacyUserId, loginMatches] of [
+      ['someone-else', false],
+      ['hint', true],
     ] as const) {
       const { sub } = await learner();
       const frame = new Jar();
@@ -340,7 +374,7 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
       const next = /href="([^"]+)"/.exec(await resumed.text())![1]!.replaceAll('&#38;', '&');
       const screen = await h.follow(tab, next);
       expect(where(screen)).toMatch(/^\/lti\/link\?state=/);
-      expect((await screenOf(tab, stateOf(where(screen)))).typeToLink).toBe(asks ? NAME : null);
+      expect(await loginOf(tab, stateOf(where(screen)))).toBe(loginMatches);
     }
   });
 
@@ -374,7 +408,7 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
     expect(where(response)).toBe('/lti/notice?reason=expired');
   });
 
-  it('“This isn’t my account” on the Join screen leads to a link that still asks', async () => {
+  it('“This isn’t my account” on the Join screen keeps what the login named', async () => {
     const { sub, key } = await learner();
     const user = await account();
     await db.account.create({
@@ -386,7 +420,7 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
     const answer = await json(
       await h.postJson(jar, '/lti/join', { state: stateOf(where(screen)), choice: 'not_mine' })
     );
-    expect((await screenOf(jar, stateOf(String(answer.redirect)))).typeToLink).toBe(NAME);
+    expect(await loginOf(jar, stateOf(String(answer.redirect)))).toBe(false);
   });
 
   it('a linked learner and a staff launch are never asked', async () => {

@@ -584,7 +584,7 @@ async function linkRequest(ctx: Ctx, stateId: string) {
  * A link endpoint's refusal: its code and message, and `final`. A wrong code
  * is not final: the link stays, and the screen asks again (a code checked
  * counts toward the limits that end it, `too_many_tries`). Nor is a wrong
- * name (the LMS identity, which the screen shows). Every other
+ * name (the LMS login's email or name, which the screen shows). Every other
  * refusal leaves nothing to retry on that screen and ends the link: the
  * state, its link sessions and its cookie (the learner opens the class from
  * Canvas again). A request naming a state its cookie doesn't hold ends
@@ -1016,7 +1016,8 @@ export const lti = () =>
           body: z.object({
             state: z.string().max(100),
             email: z.string().max(320),
-            lmsName: z.string().max(400),
+            // The answer, once the link asked (`linkAskFor`).
+            typed: z.string().max(400).optional(),
           }),
         },
         async ctx => {
@@ -1028,10 +1029,10 @@ export const lti = () =>
           const result = await ltiLink.confirmIdentity({
             ...link,
             address: ctx.body.email,
-            lmsName: ctx.body.lmsName,
+            typed: ctx.body.typed,
           });
           if ('refused' in result) return linkRefused(ctx, result.refused, link);
-          return ctx.json({ confirmed: true as const });
+          return ctx.json(result);
         }
       ),
 
@@ -1098,8 +1099,8 @@ export const lti = () =>
         LTI_LINK_CONFIRM_PATH,
         {
           method: 'POST',
-          // `lmsName`: the LMS identity typed, when the link asks (`linkAsks`).
-          body: linkBody.extend({ lmsName: z.string().max(400).optional() }),
+          // `typed`: the LMS login's email or name, when the link asks (`linkAskFor`).
+          body: linkBody.extend({ typed: z.string().max(400).optional() }),
         },
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
@@ -1112,7 +1113,7 @@ export const lti = () =>
           const opened = await ltiLink.confirmLink({
             ...link,
             userId: link.userId,
-            lmsName: ctx.body.lmsName,
+            typed: ctx.body.typed,
             token,
             ip: ctx.headers ? clientIp(ctx.headers) : null,
             userAgent: ctx.headers?.get('user-agent') ?? null,

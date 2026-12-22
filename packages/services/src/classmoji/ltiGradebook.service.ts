@@ -1371,9 +1371,8 @@ export type MatchChange =
  * check of the change, when the row names the caller (the student staff's
  * match names, the one it proposes, any of a conflict's candidates) or the
  * change picks them, whatever other role they hold. A row that names no one
- * is anyone's on the teaching team to match. A key a removal blocked for the
- * student the row named is freed when the row names them no more
- * (`freeUnmatchedKeyInTx`). The audit row
+ * is anyone's on the teaching team to match. A key a removal blocked for a
+ * student no row here names for it any more is freed (`freeUnmatchedKeyInTx`). The audit row
  * names the student after, else before. The row's column targets follow at
  * once (made, and queued, or deleted); the scores already sent stay in the
  * LMS. Audited for `actor` (`LTI_ROSTER` UPDATE on the student, ids only, and
@@ -1509,10 +1508,12 @@ export async function matchRosterMember(
             confirmed_at: null,
           },
     });
-    const freed =
-      before && before !== userId
-        ? await freeUnmatchedKeyInTx(tx, { classroomId, userId: before, userKey: row.user_key })
-        : 0;
+    const freed = await freeUnmatchedKeyInTx(tx, {
+      classroomId,
+      userKey: row.user_key,
+      before,
+      now: userId,
+    });
     const targets = await syncColumnTargets(tx, row.course_link_id);
     return {
       changed: true as const,

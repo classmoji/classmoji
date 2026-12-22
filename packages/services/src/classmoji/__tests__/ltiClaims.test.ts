@@ -8,15 +8,16 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
+  askAnswered,
   CANVAS_MASQUERADING_UNEXPANDED,
   CLAIM,
   LAUNCH_CLAIMS_MAX_AGE_MS,
   courseKeyFor,
   launchClaimsFresh,
   launchDisplayName,
+  linkAskFor,
   lmsIdentity,
   loginNamesUser,
-  typedIdentityMatches,
   isLearnerLaunch,
   isPrincipalInstructor,
   productFamilyMatches,
@@ -523,32 +524,56 @@ describe('whose LMS login a launch is', () => {
     expect(named(null)).toBeNull();
   });
 
-  it('takes the name in any case, accents, spacing and punctuation, and nothing less', () => {
-    const zoe = named('Zoë  O’Brien-Lee', 'zoe@x.edu')!;
-    for (const typed of ['Zoë O’Brien-Lee', "zoe o'brien lee", ' ZOE OBRIENLEE ']) {
-      expect(typedIdentityMatches(zoe, typed)).toBe(true);
+  it('asks for the email when it is another address, and nothing for the same one', () => {
+    const claims = (over: Record<string, unknown> = {}) => ({
+      shownName: 'Mal Reed',
+      email: 'Mal@school.edu',
+      loginMatches: true,
+      ...over,
+    });
+    expect(linkAskFor(claims(), 'mal@school.edu')).toBeNull();
+    expect(linkAskFor(claims(), 'sara@school.edu')).toEqual({
+      kind: 'email',
+      text: 'Mal@school.edu',
+    });
+    // The login makes no difference to another address.
+    expect(linkAskFor(claims({ loginMatches: false }), 'sara@school.edu')?.kind).toBe('email');
+    // The same address under a login that names someone else, or no address: the name.
+    const name = { kind: 'name', text: 'Mal Reed' };
+    expect(linkAskFor(claims({ loginMatches: false }), 'mal@school.edu')).toEqual(name);
+    expect(linkAskFor(claims({ email: null }), 'mal@school.edu')).toEqual(name);
+    expect(linkAskFor(claims({ loginMatches: false, shownName: null }), 'mal@school.edu')).toEqual({
+      kind: 'email',
+      text: 'Mal@school.edu',
+    });
+    // An address that only looks the same is not it: shown without its hidden characters.
+    expect(linkAskFor(claims({ email: 'mal\u202E@school.edu' }), 'mal@school.edu')).toEqual(name);
+  });
+
+  it('takes an email in any case and nothing less', () => {
+    const ask = { kind: 'email', text: 'Mal.Reed@school.edu' } as const;
+    for (const typed of ['mal.reed@school.edu', ' MAL.REED@SCHOOL.EDU ']) {
+      expect(askAnswered(ask, typed)).toBe(true);
     }
-    for (const typed of [
-      '',
-      '  ',
-      'Zoë',
-      'Zoe O Brien Leee',
-      'zoe@x.edu',
-      null,
-      7,
-      'z'.repeat(401),
-    ]) {
-      expect(typedIdentityMatches(zoe, typed)).toBe(false);
+    for (const typed of ['malreed@school.edu', 'mal.reed', 'Mal Reed', '', undefined]) {
+      expect(askAnswered(ask, typed)).toBe(false);
+    }
+  });
+
+  it('takes a name in any case, accents, spacing and punctuation, and nothing less', () => {
+    const takes = (text: string, typed: unknown) => askAnswered({ kind: 'name', text }, typed);
+    for (const typed of ['Zoë O’Brien-Lee', "zoe o'brien lee", ' ZOE OBRIENLEE ']) {
+      expect(takes('Zoë O’Brien-Lee', typed)).toBe(true);
+    }
+    for (const typed of ['', '  ', 'Zoë', 'Zoe O Brien Leee', null, 7, 'z'.repeat(401)]) {
+      expect(takes('Zoë O’Brien-Lee', typed)).toBe(false);
     }
     // A name with no Latin letter, and one with no letter at all.
-    expect(typedIdentityMatches(named('李 小龙')!, '李小龙')).toBe(true);
-    expect(typedIdentityMatches(named('李 小龙')!, '李')).toBe(false);
-    expect(typedIdentityMatches(named('👩\u200D💻')!, '...')).toBe(false);
-    expect(typedIdentityMatches(named('👩\u200D💻')!, '👩\u200D💻')).toBe(true);
+    expect(takes('李 小龙', '李小龙')).toBe(true);
+    expect(takes('李 小龙', '李')).toBe(false);
+    expect(takes('👩\u200D💻', '...')).toBe(false);
+    expect(takes('👩\u200D💻', '👩\u200D💻')).toBe(true);
     // A name shown cut is typed as shown.
-    const long = launchDisplayName({ name: 'n'.repeat(200) })!;
-    expect(typedIdentityMatches(named(long)!, 'n'.repeat(79))).toBe(true);
-    expect(typedIdentityMatches(named(null, 'ada@x.edu')!, ' ADA@x.edu')).toBe(true);
-    expect(typedIdentityMatches(named(null, 'a.da@x.edu')!, 'ada@x.edu')).toBe(false);
+    expect(takes(launchDisplayName({ name: 'n'.repeat(200) })!, 'n'.repeat(79))).toBe(true);
   });
 });

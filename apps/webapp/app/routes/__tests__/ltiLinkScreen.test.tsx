@@ -18,8 +18,8 @@
  *   - the create path: sign-up → send → one verify that answers where to go;
  *     "Use a different address" shows the sign-up form again, and "I already
  *     have an account" the sign-in options;
- *   - whose LMS login it is, when the loader says to ask: both accounts and
- *     the name to type on "Link these accounts?", posted with the confirm on
+ *   - whose LMS login it is, when the server says to ask: both accounts and
+ *     the email to type on "Link these accounts?", posted with the confirm on
  *     the sign-in path and before the sign-up on the create path; nothing of
  *     it when there is nothing to ask.
  * Join screen: each choice posts once and follows the answer's path.
@@ -97,7 +97,7 @@ const linkData = (over: Record<string, unknown> = {}) => ({
   classroomName: 'Web Dev',
   lmsName: 'Ada Lovelace',
   lmsEmail: 'ada@school.edu',
-  typeToLink: null,
+  ask: null,
   signedIn: true,
   account: {
     masked: 'ada-gh',
@@ -392,9 +392,11 @@ describe('link screen', () => {
     await type(container.querySelector<HTMLInputElement>('#link-new-email')!, 'ada@example.com');
     await type(container.querySelector<HTMLInputElement>('#link-new-password')!, 'pw-12345678');
 
+    fetchMock.mockReturnValueOnce(answer({ confirmed: true }));
     fetchMock.mockReturnValueOnce(answer({ message: 'Password too short' }, 400));
     await click(button('Create account'));
-    expect(posted(0)).toEqual({
+    expect(posted(0).path).toBe('/api/auth/lti/link/name');
+    expect(posted(1)).toEqual({
       path: '/api/auth/sign-up/email',
       body: {
         name: 'Ada',
@@ -406,6 +408,7 @@ describe('link screen', () => {
     expect(container.querySelector('[role=alert]')?.textContent).toBe('Password too short');
     expect(mocks.revalidate).not.toHaveBeenCalled();
 
+    fetchMock.mockReturnValueOnce(answer({ confirmed: true }));
     fetchMock.mockReturnValueOnce(answer({ token: null }));
     await click(button('Create account'));
     expect(mocks.revalidate).toHaveBeenCalledTimes(1);
@@ -561,14 +564,15 @@ describe('link screen', () => {
 
   describe('when the link asks whose LMS login it is', () => {
     const asks = {
-      typeToLink: 'Mallory Reed',
+      ask: { kind: 'email', text: 'mal@school.edu' },
       lmsName: 'Mallory Reed',
       lmsEmail: 'mal@school.edu',
     };
-    const typed = () => container.querySelector<HTMLInputElement>('#link-lms-name');
+    const typed = () => container.querySelector<HTMLInputElement>('#link-lms-typed');
 
     it('sign-in path: the confirm shows both accounts, and posts the name typed', async () => {
-      mocks.loaderData = linkData({ ...asks, codeSent: true });
+      // What is asked is known only once the code was checked.
+      mocks.loaderData = linkData({ ...asks, ask: null, codeSent: true });
       await render(LinkScreen);
       expect(typed()).toBeNull();
       await type(container.querySelector<HTMLInputElement>('#link-code')!, '12345678');
@@ -586,17 +590,14 @@ describe('link screen', () => {
 
       expect(container.querySelector('h1')?.textContent).toBe('Link these accounts?');
       expect(container.querySelector('[role=note]')?.textContent).toBe(
-        'This Canvas login belongs to Mallory Reed'
+        'This Canvas login belongs to Mallory Reed (mal@school.edu). If that isn’t you, stop here and open the class from your own Canvas.'
       );
       expect([...container.querySelectorAll('dl > div')].map(row => row.textContent)).toEqual([
         'CanvasMallory Reed, mal@school.edu',
         'Your Classmoji accountSara Lee, a***@example.com',
       ]);
-      expect(container.querySelector('label[for=link-lms-name]')?.textContent).toBe(
-        'Type Mallory Reed to link them.'
-      );
-      expect(container.textContent).toContain(
-        'If this isn’t you, stop here and open the class from your own Canvas.'
+      expect(container.querySelector('label[for=link-lms-typed]')?.textContent).toBe(
+        'Type mal@school.edu to link them.'
       );
       expect(button('Link and open the class').disabled).toBe(true);
 
@@ -607,28 +608,34 @@ describe('link screen', () => {
       await click(button('Link and open the class'));
       expect(posted(1)).toEqual({
         path: '/api/auth/lti/link/confirm',
-        body: { state: STATE, lmsName: 'Sara Lee' },
+        body: { state: STATE, typed: 'Sara Lee' },
       });
       expect(container.querySelector('[role=alert]')?.textContent).toBe("That doesn't match.");
       expect(typed()!.value).toBe('Sara Lee');
 
-      await type(typed()!, 'mallory reed');
+      expect(typed()!.inputMode).toBe('email');
+      await type(typed()!, 'mal@school.edu');
       fetchMock.mockReturnValueOnce(answer({ redirect: '/student/web-dev' }));
       await click(button('Link and open the class'));
-      expect(posted(2).body).toEqual({ state: STATE, lmsName: 'mallory reed' });
+      expect(posted(2).body).toEqual({ state: STATE, typed: 'mal@school.edu' });
       expect(assign).toHaveBeenCalledWith('/student/web-dev');
     });
 
     it('create path: the name first, then the sign-up; a refused name signs up no one', async () => {
-      mocks.loaderData = linkData({ ...asks, signedIn: false, account: null });
+      mocks.loaderData = linkData({ ...asks, ask: null, signedIn: false, account: null });
       await render(LinkScreen);
       await click(button('Create a Classmoji account'));
       await type(container.querySelector<HTMLInputElement>('#link-name')!, 'Sara Lee');
       await type(container.querySelector<HTMLInputElement>('#link-new-email')!, 'sara@example.com');
       await type(container.querySelector<HTMLInputElement>('#link-new-password')!, 'pw-12345678');
+      fetchMock.mockReturnValueOnce(answer({ ask: asks.ask }));
       await click(button('Create account'));
-      // Nothing posted yet: both accounts, as just entered.
-      expect(fetchMock).not.toHaveBeenCalled();
+      expect(posted(0)).toEqual({
+        path: '/api/auth/lti/link/name',
+        body: { state: STATE, email: 'sara@example.com' },
+      });
+      // Nothing signed up yet: both accounts, as just entered.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
       expect([...container.querySelectorAll('dl > div')].map(row => row.textContent)).toEqual([
         'CanvasMallory Reed, mal@school.edu',
         'Your Classmoji accountSara Lee, sara@example.com',
@@ -639,25 +646,25 @@ describe('link screen', () => {
         answer({ refused: 'wrong_name', message: "That doesn't match.", final: false })
       );
       await click(button('Create account'));
-      expect(posted(0)).toEqual({
+      expect(posted(1)).toEqual({
         path: '/api/auth/lti/link/name',
-        body: { state: STATE, email: 'sara@example.com', lmsName: 'Sara Lee' },
+        body: { state: STATE, email: 'sara@example.com', typed: 'Sara Lee' },
       });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
 
-      await type(typed()!, 'Mallory Reed');
+      await type(typed()!, 'mal@school.edu');
       fetchMock.mockReturnValueOnce(answer({ confirmed: true }));
       fetchMock.mockReturnValueOnce(answer({ token: null }));
       await click(button('Create account'));
-      expect(posted(1).path).toBe('/api/auth/lti/link/name');
-      expect(posted(2).path).toBe('/api/auth/sign-up/email');
-      expect(mocks.revalidate).toHaveBeenCalledTimes(1);
+      expect(posted(2).path).toBe('/api/auth/lti/link/name');
+      expect(posted(3).path).toBe('/api/auth/sign-up/email');
+      expect(mocks.revalidate).toHaveBeenCalled();
     });
 
-    it('Cancel posts nothing', async () => {
+    it('“This isn’t me” posts nothing', async () => {
       mocks.loaderData = linkData({ ...asks, codeSent: true, verified: true });
       await render(LinkScreen);
-      await click(button('Cancel'));
+      await click(button('This isn’t me'));
       expect(fetchMock).not.toHaveBeenCalled();
       expect(container.textContent).toContain('Not linked');
     });

@@ -511,8 +511,28 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
     );
   }
 
+  /** The LMS email of each jar's last `launch`. */
+  const launchEmails = new WeakMap<Jar, string>();
+
+  /**
+   * `postJson` as a learner who types the LMS login's email whenever the link
+   * screen asks for it: with the confirm, and before a sign-up there. For the
+   * suites about everything else on that screen.
+   */
+  async function postJsonAnswering(jar: Jar, path: string, body: unknown) {
+    const typed = launchEmails.get(jar);
+    const sent = body as Record<string, unknown>;
+    if (typed && path === '/lti/link/confirm') return postJson(jar, path, { typed, ...sent });
+    if (typed && path === '/sign-up/email' && typeof sent.callbackURL === 'string') {
+      const state = new URL(sent.callbackURL, WEBAPP).searchParams.get('state');
+      if (state) await postJson(jar, '/lti/link/name', { state, email: sent.email, typed });
+    }
+    return postJson(jar, path, body);
+  }
+
   /** A whole launch; answers the last response (the launch's, or continue's redirect). */
   async function launch(jar: Jar, install: FakeInstall, o: LaunchOptions = {}) {
+    launchEmails.set(jar, o.email ?? 'ada@lms.example');
     const { state, nonce, location } = await login(jar, install);
     expect(location).not.toBeNull();
     const launched = await post(jar, state, await idToken(install, nonce, o));
@@ -598,6 +618,7 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
     post,
     follow,
     postJson,
+    postJsonAnswering,
     launch,
     signIn,
     epoch,

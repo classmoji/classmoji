@@ -21,9 +21,9 @@ import type { Route } from './+types/route';
  *    Its email box is filled with the launch's LMS address on the first
  *    signed-out load only. A LOCKED or archived class offers sign-in only.
  *
- * When the launch's own login does not name the LMS user it opened as
- * (`typeToLink`), "Link these accounts?" shows both accounts and asks the
- * learner to type the LMS user's name before anything is linked: at the
+ * Unless the LMS login's email is the Classmoji account's own (`ask`,
+ * `linkAskFor`), "Link these accounts?" shows both accounts and asks the
+ * learner to type that email (or name) before anything is linked: at the
  * confirm of the sign-in path, and before the sign-up of the create path. The
  * endpoints check what was typed.
  *
@@ -66,7 +66,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     classroomName: view.classroomName,
     lmsName: view.lmsName,
     lmsEmail: view.lmsEmail,
-    typeToLink: view.typeToLink,
+    ask: view.ask,
     signedIn: link.userId !== null,
     account: view.account,
     refusalMessage: view.refusal ? ltiLink.LINK_REFUSAL_MESSAGES[view.refusal] : null,
@@ -85,6 +85,13 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
         ? (linkCallbackMessage(url.searchParams.get('error')) ?? SIGN_IN_FAILED)
         : null,
   };
+};
+
+/** What the link step asks to type (`linkAskFor`). */
+type Ask = { kind: 'email' | 'name'; text: string };
+const isAsk = (value: unknown): value is Ask => {
+  const ask = value as Partial<Ask> | null | undefined;
+  return (ask?.kind === 'email' || ask?.kind === 'name') && typeof ask.text === 'string';
 };
 
 export type LinkStep =
@@ -189,10 +196,10 @@ const LtiLink = () => {
   const [newEmail, setNewEmail] = useState(data.prefillEmail ?? '');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
-  // What the learner typed for the LMS user's name, when the link asks.
-  const [typedName, setTypedName] = useState('');
-  // The create form is filled in, and the link asks before the sign-up.
-  const [naming, setNaming] = useState(false);
+  // What the learner typed for the LMS login's email or name, when the link asks.
+  const [typed, setTyped] = useState('');
+  // The create form is filled in, and linking its address asks this before the sign-up.
+  const [createAsk, setCreateAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(data.signInError);
   const [notice, setNotice] = useState<string | null>(null);
@@ -234,7 +241,8 @@ const LtiLink = () => {
     const message = typeof body.message === 'string' ? body.message : FAILED;
     if (body.final === false) {
       setError(message);
-      if (body.refused !== 'wrong_name') setCode('');
+      if (body.refused === 'wrong_name') void revalidator.revalidate();
+      else setCode('');
       return;
     }
     setEnded({ message, freshStart: !NO_FRESH_START.has(String(body.refused)) });
@@ -273,8 +281,8 @@ const LtiLink = () => {
       password,
       callbackURL,
     });
-    setNaming(false);
-    setTypedName('');
+    setCreateAsk(null);
+    setTyped('');
     if (!ok) {
       setError(messageOf(body, FAILED));
       return;
@@ -289,26 +297,23 @@ const LtiLink = () => {
 
   const signUp = (e: FormEvent) => {
     e.preventDefault();
-    if (data.typeToLink) {
-      setError(null);
-      setNaming(true);
-      return;
-    }
-    void run(createAccount);
+    void run(() => askThenCreate());
   };
 
-  /** The create path's typed name: checked first, then the sign-up runs. */
-  const nameThenCreate = (e: FormEvent) => {
-    e.preventDefault();
-    void run(async () => {
-      const { ok, body } = await post('/api/auth/lti/link/name', {
-        state: data.stateId,
-        email: newEmail,
-        lmsName: typedName,
-      });
-      if (ok && body.confirmed === true) return createAccount();
-      refused(body as Refusal);
+  /** Whether linking the new address asks anything, or `answer` answers it; then the sign-up. */
+  const askThenCreate = async (answer?: string) => {
+    const { ok, body } = await post('/api/auth/lti/link/name', {
+      state: data.stateId,
+      email: newEmail,
+      ...(answer === undefined ? {} : { typed: answer }),
     });
+    if (ok && body.confirmed === true) return createAccount();
+    if (ok && isAsk(body.ask)) {
+      setTyped('');
+      setCreateAsk(body.ask);
+      return;
+    }
+    refused(body as Refusal);
   };
 
   const sendCode = () =>
@@ -337,8 +342,8 @@ const LtiLink = () => {
         return;
       }
       if (ok && body.verified === true) {
-        // The next step names the account, which the loader gives only now.
-        if (data.typeToLink) await revalidator.revalidate();
+        // What the next step asks, and the account's name, the loader gives only now.
+        await revalidator.revalidate();
         setLocal(l => ({ ...l, verified: true }));
         return;
       }
@@ -350,7 +355,7 @@ const LtiLink = () => {
     run(async () => {
       const { ok, body } = await post('/api/auth/lti/link/confirm', {
         state: data.stateId,
-        ...(data.typeToLink ? { lmsName: typedName } : {}),
+        ...(data.ask ? { typed } : {}),
       });
       if (ok && isSitePath(body.redirect)) {
         leave(body.redirect);
@@ -365,8 +370,8 @@ const LtiLink = () => {
     setCode('');
     setSentAddress(null);
     setForm('create');
-    setNaming(false);
-    setTypedName('');
+    setCreateAsk(null);
+    setTyped('');
     setLocal({ ...NO_PROGRESS, newAddress: true });
   };
 
@@ -593,15 +598,18 @@ const LtiLink = () => {
 
   /**
    * "Link these accounts?" when the link asks whose LMS login it is: both
-   * accounts, and the LMS user's name to type. `mine` is the Classmoji side.
+   * accounts, and the LMS login's email or name to type. `mine` is the
+   * Classmoji side.
    */
-  const nameStep = ({
+  const askStep = ({
+    ask,
     mine,
     note,
     submitLabel,
     busyLabel,
     onSubmit,
   }: {
+    ask: Ask;
     mine: { name: string | null; address: string };
     note: ReactNode;
     submitLabel: string;
@@ -623,11 +631,18 @@ const LtiLink = () => {
         {heading('Link these accounts?')}
         {lead(<>For {classroom}.</>)}
         <div
+          id="link-lms-warning"
           role="note"
           className="mt-5 rounded-lg border border-amber-bord bg-amber-bg px-3.5 py-2.5 text-sm text-amber-ink"
         >
           This Canvas login belongs to{' '}
-          <bdi className="break-words font-semibold">{data.typeToLink}</bdi>
+          <span className="break-words font-semibold">
+            {data.lmsName && <bdi>{data.lmsName}</bdi>}
+            {data.lmsName && data.lmsEmail && ' ('}
+            {data.lmsEmail && <bdi>{data.lmsEmail}</bdi>}
+            {data.lmsName && data.lmsEmail && ')'}
+          </span>
+          . If that isn&rsquo;t you, stop here and open the class from your own Canvas.
         </div>
         <dl className="mt-4 space-y-3 rounded-lg px-4 py-3 text-sm ring-1 ring-line">
           {row('Canvas', data.lmsName, data.lmsEmail)}
@@ -636,30 +651,29 @@ const LtiLink = () => {
         {note && <p className="mt-4 text-sm text-ink-2">{note}</p>}
         {messages}
         <form onSubmit={onSubmit} className="mt-5 flex flex-col gap-2">
-          <label htmlFor="link-lms-name" className="text-sm text-ink-1">
-            Type <bdi className="break-words font-semibold text-ink-0">{data.typeToLink}</bdi> to
-            link them.
+          <label htmlFor="link-lms-typed" className="text-sm text-ink-1">
+            Type <bdi className="break-words font-semibold text-ink-0">{ask.text}</bdi> to link
+            them.
           </label>
-          <p id="link-lms-stop" className="text-sm font-medium text-amber-ink">
-            If this isn&rsquo;t you, stop here and open the class from your own Canvas.
-          </p>
           <input
-            id="link-lms-name"
-            aria-describedby="link-lms-stop"
+            id="link-lms-typed"
+            aria-describedby="link-lms-warning"
+            type="text"
+            inputMode={ask.kind === 'email' ? 'email' : 'text'}
             className={fieldClass}
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
             maxLength={400}
-            value={typedName}
-            onChange={e => setTypedName(e.target.value)}
+            value={typed}
+            onChange={e => setTyped(e.target.value)}
             required
           />
           <Button
             type="submit"
             variant="primary"
             className="mt-2 w-full justify-center"
-            disabled={locked || !typedName.trim()}
+            disabled={locked || !typed.trim()}
           >
             {locked ? busyLabel : submitLabel}
           </Button>
@@ -668,7 +682,7 @@ const LtiLink = () => {
             onClick={() => setCancelled(true)}
             disabled={locked}
           >
-            Cancel
+            This isn&rsquo;t me
           </Button>
         </form>
       </>
@@ -702,14 +716,18 @@ const LtiLink = () => {
     !data.signedIn &&
     data.createOffered &&
     form === 'create' &&
-    naming
+    createAsk
   ) {
-    body = nameStep({
+    body = askStep({
+      ask: createAsk,
       mine: { name: name.trim() || null, address: newEmail },
       note: NEW_ACCOUNT_STAFF_SEE,
       submitLabel: 'Create account',
       busyLabel: 'Creating…',
-      onSubmit: nameThenCreate,
+      onSubmit: e => {
+        e.preventDefault();
+        void run(() => askThenCreate(typed));
+      },
     });
   } else if (step === 'sign_in' && !data.signedIn && data.createOffered && form === 'create') {
     body = (
@@ -839,8 +857,9 @@ const LtiLink = () => {
         </div>
       </>
     );
-  } else if (data.typeToLink) {
-    body = nameStep({
+  } else if (data.ask) {
+    body = askStep({
+      ask: data.ask,
       mine: { name: data.account?.name ?? null, address: data.account?.maskedAddress ?? '' },
       note: !data.member && data.account ? `Its staff will see ${data.account.staffSee}.` : null,
       submitLabel: 'Link and open the class',
