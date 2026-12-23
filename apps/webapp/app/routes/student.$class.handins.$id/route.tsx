@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, redirect, useFetcher } from 'react-router';
 import { Input } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconDownload, IconFile, IconX } from '@tabler/icons-react';
+import { IconChevronLeft, IconDownload, IconFile, IconUpload, IconX } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
 import {
@@ -254,7 +254,6 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
     if (fetcher.state === 'idle' && fetcher.data?.ok) {
       setPicked([]);
       uploaded.current.clear();
-      if (fileInput.current) fileInput.current.value = '';
     }
   }, [fetcher.state, fetcher.data]);
   useEffect(() => {
@@ -403,15 +402,48 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
             <div className="text-xs text-ink-3">{REFUSALS.storage_not_configured}</div>
           )}
           {canSubmit && filesAvailable && (
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-2">
+              {picked.length > 0 && (
+                <ul className="flex flex-col gap-1.5">
+                  {picked.map((f, index) => (
+                    <li key={`${f.name}-${index}`} className="flex items-center gap-2 text-sm">
+                      <IconFile size={15} className="text-ink-3" />
+                      <span className="text-ink-1">{f.name}</span>
+                      <span className="text-ink-3">{formatBytes(f.size)}</span>
+                      <button
+                        type="button"
+                        className="text-ink-3 hover:text-ink-1"
+                        disabled={busy}
+                        onClick={() => setPicked(p => p.filter((_, i) => i !== index))}
+                        aria-label={`Remove ${f.name}`}
+                      >
+                        <IconX size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
               <input
                 ref={fileInput}
                 type="file"
                 multiple
-                disabled={busy}
-                className="text-sm text-ink-2"
-                onChange={e => setPicked(Array.from(e.target.files ?? []))}
+                className="hidden"
+                onChange={e => {
+                  const chosen = Array.from(e.target.files ?? []);
+                  // Added to those already chosen; the input is cleared so the
+                  // same file can be chosen again after it is removed.
+                  setPicked(p => [...p, ...chosen]);
+                  e.target.value = '';
+                }}
               />
+              <button
+                type="button"
+                className="btn w-fit inline-flex items-center gap-1.5"
+                disabled={busy}
+                onClick={() => fileInput.current?.click()}
+              >
+                <IconUpload size={15} /> {picked.length > 0 ? 'Add files' : 'Choose files'}
+              </button>
               <span className="text-xs text-ink-3">
                 Up to {HANDIN_MAX_FILES} files, {HANDIN_FILE_MAX_BYTES / MB} MB each and{' '}
                 {HANDIN_SUBMISSION_MAX_BYTES / MB} MB in all. For a project, zip its folder and
