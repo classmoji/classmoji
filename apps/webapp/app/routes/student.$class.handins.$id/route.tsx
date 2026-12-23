@@ -3,6 +3,7 @@ import { Link, redirect, useFetcher } from 'react-router';
 import { Input } from 'antd';
 import dayjs from 'dayjs';
 import {
+  IconAlertTriangle,
   IconChevronLeft,
   IconCircleCheck,
   IconDownload,
@@ -481,29 +482,60 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
             <div className="flex flex-col gap-2">
               {picked.length > 0 && (
                 <ul className="flex flex-col gap-2">
-                  {picked.map((f, index) => (
-                    <li
-                      key={`${f.name}-${index}`}
-                      className="flex items-center gap-3 rounded-lg ring-1 ring-line px-3 py-2 text-sm"
-                    >
-                      <FileTypeIcon name={f.name} />
-                      <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
-                        {f.name}
-                      </span>
-                      <span className="text-xs text-ink-3 shrink-0">{formatBytes(f.size)}</span>
-                      <span className="text-xs text-amber-ink shrink-0">Not submitted yet</span>
-                      <button
-                        type="button"
-                        className="text-ink-3 hover:text-ink-1 shrink-0"
-                        disabled={busy}
-                        onClick={() => setPicked(p => p.filter((_, i) => i !== index))}
-                        aria-label={`Remove ${f.name}`}
+                  {picked.map((f, index) => {
+                    const problem =
+                      f.size === 0
+                        ? 'Empty file'
+                        : f.size > HANDIN_FILE_MAX_BYTES
+                          ? `Too large: the limit is ${HANDIN_FILE_MAX_BYTES / MB} MB`
+                          : null;
+                    return (
+                      <li
+                        key={`${f.name}-${index}`}
+                        className={`flex items-center gap-3 rounded-lg ring-1 px-3 py-2 text-sm ${
+                          problem ? 'ring-rose-bord' : 'ring-line'
+                        }`}
                       >
-                        <IconX size={16} />
-                      </button>
-                    </li>
-                  ))}
+                        <FileTypeIcon name={f.name} />
+                        <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
+                          {f.name}
+                        </span>
+                        <span className="text-xs text-ink-3 shrink-0">{formatBytes(f.size)}</span>
+                        {problem ? (
+                          <span className="text-xs font-medium text-rose-ink shrink-0">
+                            {problem}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-amber-ink shrink-0">Not submitted yet</span>
+                        )}
+                        <button
+                          type="button"
+                          className="text-ink-3 hover:text-ink-1 shrink-0"
+                          disabled={busy}
+                          onClick={() => setPicked(p => p.filter((_, i) => i !== index))}
+                          aria-label={`Remove ${f.name}`}
+                        >
+                          <IconX size={16} />
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
+              )}
+              {(tooMany || tooBig || tooMuch) && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg ring-1 ring-rose-bord px-3 py-2 text-sm text-rose-ink"
+                >
+                  <IconAlertTriangle size={18} className="shrink-0 mt-0.5" />
+                  <span>
+                    {tooBig
+                      ? `${REFUSALS.file_too_large} Remove it to submit.`
+                      : tooMany
+                        ? REFUSALS.too_many_files
+                        : REFUSALS.submission_too_large}
+                  </span>
+                </div>
               )}
               <input
                 ref={fileInput}
@@ -564,15 +596,6 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
             onChange={e => setText(e.target.value)}
             placeholder="Anything your instructor should know about this submission."
           />
-          {(tooMany || tooBig || tooMuch) && (
-            <div className="text-sm text-rose-ink">
-              {tooMany
-                ? REFUSALS.too_many_files
-                : tooBig
-                  ? REFUSALS.file_too_large
-                  : REFUSALS.submission_too_large}
-            </div>
-          )}
           {uploadError && (
             <div role="alert" className="text-sm text-rose-ink">
               {uploadError}
