@@ -18,7 +18,7 @@ interface Sponsor {
   href?: string;
   logo?: string;
   /**
-   * Logo height in px (default 48). Logos keep their own width, so a wide
+   * Logo height in px (default 48). A logo keeps its own width where its column has room, so a wide
    * wordmark reads small at the default: give it a little more.
    */
   height?: number;
@@ -79,12 +79,12 @@ const tile =
               logo shrinks to its column; on a tablet they take two columns. */}
           <ul
             aria-labelledby={group.id}
-            style={`--sponsor-cols: ${group.sponsors.length}; max-width: min(72rem, calc(var(--sponsor-cols) * 18rem))`}
+            style={`--sponsor-cols: ${group.sponsors.length}; --sponsor-row: min(72rem, calc(var(--sponsor-cols) * 18rem))`}
             class:list={[
               'mx-auto mt-8 grid grid-cols-1 items-center justify-items-center gap-y-6',
               group.sponsors.length > 3
-                ? 'sm:grid-cols-2 lg:grid-cols-[repeat(var(--sponsor-cols),minmax(0,1fr))]'
-                : 'sm:grid-cols-[repeat(var(--sponsor-cols),minmax(0,1fr))]',
+                ? 'max-w-[36rem] sm:grid-cols-2 lg:max-w-[var(--sponsor-row)] lg:grid-cols-[repeat(var(--sponsor-cols),minmax(0,1fr))]'
+                : 'max-w-[var(--sponsor-row)] sm:grid-cols-[repeat(var(--sponsor-cols),minmax(0,1fr))]',
             ]}
           >
             {group.sponsors.map(sponsor => {
