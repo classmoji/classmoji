@@ -538,6 +538,54 @@ export const acceptPendingInvite = async (
   return { accepted: true };
 };
 
+/** The tools of the rows an LMS launch writes when it enrols a student (./ltiLaunch.service.ts). */
+const LAUNCH_ENROL_TOOLS = ['lti:launch', 'lti:link', 'lti:join'];
+/** What the git step records when it did something (`joinGitOrganization`, the webapp). */
+const GIT_STEP_OUTCOMES = ['joined', 'added_to_team', 'invited'];
+
+/**
+ * Whether an LMS launch alone made or accepted this person's STUDENT
+ * membership: `has_accepted_invite` then says nothing about the class's git
+ * organization, since Classmoji never invited them there or added them to it.
+ * Read from the audit rows those two steps write, so it is false for any other
+ * way of joining: the launch's row, no older than the membership, and no git
+ * step of theirs in any class of that organization.
+ */
+export const enrolledByLaunchAlone = async (
+  classroomId: string,
+  userId: string
+): Promise<boolean> => {
+  const prisma = getPrisma();
+  const membership = await prisma.classroomMembership.findUnique({
+    where: {
+      classroom_id_user_id_role: { classroom_id: classroomId, user_id: userId, role: 'STUDENT' },
+    },
+    select: { created_at: true, classroom: { select: { git_org_id: true } } },
+  });
+  if (!membership) return false;
+  const rows = { user_id: userId, resource_type: 'CLASSROOM_MEMBERSHIP', resource_id: userId };
+  const launched = await prisma.auditLog.findFirst({
+    where: {
+      ...rows,
+      classroom_id: classroomId,
+      action: { in: ['CREATE', 'UPDATE'] },
+      timestamp: { gte: membership.created_at },
+      OR: LAUNCH_ENROL_TOOLS.map(tool => ({ data: { path: ['tool'], equals: tool } })),
+    },
+    select: { id: true },
+  });
+  if (!launched) return false;
+  const gitStep = await prisma.auditLog.findFirst({
+    where: {
+      ...rows,
+      classroom: { git_org_id: membership.classroom.git_org_id },
+      OR: GIT_STEP_OUTCOMES.map(outcome => ({ data: { path: ['outcome'], equals: outcome } })),
+    },
+    select: { id: true },
+  });
+  return !gitStep;
+};
+
 /**
  * Update a membership by ID
  * @param {string} id - UUID of the membership

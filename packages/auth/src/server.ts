@@ -2667,6 +2667,16 @@ export async function frameCookieMiddleware(
 }
 
 /**
+ * Whether a request comes from the LMS page's frame a launch opened
+ * (`readsFrameCookie`). When no session is read for it either, that launch
+ * session has ended; its response expires the cookie.
+ */
+export async function inLaunchFrame(request: Request): Promise<boolean> {
+  const { authCookies } = await auth.$context;
+  return readsFrameCookie(request.headers, authCookies.sessionToken.name);
+}
+
+/**
  * The id of the live launch session a request's frame cookie names
  * (`liveFrameSession`), or null: the frame check of a launch opened inside
  * the LMS page's frame (`handleLtiFrameCheck`).

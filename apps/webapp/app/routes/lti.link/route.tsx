@@ -409,7 +409,7 @@ const LtiLink = () => {
 
   const lmsSide = data.lmsName
     ? `${data.lmsName}${data.lmsEmail ? ` (${data.lmsEmail})` : ''}`
-    : (data.lmsEmail ?? 'your LMS account');
+    : (data.lmsEmail ?? 'your Canvas account');
 
   // Each step's heading takes the focus when the step replaces another here.
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -644,6 +644,26 @@ const LtiLink = () => {
     </>
   );
 
+  /** The two sides "Link these accounts?" names: the Canvas login, and `mine`. */
+  const bothAccounts = (mine: { name: string | null; address: string | null }) => {
+    const row = (term: string, name: string | null, address: string | null) => (
+      <div>
+        <dt className="text-xs text-ink-3">{term}</dt>
+        <dd className="break-words text-ink-0">
+          {name && <bdi>{name}</bdi>}
+          {name && address && ', '}
+          {address && <bdi>{address}</bdi>}
+        </dd>
+      </div>
+    );
+    return (
+      <dl className="mt-4 space-y-3 rounded-lg px-4 py-3 text-sm ring-1 ring-line">
+        {row('Canvas', data.lmsName, data.lmsEmail)}
+        {row('Your Classmoji account', mine.name, mine.address)}
+      </dl>
+    );
+  };
+
   /**
    * "Link these accounts?" when the link asks whose LMS login it is: both
    * accounts, and the LMS login's email, name or both to type. `mine` is the
@@ -664,16 +684,6 @@ const LtiLink = () => {
     busyLabel: string;
     onSubmit: (e: FormEvent) => void;
   }) => {
-    const row = (term: string, name: string | null, address: string | null) => (
-      <div>
-        <dt className="text-xs text-ink-3">{term}</dt>
-        <dd className="break-words text-ink-0">
-          {name && <bdi>{name}</bdi>}
-          {name && address && ', '}
-          {address && <bdi>{address}</bdi>}
-        </dd>
-      </div>
-    );
     const typeIt = (kind: keyof Ask, label: string) => {
       const id = `link-lms-${kind}`;
       return (
@@ -726,10 +736,7 @@ const LtiLink = () => {
           .{!data.lmsEmail && ' Canvas gave no email address for this login.'} If that isn&rsquo;t
           you, stop here and open the class from your own Canvas.
         </div>
-        <dl className="mt-4 space-y-3 rounded-lg px-4 py-3 text-sm ring-1 ring-line">
-          {row('Canvas', data.lmsName, data.lmsEmail)}
-          {row('Your Classmoji account', mine.name, mine.address)}
-        </dl>
+        {bothAccounts(mine)}
         {note && <p className="mt-4 text-sm text-ink-2">{note}</p>}
         {messages}
         <form onSubmit={onSubmit} className="mt-5 flex flex-col gap-4">
@@ -954,16 +961,10 @@ const LtiLink = () => {
       <>
         {heading('Link these accounts?')}
         {lead(<>For {classroom}.</>)}
-        <dl className="mt-5 space-y-2 rounded-lg px-4 py-3 text-sm ring-1 ring-line">
-          <div className="flex gap-2">
-            <dt className="w-20 shrink-0 text-ink-3">LMS</dt>
-            <dd className="min-w-0 break-words text-ink-0">{lmsSide}</dd>
-          </div>
-          <div className="flex gap-2">
-            <dt className="w-20 shrink-0 text-ink-3">Classmoji</dt>
-            <dd className="min-w-0 break-words text-ink-0">{data.account?.masked}</dd>
-          </div>
-        </dl>
+        {bothAccounts({
+          name: data.account?.name ?? null,
+          address: data.account?.masked ?? null,
+        })}
         {!data.member && data.account && (
           <p className="mt-4 text-sm text-ink-2">Its staff will see {data.account.staffSee}.</p>
         )}
@@ -978,7 +979,7 @@ const LtiLink = () => {
             {locked ? 'Linking…' : 'Link and open the class'}
           </Button>
           <Button className="w-full justify-center" onClick={cancel} disabled={locked}>
-            Cancel
+            This isn&rsquo;t me
           </Button>
         </div>
       </>

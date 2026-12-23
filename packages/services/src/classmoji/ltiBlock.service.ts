@@ -236,7 +236,7 @@ export async function freeUnmatchedKeyInTx(
  * the user. Takes
  * the user's lock first, then reads the keys and takes each key's lock, in
  * the transaction `db` is (or a new one). A row already written for this user
- * is not written again; a key blocked for someone else too gets this user's
+ * is not written again, but takes this removal's date; a key blocked for someone else too gets this user's
  * own row, so letting one of them back in frees nothing of the other's. Ends the user's launch sessions
  * in the classroom. Returns how many rows it wrote, how many keys are linked
  * to the user there, and whether the user is on the teaching team (`staff`:
@@ -285,6 +285,13 @@ export async function writeBlockForRemoval(
         user_key: key,
         written_for: userId,
         written_by: writtenBy,
+      });
+    }
+    // A removal again renews the date an invitation is held against (`inviteIsStale`).
+    if (existing.length > 0) {
+      await tx.ltiLaunchBlock.updateMany({
+        where: { classroom_id: classroomId, written_for: userId },
+        data: { created_at: new Date() },
       });
     }
     if (rows.length > 0) await tx.ltiLaunchBlock.createMany({ data: rows });

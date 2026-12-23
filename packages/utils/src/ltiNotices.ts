@@ -46,6 +46,12 @@ export const LTI_NOTICES = {
     title: 'This launch expired',
     body: 'Open it again from your LMS.',
   },
+  // A launch session inside the LMS page that ended meanwhile (the link
+  // undone, the course link off, the student removed).
+  launch_ended: {
+    title: 'Open the class again',
+    body: 'Your session here has ended. Go back to your course in Canvas, or your LMS, and open the class from there again.',
+  },
   not_me: {
     title: 'Nothing was opened',
     body: 'If you meant to open it, open it again from your course.',

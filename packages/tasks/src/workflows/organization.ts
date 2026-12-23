@@ -589,20 +589,32 @@ export const removeUserFromOrganizationTask = task({
     // has nothing there: Github is not asked, and nothing was skipped.
     const onGithub =
       Boolean(user.login) || (await ClassmojiService.user.githubAccountId(user.id)) !== null;
+    // An LMS launch marks its student as joined with nothing done on Github:
+    // that alone does not count.
+    const joinedThere =
+      user.has_accepted_invite &&
+      !(
+        onGithub &&
+        (role || 'STUDENT') === 'STUDENT' &&
+        (await ClassmojiService.classroomMembership.enrolledByLaunchAlone(
+          classroomData.id,
+          user.id
+        ))
+      );
     if (!onGithub) {
       console.log(`[remove_user] User ${user.id} has no Github account, skipping git removal`);
-    } else if (!user.has_accepted_invite && !gitOrgData.github_installation_id) {
+    } else if (!joinedThere && !gitOrgData.github_installation_id) {
       skipped = 'github_not_installed';
     } else {
       try {
         skipped = await leaveOnGithub({
-          user,
+          user: { ...user, has_accepted_invite: joinedThere },
           gitOrganization: gitOrgData,
           classroom: classroomData,
           role,
         });
       } catch (error: unknown) {
-        if (user.has_accepted_invite || !githubRefused(error)) throw error;
+        if (joinedThere || !githubRefused(error)) throw error;
         skipped = 'github_refused';
         logger.warn('Github refused its part of a pending member’s removal', {
           userId: user.id,

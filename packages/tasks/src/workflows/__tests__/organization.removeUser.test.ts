@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   orgMembership: vi.fn(),
   currentGithubLogin: vi.fn(),
   githubAccountId: vi.fn(),
+  enrolledByLaunchAlone: vi.fn(),
 }));
 
 const runMetadata = vi.hoisted(() => new Map<string, unknown>());
@@ -55,6 +56,7 @@ vi.mock('@classmoji/services', () => ({
       hasRole: (...a: unknown[]) => mocks.hasRole(...a),
       shouldRemoveFromGitOrg: (...a: unknown[]) => mocks.shouldRemoveFromGitOrg(...a),
       remove: (...a: unknown[]) => mocks.removeMembership(...a),
+      enrolledByLaunchAlone: (...a: unknown[]) => mocks.enrolledByLaunchAlone(...a),
       rolesLeavingWith: (role: string) => (role === 'OWNER' ? ['OWNER', 'ASSISTANT'] : [role]),
     },
     user: {
@@ -132,6 +134,7 @@ beforeEach(() => {
   mocks.removeFromOrganization.mockResolvedValue(undefined);
   mocks.currentGithubLogin.mockResolvedValue('ada');
   mocks.githubAccountId.mockResolvedValue('7');
+  mocks.enrolledByLaunchAlone.mockResolvedValue(false);
   mocks.orgMembership.mockResolvedValue(ACTIVE);
   mocks.withdrawOrganizationInvitation.mockResolvedValue(undefined);
 });
@@ -373,6 +376,37 @@ describe('remove_user_from_organization — who is removed on Github', () => {
       expect(mocks.removeMembership.mock.calls[0][3]).not.toHaveProperty('providerSkipped');
     }
   );
+
+  describe('a learner an LMS launch enrolled, whom Classmoji never invited on Github', () => {
+    beforeEach(() => mocks.enrolledByLaunchAlone.mockResolvedValue(true));
+
+    it('leaves the class where the app is not installed, and says so', async () => {
+      const gitOrganization = { ...GIT_ORG, github_installation_id: null };
+      expect(await run({ role: 'STUDENT', gitOrganization })).toEqual({
+        count: 1,
+        provider_skipped: 'github_not_installed',
+      });
+      expect(mocks.enrolledByLaunchAlone).toHaveBeenCalledWith('class-1', 'user-1');
+      // The membership was accepted all the same, and its row says that.
+      expect(mocks.removeMembership.mock.calls[0][3]).toMatchObject({ hadAcceptedInvite: true });
+    });
+
+    it('stays in an organization they are an active member of', async () => {
+      await run({ role: 'STUDENT' });
+      expect(mocks.removeTeamMember).toHaveBeenCalledTimes(1);
+      expect(mocks.removeFromOrganization).not.toHaveBeenCalled();
+      expect(mocks.removeMembership).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('asks only of a student counted as joined', async () => {
+    await run({ role: 'TEACHER' });
+    await run({
+      role: 'STUDENT',
+      user: { id: 'user-1', login: 'ada', has_accepted_invite: false },
+    });
+    expect(mocks.enrolledByLaunchAlone).not.toHaveBeenCalled();
+  });
 
   it('one with a stored account but no username is still looked up by its id', async () => {
     await run({

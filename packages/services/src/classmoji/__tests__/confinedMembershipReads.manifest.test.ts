@@ -80,6 +80,7 @@ const READERS = [
   'isTestStudent',
   'countUserMembershipsInGitOrg',
   'shouldRemoveFromGitOrg',
+  'enrolledByLaunchAlone',
   'findUsersByRole',
   'findUsersByRoles',
   'countByRole',

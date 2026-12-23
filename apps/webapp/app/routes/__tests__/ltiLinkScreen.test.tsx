@@ -550,7 +550,7 @@ describe('link screen', () => {
       path: '/api/auth/lti/link/code/verify',
       body: { state: STATE, code: '12345678' },
     });
-    expect(container.textContent).toContain('Ada Lovelace (ada@school.edu)');
+    expect(container.textContent).toContain('Ada Lovelace, ada@school.edu');
     expect(container.textContent).toContain('ada-gh');
     expect(container.textContent).toContain(
       'Its staff will see your name, your Classmoji address and your git username.'
@@ -732,7 +732,12 @@ describe('link screen', () => {
       await render(LinkScreen);
       expect(typed()).toBeNull();
       expect(container.querySelector('[role=note]')).toBeNull();
-      expect(container.textContent).toContain('Ada Lovelace (ada@school.edu)');
+      expect([...container.querySelectorAll('dl > div')].map(row => row.textContent)).toEqual([
+        'CanvasAda Lovelace, ada@school.edu',
+        'Your Classmoji accountada-gh',
+      ]);
+      expect(container.textContent).not.toContain('LMS');
+      expect(button('This isn’t me')).toBeTruthy();
     });
   });
 
@@ -814,11 +819,11 @@ describe('link screen', () => {
     expect(assign).toHaveBeenCalledWith('/student/web-dev');
   });
 
-  it('Cancel ends the link', async () => {
+  it('“This isn’t me” with nothing to type ends the link too', async () => {
     mocks.loaderData = linkData({ codeSent: true, verified: true });
     await render(LinkScreen);
     fetchMock.mockReturnValueOnce(answer({ cancelled: true }));
-    await click(button('Cancel'));
+    await click(button('This isn’t me'));
     expect(container.textContent).toContain('You can close this tab.');
     expect(posted(0).path).toBe('/api/auth/lti/link/cancel');
   });

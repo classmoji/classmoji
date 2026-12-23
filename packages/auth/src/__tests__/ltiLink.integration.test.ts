@@ -1412,6 +1412,73 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(await db.session.count({ where: { token } })).toBe(0);
     });
 
+    it('knows a learner only a launch enrolled from one Classmoji’s git step ran for', async () => {
+      const { classroomMembership, audit } = (await import('@classmoji/services')).ClassmojiService;
+      const alone = (userId: string) =>
+        classroomMembership.enrolledByLaunchAlone(classroom.id, userId);
+      const linked = async (pending: boolean) => {
+        const user = await account();
+        const sub = await learner();
+        const account_id = await h.userKey(install.platform, sub);
+        await db.account.create({
+          data: { user_id: user.id, provider_id: 'lti-linked', account_id },
+        });
+        if (pending) {
+          await db.classroomMembership.create({
+            data: { classroom_id: classroom.id, user_id: user.id, role: 'STUDENT' },
+          });
+        }
+        expect(await alone(user.id)).toBe(false);
+        const jar = new Jar();
+        const response = await h.launch(jar, install, { sub });
+        if (where(response).startsWith('/lti/join')) {
+          const state = new URL(where(response), WEBAPP).searchParams.get('state');
+          await h.postJson(jar, '/lti/join', { state, choice: 'join' });
+        }
+        const row = await db.classroomMembership.findFirstOrThrow({
+          where: { classroom_id: classroom.id, user_id: user.id },
+        });
+        expect(row.has_accepted_invite).toBe(true);
+        return { userId: user.id, membershipId: row.id };
+      };
+      // Enrolled by the launch, and a pending student it accepted.
+      const joined = await linked(false);
+      const accepted = await linked(true);
+      expect(await alone(joined.userId)).toBe(true);
+      expect(await alone(accepted.userId)).toBe(true);
+
+      // What `joinGitOrganization` records once it did something on Github.
+      await audit.record({
+        user_id: accepted.userId,
+        classroom_id: classroom.id,
+        role: 'STUDENT',
+        action: 'UPDATE',
+        resource_type: 'CLASSROOM_MEMBERSHIP',
+        resource_id: accepted.userId,
+        data: {
+          tool: 'select-organization',
+          membership_id: accepted.membershipId,
+          outcome: 'invited',
+          provider: 'GITHUB',
+        },
+      });
+      expect(await alone(accepted.userId)).toBe(false);
+      expect(await alone(joined.userId)).toBe(true);
+
+      // Removed, then added back some other way: the launch's row is an earlier membership's.
+      await db.classroomMembership.delete({ where: { id: joined.membershipId } });
+      expect(await alone(joined.userId)).toBe(false);
+      await db.classroomMembership.create({
+        data: {
+          classroom_id: classroom.id,
+          user_id: joined.userId,
+          role: 'STUDENT',
+          has_accepted_invite: true,
+        },
+      });
+      expect(await alone(joined.userId)).toBe(false);
+    });
+
     it('accepting a staff invitation ends the person’s launch session at its next read', async () => {
       const { staffInvite } = (await import('@classmoji/services')).ClassmojiService;
       const sub = await learner();

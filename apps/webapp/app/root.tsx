@@ -29,7 +29,7 @@ import {
 } from '@classmoji/utils/sentry';
 import { Button, CalloutProvider, CalloutSlot } from '@classmoji/ui-components';
 import OperationProgress from '~/components/features/operations/OperationProgress';
-import { auth, frameCookieMiddleware, getAuthSession } from '@classmoji/auth/server';
+import { auth, frameCookieMiddleware, getAuthSession, inLaunchFrame } from '@classmoji/auth/server';
 import { confinedRefusal } from '~/utils/confinedSession.server';
 import { allowFrameAncestors, frameAncestorsMiddleware } from '~/utils/frameAncestors.server';
 import { ownHostOrigins } from '@classmoji/utils/lti-frame';
@@ -417,6 +417,11 @@ const loadRoot = async ({ request, url, context }: Route.LoaderArgs) => {
   const session = authData?.session || betterAuthSession;
 
   if (!authData?.userId) {
+    // Inside the LMS page a launch session that ended is opened again there:
+    // the sign-in page is no way back in, and does not open in a frame.
+    if ((!isPublicRoute || url.pathname === '/') && (await inLaunchFrame(request))) {
+      return redirect('/lti/notice?reason=launch_ended');
+    }
     if (!isPublicRoute) return redirect('/');
     return { user: null, organizations: [], memberships: [] };
   }

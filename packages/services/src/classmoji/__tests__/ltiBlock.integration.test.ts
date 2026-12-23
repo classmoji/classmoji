@@ -962,6 +962,23 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
       }
     );
 
+    it('a second removal renews the date: an invitation sent between the two does not count', async () => {
+      const { id } = await openClass('samD');
+      const { userId, remove } = await removedStudent(id, 'samD');
+      await remove();
+      await db.ltiLaunchBlock.updateMany({
+        where: { classroom_id: id },
+        data: { created_at: new Date(Date.now() - 120_000) },
+      });
+      const between = await staffInvitation(id, 'samD', { ago: 60_000 });
+      const [first] = await block.listBlockedForOwner(id);
+      expect(await remove()).toMatchObject({ written: 0 });
+      expect(await accept(userId, between)).toBeNull();
+      const [second] = await block.listBlockedForOwner(id);
+      expect(+new Date(second!.removedAt)).toBeGreaterThan(+new Date(first!.removedAt));
+      expect(await db.ltiLaunchBlock.count({ where: { classroom_id: id } })).toBe(2);
+    });
+
     it('an accept and the person’s removal at once: the removal sees the role, or the accept is refused', async () => {
       for (let round = 0; round < 8; round += 1) {
         const tag = `samC${round}`;

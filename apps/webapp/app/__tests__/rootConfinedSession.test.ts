@@ -121,7 +121,9 @@ vi.mock('@classmoji/database', async () => ({
 const frameCookieMock = vi.fn(async (_args: { request: Request }, next: () => Promise<unknown>) =>
   next()
 );
+const inLaunchFrameMock = vi.fn(async (_request: Request) => false);
 vi.mock('@classmoji/auth/server', () => ({
+  inLaunchFrame: (request: Request) => inLaunchFrameMock(request),
   auth: { api: { getSession: (...a: unknown[]) => getSessionMock(...a) } },
   getAuthSession: (...a: unknown[]) => getAuthSessionMock(...a),
   frameCookieMiddleware: (args: { request: Request }, next: () => Promise<unknown>) =>
@@ -209,6 +211,32 @@ beforeEach(() => {
   getAuthSessionMock.mockResolvedValue(confinedRead());
   askMojiAvailableMock.mockResolvedValue({ available: true });
   launchAccountViewMock.mockResolvedValue({ launchOnly: false, masked: 'ad…@example.edu' });
+});
+
+describe('root loader, a launch session that has ended', () => {
+  const to = async (path: string) => {
+    const answer = await load(path);
+    return answer instanceof Response ? answer.headers.get('Location') : null;
+  };
+  beforeEach(() => {
+    getAuthSessionMock.mockResolvedValue(null);
+    getSessionMock.mockResolvedValue(null);
+  });
+
+  it('inside the LMS page: every page says to open the class again there', async () => {
+    inLaunchFrameMock.mockResolvedValue(true);
+    for (const path of ['/student/course-x/dashboard', '/select-organization', '/']) {
+      expect(await to(path)).toBe('/lti/notice?reason=launch_ended');
+    }
+    // The notice itself, and the other LTI screens, open.
+    expect(await to('/lti/notice?reason=launch_ended')).toBeNull();
+  });
+
+  it('anywhere else: the sign-in page, as for anyone signed out', async () => {
+    inLaunchFrameMock.mockResolvedValue(false);
+    expect(await to('/student/course-x/dashboard')).toBe('/');
+    expect(await to('/')).toBeNull();
+  });
 });
 
 describe('root loader, confined launch session', () => {
