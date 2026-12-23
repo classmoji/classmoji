@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   updateMany: vi.fn(),
   update: vi.fn(),
   warn: vi.fn(),
+  markNotSent: vi.fn(),
 }));
 
 // `task()` normally returns a wrapped trigger handle; return the config itself
@@ -49,6 +50,12 @@ vi.mock('@classmoji/database', () => ({
       update: (...a: unknown[]) => mocks.update(...a),
     },
   }),
+}));
+
+vi.mock('@classmoji/services', () => ({
+  ClassmojiService: {
+    staffInvite: { markNotSent: (...a: unknown[]) => mocks.markNotSent(...a) },
+  },
 }));
 
 const { sendEmailTask, sendBatchEmailTask } = await import('../email.ts');
@@ -227,6 +234,22 @@ describe('sendEmailTask.onFailure', () => {
     expect(args.where.id).toBe(TOKEN);
     expect(args.data.delivery_state).toBe('FAILED');
     expect(args.data.delivery_detail).toContain('Template not found');
+  });
+
+  it('marks a staff invitation not sent, and a failure to does not fail the hook', async () => {
+    const staffInvite = { id: 'inv-1', sentAt: '2026-12-22T00:00:00.000Z' };
+    mocks.markNotSent.mockResolvedValueOnce({ count: 1 });
+    await fail({ ...PAYLOAD, staffInvite }, new Error('Resend send failed: Template not found'));
+    expect(mocks.markNotSent).toHaveBeenCalledExactlyOnceWith(staffInvite);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+
+    mocks.markNotSent.mockRejectedValueOnce(new Error('db down'));
+    await fail({ ...PAYLOAD, staffInvite }, new Error('Resend send failed'));
+    expect(mocks.warn).toHaveBeenCalled();
+
+    mocks.markNotSent.mockClear();
+    await fail(PAYLOAD, new Error('Resend send failed'));
+    expect(mocks.markNotSent).not.toHaveBeenCalled();
   });
 
   it('refuses to claim FAILED for a message Resend already accepted', async () => {

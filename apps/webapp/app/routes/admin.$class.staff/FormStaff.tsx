@@ -2,12 +2,12 @@ import { Form, Input, Button, Space, Typography, Radio, Popconfirm } from 'antd'
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { useState } from 'react';
 
-import { IconUser, IconBrandGithubCopilot } from '@tabler/icons-react';
+import { IconMail, IconUser } from '@tabler/icons-react';
 
 import { useGlobalFetcher } from '~/hooks';
-import { Button as ClassmojiButton, useCallout } from '@classmoji/ui-components';
+import { Button as ClassmojiButton } from '@classmoji/ui-components';
+import { isValidEmail, INVALID_EMAIL_MESSAGE } from '@classmoji/utils/email';
 import { ActionTypes } from '~/constants';
-import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { InlineNotice } from '~/components';
 
 const { Text } = Typography;
@@ -48,63 +48,36 @@ interface FormStaffProps {
 }
 
 /**
- * Add a member of the teaching staff by git login, at any staff role.
- *
- * The GitHub profile is resolved SERVER-SIDE, inside ClassmojiService.staff
- * .addStaff. This form used to do its own `octokit.users.getByUsername` with the
- * requesting instructor's access token — which meant the loader had to ship that
- * token to the browser. The lookup was never authoritative (the service resolves
- * the profile again regardless, and only its answer is trusted), so it is gone
- * along with the token: an unknown login now comes back from the action as
- * `git_user_not_found`.
+ * Invite someone to the teaching staff by email, at any staff role.
  *
  * The chosen role is a HINT to the server, not a decision: the action validates
  * it against the staff roles and the whole route is OWNER-gated, so only an
  * owner can grant one.
  */
 const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
-  // Github org or GitLab group: the username is on the classroom's provider.
+  // The co-owner note names the classroom's platform.
   const web = useGitWeb();
-  const platform = web.label;
   const { fetcher, notify } = useGlobalFetcher();
   const [form] = Form.useForm();
   const [role, setRole] = useState<StaffRole>(initialRole);
-  const callout = useCallout();
 
   // Granting OWNER hands over the classroom, so it does not happen on one
   // click. Same convention as the row-level removals and the danger zone.
   const grantsOwnership = role === 'OWNER';
 
-  const onFinish = (values: { name?: string; login: string }) => {
-    // Only the login, the role and the instructor's optional name.
-    // Everything the membership is keyed to — the provider id above all — is
-    // the server's to decide from the login it resolves.
-    const login = values.login.replace('@', '').trim();
-
-    // A touched-then-cleared field hands back '' rather than undefined, and an
-    // empty string is not nullish — posting one would write an empty name onto
-    // the new user record instead of falling back to the git profile.
-    const optional = (value?: string) => value?.trim() || null;
-
-    notify(ActionTypes.SAVE_USER, 'Adding new staff member...');
+  const onFinish = (values: { name?: string; email: string }) => {
+    notify(ActionTypes.SAVE_USER, 'Sending the invitation...');
 
     fetcher!.submit(
-      { login, role, name: optional(values.name) },
+      { email: values.email.trim(), role, name: values.name?.trim() || null },
       {
         method: 'post',
-        action: '?/createStaff',
+        action: '?/inviteStaff',
         encType: 'application/json',
       }
     );
 
     close();
-  };
-
-  const onFinishFailed = () => {
-    callout.show({
-      variant: 'error',
-      title: `Enter the ${platform} username of the person to add`,
-    });
   };
 
   const submitButton = (
@@ -114,19 +87,13 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
       type={grantsOwnership ? 'button' : 'submit'}
       variant={grantsOwnership ? 'danger' : 'primary'}
     >
-      <IconUser size={16} />
-      {grantsOwnership ? 'Add co-owner' : 'Add staff member'}
+      <IconMail size={16} />
+      {grantsOwnership ? 'Invite co-owner' : 'Send invitation'}
     </ClassmojiButton>
   );
 
   return (
-    <Form
-      form={form}
-      layout="vertical"
-      onFinish={onFinish}
-      onFinishFailed={onFinishFailed}
-      initialValues={{ role: initialRole }}
-    >
+    <Form form={form} layout="vertical" onFinish={onFinish} initialValues={{ role: initialRole }}>
       <Form.Item
         label="Role"
         name="role"
@@ -163,55 +130,40 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
           <p className="mt-1">
             {web.isGitLab
               ? 'Co-owner is a Classmoji role, not a Gitlab group owner. Anything that runs with the requester’s own Gitlab credentials, such as the Gitlab cleanup offered when a classroom is deleted, will fail for a co-owner who is not an owner of the Gitlab group.'
-              : 'Co-owner is a Classmoji role, not a GitHub organization admin. Anything that runs with the requester’s own GitHub credentials — such as the GitHub cleanup offered when a classroom is deleted — will fail for a co-owner who is not an admin of the GitHub organization.'}
+              : 'Co-owner is a Classmoji role, not a Github organization admin. Anything that runs with the requester’s own Github credentials, such as the Github cleanup offered when a classroom is deleted, will fail for a co-owner who is not an admin of the Github organization.'}
           </p>
         </InlineNotice>
       )}
 
-      {/* The username is the whole input: everything else about the person is
-          resolved from their git profile, so the name stays empty unless the
-          instructor wants to override what GitHub says. No email is asked for:
-          the person confirms their own when they sign in. */}
       <Form.Item
-        label={`${platform} Username`}
-        name="login"
+        label="Email"
+        name="email"
         rules={[
-          { required: true, message: `Please enter ${platform} username` },
+          { required: true, whitespace: true, message: 'Enter their email address' },
           {
-            // GitLab usernames also allow `.` and `_`.
-            pattern: web.isGitLab
-              ? /^[a-zA-Z0-9_]([a-zA-Z0-9_.-])*$/
-              : /^[a-zA-Z0-9]([a-zA-Z0-9]|-)*[a-zA-Z0-9]$/,
-            message: `Invalid ${platform} username format`,
+            validator: (_, value?: string) =>
+              !value?.trim() || isValidEmail(value.trim())
+                ? Promise.resolve()
+                : Promise.reject(new Error(INVALID_EMAIL_MESSAGE)),
           },
         ]}
         extra={
           <Text type="secondary" className="text-xs">
-            Enter the {platform} username (without @)
+            They get an email with a link to accept. It doesn&rsquo;t have to match their{' '}
+            {web.isGitLab ? 'Gitlab' : 'Github'} account.
           </Text>
         }
       >
         <Input
-          placeholder={web.isGitLab ? 'gitlab-username' : 'github-username'}
-          prefix={
-            web.isGitLab ? (
-              <GitlabLogo size={16} />
-            ) : (
-              <IconBrandGithubCopilot size={16} className="text-ink-0" />
-            )
-          }
+          type="email"
+          autoComplete="off"
+          placeholder="name@school.edu"
+          prefix={<IconMail size={16} />}
         />
       </Form.Item>
 
-      {/* OPTIONAL OVERRIDE. The service resolves the profile server-side and
-          `addStaff` falls back to the git profile's name, so requiring one
-          would only stop an instructor inviting someone whose real name they
-          do not have to hand. */}
       <Form.Item label="Name (optional)" name="name">
-        <Input
-          placeholder={`Defaults to their ${web.isGitLab ? 'Gitlab' : 'GitHub'} name`}
-          prefix={<IconUser size={16} />}
-        />
+        <Input autoComplete="off" maxLength={200} prefix={<IconUser size={16} />} />
       </Form.Item>
 
       <Form.Item className="mb-0 mt-6">
@@ -219,7 +171,7 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
           <Button onClick={close}>Cancel</Button>
           {grantsOwnership ? (
             <Popconfirm
-              title="Make this person a co-owner?"
+              title="Invite this person as a co-owner?"
               description={
                 <div className="max-w-xs text-xs">
                   <p>
@@ -230,14 +182,14 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
                   <p className="mt-2">
                     {web.isGitLab
                       ? 'Co-owner is a Classmoji role, not a Gitlab group owner. Operations that use the requester’s own Gitlab credentials, such as the Gitlab cleanup offered when a classroom is deleted, will fail for a co-owner who is not an owner of the Gitlab group.'
-                      : 'Co-owner is a Classmoji role, not a GitHub organization admin. Operations that use the requester’s own GitHub credentials — such as the GitHub cleanup offered when a classroom is deleted — will fail for a co-owner who is not an admin of the GitHub organization.'}
+                      : 'Co-owner is a Classmoji role, not a Github organization admin. Operations that use the requester’s own Github credentials, such as the Github cleanup offered when a classroom is deleted, will fail for a co-owner who is not an admin of the Github organization.'}
                   </p>
                 </div>
               }
               onConfirm={() => form.submit()}
               okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
               cancelButtonProps={{ className: 'btn btn-sm' }}
-              okText="Add co-owner"
+              okText="Invite co-owner"
               cancelText="Cancel"
               placement="topRight"
             >

@@ -24,12 +24,17 @@ const mocks = vi.hoisted(() => ({
   requireClassroomAdmin: vi.fn(),
   assertClassroomMutationAllowed: vi.fn(),
   findUsersByRole: vi.fn(),
-  addStaff: vi.fn(),
+  listInvites: vi.fn(),
   updateStaff: vi.fn(),
   removeStaff: vi.fn(),
   waitForRunCompletion: vi.fn(),
   countUngradedSlotsByGrader: vi.fn(),
   mayViewAs: vi.fn(),
+  recordView: vi.fn(),
+}));
+
+vi.mock('~/utils/viewAudit.server', () => ({
+  recordView: (...a: unknown[]) => mocks.recordView(...a),
 }));
 
 vi.mock('~/utils/routeAuth.server', () => ({
@@ -45,8 +50,8 @@ vi.mock('@classmoji/services', () => ({
     gitRepoAssignmentGrader: {
       countUngradedSlotsByGrader: (...a: unknown[]) => mocks.countUngradedSlotsByGrader(...a),
     },
+    staffInvite: { listInvites: (...a: unknown[]) => mocks.listInvites(...a) },
     staff: {
-      addStaff: (...a: unknown[]) => mocks.addStaff(...a),
       updateStaff: (...a: unknown[]) => mocks.updateStaff(...a),
       removeStaff: (...a: unknown[]) => mocks.removeStaff(...a),
     },
@@ -117,6 +122,16 @@ const RAW_STAFF_ROW = {
   comment: 'strong on recursion',
 };
 
+/** An open invitation, as the service lists it. */
+const INVITATION = {
+  id: 'inv-1',
+  role: 'TEACHER',
+  name: 'Alan Turing',
+  email: 'alan@invited.test',
+  state: 'expired',
+  sentAt: new Date('2026-12-22T00:00:00Z'),
+};
+
 /** Keys that must never appear on a staff row, for ANY viewer. */
 const FORBIDDEN_FIELDS = [
   'email',
@@ -148,6 +163,7 @@ beforeEach(() => {
   // One call per role; the loader queries OWNER, TEACHER and ASSISTANT in turn.
   mocks.findUsersByRole.mockResolvedValue([RAW_STAFF_ROW]);
   mocks.countUngradedSlotsByGrader.mockResolvedValue({ 'user-1': 9 });
+  mocks.listInvites.mockResolvedValue([INVITATION]);
   // The real rule is PLATFORM_ADMIN_USER_IDS; here one id stands for it.
   mocks.mayViewAs.mockImplementation((userId: unknown) => userId === 'platform-admin-1');
   mocks.requireClassroomTeachingTeam.mockResolvedValue({
@@ -291,6 +307,56 @@ describe('staff loader — payload allowlist', () => {
 
     expect('image' in row).toBe(false);
   });
+});
+
+// ─── Open invitations ────────────────────────────────────────────────────────
+
+describe('staff loader — invitations', () => {
+  it('gives an owner who manages staff the address, and nothing about an account', async () => {
+    asOwner();
+    const data = await adminRoute.loader(loaderArgs(`/admin/${CLASS_SLUG}/staff`));
+
+    expect(mocks.listInvites).toHaveBeenCalledExactlyOnceWith('class-1');
+    expect(data.invitations).toEqual([
+      {
+        id: 'inv-1',
+        role: 'TEACHER',
+        name: 'Alan Turing',
+        email: 'alan@invited.test',
+        state: 'expired',
+        sent_at: INVITATION.sentAt,
+      },
+    ]);
+    // Reading the addresses is recorded, by count.
+    expect(mocks.recordView).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Request),
+      expect.objectContaining({ userId: 'owner-1', classroom: CLASSROOM }),
+      { resourceType: 'STAFF', tool: 'web:staff.invitations', data: { invitations: 1 } }
+    );
+  });
+
+  it('records nothing when there is no address to read', async () => {
+    asOwner();
+    mocks.listInvites.mockResolvedValue([]);
+    await adminRoute.loader(loaderArgs(`/admin/${CLASS_SLUG}/staff`));
+    expect(mocks.recordView).not.toHaveBeenCalled();
+  });
+
+  it.each(['assistant', 'teacher'] as const)(
+    'gives the %s page the invitation without its address, an owner there included',
+    async prefix => {
+      const route = prefix === 'teacher' ? teacherRoute : assistantRoute;
+      const staffView = await route.loader(loaderArgs(`/${prefix}/${CLASS_SLUG}/staff`));
+      asOwner();
+      const ownerView = await route.loader(loaderArgs(`/${prefix}/${CLASS_SLUG}/staff`));
+
+      for (const data of [staffView, ownerView]) {
+        expect(data.invitations).toHaveLength(1);
+        expect(JSON.stringify(data)).not.toContain('alan@invited.test');
+      }
+      expect(mocks.recordView).not.toHaveBeenCalled();
+    }
+  );
 });
 
 // ─── Ungraded slots for the remove dialog ────────────────────────────────────

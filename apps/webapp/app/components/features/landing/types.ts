@@ -38,6 +38,8 @@ export interface LandingClass {
   hasAcceptedInvite: boolean;
   /** A pending invite to a class on a provider this person has not connected. */
   needsConnect?: boolean;
+  /** A staff invitation, not a membership yet: its pill, and its link while it is open. */
+  staffInvite?: { label: string; token: string | null; invitedBy: string | null };
   /** Github's page for the org invitation already sent: clicking the card goes there. */
   acceptUrl?: string;
 }

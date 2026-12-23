@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
   findProviderUsernames: vi.fn(),
   membershipFindMany: vi.fn(),
   updateManyAndReturn: vi.fn(),
-  onOwnerAccepted: vi.fn(),
   trigger: vi.fn(),
   addClassroomAuditLog: vi.fn(),
   autoSendGithubInvites: vi.fn(),
@@ -31,7 +30,10 @@ vi.mock('@classmoji/auth/server', () => ({
   clearRevokedToken: vi.fn(),
 }));
 vi.mock('@classmoji/auth/client', () => ({ authClient: {} }));
-vi.mock('@classmoji/auth/invite-token', () => ({ verifyInviteToken: vi.fn(() => null) }));
+vi.mock('@classmoji/auth/invite-token', () => ({
+  verifyInviteToken: vi.fn(() => null),
+  verifyStaffInviteToken: vi.fn(() => null),
+}));
 vi.mock('~/utils/helpers', () => ({
   checkAuth: (fn: unknown) => fn,
   addClassroomAuditLog: (...a: unknown[]) => mocks.addClassroomAuditLog(...a),
@@ -54,7 +56,7 @@ vi.mock('@classmoji/services', () => ({
       claimPendingInvites: vi.fn(async () => ({ claimed: 0 })),
       claimInviteByToken: vi.fn(async () => ({ claimed: false })),
     },
-    planOwner: { onOwnerAccepted: (...a: unknown[]) => mocks.onOwnerAccepted(...a) },
+    staffInvite: { findForAddress: vi.fn(async () => []) },
     audit: { record: vi.fn(async () => ({ written: true })) },
   },
   GitHubProvider: { getUserOctokit: vi.fn() },
@@ -118,6 +120,13 @@ beforeEach(() => {
 });
 
 describe('the Gitlab auto-accept', () => {
+  it('is for students: a staff member joins the class’s group from their card', async () => {
+    await runLoader();
+    expect(mocks.membershipFindMany.mock.calls[0][0]).toMatchObject({
+      where: { user_id: 'user-1', role: 'STUDENT', has_accepted_invite: false },
+    });
+  });
+
   it('accepts the pending memberships and records each one the write accepted', async () => {
     await runLoader();
 

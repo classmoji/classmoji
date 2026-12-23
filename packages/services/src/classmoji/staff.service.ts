@@ -1,24 +1,19 @@
 /**
  * Teaching-staff Service
  *
- * Add / update / remove a classroom staff member at ASSISTANT, TEACHER or
- * OWNER. Shared by the web admin.$class.staff action and the MCP staff tools so
- * both take one code path (same precedent as roster.service.ts). Both callers
- * span the whole staff range.
+ * Update or remove a classroom staff member at ASSISTANT, TEACHER or OWNER.
+ * Shared by the web admin.$class.staff action and the MCP staff tools so both
+ * take one code path (same precedent as roster.service.ts). Both callers span
+ * the whole staff range. People join by invitation: staffInvite.service.ts.
  *
  * MULTI-ROLE SEMANTICS: memberships are unique on (classroom_id, user_id,
  * role), so a user may legitimately hold several roles in one classroom.
- * Adding a role to someone who already holds a DIFFERENT role therefore GRANTS
+ * Accepting a role when they already hold a DIFFERENT one therefore GRANTS
  * AN ADDITIONAL role — it never replaces the existing one, and the existing
  * row is left untouched. Every lookup here is scoped to the requested role for
- * the same reason: the idempotency pre-check, the update and the removal must
- * each see only the row they are about to act on. `resolveHighestMembership`
- * (packages/auth) means such a user is treated at their HIGHEST role.
- *
- * The GitHub profile is resolved SERVER-SIDE from the login: the web form used
- * to resolve it client-side with the instructor's octokit and post the profile,
- * which an MCP caller cannot do (it only has a login) and which let a client
- * choose the provider_id the membership is keyed to.
+ * the same reason: the update and the removal must each see only the row they
+ * are about to act on. `resolveHighestMembership` (packages/auth) means such a
+ * user is treated at their HIGHEST role.
  *
  * All non-student roles share ONE GitHub staff team ({slug}-assistants) — see
  * getTeamNameForClassroom in ../git/index.ts.
@@ -29,26 +24,24 @@
  * route streams progress with waitForRunCompletion, MCP fires and forgets.
  */
 import { tasks } from '@trigger.dev/sdk';
-
-import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, {
   GIT_IDENTITY,
   gitScopeProvider,
   whereGitUsername,
   type GitUsernameScope,
 } from '@classmoji/database';
-import { equalsIgnoringCase } from '@classmoji/database/text-match';
-import { accountProviderId, scopeGitlabId, withLogin } from '@classmoji/utils';
-import { getGitProvider, ensureClassroomTeam } from '../git/index.ts';
+import {
+  parseGitlabId,
+  scopeGitlabId,
+  STAFF_ROLES,
+  withLogin,
+  type StaffRole,
+} from '@classmoji/utils';
+import { getGitProvider } from '../git/index.ts';
 import type { GitLabProvider } from '../git/GitLabProvider.ts';
 import { buildRemoveUserPayload } from './removeUserPayload.ts';
 import { auditResourceTypeNames } from './auditResourceTypes.ts';
-import {
-  NO_SERVICE_AUDIT,
-  recordForActor,
-  type AuditActor,
-  type ServiceAudit,
-} from './audit.service.ts';
+import { NO_SERVICE_AUDIT, recordForActor, type AuditActor } from './audit.service.ts';
 import * as classroomService from './classroom.service.ts';
 import * as classroomMembershipService from './classroomMembership.service.ts';
 import * as gitRepoAssignmentGraderService from './gitRepoAssignmentGrader.service.ts';
@@ -66,27 +59,7 @@ export {
 } from './staffAudit.ts';
 
 /** The roles this service manages. STUDENT is the roster service's business. */
-export const STAFF_ROLES = ['ASSISTANT', 'TEACHER', 'OWNER'] as const;
-export type StaffRole = (typeof STAFF_ROLES)[number];
-
-export interface AddStaffResult {
-  /** false when a membership at the REQUESTED role already existed (no-op, not an error). */
-  created: boolean;
-  alreadyExists: boolean;
-  userId: string;
-  login: string;
-  name: string | null;
-  /** The role that was granted (echoed back so callers can audit it). */
-  role: StaffRole;
-  /** true when the user was already in the GitHub org (team-added + activated). */
-  alreadyOrgMember: boolean;
-  /**
-   * false when the user was already in the org and the run that accepts their
-   * membership could not be queued: the membership is made, still pending.
-   * Absent otherwise.
-   */
-  activationQueued?: false;
-}
+export { STAFF_ROLES, type StaffRole };
 
 export interface RemoveStaffResult {
   userId: string;
@@ -100,10 +73,13 @@ export interface RemoveStaffResult {
 export class StaffServiceError extends Error {
   code:
     | 'classroom_not_found'
-    | 'git_user_not_found'
+    | 'invalid_email'
+    | 'invite_too_soon'
+    | 'too_many_invites'
+    | 'classroom_closed'
+    | 'git_account_changed'
     | 'staff_not_found'
     | 'no_org_configured'
-    | 'login_conflict'
     | 'last_owner'
     | 'grader_flag_invalid'
     | 'invalid_role'
@@ -137,16 +113,6 @@ export interface StaffRemovalPreview {
   heldUngradedCount: number;
 }
 
-/** A git provider 404 — the login genuinely names nobody (same shape the providers throw). */
-const isProviderNotFound = (error: unknown): boolean =>
-  error instanceof Error &&
-  'status' in error &&
-  (error as Error & { status: number }).status === 404;
-
-/** A Prisma unique-constraint violation (e.g. the membership already exists). */
-const isUniqueViolation = (error: unknown): boolean =>
-  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002';
-
 /**
  * StaffRole is a TYPE, and types are gone at runtime — a caller reaching this
  * service directly (a script, a future route) can pass any string. Every entry
@@ -154,7 +120,7 @@ const isUniqueViolation = (error: unknown): boolean =>
  * memberships stay the roster service's business and cannot be created, flagged
  * or deleted through the staff path.
  */
-const assertStaffRole = (role: string): void => {
+export const assertStaffRole = (role: string): void => {
   if (!(STAFF_ROLES as readonly string[]).includes(role)) {
     throw new StaffServiceError(
       'invalid_role',
@@ -166,10 +132,9 @@ const assertStaffRole = (role: string): void => {
 /**
  * Resolve a user by git login, matching case-insensitively.
  *
- * Git logins are case-insensitive while Postgres is not, and addStaff stores the
+ * Git logins are case-insensitive while Postgres is not, and accounts store the
  * canonical casing the provider hands back — which is often not what the caller
- * typed. Looking the same person up again therefore has to match the way
- * addStaff matched, or 'ada' would not find the user stored as 'Ada'.
+ * typed.
  */
 const findUserByLoginInsensitive = async (login: string, scope: GitUsernameScope = 'GITHUB') => {
   const cleanLogin = login.replace('@', '').trim();
@@ -208,298 +173,6 @@ const loadClassroom = async (classroomId: string) => {
 };
 
 /**
- * Add a GitHub user to a classroom's teaching staff at `role`.
- *
- * Resolves the login against the git provider, ensures the classroom staff
- * team exists, adds (already-org-members) or invites (everyone else) them, then
- * upserts the User + Account and creates the membership at the requested role.
- * A new user has no email: the person adds their own at their first sign-in.
- *
- * Idempotent PER ROLE: an existing membership at THIS role in this classroom
- * returns `{ created: false, alreadyExists: true }` instead of a
- * unique-constraint error. A membership at a DIFFERENT role is not a conflict —
- * the new role is granted alongside it. `name` is the
- * instructor's optional override; when omitted the git profile's name is used.
- */
-/**
- * Report a failed staff org invite, unless it is the provider saying no (a
- * 4xx: an invite already pending, say), which is an answer, not a fault.
- */
-export const reportOrgInviteFailure = (error: unknown): void => {
-  const status = (error as { status?: unknown } | null)?.status;
-  if (typeof status === 'number' && status >= 400 && status < 500) return;
-  reportError(error, {
-    surface: 'staff.org_invite',
-    tags: { status: typeof status === 'number' ? status : undefined },
-  });
-};
-
-export const addStaff = async ({
-  actor,
-  ...input
-}: {
-  classroomId: string;
-  login: string;
-  role: StaffRole;
-  name?: string | null;
-  /**
-   * Who the new membership is recorded for (STAFF, CREATE, on the person);
-   * null records nothing. A call that finds the role already held writes no
-   * row.
-   */
-  actor: AuditActor | null;
-}): Promise<AddStaffResult & { audit: ServiceAudit }> => {
-  const result = await addStaffMembership(input);
-  if (!result.created) return { ...result, audit: NO_SERVICE_AUDIT };
-  const audit = await recordForActor(actor, {
-    classroomId: input.classroomId,
-    resourceType: 'STAFF',
-    resourceId: result.userId,
-    action: 'CREATE',
-    data: {
-      user_id: result.userId,
-      login: result.login,
-      role: result.role,
-      already_org_member: result.alreadyOrgMember,
-      ...(result.activationQueued === false ? { activation_queued: false } : {}),
-    },
-  });
-  return { ...result, audit };
-};
-
-const addStaffMembership = async ({
-  classroomId,
-  login,
-  role,
-  name,
-}: {
-  classroomId: string;
-  login: string;
-  role: StaffRole;
-  name?: string | null;
-}): Promise<AddStaffResult> => {
-  assertStaffRole(role);
-
-  const classroom = await loadClassroom(classroomId);
-  const gitOrganization = classroom.git_organization;
-  const cleanLogin = login.replace('@', '').trim();
-
-  if (gitOrganization.provider === 'GITLAB') {
-    return addGitLabStaff({ classroom, username: cleanLogin, role, name });
-  }
-
-  // Idempotency BEFORE any GitHub write: re-inviting existing staff would
-  // re-add them to the team and then still fail on the unique constraint.
-  // Scoped to the REQUESTED role: another role held here is an additional
-  // grant, not a no-op.
-  const existingUser = await findUserByLoginInsensitive(cleanLogin, gitOrganization);
-  if (existingUser) {
-    const existingMembership = await classroomMembershipService.findByClassroomAndUser(
-      classroomId,
-      existingUser.id,
-      role
-    );
-    if (existingMembership) {
-      return {
-        created: false,
-        alreadyExists: true,
-        userId: existingUser.id,
-        login: existingUser.login ?? cleanLogin,
-        name: existingUser.name,
-        role,
-        alreadyOrgMember: true,
-      };
-    }
-  }
-
-  const gitProvider = getGitProvider(gitOrganization);
-
-  let gitUser: {
-    id: number | string;
-    login: string;
-    name?: string | null;
-    email?: string | null;
-    avatar_url?: string | null;
-  };
-  try {
-    const found = await gitProvider.getUserByLogin(cleanLogin);
-    // GitLab names the field `username`; Github names it `login`.
-    gitUser = found && { ...found, login: found.login ?? found.username };
-  } catch (error: unknown) {
-    // Only a 404 means the username is wrong. A rate limit, a network blip or a
-    // bad token must surface as itself — telling the operator "no such user"
-    // would send them off fixing a name that was never the problem.
-    if (!isProviderNotFound(error)) throw error;
-    throw new StaffServiceError('git_user_not_found', `[staff] git user ${cleanLogin} not found`);
-  }
-  if (!gitUser?.login) {
-    throw new StaffServiceError('git_user_not_found', `[staff] git user ${cleanLogin} not found`);
-  }
-
-  // The provider hands back the canonical casing, which may differ from what the
-  // caller typed. Re-check with it BEFORE any GitHub write (ensureClassroomTeam
-  // creates the team) so a differently-cased login is still a no-op.
-  const providerId = accountProviderId(gitOrganization.provider);
-  const gitUserId = String(gitUser.id);
-  const canonicalAccount =
-    (await getPrisma().account.findUnique({
-      where: { provider_id_account_id: { provider_id: providerId, account_id: gitUserId } },
-      select: { id: true, account_id: true, user: { select: { id: true, name: true } } },
-    })) ??
-    (await getPrisma().account.findFirst({
-      where: {
-        provider_id: providerId,
-        username: equalsIgnoringCase(gitUser.login),
-      },
-      select: { id: true, account_id: true, user: { select: { id: true, name: true } } },
-    }));
-  const canonicalUser = canonicalAccount?.user ?? null;
-
-  if (canonicalAccount && canonicalUser) {
-    // The stored row is keyed to a different provider account than the one this
-    // login resolves to today — refuse rather than relink the existing record.
-    // A placeholder (`unresolved:`) account has no id yet and is claimed below.
-    const storedId = canonicalAccount.account_id;
-    if (!storedId.startsWith('unresolved:') && storedId !== gitUserId) {
-      throw new StaffServiceError(
-        'login_conflict',
-        `[staff] login ${gitUser.login} resolves to a different provider account than the stored user record`
-      );
-    }
-
-    const existingMembership = await classroomMembershipService.findByClassroomAndUser(
-      classroomId,
-      canonicalUser.id,
-      role
-    );
-    if (existingMembership) {
-      return {
-        created: false,
-        alreadyExists: true,
-        userId: canonicalUser.id,
-        login: gitUser.login,
-        name: canonicalUser.name,
-        role,
-        alreadyOrgMember: true,
-      };
-    }
-  }
-
-  // Every non-student role shares the one staff team, so this is the same team
-  // whether the new member is an assistant, a teacher or a co-owner.
-  const team = await ensureClassroomTeam(gitProvider, gitOrganization.login, classroom, role);
-
-  // If they are already in the org, a fresh invite 422s and no `member_added`
-  // webhook fires — so just add them to the staff team and activate them below.
-  // Otherwise send the org invite as usual.
-  const alreadyMember = await gitProvider.isUserMemberOfOrganization(
-    gitOrganization.login,
-    gitUser.login
-  );
-
-  if (alreadyMember) {
-    await gitProvider.addTeamMember(gitOrganization.login, team.slug, gitUser.login);
-  } else {
-    try {
-      await gitProvider.inviteToOrganization(gitOrganization.login, String(gitUser.id), [team.id]);
-    } catch (error: unknown) {
-      console.error('Error inviting staff member to organization:', error);
-      reportOrgInviteFailure(error);
-    }
-  }
-
-  // Resolve user and account, then create the membership at the requested role.
-  // An already-known user is left as it is — adding someone as staff must not
-  // rewrite any field of a user record that already exists — apart from
-  // resolving a placeholder account to the provider's real id.
-  let user: { id: string; name: string | null };
-  if (canonicalAccount && canonicalUser) {
-    user = canonicalUser;
-    if (canonicalAccount.account_id !== gitUserId) {
-      await getPrisma().account.update({
-        where: { id: canonicalAccount.id },
-        data: { account_id: gitUserId, username: gitUser.login },
-      });
-    }
-  } else {
-    user = await getPrisma().user.create({
-      data: {
-        name: name || gitUser.name || gitUser.login,
-        role: 'user',
-        image: gitUser.avatar_url ?? null,
-        accounts: {
-          create: {
-            provider_id: providerId,
-            account_id: gitUserId,
-            username: gitUser.login,
-            email: gitUser.email ?? null,
-            image: gitUser.avatar_url ?? null,
-          },
-        },
-      },
-      select: { id: true, name: true },
-    });
-  }
-
-  try {
-    await getPrisma().classroomMembership.create({
-      data: {
-        classroom_id: classroom.id,
-        user_id: user.id,
-        role,
-      },
-    });
-  } catch (error: unknown) {
-    // Last line of defence for the idempotency contract: if the membership row
-    // turned up anyway (a concurrent add, or a lookup that missed it), report
-    // the same already-exists result rather than a generic failure.
-    if (!isUniqueViolation(error)) throw error;
-    return {
-      created: false,
-      alreadyExists: true,
-      userId: user.id,
-      login: gitUser.login,
-      name: user.name,
-      role,
-      alreadyOrgMember: alreadyMember,
-    };
-  }
-
-  // Already-in-org staff get no `member_added` webhook, so flip
-  // has_accepted_invite now that the membership exists. The membership is
-  // made: a run that cannot be queued does not undo the add. It is reported,
-  // and the membership stays pending; in an active, non-archived Github class
-  // (not the example) the class picker accepts it on the person's next visit.
-  let activationQueued = true;
-  if (alreadyMember) {
-    try {
-      await tasks.trigger('activate_membership', {
-        login: gitUser.login,
-        ...(gitOrganization.provider === 'GITHUB' ? { githubUserId: gitUserId } : {}),
-        gitOrganizationId: gitOrganization.id,
-      });
-    } catch (error: unknown) {
-      activationQueued = false;
-      reportError(error, {
-        surface: 'staff.activate',
-        tags: { classroom_id: classroom.id, user_id: user.id },
-      });
-    }
-  }
-
-  return {
-    created: true,
-    alreadyExists: false,
-    userId: user.id,
-    login: gitUser.login,
-    name: user.name,
-    role,
-    alreadyOrgMember: alreadyMember,
-    ...(activationQueued ? {} : { activationQueued: false as const }),
-  };
-};
-
-/**
  * GitLab access level per staff role on the class subgroup. Members inherit
  * every student project in it; teachers can also manage project settings.
  */
@@ -510,138 +183,56 @@ export const GITLAB_STAFF_ACCESS: Record<StaffRole, number> = {
 };
 
 /**
- * `addStaff` for a GitLab classroom. The counterpart of the Github staff team
- * is the class subgroup itself: the person becomes a member of it and inherits
- * every student project. GitLab adds members immediately (no invite to accept,
- * no webhook), so the membership starts accepted.
+ * Add a member of a Gitlab classroom's staff to the class subgroup, the
+ * counterpart of the Github staff team, at the highest staff role they hold.
+ * Gitlab adds people at once: there is no invitation to accept.
  *
- * The person is identified by their GitLab account, never by `User.login`
- * (which holds the Github username when Github is connected, and can name a
- * different person). Someone not yet in Classmoji is pre-provisioned with a
- * GitLab account row, which their first GitLab sign-in then resolves to.
+ * They are added as the Gitlab account they connected on this classroom's
+ * server. Its username is only as fresh as their last sign-in, so it must still
+ * name the same Gitlab user: a stranger may hold it by now.
  */
-const addGitLabStaff = async ({
-  classroom,
-  username,
-  role,
-  name,
-}: {
-  classroom: Awaited<ReturnType<typeof loadClassroom>>;
-  username: string;
-  role: StaffRole;
-  name?: string | null;
-}): Promise<AddStaffResult> => {
+export const grantGitLabStaffAccess = async (
+  classroom: {
+    id: string;
+    git_namespace: string | null;
+    git_organization: Parameters<typeof getGitProvider>[0] & { gitlab_instance_id?: string | null };
+  },
+  userId: string
+): Promise<void> => {
   if (!classroom.git_namespace) {
     throw new StaffServiceError(
       'no_org_configured',
       `[staff] classroom ${classroom.id} has no Gitlab class subgroup`
     );
   }
-  const provider = getGitProvider(classroom.git_organization) as GitLabProvider;
-  const gitlabUser = await provider.getUserByLogin(username);
-  if (!gitlabUser) {
-    throw new StaffServiceError('git_user_not_found', `[staff] Gitlab user ${username} not found`);
-  }
-  // Instance-scoped for a self-managed GitLab: the form sign-in stores too.
-  const gitlabId = scopeGitlabId(classroom.git_organization.gitlab_instance_id, gitlabUser.id);
-
-  const account = await getPrisma().account.findUnique({
-    where: { provider_id_account_id: { provider_id: 'gitlab', account_id: gitlabId } },
-    select: { user: { select: { id: true, name: true } } },
+  const instanceId = classroom.git_organization.gitlab_instance_id ?? null;
+  const user = await getPrisma().user.findUniqueOrThrow({
+    where: { id: userId },
+    select: {
+      accounts: {
+        where: { provider_id: 'gitlab', username: { not: null } },
+        select: { account_id: true, username: true },
+      },
+      classroom_memberships: {
+        where: { classroom_id: classroom.id, role: { in: [...STAFF_ROLES] } },
+        select: { role: true },
+      },
+    },
   });
-  let user = account?.user ?? null;
-
-  if (user) {
-    const existing = await classroomMembershipService.findByClassroomAndUser(
-      classroom.id,
-      user.id,
-      role
+  const account = user.accounts.find(a => parseGitlabId(a.account_id).instanceId === instanceId);
+  const provider = getGitProvider(classroom.git_organization) as GitLabProvider;
+  const gitlabUser = account?.username ? await provider.getUserByLogin(account.username) : null;
+  if (!gitlabUser || scopeGitlabId(instanceId, gitlabUser.id) !== account?.account_id) {
+    throw new StaffServiceError(
+      'git_account_changed',
+      `[staff] user ${userId} has no current Gitlab account on this classroom's server`
     );
-    if (existing) {
-      return {
-        created: false,
-        alreadyExists: true,
-        userId: user.id,
-        login: gitlabUser.username,
-        name: user.name,
-        role,
-        alreadyOrgMember: true,
-      };
-    }
-  } else {
-    // Usernames are unique per provider and server. One held by another
-    // account on this Gitlab is stale (that account renamed): release it, as a
-    // sign-in would (packages/auth/src/providerProfile.ts).
-    const gitlabInstanceId = classroom.git_organization.gitlab_instance_id ?? '';
-    await getPrisma().account.updateMany({
-      where: {
-        provider_id: 'gitlab',
-        gitlab_instance_id: gitlabInstanceId,
-        username: equalsIgnoringCase(gitlabUser.username),
-        NOT: { account_id: gitlabId },
-      },
-      data: { username: null },
-    });
-    user = await getPrisma().user.create({
-      data: {
-        // Their Gitlab name and picture, as a Gitlab sign-in would record them.
-        name: name || gitlabUser.name || gitlabUser.username,
-        image: gitlabUser.avatar_url ?? null,
-        role: 'user',
-        // Git identity lives on the account; their first Gitlab sign-in lands
-        // on it through better-auth's (provider_id, account_id) lookup.
-        accounts: {
-          create: {
-            provider_id: 'gitlab',
-            account_id: gitlabId,
-            gitlab_instance_id: gitlabInstanceId,
-            username: gitlabUser.username,
-            image: gitlabUser.avatar_url ?? null,
-          },
-        },
-      },
-      select: { id: true, name: true },
-    });
   }
-
   await provider.addGroupMember(
     classroom.git_namespace,
     gitlabUser.username,
-    GITLAB_STAFF_ACCESS[role]
+    Math.max(...user.classroom_memberships.map(m => GITLAB_STAFF_ACCESS[m.role as StaffRole]))
   );
-
-  try {
-    await getPrisma().classroomMembership.create({
-      data: { classroom_id: classroom.id, user_id: user.id, role, has_accepted_invite: true },
-    });
-  } catch (error: unknown) {
-    if (!isUniqueViolation(error)) throw error;
-    return {
-      created: false,
-      alreadyExists: true,
-      userId: user.id,
-      login: gitlabUser.username,
-      name: user.name,
-      role,
-      alreadyOrgMember: true,
-    };
-  }
-
-  // Added as an accepted owner straight away (no invite on Gitlab).
-  if (role === 'OWNER') {
-    await planOwnerService.onOwnerAccepted(user.id);
-    await classroomMembershipService.grantOwnerCompanions(classroom.id, user.id);
-  }
-
-  return {
-    created: true,
-    alreadyExists: false,
-    userId: user.id,
-    login: gitlabUser.username,
-    name: user.name,
-    role,
-    alreadyOrgMember: true,
-  };
 };
 
 /**

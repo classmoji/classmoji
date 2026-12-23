@@ -10,22 +10,16 @@ import {
   type UngradedChoice,
   type UngradedSlotsOutcome,
 } from '@classmoji/services';
+import { signStaffInviteToken } from '@classmoji/auth/invite-token';
+import { STAFF_ROLE_NOUN, STAFF_ROLES, type StaffRole } from '@classmoji/utils';
+import { normalizeEmail, INVALID_EMAIL_MESSAGE } from '@classmoji/utils/email';
+import { reportError } from '@classmoji/utils/error-report';
 import { ActionTypes } from '~/constants';
 import { waitForRunCompletion } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
-import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
-
-/** The roles this screen may grant. STUDENT is the roster's business. */
-const STAFF_ROLES = ['ASSISTANT', 'TEACHER', 'OWNER'] as const;
-type StaffRole = (typeof STAFF_ROLES)[number];
-
-const ROLE_NOUN: Record<StaffRole, string> = {
-  ASSISTANT: 'an assistant',
-  TEACHER: 'a teacher',
-  OWNER: 'a co-owner',
-};
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 
 /**
  * The role is client input, so it is checked here rather than trusted. The
@@ -45,8 +39,8 @@ const parseRole = (value: unknown): StaffRole | null =>
  *
  * SHAPE ONLY. Login rules differ by provider (GitHub allows alphanumerics and
  * dashes; GitLab also dots and underscores), so this asks for a plausible
- * single token and leaves the identity question to the provider lookup, which
- * answers it properly with git_user_not_found.
+ * single token and leaves the question of who it is to the service, which
+ * answers with staff_not_found.
  */
 const parseLogin = (value: unknown): string | null => {
   if (typeof value !== 'string') return null;
@@ -58,13 +52,15 @@ const parseLogin = (value: unknown): string | null => {
 const parseGraderFlag = (value: unknown): boolean | null =>
   typeof value === 'boolean' ? value : null;
 
-/**
- * The instructor's optional name for the person. Absent and empty both mean
- * "use the git profile", which is what the service does with a null; anything
- * that is not a string is not an override at all.
- */
-const parseOverride = (value: unknown): string | null =>
+/** The owner's optional name for the person: anything but some text is none. */
+const parseName = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+/** Invitation ids, which the service looks up in this classroom only. */
+const parseIds = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((id): id is string => typeof id === 'string').slice(0, 50)
+    : [];
 
 /** What happens to a removed grader's ungraded submissions (see HelperService.startStaffRemoval). */
 const UNGRADED_CHOICES = [
@@ -140,18 +136,20 @@ const staffErrorMessage = (error: unknown, fallback: string, isGitLab = false): 
   if (!(error instanceof StaffServiceError)) return fallback;
 
   switch (error.code) {
-    case 'git_user_not_found':
-      return isGitLab
-        ? 'No user with that username on Gitlab. Check the spelling and try again.'
-        : 'No Github user with that username. Check the spelling and try again.';
+    case 'invalid_email':
+      return INVALID_EMAIL_MESSAGE;
+    case 'invite_too_soon':
+      return 'That invitation was just sent. Wait a minute before sending it again.';
+    case 'classroom_closed':
+      return 'This class does not take new staff: it is archived, or it is the Example Course.';
+    case 'too_many_invites':
+      return 'This class has too many invitations. Cancel some before inviting more people.';
     case 'staff_not_found':
       return 'That person no longer holds that role in this class — reload the page.';
     case 'no_org_configured':
       return isGitLab
         ? 'This classroom has no linked Gitlab group, so staff cannot be managed yet.'
         : 'This classroom has no linked Github organization, so staff cannot be managed yet.';
-    case 'login_conflict':
-      return 'That username belongs to a different account than the one already on file for it — contact support.';
     case 'last_owner':
       return 'This is the only owner who has accepted. Another owner has to accept their invite before this one can be removed.';
     case 'grader_flag_invalid':
@@ -190,6 +188,28 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   const isGitLab = classroom.git_organization?.provider === 'GITLAB';
 
+  /**
+   * Invitations go out under the owner's name and hand out roles in their
+   * class, so a platform admin viewing as them sends and cancels none.
+   */
+  const refusedViewingAs = async (action: string = ActionTypes.SAVE_USER) => {
+    if (!gate.impersonatedBy) return null;
+    await recordRefusal(
+      request,
+      {
+        userId: gate.userId,
+        classroom,
+        role: membership?.role,
+        impersonatedBy: gate.impersonatedBy,
+      },
+      { tool: 'web:admin.staff', reason: 'impersonating' }
+    );
+    return {
+      action,
+      error: 'Staff invitations are not available while viewing as another user.',
+    };
+  };
+
   // namedAction picks the branch from the query string, so the branch is known
   // even when the body is not readable — which is what decides the ActionTypes
   // below. Getting that wrong would leave the progress callout the client
@@ -211,62 +231,72 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   }
 
   return namedAction(request, {
-    async createStaff() {
+    /** Inviting an address that is invited already sends the email again: that is Resend. */
+    async inviteStaff() {
+      const refused = await refusedViewingAs();
+      if (refused) return refused;
+
       const role = parseRole(data.role);
       if (!role) {
-        return {
-          action: ActionTypes.SAVE_USER,
-          error: 'Pick a role for this staff member.',
-        };
+        return { action: ActionTypes.SAVE_USER, error: 'Pick a role for this staff member.' };
       }
-
-      const login = parseLogin(data.login);
-      if (!login) {
-        return {
-          action: ActionTypes.SAVE_USER,
-          error: `Enter the ${isGitLab ? 'Gitlab' : 'Github'} username of the person to add.`,
-        };
-      }
+      const email = normalizeEmail(data.email);
+      if (!email) return { action: ActionTypes.SAVE_USER, error: INVALID_EMAIL_MESSAGE };
 
       try {
-        // The GitHub profile is resolved server-side by the service from the
-        // login alone, so the client cannot choose the provider_id the account
-        // is keyed to. `classroom.id` is the classroom requireClassroomAdmin
-        // authorized, not a fresh lookup on the same slug.
-        //
-        // Roles are ADDITIVE: granting one to somebody who already holds a
-        // different role here adds a membership rather than replacing theirs.
-        const result = await ClassmojiService.staff.addStaff({
+        // Roles are ADDITIVE: accepting one while holding a different role
+        // here adds a membership rather than replacing theirs.
+        const result = await ClassmojiService.staffInvite.inviteStaff({
           classroomId: classroom.id,
-          login,
+          email,
           role,
-          name: parseOverride(data.name),
-          // The service records the new membership for this owner.
-          actor: await auditActor(request, gate, 'web:staff.create'),
+          name: parseName(data.name),
+          signLink: signStaffInviteToken,
+          // The service records the invitation for this owner.
+          actor: await auditActor(request, gate, 'web:staff.invite'),
         });
-
-        if (result.alreadyExists) {
+        if (result.status === 'already_member') {
           return {
             action: ActionTypes.SAVE_USER,
-            error: `${result.login} is already ${ROLE_NOUN[role]} in this class.`,
+            error: `${result.member} is already ${STAFF_ROLE_NOUN[role]} in this class.`,
           };
         }
-
+        if (!result.emailSent) {
+          return {
+            action: ActionTypes.SAVE_USER,
+            error: 'The invitation is saved, but the email was not sent. Use Resend to try again.',
+          };
+        }
         return {
-          success: `Added ${result.login} as ${ROLE_NOUN[role]}`,
           action: ActionTypes.SAVE_USER,
+          success:
+            result.status === 'resent'
+              ? `Sent the invitation to ${email} again`
+              : `Invited ${email} as ${STAFF_ROLE_NOUN[role]}`,
         };
       } catch (error: unknown) {
-        console.error('createStaff failed:', error);
+        console.error('inviteStaff failed:', error);
         return {
           action: ActionTypes.SAVE_USER,
-          error: staffErrorMessage(
-            error,
-            'Failed to add staff member. Please try again.',
-            isGitLab
-          ),
+          error: staffErrorMessage(error, 'Could not send the invitation. Please try again.'),
         };
       }
+    },
+
+    async cancelInvite() {
+      const refused = await refusedViewingAs();
+      if (refused) return refused;
+      const { cancelled } = await ClassmojiService.staffInvite.cancelInvites(
+        classroom.id,
+        { ids: parseIds([data.inviteId]) },
+        await auditActor(request, gate, 'web:staff.cancel_invite')
+      );
+      return cancelled > 0
+        ? { action: ActionTypes.SAVE_USER, success: 'Invitation cancelled' }
+        : {
+            action: ActionTypes.SAVE_USER,
+            error: 'That invitation is no longer open. Reload the page.',
+          };
     },
 
     async updateStaff() {
@@ -343,6 +373,13 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         };
       }
 
+      // Their other open invitations here, when the owner chose to cancel them.
+      const inviteIds = parseIds(data.cancelInviteIds);
+      if (inviteIds.length > 0) {
+        const refused = await refusedViewingAs(ActionTypes.REMOVE_USER);
+        if (refused) return refused;
+      }
+
       // The removal's row, the plan-owner hand-off it may cause and the
       // grader moves of their ungraded submissions are recorded for this owner.
       const actor = await auditActor(request, gate, 'web:staff.remove');
@@ -381,6 +418,26 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         };
       }
 
+      // They are gone by now: a failure here says so, and the rest goes on.
+      let notCancelled = '';
+      if (inviteIds.length > 0) {
+        try {
+          await ClassmojiService.staffInvite.cancelInvites(
+            classroom.id,
+            { ids: inviteIds },
+            await auditActor(request, gate, 'web:staff.cancel_invite')
+          );
+        } catch (error: unknown) {
+          console.error('removeStaff: invitations not cancelled:', error);
+          reportError(error, {
+            surface: 'staff.cancel_invites',
+            tags: { classroom_id: classroom.id },
+          });
+          notCancelled =
+            ' Their open invitation was not cancelled, so they could still accept it: cancel it in the list.';
+        }
+      }
+
       // waitForRunCompletion throws on a failed run but hands back undefined
       // when its subscription ends without a terminal run. Only a run KNOWN to
       // have completed may have its slots moved. (With nothing to move, the
@@ -401,7 +458,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         return {
           action: ActionTypes.REMOVE_USER,
           error:
-            'The removal is still in progress, so their ungraded submissions were not changed. Once it finishes, they stay listed as grader on those submissions — reassign them from the repository or assignment page.',
+            'The removal is still in progress, so their ungraded submissions were not changed. Once it finishes, they stay listed as grader on those submissions — reassign them from the repository or assignment page.' +
+            notCancelled,
         };
       }
 
@@ -432,10 +490,12 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         ungraded: ungraded ? ungradedOutcomeCounts(ungraded) : null,
       });
 
-      return {
-        success: removalMessage(ungraded),
-        action: ActionTypes.REMOVE_USER,
-      };
+      return notCancelled
+        ? {
+            error: `${removalMessage(ungraded).replace(/\.?$/, '.')}${notCancelled}`,
+            action: ActionTypes.REMOVE_USER,
+          }
+        : { success: removalMessage(ungraded), action: ActionTypes.REMOVE_USER };
     },
   });
 };

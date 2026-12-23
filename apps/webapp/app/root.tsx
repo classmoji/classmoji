@@ -146,11 +146,12 @@ const accountSetupRedirect = (user: AppUser, url: URL): string | null => {
   const next = `${url.pathname}${url.search}`;
   if (!user.email || !user.emailVerified || !user.name?.trim()) {
     if (isUnder(url.pathname, EMAIL_STEP_PATHS)) return null;
-    // A roster invite link lands on the picker with a signed invite token;
-    // hand it to registration or the address is never prefilled (#343).
+    // An invitation link lands on the picker with a signed invite token; hand
+    // it to registration or a student's address is never prefilled (#343), and
+    // come back with it: it works whatever address they register.
     const invite = url.searchParams.get('invite');
     if (invite) params.set('invite', invite);
-    if (url.pathname !== '/select-organization') params.set('next', next);
+    if (invite || url.pathname !== '/select-organization') params.set('next', next);
     const qs = params.toString();
     return `/registration${qs ? `?${qs}` : ''}`;
   }
