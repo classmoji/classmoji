@@ -1,3 +1,4 @@
+import { redirectWithoutRepos } from '~/utils/noRepos.server';
 import { Select, Switch, Alert, Button } from 'antd';
 import { useParams } from 'react-router';
 import { useNotifiedFetcher } from '~/hooks';
@@ -24,7 +25,7 @@ import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 /** Why the controls are off when the settings themselves loaded fine. */
 type EditBlockedReason = 'impersonating' | 'not_owner' | null;
 
-export const loader = async ({ params, request }: Route.LoaderArgs) => {
+export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   const classSlug = params.class!;
 
   // Get classroom with git_organization to find the GitHub org login
@@ -35,6 +36,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     resourceType: 'REPO_SETTINGS',
     attemptedAction: 'view',
   });
+  redirectWithoutRepos(classroom, url, 'settings/general');
 
   const gitOrgLogin = classroom.git_organization?.login ?? null;
 

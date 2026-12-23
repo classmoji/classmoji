@@ -1,3 +1,4 @@
+import { studentsWithoutGit } from '@classmoji/utils';
 import { Suspense, useState } from 'react';
 import { Await, Link } from 'react-router';
 import { Skeleton } from 'antd';
@@ -293,6 +294,8 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     gradingHref,
     regradeRequestsHref,
     assignmentsHref,
+    // No student repositories: nothing here speaks of them or their grading queue.
+    noRepos: studentsWithoutGit(classroom),
   };
 };
 
@@ -306,6 +309,7 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
     gradingHref,
     regradeRequestsHref,
     assignmentsHref,
+    noRepos,
   } = loaderData;
   const classSlug = params.class ?? '';
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -315,6 +319,7 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
   // never speak about the org's live state unless that state was actually
   // fetched (same reasoning the old loader's own comment gave for this check).
   const showReposBanner =
+    !noRepos &&
     !bannerDismissed &&
     Boolean(githubOrganization) &&
     githubOrganization?.default_repository_permission !== 'none';
@@ -368,7 +373,8 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                     gradingHref,
                     regradeRequestsHref,
                     assignmentsHref,
-                    d.hasPastDueAssignment,
+                    // Hand-ins are not in this count: never "all caught up".
+                    !noRepos && d.hasPastDueAssignment,
                     now
                   )
                 }
@@ -392,6 +398,7 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                   gradingProgress={d.gradingProgress}
                   regradeRequests={d.regradeRequests}
                   gradingHref={gradingHref}
+                  noRepos={noRepos}
                 />
               </div>
             </div>

@@ -1,3 +1,5 @@
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { useEffect, useRef, useState } from 'react';
 import { Table } from 'antd';
 import { Button, Panel, Pill, type PillHue } from '@classmoji/ui-components';
@@ -113,6 +115,7 @@ const RegradeRequestsTable = ({
   canResolve = true,
 }: RegradeRequestsTableProps) => {
   const gitCtx = useGitContext();
+  const noRepos = useStore(state => studentsWithoutGit(state.classroom));
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { role } = useRole();
@@ -427,7 +430,8 @@ const RegradeRequestsTable = ({
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <PageTitle>Regrade/Resubmit Requests</PageTitle>
-        {isStudent && (
+        {/* The form lists repository submissions only: none without repositories. */}
+        {isStudent && !noRepos && (
           <Button
             onClick={() => navigate(`/student/${classSlug}/regrade-requests/new`)}
             variant="primary"

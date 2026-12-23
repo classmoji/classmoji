@@ -1,3 +1,4 @@
+import { studentsWithoutGit } from '@classmoji/utils';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { Table, Tooltip } from 'antd';
 import { IconMailForward } from '@tabler/icons-react';
@@ -91,7 +92,9 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
   const activeStudentsColumnKeys: StudentsColumnKey[] = [
     'name',
     ...(isOwner ? (['school_id', 'email'] as const) : []),
-    ...(isGitLab ? [] : (['has_accepted_invite'] as const)),
+    // Where students need no git account they accept in Classmoji, on either
+    // provider, so the status says who has joined.
+    ...(isGitLab && !studentsWithoutGit(classroom) ? [] : (['has_accepted_invite'] as const)),
     ...(canManage ? (['actions'] as const) : []),
   ];
   const { columnWidths, containerProps, overlayProps } = useProportionalTable({

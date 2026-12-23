@@ -12,7 +12,7 @@ import type { ActiveClassLimitData } from '~/components/features/plan/ActiveClas
 import { slugify } from './utils';
 import StepImportModules from './StepImportModules';
 import type { GitLabOptions } from './gitlabOptions.server';
-import type { ImportSelections, ImportableClassroom } from './types';
+import type { ImportSelections, ImportableClassroom, ModuleConfig } from './types';
 
 const CONNECT_URL = `/connect/gitlab?returnTo=${encodeURIComponent('/create-classroom?provider=gitlab')}`;
 
@@ -98,15 +98,22 @@ const GitLabClassroomForm = ({
     navigate(`/admin/${data.classroomSlug}/dashboard`);
   }, [data, navigate, message]);
 
+  // A class whose students need no git account has no repositories: nothing
+  // picked for one is copied, shown or sent, and no template is duplicated.
+  const copiedModules = studentsWithoutGit ? new Map<string, ModuleConfig>() : selectedModules;
+  const copiedSelections = studentsWithoutGit
+    ? { ...importSelections, duplicateTemplates: false }
+    : importSelections;
+
   const submit = () => {
     let importConfig = null;
-    const anySelection = selectedModules.size > 0 || Object.values(importSelections).some(Boolean);
+    const anySelection = copiedModules.size > 0 || Object.values(copiedSelections).some(Boolean);
     if (importEnabled && sourceClassroomId && anySelection) {
       const { pages, slides, modules, forms, lexicon, duplicateTemplates, ...config } =
-        importSelections;
+        copiedSelections;
       importConfig = {
         sourceClassroomId,
-        repositories: Array.from(selectedModules.entries()).map(([id, cfg]) => ({
+        repositories: Array.from(copiedModules.entries()).map(([id, cfg]) => ({
           id,
           includeQuizzes: cfg.includeQuizzes || false,
         })),
@@ -263,13 +270,14 @@ const GitLabClassroomForm = ({
                     setImportEnabled={setImportEnabled}
                     sourceClassroomId={sourceClassroomId}
                     setSourceClassroomId={setSourceClassroomId}
-                    selectedModules={selectedModules}
+                    selectedModules={copiedModules}
                     setSelectedModules={setSelectedModules}
-                    importSelections={importSelections}
+                    importSelections={copiedSelections}
                     setImportSelections={setImportSelections}
                     quizzesOffered={quizzesOffered}
                     onPro={onPro}
                     isGitLab
+                    noRepositories={studentsWithoutGit}
                   />
                 </div>
               )}

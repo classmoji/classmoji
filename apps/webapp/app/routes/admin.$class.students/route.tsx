@@ -233,7 +233,13 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
             />
             {/* The hint names only the fields this viewer's payload carries. */}
             <span id={searchHintId} className="text-xs text-ink-2 pl-0.5">
-              {isOwner ? 'Name, login, email or student ID' : 'Name or login'}
+              {noGit
+                ? isOwner
+                  ? 'Name, email or student ID'
+                  : 'Name'
+                : isOwner
+                  ? 'Name, login, email or student ID'
+                  : 'Name or login'}
             </span>
           </div>
 

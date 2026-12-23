@@ -1,3 +1,5 @@
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { useEffect, useState, useMemo } from 'react';
 import { redirect, useFetcher, useLocation, useNavigate, useParams } from 'react-router';
 import { useCallout } from '@classmoji/ui-components';
@@ -252,6 +254,8 @@ function QuizFormDrawer({ loaderData }: Route.ComponentProps) {
     classroomTokensPerHour,
   } = loaderData;
   const callout = useCallout();
+  // No student repositories: no code of theirs for a quiz to read.
+  const noRepos = useStore(state => studentsWithoutGit(state.classroom));
   const { opened, close } = useRouteDrawer({});
   const { isDarkMode } = useDarkMode();
   const navigate = useNavigate();
@@ -566,6 +570,7 @@ function QuizFormDrawer({ loaderData }: Route.ComponentProps) {
                       name="repositoryId"
                       label="Quiz each student on their code from"
                       tooltip="With Code-Aware on, each student is quizzed on their own copy of this repository"
+                      hidden={noRepos}
                     >
                       <Select placeholder="No repository" allowClear>
                         {assignments?.map((repository: { id: string; title: string }) => (
@@ -614,6 +619,7 @@ function QuizFormDrawer({ loaderData }: Route.ComponentProps) {
                       name="includeCodeContext"
                       label="Code-Aware Quiz"
                       valuePropName="checked"
+                      hidden={noRepos}
                       tooltip="Enable AI agent to analyze student's code submission and ask specific questions about their implementation. Requires a linked repository with student repositories."
                     >
                       <Switch checkedChildren="Enabled" unCheckedChildren="Disabled" />

@@ -33,6 +33,8 @@ interface StepReviewProps {
   backgroundAvailable: boolean;
   /** The creator is on Pro (so is the new class). Off: the Free-plan notice shows. */
   onPro: boolean;
+  /** The new class's students need no git account: it has no repositories. */
+  noRepositories?: boolean;
 }
 
 /** Distinct non-empty template refs across a classroom's repositories. */
@@ -85,6 +87,7 @@ const StepReview = ({
   quizzesOffered,
   backgroundAvailable,
   onPro,
+  noRepositories = false,
 }: StepReviewProps) => {
   const { git_org_id, name } = formValues;
   const selectedOrg = gitOrgs.find(o => o.id === git_org_id);
@@ -313,7 +316,9 @@ const StepReview = ({
           size="small"
         >
           <div className="text-ink-3">
-            No repositories will be imported. You can add repositories later.
+            {noRepositories
+              ? 'No repositories are imported: students of this class need no git account.'
+              : 'No repositories will be imported. You can add repositories later.'}
           </div>
           {/* The modules bring quizzes without any repository (none when quiz
               import is not offered: quizzesToImport counts 0 then). */}

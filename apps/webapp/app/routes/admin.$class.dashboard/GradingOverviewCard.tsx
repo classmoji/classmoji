@@ -24,6 +24,8 @@ interface GradingOverviewCardProps {
   gradingProgress: GradingProgressItem[];
   regradeRequests: StaffRegradeRequestItem[];
   gradingHref: string;
+  /** The class has no student repositories: this card counts none of its grading. */
+  noRepos?: boolean;
 }
 
 type TabKey = 'grading' | 'regrade';
@@ -36,9 +38,11 @@ const TAB_ORDER: FolderTabDef<TabKey>[] = [
 const NeedsGradingPanel = ({
   items,
   gradingHref,
+  noRepos,
 }: {
   items: GradingProgressItem[];
   gradingHref: string;
+  noRepos: boolean;
 }) => {
   const incomplete = [...items]
     .filter(item => item.progress < 100)
@@ -48,7 +52,11 @@ const NeedsGradingPanel = ({
     return (
       <PanelShell title="Needs grading" subtitle="Grading progress, classroom-wide">
         <div className="h-full flex flex-col items-center justify-center text-center">
-          <p className="text-sm text-ink-3">Every assignment is fully graded</p>
+          <p className="text-sm text-ink-3">
+            {noRepos
+              ? 'Grade hand-ins from each assignment on the Assignments page'
+              : 'Every assignment is fully graded'}
+          </p>
         </div>
       </PanelShell>
     );
@@ -82,13 +90,14 @@ const GradingOverviewCard = ({
   gradingProgress,
   regradeRequests,
   gradingHref,
+  noRepos = false,
 }: GradingOverviewCardProps) => {
   const [active, setActive] = useState<TabKey>('grading');
 
   return (
     <TabbedCardShell tabs={TAB_ORDER} activeKey={active} onChange={setActive}>
       {active === 'grading' && (
-        <NeedsGradingPanel items={gradingProgress} gradingHref={gradingHref} />
+        <NeedsGradingPanel items={gradingProgress} gradingHref={gradingHref} noRepos={noRepos} />
       )}
       {active === 'regrade' && (
         <StaffRegradeRequestsPanel

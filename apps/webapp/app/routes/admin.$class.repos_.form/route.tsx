@@ -1,3 +1,4 @@
+import { redirectWithoutRepos } from '~/utils/noRepos.server';
 import { namedAction } from '~/utils/namedAction.server';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
@@ -20,13 +21,14 @@ import {
   studentsWithoutGitRefusal,
 } from '@classmoji/utils';
 
-export const loader = async ({ request, params }: Route.LoaderArgs) => {
+export const loader = async ({ request, params, url: pageUrl }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
 
   const { classroom } = await requireClassroomAdmin(request, classSlug!, {
     resourceType: 'REPOSITORIES',
     action: 'view_module_form',
   });
+  redirectWithoutRepos(classroom, pageUrl);
 
   const url = new URL(request.url);
   const moduleTitle = url.searchParams.get('title');

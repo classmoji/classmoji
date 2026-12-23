@@ -1,3 +1,5 @@
+import { studentsWithoutGit } from '@classmoji/utils';
+import useStore from '~/store';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { ConfigProvider, Popover, Segmented, Select, Table, Tooltip } from 'antd';
@@ -426,7 +428,13 @@ const GradesTable = (props: GradesTableProps) => {
     'emoji',
     ['emoji', 'numbers']
   );
-  const teamRows = useMemo(() => buildTeamRows(teams, students), [teams, students]);
+  // The Teams view is group repository work, which a class whose students
+  // need no git account never has.
+  const noRepos = useStore(state => studentsWithoutGit(state.classroom));
+  const teamRows = useMemo(
+    () => (noRepos ? [] : buildTeamRows(teams, students)),
+    [noRepos, teams, students]
+  );
   // A remembered Teams view falls back to Students in a classroom without teams.
   const view: GradebookView = storedView === 'teams' && teamRows.length > 0 ? 'teams' : 'students';
   const isTeams = view === 'teams';

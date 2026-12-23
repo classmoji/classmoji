@@ -878,6 +878,8 @@ export async function createGithub({
   if (studentsUseGit === false && prepared.state.requestedRepos.length > 0) {
     return refuse('import_refused', NO_REPOSITORIES_TO_IMPORT);
   }
+  // Templates are for student repositories, which such a class has none of.
+  if (studentsUseGit === false) prepared.state.contentSelections.duplicateTemplates = false;
 
   // The Free plan's one-active-class rule (classroomCreateGate.ts).
   const gate = await gateClassroomCreate(user.id, archiveClassroomId);
@@ -1097,6 +1099,8 @@ export async function createGitlab({
   if (studentsUseGit === false && prepared.state.requestedRepos.length > 0) {
     return refuse('import_refused', NO_REPOSITORIES_TO_IMPORT);
   }
+  // Templates are for student repositories, which such a class has none of.
+  if (studentsUseGit === false) prepared.state.contentSelections.duplicateTemplates = false;
 
   // The Free plan's one-active-class rule (classroomCreateGate.ts).
   const gate = await gateClassroomCreate(userId, archiveClassroomId);

@@ -597,23 +597,27 @@ const CommonLayout = ({
               )}
             </button>
           </ProfileDropdown>
-          {classroom?.git_organization?.login && (
-            <Tooltip title={`View on ${gitWeb(gitContextFor(classroom)).label}`}>
-              <button
-                type="button"
-                className="p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors shrink-0"
-                onClick={() => window.open(gitWeb(gitContextFor(classroom)).reposIndex(), '_blank')}
-              >
-                {gitWeb(gitContextFor(classroom)).isGitLab ? (
-                  <span role="img" aria-label="Gitlab" className="inline-flex">
-                    <GitlabLogo size={18} />
-                  </span>
-                ) : (
-                  <img src={githubLogo} alt="GitHub" className="w-[18px] h-[18px] dark:invert" />
-                )}
-              </button>
-            </Tooltip>
-          )}
+          {/* A student with no git account is not in the organization. */}
+          {classroom?.git_organization?.login &&
+            !(noRepos && location.pathname.startsWith('/student/')) && (
+              <Tooltip title={`View on ${gitWeb(gitContextFor(classroom)).label}`}>
+                <button
+                  type="button"
+                  className="p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors shrink-0"
+                  onClick={() =>
+                    window.open(gitWeb(gitContextFor(classroom)).reposIndex(), '_blank')
+                  }
+                >
+                  {gitWeb(gitContextFor(classroom)).isGitLab ? (
+                    <span role="img" aria-label="Gitlab" className="inline-flex">
+                      <GitlabLogo size={18} />
+                    </span>
+                  ) : (
+                    <img src={githubLogo} alt="GitHub" className="w-[18px] h-[18px] dark:invert" />
+                  )}
+                </button>
+              </Tooltip>
+            )}
         </div>
       </div>
 

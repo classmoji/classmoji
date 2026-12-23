@@ -933,8 +933,12 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             {student.name ?? student.login}
           </h1>
           <div className="flex items-center gap-2 text-sm text-ink-3 flex-wrap">
-            <span>@{student.login}</span>
-            <span>·</span>
+            {student.login && (
+              <>
+                <span>@{student.login}</span>
+                <span>·</span>
+              </>
+            )}
             <SchoolIdField value={student.school_id ?? null} editable={isOwner} />
             <span>·</span>
             <span>
