@@ -26,6 +26,11 @@
  *     PUBLIC form records no student identity, so its row carries no
  *     per-student status (only Closed once it closes) and is untracked:
  *     listed, but never counted or Up next.
+ *   - SUBMISSION (a hand-in): their hand-in row (`assignmentSubmission`).
+ *     Submitted once handed in, Not submitted before; late by its hand-in
+ *     time, missing once past the due date (plus the hours bought) with none.
+ *     The grade shows (`scoreEmoji`) only once the assignment's grades are
+ *     released.
  *
  * A done row (submitted or closed) sits under Completed and is never Up next,
  * so a closed row never reads as overdue. A row still in progress (a running
@@ -65,8 +70,9 @@ import * as quizAttemptService from './quizAttempt.service.ts';
 import { netQuizExtensionHours } from './quizGradeItems.service.ts';
 import { waivedAssignmentIdsForStudent } from './quizLateWaiver.service.ts';
 import { findScaleByClassroomId } from './emojiMapping.service.ts';
+import { ownStatesForStudent } from './assignmentSubmission.service.ts';
 
-export type CourseworkType = 'REPO' | 'QUIZ' | 'FORM';
+export type CourseworkType = 'REPO' | 'QUIZ' | 'FORM' | 'SUBMISSION';
 
 /**
  * Where a row stands for this student. REPO rows use NOT_SUBMITTED/SUBMITTED;
@@ -434,6 +440,8 @@ export const listPublishedAssignments = (classroomId: string) =>
       student_deadline: true,
       // A quiz takes no new attempt from its close date on.
       closes_at: true,
+      // A hand-in's grade shows its student only once released.
+      grades_released: true,
       // Its extension price; empty = the classroom's.
       tokens_per_hour: true,
       // The instructions screen's Issue badge: ISSUE mode gets one once
@@ -544,11 +552,12 @@ export const listForStudent = async ({
   const quizIds = assignments.flatMap(a => (a.type === 'QUIZ' && a.quiz_id ? [a.quiz_id] : []));
   const formIds = assignments.flatMap(a => (a.type === 'FORM' && a.form_id ? [a.form_id] : []));
   const hasRepos = assignments.some(a => a.type === 'REPO');
+  const handInAssignments = assignments.filter(a => a.type === 'SUBMISSION');
   const context = { classroomId, userId };
 
   // One read per type for this student. A type whose read fails shows no rows
   // (its statuses would be guesses); the other types still show.
-  const [repoSubmissions, quizJoin, formJoin, settings] = await Promise.all([
+  const [repoSubmissions, quizJoin, formJoin, settings, handInJoin] = await Promise.all([
     givenSubmissions ??
       (hasRepos
         ? helperService
@@ -611,6 +620,22 @@ export const listForStudent = async ({
             where: { classroom_id: classroomId },
             select: { default_tokens_per_hour: true, late_penalty_points_per_hour: true },
           }))().catch(degraded('classroom settings', context, null))
+      : null,
+    // This student's own hand-ins, with only released grades, and the hours
+    // they bought on each (which move a hand-in's due date, so its Missing).
+    handInAssignments.length
+      ? Promise.all([
+          ownStatesForStudent({
+            classroomId,
+            studentId: userId,
+            assignments: handInAssignments,
+          }),
+          netQuizExtensionHours({
+            classroomId,
+            studentId: userId,
+            assignmentIds: handInAssignments.map(a => a.id),
+          }),
+        ]).catch(degraded('hand-ins', context, null))
       : null,
   ]);
   const classroomTokensPerHour = settings?.default_tokens_per_hour ?? 0;
@@ -923,6 +948,32 @@ export const listForStudent = async ({
         external: true,
         externalSameTab: true,
         action: fillable ? { kind: 'FILL_OUT', href } : null,
+      });
+    } else if (a.type === 'SUBMISSION') {
+      // A failed hand-in read shows no row: its status would be a guess.
+      if (!handInJoin) continue;
+      const [handInStates, handInHours] = handInJoin;
+      const state = handInStates.get(a.id);
+      const href = `/student/${classroomSlug}/handins/${encodeURIComponent(a.id)}?from=assignments`;
+      const due = effectiveDeadline(a.student_deadline, Math.max(0, handInHours.get(a.id) ?? 0));
+      const missing = !state && due !== null && now.getTime() > due.getTime();
+      rows.push({
+        ...base,
+        ...NO_LATE_FIELDS,
+        numLateHours: state?.lateHours ?? 0,
+        isLateOverride: state?.isLateOverride ?? false,
+        submittedAt: iso(state?.submittedAt),
+        missing,
+        type: 'SUBMISSION',
+        title: a.title,
+        deadline: iso(a.student_deadline),
+        status: state ? 'SUBMITTED' : 'NOT_SUBMITTED',
+        done: Boolean(state),
+        scoreEmoji: state?.gradeEmoji ?? null,
+        scoredAt: null,
+        href,
+        external: false,
+        action: { kind: 'OPEN', href },
       });
     }
   }

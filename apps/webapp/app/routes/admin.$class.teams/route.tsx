@@ -8,6 +8,8 @@ import { Panel } from '@classmoji/ui-components';
 import { ClassmojiService, TeamServiceError } from '@classmoji/services';
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
@@ -39,6 +41,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
   const navigate = useNavigate();
   const web = useGitWeb();
+  // Where students need no git account, a team is a Classmoji row only.
+  const localOnly = useStore(state => studentsWithoutGit(state.classroom));
   const { teams } = loaderData;
   const { fetcher, notify } = useGlobalFetcher();
   const [query, setQuery] = useState('');
@@ -83,18 +87,27 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
         onOk={confirmDeleteTeam}
         onCancel={() => setPendingDelete(null)}
       >
-        <p className="text-sm text-ink-2">
-          Deletes the team from Classmoji, with its memberships and its {web.terms.repo} records
-          (submissions, grades and analytics). The {web.label} {web.isGitLab ? 'subgroup' : 'team'}{' '}
-          and the {web.terms.repos} stay in the {web.terms.org} unless you choose otherwise.
-        </p>
-        <Checkbox
-          className="mt-3"
-          checked={deleteOnGitHub}
-          onChange={e => setDeleteOnGitHub(e.target.checked)}
-        >
-          Also delete the {web.label} {web.isGitLab ? 'subgroup' : 'team'} and its {web.terms.repos}
-        </Checkbox>
+        {localOnly ? (
+          // Students need no git account here: the team is only ever a Classmoji row.
+          <p className="text-sm text-ink-2">Deletes the team and its memberships from Classmoji.</p>
+        ) : (
+          <>
+            <p className="text-sm text-ink-2">
+              Deletes the team from Classmoji, with its memberships and its {web.terms.repo} records
+              (submissions, grades and analytics). The {web.label}{' '}
+              {web.isGitLab ? 'subgroup' : 'team'} and the {web.terms.repos} stay in the{' '}
+              {web.terms.org} unless you choose otherwise.
+            </p>
+            <Checkbox
+              className="mt-3"
+              checked={deleteOnGitHub}
+              onChange={e => setDeleteOnGitHub(e.target.checked)}
+            >
+              Also delete the {web.label} {web.isGitLab ? 'subgroup' : 'team'} and its{' '}
+              {web.terms.repos}
+            </Checkbox>
+          </>
+        )}
       </Modal>
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <PageTitle className="shrink-0">Teams</PageTitle>

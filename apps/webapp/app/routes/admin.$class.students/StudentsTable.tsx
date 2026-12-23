@@ -7,6 +7,7 @@ import { useGlobalFetcher, useProportionalTable } from '~/hooks';
 import { pickActiveColumns } from '~/utils/proportionalColumns';
 import { useCallout, Panel, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
+import { memberPathKey } from '@classmoji/utils';
 
 interface Student {
   id: string;
@@ -164,9 +165,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
       dataIndex: 'email',
       key: 'email',
       width: columnWidths.email,
-      render: (email: string | null) => (
-        <span className="text-ink-1 truncate block">{email}</span>
-      ),
+      render: (email: string | null) => <span className="text-ink-1 truncate block">{email}</span>,
     },
   ];
 
@@ -219,8 +218,9 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
             onClick={
               canManage && !student._isInvite
                 ? () => {
-                    if (student.login) {
-                      navigate(`${pathname}/${student.login}`);
+                    // A student who needs no git account may have no username.
+                    if (student.login || student.has_accepted_invite) {
+                      navigate(`${pathname}/${memberPathKey(student)}`);
                     } else {
                       callout.show({ variant: 'error', title: 'Student has not accepted invite.' });
                     }
@@ -265,6 +265,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
 
         return (
           <TableActionButtons
+            onView={() => navigate(`${pathname}/${memberPathKey(student)}`)}
             onDelete={() => removeStudent(student)}
             deleteLabel="Remove"
             deleteConfirmTitle="Remove Student"

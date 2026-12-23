@@ -27,6 +27,10 @@ vi.mock('../quizGradeItems.service.ts', () => ({
   loadQuizGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
 }));
 vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
+// No hand-in assignments here: hand-ins add no grade items.
+vi.mock('../assignmentSubmission.service.ts', () => ({
+  loadHandInGradeItems: async () => new Map(),
+}));
 
 const { gradeSummaryForStudent, showsGradeSummary } = await import('../helper.service.ts');
 

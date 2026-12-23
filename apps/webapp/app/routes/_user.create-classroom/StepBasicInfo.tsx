@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useFormContext, Controller } from 'react-hook-form';
-import { Input, Select, Avatar, Button, Divider, Spin } from 'antd';
+import { Input, Select, Avatar, Button, Checkbox, Divider, Spin } from 'antd';
 import { PlusOutlined, LoadingOutlined, EditOutlined } from '@ant-design/icons';
 import { useGitHubAppInstallPopup } from '~/hooks';
 import { sanitizeRepoName } from '@classmoji/utils';
@@ -302,6 +302,25 @@ const StepBasicInfo = ({
             </div>
           </div>
         )}
+
+        <div>
+          <Controller
+            name="students_without_git"
+            control={control}
+            render={({ field }) => (
+              <Checkbox
+                checked={field.value === true}
+                onChange={e => field.onChange(e.target.checked)}
+              >
+                Students don&rsquo;t need a Github account
+              </Checkbox>
+            )}
+          />
+          <div className="mt-1 text-xs text-ink-3">
+            Students join with their email and hand in work through Classmoji. The class has no
+            student repositories, and this can&rsquo;t be changed later.
+          </div>
+        </div>
       </div>
     </Spin>
   );

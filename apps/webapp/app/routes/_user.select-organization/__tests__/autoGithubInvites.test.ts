@@ -64,6 +64,8 @@ describe('autoSendGithubInvites', () => {
           role: { in: ['STUDENT', 'TEACHER', 'ASSISTANT', 'OWNER'] },
           has_accepted_invite: false,
           OR: [{ role: { not: 'STUDENT' } }, { classroom: { status: 'ACTIVE' } }],
+          // Never a student of a class whose students need no git account.
+          NOT: { role: 'STUDENT', classroom: { students_use_git: false } },
           classroom: {
             is_archived: false,
             is_example: false,

@@ -21,11 +21,12 @@ const AvatarGroup = ({ users }: AvatarGroupProps) => {
       size={40}
       overflow={overflow}
       users={slicedUsers.map((user, index) => ({
-        id: user.login ?? String(index),
+        id: String(user.id ?? user.login ?? index),
         login: user.login,
         name: user.name,
         avatarUrl: user.avatar_url || user.avatarUrl,
-        tooltip: `@${user.login}`,
+        // A student who needs no git account may have no username: show their name.
+        tooltip: user.login ? `@${user.login}` : String(user.name ?? ''),
       }))}
     />
   );

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { GITLAB_ANTD_BUTTON, GITLAB_BUTTON_LOGO } from '~/components/ui/gitlabButton';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useNavigate, useSearchParams } from 'react-router';
-import { Alert, App, Button, Card, Form, Input, Select } from 'antd';
+import { Alert, App, Button, Card, Checkbox, Form, Input, Select } from 'antd';
 
 import { useGlobalFetcher } from '~/hooks';
 import { ActionTypes } from '~/constants';
@@ -59,6 +59,7 @@ const GitLabClassroomForm = ({
   const [groupId, setGroupId] = useState<number | null>(gitlab.groups[0]?.id ?? null);
   const [name, setName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
+  const [studentsWithoutGit, setStudentsWithoutGit] = useState(false);
 
   // Import from an existing classroom (Github or Gitlab), the same choices as
   // the Github wizard's import step.
@@ -119,6 +120,7 @@ const GitLabClassroomForm = ({
       name,
       timezone: browserTimeZone(),
       importConfig,
+      students_without_git: studentsWithoutGit,
     });
   };
 
@@ -242,6 +244,15 @@ const GitLabClassroomForm = ({
                   onChange={e => setName(e.target.value)}
                   onBlur={() => setNameTouched(true)}
                 />
+              </Form.Item>
+
+              <Form.Item extra="Students join with their email and hand in work through Classmoji. The class has no student repositories, and this can't be changed later.">
+                <Checkbox
+                  checked={studentsWithoutGit}
+                  onChange={e => setStudentsWithoutGit(e.target.checked)}
+                >
+                  Students don&rsquo;t need a Gitlab account
+                </Checkbox>
               </Form.Item>
 
               {importableClassrooms.length > 0 && (

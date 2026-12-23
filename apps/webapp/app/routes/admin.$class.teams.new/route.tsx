@@ -8,6 +8,8 @@ import { useGlobalFetcher, useDisclosure } from '~/hooks';
 import { ClassmojiService, TeamServiceError, teamServiceErrorText } from '@classmoji/services';
 import { ActionTypes } from '~/constants';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
@@ -29,6 +31,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 const AdminNewTeam = ({ loaderData }: Route.ComponentProps) => {
   const { tags } = loaderData;
   const web = useGitWeb();
+  // Where students need no git account, a team is a Classmoji row only.
+  const localOnly = useStore(state => studentsWithoutGit(state.classroom));
 
   const { fetcher, notify } = useGlobalFetcher();
   const navigate = useNavigate();
@@ -220,7 +224,8 @@ const AdminNewTeam = ({ loaderData }: Route.ComponentProps) => {
             >
               <Radio value="secret">Secret - can only be seen by its members.</Radio>
               <Radio value="closed">
-                Visible - can be seen by every member of this {web.terms.org}.
+                Visible - can be seen by every member of this{' '}
+                {localOnly ? 'classroom' : web.terms.org}.
               </Radio>
             </Radio.Group>
           </div>

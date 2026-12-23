@@ -403,6 +403,7 @@ const CreateClassroomForm = ({
       name: '',
       slug: '',
       content_repo: '',
+      students_without_git: false,
     },
   });
 

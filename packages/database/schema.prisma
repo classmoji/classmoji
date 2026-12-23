@@ -76,10 +76,13 @@ enum RepositoryType {
 // What an Assignment points at. REPO assignments are GitHub issues in their
 // repository's student repos (graded); QUIZ and FORM assignments bind a quiz
 // or a form into a module and are structural only for now (no grade).
+// SUBMISSION assignments take text and/or files handed in through Classmoji
+// itself (`AssignmentSubmission`), graded on the classroom's scale; no git.
 enum AssignmentType {
   REPO
   QUIZ
   FORM
+  SUBMISSION
 }
 
 enum TeamFormationMode {
@@ -574,6 +577,11 @@ model User {
   quiz_attempts_adjusted        QuizAttempt[]             @relation("QuizAttemptAdjustedBy")
   /// Quiz attempts whose instructor comment this user (teaching team) wrote.
   quiz_attempts_commented       QuizAttempt[]             @relation("QuizAttemptCommentBy")
+  /// Hand-ins on SUBMISSION assignments: this user's own (a student), the
+  /// ones they last graded, the ones whose feedback they last wrote.
+  hand_ins                      AssignmentSubmission[]    @relation("AssignmentSubmissionStudent")
+  hand_ins_graded               AssignmentSubmission[]    @relation("AssignmentSubmissionGradedBy")
+  hand_ins_feedback             AssignmentSubmission[]    @relation("AssignmentSubmissionFeedbackBy")
   regrade_requests              RegradeRequest[]
   /// Regrade requests this user (teaching team) resolved.
   regrade_requests_resolved     RegradeRequest[]          @relation("RegradeRequestResolvedBy")
@@ -789,6 +797,12 @@ model Classroom {
   // True for the auto-provisioned per-user "Example Course" sandbox used by the
   // in-classroom onboarding tour. Backed by a mock GitOrganization (no live GitHub).
   is_example                   Boolean         @default(false)
+  /// False when this classroom's students need no Github or Gitlab account:
+  /// they join and work with their Classmoji account alone, are never invited
+  /// to the organization and get no repositories, so the class has no
+  /// repository assignments. Chosen when the classroom is created. Read it
+  /// with `studentsWithoutGit` (@classmoji/utils). Staff always use git.
+  students_use_git             Boolean         @default(true)
   /// Who created this classroom. Provenance only (support, analytics); never
   /// decides access or plan limits. NULL for classrooms created before it was
   /// recorded: an inferred value would make history confidently wrong.
@@ -840,9 +854,9 @@ model Classroom {
   created_at                   DateTime        @default(now())
   updated_at                   DateTime        @default(now()) @updatedAt
 
-  git_organization      GitOrganization       @relation(fields: [git_org_id], references: [id], onDelete: Cascade)
-  creator               User?                 @relation("ClassroomCreator", fields: [created_by], references: [id], onDelete: SetNull)
-  plan_owner            User?                 @relation("ClassroomPlanOwner", fields: [plan_owner_id], references: [id], onDelete: SetNull)
+  git_organization      GitOrganization        @relation(fields: [git_org_id], references: [id], onDelete: Cascade)
+  creator               User?                  @relation("ClassroomCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  plan_owner            User?                  @relation("ClassroomPlanOwner", fields: [plan_owner_id], references: [id], onDelete: SetNull)
   settings              ClassroomSettings?
   memberships           ClassroomMembership[]
   modules               Module[]
@@ -867,6 +881,7 @@ model Classroom {
   import_job            ImportJob?
   site                  ClassroomSite?
   forms                 Form[]
+  hand_ins              AssignmentSubmission[]
   content_assets        ContentAsset[]
   content_index         ContentIndex[]
   media_objects         MediaObject[]
@@ -1315,6 +1330,8 @@ model Assignment {
   token_transactions   TokenTransaction[]
   // Students whose late penalty staff waived on this quiz (QUIZ only).
   quiz_late_waivers    QuizLateWaiver[]
+  // Students' hand-ins (SUBMISSION only).
+  submissions          AssignmentSubmission[]
 
   @@unique([repository_id, title])
   @@index([repository_id])
@@ -1550,6 +1567,70 @@ model SubmissionFeedback {
 
   @@index([author_id])
   @@map("submission_feedback")
+}
+
+/// A student's hand-in on a SUBMISSION assignment: text and/or files, one row
+/// per (assignment, student), replaced on resubmit until it is graded. Its
+/// grade (one emoji on the classroom's scale), feedback text and late override
+/// live here, never on GitRepoAssignment. Read only through
+/// `ClassmojiService.assignmentSubmission`, which selects columns on purpose
+/// (the feedback text and file bytes never ride along). Students see the
+/// grade and feedback only once the assignment's `grades_released`.
+model AssignmentSubmission {
+  id                 String    @id @default(uuid())
+  assignment_id      String
+  student_id         String
+  /// The assignment's classroom, stored so every read scopes by it.
+  classroom_id       String
+  /// The text handed in (at most HANDIN_TEXT_MAX_CHARS); empty when files only.
+  body               String    @default("")
+  /// The latest hand-in; lateness is read from it.
+  submitted_at       DateTime
+  first_submitted_at DateTime  @default(now())
+  submit_count       Int       @default(1)
+  /// Staff waived the late penalty.
+  is_late_override   Boolean   @default(false)
+  /// The grade: an emoji of the classroom's scale (a `score-N` badge on the numeric one).
+  grade_emoji        String?
+  graded_by_id       String?
+  graded_at          DateTime?
+  /// Staff feedback to the student (at most SUBMISSION_FEEDBACK_MAX_CHARS).
+  feedback           String?
+  feedback_by_id     String?
+  feedback_at        DateTime?
+  created_at         DateTime  @default(now())
+  updated_at         DateTime  @default(now()) @updatedAt
+
+  assignment  Assignment                 @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  student     User                       @relation("AssignmentSubmissionStudent", fields: [student_id], references: [id], onDelete: Cascade)
+  classroom   Classroom                  @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  graded_by   User?                      @relation("AssignmentSubmissionGradedBy", fields: [graded_by_id], references: [id], onDelete: SetNull)
+  feedback_by User?                      @relation("AssignmentSubmissionFeedbackBy", fields: [feedback_by_id], references: [id], onDelete: SetNull)
+  files       AssignmentSubmissionFile[]
+
+  @@unique([assignment_id, student_id])
+  @@index([classroom_id])
+  @@index([student_id])
+  @@map("assignment_submissions")
+}
+
+/// A file handed in with an AssignmentSubmission (at most
+/// HANDIN_FILE_MAX_BYTES each, HANDIN_MAX_FILES per hand-in). The row keeps
+/// its name, type and size; the bytes are in the media bucket.
+model AssignmentSubmissionFile {
+  id            String   @id @default(uuid())
+  submission_id String
+  filename      String
+  content_type  String
+  size_bytes    Int
+  /// Where the bytes are in the media bucket: `h/{classroom}/{submission}/{file}`.
+  storage_key   String
+  created_at    DateTime @default(now())
+
+  submission AssignmentSubmission @relation(fields: [submission_id], references: [id], onDelete: Cascade)
+
+  @@index([submission_id])
+  @@map("assignment_submission_files")
 }
 
 model AssignmentGrade {

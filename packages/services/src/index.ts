@@ -21,6 +21,7 @@ export {
   MAX_FILE_SIZE,
   ALLOWED_EXTENSIONS,
   FileRefusedError,
+  StorageNotConfiguredError,
   uploadRefusalStatus,
 } from './content/utils/validateFile.ts';
 export type { FileTypePolicy, FileRefusalReason } from './content/utils/validateFile.ts';

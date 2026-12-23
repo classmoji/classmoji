@@ -285,6 +285,37 @@ describe('root loader payload', () => {
     expect(data.gitMode).toBe('GITHUB');
   });
 
+  it('lets an email-only student into a class whose students need no git account, and nowhere else', async () => {
+    const noGitClass = {
+      ...CLASSROOM_ROW,
+      id: 'class-nogit',
+      slug: 'nogit-class',
+      students_use_git: false,
+    };
+    const row = (id: string, role: string, classroom: Row) => ({
+      ...USER_ROW.classroom_memberships[0],
+      id,
+      role,
+      classroom_id: classroom.id,
+      classroom,
+    });
+    const asUser = (memberships: Row[]) =>
+      findUniqueMock.mockImplementation(async (query: { include?: Row; select?: Row }) =>
+        project({ ...USER_ROW, accounts: [], classroom_memberships: memberships }, query)
+      );
+
+    asUser([row('mem-1', 'STUDENT', CLASSROOM_ROW), row('mem-2', 'STUDENT', noGitClass)]);
+    expect(await load('/student/nogit-class/dashboard')).not.toBeInstanceOf(Response);
+    // A class whose students use git still asks for the account.
+    const elsewhere = await load('/student/test-class/dashboard');
+    expect(elsewhere).toBeInstanceOf(Response);
+    expect((elsewhere as unknown as Response).headers.get('Location')).toBe('/select-organization');
+
+    // Staff of the class connect git as in every class.
+    asUser([row('mem-2', 'STUDENT', noGitClass), row('mem-3', 'ASSISTANT', noGitClass)]);
+    expect(await load('/assistant/nogit-class/dashboard')).toBeInstanceOf(Response);
+  });
+
   it('returns the session fields the impersonation banner reads', async () => {
     const data = await load('/student/test-class/dashboard');
 

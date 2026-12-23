@@ -111,7 +111,13 @@ describe('loader', () => {
     const data = payload(await loader(args()));
     expect(data).toEqual({
       state: 'signed_out',
-      classroom: { name: 'CS 10', organization: 'cs10-org', provider: 'GITHUB', gitlabHost: null },
+      classroom: {
+        name: 'CS 10',
+        organization: 'cs10-org',
+        provider: 'GITHUB',
+        gitlabHost: null,
+        noGit: false,
+      },
       signInUrl: `/?redirect=${encodeURIComponent(`/join/${CODE}`)}`,
     });
     expect(JSON.stringify(data)).not.toContain('class-x');

@@ -30,6 +30,8 @@ import getPrisma from '@classmoji/database';
 import { canonicalTimeZone, defaultContentRepoName } from '@classmoji/utils';
 import { createWithUniqueClassroomSlug } from './classroomSlug.ts';
 import { purgeClassroomMedia } from '../media/index.ts';
+import { purgeStoredFiles } from '../media/purgeStoredFiles.ts';
+import { isMediaConfigured } from '../media/mediaConfig.ts';
 import {
   NO_SERVICE_AUDIT,
   recordForActor,
@@ -556,7 +558,8 @@ export const SANDBOX_SWEEP_MIN_TX_MS = 60_000;
  * classroom; there is no Github side to clean because the sandbox org has no
  * installation. A sandbox holding media goes through `purgeClassroomMedia`
  * first, as `classroom.deleteById` does, so no R2 object is left unnamed; one
- * whose purge fails stays until the next run.
+ * whose purge fails stays until the next run. Each chunk is purged just before
+ * its delete, so a backlog is worked through rather than re-purged.
  *
  * The sandboxes still due are deleted in chunks of `SANDBOX_SWEEP_CHUNK`
  * (oldest first), all-or-nothing per chunk, like `classroom.deleteById`: each
@@ -621,29 +624,6 @@ export async function deleteAbandonedExampleClassrooms(
     orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
   });
 
-  // Media first, outside the transactions (it calls the store): a sandbox
-  // whose purge fails is kept for the next run.
-  const due: string[] = [];
-  for (const c of candidates) {
-    if ((c._count.media_objects ?? 0) === 0) {
-      due.push(c.id);
-      continue;
-    }
-    if (outOfTime || deadline - clock() < SANDBOX_SWEEP_MIN_TX_MS) {
-      stop();
-      continue;
-    }
-    try {
-      await purgeClassroomMedia(c.id);
-      due.push(c.id);
-    } catch (error: unknown) {
-      console.error('[exampleClassroom] media purge failed; kept until next run', {
-        classroomId: c.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
   /** Delete `ids` and write their one row, in one transaction; how many went. */
   const deleteRecorded = (ids: string[], limit: { maxWait: number; timeout: number }) =>
     prisma.$transaction(async tx => {
@@ -672,11 +652,47 @@ export async function deleteAbandonedExampleClassrooms(
 
   const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+  // The bucket first, outside the transactions (it calls the store): its media
+  // and its hand-in files (`purgeStoredFiles`, which lists `h/` whenever there
+  // is a bucket). Purged a chunk at a time, each chunk deleted right after its
+  // purge, so a run with a backlog deletes as it goes instead of spending its
+  // budget purging sandboxes it then has no time to delete (and purging them
+  // again next run). A purge starts only while there is still time for it and
+  // its chunk's delete. A sandbox whose purge fails is kept for the next run,
+  // and so is one there is no time left to purge. With no bucket and no media
+  // row there is nothing to call.
+  const bucket = isMediaConfigured();
+  const purgeReserve = CLASSROOM_DELETE_TX.maxWait + 2 * SANDBOX_SWEEP_MIN_TX_MS;
+  /** Purge a sandbox's bucket objects; whether it may now be deleted. */
+  const purged = async (c: (typeof candidates)[number]): Promise<boolean> => {
+    const media = c._count.media_objects ?? 0;
+    if (!bucket && media === 0) return true;
+    if (outOfTime || deadline - clock() < purgeReserve) {
+      stop();
+      return false;
+    }
+    try {
+      await purgeStoredFiles(c.id);
+      if (media > 0) await purgeClassroomMedia(c.id);
+      return true;
+    } catch (error: unknown) {
+      console.error('[exampleClassroom] bucket purge failed; kept until next run', {
+        classroomId: c.id,
+        error: errorMessage(error),
+      });
+      return false;
+    }
+  };
+
   let deleted = 0;
   // Sandboxes of the chunks that failed, retried once every chunk has gone.
   const retry: string[] = [];
-  for (let i = 0; i < due.length; i += chunkSize) {
-    const chunk = due.slice(i, i + chunkSize);
+  for (let i = 0; i < candidates.length && !outOfTime; i += chunkSize) {
+    const chunk: string[] = [];
+    for (const c of candidates.slice(i, i + chunkSize)) {
+      if (await purged(c)) chunk.push(c.id);
+    }
+    if (chunk.length === 0) continue;
     const limit = txLimit(CLASSROOM_DELETE_TX);
     if (!limit) {
       stop();

@@ -14,6 +14,11 @@ import { ActionTypes } from '~/constants';
 import { gitTerms } from '~/utils/gitWeb';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import {
+  studentsWithoutGit,
+  STUDENTS_WITHOUT_GIT_REFUSAL,
+  studentsWithoutGitRefusal,
+} from '@classmoji/utils';
 
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
@@ -355,6 +360,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       }
     },
     async create() {
+      // No repositories where students need no git account (the service refuses too).
+      if (studentsWithoutGit(classroom)) return saveError(STUDENTS_WITHOUT_GIT_REFUSAL);
       if (!(await isClassroomTag(tag))) {
         return saveError('Please choose a team tag from this classroom.');
       }
@@ -390,6 +397,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         };
       } catch (error: unknown) {
         if (isTitleTaken(error)) return saveError(TITLE_TAKEN);
+        const noGitRefusal = studentsWithoutGitRefusal(error);
+        if (noGitRefusal) return saveError(noGitRefusal);
         console.error('Repository create error:', error);
         return {
           error: `Failed to create ${terms.repo}. Please try again.`,

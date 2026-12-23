@@ -74,6 +74,12 @@ vi.mock('@classmoji/services', () => ({
     entitlement: {
       quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisibleOrThrow(...a),
     },
+    // Quiz and hand-in items load together (`loadGradeItems`); the mock stands for both.
+    assignmentSubmission: {
+      loadGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
+      submittedForGradebook: async () => ({}),
+      ownStatesForStudent: async () => new Map(),
+    },
     quizGradeItems: {
       loadQuizGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
     },
@@ -339,6 +345,7 @@ describe('student report loader — quiz grade items', () => {
       classroomId: 'c-1',
       quizzesVisible: true,
       userIds: ['u-1'],
+      releasedHandInsOnly: false,
     });
     // A counted zero reaches the page as an item, so the total and the row show it.
     expect(data.quizItems).toEqual([ITEM]);

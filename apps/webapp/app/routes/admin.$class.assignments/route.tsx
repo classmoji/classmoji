@@ -5,7 +5,14 @@ import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import { IconLoader2, IconSend } from '@tabler/icons-react';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { namedAction } from '~/utils/namedAction.server';
-import { feedbackPlaceRefusal, openToStudents, titleToIdentifier } from '@classmoji/utils';
+import {
+  feedbackPlaceRefusal,
+  studentsWithoutGit,
+  STUDENTS_WITHOUT_GIT_REFUSAL,
+  studentsWithoutGitRefusal,
+  openToStudents,
+  titleToIdentifier,
+} from '@classmoji/utils';
 
 import { ClassmojiService, type CourseworkType } from '@classmoji/services';
 import { assignmentCreateIdsRefusal, isScopedId } from '@classmoji/services/scoped-id';
@@ -296,6 +303,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         // the template, named after the assignment, so each student's copy is
         // `<title-slug>-<login>` (or `-<team>` for a team assignment).
         // Published later from the Repositories page.
+        // No repositories where students need no git account: say so, rather than fail
+        // trying to make a template on a git host it does not have.
+        if (assignmentData.type === 'REPO' && studentsWithoutGit(classroom)) {
+          return { error: STUDENTS_WITHOUT_GIT_REFUSAL };
+        }
         if (assignmentData.type === 'REPO' && !assignmentData.repository_id) {
           const title = String(assignmentData.title ?? '').trim();
           // The repository is named separately from the assignment: the form
@@ -411,6 +423,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       } catch (error: unknown) {
         const placeRefusal = feedbackPlaceError(error);
         if (placeRefusal) return { error: feedbackPlaceRefusalMessage(placeRefusal, terms) };
+        const noGitRefusal = studentsWithoutGitRefusal(error);
+        if (noGitRefusal) return { error: noGitRefusal };
         console.error('[admin.assignments] Assignment create error:', error);
         return { error: 'Failed to create assignment. Please try again.' };
       }

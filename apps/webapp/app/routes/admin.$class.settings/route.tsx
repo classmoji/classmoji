@@ -1,5 +1,7 @@
 import { Outlet, useNavigate, useParams, useLocation } from 'react-router';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import PageTitle from '~/components/ui/display/PageTitle';
 
@@ -18,13 +20,20 @@ const ALL_TABS: FolderTabDef[] = [
   { key: 'danger-zone', label: 'Danger Zone', danger: true, dataTour: 'settings-tab-danger-zone' },
 ];
 
+/**
+ * Settings a classroom whose students need no git account has no use for:
+ * repositories. Team settings (tags) stay: its teams are Classmoji rows.
+ */
+const NO_REPO_HIDDEN_TABS = ['repos'];
+
 const OrgSettings = () => {
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
   const location = useLocation();
   const { isGitLab, terms } = useGitWeb();
+  const noRepos = useStore(state => studentsWithoutGit(state.classroom));
   // Gitlab classrooms keep the tab for webhook upkeep, under Gitlab's word.
-  const tabs = ALL_TABS.map(tab =>
+  const tabs = ALL_TABS.filter(tab => !noRepos || !NO_REPO_HIDDEN_TABS.includes(tab.key)).map(tab =>
     tab.key === 'repos' && isGitLab ? { ...tab, label: terms.Repos } : tab
   );
 

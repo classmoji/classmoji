@@ -24,6 +24,7 @@ import {
 // The barrel, whose write half (and the S3 client behind it) loads only when a
 // classroom is actually deleted.
 import { purgeClassroomMedia } from '../media/index.ts';
+import { purgeStoredFiles } from '../media/purgeStoredFiles.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
 
 /**
@@ -302,7 +303,8 @@ export interface ClassroomDeleteActor {
 /**
  * Delete a Classroom by ID.
  *
- * The classroom's media objects in R2 go FIRST. Its `media_objects` rows
+ * The classroom's media objects in R2 go FIRST (and its hand-in files,
+ * `purgeStoredFiles`). Its `media_objects` rows
  * cascade away with the classroom, and after that nothing names the objects —
  * they would sit in the bucket unreachable and unbilled. A purge that fails
  * throws and the classroom is NOT deleted, so the caller can say so and the
@@ -331,6 +333,8 @@ export interface ClassroomDeleteActor {
  */
 export const deleteById = async (id: string, by: ClassroomDeleteActor) => {
   await purgeClassroomMedia(id);
+  // Its hand-in files, by the same rule.
+  await purgeStoredFiles(id);
   const prisma = getPrisma();
   const [facts, assignments] = await Promise.all([
     prisma.classroom.findUnique({
