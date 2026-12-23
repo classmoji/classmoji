@@ -2,7 +2,7 @@ import { Form, Switch } from 'antd';
 import { namedAction } from '~/utils/namedAction.server';
 
 import { ClassmojiService, ClassroomSettingsValidationError } from '@classmoji/services';
-import { listTimeZones } from '@classmoji/utils';
+import { listTimeZones, studentsWithoutGit } from '@classmoji/utils';
 import { SettingSection } from '~/components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher } from '~/hooks';
@@ -10,6 +10,7 @@ import ProfileSection from './ProfileSection';
 import StatusSection from './StatusSection';
 import DefaultPageSection from './DefaultPageSection';
 import TimeZoneSection from './TimeZoneSection';
+import StudentGitSection from './StudentGitSection';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { pickSettings } from '~/utils/pickSettings';
 import { classroomForClient } from '~/utils/classroomForClient';
@@ -82,6 +83,11 @@ const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
         publishedPages={publishedPages}
       />
       <TimeZoneSection current={timeZone} zones={timeZones} />
+      {studentsWithoutGit(classroom) && (
+        <StudentGitSection
+          platform={classroom.git_organization?.provider === 'GITLAB' ? 'Gitlab' : 'Github'}
+        />
+      )}
       <SettingSection
         title="Features"
         description="Enable or disable optional features for this classroom."
@@ -221,6 +227,20 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       return {
         success: 'Time zone updated',
         action: ActionTypes.SAVE_TIME_ZONE,
+      };
+    },
+
+    async requireStudentGit() {
+      // One way, and only for a class whose students need no git account; the
+      // service records it, and how many students go back to pending.
+      const result = await ClassmojiService.classroom.requireGitForStudents(
+        classroom.id,
+        await auditActor(request, gate, 'web:settings.general.student_git')
+      );
+      if (!result.changed) return { error: 'Students of this class already need a git account.' };
+      return {
+        success: 'Students now need a git account',
+        action: ActionTypes.REQUIRE_STUDENT_GIT,
       };
     },
 

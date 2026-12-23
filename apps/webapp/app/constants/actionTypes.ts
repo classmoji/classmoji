@@ -3,6 +3,7 @@ export const ActionTypes = {
   SAVE_EXTENSION_SETTINGS: 'save-extension-settings',
   SAVE_DEFAULT_PAGE: 'save-default-page',
   SAVE_TIME_ZONE: 'save-time-zone',
+  REQUIRE_STUDENT_GIT: 'require-student-git',
   SAVE_RECENT_VIEWERS: 'save-recent-viewers',
   SAVE_RECENTLY_VIEWED: 'save-recently-viewed',
   SAVE_THEME: 'save-theme',

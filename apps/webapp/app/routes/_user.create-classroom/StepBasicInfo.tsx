@@ -318,7 +318,7 @@ const StepBasicInfo = ({
           />
           <div className="mt-1 text-xs text-ink-3">
             Students join with their email and hand in work through Classmoji. The class has no
-            student repositories, and this can&rsquo;t be changed later.
+            student repositories until you require an account in its settings.
           </div>
         </div>
       </div>
