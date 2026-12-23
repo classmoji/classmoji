@@ -7,7 +7,7 @@ const autoInviteFailedAt = new Map<string, number>();
 
 /**
  * Send or find the Github org invite for each of the user's pending
- * memberships in an active Github class, or accept the membership when they
+ * memberships in a Github class (an active one, for a student), or accept the membership when they
  * are already in the organization. Every role: a co-owner added through Staff
  * is pending until they join the organization, like the rest of the staff,
  * though the picker always shows them as an owner. Returns classroom id →
@@ -28,8 +28,9 @@ export async function autoSendGithubInvites(
         // Every role, on purpose: owners added through Staff are pending too.
         role: { in: ['STUDENT', 'TEACHER', 'ASSISTANT', 'OWNER'] },
         has_accepted_invite: false,
+        // Students wait for the class to open; staff finish joining before it does.
+        OR: [{ role: { not: 'STUDENT' } }, { classroom: { status: 'ACTIVE' } }],
         classroom: {
-          status: 'ACTIVE',
           is_archived: false,
           is_example: false,
           git_organization: { provider: 'GITHUB' },

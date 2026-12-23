@@ -1,8 +1,8 @@
 /**
  * A git provider's 4xx (the provider saying no: an invite already pending,
- * not allowed, not there, invalid) is an answer and never reported, in the
- * staff org invite and in team administration; a 5xx, a network failure and
- * a database fault are reported, with the status as their only tag.
+ * not allowed, not there, invalid) is an answer and never reported in team
+ * administration; a 5xx, a network failure and a database fault are reported,
+ * with the status as their only tag.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -19,7 +19,6 @@ vi.mock('@classmoji/database', () => ({
   whereGitUsername: () => ({}),
 }));
 
-const { reportOrgInviteFailure } = await import('../staff.service.ts');
 const { failureReason } = await import('../teamAdmin.service.ts');
 
 let captured: Array<{ error: unknown; context: ReportContext }>;
@@ -37,24 +36,6 @@ beforeEach(() => {
 afterEach(() => {
   setErrorReporter(null);
   vi.restoreAllMocks();
-});
-
-describe('staff org invite', () => {
-  it.each([403, 404, 422])('does not report a provider %i', status => {
-    reportOrgInviteFailure(withStatus(status));
-    expect(captured).toEqual([]);
-  });
-
-  it('reports a 5xx and a failure without a status', () => {
-    const down = withStatus(502);
-    const network = new TypeError('fetch failed');
-    reportOrgInviteFailure(down);
-    reportOrgInviteFailure(network);
-    expect(captured).toEqual([
-      { error: down, context: { surface: 'staff.org_invite', tags: { status: 502 } } },
-      { error: network, context: { surface: 'staff.org_invite', tags: { status: undefined } } },
-    ]);
-  });
 });
 
 describe('team administration', () => {

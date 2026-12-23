@@ -561,6 +561,7 @@ model User {
   subscriptions                 Subscription[]
   billing_events                BillingEvent[]
   classroom_memberships         ClassroomMembership[]
+  staff_invites_sent            StaffInvite[]
   classrooms_created            Classroom[]               @relation("ClassroomCreator")
   classrooms_plan_owned         Classroom[]               @relation("ClassroomPlanOwner")
   git_repos                     GitRepo[]                 @relation("StudentRepositories")
@@ -860,6 +861,7 @@ model Classroom {
   calendar_events       CalendarEvent[]
   ai_conversations      AIConversation[]
   classroom_invites     ClassroomInvite[]
+  staff_invites         StaffInvite[]
   resource_views        ResourceView[]
   notifications         Notification[]
   import_job            ImportJob?
@@ -2571,6 +2573,29 @@ model ClassroomInvite {
   @@unique([school_email, classroom_id])
   @@index([classroom_id])
   @@map("classroom_invites")
+}
+
+/// An open invitation to a classroom's teaching staff. It is not a membership
+/// and belongs to no account: whoever may accept it (`staffInvite.service.ts`)
+/// gets one, and the row goes.
+model StaffInvite {
+  id            String    @id @default(uuid())
+  classroom_id  String
+  email         String // Lower case
+  name          String?
+  role          Role
+  invited_by_id String?
+  sent_at       DateTime? @default(now()) // Null when the last email could not be sent
+  expires_at    DateTime // The emailed link names this moment, so a new one ends the old link
+  created_at    DateTime  @default(now())
+
+  classroom  Classroom @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  invited_by User?     @relation(fields: [invited_by_id], references: [id], onDelete: SetNull)
+
+  @@unique([classroom_id, email, role])
+  @@index([email])
+  @@index([invited_by_id])
+  @@map("staff_invites")
 }
 
 // ============================================================================

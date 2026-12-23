@@ -571,6 +571,8 @@ export interface MembershipRemovalActor extends MembershipActor {
   audit?: AuditActor | null;
   /** Whether the membership removed had been accepted, for that row. */
   hadAcceptedInvite?: boolean;
+  /** Why Github's part of the removal was not (all) done, a code, for that row. */
+  providerSkipped?: string;
 }
 
 /**
@@ -676,6 +678,7 @@ export const remove = async (
             ...(actor.hadAcceptedInvite !== undefined
               ? { had_accepted_invite: actor.hadAcceptedInvite }
               : {}),
+            ...(actor.providerSkipped ? { provider_skipped: actor.providerSkipped } : {}),
             removal: 'completed',
             ...(otherRowsRemoved > 0 ? { companion_rows_removed: otherRowsRemoved } : {}),
           },

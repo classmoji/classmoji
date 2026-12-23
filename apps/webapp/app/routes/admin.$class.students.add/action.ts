@@ -22,7 +22,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   );
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
 
-  const data = (await request.json()) as { students: Array<{ email: string; name?: string }> };
+  const data = (await request.json()) as {
+    students: Array<{ email: string; name?: string }>;
+    /** An invite's Resend: only the message differs. */
+    resend?: boolean;
+  };
 
   // Shared with the MCP roster_add_student tool: the DB split + email
   // composition live in the service; the route triggers the returned emails.
@@ -46,7 +50,9 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
   const added = result.addedExistingUsers + result.invitedNewUsers;
   const already = result.alreadyEnrolled.length;
   const messages: string[] = [];
-  if (added > 0 || already === 0) {
+  if (data.resend === true && result.invitedNewUsers > 0) {
+    messages.push('Invitation sent again.');
+  } else if (added > 0 || already === 0) {
     messages.push(`${added} student${added !== 1 ? 's' : ''} invited to the class.`);
   }
   if (already > 0) messages.push(`${already} already in the class.`);

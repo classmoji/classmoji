@@ -7,11 +7,11 @@
  * tools cover the whole staff range (ASSISTANT / TEACHER / OWNER), which is why
  * granting OWNER carries its own confirm gate.
  *
- * Backbone: ClassmojiService.staff.* (extracted in phase A so the web route
- * and these tools take ONE code path — same precedent as roster.service.ts).
- * The service resolves the GitHub profile SERVER-SIDE from the login, so a tool
- * caller holding only a login works and no client can choose the provider_id
- * the account is keyed to.
+ * Backbone: ClassmojiService.staff.* and staffInvite.* (one code path with the
+ * web route). Staff join by accepting an invitation in the web app: staff_add
+ * sends one, or sends it again, and staff_remove with an email cancels one.
+ * No tool accepts one, on purpose (AGENTS.md): an agent never takes on a role
+ * for its user from a link it read.
  *
  * S1: classroomId is ALWAYS ctx.classroom.classroomId, never request input, so
  * every membership lookup inside the service is already classroom-scoped. A
@@ -31,6 +31,9 @@ import {
   type UngradedSlotsOutcome,
 } from '@classmoji/services';
 import type { AuditActor } from '@classmoji/services/audit';
+import { signStaffInviteToken } from '@classmoji/auth/invite-token';
+import { readsAsSamePerson, STAFF_ROLES } from '@classmoji/utils';
+import { isValidEmail } from '@classmoji/utils/email';
 import { z } from 'zod';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
@@ -38,13 +41,12 @@ import {
   noteServiceAudit,
   ok,
   OWNER_ONLY,
+  refuseViewAs,
   requireClassroomCtx,
   scopedNotFound,
   serviceActor,
+  writeAudit,
 } from './shared.ts';
-
-/** The three staff roles these tools manage; STUDENT belongs to the roster tools. */
-const STAFF_ROLES = ['ASSISTANT', 'TEACHER', 'OWNER'] as const;
 
 /**
  * Shared prose so all three tools describe the same model. The multi-role rule
@@ -52,25 +54,19 @@ const STAFF_ROLES = ['ASSISTANT', 'TEACHER', 'OWNER'] as const;
  * replace, because a membership is unique on (classroom, user, role).
  */
 const ROLE_MODEL_NOTE =
-  'ASSISTANT is the common case (TAs). Roles are additive: adding a role to someone who already ' +
-  'holds another in this classroom GRANTS AN ADDITIONAL role and leaves the existing one in ' +
-  'place (they are then treated at their highest role). All staff roles share one GitHub staff ' +
-  'team, so the GitHub-side access is the same for all three. Use list_teaching_team to read the ' +
-  'current staff and their roles.';
+  'ASSISTANT is the common case (TAs). Roles are additive: someone who already holds another ' +
+  'role in this classroom keeps it and gains this one (they are then treated at their highest ' +
+  'role). list_teaching_team shows the current staff, their roles and the open invitations.';
 
 /**
  * Map the service's caller-fixable failures onto tool errors.
  *
- * - `git_user_not_found` → a PLAIN not_found: the miss is on GitHub's user
- *   lookup, not on a classroom-scoped record, so there is nothing to leak and
- *   the message should say what actually failed.
+ * - `invite_too_soon`, `too_many_invites`, `classroom_closed` → invalid_params
+ *   saying what to do.
  * - `staff_not_found` → the uniform scopedNotFound (unknown login and "holds
  *   that role in another classroom" are indistinguishable to the caller).
  * - `no_org_configured` → invalid_params: the classroom is not linked to a git
  *   organization, so staff cannot be managed until that is fixed.
- * - `login_conflict` → invalid_params with a neutral message: the stored user
- *   record is keyed to a different account than this login resolves to, which
- *   only a human with both records in front of them can untangle.
  * - `last_owner` → invalid_params naming the reason: the classroom would be
  *   left with no owner, which is a fixable mistake (add another owner first).
  * - `grader_flag_invalid` → invalid_params: is_grader is meaningless on an
@@ -81,10 +77,23 @@ const ROLE_MODEL_NOTE =
 function mapStaffError(error: unknown): unknown {
   if (!(error instanceof StaffServiceError)) return error;
   switch (error.code) {
-    case 'git_user_not_found':
+    case 'invite_too_soon':
       return new ToolError(
-        'not_found',
-        'No user with that username on the classroom’s Github/Gitlab'
+        'invalid_params',
+        'This invitation was sent less than a minute ago. Wait a minute first',
+        'INVITE_TOO_SOON'
+      );
+    case 'too_many_invites':
+      return new ToolError(
+        'invalid_params',
+        'This classroom has too many staff invitations. Cancel some first (staff_remove)',
+        'TOO_MANY_INVITATIONS'
+      );
+    case 'classroom_closed':
+      return new ToolError(
+        'invalid_params',
+        'This classroom does not take new staff: it is archived, or it is the Example Course',
+        'CLASSROOM_CLOSED'
       );
     case 'staff_not_found':
       return scopedNotFound('Staff member');
@@ -92,11 +101,6 @@ function mapStaffError(error: unknown): unknown {
       return new ToolError(
         'invalid_params',
         'This classroom has no linked Github organization or Gitlab group — staff cannot be managed'
-      );
-    case 'login_conflict':
-      return new ToolError(
-        'invalid_params',
-        'This login is associated with a different account — contact support'
       );
     case 'last_owner':
       return new ToolError(
@@ -127,9 +131,15 @@ function mapStaffError(error: unknown): unknown {
   }
 }
 
+const emailArg = z
+  .string()
+  .trim()
+  .refine(isValidEmail, 'Invalid email address')
+  .meta({ format: 'email' });
+
 interface StaffAddArgs {
   classroom: string;
-  login: string;
+  email: string;
   role: StaffRole;
   name?: string;
   confirm?: true;
@@ -144,19 +154,14 @@ interface StaffAddArgs {
  */
 const staffAddShape = {
   classroom: z.string().describe("Classroom reference as 'org/slug'"),
-  login: z.string().min(1).max(100).describe('The staff member GitHub username'),
+  email: emailArg.describe('Where to send the invitation: any address they read'),
   role: z
     .enum(STAFF_ROLES)
     .describe(
       'ASSISTANT (TA — the usual choice), TEACHER (co-instructor), or OWNER (co-owner: full ' +
         'control, requires confirm:true)'
     ),
-  name: z
-    .string()
-    .min(1)
-    .max(200)
-    .optional()
-    .describe('Display name override (defaults to their GitHub profile name)'),
+  name: z.string().min(1).max(200).optional().describe('Their name, for the email and the list'),
   confirm: z
     .literal(true)
     .optional()
@@ -181,34 +186,31 @@ export const staffAddArgsSchema = z.strictObject(staffAddShape).superRefine((arg
 
 export const staffAddTool: ToolDefinition<StaffAddArgs> = {
   name: 'staff_add',
-  // Sends a REAL GitHub org invite (openWorld). Adds a membership only —
-  // nothing is removed, so not destructive. That holds for role:OWNER too: it
-  // creates a membership rather than destroying one, and the annotation follows
-  // the same convention as every other creating tool here. The extra weight an
-  // OWNER grant carries is expressed where it is enforced — the confirm gate in
-  // staffAddArgsSchema — not by re-labelling one tool differently from its peers.
+  // Sends a REAL email (openWorld). Adds an invitation only: nothing is
+  // removed, so not destructive. That holds for role:OWNER too: the extra
+  // weight an OWNER grant carries is the confirm gate in staffAddArgsSchema.
   annotations: { destructive: false, openWorld: true },
-  title: 'Add a teaching-staff member',
+  title: 'Invite someone to the teaching staff',
   description:
-    "Adds someone to the classroom's teaching team by GitHub username at the given role, and " +
-    'invites them to the classroom GitHub organization if they are not already a member (someone ' +
-    'already in the org is added straight to the staff team instead). Owner only. Idempotent per ' +
-    'role: if they already hold that role here it reports already_exists and changes nothing. New ' +
-    'members must accept the GitHub org invite before their access is live. ' +
+    "Invites someone to the classroom's teaching staff by email, at the given role. Owner only. " +
+    'They get an email with a link, open for two weeks: they sign in (or create an account), ' +
+    'connect Github or Gitlab, whichever the class runs on, and accept in the web app; no tool ' +
+    'accepts for them. Until then they have no access, and list_teaching_team shows them under ' +
+    'invitations. To resend an invitation, invite the same address at the same role again: it ' +
+    'then lasts two more weeks and the earlier link stops working (at most one email a minute). ' +
+    'Someone already on the staff at that role is named and nothing is sent. ' +
     ROLE_MODEL_NOTE +
-    ' Use staff_update to make an assistant or teacher a grader. OWNER requires confirm:true: a ' +
-    'co-owner gains full control of the classroom, including deleting it. Note that a co-owner ' +
-    'added here holds a Classmoji role, NOT GitHub organization admin — operations that act with ' +
-    "the requesting person's own GitHub credentials (notably the danger-zone GitHub cleanup when " +
-    'deleting a classroom) will fail for a co-owner who is not a GitHub org admin.',
+    ' OWNER requires confirm:true: a co-owner gains full control of the classroom, including ' +
+    'deleting it, but is NOT made an admin of the Github organization.',
   scope: 'write',
   roles: OWNER_ONLY,
-  // Tighter than the default bucket: every call can send a real GitHub org
-  // invitation, so cap it at a burst of 5 and roughly 3 per minute sustained.
+  // Tighter than the default bucket: every call can send a real email, so
+  // cap it at a burst of 5 and roughly 3 per minute sustained.
   rateLimit: { capacity: 5, refillPerSecond: 0.05 },
   inputSchema: staffAddShape,
   handler: async (args, ctx) => {
-    const classroom = requireClassroomCtx(ctx);
+    const { classroomId } = requireClassroomCtx(ctx);
+    refuseViewAs(ctx);
 
     // The OWNER-only confirm rule lives in the schema; the raw shape the
     // registry hands the SDK cannot carry a cross-field refinement, so it is
@@ -217,60 +219,44 @@ export const staffAddTool: ToolDefinition<StaffAddArgs> = {
     if (!parsed.success) {
       throw new ToolError('invalid_params', parsed.error.issues[0]?.message ?? 'Invalid arguments');
     }
+    const { email, role, name } = parsed.data;
 
     let result;
     try {
       // classroomId is ALWAYS the authorized classroom, never request input.
-      result = await ClassmojiService.staff.addStaff({
-        classroomId: classroom.classroomId,
-        login: parsed.data.login,
-        role: parsed.data.role,
-        name: parsed.data.name,
-        // The service records the new membership (STAFF, CREATE) for this
-        // caller once it is saved; an existing one records nothing.
+      result = await ClassmojiService.staffInvite.inviteStaff({
+        classroomId,
+        email,
+        role,
+        name,
+        signLink: signStaffInviteToken,
+        // The service records the invitation (STAFF, CREATE or UPDATE) for
+        // this caller.
         actor: serviceActor(ctx, 'staff_add'),
       });
     } catch (error) {
       throw mapStaffError(error);
     }
-    noteServiceAudit(ctx, result.audit);
 
-    // An already-existing membership at this role short-circuits inside the
-    // service BEFORE any GitHub or DB write — no mutation to audit in that case.
-    if (!result.created) {
+    if (result.status === 'already_member') {
       return ok({
         success: true,
-        created: false,
-        already_exists: true,
-        login: result.login,
-        user_id: result.userId,
-        role: result.role,
-        message: `${result.login} already holds the ${result.role} role in this classroom — nothing changed.`,
+        status: result.status,
+        role,
+        message: `${result.member} already holds the ${role} role in this classroom. Nothing was sent.`,
       });
     }
-
+    noteServiceAudit(ctx, result.audit);
     return ok({
       success: true,
-      created: true,
-      already_exists: false,
-      login: result.login,
-      user_id: result.userId,
-      name: result.name,
-      role: result.role,
-      // Already-in-org staff are added straight to the staff team; everyone
-      // else gets an org invite they must accept before access is live.
-      github: result.alreadyOrgMember ? 'team_added' : 'invited',
-      invite_pending: !result.alreadyOrgMember,
-      // Already in the org, but the run that accepts the membership could not
-      // be queued: the membership is made and still pending.
-      ...(result.activationQueued === false ? { activation_queued: false } : {}),
-      message: result.alreadyOrgMember
-        ? gitTermsFor(ctx).platform === 'Gitlab'
-          ? `${result.login} has been added to the class subgroup on Gitlab as ${result.role}; their access is live now.`
-          : result.activationQueued === false
-            ? `${result.login} was already in the Github org and has been added to the staff team as ${result.role}. Their membership here is still pending: in an active class it is accepted the next time they open the class picker.`
-            : `${result.login} was already in the Github org and has been added to the staff team as ${result.role}.`
-        : `${result.login} has been invited to the Github organization as ${result.role} — their access goes live once they accept the invite.`,
+      status: result.status,
+      role,
+      email_sent: result.emailSent,
+      message: !result.emailSent
+        ? 'The invitation is saved, but its email could not be sent. Invite them again to send it.'
+        : result.status === 'resent'
+          ? 'They were already invited, so the invitation was sent again.'
+          : `Invited as ${role}. They have no access until they accept.`,
     });
   },
 };
@@ -336,7 +322,8 @@ type UngradedChoiceArg = (typeof UNGRADED_CHOICES)[number];
 
 interface StaffRemoveArgs {
   classroom: string;
-  login: string;
+  login?: string;
+  email?: string;
   role: StaffRole;
   confirm: true;
   ungraded_submissions?: UngradedChoiceArg;
@@ -345,7 +332,10 @@ interface StaffRemoveArgs {
 /** One shape for both surfaces (the registry's raw shape and the guard below). */
 const staffRemoveShape = {
   classroom: z.string().describe("Classroom reference as 'org/slug'"),
-  login: z.string().min(1).max(100).describe('The staff member GitHub username'),
+  login: z.string().min(1).max(100).optional().describe('The staff member GitHub username'),
+  email: emailArg
+    .optional()
+    .describe('Instead of login: the address of an open invitation to cancel'),
   role: z.enum(STAFF_ROLES).describe('Which role to remove — the other roles they hold survive'),
   confirm: z
     .literal(true)
@@ -391,8 +381,12 @@ function describeUngraded(outcome: UngradedSlotsOutcome) {
   };
 }
 
-/** Exported so tests pin the confirm gate. */
-export const staffRemoveArgsSchema = z.strictObject(staffRemoveShape);
+/** A member or an invitation, never both. Exported so tests pin it and the confirm gate. */
+export const staffRemoveArgsSchema = z
+  .strictObject(staffRemoveShape)
+  .refine(args => (args.login === undefined) !== (args.email === undefined), {
+    message: 'Give login for a staff member, or email for an open invitation',
+  });
 
 type StaffRemoveTool = ToolDefinition<StaffRemoveArgs>;
 
@@ -403,13 +397,14 @@ export const staffRemoveTool: StaffRemoveTool = {
   annotations: { destructive: true, openWorld: true },
   title: 'Remove a teaching-staff member from the classroom',
   description:
-    'Removes one role from a teaching-team member. Owner only, destructive, requires ' +
+    'Removes one role (login), or cancels an open invitation (email). Owner only, requires ' +
     'confirm:true. Roles are additive: only the membership at the given role is deleted; any ' +
     'other role they hold here survives with its access. A background workflow removes them ' +
-    'from the classroom GitHub staff team unless another staff role keeps them on it, and from ' +
-    'the GitHub organization only if they hold no other membership there. The last owner cannot ' +
-    'be removed; an owner may remove their own owner role while another exists, which can end ' +
-    'their own GitHub access. UNGRADED SUBMISSIONS: if this leaves them with no grader-flagged ' +
+    'from the classroom GitHub staff team unless another staff role keeps them on it, and, if no ' +
+    'other class of theirs is there, from the GitHub organization (an unaccepted invitation is ' +
+    'withdrawn; org owners stay). The last owner cannot be removed. open_invitations in ' +
+    'the response may be theirs too (matched_by address or name): check with the owner, then ' +
+    'cancel them. UNGRADED SUBMISSIONS: if this leaves them with no grader-flagged ' +
     'ASSISTANT or TEACHER role while they are grader on submissions with no grade yet, ' +
     'ungraded_submissions is required and the refusal gives the count. reassign spreads them ' +
     'over the other eligible graders, least-loaded per assignment (unassigns when there are ' +
@@ -439,10 +434,28 @@ export const staffRemoveTool: StaffRemoveTool = {
     }
 
     const classroomId = classroom.classroomId;
+    const { login, email, role } = parsed.data;
     const choiceArg = parsed.data.ungraded_submissions ?? null;
     // Who the removal's row, the plan-owner hand-off and the grader moves
     // are recorded for.
     const actor = serviceActor(ctx, 'staff_remove');
+
+    if (login === undefined) {
+      refuseViewAs(ctx);
+      const { cancelled, audit } = await ClassmojiService.staffInvite.cancelInvites(
+        classroomId,
+        { email: email!, role },
+        actor
+      );
+      if (cancelled === 0) throw scopedNotFound('Invitation');
+      noteServiceAudit(ctx, audit);
+      return ok({
+        success: true,
+        invitation_cancelled: true,
+        role,
+        message: 'Invitation cancelled. The link in their email no longer works.',
+      });
+    }
 
     let started: StaffRemovalStart;
     try {
@@ -453,8 +466,8 @@ export const staffRemoveTool: StaffRemoveTool = {
       // moved until the caller has decided.
       started = await HelperService.startStaffRemoval({
         classroomId,
-        login: parsed.data.login,
-        role: parsed.data.role,
+        login,
+        role,
         ungradedSubmissions: choiceArg,
         requireChoice: true,
         actor,
@@ -467,8 +480,8 @@ export const staffRemoveTool: StaffRemoveTool = {
       if (choiceArg && error instanceof StaffServiceError && error.code === 'staff_not_found') {
         return settleLeftover(ctx, actor, {
           classroomId,
-          login: parsed.data.login,
-          role: parsed.data.role,
+          login,
+          role,
           choice: choiceArg,
         });
       }
@@ -555,6 +568,23 @@ export const staffRemoveTool: StaffRemoveTool = {
       );
     }
 
+    // Invitations here that read as theirs: they could still accept one.
+    const theirs = (await ClassmojiService.staffInvite.listInvites(classroomId)).flatMap(
+      ({ name, email, role: invitedRole, state }) => {
+        const matched_by = readsAsSamePerson(started, { name, email });
+        return matched_by ? [{ name, email, role: invitedRole, state, matched_by }] : [];
+      }
+    );
+    // The owner is about to read those addresses.
+    if (theirs.length > 0) {
+      await writeAudit(ctx, {
+        action: 'VIEW',
+        resource_type: 'STAFF',
+        data: { tool: 'staff_remove', invitations: theirs.length },
+      });
+    }
+    const openInvitations = theirs.length > 0 ? { open_invitations: theirs } : {};
+
     if (removal === 'pending') {
       return ok({
         success: true,
@@ -564,6 +594,7 @@ export const staffRemoveTool: StaffRemoveTool = {
         user_id: started.userId,
         role: started.role,
         ...(ungraded ? { ungraded_submissions: ungraded } : {}),
+        ...openInvitations,
         message: started.choice
           ? `Removal of the ${started.role} role is still running, so their ${started.ungradedCount} ` +
             'ungraded submissions were NOT changed. Once list_teaching_team no longer shows the ' +
@@ -583,6 +614,7 @@ export const staffRemoveTool: StaffRemoveTool = {
       user_id: started.userId,
       role: started.role,
       ...(ungraded ? { ungraded_submissions: ungraded } : {}),
+      ...openInvitations,
       message:
         followup === 'needs_decision'
           ? `Removed the ${started.role} role. Another removal finished at the same time, so they ` +

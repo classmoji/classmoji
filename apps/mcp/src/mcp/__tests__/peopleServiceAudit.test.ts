@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
   classroomFindById: vi.fn(),
   findByClassroomAndUser: vi.fn(),
   findByGitUsername: vi.fn(),
-  addStaff: vi.fn(),
+  inviteStaff: vi.fn(),
   updateStaff: vi.fn(),
   startStaffRemoval: vi.fn(),
   settleUngradedSlots: vi.fn(),
@@ -77,8 +77,11 @@ vi.mock('@classmoji/services', () => {
         findByClassroomAndUser: (...a: unknown[]) => mocks.findByClassroomAndUser(...a),
       },
       user: { findByGitUsername: (...a: unknown[]) => mocks.findByGitUsername(...a) },
+      staffInvite: {
+        inviteStaff: (...a: unknown[]) => mocks.inviteStaff(...a),
+        listInvites: () => Promise.resolve([]),
+      },
       staff: {
-        addStaff: (...a: unknown[]) => mocks.addStaff(...a),
         updateStaff: (...a: unknown[]) => mocks.updateStaff(...a),
         recordStaffRemoval: (...a: unknown[]) => mocks.recordStaffRemoval(...a),
         recordLeftoverSettled: (...a: unknown[]) => mocks.recordLeftoverSettled(...a),
@@ -215,31 +218,22 @@ interface Case {
 const CASES: Case[] = [
   {
     tool: 'staff_add',
-    args: { classroom: 'o/c', login: 'ta-ann', role: 'ASSISTANT' },
+    args: { classroom: 'o/c', email: 'ann@x.edu', role: 'ASSISTANT' },
     answer: audit =>
-      mocks.addStaff.mockResolvedValue({
-        created: true,
-        alreadyExists: false,
-        userId: 'ta-1',
-        login: 'ta-ann',
-        name: 'Ann',
-        role: 'ASSISTANT',
-        alreadyOrgMember: false,
+      mocks.inviteStaff.mockResolvedValue({
+        status: 'invited',
+        inviteId: 'inv-1',
+        emailSent: true,
         audit,
       }),
-    service: () => mocks.addStaff,
+    service: () => mocks.inviteStaff,
     actorOf: ([arg]) => (arg as { actor: unknown }).actor,
     payload: {
       success: true,
-      created: true,
-      already_exists: false,
-      login: 'ta-ann',
-      user_id: 'ta-1',
-      name: 'Ann',
+      status: 'invited',
       role: 'ASSISTANT',
-      github: 'invited',
-      invite_pending: true,
-      message: expect.any(String),
+      email_sent: true,
+      message: 'Invited as ASSISTANT. They have no access until they accept.',
     },
   },
   {
@@ -447,11 +441,19 @@ describe('roster_remove_student', () => {
 });
 
 describe('under View as', () => {
+  const updateCase = CASES.find(c => c.tool === 'staff_update')!;
+
   it('the actor names the admin viewing as the caller', async () => {
-    CASES[0].answer(WRITTEN);
-    await call(CASES[0].tool, CASES[0].args, { impersonatedBy: 'admin-1' });
-    expect(mocks.addStaff.mock.calls[0][0]).toMatchObject({
-      actor: { ...actorFor('staff_add'), impersonatedBy: 'admin-1' },
+    updateCase.answer(WRITTEN);
+    await call(updateCase.tool, updateCase.args, { impersonatedBy: 'admin-1' });
+    expect(updateCase.actorOf(updateCase.service().mock.calls[0])).toMatchObject({
+      ...actorFor('staff_update'),
+      impersonatedBy: 'admin-1',
     });
+  });
+
+  it('nobody is invited', async () => {
+    await call(CASES[0].tool, CASES[0].args, { impersonatedBy: 'admin-1' });
+    expect(mocks.inviteStaff).not.toHaveBeenCalled();
   });
 });
