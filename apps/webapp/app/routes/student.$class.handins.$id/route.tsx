@@ -12,7 +12,7 @@ import {
 } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { useCallout } from '@classmoji/ui-components';
+import { Pill, useCallout } from '@classmoji/ui-components';
 import {
   HANDIN_FILE_MAX_BYTES,
   HANDIN_MAX_FILES,
@@ -356,15 +356,14 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
           <section
             ref={status}
             role="status"
-            className="rounded-xl bg-mint-bg ring-1 ring-mint-bord p-4 flex items-start gap-3"
+            className="rounded-xl ring-1 ring-line p-4 flex items-start gap-3"
           >
             <IconCircleCheck size={22} className="text-mint-ink shrink-0 mt-0.5" />
-            <div className="flex flex-col gap-0.5 text-sm">
-              <span className="font-semibold text-mint-ink">
-                {justSubmitted ? 'Submission received' : 'Submitted'}
-                {submission.lateHours > 0 && (
-                  <span className="ml-2 chip chip-submitted">{submission.lateHours}h late</span>
-                )}
+            <div className="flex flex-col gap-1 text-sm">
+              <span className="flex flex-wrap items-center gap-2 font-semibold text-ink-1">
+                {justSubmitted ? 'Submission received' : 'Your submission'}
+                <Pill hue="mint">Submitted</Pill>
+                {submission.lateHours > 0 && <Pill hue="amber">{submission.lateHours}h late</Pill>}
               </span>
               <span className="text-ink-2">
                 {fmt(submission.submittedAt)}
@@ -383,8 +382,9 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
             </div>
           </section>
         ) : (
-          <section className="rounded-xl bg-page-over p-4 text-sm text-ink-2">
-            <span className="font-semibold text-ink-1">Not submitted yet</span>
+          <section className="rounded-xl ring-1 ring-line p-4 flex items-center gap-2 text-sm">
+            <span className="font-semibold text-ink-1">Your submission</span>
+            <Pill hue="honey">Not submitted yet</Pill>
           </section>
         )}
 
@@ -504,7 +504,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
               />
               <div
                 className={`flex flex-col items-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors ${
-                  dragging ? 'border-accent bg-page-over' : 'border-line-strong'
+                  dragging ? 'border-accent' : 'border-line-strong'
                 }`}
                 onDragOver={e => {
                   e.preventDefault();
@@ -517,7 +517,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                   if (!busy) addFiles(e.dataTransfer.files);
                 }}
               >
-                <IconUpload size={28} className="text-ink-3" />
+                <IconUpload size={28} className={dragging ? 'text-accent' : 'text-ink-3'} />
                 <span className="text-sm font-medium text-ink-1">
                   Drag files here, or choose them
                 </span>

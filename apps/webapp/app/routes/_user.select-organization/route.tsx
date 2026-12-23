@@ -543,6 +543,7 @@ function buildLandingClasses(allMemberships: LandingMembership[]): LandingClass[
         slug: `@${gitLogin}/${orgLogin}`,
         githubOrg: gitLogin,
         provider: org.git_organization?.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB',
+        noGit: studentsWithoutGit(org),
         role: deriveRole(
           m.role,
           m.has_accepted_invite,
