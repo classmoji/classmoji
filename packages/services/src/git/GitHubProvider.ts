@@ -1274,7 +1274,8 @@ export class GitHubProvider extends GitProvider {
   }
 
   /**
-   * Remove user from organization
+   * Remove an active member from the organization. An invitation still open is
+   * not a member yet: `withdrawOrganizationInvitation`.
    * @param {string} org - Organization login
    * @param {string} username - GitHub username
    */
@@ -1284,6 +1285,15 @@ export class GitHubProvider extends GitProvider {
       org,
       username,
     });
+  }
+
+  /**
+   * Cancel a user's open invitation to the organization, with the team places
+   * it names. The same app permission as removing a member (Members, write).
+   */
+  async withdrawOrganizationInvitation(org: string, username: string): Promise<void> {
+    const octokit = await this.#getOctokit();
+    await octokit.request('DELETE /orgs/{org}/memberships/{username}', { org, username });
   }
 
   /**
@@ -1307,22 +1317,31 @@ export class GitHubProvider extends GitProvider {
   }
 
   /**
-   * Where a user stands with the organization: `active` member, `pending`
-   * (an open invitation), or `none` (no membership, and no invitation, or one
-   * that expired; Github drops invitations after 7 days).
+   * Where a user stands with the organization, and at which role (`admin` for
+   * an owner, or someone invited as one): an `active` member or `pending` (an
+   * open invitation). Null without a membership or an open invitation; Github
+   * drops invitations after 7 days.
    */
-  async orgMembershipState(org: string, username: string): Promise<'active' | 'pending' | 'none'> {
+  async orgMembership(
+    org: string,
+    username: string
+  ): Promise<{ state: 'active' | 'pending'; role: string } | null> {
     const octokit = await this.#getOctokit();
     try {
       const { data } = await octokit.request('GET /orgs/{org}/memberships/{username}', {
         org,
         username,
       });
-      return data.state === 'pending' ? 'pending' : 'active';
+      return { state: data.state === 'pending' ? 'pending' : 'active', role: data.role };
     } catch (error: unknown) {
-      if (isNotFound(error)) return 'none';
+      if (isNotFound(error)) return null;
       throw error;
     }
+  }
+
+  /** `orgMembership`'s state alone, `none` without one. */
+  async orgMembershipState(org: string, username: string): Promise<'active' | 'pending' | 'none'> {
+    return (await this.orgMembership(org, username))?.state ?? 'none';
   }
 
   /**

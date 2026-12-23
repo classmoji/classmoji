@@ -174,7 +174,8 @@ export const rosterRemoveStudentTool: ToolDefinition<RosterRemoveStudentArgs> = 
     'Identify the student by student_login or user_id. Triggers the standard removal workflow: ' +
     'on Github it removes them from the classroom Github team and, IF they are in no other class in that ' +
     'Github org, removes them from the org entirely (revoking access and DELETING their private ' +
-    'forks) — this is not cleanly reversible. Deletes the classroom membership. Runs in the ' +
+    'forks) — this is not cleanly reversible; one who has not joined the org yet has their open ' +
+    'invitation withdrawn instead. Deletes the classroom membership. Runs in the ' +
     'background; does not delete their assignment repos, but org removal revokes access.',
   scope: 'write',
   roles: OWNER_ONLY,

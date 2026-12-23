@@ -400,9 +400,9 @@ export const staffRemoveTool: StaffRemoveTool = {
     'Removes one role (login), or cancels an open invitation (email). Owner only, requires ' +
     'confirm:true. Roles are additive: only the membership at the given role is deleted; any ' +
     'other role they hold here survives with its access. A background workflow removes them ' +
-    'from the classroom GitHub staff team unless another staff role keeps them on it, and from ' +
-    'the GitHub organization only if they hold no other membership there. The last owner cannot ' +
-    'be removed; an owner may remove their own role while another exists. open_invitations in ' +
+    'from the classroom GitHub staff team unless another staff role keeps them on it, and, if no ' +
+    'other class of theirs is there, from the GitHub organization (an unaccepted invitation is ' +
+    'withdrawn; org owners stay). The last owner cannot be removed. open_invitations in ' +
     'the response may be theirs too (matched_by address or name): check with the owner, then ' +
     'cancel them. UNGRADED SUBMISSIONS: if this leaves them with no grader-flagged ' +
     'ASSISTANT or TEACHER role while they are grader on submissions with no grade yet, ' +
