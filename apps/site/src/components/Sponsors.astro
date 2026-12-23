@@ -18,7 +18,7 @@ interface Sponsor {
   href?: string;
   logo?: string;
   /**
-   * Logo height in px (default 48). Logos keep their own width, so a wide
+   * Logo height in px (default 48). A logo keeps its own width where its column has room, so a wide
    * wordmark reads small at the default: give it a little more.
    */
   height?: number;
@@ -57,11 +57,11 @@ const groups = [
 ].filter(group => group.sponsors.length > 0);
 
 const tile =
-  'group flex h-24 items-center justify-center rounded-xl px-5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+  'group flex h-24 max-w-full items-center justify-center rounded-xl px-5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 ---
 
 <section aria-labelledby="sponsors-heading" class="px-6 pb-24 pt-8 lg:pb-32">
-  <div class="mx-auto max-w-5xl space-y-12 text-center">
+  <div class="mx-auto max-w-6xl space-y-12 text-center">
     {
       groups.map(group => (
         <div>
@@ -75,11 +75,17 @@ const tile =
           {/* Equal columns, so the row's middle sits under the heading whatever
               each logo's width; one column on phones. The row's width follows
               its count, so a short row doesn't spread its logos far apart.
-              More than three logos do not fit one row: they take two. */}
+              More than three logos share one row on a desktop, where a
+              logo shrinks to its column; on a tablet they take two columns. */}
           <ul
             aria-labelledby={group.id}
-            style={`--sponsor-cols: ${group.sponsors.length > 3 ? Math.ceil(group.sponsors.length / 2) : group.sponsors.length}; max-width: min(56rem, calc(var(--sponsor-cols) * 18rem))`}
-            class="mx-auto mt-8 grid grid-cols-1 items-center justify-items-center gap-y-6 sm:grid-cols-[repeat(var(--sponsor-cols),minmax(0,1fr))]"
+            style={`--sponsor-cols: ${group.sponsors.length}; --sponsor-row: min(72rem, calc(var(--sponsor-cols) * 18rem))`}
+            class:list={[
+              'mx-auto mt-8 grid grid-cols-1 items-center justify-items-center gap-y-6',
+              group.sponsors.length > 3
+                ? 'max-w-[36rem] sm:grid-cols-2 lg:max-w-[var(--sponsor-row)] lg:grid-cols-[repeat(var(--sponsor-cols),minmax(0,1fr))]'
+                : 'max-w-[var(--sponsor-row)] sm:grid-cols-[repeat(var(--sponsor-cols),minmax(0,1fr))]',
+            ]}
           >
             {group.sponsors.map(sponsor => {
               const content = sponsor.logo ? (
@@ -88,7 +94,7 @@ const tile =
                   alt={sponsor.name}
                   loading="lazy"
                   style={`height: ${sponsor.height ?? 48}px`}
-                  class="w-auto max-w-[80vw] object-contain dark:brightness-0 dark:invert"
+                  class="w-auto min-w-0 max-w-[80vw] object-contain dark:brightness-0 dark:invert"
                 />
               ) : (
                 <span class="text-sm font-medium text-ink-3 dark:text-inkd-3">{sponsor.name}</span>
@@ -97,7 +103,7 @@ const tile =
                 ? ''
                 : ' border border-dashed border-edge dark:border-neutral-700';
               return (
-                <li>
+                <li class="max-w-full">
                   {sponsor.href ? (
                     <a
                       href={sponsor.href}
