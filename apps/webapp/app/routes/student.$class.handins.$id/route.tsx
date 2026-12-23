@@ -577,9 +577,11 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                   {picked.length > 0 || keep.length > 0 ? 'Add files' : 'Choose files'}
                 </button>
                 <span className="max-w-md text-xs text-ink-3">
-                  Up to {HANDIN_MAX_FILES} files, {HANDIN_FILE_MAX_BYTES / MB} MB each,{' '}
-                  {HANDIN_SUBMISSION_MAX_BYTES / MB} MB in all. For a project, upload a zip of its
-                  folder without node_modules, build output, .git or secrets.
+                  You can add up to {HANDIN_MAX_FILES} files. Each file can be up to{' '}
+                  {HANDIN_FILE_MAX_BYTES / MB} MB.
+                </span>
+                <span className="max-w-md text-xs text-ink-3">
+                  Submitting a whole project? Zip the folder and upload the zip.
                 </span>
               </div>
             </div>
