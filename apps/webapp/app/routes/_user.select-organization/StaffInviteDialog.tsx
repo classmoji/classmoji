@@ -47,7 +47,7 @@ export const StaffInviteDialog = ({
     other_gitlab: `This class runs on ${platform}, and your Classmoji account has another Gitlab connected. Sign in to Classmoji with your ${platform} account instead: the invitation will be waiting.`,
     ready:
       invite.provider === 'GITHUB'
-        ? 'Once you accept, Github asks you to join the class organization.'
+        ? 'Once you accept, Github asks you to join the class organization, if you are not in it yet.'
         : '',
   }[invite.gitAccount];
 

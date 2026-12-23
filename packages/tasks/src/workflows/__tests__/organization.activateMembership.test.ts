@@ -133,6 +133,41 @@ beforeEach(() => {
 
 const SET_UP = new Date('2026-01-01T00:00:00Z');
 
+describe('activate_membership — a membership removed meanwhile', () => {
+  const gone = () => Object.assign(new Error('No record was found'), { code: 'P2025' });
+
+  it('brings nothing back, and goes on with their other classes', async () => {
+    const of = (id: string, slug: string) => ({
+      id,
+      classroom_id: `class-${id}`,
+      role: 'STUDENT',
+      classroom: { git_org_id: GIT_ORG_ID, slug },
+    });
+    mocks.findMembershipsByUserId.mockResolvedValue([of('m-1', 'left'), of('m-2', 'kept')]);
+    mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
+    mocks.updateMembershipById.mockRejectedValueOnce(gone());
+
+    await run();
+
+    expect(mocks.findRepositoriesByClassroomSlug).toHaveBeenCalledExactlyOnceWith('kept');
+    expect(mocks.createRepositoriesTrigger).toHaveBeenCalledTimes(1);
+    expect(mocks.createRepositoriesTrigger.mock.calls[0][0]).toMatchObject({ org: 'kept' });
+  });
+
+  it('does nothing for someone with no membership left', async () => {
+    mocks.findMembershipsByUserId.mockResolvedValue([]);
+    await run();
+    expect(mocks.acceptPendingInvite).not.toHaveBeenCalled();
+    expect(mocks.updateMembershipById).not.toHaveBeenCalled();
+    expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+  });
+
+  it('still fails on any other fault', async () => {
+    mocks.updateMembershipById.mockRejectedValueOnce(new Error('db down'));
+    await expect(run()).rejects.toThrow('db down');
+  });
+});
+
 describe('activate_membership — join after publish', () => {
   it('provisions a repo for a published INDIVIDUAL repository the joiner lacks', async () => {
     mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);

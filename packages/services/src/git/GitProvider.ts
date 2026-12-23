@@ -291,7 +291,19 @@ export class GitProvider {
     throw new Error('removeFromOrganization() must be implemented by subclass');
   }
 
+  /** Cancel a user's open invitation to the organization. */
+  async withdrawOrganizationInvitation(org: string, username: string): Promise<void> {
+    throw new Error('withdrawOrganizationInvitation() must be implemented by subclass');
+  }
+
   /** Github only: `active`, `pending` (an open invitation) or `none`. */
+  async orgMembership(
+    org: string,
+    username: string
+  ): Promise<{ state: 'active' | 'pending'; role: string } | null> {
+    throw new Error('orgMembership() must be implemented by subclass');
+  }
+
   async orgMembershipState(org: string, username: string): Promise<'active' | 'pending' | 'none'> {
     throw new Error('orgMembershipState() must be implemented by subclass');
   }
