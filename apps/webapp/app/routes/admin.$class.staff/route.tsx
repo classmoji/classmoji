@@ -1,3 +1,5 @@
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { useNavigate, useParams, Outlet } from 'react-router';
 import { useState } from 'react';
 
@@ -278,9 +280,14 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
   // The Actions column has nothing in it for a role that may not manage
   // staff — left out of `activeKeys` entirely rather than rendered empty, so
   // that width goes back to the other columns.
-  const activeStaffColumnKeys: StaffColumnKey[] = canManage
-    ? ['name', 'role', 'is_grader', 'has_accepted_invite', 'actions']
-    : ['name', 'role', 'is_grader', 'has_accepted_invite'];
+  // Graders are assigned to repository submissions: no column, and no
+  // grading-progress drawer, where the class has no student repositories.
+  const noRepos = useStore(state => studentsWithoutGit(state.classroom));
+  const activeStaffColumnKeys: StaffColumnKey[] = (
+    canManage
+      ? ['name', 'role', 'is_grader', 'has_accepted_invite', 'actions']
+      : ['name', 'role', 'is_grader', 'has_accepted_invite']
+  ).filter((key): key is StaffColumnKey => !(noRepos && key === 'is_grader'));
   const { columnWidths, containerProps, overlayProps } = useProportionalTable({
     weights: STAFF_COLUMN_WEIGHTS,
     mins: STAFF_COLUMN_MINS,
@@ -430,7 +437,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
           <UserThumbnailView
             user={member}
             onClick={
-              canManage && member.role !== 'OWNER'
+              canManage && member.role !== 'OWNER' && !noRepos
                 ? () => {
                     if (member.login) {
                       navigate(`/admin/${classSlug}/staff/${member.login}`);

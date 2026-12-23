@@ -1,3 +1,5 @@
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { useCallback } from 'react';
 import { Alert, Button } from 'antd';
 import { Button as ClassmojiButton } from '@classmoji/ui-components';
@@ -36,6 +38,8 @@ interface Props {
  * install popup asks on the instructor's behalf.
  */
 export default function InstallAppBanner({ orgLogin, githubAppName, classSlug }: Props) {
+  // No student repositories (students need no git account).
+  const noRepos = useStore(state => studentsWithoutGit(state.classroom));
   const fetcher = useFetcher<InstallCheckResult>();
   const checking = fetcher.state !== 'idle';
   const checkAction = `/api/classrooms/${encodeURIComponent(classSlug)}/github-installation`;
@@ -60,8 +64,11 @@ export default function InstallAppBanner({ orgLogin, githubAppName, classSlug }:
         <div className="flex flex-col gap-2">
           <span>
             Install the Classmoji Github App on <span className="font-medium">{orgLogin}</span> to
-            enable live repository syncing, grading, and creating new assignments. Your imported
-            roster and assignments are already here.
+            enable{' '}
+            {noRepos
+              ? 'saving pages and slides'
+              : 'live repository syncing, grading, and creating new assignments'}
+            . Your imported roster and assignments are already here.
           </span>
           <div className="flex flex-wrap items-center gap-2">
             {/* No configured app name means the install URL would be

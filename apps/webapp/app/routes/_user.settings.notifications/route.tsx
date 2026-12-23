@@ -1,7 +1,8 @@
+import { studentsWithoutGit } from '@classmoji/utils';
 import { useFetcher, useRouteLoaderData } from 'react-router';
 import { Switch } from 'antd';
 import { requireAuth } from '@classmoji/auth/server';
-import { notificationService } from '@classmoji/services';
+import { ClassmojiService, notificationService } from '@classmoji/services';
 import type { NotificationPreference } from '@classmoji/database/client';
 import type { Route } from './+types/route';
 import { gitTerms } from '~/utils/gitWeb';
@@ -24,6 +25,11 @@ const STUDENT_PREFS: PrefRow[] = [
   { key: 'email_page_unpublished', label: 'Page unpublished' },
 ];
 
+const REPOSITORY_PREFS: EmailPrefKey[] = [
+  'email_repository_published',
+  'email_repository_unpublished',
+];
+
 const TA_PREFS: PrefRow[] = [
   { key: 'email_ta_grading_assigned', label: 'Assigned to grade an assignment' },
   { key: 'email_ta_regrade_assigned', label: 'Assigned a regrade request' },
@@ -43,7 +49,14 @@ const isAllowedKey = (key: string): key is EmailPrefKey => (ALLOWED_KEYS as Set<
 export const loader = async ({ request }: Route.LoaderArgs) => {
   const { userId } = await requireAuth(request);
   const prefs = await notificationService.getPreferences(userId);
-  return { prefs };
+  // A student whose every class has no student repositories never gets the
+  // repository emails: their two switches are left out.
+  const studentClasses = (await ClassmojiService.classroomMembership.findByUserId(userId)).filter(
+    m => m.role === 'STUDENT'
+  );
+  const hideRepositoryPrefs =
+    studentClasses.length > 0 && studentClasses.every(m => studentsWithoutGit(m.classroom));
+  return { prefs, hideRepositoryPrefs };
 };
 
 export const action = async ({ request }: Route.ActionArgs) => {
@@ -109,7 +122,9 @@ const SettingsNotifications = ({ loaderData }: Route.ComponentProps) => {
       <section className="mb-8">
         <h2 className="text-sm font-semibold text-ink-1 mb-2">As a student</h2>
         <div className="border-t border-line">
-          {STUDENT_PREFS.map((p, i) => (
+          {STUDENT_PREFS.filter(
+            p => !(loaderData.hideRepositoryPrefs && REPOSITORY_PREFS.includes(p.key))
+          ).map((p, i) => (
             <Toggle
               key={p.key}
               prefKey={p.key}
