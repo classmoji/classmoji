@@ -1,6 +1,6 @@
 import morgan from 'morgan';
 import { describe, expect, it } from 'vitest';
-import { isQueryFreePath, logUrl, REQUEST_LOG_FORMAT } from '../../server/requestLog.ts';
+import { logUrl, REQUEST_LOG_FORMAT } from '../../server/requestLog.ts';
 
 /** The line the production server's request log prints for this request. */
 function logLine(method: string, url: string, status = 200): string {
@@ -45,7 +45,6 @@ const LTI_URLS = [
 
 describe('request log: LTI paths', () => {
   it.each(LTI_URLS)('drops the query of %s', url => {
-    expect(isQueryFreePath(url.split(/[?#]/)[0])).toBe(true);
     const logged = logUrl(url);
     expect(logged).not.toContain('?');
     for (const secret of SECRETS) expect(logged).not.toContain(secret);
@@ -74,26 +73,26 @@ describe('request log: LTI paths', () => {
   });
 });
 
-describe('request log: other paths', () => {
+describe('request log: every other path', () => {
   it.each([
-    '/dashboard?tab=2',
-    '/api/auth/callback/github?state=x',
-    '/student/cs52/assignments?assignment=1',
-    '/multiple?x=1',
-    '/lti-guide?x=1',
-    '/ltix/login?x=1',
-    '/alti/login?x=1',
-  ])('keeps the URL as sent: %s', url => {
-    expect(logUrl(url)).toBe(url);
+    ['/dashboard?tab=2', '/dashboard'],
+    ['/select-organization.data?invite=secret', '/select-organization.data'],
+    ['/?redirect=%2Fselect-organization%3Finvite%3Dsecret', '/'],
+    ['/select-organization%3Finvite=secret', '/select-organization'],
+    ['/api/auth/callback/github?code=secret&state=x', '/api/auth/callback/github'],
+    ['/student/cs52/assignments?assignment=1', '/student/cs52/assignments'],
+    ['/admin/cs52/students/ada%40school.edu#x', '/admin/cs52/students/ada@school.edu'],
+    ['/assets/chunk-$id,x+y.js', '/assets/chunk-$id,x+y.js'],
+  ])('logs %s as %s', (url, logged) => {
+    expect(logUrl(url)).toBe(logged);
   });
 
   it('formats the line like morgan tiny', () => {
-    expect(logLine('GET', '/dashboard?tab=2')).toBe('GET /dashboard?tab=2 200 - - - ms');
+    expect(logLine('GET', '/dashboard?tab=2')).toBe('GET /dashboard 200 - - - ms');
   });
 
-  it('cuts a path that cannot be decoded at its first escape, query and all', () => {
+  it('cuts a path that cannot be decoded at its first escape', () => {
     expect(logUrl('/lti%ZZ/login?login_hint=secret')).toBe('/lti');
     expect(logUrl('/report%E0%A4%A?x=1')).toBe('/report');
-    expect(isQueryFreePath('/x%ZZ')).toBe(true);
   });
 });

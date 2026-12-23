@@ -24,7 +24,11 @@ import {
   requestIp,
   sendAddressCode,
 } from '@classmoji/services/address-code';
-import { verifyInviteToken, inviteTokenMatchesEmail } from '@classmoji/auth/invite-token';
+import {
+  verifyInviteToken,
+  verifyStaffInviteToken,
+  inviteTokenMatchesEmail,
+} from '@classmoji/auth/invite-token';
 import { signOut } from '@classmoji/auth/client';
 import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import { normalizeEmail, INVALID_EMAIL_MESSAGE } from '~/utils/email';
@@ -227,6 +231,8 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     suggestedEmail: invite?.email ?? user.email ?? null,
     invitedEmail: invite?.email ?? null,
     inviteToken: invite ? inviteToken : null,
+    // Theirs works with any address, unlike being added to a class as a student.
+    invitedAsStaff: verifyStaffInviteToken(inviteToken) !== null,
     confirmedEmail,
     next,
   };
@@ -253,6 +259,7 @@ const RegistrationForm = ({
   onDifferentEmail,
 }: Pick<Route.ComponentProps, 'loaderData'> & { onDifferentEmail: () => void }) => {
   const {
+    invitedAsStaff,
     githubLogin,
     gitlabLogin,
     name,
@@ -415,7 +422,7 @@ const RegistrationForm = ({
           >
             {/* Which address to use: a roster match needs the one the instructor
                 pasted; an invite link works with any. */}
-            {!emailVerified && (
+            {!emailVerified && !invitedAsStaff && (
               <div className="mb-4 flex items-start gap-2.5 rounded-lg bg-sky-50 dark:bg-sky-950/40 ring-1 ring-sky-200 dark:ring-sky-900 px-3.5 py-3">
                 <IconInfoCircle
                   size={18}

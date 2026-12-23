@@ -1,40 +1,26 @@
 /**
  * The production server's request log: one line per request, in morgan's
- * `tiny` format (what react-router-serve printed), except that the URL is
- * `logUrl`'s, not the raw one:
+ * `tiny` format (what react-router-serve printed), except that the URL is the
+ * path alone (`logUrl`):
  *
- *   GET /dashboard?tab=2 200 5123 - 12.345 ms
+ *   GET /dashboard 200 5123 - 12.345 ms
  *   POST /lti/login 302 - - 4.210 ms
  *
- * LTI launches carry login hints, message hints and tickets in their query
- * string, so a request to an LTI path (`/lti`, `/lti/…`, `/api/auth/lti`,
- * `/api/auth/lti/…`) is logged by its path alone. "LTI path" is decided on the
- * path as the router could read it, not as sent: percent-decoded (repeatedly,
- * for `%252F`-style encodings), case-folded, with `\` read as `/` (as the
- * WHATWG URL parser does) and empty and dot segments ignored. The test is
- * whether any segment is `lti`, which covers both prefixes, `//lti/…`,
- * `/x/../lti/…` and absolute-form request targets.
- *
- * An LTI path is logged decoded and cut at its first character that is not a
- * letter, digit, `-`, `_`, `.`, `~` or `/`: a `?`, `#`, `=` or `&` the decoding
- * reveals (`/lti/login%3Flogin_hint=…`) ends it, and no control character
- * reaches the log. A path that cannot be decoded counts as an LTI path and is
- * logged, undecoded, cut the same way (so at its first `%`). Every other URL
- * is logged as sent.
+ * A query can carry a credential (an LTI launch's hints and tickets, an
+ * invitation's link, a sign-in code), so none is logged, on any path. The path
+ * is logged percent-decoded (repeatedly, for `%252F`-style encodings) and cut
+ * at its first character outside `LOGGED_PATH`: a `?`, `#`, `=` or `&` the
+ * decoding reveals (`/lti/login%3Flogin_hint=…`) ends it, and no control
+ * character reaches the log. One that cannot be decoded is cut the same way as
+ * sent, so at its first `%`.
  */
 import morgan from 'morgan';
 
-/** A path segment that keeps the query string out of the log line. */
-const QUERY_FREE_SEGMENT = 'lti';
-
-/** Most rounds of percent-decoding tried before giving up (and redacting). */
+/** Most rounds of percent-decoding tried before giving up. */
 const MAX_DECODE_ROUNDS = 5;
 
-/** Raw tabs and line breaks, which the URL parser drops before reading a path. */
-const IGNORED_CHARACTERS = /[\t\n\r]/g;
-
-/** The part of a path an LTI request's log line keeps (see the file header). */
-const LOGGED_PATH = /^[\w\-.~/]*/;
+/** The part of a path the log line keeps (see the file header). */
+const LOGGED_PATH = /^[\w\-.~/@:+,$!*]*/;
 
 /** The path fully percent-decoded, or null when it cannot be. */
 function decodePath(path: string): string | null {
@@ -53,30 +39,10 @@ function decodePath(path: string): string | null {
   return null;
 }
 
-/** Whether a decoded path has an `lti` segment (see the file header). */
-const hasQueryFreeSegment = (decoded: string): boolean =>
-  decoded
-    .replace(IGNORED_CHARACTERS, '')
-    .toLowerCase()
-    .split(/[\\/]/)
-    .some(segment => segment === QUERY_FREE_SEGMENT);
-
-/** Whether the query string of a request to this raw path stays out of the log. */
-export function isQueryFreePath(path: string): boolean {
-  const decoded = decodePath(path.replace(IGNORED_CHARACTERS, ''));
-  return decoded === null || hasQueryFreeSegment(decoded);
-}
-
-/** A path cut at its first character outside `LOGGED_PATH`. */
-const loggedPath = (path: string): string => LOGGED_PATH.exec(path)?.[0] ?? '';
-
 /** The URL as it appears in the log line (see the file header). */
 export function logUrl(rawUrl: string): string {
-  const pathEnd = rawUrl.search(/[?#]/);
-  const path = pathEnd === -1 ? rawUrl : rawUrl.slice(0, pathEnd);
-  const decoded = decodePath(path.replace(IGNORED_CHARACTERS, ''));
-  if (decoded === null) return loggedPath(path);
-  return hasQueryFreeSegment(decoded) ? loggedPath(decoded) : rawUrl;
+  const path = rawUrl.split(/[?#]/, 1)[0] ?? '';
+  return LOGGED_PATH.exec(decodePath(path) ?? path)?.[0] ?? '';
 }
 
 morgan.token('log-url', req => {

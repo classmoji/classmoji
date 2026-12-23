@@ -1412,6 +1412,53 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(await db.session.count({ where: { token } })).toBe(0);
     });
 
+    it('accepting a staff invitation ends the person’s launch session at its next read', async () => {
+      const { staffInvite } = (await import('@classmoji/services')).ClassmojiService;
+      const sub = await learner();
+      const user = await account();
+      const key = await h.userKey(install.platform, sub);
+      await db.account.create({
+        data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+      });
+      await db.classroomMembership.create({
+        data: {
+          classroom_id: classroom.id,
+          user_id: user.id,
+          role: 'STUDENT',
+          has_accepted_invite: true,
+        },
+      });
+      const jar = new Jar();
+      await h.launch(jar, install, { sub });
+      const read = () =>
+        server.getAuthSession(
+          new Request(`${WEBAPP}/student/x`, { headers: { cookie: jar.header() } }),
+          { allowConfined: true }
+        );
+      expect((await read())?.confined?.userId).toBe(user.id);
+
+      const elsewhere = await h.createClassroom(owner.id);
+      const { id, expires_at } = await db.staffInvite.create({
+        data: {
+          classroom_id: elsewhere.id,
+          email: user.email!,
+          role: 'ASSISTANT',
+          sent_at: new Date(),
+          expires_at: new Date(Date.now() + 60_000),
+        },
+      });
+      // Invited only, they launch as anyone else.
+      expect((await read())?.confined?.userId).toBe(user.id);
+      const link = { inviteId: id, classroomId: elsewhere.id, expiresAt: expires_at };
+      await staffInvite.acceptInvite(user.id, link, 'web:staff.accept_invite');
+      expect(await read()).toBeNull();
+      expect(
+        await db.session.count({
+          where: { user_id: user.id, lti_classroom_id: { not: null } },
+        })
+      ).toBe(0);
+    });
+
     it('a linked user with staff powers gets no launch session', async () => {
       const user = await account();
       const sub = await learner();

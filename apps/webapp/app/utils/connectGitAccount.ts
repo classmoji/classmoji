@@ -59,6 +59,6 @@ export const connectGitlabAt = async (
       : connectGitlabInstance(body.instance.id, callbackURL);
   }
   return body?.status === 'disabled'
-    ? 'This Gitlab is turned off on Classmoji right now. Ask your instructor.'
-    : 'Could not find this Gitlab on Classmoji. Ask your instructor.';
+    ? 'This Gitlab is turned off on Classmoji right now. Ask the person who runs the class.'
+    : 'Could not find this Gitlab on Classmoji. Ask the person who runs the class.';
 };

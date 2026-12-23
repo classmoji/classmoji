@@ -9,6 +9,7 @@
  *
  *   audited  — returns other people's data on every call: `auditRead`, no `when`
  *   staff    — role-dependent: `auditRead` with a `when` (staff branch only)
+ *   owner    — role-dependent: `auditRead` with a `when` (the owner's copy only)
  *   handler  — writes its own VIEW rows in the handler: no `auditRead`
  *   none     — course content or the caller's own data: no `auditRead`
  */
@@ -21,7 +22,7 @@ vi.mock('@classmoji/database', async () =>
   (await import('../../__tests__/prismaSchemaStub.ts')).databaseModuleMock()
 );
 
-type Kind = 'audited' | 'staff' | 'handler' | 'none';
+type Kind = 'audited' | 'staff' | 'owner' | 'handler' | 'none';
 
 const READS: Record<string, Kind> = {
   // ── tools ──
@@ -49,7 +50,7 @@ const READS: Record<string, Kind> = {
   get_leaderboard: 'audited', // every student's computed grade
   list_regrade_requests: 'audited', // students' regrade requests and comments
   my_regrade_requests: 'none', // the caller's own requests
-  list_teaching_team: 'none', // the staff directory (the web staff list is not audited)
+  list_teaching_team: 'owner', // the staff directory; an owner's copy carries invited addresses
   grading_report: 'audited', // each TA's grading of students' work
   list_quizzes: 'none', // quiz configuration; class-wide counts and averages only
   quiz_get: 'none', // one quiz's configuration and prompts; class-wide stats only
@@ -138,10 +139,12 @@ describe('read audit manifest', () => {
       if (kind === 'audited') {
         expect(audit, `${def.name} should declare auditRead`).toBeDefined();
         expect(audit?.when, `${def.name} audits every call`).toBeUndefined();
-      } else if (kind === 'staff') {
-        expect(audit?.when, `${def.name} should audit its staff branch`).toBeTypeOf('function');
+      } else if (kind === 'staff' || kind === 'owner') {
+        expect(audit?.when, `${def.name} should audit its ${kind} branch`).toBeTypeOf('function');
         for (const role of ['OWNER', 'TEACHER', 'ASSISTANT'] as const) {
-          expect(audit?.when?.(asClassroom(role)), `${def.name} as ${role}`).toBe(true);
+          expect(audit?.when?.(asClassroom(role)), `${def.name} as ${role}`).toBe(
+            kind === 'staff' || role === 'OWNER'
+          );
         }
         expect(audit?.when?.(asClassroom('STUDENT')), `${def.name} as STUDENT`).toBe(false);
       } else {

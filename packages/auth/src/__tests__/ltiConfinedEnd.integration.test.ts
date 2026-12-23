@@ -201,13 +201,13 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
     await ended(jar, session.id, userId, before);
   });
 
-  it('ends when its user holds a staff role anywhere; the staff add itself refuses the account', async () => {
+  it('ends when its user holds a staff role anywhere, which nothing gives a launch-only account', async () => {
     const { install, key } = await setup();
     const { jar, userId, session } = await launched(install, key);
     const { refuseLaunchOnly, LaunchOnlyRefusal } = await import('@classmoji/services/launch-only');
     await expect(refuseLaunchOnly(userId)).rejects.toBeInstanceOf(LaunchOnlyRefusal);
     expect(await confinedRead(jar)).not.toBeNull();
-    // A staff row written by any other path ends it at the next read.
+    // A staff row, however it came, ends it at the next read.
     const before = await h.epoch(userId);
     const other = await h.createClassroom(owner.id);
     await db.classroomMembership.create({

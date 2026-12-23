@@ -66,7 +66,7 @@ describe('describeInviteFailure', () => {
 
   it('explains a 404', () => {
     expect(describeInviteFailure(githubError(404, 'Not Found'), ORG).message).toMatch(
-      /could not find your account/
+      /could not find the cs52-fall organization or its class team. Ask your instructor/
     );
   });
 
@@ -80,6 +80,21 @@ describe('describeInviteFailure', () => {
       githubMessage: null,
       message: 'Could not send your Github invite. Try again, or ask your instructor.',
     });
+  });
+
+  it('sends staff to an owner, never to an instructor', () => {
+    const failures = [
+      githubError(422, 'Over invitation rate limit'),
+      githubError(401, 'Bad credentials'),
+      githubError(403, 'Resource not accessible by integration'),
+      githubError(404, 'Not Found'),
+      'boom',
+    ];
+    for (const error of failures) {
+      const { message } = describeInviteFailure(error, ORG, 'an owner of this class');
+      expect(message.toLowerCase()).toContain('ask an owner of this class');
+      expect(message).not.toMatch(/instructor/);
+    }
   });
 
   it('caps a long Github message', () => {

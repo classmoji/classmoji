@@ -3,7 +3,8 @@
  * and apps/admin's Change address read: a platform admin
  * (`PLATFORM_ADMIN_USER_IDS`), a user whose role contains "admin", or the
  * holder of an OWNER, TEACHER or ASSISTANT membership, pending or archived, in
- * any classroom that is not an example classroom.
+ * any classroom that is not an example classroom. An open staff invitation
+ * (`staff_invites`) is no membership, so it gives none.
  *
  * Reads only Prisma and the environment, so services, the webapp and apps/admin
  * (on Workers, inside a request) share it.

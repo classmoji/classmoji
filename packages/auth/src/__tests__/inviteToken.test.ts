@@ -2,7 +2,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 
 import {
   signInviteToken,
+  signStaffInviteToken,
   verifyInviteToken,
+  verifyStaffInviteToken,
   inviteTokenMatchesEmail,
   INVITE_TOKEN_TTL_MS,
 } from '../inviteToken.ts';
@@ -47,5 +49,39 @@ describe('signInviteToken / verifyInviteToken', () => {
   it('matches the invited address case-insensitively and trimmed', () => {
     expect(inviteTokenMatchesEmail(payload, '  student@school.EDU ')).toBe(true);
     expect(inviteTokenMatchesEmail(payload, 'other@school.edu')).toBe(false);
+  });
+});
+
+describe('signStaffInviteToken / verifyStaffInviteToken', () => {
+  const link = {
+    inviteId: 'invite-1',
+    classroomId: 'class-1',
+    expiresAt: new Date(Date.now() + 60_000),
+  };
+
+  it('round-trips the invitation, the classroom and the moment it expires', () => {
+    expect(verifyStaffInviteToken(signStaffInviteToken(link))).toEqual(link);
+  });
+
+  it('is refused once expired, tampered with, or not a token', () => {
+    const token = signStaffInviteToken(link);
+    const [, mac] = token.split('.');
+    const forged = Buffer.from(
+      JSON.stringify({ ...link, inviteId: 'invite-2', exp: +link.expiresAt })
+    ).toString('base64url');
+    for (const bad of [
+      `${forged}.${mac}`,
+      '',
+      'a.b',
+      null,
+      signStaffInviteToken({ ...link, expiresAt: new Date() }),
+    ]) {
+      expect(verifyStaffInviteToken(bad)).toBeNull();
+    }
+  });
+
+  it('is no student link, nor a student link a staff one', () => {
+    expect(verifyInviteToken(signStaffInviteToken(link))).toBeNull();
+    expect(verifyStaffInviteToken(signInviteToken(payload))).toBeNull();
   });
 });

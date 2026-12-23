@@ -6,7 +6,7 @@
  * THE GATE. The route's loader reads at the teaching-team tier so an assistant
  * can see the team. These writes carry their OWN OWNER gate and must keep it:
  * React Router runs the matched leaf action first, so nothing about sitting
- * under /admin gates them, and the client-side confirmation on "add a co-owner"
+ * under /admin gates them, and the client-side confirmation on a co-owner
  * is decoration — this gate is what actually stands behind it.
  *
  * THE MESSAGES. The route used to collapse every failure into one
@@ -34,7 +34,9 @@ const mocks = vi.hoisted(() => ({
   requireClassroomTeachingTeam: vi.fn(),
   assertClassroomMutationAllowed: vi.fn(),
   findUsersByRole: vi.fn(),
-  addStaff: vi.fn(),
+  inviteStaff: vi.fn(),
+  cancelInvites: vi.fn(),
+  recordRefusal: vi.fn(),
   updateStaff: vi.fn(),
   removeStaff: vi.fn(),
   waitForRunCompletion: vi.fn(),
@@ -57,8 +59,11 @@ vi.mock('~/utils/routeAuth.server', () => ({
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
+    staffInvite: {
+      inviteStaff: (...a: unknown[]) => mocks.inviteStaff(...a),
+      cancelInvites: (...a: unknown[]) => mocks.cancelInvites(...a),
+    },
     staff: {
-      addStaff: (...a: unknown[]) => mocks.addStaff(...a),
       updateStaff: (...a: unknown[]) => mocks.updateStaff(...a),
       recordStaffRemoval: (...a: unknown[]) => mocks.recordStaffRemoval(...a),
     },
@@ -79,6 +84,12 @@ vi.mock('@classmoji/services', () => ({
   StaffServiceError: FakeStaffServiceError,
 }));
 
+vi.mock('@classmoji/auth/invite-token', () => ({ signStaffInviteToken: () => 'token' }));
+vi.mock('@classmoji/auth/refusal-audit', () => ({
+  recordMutationRefusal: vi.fn(),
+  recordRefusal: (...a: unknown[]) => mocks.recordRefusal(...a),
+}));
+
 vi.mock('~/utils/helpers', () => ({
   waitForRunCompletion: (...a: unknown[]) => mocks.waitForRunCompletion(...a),
 }));
@@ -97,12 +108,16 @@ const actor = (tool: string, impersonatedBy: string | null = null) => ({
   impersonatedBy,
 });
 
+const WRITTEN = { written: 1, missed: 0 };
+const INVITED = { status: 'invited', inviteId: 'inv-1', emailSent: true, audit: WRITTEN };
+const INVITE = { email: 'ada@x.edu', role: 'ASSISTANT' };
+
 const CLASS_SLUG = 'cs52-26f';
 const CLASSROOM = { id: 'class-1', slug: CLASS_SLUG, status: 'ACTIVE' };
 
 /**
  * The fetcher posts JSON and names the branch in the query string
- * (`action: '?/createStaff'`), which is how namedAction routes it.
+ * (`action: '?/inviteStaff'`), which is how namedAction routes it.
  */
 const runRaw = (name: string, body: string, method = 'POST') =>
   action({
@@ -128,16 +143,8 @@ beforeEach(() => {
     classroom: CLASSROOM,
     membership: { id: 'm-1', role: 'OWNER' },
   });
-  mocks.addStaff.mockResolvedValue({
-    created: true,
-    alreadyExists: false,
-    userId: 'user-1',
-    login: 'ada',
-    name: 'Ada Lovelace',
-    role: 'ASSISTANT',
-    alreadyOrgMember: false,
-    audit: { written: 1, missed: 0 },
-  });
+  mocks.inviteStaff.mockResolvedValue(INVITED);
+  mocks.cancelInvites.mockResolvedValue({ cancelled: 1, audit: WRITTEN });
   mocks.removeStaff.mockResolvedValue({
     userId: 'user-1',
     login: 'ada',
@@ -153,7 +160,7 @@ beforeEach(() => {
 
 describe('staff action — authorization', () => {
   it('gates on OWNER itself rather than inheriting from the route', async () => {
-    await run('createStaff', { login: 'ada', role: 'ASSISTANT' });
+    await run('inviteStaff', INVITE);
 
     expect(mocks.requireClassroomAdmin).toHaveBeenCalledWith(expect.any(Request), CLASS_SLUG, {
       resourceType: 'STAFF',
@@ -166,14 +173,12 @@ describe('staff action — authorization', () => {
   it('refuses a non-owner before touching the service', async () => {
     mocks.requireClassroomAdmin.mockRejectedValue(new Response('Forbidden', { status: 403 }));
 
-    await expect(run('createStaff', { login: 'ada', role: 'OWNER' })).rejects.toBeInstanceOf(
-      Response
-    );
-    expect(mocks.addStaff).not.toHaveBeenCalled();
+    await expect(run('inviteStaff', { ...INVITE, role: 'OWNER' })).rejects.toBeInstanceOf(Response);
+    expect(mocks.inviteStaff).not.toHaveBeenCalled();
   });
 
   it('honours the classroom status guard', async () => {
-    await run('createStaff', { login: 'ada', role: 'ASSISTANT' });
+    await run('inviteStaff', INVITE);
 
     expect(mocks.assertClassroomMutationAllowed).toHaveBeenCalledWith({
       status: 'ACTIVE',
@@ -182,78 +187,125 @@ describe('staff action — authorization', () => {
   });
 });
 
-// ─── Adding at a role ───────────────────────────────────────────────────────
+// ─── Inviting at a role ─────────────────────────────────────────────────────
 
-describe('staff action — createStaff', () => {
-  it.each(['ASSISTANT', 'TEACHER', 'OWNER'] as const)('grants %s when asked for it', async role => {
-    mocks.addStaff.mockResolvedValue({
-      created: true,
-      alreadyExists: false,
-      userId: 'user-1',
-      login: 'ada',
-      name: 'Ada',
-      role,
-      alreadyOrgMember: false,
-    });
+describe('staff action — inviteStaff', () => {
+  it.each([
+    ['ASSISTANT', 'an assistant'],
+    ['TEACHER', 'a teacher'],
+    ['OWNER', 'a co-owner'],
+  ] as const)('invites %s and says so', async (role, noun) => {
+    const result = await run('inviteStaff', { email: ' Ada@X.edu ', role, name: ' Ada ' });
 
-    await run('createStaff', { login: 'ada', role, name: 'Ada' });
-
-    expect(mocks.addStaff).toHaveBeenCalledWith({
+    expect(mocks.inviteStaff).toHaveBeenCalledExactlyOnceWith({
       classroomId: 'class-1',
-      login: 'ada',
+      email: 'ada@x.edu',
       role,
       name: 'Ada',
-      actor: actor('web:staff.create'),
+      signLink: expect.any(Function),
+      actor: actor('web:staff.invite'),
     });
+    expect(result).toEqual({ action: 'save-user', success: `Invited ada@x.edu as ${noun}` });
   });
 
-  it('refuses a role the client made up, without calling the service', async () => {
-    // The role is client input. The service asserts it too, but a request that
-    // never had a valid role should not reach GitHub at all.
-    const result = await run('createStaff', { login: 'ada', role: 'STUDENT' });
+  it.each([['STUDENT'], [undefined], [['OWNER']]])('refuses the role %s', async role => {
+    const result = await run('inviteStaff', { email: 'ada@x.edu', role });
 
-    expect(mocks.addStaff).not.toHaveBeenCalled();
+    expect(mocks.inviteStaff).not.toHaveBeenCalled();
     expect(result.error).toBe('Pick a role for this staff member.');
   });
 
-  it('refuses a missing role', async () => {
-    const result = await run('createStaff', { login: 'ada' });
+  it.each([['ada'], [''], [undefined], [{ x: 1 }], ['a@x.edu, b@x.edu']])(
+    'refuses %s as an address',
+    async email => {
+      const result = await run('inviteStaff', { email, role: 'ASSISTANT' });
 
-    expect(mocks.addStaff).not.toHaveBeenCalled();
-    expect(result.error).toBeTruthy();
+      expect(mocks.inviteStaff).not.toHaveBeenCalled();
+      expect(result.error).toBe('Please enter a valid email address.');
+    }
+  );
+
+  it('no longer takes a username', async () => {
+    await run('inviteStaff', { login: 'ada', role: 'ASSISTANT' });
+    expect(mocks.inviteStaff).not.toHaveBeenCalled();
   });
 
-  it('names the role in the already-a-member message', async () => {
-    mocks.addStaff.mockResolvedValue({
-      created: false,
-      alreadyExists: true,
-      userId: 'user-1',
-      login: 'ada',
-      name: 'Ada',
-      role: 'TEACHER',
-      alreadyOrgMember: true,
-    });
+  it('treats an absent, blank or non-string name as none', async () => {
+    for (const name of [undefined, '  ', 42]) await run('inviteStaff', { ...INVITE, name });
+    expect(mocks.inviteStaff.mock.calls.map(([input]) => input.name)).toEqual([null, null, null]);
+  });
 
-    const result = await run('createStaff', { login: 'ada', role: 'TEACHER' });
+  it('says an address that was already invited got the email again', async () => {
+    mocks.inviteStaff.mockResolvedValue({ ...INVITED, status: 'resent' });
+    expect((await run('inviteStaff', INVITE)).success).toBe(
+      'Sent the invitation to ada@x.edu again'
+    );
+  });
 
-    expect(result.error).toBe('ada is already a teacher in this class.');
+  it('names someone who is on the staff at that role already', async () => {
+    mocks.inviteStaff.mockResolvedValue({ status: 'already_member', member: 'Ada Lovelace' });
+    expect((await run('inviteStaff', { ...INVITE, role: 'TEACHER' })).error).toBe(
+      'Ada Lovelace is already a teacher in this class.'
+    );
+  });
+
+  it('says the invitation is saved when its email could not be queued', async () => {
+    mocks.inviteStaff.mockResolvedValue({ ...INVITED, emailSent: false });
+    const result = await run('inviteStaff', INVITE);
     expect(result.success).toBeUndefined();
+    expect(result.error).toBe(
+      'The invitation is saved, but the email was not sent. Use Resend to try again.'
+    );
+  });
+});
+
+describe('staff action — cancelInvite', () => {
+  it('cancels it, scoped to this classroom', async () => {
+    const result = await run('cancelInvite', { inviteId: 'inv-1' });
+
+    expect(mocks.cancelInvites).toHaveBeenCalledExactlyOnceWith(
+      'class-1',
+      { ids: ['inv-1'] },
+      actor('web:staff.cancel_invite')
+    );
+    expect(result.success).toBe('Invitation cancelled');
   });
 
-  it('names the role on success', async () => {
-    mocks.addStaff.mockResolvedValue({
-      created: true,
-      alreadyExists: false,
-      userId: 'user-1',
-      login: 'ada',
-      name: 'Ada',
-      role: 'OWNER',
-      alreadyOrgMember: false,
+  it('says so when it is no longer open, and takes no id that is not one', async () => {
+    mocks.cancelInvites.mockResolvedValue({ cancelled: 0, audit: { written: 0, missed: 0 } });
+    expect((await run('cancelInvite', { inviteId: { not: 'x' } })).error).toBe(
+      'That invitation is no longer open. Reload the page.'
+    );
+    expect(mocks.cancelInvites.mock.calls[0][1]).toEqual({ ids: [] });
+  });
+});
+
+describe('staff action — viewing as an owner', () => {
+  beforeEach(() => {
+    mocks.requireClassroomAdmin.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: CLASSROOM,
+      membership: { id: 'm-1', role: 'OWNER' },
+      impersonatedBy: 'admin-1',
     });
+  });
 
-    const result = await run('createStaff', { login: 'ada', role: 'OWNER' });
+  it.each([
+    ['inviteStaff', INVITE],
+    ['cancelInvite', { inviteId: 'inv-1' }],
+    ['removeStaff', { login: 'ada', role: 'ASSISTANT', cancelInviteIds: ['inv-1'] }],
+  ])('%s is refused and the refusal recorded', async (name, body) => {
+    const result = await run(name, body);
 
-    expect(result.success).toBe('Added ada as a co-owner');
+    expect(result.error).toBe('Staff invitations are not available while viewing as another user.');
+    expect(mocks.recordRefusal).toHaveBeenCalledExactlyOnceWith(
+      expect.any(Request),
+      { userId: 'owner-1', classroom: CLASSROOM, role: 'OWNER', impersonatedBy: 'admin-1' },
+      { tool: 'web:admin.staff', reason: 'impersonating' }
+    );
+    for (const m of ['inviteStaff', 'cancelInvites', 'removeStaff'] as const) {
+      expect(mocks[m]).not.toHaveBeenCalled();
+    }
   });
 });
 
@@ -261,23 +313,32 @@ describe('staff action — createStaff', () => {
 
 describe('staff action — service errors map to their own messages', () => {
   const cases: [string, string][] = [
-    ['git_user_not_found', 'No Github user with that username. Check the spelling and try again.'],
+    ['invalid_email', 'Please enter a valid email address.'],
+    ['invite_too_soon', 'That invitation was just sent. Wait a minute before sending it again.'],
+    [
+      'classroom_closed',
+      'This class does not take new staff: it is archived, or it is the Example Course.',
+    ],
+    [
+      'too_many_invites',
+      'This class has too many invitations. Cancel some before inviting more people.',
+    ],
+  ];
+
+  it.each(cases)('inviteStaff maps %s', async (code, message) => {
+    mocks.inviteStaff.mockRejectedValue(new FakeStaffServiceError(code, 'raw service text'));
+    expect((await run('inviteStaff', INVITE)).error).toBe(message);
+  });
+
+  it.each([
     ['staff_not_found', 'That person no longer holds that role in this class — reload the page.'],
     [
       'no_org_configured',
       'This classroom has no linked Github organization, so staff cannot be managed yet.',
     ],
-    [
-      'login_conflict',
-      'That username belongs to a different account than the one already on file for it — contact support.',
-    ],
-  ];
-
-  it.each(cases)('createStaff maps %s', async (code, message) => {
-    mocks.addStaff.mockRejectedValue(new FakeStaffServiceError(code, 'raw service text'));
-
-    const result = await run('createStaff', { login: 'ada', role: 'ASSISTANT' });
-
+  ])('updateStaff maps %s', async (code, message) => {
+    mocks.updateStaff.mockRejectedValue(new FakeStaffServiceError(code, 'raw service text'));
+    const result = await run('updateStaff', { login: 'ada', role: 'TEACHER', isGrader: true });
     expect(result.error).toBe(message);
   });
 
@@ -310,11 +371,11 @@ describe('staff action — service errors map to their own messages', () => {
   it('keeps the generic message for anything that is not a service error', async () => {
     // A crash or an outage is not a caller mistake, so it must not be dressed
     // up as one.
-    mocks.addStaff.mockRejectedValue(new TypeError('socket hang up'));
+    mocks.inviteStaff.mockRejectedValue(new TypeError('socket hang up'));
 
-    const result = await run('createStaff', { login: 'ada', role: 'ASSISTANT' });
+    const result = await run('inviteStaff', INVITE);
 
-    expect(result.error).toBe('Failed to add staff member. Please try again.');
+    expect(result.error).toBe('Could not send the invitation. Please try again.');
   });
 });
 
@@ -349,6 +410,40 @@ describe('staff action — role-scoped update and removal', () => {
       actor: actor('web:staff.remove'),
     });
     expect(mocks.waitForRunCompletion).toHaveBeenCalledWith('run-1');
+  });
+
+  it('cancels the invitations the owner chose, once the removal went through', async () => {
+    const body = { login: 'ada', role: 'ASSISTANT', cancelInviteIds: ['inv-1', 'inv-2', 7] };
+    await run('removeStaff', body, 'DELETE');
+    expect(mocks.cancelInvites).toHaveBeenCalledExactlyOnceWith(
+      'class-1',
+      { ids: ['inv-1', 'inv-2'] },
+      actor('web:staff.cancel_invite')
+    );
+
+    mocks.cancelInvites.mockClear();
+    mocks.removeStaff.mockRejectedValue(new FakeStaffServiceError('last_owner', 'raw'));
+    await run('removeStaff', body, 'DELETE');
+    await run('removeStaff', { login: 'ada', role: 'ASSISTANT' }, 'DELETE');
+    expect(mocks.cancelInvites).not.toHaveBeenCalled();
+  });
+
+  it('says who is gone and what is left when the invitations could not be cancelled', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.cancelInvites.mockRejectedValue(new Error('db down'));
+    const result = await run(
+      'removeStaff',
+      { login: 'ada', role: 'ASSISTANT', cancelInviteIds: ['inv-1'] },
+      'DELETE'
+    );
+    logged.mockRestore();
+    expect(result).toEqual({
+      action: 'remove-user',
+      error:
+        'Staff member removed. Their open invitation was not cancelled, so they could still accept it: cancel it in the list.',
+    });
+    // The removal's own row is still written.
+    expect(mocks.recordStaffRemoval).toHaveBeenCalledTimes(1);
   });
 
   it('says when the role was the last one holding off their removal as a student', async () => {
@@ -406,53 +501,6 @@ describe('staff action — the sibling body fields', () => {
    * whole body is client input; all of it is checked the same way.
    */
 
-  it('refuses a login that is not a string, without calling the service', async () => {
-    const result = await run('createStaff', { login: { toString: 'nope' }, role: 'ASSISTANT' });
-
-    expect(mocks.addStaff).not.toHaveBeenCalled();
-    expect(result.error).toBe('Enter the Github username of the person to add.');
-  });
-
-  it('refuses a blank login', async () => {
-    const result = await run('createStaff', { login: '   ', role: 'ASSISTANT' });
-
-    expect(mocks.addStaff).not.toHaveBeenCalled();
-    expect(result.error).toBeTruthy();
-  });
-
-  it('refuses a login with whitespace in it — that is never one account', async () => {
-    const result = await run('createStaff', { login: 'ada lovelace', role: 'ASSISTANT' });
-
-    expect(mocks.addStaff).not.toHaveBeenCalled();
-    expect(result.error).toBeTruthy();
-  });
-
-  it('trims the login and drops a leading @, as the form does', async () => {
-    await run('createStaff', { login: ' @ada ', role: 'ASSISTANT' });
-
-    expect(mocks.addStaff).toHaveBeenCalledWith(expect.objectContaining({ login: 'ada' }));
-  });
-
-  it('treats an absent, blank or non-string override as no override', async () => {
-    // The service falls back to the git profile on a null, which is the whole
-    // point of the fields being optional. An empty string is not nullish, so it
-    // would have been written to the user record as an empty name.
-    await run('createStaff', { login: 'ada', role: 'ASSISTANT', name: '  ' });
-    await run('createStaff', { login: 'ada', role: 'ASSISTANT', name: 42 });
-
-    expect(mocks.addStaff.mock.calls.map(([input]) => input.name)).toEqual([null, null]);
-  });
-
-  it('keeps a real override', async () => {
-    await run('createStaff', {
-      login: 'ada',
-      role: 'ASSISTANT',
-      name: ' Ada Lovelace ',
-    });
-
-    expect(mocks.addStaff).toHaveBeenCalledWith(expect.objectContaining({ name: 'Ada Lovelace' }));
-  });
-
   it('refuses a grader flag that is not a boolean', async () => {
     // It lands in a Prisma boolean column, so anything else fails in the driver.
     const result = await run(
@@ -485,25 +533,25 @@ describe('staff action — the sibling body fields', () => {
 
 describe('staff action — an unreadable body', () => {
   it('answers a callout instead of throwing into the error boundary', async () => {
-    const result = await runRaw('createStaff', 'not json at all');
+    const result = await runRaw('inviteStaff', 'not json at all');
 
-    expect(mocks.addStaff).not.toHaveBeenCalled();
+    expect(mocks.inviteStaff).not.toHaveBeenCalled();
     expect(result.error).toBe('Could not read that request. Reload the page and try again.');
   });
 
   it('treats valid JSON that is not an object the same way', async () => {
     // `JSON.parse('5')` succeeds; reading `.role` off it does not throw, it just
     // yields undefined, and the branch would then have blamed the role.
-    const result = await runRaw('createStaff', '5');
+    const result = await runRaw('inviteStaff', '5');
 
-    expect(mocks.addStaff).not.toHaveBeenCalled();
+    expect(mocks.inviteStaff).not.toHaveBeenCalled();
     expect(result.error).toBe('Could not read that request. Reload the page and try again.');
   });
 
   it('names the branch the client is waiting on, so its callout resolves', async () => {
     // notify() opens a persistent progress callout keyed by ActionTypes and the
     // response closes it by the same key. A mismatch leaves it spinning.
-    const created = await runRaw('createStaff', '{');
+    const created = await runRaw('inviteStaff', '{');
     const removed = await runRaw('removeStaff', '{', 'DELETE');
 
     expect(created.action).toBe('save-user');
@@ -533,12 +581,12 @@ describe('staff action — an unreadable body', () => {
 describe('staff action — the actor each intent hands the service', () => {
   const INTENTS = [
     {
-      name: 'createStaff',
-      body: { login: 'ada', role: 'ASSISTANT' },
+      name: 'inviteStaff',
+      body: INVITE,
       method: 'POST',
-      tool: 'web:staff.create',
-      service: () => mocks.addStaff,
-      answer: { success: 'Added ada as an assistant', action: 'save-user' },
+      tool: 'web:staff.invite',
+      service: () => mocks.inviteStaff,
+      answer: { success: 'Invited ada@x.edu as an assistant', action: 'save-user' },
     },
     {
       name: 'updateStaff',
@@ -594,7 +642,7 @@ describe('staff action — the actor each intent hands the service', () => {
     for (const intent of INTENTS) {
       await expect(run(intent.name, intent.body, intent.method)).rejects.toBeInstanceOf(Response);
     }
-    expect(mocks.addStaff).not.toHaveBeenCalled();
+    expect(mocks.inviteStaff).not.toHaveBeenCalled();
     expect(mocks.updateStaff).not.toHaveBeenCalled();
     expect(mocks.removeStaff).not.toHaveBeenCalled();
     expect(mocks.recordStaffRemoval).not.toHaveBeenCalled();

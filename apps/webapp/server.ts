@@ -15,7 +15,7 @@ import { requestLogger } from './server/requestLog.ts';
  * The webapp's production server: what react-router-serve did (compression,
  * the static files with its cache headers, its request log, the React Router
  * handler), plus the one-hop proxy trust Fly needs and a request log that
- * keeps LTI query strings out (server/requestLog.ts).
+ * holds paths only (server/requestLog.ts).
  *
  * Production only. `npm run dev` runs `react-router dev`, not this file.
  * Runs as TypeScript through Node's type stripping, from the directory that

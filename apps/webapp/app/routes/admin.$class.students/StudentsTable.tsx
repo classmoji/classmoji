@@ -1,8 +1,8 @@
-import { useLocation, useNavigate } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { App, Table, Tooltip } from 'antd';
-import { IconLinkOff } from '@tabler/icons-react';
+import { IconLinkOff, IconMailForward } from '@tabler/icons-react';
 
-import { TableActionButtons, UserThumbnailView } from '~/components';
+import { RowActionButton, TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher, useProportionalTable } from '~/hooks';
 import { pickActiveColumns } from '~/utils/proportionalColumns';
 import { Panel, Pill } from '@classmoji/ui-components';
@@ -84,7 +84,7 @@ const STUDENTS_COLUMN_MINS: Record<StudentsColumnKey, number> = {
   // The longest real status, "No account · 12d" (a tooltip-pill combo), not
   // just "Pending" or "Active".
   has_accepted_invite: 150,
-  // Remove, the one action here — just an icon and a word.
+  // Remove, and Resend on an invite (which wraps below it when narrow).
   actions: 110,
 };
 /** The same table while a row has the "LMS link actions" menu beside Remove:
@@ -121,6 +121,7 @@ const StudentsTable = ({
     'GITLAB';
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const { class: classSlug } = useParams();
   const { fetcher, notify } = useGlobalFetcher();
 
   // The one place that decides which columns actually render (pickActiveColumns,
@@ -207,6 +208,19 @@ const StudentsTable = ({
     );
   };
 
+  // Adding an address that is invited already sends its email again.
+  const resendInvite = (student: Student) => {
+    notify('ADD_STUDENTS', 'Sending the invite again...');
+    fetcher!.submit(
+      { students: [{ email: student.email ?? '', name: student.name ?? '' }] },
+      {
+        method: 'post',
+        action: `/admin/${classSlug}/students/add`,
+        encType: 'application/json',
+      }
+    );
+  };
+
   // Contact columns are OWNER-only (see `activeStudentsColumnKeys` above,
   // which pickActiveColumns reads below) — the underlying values are absent
   // from the loader payload for anyone else as well.
@@ -238,9 +252,8 @@ const StudentsTable = ({
       }
       // An invite nobody can claim looks identical to one that is merely
       // waiting, which is what let a mistyped address sit pending for six
-      // days in production. `_hasAccount` is false only when no account uses
-      // this address under either email we hold, so the invite cannot resolve
-      // itself no matter how many times that person signs in.
+      // days in production. `_hasAccount` is false when no account uses this
+      // address: only the link in the email can claim the invite.
       if (student._isInvite && student._hasAccount === false) {
         const days = student._invitedAt
           ? Math.floor(
@@ -250,8 +263,8 @@ const StudentsTable = ({
         return (
           <Tooltip
             title={
-              'No Classmoji account uses this address, so this invite cannot be claimed. ' +
-              'Check the address, or ask the student which one they signed up with.'
+              'No Classmoji account uses this address. The link in the email lets them join with ' +
+              'any account: check the address, or send it again.'
             }
           >
             <Pill hue="rose">No account{days !== null && days > 0 ? ` · ${days}d` : ''}</Pill>
@@ -297,15 +310,22 @@ const StudentsTable = ({
       key: 'actions',
       width: columnWidths.actions,
       render: (_: unknown, student: Student) => {
-        // For invites, only show Remove action
         if (student._isInvite) {
           return (
-            <TableActionButtons
-              onDelete={() => removeStudent(student)}
-              deleteLabel="Remove"
-              deleteConfirmTitle="Remove Invite"
-              deleteConfirmDescription="Are you sure you want to remove this invite?"
-            />
+            <div className="flex flex-wrap max-sm:justify-end gap-x-4 gap-y-2 items-center">
+              <RowActionButton
+                icon={IconMailForward}
+                label="Resend"
+                ariaLabel={`Resend the invite to ${student.name || student.email}`}
+                onClick={() => resendInvite(student)}
+              />
+              <TableActionButtons
+                onDelete={() => removeStudent(student)}
+                deleteLabel="Remove"
+                deleteConfirmTitle="Remove Invite"
+                deleteConfirmDescription="Are you sure you want to remove this invite?"
+              />
+            </div>
           );
         }
 

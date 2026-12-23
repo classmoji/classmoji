@@ -54,7 +54,7 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
   const { LaunchOnlyRefusal } = await import('../launchOnly.ts');
   const roster = await import('../roster.service.ts');
   const invites = await import('../classroomInvite.service.ts');
-  const staff = await import('../staff.service.ts');
+  const staffInvite = await import('../staffInvite.service.ts');
   const db = getPrisma();
   const suite = `blk${Date.now().toString(36)}`;
   const ids = {
@@ -668,6 +668,22 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
     });
   });
 
+  /** An open staff invitation to `tag`'s address, last sent `ago` ms ago, and its link. */
+  async function staffInvitation(classroomId: string, tag: string, { ago = 0, sent = true } = {}) {
+    const sentAt = new Date(Date.now() - ago);
+    const { id, expires_at } = await db.staffInvite.create({
+      data: {
+        classroom_id: classroomId,
+        email: email(tag),
+        role: 'ASSISTANT',
+        invited_by_id: ids.owner,
+        sent_at: sent ? sentAt : null,
+        expires_at: new Date(+sentAt + staffInvite.STAFF_INVITE_TTL_MS),
+      },
+    });
+    return { inviteId: id, classroomId, expiresAt: expires_at };
+  }
+
   describe('accounts an LTI launch made', () => {
     it('are refused by the roster add, with nothing written', async () => {
       await expect(
@@ -701,15 +717,13 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
       expect(await membership(ids.classX, ids.launchOnly)).toBeNull();
     });
 
-    it('are refused by the staff add, before any Github call', async () => {
+    it('see no staff invitation, and take none by its link, which stays open', async () => {
+      const link = await staffInvitation(ids.classX, 'lo');
+      expect(await staffInvite.findForAddress(ids.launchOnly)).toEqual([]);
       await expect(
-        staff.addStaff({
-          classroomId: ids.classX,
-          login: `lo-${suite}`,
-          role: 'ASSISTANT',
-          actor: ownerActor('staff_add'),
-        })
+        staffInvite.acceptInvite(ids.launchOnly, link, 'web:staff.accept_invite')
       ).rejects.toBeInstanceOf(LaunchOnlyRefusal);
+      expect(await staffInvite.findByLink(link)).not.toBeNull();
       expect(
         await db.classroomMembership.count({
           where: { classroom_id: ids.classX, user_id: ids.launchOnly },
@@ -902,7 +916,67 @@ describe.skipIf(!RUN)('removal block (real database)', async () => {
       expect(await join(code, userId)).toBe('inactive');
     });
 
-    it('a pending staff invite holds the block off until it is withdrawn', async () => {
+    /** An enrolled student with an LMS login, then removed. */
+    const removedStudent = async (classroomId: string, tag: string) => {
+      const userId = await sam(classroomId, tag);
+      await dropRole(classroomId, userId, 'TEACHER');
+      return {
+        userId,
+        remove: async () => {
+          const written = await block.writeBlockForRemoval(db, {
+            classroomId,
+            userId,
+            writtenBy: ids.owner,
+          });
+          await dropRole(classroomId, userId, 'STUDENT');
+          return written;
+        },
+      };
+    };
+    const accept = (userId: string, link: Awaited<ReturnType<typeof staffInvitation>>) =>
+      staffInvite.acceptInvite(userId, link, 'web:staff.accept_invite');
+
+    it.each([
+      ['sent', true],
+      ['whose email never left', false],
+    ])(
+      'a staff invitation %s before the removal does not count; sent after it, it does, and holds the block off',
+      async (_label, sent) => {
+        const tag = sent ? 'samI' : 'samN';
+        const { id } = await openClass(tag);
+        const { userId, remove } = await removedStudent(id, tag);
+        const before = await staffInvitation(id, tag, { ago: 60_000, sent });
+        await remove();
+        expect(await accept(userId, before)).toBeNull();
+        expect(await staffInvite.findByLink(before)).not.toBeNull();
+        expect(await blockedBoth(id, userId, tag)).toEqual([true, true]);
+
+        await db.staffInvite.delete({ where: { id: before.inviteId } });
+        const after = await staffInvitation(id, tag, { ago: -1_000, sent });
+        expect(await accept(userId, after)).toMatchObject({ role: 'ASSISTANT' });
+        expect(await blockedBoth(id, userId, tag)).toEqual([false, false]);
+        await db.classroomMembership.deleteMany({
+          where: { classroom_id: id, user_id: userId, role: 'ASSISTANT' },
+        });
+        expect(await blockedBoth(id, userId, tag)).toEqual([true, true]);
+      }
+    );
+
+    it('an accept and the person’s removal at once: the removal sees the role, or the accept is refused', async () => {
+      for (let round = 0; round < 8; round += 1) {
+        const tag = `samC${round}`;
+        const { id } = await openClass(tag);
+        const { userId, remove } = await removedStudent(id, tag);
+        const link = await staffInvitation(id, tag, { ago: 1_000 });
+        const [accepted, removed] = await Promise.all([accept(userId, link), remove()]);
+        const held = accepted !== null;
+        expect(removed.staff).toBe(held);
+        expect(await blockedBoth(id, userId, tag)).toEqual([!held, !held]);
+        expect((await staffInvite.findByLink(link)) === null).toBe(held);
+      }
+    });
+
+    it('a staff row whose git step is not done holds the block off until it is removed', async () => {
       const { id, code } = await openClass('samP');
       const userId = await sam(id, 'samP', false);
       await expect(

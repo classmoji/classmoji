@@ -4,7 +4,8 @@
  * out there. It is sent to `/` (whose root loader sends it on to its
  * classroom) and nothing runs for it: no invite is claimed, by address or by
  * an invite link's token, no Gitlab membership is accepted and no Github
- * invite is sent.
+ * invite is sent. It gets no staff invitation's card or dialog, and posting one
+ * directly is refused.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +21,9 @@ const mocks = vi.hoisted(() => ({
   autoSendGithubInvites: vi.fn(),
   claimPendingInvites: vi.fn(),
   claimInviteByToken: vi.fn(),
+  findForAddress: vi.fn(),
+  findByLink: vi.fn(),
+  acceptStaffInvite: vi.fn(),
 }));
 
 // The server's contract (`getAuthSession`, pinned in packages/auth): a
@@ -40,10 +44,15 @@ vi.mock('@classmoji/auth/server', () => ({
 vi.mock('@classmoji/auth/client', () => ({ authClient: {} }));
 vi.mock('@classmoji/auth/invite-token', () => ({
   verifyInviteToken: vi.fn(() => ({ email: 'learner@example.edu', classroomId: 'class-x' })),
+  verifyStaffInviteToken: vi.fn(() => ({ inviteId: 'i', classroomId: 'class-x' })),
 }));
-vi.mock('~/utils/helpers', () => ({
-  checkAuth: (fn: unknown) => fn,
+// The real `checkAuth`, which the action's gate is.
+vi.mock('~/utils/helpers', async () => ({
+  checkAuth: (await vi.importActual<typeof import('~/utils/helpers')>('~/utils/helpers')).checkAuth,
   addClassroomAuditLog: (...a: unknown[]) => mocks.addClassroomAuditLog(...a),
+}));
+vi.mock('~/utils/acceptStaffInvite.server', () => ({
+  acceptStaffInvite: (...a: unknown[]) => mocks.acceptStaffInvite(...a),
 }));
 vi.mock('../autoGithubInvites.server', () => ({
   autoSendGithubInvites: (...a: unknown[]) => mocks.autoSendGithubInvites(...a),
@@ -62,6 +71,10 @@ vi.mock('@classmoji/services', () => ({
     classroomInvite: {
       claimPendingInvites: (...a: unknown[]) => mocks.claimPendingInvites(...a),
       claimInviteByToken: (...a: unknown[]) => mocks.claimInviteByToken(...a),
+    },
+    staffInvite: {
+      findForAddress: (...a: unknown[]) => mocks.findForAddress(...a),
+      findByLink: (...a: unknown[]) => mocks.findByLink(...a),
     },
     planOwner: { onOwnerAccepted: (...a: unknown[]) => mocks.onOwnerAccepted(...a) },
     audit: { record: vi.fn(async () => ({ written: true })) },
@@ -97,7 +110,7 @@ vi.mock('~/components/features/landing', () => ({ ClassroomsLandingScreen: () =>
 vi.mock('~/components/features/survey', () => ({ SurveyPrompt: () => null }));
 vi.mock('~/components', () => ({ BannerDismissButton: () => null }));
 
-const { loader } = await import('../route.tsx');
+const { action, loader } = await import('../route.tsx');
 const { getAuthSession } = await import('@classmoji/auth/server');
 
 beforeEach(() => {
@@ -126,5 +139,19 @@ describe('the picker and a confined launch session', () => {
     expect(mocks.claimInviteByToken).not.toHaveBeenCalled();
     expect(mocks.updateManyAndReturn).not.toHaveBeenCalled();
     expect(mocks.autoSendGithubInvites).not.toHaveBeenCalled();
+    expect(mocks.findForAddress).not.toHaveBeenCalled();
+    expect(mocks.findByLink).not.toHaveBeenCalled();
+  });
+
+  it('answers 403 to a staff invitation posted directly, and accepts nothing', async () => {
+    const thrown = await (action as unknown as (args: unknown) => Promise<unknown>)({
+      request: new Request('http://localhost/select-organization', {
+        method: 'POST',
+        body: JSON.stringify({ staff_invite: 'signed-token' }),
+      }),
+      params: {},
+    }).catch((error: unknown) => error);
+    expect((thrown as Response).status).toBe(403);
+    expect(mocks.acceptStaffInvite).not.toHaveBeenCalled();
   });
 });

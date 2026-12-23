@@ -4,6 +4,7 @@ import { ConfigProvider, Drawer, Button, Card, Progress, Collapse, theme, Empty 
 import { IconX, IconUserSearch, IconClock } from '@tabler/icons-react';
 
 import { useRouteDrawer, useDarkMode } from '~/hooks';
+import { useGitWeb } from '~/hooks/useGitWeb';
 import { ClassmojiService } from '@classmoji/services';
 import { Avatar, useCallout, Pill, RolePill } from '@classmoji/ui-components';
 import { StatsCard, Emoji } from '~/components';
@@ -148,6 +149,7 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
   const { isDarkMode } = useDarkMode();
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
+  const { isGitLab } = useGitWeb();
   const [impersonating, setImpersonating] = useState(false);
   const callout = useCallout();
 
@@ -155,7 +157,7 @@ const AdminStaffDrawer = ({ loaderData }: Route.ComponentProps) => {
     if (!staffMember.login) {
       callout.show({
         variant: 'error',
-        title: 'This staff member has not accepted their invite.',
+        title: `This staff member has not connected a ${isGitLab ? 'Gitlab' : 'Github'} account yet.`,
       });
       return;
     }

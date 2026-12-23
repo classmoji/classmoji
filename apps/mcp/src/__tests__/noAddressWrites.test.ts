@@ -8,9 +8,9 @@
  *
  * The services the tools call are read the same way: none calls the user
  * service's update, and outside those two services no update of a user row (`update`, `updateMany`, `upsert`) names
- * `email`. A create may carry one (`staff_add` hands `staff.addStaff` a
- * contact email for a user it creates when no account exists for that login,
- * stored unverified); a create never touches an existing user.
+ * `email`. An
+ * invitation's address (`staff_add`) stays on the invitation. A create never
+ * touches an existing user.
  */
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';

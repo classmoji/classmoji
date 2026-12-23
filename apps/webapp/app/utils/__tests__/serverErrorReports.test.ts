@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   collabFindUnique: vi.fn(),
   membershipState: vi.fn(),
   ensureTeam: vi.fn(),
-  getUserByLogin: vi.fn(),
+  currentGithubLogin: vi.fn(),
   inviteToOrganization: vi.fn(),
   classroomFindById: vi.fn(),
   getInstallationToken: vi.fn(),
@@ -32,13 +32,13 @@ vi.mock('@classmoji/services', () => ({
       record: (...a: unknown[]) => mocks.auditCreate(...a),
     },
     classroomMembership: { updateById: vi.fn() },
+    user: { currentGithubLogin: (...a: unknown[]) => mocks.currentGithubLogin(...a) },
     classroom: { findById: (...a: unknown[]) => mocks.classroomFindById(...a) },
     gitlabInstance: { defaultHost: () => 'https://gitlab.com' },
   },
   getGitProvider: () => ({
     orgMembershipState: (...a: unknown[]) => mocks.membershipState(...a),
     addTeamMember: vi.fn(),
-    getUserByLogin: (...a: unknown[]) => mocks.getUserByLogin(...a),
     inviteToOrganization: (...a: unknown[]) => mocks.inviteToOrganization(...a),
     getInstallationToken: (...a: unknown[]) => mocks.getInstallationToken(...a),
   }),
@@ -149,6 +149,7 @@ describe('joinGitOrganization (Github)', () => {
         id: 'class-x',
         slug: 'cs10',
         name: 'CS 10',
+        git_namespace: null,
         git_organization: { id: 'org-1', provider: 'GITHUB', login: 'cs10-org' } as never,
       },
       tool: 'web:roster.join_link',
@@ -163,7 +164,7 @@ describe('joinGitOrganization (Github)', () => {
     mocks.auditCreate.mockResolvedValue(undefined);
     mocks.membershipState.mockResolvedValue('none');
     mocks.ensureTeam.mockResolvedValue({ id: 7, slug: 'cs10-students' });
-    mocks.getUserByLogin.mockResolvedValue({ id: 42 });
+    mocks.currentGithubLogin.mockResolvedValue('ada');
   });
 
   it('reports a Github failure on our side (5xx) and answers as before', async () => {

@@ -588,8 +588,8 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
       throw new ToolError(
         'invalid_params',
         `Not a member of this classroom: ${[...logins, ...idsNotMembers].join(', ')} — add ` +
-          'them to the classroom first (roster_add_student or staff_add). No one was added to ' +
-          'the team.',
+          'them to the classroom first (roster_add_student, or staff_add and they accept). No ' +
+          'one was added to the team.',
         undefined,
         { logins, ...(idsNotMembers.length > 0 ? { user_ids: idsNotMembers } : {}) }
       );

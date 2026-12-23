@@ -112,7 +112,12 @@ The short rules every change must follow live in `AGENTS.md`, "Writing audit row
 
 ### People
 
-- `staff.addStaff` / `updateStaff` (STAFF), `roster.addStudents` (STUDENT_ROSTER, counts) and `classroomInvite.deleteInviteInClassroom` (STUDENT_ROSTER, on the invite) take the actor.
+- `staff.updateStaff` (STAFF), `roster.addStudents` (STUDENT_ROSTER, counts) and `classroomInvite.deleteInviteInClassroom` (STUDENT_ROSTER, on the invite) take the actor.
+- A staff invitation (`staffInvite.service.ts`) has one row per step, with the invitation's id and the role, never the address, and nothing that says whether the address has an account:
+  - invited, resent, cancelled (`inviteStaff`, `cancelInvites`, a removal's cancelled invitations included): STAFF / CREATE, UPDATE, DELETE on the invitation, `event: 'invited'`, `'invite_resent'`, `'invite_cancelled'`, for the owner. An address already on the staff at that role records nothing, nor does accepting a role already held (the invitation stays);
+  - accepted (`acceptInvite`, `web:staff.accept_invite`): CLASSROOM_MEMBERSHIP / CREATE on the person, `event: 'staff_invite_accepted'`, with the membership's id. The git step after it writes its own row, as for a student.
+  - An owner reading the addresses is a STAFF / VIEW row: `web:staff.invitations` with their count when there are any, `list_teaching_team` on every call by an owner, `staff_remove` with their count when a removal answers with some.
+  - Expiring records nothing: the invitation stays listed until it is sent again or cancelled.
 - `claimPendingInvites` takes the claim's tool name (`web:roster.invite_email`) and the viewing admin, and records one CLASSROOM_MEMBERSHIP row per membership it creates, with the person as their own actor (a STUDENT). The join link passes its own classroom as `exceptClassroomId`, whose membership its join row records.
 - A removal's completion row (STUDENT_ROSTER or STAFF / DELETE on the person, `removal: 'completed'`, no follow-up marker) is written by `classroomMembership.remove` in the `remove_user_from_organization` run once it has deleted the membership, for the `auditActor` its payload carries. Every web and MCP removal passes one, staff ones through `staff.removeStaff`; a payload without one records nothing. Only that row says `completed`.
 - A staff removal's caller then writes its own STAFF / DELETE row through `staff.recordStaffRemoval` once it knows the outcome, on the web and the MCP alike:

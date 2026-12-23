@@ -44,7 +44,7 @@ type Actor = 'serviceActor' | 'creatorActor' | 'own';
 type Entry =
   | { kind: 'tool' }
   | { kind: 'service'; fn: string | string[]; actor: Actor }
-  | { kind: 'both'; fn: string; actor: Actor }
+  | { kind: 'both'; fn: string | string[]; actor: Actor }
   | { kind: 'exempt'; reason: string };
 
 const TOOL: Entry = { kind: 'tool' };
@@ -129,12 +129,18 @@ const WRITES: Record<string, Entry> = {
     actor: 'serviceActor',
   },
   // ── people: the shared service writes the row for the actor ──
-  staff_add: { kind: 'service', fn: 'staff.addStaff', actor: 'serviceActor' },
+  staff_add: { kind: 'service', fn: 'staffInvite.inviteStaff', actor: 'serviceActor' },
   staff_update: { kind: 'service', fn: 'staff.updateStaff', actor: 'serviceActor' },
   // staff.recordStaffRemoval writes the removal's row (with the follow-up
   // markers only this tool's rows carry), staff.recordLeftoverSettled the
-  // follow-up's; the grader moves are recorded by settleUngradedSlots.
-  staff_remove: { kind: 'service', fn: 'staff.recordStaffRemoval', actor: 'serviceActor' },
+  // follow-up's; the grader moves are recorded by settleUngradedSlots. An
+  // invitation: staffInvite.cancelInvites. Its own row is a VIEW: the addresses
+  // of the invitations a removal answers with.
+  staff_remove: {
+    kind: 'both',
+    fn: ['staff.recordStaffRemoval', 'staffInvite.cancelInvites'],
+    actor: 'serviceActor',
+  },
   roster_add_student: { kind: 'service', fn: 'roster.addStudents', actor: 'serviceActor' },
   // The tool records the request; the remove_user_from_organization run
   // records the completed removal (classroomMembership.remove) for the actor

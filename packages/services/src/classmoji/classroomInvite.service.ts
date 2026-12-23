@@ -62,8 +62,6 @@ export const createManyInvites = async (
 
 /**
  * Find invites for exactly any of the given emails, ignoring case.
- * Used during registration to claim invites issued to either the student's
- * school email or the email on their GitHub profile.
  */
 export const findInvitesByAnyEmail = async (
   emails: (string | null | undefined)[]
@@ -129,8 +127,10 @@ export const deleteInviteInClassroom = async (
 };
 
 /**
- * Claim every pending invite addressed to this user, under either address we
- * hold for them (a verified `email` and their Github account email).
+ * Claim every pending invite sent to this user's confirmed address (`email`
+ * with `emailVerified`). The one a Github account reports was never confirmed
+ * here, so it finds none: a student invited there uses the link they were sent
+ * (`claimInviteByToken`), which works for any account.
  *
  * Called on login and whenever an email changes, NOT only at registration. An
  * invite issued to an address the student did not register with used to strand
@@ -186,23 +186,20 @@ export const claimPendingInvites = async (
       emailVerified: true,
       name: true,
       lti_created_at: true,
-      accounts: { where: { provider_id: 'github' }, select: { email: true, username: true } },
+      accounts: { where: { provider_id: 'github' }, select: { username: true } },
     },
   });
   if (!user) return { claimed: 0, classroomIds: [], audit: NO_SERVICE_AUDIT };
 
   // An unverified `email` was typed, not proven: claiming on it would let anyone
   // take the invite by entering someone else's address.
-  const invites = await findInvitesByAnyEmail([
-    user.emailVerified ? user.email : null,
-    ...user.accounts.map(account => account.email),
-  ]);
+  const invites = await findInvitesByAnyEmail([user.emailVerified ? user.email : null]);
   if (invites.length === 0) return { claimed: 0, classroomIds: [], audit: NO_SERVICE_AUDIT };
   if (user.lti_created_at != null) throw new LaunchOnlyRefusal();
 
-  // One membership per classroom even if the same classroom invited both of the
-  // user's addresses, or the same address under two casings — `school_email` is
-  // stored as typed and its unique key is case-sensitive.
+  // One membership per classroom even if the same classroom invited the same
+  // address under two casings — `school_email` is stored as typed and its
+  // unique key is case-sensitive.
   const classroomIds = Array.from(new Set(invites.map(invite => invite.classroom_id)));
 
   // The name the instructor typed on the roster, for an account that has only

@@ -13,7 +13,7 @@
  * with another account.
  *
  * A row takes effect once the user it was written for holds no staff row in
- * that classroom (any role but STUDENT, an invite not yet accepted included):
+ * that classroom (any role but STUDENT, one whose git step is not done included):
  * a member of the teaching team removed as a student keeps their staff role,
  * and is blocked once their last staff row there goes, whichever came first.
  * Nothing is written then: a launch, the link screen and the class invite
@@ -89,7 +89,7 @@ export class StudentRemovalRefusal extends Error {
  * `writeBlockForRemoval`, before anything is written:
  * - `test_student`: not at all (the OWNER's student view);
  * - `staff_member`: the user is on the class's teaching team (any staff row,
- *   an invite not yet accepted included). Only the STUDENT row goes and the
+ *   one whose git step is not done included). Only the STUDENT row goes and the
  *   staff role stays; the block is written, and takes effect once their last
  *   staff row there goes;
  * - `student`: the block is written, in effect at once.
@@ -298,8 +298,8 @@ export async function writeBlockForRemoval(
 
 /**
  * The rows in effect in the classroom: those written for a user who holds no
- * staff row there (any role but STUDENT, an invite not yet accepted
- * included). A row written for no one is always in effect.
+ * staff row there (any role but STUDENT, one whose git step is not
+ * done included). A row written for no one is always in effect.
  */
 const inEffect = (classroomId: string): Prisma.LtiLaunchBlockWhereInput => ({
   OR: [
@@ -363,7 +363,7 @@ export type StaffRemovalBlock = 'applies' | 'applies_enrolled' | null;
  * Whether removing the user's staff role `role` makes a block row for them
  * apply: they have one (`hasBlockRow`) and hold no staff row in the classroom
  * beyond the rows that leave with `role` (`rolesLeavingWith`: an OWNER row
- * takes the ASSISTANT one), an invite not yet accepted included; and whether
+ * takes the ASSISTANT one), one whose git step is not done included; and whether
  * a STUDENT row of theirs (not a creator's test student) is still there.
  *
  * Read after the removal is queued: it counts neither the rows the removal

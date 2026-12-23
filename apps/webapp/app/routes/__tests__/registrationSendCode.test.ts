@@ -73,6 +73,7 @@ vi.mock('@classmoji/auth/request-impersonator', () => ({
 vi.mock('@classmoji/auth/invite-token', () => ({
   verifyInviteToken: (...a: unknown[]) => mocks.verifyInviteToken(...a),
   inviteTokenMatchesEmail: (...a: unknown[]) => mocks.inviteTokenMatchesEmail(...a),
+  verifyStaffInviteToken: vi.fn(() => null),
 }));
 
 const { action, loader, ALREADY_VERIFIED_MESSAGE } = await import('../registration/route');

@@ -746,14 +746,18 @@ export const listTeachingTeamTool: ToolDefinition<ListTeachingTeamArgs> = {
     'TEACHER marked as a grader (is_grader), and have a login: only those can be the ' +
     '`grader_id` for grader_assign. Owners are never drawn by grader_assign_bulk RANDOM; ' +
     'staff_update sets is_grader. Any currently assigned grader can be removed with ' +
-    'grader_unassign. Teaching team only.',
+    'grader_unassign. `invitations` lists the people invited who have not accepted: { role, ' +
+    'name, state (invited, expired or not_sent), sent_at }, plus their email for an owner. They ' +
+    'hold no role yet; staff_add sends one again and staff_remove cancels one. Teaching team only.',
   scope: 'read',
   roles: TEACHING_TEAM,
+  // An owner's copy carries the addresses people were invited at.
+  auditRead: { resourceType: 'STAFF', when: classroom => classroom.role === 'OWNER' },
   inputSchema: {
     classroom: z.string().describe("Classroom reference as 'org/slug'"),
   },
   handler: async (_args, ctx) => {
-    const { classroomId } = requireClassroomCtx(ctx);
+    const { classroomId, role: callerRole } = requireClassroomCtx(ctx);
     // One query for all memberships (includes STUDENT, filtered out below).
     // ClassroomMembership is unique on (classroom_id, user_id, role), so a
     // multi-role person appears as multiple rows — aggregate to one row per
@@ -795,7 +799,16 @@ export const listTeachingTeamTool: ToolDefinition<ListTeachingTeamArgs> = {
     }
 
     const members = [...byUser.values()];
-    return ok({ count: members.length, members });
+    const invitations = (await ClassmojiService.staffInvite.listInvites(classroomId)).map(
+      ({ role, name, email, state, sentAt }) => ({
+        role,
+        name,
+        state,
+        sent_at: sentAt?.toISOString() ?? null,
+        ...(callerRole === 'OWNER' ? { email } : {}),
+      })
+    );
+    return ok({ count: members.length, members, invitations });
   },
 };
 

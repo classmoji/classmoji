@@ -1,5 +1,5 @@
 /**
- * Why joining a Github classroom from the picker failed, in words the student
+ * Why joining a Github classroom from the picker failed, in words the person
  * can act on.
  *
  * Every Github call on the join path (class team, membership check, user
@@ -55,7 +55,12 @@ const githubDetail = (error: unknown): string | null => {
   return joined.length > MAX_DETAIL_LENGTH ? `${joined.slice(0, MAX_DETAIL_LENGTH)}…` : joined;
 };
 
-export const describeInviteFailure = (error: unknown, org: string): InviteFailure => {
+export const describeInviteFailure = (
+  error: unknown,
+  org: string,
+  /** Who can help: a student's instructor, or an owner for the rest of the staff. */
+  helper: 'your instructor' | 'an owner of this class' = 'your instructor'
+): InviteFailure => {
   const rawStatus = (error as GithubErrorLike | null)?.status;
   const status = typeof rawStatus === 'number' ? rawStatus : null;
   const githubMessage = githubDetail(error);
@@ -65,7 +70,7 @@ export const describeInviteFailure = (error: unknown, org: string): InviteFailur
 
   if (/invitation rate limit|invitations? limit/i.test(detail)) {
     return result(
-      `The ${org} organization has reached Github's daily limit on invitations. Try again tomorrow, or ask your instructor.`
+      `The ${org} organization has reached Github's daily limit on invitations. Try again tomorrow, or ask ${helper}.`
     );
   }
   if (/already a (part|member)/i.test(detail)) {
@@ -81,22 +86,22 @@ export const describeInviteFailure = (error: unknown, org: string): InviteFailur
   }
   if (status === 401) {
     return result(
-      `Classmoji could not sign in to Github for ${org}. Ask your instructor to reinstall the Classmoji Github App.`
+      `Classmoji could not sign in to Github for ${org}. Ask ${helper} to reinstall the Classmoji Github App.`
     );
   }
   if (status === 403) {
     return result(
-      `Classmoji's Github App is not allowed to invite members to ${org}. Ask your instructor to check the app's permissions.`
+      `Classmoji's Github App is not allowed to invite members to ${org}. Ask ${helper} to check the app's permissions.`
     );
   }
   if (status === 404) {
     return result(
-      `Github could not find your account or the ${org} organization. If you renamed your Github account, reconnect it in Settings; otherwise ask your instructor.`
+      `Github could not find the ${org} organization or its class team. Ask ${helper}.`
     );
   }
   return result(
     githubMessage
       ? `Could not send your Github invite: ${githubMessage}`
-      : 'Could not send your Github invite. Try again, or ask your instructor.'
+      : `Could not send your Github invite. Try again, or ask ${helper}.`
   );
 };
