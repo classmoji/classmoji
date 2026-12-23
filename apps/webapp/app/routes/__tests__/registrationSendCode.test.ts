@@ -55,6 +55,7 @@ vi.mock('@classmoji/auth/request-impersonator', () => ({
 }));
 vi.mock('@classmoji/auth/invite-token', () => ({
   verifyInviteToken: vi.fn(() => null),
+  verifyStaffInviteToken: vi.fn(() => null),
   inviteTokenMatchesEmail: vi.fn(() => false),
 }));
 vi.mock('~/utils/emailVerification.server', () => ({

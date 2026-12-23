@@ -26,8 +26,9 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 import { AUTH_SECRET } from './secret.ts';
 
-/** HMAC domain separator. Bump the suffix if the payload shape ever changes. */
+/** HMAC domain separators. Bump the suffix if the payload shape ever changes. */
 const TOKEN_DOMAIN = 'classmoji-roster-invite-v1';
+const STAFF_DOMAIN = 'classmoji-staff-invite-v1';
 
 export const INVITE_TOKEN_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -57,8 +58,13 @@ const isEmail = (value: unknown): value is string =>
 const isClassroomId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= MAX_CLASSROOM_ID_LENGTH;
 
-function computeMac(payloadB64: string): Buffer {
-  return createHmac('sha256', AUTH_SECRET).update(`${TOKEN_DOMAIN}.${payloadB64}`).digest();
+function computeMac(payloadB64: string, domain: string): Buffer {
+  return createHmac('sha256', AUTH_SECRET).update(`${domain}.${payloadB64}`).digest();
+}
+
+function signBody(body: object, domain: string): string {
+  const payloadB64 = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
+  return `${payloadB64}.${computeMac(payloadB64, domain).toString('base64url')}`;
 }
 
 /** Mint a token for {email, classroomId}. Throws on malformed input rather than shipping a dud link. */
@@ -75,16 +81,11 @@ export function signInviteToken(payload: InvitePayload): string {
     classroomId: payload.classroomId,
     exp: Date.now() + INVITE_TOKEN_TTL_MS,
   };
-  const payloadB64 = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
-  return `${payloadB64}.${computeMac(payloadB64).toString('base64url')}`;
+  return signBody(body, TOKEN_DOMAIN);
 }
 
-/**
- * Verify a token and return its payload, or `null` for every failure mode
- * (tampered, expired, malformed). One undifferentiated `null` on purpose: it
- * tells a prober nothing about which check failed.
- */
-export function verifyInviteToken(token: unknown): InvitePayload | null {
+/** The body of a token signed under `domain` and not expired, else null. */
+function openToken(token: unknown, domain: string): Record<string, unknown> | null {
   if (typeof token !== 'string' || token.length === 0 || token.length > MAX_TOKEN_LENGTH) {
     return null;
   }
@@ -99,7 +100,7 @@ export function verifyInviteToken(token: unknown): InvitePayload | null {
   if (!BASE64URL.test(payloadB64) || !BASE64URL.test(macB64)) return null;
 
   const provided = Buffer.from(macB64, 'base64url');
-  const expected = computeMac(payloadB64);
+  const expected = computeMac(payloadB64, domain);
   if (provided.length !== expected.length) return null;
   if (!timingSafeEqual(provided, expected)) return null;
 
@@ -111,13 +112,53 @@ export function verifyInviteToken(token: unknown): InvitePayload | null {
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
 
-  const { email, classroomId, exp } = parsed as Record<string, unknown>;
+  const body = parsed as Record<string, unknown>;
+  const { exp } = body;
   if (typeof exp !== 'number' || !Number.isFinite(exp) || Date.now() >= exp) return null;
-  if (!isEmail(email) || !isClassroomId(classroomId)) return null;
+  return body;
+}
 
-  return { email, classroomId };
+/**
+ * Verify a token and return its payload, or `null` for every failure mode
+ * (tampered, expired, malformed). One undifferentiated `null` on purpose: it
+ * tells a prober nothing about which check failed.
+ */
+export function verifyInviteToken(token: unknown): InvitePayload | null {
+  const body = openToken(token, TOKEN_DOMAIN);
+  if (!body) return null;
+  const { email, classroomId } = body;
+  return isEmail(email) && isClassroomId(classroomId) ? { email, classroomId } : null;
 }
 
 /** Case-insensitive: `school_email` is stored as typed, but a mailbox is one mailbox. */
 export const inviteTokenMatchesEmail = (payload: InvitePayload, email: string): boolean =>
   payload.email.toLowerCase() === email.trim().toLowerCase();
+
+// ─── Staff invitations ───────────────────────────────────────────────────────
+
+/**
+ * What a staff invitation's link names (`staff_invites`): the invitation, which
+ * holds one address, classroom and role for good, and the moment it expires.
+ * The link works while the row still has that expiry, so sending it again,
+ * cancelling and accepting all end it (`staffInvite.service.ts` compares).
+ * Signed under a domain of its own: neither kind of token verifies as the other.
+ */
+export interface StaffInviteLink {
+  inviteId: string;
+  /** For the sign-in page, which offers the classroom's own Gitlab. */
+  classroomId: string;
+  expiresAt: Date;
+}
+
+export const signStaffInviteToken = ({ inviteId, classroomId, expiresAt }: StaffInviteLink) =>
+  signBody({ inviteId, classroomId, exp: expiresAt.getTime() }, STAFF_DOMAIN);
+
+export function verifyStaffInviteToken(token: unknown): StaffInviteLink | null {
+  const body = openToken(token, STAFF_DOMAIN);
+  if (typeof body?.inviteId !== 'string' || !isClassroomId(body.classroomId)) return null;
+  return {
+    inviteId: body.inviteId,
+    classroomId: body.classroomId,
+    expiresAt: new Date(body.exp as number),
+  };
+}

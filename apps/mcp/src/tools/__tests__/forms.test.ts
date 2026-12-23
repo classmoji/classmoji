@@ -354,7 +354,7 @@ describe('forms tool definitions', () => {
    * BYTES, not characters: a curly apostrophe costs three of them, so a
    * description can pass a length check and still blow the limit on the wire.
    * 1500 sits well under the cut and still leaves room above every tool on
-   * this server (the longest, staff_add, is ~1,280).
+   * this server (staff_remove is ~1,450).
    */
   it('keeps every description well under the 2 KB a client will cut', () => {
     const oversize = ALL_TOOLS.map(tool => ({

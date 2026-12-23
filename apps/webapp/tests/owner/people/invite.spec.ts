@@ -121,12 +121,36 @@ test.describe('Owner revokes a pending student invite', () => {
 });
 
 test.describe('Owner invites a teacher / TA / co-owner', () => {
-  // known issue: a staff invite resolves the GitHub profile server-side and
-  // sends a live org invite, so it cannot run in CI.
-  test.fixme(
-    true,
-    'MISSING: a Teaching Staff invite resolves the login against live GitHub and sends an org invite; no classroom_invites row is created for staff (they become memberships at the chosen role directly) — unverifiable in CI'
-  );
+  test('owner invites a teacher by email, who is listed as not joined yet, and cancels it', async ({
+    authenticatedPage: page,
+    testOrg,
+  }) => {
+    const { name, email } = inviteFor('staff');
+    const theirs = { where: { email } };
+    try {
+      await getTestPrisma().staffInvite.deleteMany(theirs);
+      await page.goto(`/admin/${testOrg}/staff`);
+      await waitForDataLoad(page);
+
+      await page.getByRole('button', { name: 'Invite staff' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Invite teaching staff' });
+      await dialog.getByText('Teacher', { exact: true }).click();
+      await dialog.getByLabel('Email').fill(email);
+      await dialog.getByLabel('Name (optional)').fill(name);
+      await dialog.getByRole('button', { name: 'Send invitation' }).click();
+
+      // "Invited" or "Not sent", as this environment can send the email or not.
+      const row = page.locator('.ant-table-tbody tr.ant-table-row').filter({ hasText: email });
+      await expect(row).toContainText('Teacher');
+
+      await row.getByRole('button', { name: `Cancel the invitation to ${name}` }).click();
+      await page.getByRole('button', { name: 'Cancel invitation', exact: true }).click();
+      await expect(row).toHaveCount(0);
+      expect(await getTestPrisma().staffInvite.count(theirs)).toBe(0);
+    } finally {
+      await getTestPrisma().staffInvite.deleteMany(theirs);
+    }
+  });
 });
 
 test.describe('Invitee accepts a classroom invitation', () => {

@@ -35,10 +35,11 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 // Real implementations, reached relatively because `~` is not aliased in
-// vitest.config.ts. These two are the whole view surface the table pulls from
-// the barrel, and UserThumbnailView is precisely the component fed a row that
+// vitest.config.ts. These are the whole view surface the table pulls from the
+// barrel, and UserThumbnailView is precisely the component fed a row that
 // no longer carries contact fields.
 vi.mock('~/components', async () => ({
+  RowActionButton: (await import('../../../components/ui/buttons/RowActionButton')).default,
   TableActionButtons: (await import('../../../components/ui/buttons/TableActionButtons')).default,
   UserThumbnailView: (await import('../../../components/features/profile/UserThumbnailView'))
     .default,
@@ -233,6 +234,10 @@ describe('StudentsTable with isOwner=true (the pre-existing view)', () => {
     // "View as" (impersonation) was removed from this list; View opens the report.
     expect(html).not.toContain('View as');
     expect(html).toContain('Remove');
+    // An invite can be sent again; a member has nothing to resend.
+    expect(html.match(/aria-label="Resend[^"]*"/g)).toEqual([
+      'aria-label="Resend the invite to Grace Hopper"',
+    ]);
     expect(html).toContain('data-testid="user-thumbnail-view"');
   });
 
@@ -271,6 +276,7 @@ describe('StudentsTable with isOwner=true but canManage=false', () => {
   it('renders no control that would post or navigate to a missing target', () => {
     expect(html()).not.toContain('View as');
     expect(html()).not.toContain('Remove');
+    expect(html()).not.toContain('Resend');
     expect(html()).not.toContain('data-testid="user-thumbnail-view"');
   });
 });

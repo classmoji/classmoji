@@ -78,7 +78,10 @@ export function ClassroomCard({
   const fetcher = pinFetcher;
   const { showUnpublished } = useClassroomStatusModals();
 
-  const blockedUnpublished = c.status === 'UNPUBLISHED' && c.membershipRole !== 'OWNER';
+  // Staff may still finish joining a class they cannot open yet.
+  const joining =
+    !!c.staffInvite || (c.role === 'PENDING INVITE' && c.membershipRole !== 'STUDENT');
+  const blockedUnpublished = c.status === 'UNPUBLISHED' && c.membershipRole !== 'OWNER' && !joining;
   const handleOpenGuarded = () => {
     if (blockedUnpublished) {
       showUnpublished();
@@ -165,7 +168,7 @@ export function ClassroomCard({
 
         {/* Bottom row: role + status chips */}
         <div className="mt-auto pt-4 flex items-center gap-2">
-          <RolePill role={c.role} />
+          <RolePill role={c.role} label={c.staffInvite?.label} />
           {c.needsConnect && (
             <Pill
               hue="neutral"

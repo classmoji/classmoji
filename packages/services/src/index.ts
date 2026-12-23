@@ -184,11 +184,11 @@ export type {
 // Admin service result/error shapes shared by the web routes and the MCP tools.
 export { StaffServiceError } from './classmoji/staff.service.ts';
 export type {
-  AddStaffResult,
   RemoveStaffResult,
   StaffRemovalPreview,
   StaffRole,
 } from './classmoji/staff.service.ts';
+export type { StaffInviteState } from './classmoji/staffInvite.service.ts';
 export type { UngradedChoice } from './classmoji/graderReassignPlan.ts';
 export type {
   MoveGraderSlotPayload,

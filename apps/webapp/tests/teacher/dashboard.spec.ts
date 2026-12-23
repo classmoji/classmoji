@@ -123,7 +123,7 @@ test.describe('Teacher authorization', () => {
     await waitForDataLoad(page);
 
     await expect(page.getByRole('heading', { name: 'Teaching Staff' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /New staff member/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Invite staff/i })).toHaveCount(0);
     await expect(page.getByRole('columnheader', { name: 'Actions' })).toHaveCount(0);
   });
 });

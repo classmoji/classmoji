@@ -62,8 +62,8 @@ const GITLAB_DESCRIPTIONS: Record<string, string> = {
   'Create team':
     'Click to create the team as a Gitlab subgroup in your class and add it to the classroom.',
   'Teaching staff':
-    'Your teaching staff help you run and grade the class. You add someone by Gitlab username, and they get access to every repository in the class subgroup. Then assign them specific submissions to grade. This spreads grading across your staff so it scales even in a large course.',
-  'Add staff': 'Invite an assistant, a teacher or a co-owner to this classroom by Gitlab username.',
+    'Your teaching staff help you run and grade the class. You invite someone by email, and once they accept they get access to every repository in the class subgroup. Then assign them specific submissions to grade. This spreads grading across your staff so it scales even in a large course.',
+  'Invite staff': 'Invite an assistant, a teacher or a co-owner to this classroom by email.',
   Pages:
     'Pages are course material you write and publish for students, such as the syllabus, lecture notes, assignment specs, or reference guides. They are stored in your class’s Content repository on Gitlab, so your content lives in the same Git-native setup as the rest of the class.',
 };
@@ -201,15 +201,14 @@ const OWNER_STEPS: FeatureStep[] = [
     link: '/staff',
     title: 'Teaching staff',
     description:
-      'Your teaching staff help you run and grade the class. You add someone by Github username, then assign them specific submissions to grade from the repository view. This spreads grading across your staff so it scales even in a large course.',
+      'Your teaching staff help you run and grade the class. You invite someone by email, and once they accept you can assign them specific submissions to grade from the repository view. This spreads grading across your staff so it scales even in a large course.',
   },
   {
     link: '/staff',
     selector: '[data-tour="staff-new"]',
     placement: 'bottom',
-    title: 'Add staff',
-    description:
-      'Invite an assistant, a teacher or a co-owner to this classroom by Github username.',
+    title: 'Invite staff',
+    description: 'Invite an assistant, a teacher or a co-owner to this classroom by email.',
   },
   {
     link: '/grades',

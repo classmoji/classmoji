@@ -54,7 +54,7 @@ describe('autoSendGithubInvites', () => {
     expect(mocks.findMany).toHaveBeenCalledTimes(1);
   });
 
-  it("asks only for the user's own pending memberships in active Github classes, owners included", async () => {
+  it("asks only for the user's own pending memberships in Github classes: a student’s once the class is open", async () => {
     mocks.findMany.mockResolvedValue([]);
     await autoSendGithubInvites('user-a', LOAD);
     expect(mocks.findMany).toHaveBeenCalledWith(
@@ -63,8 +63,8 @@ describe('autoSendGithubInvites', () => {
           user_id: 'user-a',
           role: { in: ['STUDENT', 'TEACHER', 'ASSISTANT', 'OWNER'] },
           has_accepted_invite: false,
+          OR: [{ role: { not: 'STUDENT' } }, { classroom: { status: 'ACTIVE' } }],
           classroom: {
-            status: 'ACTIVE',
             is_archived: false,
             is_example: false,
             git_organization: { provider: 'GITHUB' },

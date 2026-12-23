@@ -265,7 +265,8 @@ const ACTIONS: Record<string, Entry> = {
   'student.$class.regrade-requests.new#*': 'task:request_regrade',
 
   // ── people and tokens ──
-  'admin.$class.staff#createStaff': 'service:staff.addStaff',
+  'admin.$class.staff#inviteStaff': 'service:staffInvite.inviteStaff',
+  'admin.$class.staff#cancelInvite': 'service:staffInvite.cancelInvites',
   'admin.$class.staff#updateStaff': 'service:staff.updateStaff',
   'admin.$class.staff#removeStaff': 'service:staff.recordStaffRemoval',
   'admin.$class.students#removeStudent': 'task:remove_user_from_organization',

@@ -1,11 +1,8 @@
 /**
- * Emails and Gitlab usernames are matched exactly, ignoring case, against a
- * REAL Postgres (Prisma runs a case-insensitive `equals` as an ILIKE there):
- *
- *   - invites: `findInvitesByAnyEmail` and `claimInviteByToken` find only the
- *     invited address, in any letter case;
- *   - adding Gitlab staff releases a username only from an account holding
- *     that same username (in any letter case), and leaves look-alikes alone.
+ * Invited emails are matched exactly, ignoring case, against a REAL Postgres
+ * (Prisma runs a case-insensitive `equals` as an ILIKE there):
+ * `findInvitesByAnyEmail` and `claimInviteByToken` find only the invited address,
+ * in any letter case.
  *
  * `_` and `%` in a value match only themselves.
  *
@@ -15,25 +12,11 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import getPrisma from '@classmoji/database';
 
-// The Gitlab API: the person exists, and joining the class subgroup succeeds.
-const gitlabUsers = vi.hoisted(() => new Map<string, number>());
-vi.mock('../../git/index.ts', async importOriginal => ({
-  ...(await importOriginal<typeof import('../../git/index.ts')>()),
-  getGitProvider: () => ({
-    getUserByLogin: async (username: string) => {
-      const id = gitlabUsers.get(username);
-      return id ? { id, username, name: username, avatar_url: null } : null;
-    },
-    addGroupMember: async () => {},
-  }),
-}));
-
 const { findInvitesByAnyEmail, claimInviteByToken } = await import('../classroomInvite.service.ts');
-const { addStaff } = await import('../staff.service.ts');
 
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
@@ -47,8 +30,6 @@ describe.skipIf(!RUN)('exact, case-insensitive email and username matching', () 
   const userIds: string[] = [];
   let orgId: string;
   let classroomId: string;
-  let gitlabOrgId: string;
-  let gitlabClassroomId: string;
 
   const makeClassroom = async (org: string, label: string, extra: Record<string, unknown> = {}) =>
     (
@@ -84,20 +65,10 @@ describe.skipIf(!RUN)('exact, case-insensitive email and username matching', () 
       })
     ).id;
     classroomId = await makeClassroom(orgId, 'gh');
-    gitlabOrgId = (
-      await prisma.gitOrganization.create({
-        data: { provider: 'GITLAB', provider_id: `exact-gl-${suite}`, login: `exact-gl-${suite}` },
-      })
-    ).id;
-    gitlabClassroomId = await makeClassroom(gitlabOrgId, 'gl', {
-      git_namespace: `exact-gl-${suite}/class`,
-    });
   });
 
   afterAll(async () => {
-    await prisma.gitOrganization
-      .deleteMany({ where: { id: { in: [orgId, gitlabOrgId].filter(Boolean) } } })
-      .catch(() => {});
+    await prisma.gitOrganization.deleteMany({ where: { id: orgId } }).catch(() => {});
     await prisma.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => {});
   });
 
@@ -145,47 +116,6 @@ describe.skipIf(!RUN)('exact, case-insensitive email and username matching', () 
       expect(await prisma.classroomInvite.count({ where: { school_email: `c_d@${domain}` } })).toBe(
         0
       );
-    });
-  });
-
-  describe('adding Gitlab staff', () => {
-    const gitlabAccount = (username: string, accountId: string) =>
-      makeUser({
-        accounts: {
-          create: {
-            provider_id: 'gitlab',
-            account_id: accountId,
-            gitlab_instance_id: '',
-            username,
-          },
-        },
-      });
-
-    const usernameOf = async (accountId: string) =>
-      (
-        await prisma.account.findUniqueOrThrow({
-          where: { provider_id_account_id: { provider_id: 'gitlab', account_id: accountId } },
-          select: { username: true },
-        })
-      ).username;
-
-    it('releases the username from a stale account and keeps a look-alike', async () => {
-      const name = `t_a-${suite}`;
-      await gitlabAccount(`txa-${suite}`, `look-alike-${suite}`);
-      await gitlabAccount(`T_A-${suite}`, `stale-${suite}`);
-      gitlabUsers.set(name, 880_000 + Math.floor(Math.random() * 100_000));
-
-      const added = await addStaff({
-        classroomId: gitlabClassroomId,
-        login: name,
-        role: 'ASSISTANT',
-        actor: null,
-      });
-      userIds.push(added.userId);
-
-      expect(added.created).toBe(true);
-      expect(await usernameOf(`look-alike-${suite}`)).toBe(`txa-${suite}`);
-      expect(await usernameOf(`stale-${suite}`)).toBeNull();
     });
   });
 });

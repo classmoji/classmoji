@@ -5,6 +5,8 @@ import { ROW_ACTION_COLOR_CLASSES, type RowActionColor } from './rowActionColors
 interface RowActionButtonProps {
   icon: ComponentType<{ size?: number }>;
   label: string;
+  /** For a screen reader, when the label alone does not say which row it acts on. */
+  ariaLabel?: string;
   onClick?: () => void;
   popconfirmProps?: Record<string, unknown>;
   /** 'positive' is for an action that completes/approves something (e.g.
@@ -31,6 +33,7 @@ interface RowActionButtonProps {
 const RowActionButton = ({
   icon: Icon,
   label,
+  ariaLabel = label,
   onClick,
   popconfirmProps,
   color = 'default',
@@ -56,7 +59,7 @@ const RowActionButton = ({
       }}
       role="button"
       tabIndex={disabled ? -1 : 0}
-      aria-label={label}
+      aria-label={ariaLabel}
       aria-disabled={disabled}
       data-testid={testId}
       className={`flex items-center gap-1 ${disabled ? 'cursor-default opacity-50' : 'cursor-pointer'} ${ROW_ACTION_COLOR_CLASSES[color]}`}

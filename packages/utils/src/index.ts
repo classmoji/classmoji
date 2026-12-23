@@ -55,3 +55,4 @@ export * from './avatar.ts';
 export * from './categoricalColor.ts';
 export * from './proPrice.ts';
 export * from './lexicon.ts';
+export * from './staffRoles.ts';

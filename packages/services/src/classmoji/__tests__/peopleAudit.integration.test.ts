@@ -9,14 +9,15 @@
  * classroom Y never see each other's rows, and a person of Y named in X
  * changes nothing and records nothing.
  *
- * Covers staff.addStaff / updateStaff / removeStaff / recordStaffRemoval /
+ * Covers staff.updateStaff / removeStaff / recordStaffRemoval /
  * recordLeftoverSettled (and that previewLeftoverSlots reads back only the
  * MCP's follow-up rows), the grader moves a staff removal makes inline and in
  * `move_grader_slot` runs (HelperService.settleUngradedSlots,
  * resolveUngradedSlots, moveGraderSlot), classroomMembership.remove (the
  * completed student removal), roster.addStudents,
  * classroomInvite.deleteInviteInClassroom and claimPendingInvites, and the
- * removal payload's actor (buildRemoveUserPayload → parseAuditActor).
+ * removal payload's actor (buildRemoveUserPayload → parseAuditActor). Staff
+ * invitations' rows: staffInvites.integration.test.ts.
  *
  * Trigger.dev and the git provider are faked (no run is started, nothing
  * reaches Github). SAFETY: fixtures are namespaced with a fresh uuid and torn
@@ -281,116 +282,6 @@ describe.skipIf(!RUN)('people services write their audit rows (integration)', ()
   });
 
   // ─── staff ─────────────────────────────────────────────────────────────────
-
-  describe('staff.addStaff', () => {
-    it('writes one row with exactly the web actor’s fields; a repeat writes none', async () => {
-      const add = () =>
-        staff.addStaff({
-          classroomId: X.classroomId,
-          login: login('new-ta'),
-          role: 'ASSISTANT',
-          actor: webActor(X, 'web:staff.create'),
-        });
-      const result = await add();
-
-      expect(result).toMatchObject({ created: true, audit: { written: 1, missed: 0 } });
-      expect(await rowsFor(result.userId)).toEqual([
-        {
-          user_id: X.ownerId,
-          classroom_id: X.classroomId,
-          role: 'OWNER',
-          resource_type: 'STAFF',
-          resource_id: result.userId,
-          action: 'CREATE',
-          data: {
-            tool: 'web:staff.create',
-            user_id: result.userId,
-            login: login('new-ta'),
-            role: 'ASSISTANT',
-            already_org_member: true,
-          },
-        },
-      ]);
-
-      const again = await add();
-      expect(again).toMatchObject({ created: false, audit: { written: 0, missed: 0 } });
-      expect(await rowsFor(result.userId)).toHaveLength(1);
-    });
-
-    it('an MCP actor under View as: via, client and the admin', async () => {
-      const result = await staff.addStaff({
-        classroomId: X.classroomId,
-        login: login('new-teacher'),
-        role: 'TEACHER',
-        actor: mcpActor(X, 'staff_add'),
-      });
-      expect(await rowsFor(result.userId)).toEqual([
-        expect.objectContaining({
-          user_id: X.ownerId,
-          action: 'CREATE',
-          data: {
-            via: 'mcp',
-            tool: 'staff_add',
-            user_id: result.userId,
-            login: login('new-teacher'),
-            role: 'TEACHER',
-            already_org_member: true,
-            client_id: 'client-1',
-            impersonated_by: ADMIN,
-          },
-        }),
-      ]);
-    });
-
-    it('actor null: the member is added and no row is written', async () => {
-      const result = await staff.addStaff({
-        classroomId: X.classroomId,
-        login: login('quiet-ta'),
-        role: 'ASSISTANT',
-        actor: null,
-      });
-      expect(result.audit).toEqual({ written: 0, missed: 0 });
-      expect(await membershipOf(X, result.userId, 'ASSISTANT')).not.toBeNull();
-      expect(await rowsFor(result.userId)).toHaveLength(0);
-    });
-
-    it('a row that cannot be written: the member stays added and the call reports the miss', async () => {
-      const { value: result, misses } = await quietly(() =>
-        staff.addStaff({
-          classroomId: X.classroomId,
-          login: login('missed-ta'),
-          role: 'ASSISTANT',
-          actor: ghost('web:staff.create'),
-        })
-      );
-      expect(result.audit).toEqual({ written: 0, missed: 1 });
-      expect(misses).toHaveLength(1);
-      expect(await membershipOf(X, result.userId, 'ASSISTANT')).not.toBeNull();
-      expect(await rowsFor(result.userId)).toHaveLength(0);
-    });
-
-    it('owner A adding in classroom X and owner B adding in Y each get their own row only', async () => {
-      const inX = await staff.addStaff({
-        classroomId: X.classroomId,
-        login: login('shared-ta'),
-        role: 'ASSISTANT',
-        actor: webActor(X, 'web:staff.create'),
-      });
-      // The same person, in Y: a membership and a row of Y's alone.
-      expect(await membershipOf(Y, inX.userId, 'ASSISTANT')).toBeNull();
-      expect(await rowsIn(Y.classroomId, inX.userId)).toHaveLength(0);
-
-      const inY = await staff.addStaff({
-        classroomId: Y.classroomId,
-        login: login('shared-ta'),
-        role: 'ASSISTANT',
-        actor: webActor(Y, 'web:staff.create'),
-      });
-      expect(inY.userId).toBe(inX.userId);
-      expect((await rowsIn(X.classroomId, inX.userId)).map(r => r.user_id)).toEqual([X.ownerId]);
-      expect((await rowsIn(Y.classroomId, inX.userId)).map(r => r.user_id)).toEqual([Y.ownerId]);
-    });
-  });
 
   describe('staff.updateStaff', () => {
     it('records a change of the flag once; the same flag again records nothing', async () => {

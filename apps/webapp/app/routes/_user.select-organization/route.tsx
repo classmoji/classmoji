@@ -1,4 +1,4 @@
-import { redirect, useFetcher, useNavigate, useSearchParams } from 'react-router';
+import { redirect, useFetcher, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { fallbackMode } from '~/utils/sessionMode.server';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Button as AntdButton } from 'antd';
@@ -11,7 +11,11 @@ import ActiveClassLimitNotice, {
 
 import { useUser, useDisclosure } from '~/hooks';
 import { getAuthSession } from '@classmoji/auth/server';
-import { verifyInviteToken } from '@classmoji/auth/invite-token';
+import {
+  signStaffInviteToken,
+  verifyInviteToken,
+  verifyStaffInviteToken,
+} from '@classmoji/auth/invite-token';
 import { authClient } from '@classmoji/auth/client';
 import GitHubIcon from '../_index/github.svg';
 import { addClassroomAuditLog, checkAuth } from '~/utils/helpers';
@@ -25,6 +29,9 @@ import useStore from '~/store';
 import getPrisma from '@classmoji/database';
 import { tasks } from '@trigger.dev/sdk';
 import { joinGitOrganization } from '~/utils/joinGitOrganization.server';
+import { acceptStaffInvite, staffGitAccount } from '~/utils/acceptStaffInvite.server';
+import { STAFF_ROLE_NOUN } from '@classmoji/utils';
+import { StaffInviteDialog, staffInvitePath, type OpenStaffInvite } from './StaffInviteDialog';
 import { autoSendGithubInvites } from './autoGithubInvites.server';
 import type { Route } from './+types/route';
 import { sessionImpersonator } from '@classmoji/auth/request-impersonator';
@@ -98,7 +105,8 @@ const toLandingMembership = (m: SelectOrganizationMembership): LandingMembership
 
 const LINK_ERRORS: Record<string, string> = {
   account_already_linked_to_different_user:
-    'That Github account already belongs to another Classmoji account. Sign out and continue with Github to use it.',
+    'That account already belongs to another Classmoji account. Sign out and sign in with it to use it.',
+  gitlab_already_connected: 'Your Classmoji account already has another Gitlab connected.',
 };
 
 export const loader = async ({ request }: Route.LoaderArgs) => {
@@ -120,15 +128,15 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   if (!user.email || !user.emailVerified) {
     // Hand the token to registration: it prefills the address and stands in
     // for the verification code.
-    return redirect(
-      invite && inviteToken
-        ? `/registration?invite=${encodeURIComponent(inviteToken)}`
-        : '/registration'
-    );
+    // `next` brings the link back here, whatever address they register.
+    if (!inviteToken) return redirect('/registration');
+    const token = encodeURIComponent(inviteToken);
+    const next = encodeURIComponent(`/select-organization?invite=${token}`);
+    return redirect(`/registration?invite=${token}&next=${next}`);
   }
   const gitAccounts = await getPrisma().account.findMany({
     where: { user_id: user.id, provider_id: { in: ['github', 'gitlab'] }, username: { not: null } },
-    select: { provider_id: true, email: true },
+    select: { provider_id: true },
   });
   // No Github or Gitlab connected yet: the classrooms they were invited to are
   // still listed (joining one asks for the account it needs); with none, the
@@ -230,6 +238,8 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
           : await getPrisma().classroomMembership.findMany({
               where: {
                 user_id: typedUser.id,
+                // Staff are put in the class's group first: their card does it.
+                role: 'STUDENT',
                 has_accepted_invite: false,
                 classroom: { git_organization: { provider: 'GITLAB' } },
               },
@@ -247,8 +257,6 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
           data: { has_accepted_invite: true },
           select: { id: true, classroom_id: true, role: true },
         });
-        // An owner invitation among them may fill a classroom with no plan owner.
-        await ClassmojiService.planOwner.onOwnerAccepted(typedUser.id);
         for (const gitOrganizationId of new Set(pendingGitLab.map(m => m.classroom.git_org_id))) {
           await tasks.trigger('activate_membership', { login: gitlabUsername, gitOrganizationId });
         }
@@ -344,6 +352,60 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       }
     }
 
+    // Staff invitations (`staffInvite.service.ts`): a card for each sent to this
+    // person's confirmed address, and the one a link is for, opened. Reading
+    // them changes nothing. None while viewing as someone: a card carries the
+    // link that accepts it.
+    const staffLink = impersonatingForInvite ? null : verifyStaffInviteToken(inviteToken);
+    const [addressed, linked] = await Promise.all([
+      impersonatingForInvite ? [] : ClassmojiService.staffInvite.findForAddress(typedUser.id),
+      staffLink && ClassmojiService.staffInvite.findByLink(staffLink),
+    ]);
+    const isStaffOf = (classroomId: string | undefined, role?: string) =>
+      (typedUser.memberships ?? []).some(
+        m => m.organization?.id === classroomId && (role ? m.role === role : m.role !== 'STUDENT')
+      );
+    const staffInvites = addressed.map(({ id, role, expires_at, invited_by, classroom }) => {
+      const { memberships: _own, ...organization } = classroom;
+      const card = { id, role, has_accepted_invite: false, organization };
+      return {
+        membership: toLandingMembership({
+          ...card,
+          organization: { ...organization, login: classroom.slug },
+        } as unknown as SelectOrganizationMembership),
+        invitedBy: invited_by?.name ?? null,
+        token:
+          expires_at > new Date()
+            ? signStaffInviteToken({
+                inviteId: id,
+                classroomId: classroom.id,
+                expiresAt: expires_at,
+              })
+            : null,
+      };
+    });
+    const openInvite: OpenStaffInvite | null =
+      linked && inviteToken && !isStaffOf(linked.classroom.id, linked.role)
+        ? {
+            token: inviteToken,
+            role: linked.role as OpenStaffInvite['role'],
+            invitedBy: linked.invited_by?.name ?? null,
+            className: linked.classroom.name,
+            provider: linked.classroom.git_organization.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB',
+            gitlabHost: linked.classroom.git_organization.base_url,
+            gitAccount: await staffGitAccount(typedUser.id, linked.classroom.git_organization),
+            notOpenYet: linked.classroom.status === 'UNPUBLISHED' && linked.role !== 'OWNER',
+          }
+        : null;
+    // A link that opens nothing (expired, cancelled, accepted, sent again),
+    // whatever else is on the page: `member` for someone on that staff already.
+    const inviteClosed =
+      !inviteToken || invite || impersonatingForInvite || openInvite
+        ? null
+        : isStaffOf(staffLink?.classroomId)
+          ? ('member' as const)
+          : ('closed' as const);
+
     // A registered user arriving from an invite link whose address is not one
     // of theirs, and whose token claimed nothing (expired, revoked, claimed by
     // someone else, or viewing as): tell them why and where to fix it.
@@ -354,13 +416,17 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     const inviteEmailMismatch =
       inviteEmail &&
       !(typedUser.memberships ?? []).some(m => m.organization?.id === invite?.classroomId) &&
-      !sameAddress(typedUser.email) &&
-      !gitAccounts.some(account => sameAddress(account.email))
+      !sameAddress(typedUser.email)
         ? inviteEmail
         : null;
 
-    if (needsGitAccount && (typedUser.memberships ?? []).length === 0) {
-      return { needsGithub: true as const, linkError };
+    if (
+      needsGitAccount &&
+      (typedUser.memberships ?? []).length === 0 &&
+      staffInvites.length === 0 &&
+      !openInvite
+    ) {
+      return { needsGithub: true as const, linkError, inviteClosed };
     }
 
     // The viewer's own Free-plan allowance, for the over-limit notice. Their
@@ -381,6 +447,9 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       membershipRoles,
       surveyQuestions,
       inviteEmailMismatch,
+      staffInvites,
+      openInvite,
+      inviteClosed,
       linkError,
       acceptUrls,
     };
@@ -391,8 +460,16 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
 
 // ───────── helpers ─────────
 
-function deriveRole(role: string, hasAcceptedInvite: boolean): LandingRole {
-  if (!hasAcceptedInvite && role !== 'OWNER') return 'PENDING INVITE';
+const INVITE_CLOSED = {
+  closed:
+    'This invitation link no longer works. If you still need it, ask the person who invited you for a new one.',
+  member:
+    'You are already on the staff of this class, and this invitation link adds nothing. If you expected another role, ask the person who invited you for a new one.',
+};
+
+function deriveRole(role: string, hasAcceptedInvite: boolean, isGitLab = false): LandingRole {
+  // On Gitlab the card is where a new co-owner finishes joining, too.
+  if (!hasAcceptedInvite && (role !== 'OWNER' || isGitLab)) return 'PENDING INVITE';
   if (role === 'OWNER') return 'OWNER';
   // TEACHER used to fold into the OWNER card, which sent teachers to
   // /admin/:class/dashboard — a prefix their membership cannot open. It carries
@@ -459,7 +536,11 @@ function buildLandingClasses(allMemberships: LandingMembership[]): LandingClass[
         slug: `@${gitLogin}/${orgLogin}`,
         githubOrg: gitLogin,
         provider: org.git_organization?.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB',
-        role: deriveRole(m.role, m.has_accepted_invite),
+        role: deriveRole(
+          m.role,
+          m.has_accepted_invite,
+          org.git_organization?.provider === 'GITLAB'
+        ),
         hue: hashHue(org.id),
         avatar:
           (org.git_organization as { avatar_url?: string | null } | undefined)?.avatar_url ?? null,
@@ -493,7 +574,13 @@ function buildLandingClasses(allMemberships: LandingMembership[]): LandingClass[
 // ───────── component ─────────
 
 /** Shown instead of the classrooms until the account has a Github or Gitlab account connected. */
-const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
+const ConnectGithubPrompt = ({
+  error,
+  inviteClosed,
+}: {
+  error: string | null;
+  inviteClosed: keyof typeof INVITE_CLOSED | null;
+}) => {
   const [busy, setBusy] = useState(false);
 
   const connect = async () => {
@@ -513,6 +600,11 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
           Classmoji classrooms run on Github or Gitlab, where course repositories and assignments
           live. Connect your account to create or join a classroom.
         </p>
+        {inviteClosed && (
+          <InlineNotice tone="warning" className="w-full mb-4">
+            {INVITE_CLOSED[inviteClosed]}
+          </InlineNotice>
+        )}
         {error && (
           <InlineNotice tone="error" className="w-full mb-4">
             {error}
@@ -532,7 +624,10 @@ const ConnectGithubPrompt = ({ error }: { error: string | null }) => {
 
 const SelectOrganizationPage = (props: Route.ComponentProps) =>
   'needsGithub' in props.loaderData ? (
-    <ConnectGithubPrompt error={props.loaderData.linkError ?? null} />
+    <ConnectGithubPrompt
+      error={props.loaderData.linkError ?? null}
+      inviteClosed={props.loaderData.inviteClosed}
+    />
   ) : (
     <SelectOrganization loaderData={props.loaderData} />
   );
@@ -549,6 +644,9 @@ const SelectOrganization = ({
     membershipRoles,
     surveyQuestions,
     inviteEmailMismatch,
+    staffInvites,
+    openInvite,
+    inviteClosed,
     linkError,
     acceptUrls,
   } = loaderData;
@@ -559,18 +657,17 @@ const SelectOrganization = ({
   const joinFetcher = useFetcher<{
     success?: string;
     error?: string;
+    oneStepLeft?: boolean;
     invitationUrl?: string | null;
   }>();
   const joinCalloutId = useRef<string | null>(null);
   const joinClassName = useRef('');
-  const [joinFailure, setJoinFailure] = useState<{ className: string; message: string } | null>(
-    null
-  );
+  const [joinFailure, setJoinFailure] = useState<{ title: string; message: string } | null>(null);
   const { show, close, visible } = useDisclosure();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const callout = useCallout();
-  const [pendingClassroom, setPendingClassroom] = useState<MembershipOrganization | null>(null);
+  const [pendingMembership, setPendingMembership] = useState<LandingMembership | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
 
@@ -585,10 +682,14 @@ const SelectOrganization = ({
     const id = joinCalloutId.current;
     if (!id) return;
     joinCalloutId.current = null;
-    const { success, error, invitationUrl } = joinFetcher.data;
+    const { success, error, oneStepLeft, invitationUrl } = joinFetcher.data;
     if (error) {
       callout.dismiss(id);
-      setJoinFailure({ className: joinClassName.current, message: error });
+      const name = joinClassName.current;
+      setJoinFailure({
+        title: oneStepLeft ? `One step is left to join ${name}` : `Could not join ${name}`,
+        message: error,
+      });
     } else if (invitationUrl) {
       // Accept on Github now, rather than in whichever inbox Github emailed.
       callout.update(id, { variant: 'progress', title: 'Opening your Github invitation...' });
@@ -632,7 +733,8 @@ const SelectOrganization = ({
   // Connecting a git account came back with an error (?error=…).
   useEffect(() => {
     if (!linkError) return;
-    callout.show({ variant: 'error', title: linkError, autoDismissMs: 8000 });
+    if (openInvite) setConnectError(linkError);
+    else callout.show({ variant: 'error', title: linkError, autoDismissMs: 8000 });
     const next = new URLSearchParams(searchParams);
     next.delete('error');
     setSearchParams(next, { replace: true });
@@ -659,8 +761,50 @@ const SelectOrganization = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inviteEmailMismatch]);
 
+  /** Close the staff invitation the address opened (its link stays good). */
+  const leaveInvite = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('invite');
+    setSearchParams(next, { replace: true });
+    setConnectError(null);
+  };
+  // The link is a credential: once read, it leaves the address bar and this
+  // entry of the history. The router still holds it, for the page's own loads.
+  const location = useLocation();
+  useEffect(() => {
+    if (openInvite) window.history.replaceState(window.history.state, '', location.pathname);
+  }, [openInvite, location]);
+  useEffect(() => {
+    if (!inviteClosed) return;
+    // Used up by the accept just made here: its own answer says what happened.
+    if (!joinFetcher.data) {
+      callout.show({ variant: 'info', title: INVITE_CLOSED[inviteClosed], persistent: true });
+    }
+    leaveInvite();
+    // Once per link; `callout` is stable (see the removed-toast effect above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inviteClosed]);
+
   const memberList = memberships as LandingMembership[];
-  const classes = useMemo(() => buildLandingClasses(memberList), [memberList]);
+  const classes = useMemo(
+    () => [
+      // Invitations first: they are waiting for this person.
+      ...staffInvites.map(({ membership, token, invitedBy }): LandingClass => ({
+        ...buildLandingClasses([membership])[0],
+        id: membership.id,
+        role: 'PENDING INVITE',
+        staffInvite: {
+          label: token
+            ? `Invited as ${STAFF_ROLE_NOUN[membership.role as OpenStaffInvite['role']].replace(/^an? /, '')}`
+            : 'Invitation expired',
+          token,
+          invitedBy,
+        },
+      })),
+      ...buildLandingClasses(memberList),
+    ],
+    [memberList, staffInvites]
+  );
 
   const providerOf = (organization: MembershipOrganization | null | undefined) =>
     organization?.git_organization?.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB';
@@ -669,23 +813,31 @@ const SelectOrganization = ({
   const hasLoginFor = (organization: MembershipOrganization | null | undefined) =>
     !!user?.logins?.[providerOf(organization)];
 
-  const connectFor = async (organization: MembershipOrganization | null | undefined) => {
+  const connectFor = async (
+    provider: 'GITHUB' | 'GITLAB',
+    gitlabHost: string | null | undefined,
+    returnTo = '/select-organization'
+  ) => {
     setConnecting(true);
     setConnectError(null);
     const error =
-      providerOf(organization) === 'GITLAB'
-        ? await connectGitlabAt(
-            (organization?.git_organization as { base_url?: string | null } | undefined)?.base_url,
-            '/select-organization'
-          )
-        : await connectGithub('/select-organization');
+      provider === 'GITLAB'
+        ? await connectGitlabAt(gitlabHost, returnTo)
+        : await connectGithub(returnTo);
     if (error) {
       setConnectError(error);
       setConnecting(false);
-      // Outside the join dialog (the notice and Gitlab cards connect straight away).
-      if (!visible) callout.show({ variant: 'error', title: error, autoDismissMs: 8000 });
+      // Outside a dialog (the notice and Gitlab cards connect straight away).
+      if (!visible && !openInvite)
+        callout.show({ variant: 'error', title: error, autoDismissMs: 8000 });
     }
   };
+
+  const connectForClass = (organization: MembershipOrganization | null | undefined) =>
+    connectFor(
+      providerOf(organization),
+      (organization?.git_organization as { base_url?: string | null } | undefined)?.base_url
+    );
 
   // Classes waiting on an account this person has not connected yet: one
   // notice says which, with the way to connect it.
@@ -724,7 +876,7 @@ const SelectOrganization = ({
               <Button
                 className="btn-sm"
                 disabled={connecting}
-                onClick={() => void connectFor(classesHere[0].organization)}
+                onClick={() => void connectForClass(classesHere[0].organization)}
               >
                 Connect {platform}
               </Button>
@@ -745,7 +897,7 @@ const SelectOrganization = ({
     >
       <div className="flex-1 min-w-0">
         <div className="text-sm font-medium text-red-800 dark:text-red-200">
-          Could not join {joinFailure.className}
+          {joinFailure.title}
         </div>
         <div className="mt-0.5 text-sm text-red-700 dark:text-red-300">{joinFailure.message}</div>
       </div>
@@ -803,37 +955,52 @@ const SelectOrganization = ({
       </div>
     ) : null;
 
-  const acceptInvite = (organization: MembershipOrganization | null) => {
-    if (!organization || !user.login) return;
+  const join = (
+    className: string,
+    isGitLab: boolean,
+    body: { classroom_id: string } | { staff_invite: string }
+  ) => {
     setJoinFailure(null);
-    joinClassName.current = organization.name || organization.login;
+    joinClassName.current = className;
     joinCalloutId.current = callout.show({
       variant: 'progress',
-      title:
-        organization.git_organization?.provider === 'GITLAB'
-          ? 'Joining the class...'
-          : 'Sending you Github invite...',
+      title: isGitLab ? 'Joining the class...' : 'Sending you Github invite...',
       persistent: true,
     });
-    joinFetcher.submit(
-      { classroom_id: organization.id },
-      {
-        method: 'post',
-        encType: 'application/json',
-        action: '/select-organization',
-      }
-    );
+    joinFetcher.submit(body, {
+      method: 'post',
+      encType: 'application/json',
+      action: '/select-organization',
+    });
+  };
+
+  const acceptInvite = (organization: MembershipOrganization | null) => {
+    if (!organization || !user.login) return;
+    join(organization.name || organization.login, providerOf(organization) === 'GITLAB', {
+      classroom_id: organization.id,
+    });
     close();
   };
 
   const onOpenClass = (c: LandingClass) => {
+    if (c.staffInvite) {
+      const { token, invitedBy } = c.staffInvite;
+      if (token) navigate(staffInvitePath(token));
+      else {
+        callout.show({
+          variant: 'info',
+          title: `This invitation has expired. Ask ${invitedBy ?? 'the person who invited you'} for a new one.`,
+        });
+      }
+      return;
+    }
     // A Gitlab class waiting on Gitlab: connect, and the page lets them in on
     // the way back.
     if (c.needsConnect && c.provider === 'GITLAB') {
       const membership = memberList.find(
         m => m.organization.id === c.organization.id && !m.has_accepted_invite
       );
-      void connectFor(membership?.organization);
+      void connectForClass(membership?.organization);
       return;
     }
     // Use the card's own role — looking up membership by org id is ambiguous
@@ -846,11 +1013,12 @@ const SelectOrganization = ({
         window.location.assign(c.acceptUrl);
         return;
       }
-      const membership = memberList.find(
-        m => m.organization.id === c.organization.id && !m.has_accepted_invite
+      // The one the action takes: the highest role among the waiting ones.
+      const membership = pickClassMembership(
+        memberList.filter(m => m.organization.id === c.organization.id && !m.has_accepted_invite)
       );
       if (!membership) return;
-      setPendingClassroom(membership.organization);
+      setPendingMembership(membership);
       setClassroom(membership.organization);
       show();
       return;
@@ -866,20 +1034,45 @@ const SelectOrganization = ({
   // tours, then returns here.
   const onTakeTour = () => startFullTour();
 
-  const modalClassroom = pendingClassroom ?? classroom;
+  const modalClassroom = pendingMembership?.organization ?? classroom;
+  const modalName = modalClassroom?.name || modalClassroom?.login;
+  // Staff accepted already; only the git side is left.
+  const finishing = !!pendingMembership && pendingMembership.role !== 'STUDENT';
   const modalNeedsConnect = !hasLoginFor(modalClassroom);
   const modalPlatform = providerOf(modalClassroom) === 'GITLAB' ? 'Gitlab' : 'Github';
 
   return (
     <>
       {/* Asked once per user, before the first-sign-in tour (which waits on it). */}
-      {surveyQuestions.length > 0 && <SurveyPrompt questions={surveyQuestions} />}
+      {surveyQuestions.length > 0 && !openInvite && <SurveyPrompt questions={surveyQuestions} />}
+
+      {openInvite && joinFetcher.state === 'idle' && (
+        <StaffInviteDialog
+          invite={openInvite}
+          email={user.email}
+          error={connectError}
+          connecting={connecting}
+          onAccept={() =>
+            join(openInvite.className, openInvite.provider === 'GITLAB', {
+              staff_invite: openInvite.token,
+            })
+          }
+          onConnect={() =>
+            void connectFor(
+              openInvite.provider,
+              openInvite.gitlabHost,
+              staffInvitePath(openInvite.token)
+            )
+          }
+          onClose={leaveInvite}
+        />
+      )}
 
       <Modal
         open={visible}
-        onOk={() => acceptInvite(pendingClassroom ?? classroom)}
+        onOk={() => acceptInvite(modalClassroom)}
         onCancel={close}
-        title={`Join ${(pendingClassroom ?? classroom)?.name || (pendingClassroom ?? classroom)?.login}`}
+        title={finishing ? `Finish joining ${modalName}` : `Join ${modalName}`}
         okText="Accept"
         width={425}
         footer={[
@@ -891,28 +1084,29 @@ const SelectOrganization = ({
               key="connect"
               type="primary"
               loading={connecting}
-              onClick={() => connectFor(modalClassroom)}
+              onClick={() => connectForClass(modalClassroom)}
             >
               Connect {modalPlatform}
             </AntdButton>
           ) : (
             <AntdButton key="ok" type="primary" onClick={() => acceptInvite(modalClassroom)}>
-              Accept
+              {finishing ? 'Finish joining' : 'Accept'}
             </AntdButton>
           ),
         ]}
       >
         <p>
-          You have been invited to join{' '}
-          <span className="underline">
-            {(pendingClassroom ?? classroom)?.name || (pendingClassroom ?? classroom)?.login}
-          </span>
-          .{' '}
+          {finishing ? 'You are on the staff of' : 'You have been invited to join'}{' '}
+          <span className="underline">{modalName}</span>.{' '}
           {modalNeedsConnect
-            ? `This class runs on ${modalPlatform}. Connect your ${modalPlatform} account first, then come back here to accept.`
+            ? `This class runs on ${modalPlatform}. Connect your ${modalPlatform} account first, then come back here to ${finishing ? 'finish joining' : 'accept'}.`
             : modalPlatform === 'Gitlab'
-              ? 'Once you accept, you will get your Gitlab repositories right away.'
-              : 'Once you accept, Github opens your invitation to join the organization.'}
+              ? finishing
+                ? 'One step is left: adding you to the class group on Gitlab.'
+                : 'Once you accept, you will get your Gitlab repositories right away.'
+              : finishing
+                ? 'One step is left: Github opens your invitation to join the organization.'
+                : 'Once you accept, Github opens your invitation to join the organization.'}
         </p>
         {connectError && (
           <InlineNotice tone="error" className="mt-3">
@@ -936,7 +1130,7 @@ const SelectOrganization = ({
         classes={classes
           .filter(c => !c.is_example)
           .map(c => {
-            if (c.role !== 'PENDING INVITE') return c;
+            if (c.role !== 'PENDING INVITE' || c.staffInvite) return c;
             // The Github invite went out on its own (loader): one click to Github.
             const acceptUrl = acceptUrls?.[c.classroomId];
             if (acceptUrl) return { ...c, acceptUrl };
@@ -959,7 +1153,28 @@ const SelectOrganization = ({
 
 export const action = checkAuth(
   async ({ request, user }: { request: Request; user: { userId: string } }) => {
-    const { classroom_id } = (await request.json()) as { classroom_id?: string };
+    const { classroom_id, staff_invite } = (await request.json()) as {
+      classroom_id?: unknown;
+      staff_invite?: unknown;
+    };
+
+    if (typeof staff_invite === 'string') {
+      // Nobody takes a staff role in someone else's name.
+      const accepted = sessionImpersonator(user)
+        ? { ok: false as const, message: 'You are viewing as someone else, so you cannot accept.' }
+        : await acceptStaffInvite(user.userId, staff_invite);
+      return accepted.ok
+        ? {
+            success: accepted.message,
+            invitationUrl: accepted.invitationUrl ?? null,
+            action: ActionTypes.SEND_INVITATION,
+          }
+        : {
+            error: accepted.message,
+            oneStepLeft: 'accepted' in accepted && !!accepted.accepted,
+            action: ActionTypes.SEND_INVITATION,
+          };
+    }
 
     if (typeof classroom_id !== 'string' || !classroom_id) {
       return { error: 'Classroom not found' };
@@ -987,7 +1202,13 @@ export const action = checkAuth(
       // `user` is the session checkAuth read (getAuthSession).
       impersonatedBy: sessionImpersonator(user),
     });
-    if (!result.ok) return { error: result.message, action: ActionTypes.SEND_INVITATION };
+    if (!result.ok) {
+      return {
+        error: result.message,
+        oneStepLeft: membership.role !== 'STUDENT',
+        action: ActionTypes.SEND_INVITATION,
+      };
+    }
     return {
       success: result.message,
       invitationUrl: result.invitationUrl ?? null,

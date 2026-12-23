@@ -1,7 +1,12 @@
 import { tasks } from '@trigger.dev/sdk';
 import type { Prisma } from '@classmoji/database/client';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { ClassmojiService, getGitProvider, ensureClassroomTeam } from '@classmoji/services';
+import {
+  ClassmojiService,
+  getGitProvider,
+  ensureClassroomTeam,
+  StaffServiceError,
+} from '@classmoji/services';
 import { gitAccountId, gitUsername } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import { describeInviteFailure } from '~/routes/_user.select-organization/inviteError.server';
@@ -63,7 +68,13 @@ export const joinGitOrganization = async ({
 }: {
   userId: string;
   membership: { id: string; role: string };
-  classroom: { id: string; slug: string; name: string; git_organization: GitOrganizationRow };
+  classroom: {
+    id: string;
+    slug: string;
+    name: string;
+    git_namespace: string | null;
+    git_organization: GitOrganizationRow;
+  };
   /** `data.tool` on the audit row: which surface the join came from. */
   tool: string;
   /**
@@ -83,7 +94,7 @@ export const joinGitOrganization = async ({
   // The student's username on the course's own provider. A Github username is
   // never sent to a Gitlab group or the other way round: it would name a
   // stranger who holds that username there.
-  const studentLogin = gitUsername(identity, courseProvider);
+  let studentLogin = gitUsername(identity, courseProvider);
 
   // One audit row per join step that changed something (joined, added to the
   // team, invited; a team add whose activation then failed is still recorded,
@@ -121,6 +132,7 @@ export const joinGitOrganization = async ({
   // the GitLab group: group members inherit every project in it, which would
   // expose classmates' repos. Activation creates their projects straight
   // away, since GitLab has no invite to accept and no webhook to wait for.
+  // Staff do join it, for that reach, and are accepted once they are in.
   if (courseProvider === 'GITLAB') {
     if (!studentLogin) {
       return {
@@ -130,12 +142,30 @@ export const joinGitOrganization = async ({
         message: 'This course uses Gitlab. Connect your Gitlab account to join it.',
       };
     }
+    const isStudent = membership.role === 'STUDENT';
     try {
-      await tasks.trigger('activate_membership', {
-        login: studentLogin,
-        gitOrganizationId: org.id,
-      });
+      if (isStudent) {
+        await tasks.trigger('activate_membership', {
+          login: studentLogin,
+          gitOrganizationId: org.id,
+        });
+      } else {
+        await ClassmojiService.staff.grantGitLabStaffAccess(classroom, userId);
+        await ClassmojiService.classroomMembership.updateById(
+          membership.id,
+          { has_accepted_invite: true },
+          { actorUserId: userId, impersonatedBy }
+        );
+      }
     } catch (error: unknown) {
+      if (error instanceof StaffServiceError && error.code === 'git_account_changed') {
+        return {
+          ok: false,
+          reason: 'needs_connect',
+          provider: 'GITLAB',
+          message: 'Sign in with the Gitlab account you use for this class, then try again.',
+        };
+      }
       // Queueing the activation failed (Trigger unreachable or misconfigured);
       // nothing changed, so the student can simply try again.
       const message = error instanceof Error ? error.message : String(error);
@@ -159,7 +189,7 @@ export const joinGitOrganization = async ({
     return {
       ok: true,
       outcome: 'joined',
-      message: "You're in. Your Gitlab repositories are being created.",
+      message: isStudent ? "You're in. Your Gitlab repositories are being created." : "You're in.",
     };
   }
 
@@ -171,6 +201,8 @@ export const joinGitOrganization = async ({
       message: 'Connect your Github account before joining this classroom.',
     };
   }
+
+  const purpose = membership.role === 'STUDENT' ? 'to get your repositories' : 'to finish joining';
 
   // What the active-member path got done before a later step failed: the
   // team membership on Github stands, so it is recorded even then.
@@ -186,6 +218,21 @@ export const joinGitOrganization = async ({
         login?: string;
       }
     );
+    // The stored username is only as fresh as their last sign-in, and somebody
+    // else may hold it by now: Github says who the stored account id is.
+    studentLogin = await ClassmojiService.user.currentGithubLogin(
+      gitProvider as Parameters<typeof ClassmojiService.user.currentGithubLogin>[0],
+      userId,
+      studentLogin
+    );
+    if (!studentLogin) {
+      return {
+        ok: false,
+        reason: 'failed',
+        message:
+          'Github cannot find the account you connected: it may be deleted or suspended. Nothing was sent. Write to hello@classmoji.io to connect another one.',
+      };
+    }
     // Github is the record of where the student stands. An ACTIVE member
     // (common when migrating from Github Classroom) would get a 422 on a fresh
     // invitation, so they go straight onto the class team. A PENDING one already
@@ -195,10 +242,16 @@ export const joinGitOrganization = async ({
     const state = await gitProvider.orgMembershipState(org.login, studentLogin);
 
     if (state === 'pending') {
+      // The open invitation may be another class's in this organization, whose
+      // staff team is the only one it names: add them to this class's too.
+      if (membership.role !== 'STUDENT') {
+        const team = await ensureClassroomTeam(gitProvider, org.login, classroom, membership.role);
+        await gitProvider.addTeamMember(org.login, team.slug, studentLogin);
+      }
       return {
         ok: true,
         outcome: 'already_invited',
-        message: 'Your invite is waiting. Accept it on Github to get your repositories.',
+        message: `Your invite is waiting. Accept it on Github ${purpose}.`,
         invitationUrl: githubInvitationUrl(org.login),
       };
     }
@@ -237,20 +290,26 @@ export const joinGitOrganization = async ({
       };
     }
 
-    const githubUser = await gitProvider.getUserByLogin(studentLogin);
-    await gitProvider.inviteToOrganization(org.login, String(githubUser.id), [team.id]);
+    // By account id, which never changes hands.
+    const accountId = gitAccountId(identity, 'GITHUB');
+    if (!accountId) throw new Error('Github account without an id');
+    await gitProvider.inviteToOrganization(org.login, accountId, [team.id]);
     await auditJoin('invited');
 
     return {
       ok: true,
       outcome: 'invited',
-      message: 'Invite sent. Accept it on Github to get your repositories.',
+      message: `Invite sent. Accept it on Github ${purpose}.`,
       invitationUrl: githubInvitationUrl(org.login),
     };
   } catch (error: unknown) {
     // Uncaught, this reached the root error boundary as a full-page
     // "Unexpected Server Error". Turn it into a message that says why.
-    const failure = describeInviteFailure(error, org.login);
+    const failure = describeInviteFailure(
+      error,
+      org.login,
+      membership.role === 'STUDENT' ? 'your instructor' : 'an owner of this class'
+    );
     console.error(`Github invite failed (${tool}):`, {
       classroom_id: classroom.id,
       organization: org.login,
