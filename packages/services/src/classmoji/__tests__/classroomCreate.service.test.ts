@@ -604,6 +604,22 @@ describe('the import', () => {
   });
 
   it.each([
+    ['Github', () => github({ importConfig: IMPORT_CONFIG, studentsUseGit: false })],
+    ['Gitlab', () => gitlab({ importConfig: IMPORT_CONFIG, studentsUseGit: false })],
+  ])(
+    '%s: refuses to copy repositories into a class whose students need no git account',
+    async (_provider, create) => {
+      mocks.prepare.mockResolvedValue({
+        state: { ...STATE, requestedRepos: [{ repositoryId: 'repo-1' }] },
+      });
+
+      expect(refusal(await create())).toMatchObject({ ok: false, reason: 'import_refused' });
+      expect(mocks.transaction).not.toHaveBeenCalled();
+      expect(mocks.run).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
     ['Github', () => github({ importConfig: IMPORT_CONFIG })],
     ['Gitlab', () => gitlab({ importConfig: IMPORT_CONFIG })],
   ])('%s: creates nothing when the import checks refuse', async (_provider, create) => {
@@ -653,9 +669,9 @@ describe('the import', () => {
     expect(mocks.membershipCreate).toHaveBeenCalledWith({
       data: [
         {
-        classroom_id: 'class-new',
-        user_id: 'user-1',
-        role: 'OWNER',
+          classroom_id: 'class-new',
+          user_id: 'user-1',
+          role: 'OWNER',
           has_accepted_invite: true,
           is_test_student: false,
         },

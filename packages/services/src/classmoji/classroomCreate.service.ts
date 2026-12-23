@@ -375,6 +375,10 @@ const slugifyName = (str: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
+/** Asked to copy repositories into a class that has none (`students_use_git` false). */
+const NO_REPOSITORIES_TO_IMPORT =
+  "A class whose students don't need a git account has no repositories. Import without them.";
+
 const refuse = (reason: CreateRefusalReason, message: string): CreateRefusal => ({
   ok: false,
   reason,
@@ -871,6 +875,9 @@ export async function createGithub({
   // a same-slug retry. Source-ownership for imports is part of that gate.
   const prepared = await classroomImportService.prepare(user.id, importConfig);
   if ('error' in prepared) return refuse('import_refused', prepared.error);
+  if (studentsUseGit === false && prepared.state.requestedRepos.length > 0) {
+    return refuse('import_refused', NO_REPOSITORIES_TO_IMPORT);
+  }
 
   // The Free plan's one-active-class rule (classroomCreateGate.ts).
   const gate = await gateClassroomCreate(user.id, archiveClassroomId);
@@ -1087,6 +1094,9 @@ export async function createGitlab({
   // Import checks that can refuse the create run before anything is made.
   const prepared = await classroomImportService.prepare(userId, importConfig ?? null);
   if ('error' in prepared) return refuse('import_refused', prepared.error);
+  if (studentsUseGit === false && prepared.state.requestedRepos.length > 0) {
+    return refuse('import_refused', NO_REPOSITORIES_TO_IMPORT);
+  }
 
   // The Free plan's one-active-class rule (classroomCreateGate.ts).
   const gate = await gateClassroomCreate(userId, archiveClassroomId);

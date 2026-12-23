@@ -22,7 +22,7 @@ export const HANDIN_FILE_MAX_BYTES = 10 * 1024 * 1024;
 export const HANDIN_MAX_FILES = 5;
 /**
  * The most hand-in file bytes one classroom may hold, every student's files
- * together: hand-ins live in Postgres, so each classroom's share is bounded.
+ * together, so one classroom's share of the media bucket is bounded.
  */
 export const HANDIN_CLASSROOM_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 /**

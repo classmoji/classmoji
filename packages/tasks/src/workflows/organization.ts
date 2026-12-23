@@ -126,8 +126,12 @@ async function activateMembership(
 
   // Find all user's memberships in classrooms linked to this git organization
   const userMemberships = await ClassmojiService.classroomMembership.findByUserId(user.id);
+  // Never a student of a class whose students need no git account: joining
+  // the organization for another class or role is not accepting that one.
   const relevantMemberships = userMemberships.filter(
-    m => m.classroom.git_org_id === gitOrganizationId
+    m =>
+      m.classroom.git_org_id === gitOrganizationId &&
+      !(m.role === 'STUDENT' && studentsWithoutGit(m.classroom))
   );
 
   if (relevantMemberships.length === 0) {

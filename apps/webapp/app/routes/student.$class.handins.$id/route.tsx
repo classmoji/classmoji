@@ -110,6 +110,9 @@ const REFUSALS: Record<string, string> = {
   storage_not_configured: `${FILE_UPLOADS_UNAVAILABLE_MESSAGE} Hand in text instead.`,
 };
 
+/** The students with a hand-in being stored by this process. */
+const handingIn = new Set<string>();
+
 /**
  * Hand in (or again): the text, the ids of the files to keep, and new files,
  * read as multipart after the gate, capped as it streams. The student is the
@@ -147,70 +150,83 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     );
   }
 
-  let form: FormData;
-  try {
-    form = await readLimitedFormData(request, HANDIN_REQUEST_MAX_BYTES);
-  } catch (error: unknown) {
-    if (error instanceof UploadTooLargeError) {
-      return Response.json({ ok: false, error: REFUSALS.file_too_large }, { status: 413 });
-    }
-    throw error;
-  }
-  const body = form.get('body');
-  const keepFileIds = form.getAll('keep').filter((v): v is string => typeof v === 'string');
-  const uploads = form
-    .getAll('files')
-    .filter((v): v is File => typeof v !== 'string' && v.size > 0);
-  if (uploads.length > HANDIN_MAX_FILES) {
-    return Response.json({ ok: false, error: REFUSALS.too_many_files }, { status: 400 });
-  }
-  if (uploads.some(f => f.size > HANDIN_FILE_MAX_BYTES)) {
-    return Response.json({ ok: false, error: REFUSALS.file_too_large }, { status: 400 });
-  }
-  const newFiles = await Promise.all(
-    uploads.map(async f => ({
-      filename: f.name,
-      contentType: f.type,
-      bytes: new Uint8Array(await f.arrayBuffer()),
-    }))
-  );
-
-  const result = await ClassmojiService.assignmentSubmission.submitOwn({
-    classroomId: classroom.id,
-    assignmentId: params.id!,
-    studentId: userId,
-    body: typeof body === 'string' ? body : '',
-    keepFileIds,
-    newFiles,
-    actor: await auditActor(request, gate, 'web:handins.submit'),
-  });
-  if (!result.ok) {
-    const status =
-      result.reason === 'not_found'
-        ? 404
-        : result.reason === 'graded'
-          ? 409
-          : result.reason === 'classroom_full'
-            ? 413
-            : result.reason === 'storage_not_configured'
-              ? 503
-              : 400;
-    const error =
-      result.reason === 'not_student' && studentsWithoutGit(classroom)
-        ? PENDING_ACCEPT
-        : (REFUSALS[result.reason] ?? 'Could not hand in.');
+  // One hand-in at a time per student on this server: each holds its files in
+  // memory and a database connection while they are stored.
+  if (handingIn.has(userId)) {
     return Response.json(
-      {
-        ok: false,
-        error,
-      } satisfies ActionResult,
-      { status }
+      { ok: false, error: 'Your last hand-in is still being saved. Try again in a moment.' },
+      { status: 429 }
     );
   }
-  return {
-    ok: true,
-    message: result.lateHours > 0 ? `Handed in, ${result.lateHours}h late` : 'Handed in',
-  } satisfies ActionResult;
+  handingIn.add(userId);
+  try {
+    let form: FormData;
+    try {
+      form = await readLimitedFormData(request, HANDIN_REQUEST_MAX_BYTES);
+    } catch (error: unknown) {
+      if (error instanceof UploadTooLargeError) {
+        return Response.json({ ok: false, error: REFUSALS.file_too_large }, { status: 413 });
+      }
+      throw error;
+    }
+    const body = form.get('body');
+    const keepFileIds = form.getAll('keep').filter((v): v is string => typeof v === 'string');
+    const uploads = form
+      .getAll('files')
+      .filter((v): v is File => typeof v !== 'string' && v.size > 0);
+    if (uploads.length > HANDIN_MAX_FILES) {
+      return Response.json({ ok: false, error: REFUSALS.too_many_files }, { status: 400 });
+    }
+    if (uploads.some(f => f.size > HANDIN_FILE_MAX_BYTES)) {
+      return Response.json({ ok: false, error: REFUSALS.file_too_large }, { status: 400 });
+    }
+    const newFiles = await Promise.all(
+      uploads.map(async f => ({
+        filename: f.name,
+        contentType: f.type,
+        bytes: new Uint8Array(await f.arrayBuffer()),
+      }))
+    );
+
+    const result = await ClassmojiService.assignmentSubmission.submitOwn({
+      classroomId: classroom.id,
+      assignmentId: params.id!,
+      studentId: userId,
+      body: typeof body === 'string' ? body : '',
+      keepFileIds,
+      newFiles,
+      actor: await auditActor(request, gate, 'web:handins.submit'),
+    });
+    if (!result.ok) {
+      const status =
+        result.reason === 'not_found'
+          ? 404
+          : result.reason === 'graded'
+            ? 409
+            : result.reason === 'classroom_full'
+              ? 413
+              : result.reason === 'storage_not_configured'
+                ? 503
+                : 400;
+      const error =
+        result.reason === 'not_student' && studentsWithoutGit(classroom)
+          ? PENDING_ACCEPT
+          : (REFUSALS[result.reason] ?? 'Could not hand in.');
+      return Response.json(
+        {
+          ok: false,
+          error,
+        } satisfies ActionResult,
+        { status }
+      );
+    }
+    return {
+      ok: true,
+      message: result.lateHours > 0 ? `Handed in, ${result.lateHours}h late` : 'Handed in',
+    } satisfies ActionResult;
+  } finally {
+    handingIn.delete(userId);
+  }
 };
 
 const fmt = (value: string | Date | null | undefined) =>

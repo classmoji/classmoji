@@ -311,9 +311,16 @@ describe('root loader payload', () => {
     expect(elsewhere).toBeInstanceOf(Response);
     expect((elsewhere as unknown as Response).headers.get('Location')).toBe('/select-organization');
 
+    // They approve an AI client's connection like anyone.
+    expect(await load('/oauth/consent')).not.toBeInstanceOf(Response);
+
     // Staff of the class connect git as in every class.
     asUser([row('mem-2', 'STUDENT', noGitClass), row('mem-3', 'ASSISTANT', noGitClass)]);
     expect(await load('/assistant/nogit-class/dashboard')).toBeInstanceOf(Response);
+
+    // An account with no such class is still asked for git before it connects one.
+    asUser([row('mem-1', 'STUDENT', CLASSROOM_ROW)]);
+    expect(await load('/oauth/consent')).toBeInstanceOf(Response);
   });
 
   it('returns the session fields the impersonation banner reads', async () => {

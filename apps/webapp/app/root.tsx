@@ -168,6 +168,15 @@ const accountSetupRedirect = (user: AppUser, url: URL): string | null => {
     // The picker asks them to connect Github or Gitlab; a class whose
     // students need no git account is open to its students without one.
     if (studentWithoutGit) return null;
+    // Such a student connects an AI client like anyone: the consent page.
+    if (
+      isUnder(url.pathname, ['/oauth']) &&
+      (user.classroom_memberships ?? []).some(
+        m => m.role === 'STUDENT' && studentsWithoutGit(m.classroom)
+      )
+    ) {
+      return null;
+    }
     if (isUnder(url.pathname, [...GITHUB_STEP_PATHS, '/registration'])) return null;
     return '/select-organization';
   }
