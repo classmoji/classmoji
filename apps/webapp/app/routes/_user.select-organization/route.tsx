@@ -607,10 +607,10 @@ const ConnectGithubPrompt = ({
   return (
     <div className="min-h-[60vh] flex items-center justify-center">
       <div className="w-full max-w-sm flex flex-col items-center text-center">
-        <h1 className="text-xl font-semibold text-ink-0 mb-2">Connect your Github account</h1>
+        <h1 className="text-xl font-semibold text-ink-0 mb-2">You have no classes yet</h1>
         <p className="text-sm text-ink-2 mb-6">
-          Classmoji classrooms run on Github or Gitlab, where course repositories and assignments
-          live. Connect your account to create or join a classroom.
+          Joining a class? Open the invite link your instructor sent you, or ask them to add this
+          email address.
         </p>
         {inviteClosed && (
           <InlineNotice tone="warning" className="w-full mb-4">
@@ -622,7 +622,10 @@ const ConnectGithubPrompt = ({
             {error}
           </InlineNotice>
         )}
-        <Button variant="primary" onClick={connect} disabled={busy}>
+        <p className="text-sm text-ink-3 mb-3">
+          Teaching a class, or your class uses Github? Connect your account.
+        </p>
+        <Button onClick={connect} disabled={busy}>
           <img src={GitHubIcon} alt="" className="w-5 h-5" />
           {busy ? 'Redirecting to Github…' : 'Connect Github'}
         </Button>
