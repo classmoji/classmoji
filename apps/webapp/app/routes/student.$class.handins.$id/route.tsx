@@ -397,7 +397,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
         {submission &&
         assignment.gradesReleased &&
         (submission.gradeEmoji || submission.feedback) ? (
-          <section className="rounded-xl bg-paper ring-1 ring-line p-4 flex flex-col gap-2">
+          <section className="rounded-xl ring-1 ring-line p-4 flex flex-col gap-2">
             <h2 className="text-sm font-semibold text-ink-1">Your grade</h2>
             {submission.gradeEmoji ? (
               <Emoji emoji={submission.gradeEmoji} fontSize={24} />

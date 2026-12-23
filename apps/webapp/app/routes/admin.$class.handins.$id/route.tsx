@@ -411,7 +411,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
             <section>
               <h2 className="text-sm font-semibold text-ink-1 mb-2">Text</h2>
               {selected.body ? (
-                <div className="whitespace-pre-wrap break-words rounded-lg bg-paper ring-1 ring-line p-3 text-sm text-ink-1">
+                <div className="whitespace-pre-wrap break-words rounded-lg ring-1 ring-line p-3 text-sm text-ink-1">
                   {selected.body}
                 </div>
               ) : (
