@@ -41,11 +41,20 @@ export const HANDIN_PENDING_UPLOADS_MAX = HANDIN_MAX_FILES * 4;
  */
 export const HANDIN_REQUEST_MAX_BYTES = HANDIN_TEXT_MAX_CHARS * 4 + 256 * 1024;
 
+/** The longest comment in a hand-in's thread, after `normalizeHandInComment`. */
+export const HANDIN_COMMENT_MAX_CHARS = 2_000;
+/** The most comments one thread (one student on one assignment) may hold. */
+export const HANDIN_COMMENTS_MAX_PER_THREAD = 200;
+
 const HOUR_MS = 3_600_000;
 
 /** Line endings to `\n`, NUL removed, trailing whitespace trimmed. */
 export const normalizeHandInText = (text: string): string =>
   text.replace(/\r\n?/g, '\n').split('\u0000').join('').trimEnd();
+
+/** A thread comment as stored: line endings to `\n`, NUL removed, trimmed at both ends. */
+export const normalizeHandInComment = (text: string): string =>
+  text.replace(/\r\n?/g, '\n').split('\u0000').join('').trim();
 
 /**
  * Whole hours a hand-in is late: from the due date plus the extension hours

@@ -559,33 +559,36 @@ model User {
 
   // Relations
   accounts                      Account[]
-  sessions                      Session[]                    @relation("SessionUser")
-  impersonated_sessions         Session[]                    @relation("ImpersonatedBy")
+  sessions                      Session[]                     @relation("SessionUser")
+  impersonated_sessions         Session[]                     @relation("ImpersonatedBy")
   subscriptions                 Subscription[]
   billing_events                BillingEvent[]
   classroom_memberships         ClassroomMembership[]
   staff_invites_sent            StaffInvite[]
-  classrooms_created            Classroom[]                  @relation("ClassroomCreator")
-  classrooms_plan_owned         Classroom[]                  @relation("ClassroomPlanOwner")
-  git_repos                     GitRepo[]                    @relation("StudentRepositories")
+  classrooms_created            Classroom[]                   @relation("ClassroomCreator")
+  classrooms_plan_owned         Classroom[]                   @relation("ClassroomPlanOwner")
+  git_repos                     GitRepo[]                     @relation("StudentRepositories")
   graded_repository_assignments GitRepoAssignmentGrader[]
   grades_given                  AssignmentGrade[]
   /// Submission feedback texts this user (teaching team) last changed.
-  submission_feedback_written   SubmissionFeedback[]         @relation("SubmissionFeedbackAuthor")
+  submission_feedback_written   SubmissionFeedback[]          @relation("SubmissionFeedbackAuthor")
   quiz_attempts                 QuizAttempt[]
   /// Quiz attempts whose score this user (teaching team) adjusted.
-  quiz_attempts_adjusted        QuizAttempt[]                @relation("QuizAttemptAdjustedBy")
+  quiz_attempts_adjusted        QuizAttempt[]                 @relation("QuizAttemptAdjustedBy")
   /// Quiz attempts whose instructor comment this user (teaching team) wrote.
-  quiz_attempts_commented       QuizAttempt[]                @relation("QuizAttemptCommentBy")
+  quiz_attempts_commented       QuizAttempt[]                 @relation("QuizAttemptCommentBy")
   /// Hand-ins on SUBMISSION assignments: this user's own (a student), the
   /// ones they last graded, the ones whose feedback they last wrote.
-  hand_ins                      AssignmentSubmission[]       @relation("AssignmentSubmissionStudent")
-  hand_ins_graded               AssignmentSubmission[]       @relation("AssignmentSubmissionGradedBy")
-  hand_ins_feedback             AssignmentSubmission[]       @relation("AssignmentSubmissionFeedbackBy")
+  hand_ins                      AssignmentSubmission[]        @relation("AssignmentSubmissionStudent")
+  hand_ins_graded               AssignmentSubmission[]        @relation("AssignmentSubmissionGradedBy")
+  hand_ins_feedback             AssignmentSubmission[]        @relation("AssignmentSubmissionFeedbackBy")
   hand_in_uploads               AssignmentSubmissionUpload[]
+  /// Hand-in comment threads about this user's work, and the comments they wrote.
+  hand_in_comment_threads       AssignmentSubmissionComment[] @relation("AssignmentSubmissionCommentStudent")
+  hand_in_comments              AssignmentSubmissionComment[] @relation("AssignmentSubmissionCommentAuthor")
   regrade_requests              RegradeRequest[]
   /// Regrade requests this user (teaching team) resolved.
-  regrade_requests_resolved     RegradeRequest[]             @relation("RegradeRequestResolvedBy")
+  regrade_requests_resolved     RegradeRequest[]              @relation("RegradeRequestResolvedBy")
   token_transactions            TokenTransaction[]
   audit_logs                    AuditLog[]
   team_memberships              TeamMembership[]
@@ -603,16 +606,16 @@ model User {
   oauth2_consents               OauthConsent[]
   mcp_internal_tokens           McpInternalToken[]
   forms_created                 Form[]
-  form_responses                FormResponse[]               @relation("FormResponseRespondent")
+  form_responses                FormResponse[]                @relation("FormResponseRespondent")
   /// Rows this user typed in on somebody else's behalf — see FormResponse.added_by.
-  form_responses_added          FormResponse[]               @relation("FormResponseAddedBy")
+  form_responses_added          FormResponse[]                @relation("FormResponseAddedBy")
   survey_responses              SurveyResponse[]
   team_sets_created             TeamSet[]
   team_set_runs_created         TeamSetRun[]
   gitlab_connection             GitLabConnection?
   gitlab_instances_created      GitLabInstance[]
-  feedback_posts                FeedbackPost[]               @relation("FeedbackPostAuthor")
-  feedback_posts_merged         FeedbackPost[]               @relation("FeedbackDuplicatedBy")
+  feedback_posts                FeedbackPost[]                @relation("FeedbackPostAuthor")
+  feedback_posts_merged         FeedbackPost[]                @relation("FeedbackDuplicatedBy")
   feedback_updates              FeedbackUpdate[]
   feedback_votes                FeedbackVote[]
   feedback_comments             FeedbackComment[]
@@ -620,20 +623,20 @@ model User {
   feedback_follows              FeedbackFollow[]
   page_section_checks           PageSectionCheck[]
   page_section_unlocks          PageSectionUnlock[]
-  lexicon_terms_created         LexiconTerm[]                @relation("LexiconTermCreator")
-  lexicon_terms_updated         LexiconTerm[]                @relation("LexiconTermUpdater")
+  lexicon_terms_created         LexiconTerm[]                 @relation("LexiconTermCreator")
+  lexicon_terms_updated         LexiconTerm[]                 @relation("LexiconTermUpdater")
   lexicon_term_knows            LexiconTermKnow[]
   ask_moji_feedback             AskMojiFeedback[]
-  page_comment_threads_created  PageCommentThread[]          @relation("PageCommentThreadCreator")
-  page_comment_threads_resolved PageCommentThread[]          @relation("PageCommentThreadResolver")
+  page_comment_threads_created  PageCommentThread[]           @relation("PageCommentThreadCreator")
+  page_comment_threads_resolved PageCommentThread[]           @relation("PageCommentThreadResolver")
   page_comments                 PageComment[]
   page_comment_reactions        PageCommentReaction[]
-  platform_audit_logs           PlatformAuditLog[]           @relation("PlatformAuditActor")
+  platform_audit_logs           PlatformAuditLog[]            @relation("PlatformAuditActor")
   activity_days                 UserActivityDay[]
   /// Quiz late waivers on this user's own work (as the student).
-  quiz_late_waivers             QuizLateWaiver[]             @relation("QuizLateWaiverStudent")
+  quiz_late_waivers             QuizLateWaiver[]              @relation("QuizLateWaiverStudent")
   /// Quiz late waivers this user (teaching team) set.
-  quiz_late_waivers_created     QuizLateWaiver[]             @relation("QuizLateWaiverCreator")
+  quiz_late_waivers_created     QuizLateWaiver[]              @relation("QuizLateWaiverCreator")
 
   @@index([last_seen_at])
   @@index([first_sign_in_at])
@@ -855,9 +858,9 @@ model Classroom {
   created_at                   DateTime        @default(now())
   updated_at                   DateTime        @default(now()) @updatedAt
 
-  git_organization      GitOrganization              @relation(fields: [git_org_id], references: [id], onDelete: Cascade)
-  creator               User?                        @relation("ClassroomCreator", fields: [created_by], references: [id], onDelete: SetNull)
-  plan_owner            User?                        @relation("ClassroomPlanOwner", fields: [plan_owner_id], references: [id], onDelete: SetNull)
+  git_organization      GitOrganization               @relation(fields: [git_org_id], references: [id], onDelete: Cascade)
+  creator               User?                         @relation("ClassroomCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  plan_owner            User?                         @relation("ClassroomPlanOwner", fields: [plan_owner_id], references: [id], onDelete: SetNull)
   settings              ClassroomSettings?
   memberships           ClassroomMembership[]
   modules               Module[]
@@ -884,6 +887,7 @@ model Classroom {
   forms                 Form[]
   hand_ins              AssignmentSubmission[]
   hand_in_uploads       AssignmentSubmissionUpload[]
+  hand_in_comments      AssignmentSubmissionComment[]
   content_assets        ContentAsset[]
   content_index         ContentIndex[]
   media_objects         MediaObject[]
@@ -1335,6 +1339,7 @@ model Assignment {
   // Students' hand-ins (SUBMISSION only).
   submissions          AssignmentSubmission[]
   submission_uploads   AssignmentSubmissionUpload[]
+  submission_comments  AssignmentSubmissionComment[]
 
   @@unique([repository_id, title])
   @@index([repository_id])
@@ -1660,6 +1665,32 @@ model AssignmentSubmissionFile {
 
   @@index([submission_id])
   @@map("assignment_submission_files")
+}
+
+/// A comment in the private thread between one student and the classroom's
+/// teaching team about that student's work on a SUBMISSION assignment. The
+/// thread is the (assignment, student) pair, not the hand-in row, so a student
+/// can ask before handing in. Plain text, at most HANDIN_COMMENT_MAX_CHARS.
+model AssignmentSubmissionComment {
+  id            String   @id @default(uuid())
+  /// The assignment's classroom, stored so every read scopes by it.
+  classroom_id  String
+  assignment_id String
+  /// Whose thread it is.
+  student_id    String
+  author_id     String
+  body          String
+  created_at    DateTime @default(now())
+
+  classroom  Classroom  @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  assignment Assignment @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  student    User       @relation("AssignmentSubmissionCommentStudent", fields: [student_id], references: [id], onDelete: Cascade)
+  author     User       @relation("AssignmentSubmissionCommentAuthor", fields: [author_id], references: [id], onDelete: Cascade)
+
+  @@index([assignment_id, student_id, created_at])
+  @@index([classroom_id])
+  @@index([author_id])
+  @@map("assignment_submission_comments")
 }
 
 model AssignmentGrade {

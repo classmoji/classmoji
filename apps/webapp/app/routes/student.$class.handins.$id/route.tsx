@@ -42,6 +42,7 @@ import HandInFileViewer, {
   type ViewableFile,
 } from '~/components/features/handins/HandInFileViewer';
 import FileTypeIcon from '~/components/features/handins/FileTypeIcon';
+import SubmissionComments from '~/components/features/handins/SubmissionComments';
 import { previewKind } from '~/components/features/handins/filePreview';
 import type { Route } from './+types/route';
 
@@ -64,6 +65,10 @@ import type { Route } from './+types/route';
  * accepted invite and a classroom that takes the student's changes, and is
  * refused while viewing as the student. Their own data: no VIEW row; each
  * hand-in is recorded by the hand-in service.
+ *
+ * Beside the submission (below it on a narrow screen) sits the student's
+ * comment thread with the teaching team (`SubmissionComments`), which reads
+ * and writes through `api.handin-comments.$class.$assignmentId`.
  */
 export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   const classSlug = params.class!;
@@ -98,6 +103,9 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     own,
     materials: courseworkMaterials(materials.get(own.assignment.id), classSlug),
     canSubmit: accepted && canMutate(classroom, membership?.role) && !impersonatedBy && !frozen,
+    // The comment thread stays open once the submission is frozen.
+    viewerId: userId,
+    canComment: accepted && canMutate(classroom, membership?.role) && !impersonatedBy,
     whyNot: impersonatedBy
       ? 'Submitting is not available while viewing as this student.'
       : !accepted
@@ -337,7 +345,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   const pastDue = due != null && dayjs().isAfter(dayjs(due).add(own.extensionHours, 'hour'));
 
   return (
-    <div className="flex flex-col gap-4 max-w-3xl">
+    <div className="flex flex-col gap-4 max-w-6xl">
       <Link
         to={loaderData.backTo}
         className="inline-flex items-center gap-1 text-sm text-ink-3 hover:text-ink-1 w-fit"
@@ -352,286 +360,298 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
         </span>
       </div>
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 flex flex-col gap-6">
-        {assignment.description ? (
-          <section>
-            <h2 className="text-sm font-semibold text-ink-1 mb-2">Instructions</h2>
-            <div className="whitespace-pre-wrap break-words text-sm text-ink-1">
-              {assignment.description}
-            </div>
-          </section>
-        ) : null}
-        <CourseworkMaterials materials={materials} />
-
-        {submission ? (
-          <section
-            ref={status}
-            role="status"
-            className="flex flex-wrap items-center gap-2 text-sm text-ink-2"
-          >
-            <IconCircleCheck size={18} className="text-mint-ink shrink-0" />
-            <Pill hue="mint">Submitted</Pill>
-            <span>{fmt(submission.submittedAt)}</span>
-            {submission.lateHours > 0 && <Pill hue="amber">{submission.lateHours}h late</Pill>}
-            {submission.isLateOverride && (
-              <span className="text-xs text-ink-3">Late penalty waived</span>
-            )}
-          </section>
-        ) : (
-          <section className="flex items-center gap-2 text-sm">
-            <Pill hue="honey">Not submitted yet</Pill>
-          </section>
-        )}
-
-        {submission &&
-        assignment.gradesReleased &&
-        (submission.gradeEmoji || submission.feedback) ? (
-          <section className="rounded-xl ring-1 ring-line p-4 flex flex-col gap-2">
-            <h2 className="text-sm font-semibold text-ink-1">Your grade</h2>
-            {submission.gradeEmoji ? (
-              <Emoji emoji={submission.gradeEmoji} fontSize={24} />
-            ) : (
-              <span className="text-sm text-ink-3">No grade</span>
-            )}
-            {submission.feedback && (
-              <div className="mt-1">
-                <div className="whitespace-pre-wrap break-words text-sm text-ink-1">
-                  {submission.feedback.text}
-                </div>
-                <div className="mt-1 text-xs text-ink-3">
-                  {submission.feedback.authorName ?? 'Your teaching team'} ·{' '}
-                  {fmt(submission.feedback.updatedAt)}
-                </div>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+        <div className="min-w-0 rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 flex flex-col gap-6">
+          {assignment.description ? (
+            <section>
+              <h2 className="text-sm font-semibold text-ink-1 mb-2">Instructions</h2>
+              <div className="whitespace-pre-wrap break-words text-sm text-ink-1">
+                {assignment.description}
               </div>
-            )}
-          </section>
-        ) : null}
+            </section>
+          ) : null}
+          <CourseworkMaterials materials={materials} />
 
-        <section className="flex flex-col gap-3">
-          <h2 className="text-base font-semibold text-ink-1">Your files</h2>
-          {(submission?.files.length ?? 0) > 0 && (
-            <ul className="flex flex-col gap-2">
-              {submission!.files.map(f => {
-                const kept = keep.includes(f.id);
-                return (
-                  <li
-                    key={f.id}
-                    className="flex items-center gap-3 rounded-lg ring-1 ring-line px-3 py-2 text-sm"
-                  >
-                    <FileTypeIcon name={f.filename} />
-                    <a
-                      href={`/api/handin-file/${classSlug}/${f.id}`}
-                      className={`min-w-0 flex-1 truncate hover:underline ${kept ? 'text-ink-1 font-medium' : 'text-ink-4 line-through'}`}
-                    >
-                      {f.filename}
-                    </a>
-                    <span className="text-xs text-ink-3 shrink-0">{formatBytes(f.sizeBytes)}</span>
-                    <span className="text-xs text-ink-3 shrink-0">
-                      {kept ? 'Submitted' : 'Will be removed'}
-                    </span>
-                    {previewKind(f.filename) !== 'none' && (
-                      <button
-                        type="button"
-                        className="inline-flex shrink-0 items-center gap-1 text-ink-2 hover:text-ink-1"
-                        onClick={() => setViewing(f)}
-                      >
-                        <IconEye size={16} /> View
-                      </button>
-                    )}
-                    <a
-                      href={`/api/handin-file/${classSlug}/${f.id}`}
-                      className="text-ink-3 hover:text-ink-1 shrink-0"
-                      aria-label={`Download ${f.filename}`}
-                    >
-                      <IconDownload size={16} />
-                    </a>
-                    {canSubmit && (
-                      <button
-                        type="button"
-                        className="text-xs text-ink-3 hover:text-ink-1 shrink-0"
-                        disabled={busy}
-                        onClick={() =>
-                          setKeep(k => (kept ? k.filter(id => id !== f.id) : [...k, f.id]))
-                        }
-                        aria-label={kept ? `Remove ${f.filename}` : `Keep ${f.filename}`}
-                      >
-                        {kept ? <IconX size={16} /> : 'Keep'}
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+          {submission ? (
+            <section
+              ref={status}
+              role="status"
+              className="flex flex-wrap items-center gap-2 text-sm text-ink-2"
+            >
+              <IconCircleCheck size={18} className="text-mint-ink shrink-0" />
+              <Pill hue="mint">Submitted</Pill>
+              <span>{fmt(submission.submittedAt)}</span>
+              {submission.lateHours > 0 && <Pill hue="amber">{submission.lateHours}h late</Pill>}
+              {submission.isLateOverride && (
+                <span className="text-xs text-ink-3">Late penalty waived</span>
+              )}
+            </section>
+          ) : (
+            <section className="flex items-center gap-2 text-sm">
+              <Pill hue="honey">Not submitted yet</Pill>
+            </section>
           )}
-          {canSubmit && !filesAvailable && (
-            <div className="text-xs text-ink-3">{REFUSALS.storage_not_configured}</div>
-          )}
-          {canSubmit && filesAvailable && (
-            <div className="flex flex-col gap-2">
-              {picked.length > 0 && (
-                <ul className="flex flex-col gap-2">
-                  {picked.map((f, index) => {
-                    const problem =
-                      f.size === 0
-                        ? 'Empty file'
-                        : f.size > HANDIN_FILE_MAX_BYTES
-                          ? `Too large: the limit is ${HANDIN_FILE_MAX_BYTES / MB} MB`
-                          : null;
-                    return (
-                      <li
-                        key={`${f.name}-${index}`}
-                        className={`flex items-center gap-3 rounded-lg ring-1 px-3 py-2 text-sm ${
-                          problem ? 'ring-rose-bord' : 'ring-line'
-                        }`}
+
+          {submission &&
+          assignment.gradesReleased &&
+          (submission.gradeEmoji || submission.feedback) ? (
+            <section className="rounded-xl ring-1 ring-line p-4 flex flex-col gap-2">
+              <h2 className="text-sm font-semibold text-ink-1">Your grade</h2>
+              {submission.gradeEmoji ? (
+                <Emoji emoji={submission.gradeEmoji} fontSize={24} />
+              ) : (
+                <span className="text-sm text-ink-3">No grade</span>
+              )}
+              {submission.feedback && (
+                <div className="mt-1">
+                  <div className="whitespace-pre-wrap break-words text-sm text-ink-1">
+                    {submission.feedback.text}
+                  </div>
+                  <div className="mt-1 text-xs text-ink-3">
+                    {submission.feedback.authorName ?? 'Your teaching team'} ·{' '}
+                    {fmt(submission.feedback.updatedAt)}
+                  </div>
+                </div>
+              )}
+            </section>
+          ) : null}
+
+          <section className="flex flex-col gap-3">
+            <h2 className="text-base font-semibold text-ink-1">Your files</h2>
+            {(submission?.files.length ?? 0) > 0 && (
+              <ul className="flex flex-col gap-2">
+                {submission!.files.map(f => {
+                  const kept = keep.includes(f.id);
+                  return (
+                    <li
+                      key={f.id}
+                      className="flex items-center gap-3 rounded-lg ring-1 ring-line px-3 py-2 text-sm"
+                    >
+                      <FileTypeIcon name={f.filename} />
+                      <a
+                        href={`/api/handin-file/${classSlug}/${f.id}`}
+                        className={`min-w-0 flex-1 truncate hover:underline ${kept ? 'text-ink-1 font-medium' : 'text-ink-4 line-through'}`}
                       >
-                        <FileTypeIcon name={f.name} />
-                        <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
-                          {f.name}
-                        </span>
-                        <span className="text-xs text-ink-3 shrink-0">{formatBytes(f.size)}</span>
-                        {problem ? (
-                          <span className="text-xs font-medium text-rose-ink shrink-0">
-                            {problem}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-amber-ink shrink-0">Not submitted yet</span>
-                        )}
+                        {f.filename}
+                      </a>
+                      <span className="text-xs text-ink-3 shrink-0">
+                        {formatBytes(f.sizeBytes)}
+                      </span>
+                      <span className="text-xs text-ink-3 shrink-0">
+                        {kept ? 'Submitted' : 'Will be removed'}
+                      </span>
+                      {previewKind(f.filename) !== 'none' && (
                         <button
                           type="button"
-                          className="text-ink-3 hover:text-ink-1 shrink-0"
-                          disabled={busy}
-                          onClick={() => setPicked(p => p.filter((_, i) => i !== index))}
-                          aria-label={`Remove ${f.name}`}
+                          className="inline-flex shrink-0 items-center gap-1 text-ink-2 hover:text-ink-1"
+                          onClick={() => setViewing(f)}
                         >
-                          <IconX size={16} />
+                          <IconEye size={16} /> View
                         </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {(tooMany || tooBig || tooMuch) && (
+                      )}
+                      <a
+                        href={`/api/handin-file/${classSlug}/${f.id}`}
+                        className="text-ink-3 hover:text-ink-1 shrink-0"
+                        aria-label={`Download ${f.filename}`}
+                      >
+                        <IconDownload size={16} />
+                      </a>
+                      {canSubmit && (
+                        <button
+                          type="button"
+                          className="text-xs text-ink-3 hover:text-ink-1 shrink-0"
+                          disabled={busy}
+                          onClick={() =>
+                            setKeep(k => (kept ? k.filter(id => id !== f.id) : [...k, f.id]))
+                          }
+                          aria-label={kept ? `Remove ${f.filename}` : `Keep ${f.filename}`}
+                        >
+                          {kept ? <IconX size={16} /> : 'Keep'}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {canSubmit && !filesAvailable && (
+              <div className="text-xs text-ink-3">{REFUSALS.storage_not_configured}</div>
+            )}
+            {canSubmit && filesAvailable && (
+              <div className="flex flex-col gap-2">
+                {picked.length > 0 && (
+                  <ul className="flex flex-col gap-2">
+                    {picked.map((f, index) => {
+                      const problem =
+                        f.size === 0
+                          ? 'Empty file'
+                          : f.size > HANDIN_FILE_MAX_BYTES
+                            ? `Too large: the limit is ${HANDIN_FILE_MAX_BYTES / MB} MB`
+                            : null;
+                      return (
+                        <li
+                          key={`${f.name}-${index}`}
+                          className={`flex items-center gap-3 rounded-lg ring-1 px-3 py-2 text-sm ${
+                            problem ? 'ring-rose-bord' : 'ring-line'
+                          }`}
+                        >
+                          <FileTypeIcon name={f.name} />
+                          <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
+                            {f.name}
+                          </span>
+                          <span className="text-xs text-ink-3 shrink-0">{formatBytes(f.size)}</span>
+                          {problem ? (
+                            <span className="text-xs font-medium text-rose-ink shrink-0">
+                              {problem}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-amber-ink shrink-0">
+                              Not submitted yet
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            className="text-ink-3 hover:text-ink-1 shrink-0"
+                            disabled={busy}
+                            onClick={() => setPicked(p => p.filter((_, i) => i !== index))}
+                            aria-label={`Remove ${f.name}`}
+                          >
+                            <IconX size={16} />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {(tooMany || tooBig || tooMuch) && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-lg ring-1 ring-rose-bord px-3 py-2 text-sm text-rose-ink"
+                  >
+                    <IconAlertTriangle size={18} className="shrink-0 mt-0.5" />
+                    <span>
+                      {tooBig
+                        ? `${REFUSALS.file_too_large} Remove it to submit.`
+                        : tooMany
+                          ? REFUSALS.too_many_files
+                          : REFUSALS.submission_too_large}
+                    </span>
+                  </div>
+                )}
+                <input
+                  ref={fileInput}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={e => {
+                    // Added to those already chosen; the input is cleared so the
+                    // same file can be chosen again after it is removed.
+                    addFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
                 <div
-                  role="alert"
-                  className="flex items-start gap-2 rounded-lg ring-1 ring-rose-bord px-3 py-2 text-sm text-rose-ink"
+                  className={`flex flex-col items-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors ${
+                    dragging ? 'border-accent' : 'border-line-strong'
+                  }`}
+                  onDragOver={e => {
+                    e.preventDefault();
+                    if (!busy) setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={e => {
+                    e.preventDefault();
+                    setDragging(false);
+                    if (!busy) addFiles(e.dataTransfer.files);
+                  }}
                 >
-                  <IconAlertTriangle size={18} className="shrink-0 mt-0.5" />
-                  <span>
-                    {tooBig
-                      ? `${REFUSALS.file_too_large} Remove it to submit.`
-                      : tooMany
-                        ? REFUSALS.too_many_files
-                        : REFUSALS.submission_too_large}
+                  <IconUpload size={28} className={dragging ? 'text-accent' : 'text-ink-3'} />
+                  <span className="text-sm font-medium text-ink-1">
+                    Drag files here, or choose them
+                  </span>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    {picked.length > 0 || keep.length > 0 ? 'Add files' : 'Choose files'}
+                  </button>
+                  <span className="max-w-md text-xs text-ink-3">
+                    You can add up to {HANDIN_MAX_FILES} files. Each file can be up to{' '}
+                    {HANDIN_FILE_MAX_BYTES / MB} MB.
+                  </span>
+                  <span className="max-w-md text-xs text-ink-3">
+                    Submitting a whole project? Zip the folder and upload the zip.
                   </span>
                 </div>
-              )}
-              <input
-                ref={fileInput}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={e => {
-                  // Added to those already chosen; the input is cleared so the
-                  // same file can be chosen again after it is removed.
-                  addFiles(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-              <div
-                className={`flex flex-col items-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors ${
-                  dragging ? 'border-accent' : 'border-line-strong'
-                }`}
-                onDragOver={e => {
-                  e.preventDefault();
-                  if (!busy) setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={e => {
-                  e.preventDefault();
-                  setDragging(false);
-                  if (!busy) addFiles(e.dataTransfer.files);
-                }}
-              >
-                <IconUpload size={28} className={dragging ? 'text-accent' : 'text-ink-3'} />
-                <span className="text-sm font-medium text-ink-1">
-                  Drag files here, or choose them
-                </span>
+              </div>
+            )}
+            <label htmlFor="handin-notes" className="text-sm font-semibold text-ink-1">
+              Notes <span className="font-normal text-ink-3">(optional)</span>
+            </label>
+            <Input.TextArea
+              id="handin-notes"
+              rows={4}
+              value={text}
+              maxLength={HANDIN_TEXT_MAX_CHARS}
+              disabled={!canSubmit || busy}
+              onChange={e => setText(e.target.value)}
+              placeholder="Anything your instructor should know about this submission."
+            />
+            {uploadError && (
+              <div role="alert" className="text-sm text-rose-ink">
+                {uploadError}
+              </div>
+            )}
+            {!uploadError && !busy && fetcher.data && !fetcher.data.ok && (
+              <div role="alert" className="text-sm text-rose-ink">
+                {fetcher.data.error}
+              </div>
+            )}
+            {whyNot ? (
+              <div className="text-sm text-ink-3">
+                {whyNot}
+                {acceptLink && (
+                  <>
+                    {' '}
+                    <Link to={acceptLink} className="text-ink-1 underline">
+                      Go to your classes
+                    </Link>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  className="btn"
-                  disabled={busy}
-                  onClick={() => fileInput.current?.click()}
+                  className="btn btn-primary"
+                  disabled={busy || empty || tooMany || tooBig || tooMuch}
+                  onClick={() => void submit()}
                 >
-                  {picked.length > 0 || keep.length > 0 ? 'Add files' : 'Choose files'}
+                  {uploading
+                    ? `Uploading ${uploading.done + 1} of ${uploading.total}…`
+                    : busy
+                      ? 'Submitting…'
+                      : submission
+                        ? 'Submit again'
+                        : 'Submit'}
                 </button>
-                <span className="max-w-md text-xs text-ink-3">
-                  You can add up to {HANDIN_MAX_FILES} files. Each file can be up to{' '}
-                  {HANDIN_FILE_MAX_BYTES / MB} MB.
-                </span>
-                <span className="max-w-md text-xs text-ink-3">
-                  Submitting a whole project? Zip the folder and upload the zip.
-                </span>
+                {pastDue && (
+                  <span className="text-sm text-amber-ink">
+                    The due date has passed: this submission will be marked late.
+                  </span>
+                )}
               </div>
-            </div>
-          )}
-          <label htmlFor="handin-notes" className="text-sm font-semibold text-ink-1">
-            Notes <span className="font-normal text-ink-3">(optional)</span>
-          </label>
-          <Input.TextArea
-            id="handin-notes"
-            rows={4}
-            value={text}
-            maxLength={HANDIN_TEXT_MAX_CHARS}
-            disabled={!canSubmit || busy}
-            onChange={e => setText(e.target.value)}
-            placeholder="Anything your instructor should know about this submission."
-          />
-          {uploadError && (
-            <div role="alert" className="text-sm text-rose-ink">
-              {uploadError}
-            </div>
-          )}
-          {!uploadError && !busy && fetcher.data && !fetcher.data.ok && (
-            <div role="alert" className="text-sm text-rose-ink">
-              {fetcher.data.error}
-            </div>
-          )}
-          {whyNot ? (
-            <div className="text-sm text-ink-3">
-              {whyNot}
-              {acceptLink && (
-                <>
-                  {' '}
-                  <Link to={acceptLink} className="text-ink-1 underline">
-                    Go to your classes
-                  </Link>
-                </>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={busy || empty || tooMany || tooBig || tooMuch}
-                onClick={() => void submit()}
-              >
-                {uploading
-                  ? `Uploading ${uploading.done + 1} of ${uploading.total}…`
-                  : busy
-                    ? 'Submitting…'
-                    : submission
-                      ? 'Submit again'
-                      : 'Submit'}
-              </button>
-              {pastDue && (
-                <span className="text-sm text-amber-ink">
-                  The due date has passed: this submission will be marked late.
-                </span>
-              )}
-            </div>
-          )}
-        </section>
+            )}
+          </section>
+        </div>
+        <SubmissionComments
+          classSlug={classSlug}
+          assignmentId={assignment.id}
+          canWrite={loaderData.canComment}
+          viewerId={loaderData.viewerId}
+        />
       </div>
       <HandInFileViewer classSlug={classSlug} file={viewing} onClose={() => setViewing(null)} />
     </div>

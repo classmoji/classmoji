@@ -41,6 +41,7 @@ import * as organizationTagService from './organizationTag.service.ts';
 import * as regradeRequestService from './regradeRequest.service.ts';
 import * as submissionFeedbackService from './submissionFeedback.service.ts';
 import * as assignmentSubmissionService from './assignmentSubmission.service.ts';
+import * as assignmentSubmissionCommentService from './assignmentSubmissionComment.service.ts';
 import * as gitRepoService from './gitRepo.service.ts';
 import * as subscriptionService from './subscription.service.ts';
 import * as billingService from './billing.service.ts';
@@ -201,6 +202,8 @@ const ClassmojiService = {
   // The teaching team's one feedback text per submission (not the feedback board).
   submissionFeedback: submissionFeedbackService,
   assignmentSubmission: assignmentSubmissionService,
+  // The student ↔ teaching team thread on a hand-in.
+  assignmentSubmissionComment: assignmentSubmissionCommentService,
   gitRepo: gitRepoService,
   subscription: subscriptionService,
   billing: billingService,
@@ -348,6 +351,7 @@ export {
   regradeRequestService,
   submissionFeedbackService,
   assignmentSubmissionService,
+  assignmentSubmissionCommentService,
   gitRepoService,
   subscriptionService,
   entitlementService,

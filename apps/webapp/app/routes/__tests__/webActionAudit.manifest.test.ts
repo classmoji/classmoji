@@ -282,6 +282,11 @@ const ACTIONS: Record<string, Entry> = {
   'student.$class.handins.$id#*': 'service:assignmentSubmission.submitOwn',
   'api.handin-upload.$class.$assignmentId#*':
     'exempt:reserves an upload that is not yet a file; the submission that names it is recorded',
+  // The comment thread of a hand-in (student ↔ teaching team).
+  'api.handin-comments.$class.$assignmentId#add': 'service:assignmentSubmissionComment.addComment',
+  'api.handin-comments.$class.$assignmentId#delete':
+    'service:assignmentSubmissionComment.deleteComment',
+  'api.handin-comments.$class.$assignmentId#*': REFUSES,
   'admin.$class.handins.$id#grade': 'service:assignmentSubmission.setGrade',
   'admin.$class.handins.$id#feedback': 'service:assignmentSubmission.setFeedback',
   'admin.$class.handins.$id#lateOverride': 'service:assignmentSubmission.setLateOverride',

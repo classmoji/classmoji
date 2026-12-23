@@ -89,6 +89,8 @@ const LOADERS: Record<string, Entry> = {
   'admin.$class.handins.$id#loader': 'view:web:handins.view',
   // A hand-in's file: a staff download of another student's file is recorded; a student's own is not.
   'api.handin-file.$class.$fileId#loader': 'view:web:handins.file',
+  // A hand-in's comment thread: a staff read of a student's thread is recorded; a person's own is not.
+  'api.handin-comments.$class.$assignmentId#loader': 'view:web:handins.comments',
   'admin.$class.regrade-requests#loader': 'view:web:regrade_requests.view',
   'assistant.$class_.regrade-requests#loader': 'view:web:regrade_requests.view',
   'admin.$class.repos_.$title#loader': 'view:web:repository.submissions',

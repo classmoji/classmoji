@@ -25,6 +25,7 @@ import BreadcrumbTrail from '~/components/ui/links/BreadcrumbTrail';
 import SearchInput from '~/components/ui/inputs/SearchInput';
 import SegmentedControl from '~/components/ui/SegmentedControl';
 import FileTypeIcon from '~/components/features/handins/FileTypeIcon';
+import SubmissionComments from '~/components/features/handins/SubmissionComments';
 import type { Route } from './+types/route';
 
 /**
@@ -820,7 +821,13 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
               )}
             </>
           )}
-          {/* COMMENTS_SLOT */}
+          <SubmissionComments
+            classSlug={classSlug}
+            assignmentId={assignment.id}
+            studentId={selected.student.id}
+            canWrite={canGrade}
+            viewerId={loaderData.viewerId}
+          />
         </div>
       </div>
     </div>
