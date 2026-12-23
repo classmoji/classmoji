@@ -491,7 +491,7 @@ const ModuleCard = ({
           : []),
         { key: 'ASSIGNMENT_FORM', icon: <IconForms size={15} />, label: 'Form' },
         // Text and/or files handed in to Classmoji: no git, so in every classroom.
-        { key: 'ASSIGNMENT_SUBMISSION', icon: <IconUpload size={15} />, label: 'Hand-in' },
+        { key: 'ASSIGNMENT_SUBMISSION', icon: <IconUpload size={15} />, label: 'File upload' },
       ],
     },
     {

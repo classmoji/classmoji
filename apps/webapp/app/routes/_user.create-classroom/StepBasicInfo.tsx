@@ -317,7 +317,7 @@ const StepBasicInfo = ({
             )}
           />
           <div className="mt-1 text-xs text-ink-3">
-            Students join by email and hand in work in Classmoji. You can require an account later.
+            Students join by email and submit work in Classmoji. You can require an account later.
           </div>
         </div>
       </div>

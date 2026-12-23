@@ -161,13 +161,13 @@ export const action = async ({ params, request, url }: Route.ActionArgs) => {
           tool: 'web:handins',
           reason: 'self',
         });
-        return fail("You can't grade your own hand-in.", 403);
+        return fail("You can't grade your own submission.", 403);
       case 'not_on_scale':
         return fail("That grade isn't on this classroom's scale.");
       case 'too_long':
         return fail(`Feedback can be at most ${SUBMISSION_FEEDBACK_MAX_LABEL} characters.`);
       default:
-        return fail('Hand-in not found for this classroom.', 404);
+        return fail('Submission not found for this classroom.', 404);
     }
   };
   const submissionId = typeof data.submissionId === 'string' ? data.submissionId : '';
@@ -295,7 +295,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
         <h1 className="text-xl font-semibold text-ink-1 truncate">{assignment.title}</h1>
         <div className="flex items-center gap-3 text-sm text-ink-3">
           <span>
-            {handedIn} handed in · {graded} graded
+            {handedIn} submitted · {graded} graded
             {assignment.studentDeadline ? ` · due ${fmt(assignment.studentDeadline)}` : ''}
           </span>
           {canRelease && (
@@ -323,7 +323,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
           <div className="py-12 text-center">
             <div className="font-medium text-ink-1">No students yet</div>
             <div className="text-sm text-ink-3">
-              Hand-ins show here once students join the class.
+              Submissions show here once students join the class.
             </div>
           </div>
         ) : (
@@ -332,7 +332,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
               <tr className="text-left text-ink-3 border-b border-line">
                 <th className="py-2 pr-4 font-medium">Student</th>
                 <th className="py-2 pr-4 font-medium">Status</th>
-                <th className="py-2 pr-4 font-medium hidden sm:table-cell">Handed in</th>
+                <th className="py-2 pr-4 font-medium hidden sm:table-cell">Submitted</th>
                 <th className="py-2 pr-4 font-medium">Grade</th>
               </tr>
             </thead>
@@ -346,14 +346,14 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                   pastDue ? (
                     <span className={CHIP.red}>Missing</span>
                   ) : (
-                    <span className={CHIP.grey}>Not handed in</span>
+                    <span className={CHIP.grey}>Not submitted</span>
                   )
                 ) : s.lateHours > 0 ? (
                   <span className={CHIP.amber}>{s.lateHours}h late</span>
                 ) : s.isLateOverride ? (
                   <span className={CHIP.grey}>Late waived</span>
                 ) : (
-                  <span className={CHIP.green}>Handed in</span>
+                  <span className={CHIP.green}>Submitted</span>
                 );
                 return (
                   <tr
@@ -393,12 +393,12 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
         onClose={() => open(null)}
         placement="right"
         size="min(100vw, 640px)"
-        title={selected ? (selected.student.name ?? 'Hand-in') : ''}
+        title={selected ? (selected.student.name ?? 'Submission') : ''}
       >
         {selected && (
           <div className="flex flex-col gap-5">
             <div className="text-sm text-ink-3">
-              Handed in {fmt(selected.submittedAt)}
+              Submitted {fmt(selected.submittedAt)}
               {selected.submitCount > 1 ? ` (${selected.submitCount} times)` : ''}
               {selected.lateHours > 0 ? ` · ${selected.lateHours}h late` : ''}
             </div>
@@ -439,7 +439,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
 
             {selected.isOwn ? (
               <div className="text-sm text-ink-3">
-                This is your own hand-in: someone else grades it.
+                This is your own submission: someone else grades it.
               </div>
             ) : (
               <>
@@ -518,7 +518,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
 
                 {assignment.studentDeadline && (
                   <section className="flex items-center gap-2 text-sm text-ink-2">
-                    <Tooltip title="A waived hand-in loses no points for lateness.">
+                    <Tooltip title="A waived submission loses no points for lateness.">
                       <Switch
                         size="small"
                         checked={selected.isLateOverride}

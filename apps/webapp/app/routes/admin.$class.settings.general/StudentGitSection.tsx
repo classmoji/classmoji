@@ -23,7 +23,7 @@ const StudentGitSection = ({ platform }: { platform: 'Github' | 'Gitlab' }) => {
       <p className="text-sm text-ink-3 mb-4">
         To give repository assignments, students need a {platform} account. Each student is then
         asked to connect {platform} and accept the class invitation again, and can&rsquo;t open the
-        class until they do. Hand-ins, grades and teams stay. This can&rsquo;t be undone.
+        class until they do. Submissions, grades and teams stay. This can&rsquo;t be undone.
       </p>
       <Popconfirm
         title={`Require a ${platform} account?`}

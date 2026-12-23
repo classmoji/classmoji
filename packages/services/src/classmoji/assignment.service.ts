@@ -1095,7 +1095,7 @@ export const updateInClassroom = async (
       previous.type === 'REPO'
         ? 'Repository assignments have no close date'
         : previous.type === 'SUBMISSION'
-          ? 'A hand-in has no close date: work handed in after its due date is marked late'
+          ? 'A file upload assignment has no close date: work submitted after its due date is marked late'
           : 'A form assignment closes with its form'
     );
   }

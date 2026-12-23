@@ -446,8 +446,10 @@ const refusedHandIn = (reason: HandInRefusal): SubmitOwnOutcome => ({
 
 /** Thrown inside the hand-in's transaction to roll it back and answer a refusal. */
 class HandInRolledBack extends Error {
-  constructor(readonly reason: HandInRefusal) {
+  readonly reason: HandInRefusal;
+  constructor(reason: HandInRefusal) {
     super(reason);
+    this.reason = reason;
   }
 }
 

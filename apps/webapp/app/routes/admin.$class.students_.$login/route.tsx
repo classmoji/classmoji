@@ -856,10 +856,10 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
       if (item?.counts_as_zero) status = <Pill hue="rose">Missing</Pill>;
       else if (h && h.lateHours > 0)
         status = <Pill hue="amber">{latePillText(h.lateHours, 0)}</Pill>;
-      else if (h) status = <Pill hue="mint">Handed in</Pill>;
+      else if (h) status = <Pill hue="mint">Submitted</Pill>;
       else if (!isReleased(a.release_at, new Date()))
         status = <Pill hue="neutral">Opens {fmt(a.release_at) ?? ''}</Pill>;
-      else status = <Pill hue="honey">Not handed in</Pill>;
+      else status = <Pill hue="honey">Not submitted</Pill>;
       if (item && value !== null) {
         grade = (
           <QuizGradeEmoji

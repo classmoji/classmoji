@@ -901,7 +901,7 @@ const AssignmentFormModal = ({
           <Form.Item
             name="description"
             label="Instructions"
-            extra="Shown to students once the assignment opens. They hand in text, files (up to 5, 10 MB each), or both, and may hand in again until it is graded. Work handed in after the deadline is marked late."
+            extra="Shown to students once the assignment opens. They upload up to 5 files (50 MB each, 100 MB in all; a zip for a project), with optional notes, and may submit again until it is graded. Work submitted after the deadline is marked late."
           >
             <Input.TextArea rows={5} />
           </Form.Item>

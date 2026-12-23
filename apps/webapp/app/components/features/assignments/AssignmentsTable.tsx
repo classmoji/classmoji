@@ -73,7 +73,7 @@ export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; h
   REPO: { label: 'Repo', icon: IconFolder, hue: 'amber' },
   QUIZ: { label: 'Quiz', icon: IconHelpCircle, hue: 'mint' },
   FORM: { label: 'Form', icon: IconForms, hue: 'orchid' },
-  SUBMISSION: { label: 'Hand-in', icon: IconUpload, hue: 'teal' },
+  SUBMISSION: { label: 'File upload', icon: IconUpload, hue: 'teal' },
 };
 
 /** The type's display name. */

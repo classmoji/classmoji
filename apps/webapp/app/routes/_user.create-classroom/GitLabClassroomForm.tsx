@@ -253,7 +253,7 @@ const GitLabClassroomForm = ({
                 />
               </Form.Item>
 
-              <Form.Item extra="Students join by email and hand in work in Classmoji. You can require an account later.">
+              <Form.Item extra="Students join by email and submit work in Classmoji. You can require an account later.">
                 <Checkbox
                   checked={studentsWithoutGit}
                   onChange={e => setStudentsWithoutGit(e.target.checked)}

@@ -54,7 +54,7 @@ const NeedsGradingPanel = ({
         <div className="h-full flex flex-col items-center justify-center text-center">
           <p className="text-sm text-ink-3">
             {noRepos
-              ? 'Grade hand-ins from each assignment on the Assignments page'
+              ? 'Grade submissions from each assignment on the Assignments page'
               : 'Every assignment is fully graded'}
           </p>
         </div>
