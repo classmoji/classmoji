@@ -291,7 +291,6 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
     });
     status.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [fetcher.state, fetcher.data, callout]);
-  const justSubmitted = fetcher.state === 'idle' && fetcher.data?.ok === true;
   useEffect(() => {
     setText(submission?.body ?? '');
     setKeep(submission?.files.map(f => f.id) ?? []);
@@ -368,34 +367,18 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
           <section
             ref={status}
             role="status"
-            className="rounded-xl ring-1 ring-line p-4 flex items-start gap-3"
+            className="flex flex-wrap items-center gap-2 text-sm text-ink-2"
           >
-            <IconCircleCheck size={22} className="text-mint-ink shrink-0 mt-0.5" />
-            <div className="flex flex-col gap-1 text-sm">
-              <span className="flex flex-wrap items-center gap-2 font-semibold text-ink-1">
-                {justSubmitted ? 'Submission received' : 'Your submission'}
-                <Pill hue="mint">Submitted</Pill>
-                {submission.lateHours > 0 && <Pill hue="amber">{submission.lateHours}h late</Pill>}
-              </span>
-              <span className="text-ink-2">
-                {fmt(submission.submittedAt)}
-                {submission.files.length > 0 &&
-                  ` · ${submission.files.length} ${submission.files.length === 1 ? 'file' : 'files'}`}
-                {submission.submitCount > 1 && ` · submitted ${submission.submitCount} times`}
-              </span>
-              {submission.isLateOverride && (
-                <span className="text-xs text-ink-3">Late penalty waived</span>
-              )}
-              {canSubmit && (
-                <span className="text-xs text-ink-3">
-                  You can change your files and submit again until it is graded.
-                </span>
-              )}
-            </div>
+            <IconCircleCheck size={18} className="text-mint-ink shrink-0" />
+            <Pill hue="mint">Submitted</Pill>
+            <span>{fmt(submission.submittedAt)}</span>
+            {submission.lateHours > 0 && <Pill hue="amber">{submission.lateHours}h late</Pill>}
+            {submission.isLateOverride && (
+              <span className="text-xs text-ink-3">Late penalty waived</span>
+            )}
           </section>
         ) : (
-          <section className="rounded-xl ring-1 ring-line p-4 flex items-center gap-2 text-sm">
-            <span className="font-semibold text-ink-1">Your submission</span>
+          <section className="flex items-center gap-2 text-sm">
             <Pill hue="honey">Not submitted yet</Pill>
           </section>
         )}
