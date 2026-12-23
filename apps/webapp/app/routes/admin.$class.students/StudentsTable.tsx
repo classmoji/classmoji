@@ -139,7 +139,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
   const resendInvite = (student: Student) => {
     notify('ADD_STUDENTS', 'Sending the invite again...');
     fetcher!.submit(
-      { students: [{ email: student.email ?? '', name: student.name ?? '' }] },
+      { students: [{ email: student.email ?? '', name: student.name ?? '' }], resend: true },
       {
         method: 'post',
         action: `/admin/${classSlug}/students/add`,

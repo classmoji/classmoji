@@ -46,13 +46,13 @@ vi.mock('@trigger.dev/sdk', () => ({
 
 const { action } = await import('../action.ts');
 
-const run = (students: Array<{ email: string; name?: string }>) =>
+const run = (students: Array<{ email: string; name?: string }>, extra: { resend?: true } = {}) =>
   (action as unknown as (args: { params: object; request: Request }) => Promise<unknown>)({
     params: { class: 'cs-1' },
     request: new Request('http://localhost/admin/cs-1/students/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ students }),
+      body: JSON.stringify({ students, ...extra }),
     }),
   });
 
@@ -135,6 +135,18 @@ describe('add students action', () => {
     expect(await run([{ email: 'a@x.edu' }, { email: 'b@x.edu' }, { email: 'c@x.edu' }])).toEqual({
       action: 'ADD_STUDENTS',
       success: '3 students invited to the class.',
+    });
+  });
+
+  it('says an invite was sent again, when that is what happened', async () => {
+    mocks.addStudents.mockResolvedValue(result({ invitedNewUsers: 1 }));
+    expect(await run([{ email: 'a@x.edu' }], { resend: true })).toMatchObject({
+      success: 'Invitation sent again.',
+    });
+    // They have an account by now, so they were added.
+    mocks.addStudents.mockResolvedValue(result({ addedExistingUsers: 1 }));
+    expect(await run([{ email: 'a@x.edu' }], { resend: true })).toMatchObject({
+      success: '1 student invited to the class.',
     });
   });
 
