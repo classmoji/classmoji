@@ -60,7 +60,7 @@ vi.mock('~/components/features/grading/GradesReleasedControl', () => ({ default:
 vi.mock('~/components/features/assignments/CourseworkMaterials', () => ({ default: () => null }));
 vi.mock('~/components/ui/display/Emoji', () => ({ default: () => null }));
 vi.mock('~/components/features/media/mediaUploadOptions', () => ({ formatBytes: String }));
-vi.mock('antd', () => ({ Drawer: () => null, Input: {}, Switch: () => null, Tooltip: () => null }));
+vi.mock('antd', () => ({ Input: {}, Select: () => null, Switch: () => null }));
 
 const grading = await import('../route');
 const student = await import('../../student.$class.handins.$id/route');

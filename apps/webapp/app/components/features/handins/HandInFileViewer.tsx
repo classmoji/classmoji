@@ -310,6 +310,36 @@ const Preview = ({
   );
 };
 
+const hrefFor = (classSlug: string, fileId: string) =>
+  `/api/handin-file/${encodeURIComponent(classSlug)}/${fileId}`;
+
+/** Reads a submitted file from the download route, under the cap asked for. */
+const useFileLoad = (classSlug: string, file: ViewableFile | null): Load | null =>
+  useMemo<Load | null>(() => {
+    if (!file) return null;
+    const { sizeBytes, id } = file;
+    return async maxBytes => {
+      // Its stored size decides before anything is fetched.
+      if (sizeBytes > maxBytes) return 'too_large';
+      const response = await fetch(hrefFor(classSlug, id));
+      if (!response.ok) throw new Error(`download failed: ${response.status}`);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return bytes.byteLength > maxBytes ? 'too_large' : bytes;
+    };
+  }, [classSlug, file]);
+
+/** One submitted file shown in the page itself: fills the box it is put in. */
+export const HandInFilePreview = ({
+  classSlug,
+  file,
+}: {
+  classSlug: string;
+  file: ViewableFile;
+}) => {
+  const load = useFileLoad(classSlug, file);
+  return load ? <Preview key={file.id} name={file.filename} load={load} /> : null;
+};
+
 const HandInFileViewer = ({
   classSlug,
   file,
@@ -320,19 +350,8 @@ const HandInFileViewer = ({
   file: ViewableFile | null;
   onClose: () => void;
 }) => {
-  const href = file ? `/api/handin-file/${encodeURIComponent(classSlug)}/${file.id}` : '';
-  const load = useMemo<Load | null>(() => {
-    if (!file) return null;
-    const { sizeBytes } = file;
-    return async maxBytes => {
-      // Its stored size decides before anything is fetched.
-      if (sizeBytes > maxBytes) return 'too_large';
-      const response = await fetch(href);
-      if (!response.ok) throw new Error(`download failed: ${response.status}`);
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      return bytes.byteLength > maxBytes ? 'too_large' : bytes;
-    };
-  }, [file, href]);
+  const href = file ? hrefFor(classSlug, file.id) : '';
+  const load = useFileLoad(classSlug, file);
 
   return (
     <Modal

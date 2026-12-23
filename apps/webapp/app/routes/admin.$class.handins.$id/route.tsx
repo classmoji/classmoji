@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { Link, useFetcher, useSearchParams } from 'react-router';
-import { Drawer, Input, Switch, Tooltip } from 'antd';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFetcher, useNavigate, useSearchParams } from 'react-router';
+import { Input, Select, Switch } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconDownload, IconEye } from '@tabler/icons-react';
+import { IconChevronLeft, IconChevronRight, IconDownload } from '@tabler/icons-react';
+import { Avatar, Button, Panel, Pill, useCallout } from '@classmoji/ui-components';
 
 import { ClassmojiService } from '@classmoji/services';
 import { SUBMISSION_FEEDBACK_MAX_CHARS } from '@classmoji/utils';
@@ -19,11 +20,11 @@ import GradesReleasedControl, {
 } from '~/components/features/grading/GradesReleasedControl';
 import Emoji from '~/components/ui/display/Emoji';
 import { formatBytes } from '~/components/features/media/mediaUploadOptions';
-import HandInFileViewer, {
-  type ViewableFile,
-} from '~/components/features/handins/HandInFileViewer';
+import { HandInFilePreview } from '~/components/features/handins/HandInFileViewer';
+import BreadcrumbTrail from '~/components/ui/links/BreadcrumbTrail';
+import SearchInput from '~/components/ui/inputs/SearchInput';
+import SegmentedControl from '~/components/ui/SegmentedControl';
 import FileTypeIcon from '~/components/features/handins/FileTypeIcon';
-import { previewKind } from '~/components/features/handins/filePreview';
 import type { Route } from './+types/route';
 
 /**
@@ -96,6 +97,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       isPublished: listed.assignment.is_published,
     },
     rows: listed.rows,
+    viewerId: userId,
     selected,
     // Best first, as a picker shows a scale.
     scale: Object.entries(scale)
@@ -254,24 +256,91 @@ export const action = async ({ params, request, url }: Route.ActionArgs) => {
 const fmt = (value: string | Date | null | undefined) =>
   value ? dayjs(value).format('MMM D, h:mm A') : null;
 
-/** A status chip: the shared `.chip` styles (ui-components), in the sentence case of the table. */
-const CHIP = {
-  grey: 'chip chip-upcoming',
-  green: 'chip chip-done normal-case tracking-normal font-medium',
-  amber: 'chip chip-submitted',
-  red: 'chip chip-late normal-case tracking-normal font-medium',
-} as const;
+type Row = Route.ComponentProps['loaderData']['rows'][number];
+type Filter = 'all' | 'ungraded' | 'late' | 'missing';
 
+const FILTERS: Array<{ key: Filter; label: string }> = [
+  { key: 'all', label: 'All' },
+  { key: 'ungraded', label: 'To grade' },
+  { key: 'late', label: 'Late' },
+  { key: 'missing', label: 'Not submitted' },
+];
+
+/** Submitted, not graded, and someone this viewer grades (never their own). */
+const needsGrading = (row: Row) =>
+  !!row.submission && !row.submission.gradeEmoji && !row.submission.withheld && !row.isOwn;
+
+const matches = (row: Row, filter: Filter) =>
+  filter === 'all'
+    ? true
+    : filter === 'ungraded'
+      ? needsGrading(row)
+      : filter === 'late'
+        ? (row.submission?.lateHours ?? 0) > 0
+        : !row.submission;
+
+/** A student's status pill. Missing once their own due date has passed. */
+const StatusPill = ({ row }: { row: Row }) => {
+  const s = row.submission;
+  if (!s) {
+    const pastDue = row.dueAt != null && dayjs().isAfter(dayjs(row.dueAt));
+    return pastDue ? <Pill hue="rose">Missing</Pill> : <Pill hue="neutral">Not submitted</Pill>;
+  }
+  if (s.lateHours > 0) return <Pill hue="amber">{s.lateHours}h late</Pill>;
+  return <Pill hue="mint">Submitted</Pill>;
+};
+
+const Stat = ({ label, value, of }: { label: string; value: number; of?: number }) => (
+  <Panel className="px-4 py-3 flex flex-col gap-0.5">
+    <span className="text-xs font-medium text-ink-3">{label}</span>
+    <span className="text-xl font-bold tabular-nums text-ink-1">
+      {value}
+      {of != null && <span className="text-sm font-medium text-ink-3"> of {of}</span>}
+    </span>
+  </Panel>
+);
+
+const studentName = (row: { student: { name: string | null } }) =>
+  row.student.name ?? 'Unnamed student';
+
+/**
+ * The screen has two states in one route. With no `?s=`: the roster, with
+ * filters and search. With `?s=<submission id>`: the grading workspace for
+ * that student, the work on the left (notes, files shown in the page) and the
+ * assessment on the right (grade, feedback, lateness, comments), with previous
+ * and next along the roster. No drawer and no pop-up.
+ */
 const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
   const { classSlug, rolePrefix, assignment, rows, selected, scale, canGrade, canRelease } =
     loaderData;
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const callout = useCallout();
   const fetcher = useFetcher<ActionResult>();
   const releaseFetcher = useFetcher<ActionResult>();
   const busy = fetcher.state !== 'idle';
   const [feedback, setFeedback] = useState(selected?.feedback ?? '');
-  const [viewing, setViewing] = useState<ViewableFile | null>(null);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [query, setQuery] = useState('');
+  const [fileId, setFileId] = useState<string | null>(null);
   useEffect(() => setFeedback(selected?.feedback ?? ''), [selected?.id, selected?.feedback]);
+  // A new student: back to their first file.
+  useEffect(() => setFileId(null), [selected?.id]);
+
+  // What a write answered, said once.
+  const told = useRef<ActionResult | undefined>(undefined);
+  const answer = fetcher.state === 'idle' ? fetcher.data : undefined;
+  const releaseAnswer = releaseFetcher.state === 'idle' ? releaseFetcher.data : undefined;
+  useEffect(() => {
+    const latest = answer ?? releaseAnswer;
+    if (!latest || told.current === latest) return;
+    told.current = latest;
+    callout.show(
+      latest.ok
+        ? { variant: 'success', title: latest.message, autoDismissMs: 3000 }
+        : { variant: 'error', title: latest.error, autoDismissMs: 8000 }
+    );
+  }, [answer, releaseAnswer, callout]);
 
   const post = (intent: string, body: Record<string, unknown>, which = fetcher) =>
     which.submit(JSON.stringify(body), {
@@ -279,290 +348,481 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
       action: `/${rolePrefix}/${classSlug}/handins/${assignment.id}?/${intent}`,
       encType: 'application/json',
     });
+
+  const feedbackDirty = !!selected && feedback !== (selected.feedback ?? '');
   const open = (id: string | null) => {
+    if (feedbackDirty) {
+      callout.show({
+        variant: 'info',
+        title: 'Save your feedback first',
+        message: 'Your feedback on this submission has changes that are not saved.',
+        autoDismissMs: 5000,
+      });
+      return;
+    }
     const next = new URLSearchParams(searchParams);
     if (id) next.set('s', id);
     else next.delete('s');
     setSearchParams(next, { preventScrollReset: true });
   };
-  const handedIn = rows.filter(r => r.submission).length;
-  const graded = rows.filter(r => r.submission?.gradeEmoji).length;
-  const message = fetcher.data ?? releaseFetcher.data;
 
-  return (
-    <div className="flex flex-col gap-4">
-      <Link
-        to={loaderData.backTo}
-        className="inline-flex items-center gap-1 text-sm text-ink-3 hover:text-ink-1 w-fit"
-      >
-        <IconChevronLeft size={16} /> {loaderData.backLabel}
-      </Link>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold text-ink-1 truncate">{assignment.title}</h1>
-        <div className="flex items-center gap-3 text-sm text-ink-3">
-          <span>
-            {handedIn} submitted · {graded} graded
-            {assignment.studentDeadline ? ` · due ${fmt(assignment.studentDeadline)}` : ''}
-          </span>
-          {canRelease && (
-            <GradesReleasedControl
-              released={assignment.gradesReleased}
-              onChange={({ released, emailStudents }: GradeReleaseChange) =>
-                post(
-                  'release',
-                  { grades_released: released, email_students: emailStudents },
-                  releaseFetcher
-                )
-              }
-            />
-          )}
-        </div>
-      </div>
-      {message && (
-        <div className={`text-sm ${message.ok ? 'text-mint-ink' : 'text-rose-ink'}`} role="status">
-          {message.ok ? message.message : message.error}
-        </div>
-      )}
+  const submitted = rows.filter(r => r.submission);
+  const stats = {
+    submitted: submitted.length,
+    late: submitted.filter(r => (r.submission?.lateHours ?? 0) > 0).length,
+    graded: submitted.filter(r => r.submission?.gradeEmoji).length,
+    ungraded: rows.filter(needsGrading).length,
+  };
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter(
+      row => matches(row, filter) && (!q || studentName(row).toLowerCase().includes(q))
+    );
+  }, [rows, filter, query]);
 
-      <div className="rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
-        {rows.length === 0 ? (
-          <div className="py-12 text-center">
-            <div className="font-medium text-ink-1">No students yet</div>
-            <div className="text-sm text-ink-3">
-              Submissions show here once students join the class.
+  // Previous and next run along the submitted students, in roster order.
+  const at = selected ? submitted.findIndex(r => r.submission?.id === selected.id) : -1;
+  const previous = at > 0 ? submitted[at - 1] : null;
+  const next = at >= 0 && at < submitted.length - 1 ? submitted[at + 1] : null;
+  const nextUngraded =
+    [...submitted.slice(at + 1), ...submitted.slice(0, Math.max(at, 0))].find(needsGrading) ?? null;
+
+  // J and K step along the roster, U jumps to the next one to grade. Not while
+  // typing, and not with a modifier (the browser's own shortcuts).
+  const keys = useRef({ previous, next, nextUngraded, open });
+  keys.current = { previous, next, nextUngraded, open };
+  const grading = Boolean(selected);
+  useEffect(() => {
+    if (!grading) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      const to =
+        event.key === 'j'
+          ? keys.current.next
+          : event.key === 'k'
+            ? keys.current.previous
+            : event.key === 'u'
+              ? keys.current.nextUngraded
+              : null;
+      if (to?.submission) keys.current.open(to.submission.id);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [grading]);
+
+  const listHref = `/${rolePrefix}/${classSlug}/handins/${assignment.id}`;
+  const crumbs = [
+    { key: 'root', label: loaderData.backLabel, to: loaderData.backTo },
+    selected
+      ? { key: 'assignment', label: assignment.title, to: listHref }
+      : { key: 'assignment', label: assignment.title },
+    ...(selected ? [{ key: 'student', label: studentName(selected) }] : []),
+  ];
+
+  const releaseControl = canRelease && (
+    <GradesReleasedControl
+      released={assignment.gradesReleased}
+      onChange={({ released, emailStudents }: GradeReleaseChange) =>
+        post(
+          'release',
+          { grades_released: released, email_students: emailStudents },
+          releaseFetcher
+        )
+      }
+    />
+  );
+
+  // ── The roster ────────────────────────────────────────────────────────────
+  if (!selected) {
+    const first = rows.find(needsGrading);
+    return (
+      <div className="flex flex-col">
+        <BreadcrumbTrail
+          onBack={() => navigate(loaderData.backTo)}
+          backLabel={`Back to ${loaderData.backLabel.toLowerCase()}`}
+          items={crumbs}
+        />
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold text-ink-1 truncate">{assignment.title}</h1>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-3">
+              <Pill hue="teal">File upload</Pill>
+              {!assignment.isPublished && <Pill hue="neutral">Draft</Pill>}
+              {assignment.studentDeadline && <span>Due {fmt(assignment.studentDeadline)}</span>}
             </div>
           </div>
-        ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-ink-3 border-b border-line">
-                <th className="py-2 pr-4 font-medium">Student</th>
-                <th className="py-2 pr-4 font-medium">Status</th>
-                <th className="py-2 pr-4 font-medium hidden sm:table-cell">Submitted</th>
-                <th className="py-2 pr-4 font-medium">Grade</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(row => {
-                const s = row.submission;
-                // Missing once this student's own due date (the deadline plus
-                // the hours they bought) has passed, as their grade counts it.
-                const pastDue = row.dueAt != null && dayjs().isAfter(dayjs(row.dueAt));
-                const status = !s ? (
-                  pastDue ? (
-                    <span className={CHIP.red}>Missing</span>
-                  ) : (
-                    <span className={CHIP.grey}>Not submitted</span>
-                  )
-                ) : s.lateHours > 0 ? (
-                  <span className={CHIP.amber}>{s.lateHours}h late</span>
-                ) : s.isLateOverride ? (
-                  <span className={CHIP.grey}>Late waived</span>
-                ) : (
-                  <span className={CHIP.green}>Submitted</span>
-                );
-                return (
-                  <tr
-                    key={row.student.id}
-                    className={`border-b border-line last:border-b-0 ${s ? 'cursor-pointer hover:bg-panel-hover' : ''}`}
-                    onClick={s ? () => open(s.id) : undefined}
-                  >
-                    <td className="py-2.5 pr-4 text-ink-1">
-                      {row.student.name ?? 'Unnamed student'}
-                      {row.isOwn && <span className="ml-2 text-xs text-ink-3">(you)</span>}
-                    </td>
-                    <td className="py-2.5 pr-4">{status}</td>
-                    <td className="py-2.5 pr-4 text-ink-3 hidden sm:table-cell">
-                      {s
-                        ? `${fmt(s.submittedAt)}${s.fileCount ? ` · ${s.fileCount} file${s.fileCount === 1 ? '' : 's'}` : ''}`
-                        : '–'}
-                    </td>
-                    <td className="py-2.5 pr-4">
-                      {s?.gradeEmoji ? (
-                        <Emoji emoji={s.gradeEmoji} fontSize={18} />
-                      ) : s ? (
-                        <span className="text-ink-3">{s.withheld ? 'Hidden' : 'To grade'}</span>
-                      ) : (
-                        <span className="text-ink-4">–</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {releaseControl}
+            <Button
+              variant="primary"
+              disabled={!first?.submission}
+              onClick={() => first?.submission && open(first.submission.id)}
+            >
+              {stats.ungraded > 0 ? `Grade ${stats.ungraded} to grade` : 'Nothing to grade'}
+            </Button>
+          </div>
+        </div>
 
-      <Drawer
-        open={Boolean(selected)}
-        onClose={() => open(null)}
-        placement="right"
-        size="min(100vw, 640px)"
-        title={selected ? (selected.student.name ?? 'Submission') : ''}
-      >
-        {selected && (
-          <div className="flex flex-col gap-5">
-            <div className="text-sm text-ink-3">
-              Submitted {fmt(selected.submittedAt)}
-              {selected.submitCount > 1 ? ` (${selected.submitCount} times)` : ''}
-              {selected.lateHours > 0 ? ` · ${selected.lateHours}h late` : ''}
-            </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+          <Stat label="Submitted" value={stats.submitted} of={rows.length} />
+          <Stat label="Late" value={stats.late} />
+          <Stat label="Graded" value={stats.graded} of={stats.submitted} />
+          <Stat label="To grade" value={stats.ungraded} />
+        </div>
 
-            <section>
-              <h2 className="text-sm font-semibold text-ink-1 mb-2">Text</h2>
-              {selected.body ? (
-                <div className="whitespace-pre-wrap break-words rounded-lg ring-1 ring-line p-3 text-sm text-ink-1">
-                  {selected.body}
-                </div>
-              ) : (
-                <div className="text-sm text-ink-3">No text.</div>
-              )}
-            </section>
+        <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
+          <SegmentedControl
+            items={FILTERS.map(f => ({
+              key: f.key,
+              label: f.label,
+              count: rows.filter(row => matches(row, f.key)).length,
+            }))}
+            activeKey={filter}
+            onChange={setFilter}
+            ariaLabel="Filter submissions"
+          />
+          <SearchInput
+            query={query}
+            setQuery={setQuery}
+            placeholder="Search students"
+            className=""
+            width="18rem"
+          />
+        </div>
 
-            <section>
-              <h2 className="text-sm font-semibold text-ink-1 mb-2">Files</h2>
-              {selected.files.length === 0 ? (
-                <div className="text-sm text-ink-3">No files.</div>
-              ) : (
-                <ul className="flex flex-col gap-2">
-                  {selected.files.map(f => (
-                    <li
-                      key={f.id}
-                      className="flex items-center gap-3 rounded-lg ring-1 ring-line px-3 py-2 text-sm"
-                    >
-                      <FileTypeIcon name={f.filename} />
-                      <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
-                        {f.filename}
-                      </span>
-                      <span className="text-xs text-ink-3 shrink-0">
-                        {formatBytes(f.sizeBytes)}
-                      </span>
-                      {previewKind(f.filename) !== 'none' && (
-                        <button
-                          type="button"
-                          className="inline-flex shrink-0 items-center gap-1 text-ink-2 hover:text-ink-1"
-                          onClick={() => setViewing(f)}
-                        >
-                          <IconEye size={16} /> View
-                        </button>
-                      )}
-                      <a
-                        href={`/api/handin-file/${classSlug}/${f.id}`}
-                        className="shrink-0 text-ink-3 hover:text-ink-1"
-                        aria-label={`Download ${f.filename}`}
-                      >
-                        <IconDownload size={16} />
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-
-            {selected.isOwn ? (
+        <Panel className="p-2 sm:p-3 min-h-[calc(100vh-24rem)]">
+          {rows.length === 0 ? (
+            <div className="py-12 text-center">
+              <div className="font-medium text-ink-3">No students yet</div>
               <div className="text-sm text-ink-3">
-                This is your own submission: someone else grades it.
+                Submissions show here once students join the class.
               </div>
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="py-12 text-center">
+              <div className="font-medium text-ink-3">No students match</div>
+              <div className="text-sm text-ink-3">Try another filter or search.</div>
+            </div>
+          ) : (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-ink-3">
+                  <th className="px-3 py-2 font-medium">Student</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="px-3 py-2 font-medium hidden sm:table-cell">Submitted</th>
+                  <th className="px-3 py-2 font-medium hidden md:table-cell">Files</th>
+                  <th className="px-3 py-2 font-medium">Grade</th>
+                  <th className="px-3 py-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map(row => {
+                  const s = row.submission;
+                  return (
+                    <tr
+                      key={row.student.id}
+                      className={`border-t border-line ${s ? 'cursor-pointer hover:bg-panel-hover' : ''}`}
+                      onClick={s ? () => open(s.id) : undefined}
+                    >
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar
+                            image={row.student.image}
+                            name={row.student.name}
+                            seed={row.student.id}
+                            size={28}
+                          />
+                          <span className="truncate font-medium text-ink-1">
+                            {studentName(row)}
+                          </span>
+                          {row.isOwn && <span className="text-xs text-ink-3">(you)</span>}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <StatusPill row={row} />
+                      </td>
+                      <td className="px-3 py-2.5 text-ink-2 hidden sm:table-cell">
+                        {s ? fmt(s.submittedAt) : <span className="text-ink-4">–</span>}
+                      </td>
+                      <td className="px-3 py-2.5 text-ink-2 hidden md:table-cell">
+                        {s ? s.fileCount : <span className="text-ink-4">–</span>}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {s?.gradeEmoji ? (
+                          <Emoji emoji={s.gradeEmoji} fontSize={18} />
+                        ) : s ? (
+                          <span className="text-ink-3">{s.withheld ? 'Hidden' : 'To grade'}</span>
+                        ) : (
+                          <span className="text-ink-4">–</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right">
+                        {s && (
+                          <button
+                            type="button"
+                            className="inline-flex items-center gap-0.5 text-ink-2 hover:text-ink-1"
+                            onClick={event => {
+                              event.stopPropagation();
+                              open(s.id);
+                            }}
+                          >
+                            {s.gradeEmoji || row.isOwn ? 'Open' : 'Grade'}
+                            <IconChevronRight size={15} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </Panel>
+      </div>
+    );
+  }
+
+  // ── The grading workspace ─────────────────────────────────────────────────
+  const file = selected.files.find(f => f.id === fileId) ?? selected.files[0] ?? null;
+  const selectedRow = submitted[at] ?? null;
+
+  return (
+    <div className="flex flex-col">
+      <BreadcrumbTrail
+        onBack={() => open(null)}
+        backLabel="Back to all submissions"
+        items={crumbs}
+      />
+
+      <Panel className="px-3 py-2.5 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!previous?.submission}
+            onClick={() => previous?.submission && open(previous.submission.id)}
+            aria-label="Previous student"
+            title="Previous student (K)"
+          >
+            <IconChevronLeft size={16} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!next?.submission}
+            onClick={() => next?.submission && open(next.submission.id)}
+            aria-label="Next student"
+            title="Next student (J)"
+          >
+            <IconChevronRight size={16} />
+          </button>
+        </div>
+        <Select
+          aria-label="Student"
+          value={selected.id}
+          onChange={open}
+          showSearch
+          optionFilterProp="label"
+          style={{ minWidth: '14rem' }}
+          options={submitted.map(row => ({
+            value: row.submission?.id ?? '',
+            label: `${studentName(row)}${row.submission?.gradeEmoji ? '' : needsGrading(row) ? ' · to grade' : ''}`,
+          }))}
+        />
+        <span className="text-sm text-ink-3 tabular-nums">
+          {at + 1} of {submitted.length}
+        </span>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
+          {selectedRow && <StatusPill row={selectedRow} />}
+          <span>{fmt(selected.submittedAt)}</span>
+          {selected.submitCount > 1 && (
+            <span className="text-ink-3">submitted {selected.submitCount} times</span>
+          )}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {releaseControl}
+          <Button
+            disabled={!nextUngraded?.submission}
+            onClick={() => nextUngraded?.submission && open(nextUngraded.submission.id)}
+            title="Next to grade (U)"
+          >
+            Next to grade
+          </Button>
+        </div>
+      </Panel>
+
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem] items-start">
+        {/* The work */}
+        <Panel className="p-4 flex flex-col gap-4 min-w-0">
+          {selected.body && (
+            <section>
+              <h2 className="text-sm font-semibold text-ink-1 mb-1.5">Notes from the student</h2>
+              <div className="whitespace-pre-wrap break-words text-sm text-ink-1">
+                {selected.body}
+              </div>
+            </section>
+          )}
+          <section className="flex flex-col gap-2 min-w-0">
+            <h2 className="text-sm font-semibold text-ink-1">
+              Files{selected.files.length > 0 ? ` (${selected.files.length})` : ''}
+            </h2>
+            {selected.files.length === 0 ? (
+              <div className="text-sm text-ink-3">No files in this submission.</div>
             ) : (
               <>
-                <section>
-                  <h2 className="text-sm font-semibold text-ink-1 mb-2">Grade</h2>
-                  {scale.length === 0 ? (
-                    <div className="text-sm text-ink-3">
-                      This classroom has no grading scale yet. Set one in Settings.
+                <div className="flex flex-wrap gap-2" role="tablist" aria-label="Submitted files">
+                  {selected.files.map(f => {
+                    const active = f.id === file?.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setFileId(f.id)}
+                        className={`inline-flex max-w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm ring-1 ${
+                          active
+                            ? 'ring-accent text-ink-0 font-medium'
+                            : 'ring-line text-ink-2 hover:text-ink-1 hover:ring-line-strong'
+                        }`}
+                      >
+                        <FileTypeIcon name={f.filename} size={16} />
+                        <span className="truncate">{f.filename}</span>
+                        <span className="text-xs text-ink-3 shrink-0">
+                          {formatBytes(f.sizeBytes)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {file && (
+                  <div className="rounded-lg ring-1 ring-line overflow-hidden">
+                    <div className="flex items-center gap-3 border-b border-line px-3 py-2 text-sm">
+                      <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
+                        {file.filename}
+                      </span>
+                      <a
+                        href={`/api/handin-file/${classSlug}/${file.id}`}
+                        className="inline-flex shrink-0 items-center gap-1 text-ink-2 hover:text-ink-1"
+                      >
+                        <IconDownload size={15} /> Download
+                      </a>
                     </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {scale.map(emoji => {
-                        const isSelected = selected.gradeEmoji === emoji;
-                        return (
-                          <button
-                            key={emoji}
-                            type="button"
-                            disabled={!canGrade || busy}
-                            aria-pressed={isSelected}
-                            onClick={() =>
-                              post('grade', {
-                                submissionId: selected.id,
-                                emoji: isSelected ? null : emoji,
-                              })
-                            }
-                            className={`px-2 py-1 rounded-md ring-1 disabled:cursor-not-allowed disabled:opacity-50 ${
-                              isSelected
-                                ? 'ring-amber-bord bg-amber-bg'
-                                : 'ring-transparent hover:bg-panel-hover'
-                            }`}
-                          >
-                            <Emoji emoji={emoji} />
-                          </button>
-                        );
-                      })}
+                    <div className="h-[70vh] overflow-auto">
+                      <HandInFilePreview classSlug={classSlug} file={file} />
                     </div>
-                  )}
-                  {selected.gradedBy && (
-                    <div className="mt-1 text-xs text-ink-3">
-                      By {selected.gradedBy.name ?? 'a grader'} · {fmt(selected.gradedAt)}
-                    </div>
-                  )}
-                </section>
-
-                <section>
-                  <h2 className="text-sm font-semibold text-ink-1 mb-2">Feedback</h2>
-                  <Input.TextArea
-                    rows={5}
-                    value={feedback}
-                    maxLength={SUBMISSION_FEEDBACK_MAX_CHARS}
-                    disabled={!canGrade}
-                    onChange={e => setFeedback(e.target.value)}
-                    placeholder="Students read this once grades are released."
-                  />
-                  <div className="mt-2 flex items-center justify-between">
-                    <span className="text-xs text-ink-3">
-                      {selected.feedbackBy
-                        ? `Last edited by ${selected.feedbackBy.name ?? 'a grader'} · ${fmt(selected.feedbackAt)}`
-                        : ''}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={!canGrade || busy || feedback === (selected.feedback ?? '')}
-                      onClick={() =>
-                        post('feedback', {
-                          submissionId: selected.id,
-                          feedback,
-                        })
-                      }
-                    >
-                      Save feedback
-                    </button>
                   </div>
-                </section>
-
-                {assignment.studentDeadline && (
-                  <section className="flex items-center gap-2 text-sm text-ink-2">
-                    <Tooltip title="A waived submission loses no points for lateness.">
-                      <Switch
-                        size="small"
-                        checked={selected.isLateOverride}
-                        disabled={!canGrade || busy}
-                        onChange={value =>
-                          post('lateOverride', {
-                            submissionId: selected.id,
-                            value,
-                          })
-                        }
-                      />
-                    </Tooltip>
-                    Waive the late penalty
-                  </section>
                 )}
               </>
             )}
-          </div>
-        )}
-      </Drawer>
-      <HandInFileViewer classSlug={classSlug} file={viewing} onClose={() => setViewing(null)} />
+          </section>
+        </Panel>
+
+        {/* The assessment */}
+        <div className="flex flex-col gap-3 min-w-0">
+          {selected.isOwn ? (
+            <Panel className="p-4 text-sm text-ink-3">
+              This is your own submission: someone else grades it.
+            </Panel>
+          ) : (
+            <>
+              <Panel className="p-4">
+                <h2 className="text-sm font-semibold text-ink-1 mb-2">Grade</h2>
+                {scale.length === 0 ? (
+                  <div className="text-sm text-ink-3">
+                    This classroom has no grading scale yet. Set one in Settings.
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {scale.map(emoji => {
+                      const isSelected = selected.gradeEmoji === emoji;
+                      return (
+                        <button
+                          key={emoji}
+                          type="button"
+                          disabled={!canGrade || busy}
+                          aria-pressed={isSelected}
+                          onClick={() =>
+                            post('grade', {
+                              submissionId: selected.id,
+                              emoji: isSelected ? null : emoji,
+                            })
+                          }
+                          className={`px-2 py-1 rounded-md ring-1 disabled:cursor-not-allowed disabled:opacity-50 ${
+                            isSelected
+                              ? 'ring-amber-bord bg-amber-bg'
+                              : 'ring-line hover:bg-panel-hover'
+                          }`}
+                        >
+                          <Emoji emoji={emoji} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="mt-2 text-xs text-ink-3">
+                  {selected.gradedBy
+                    ? `By ${selected.gradedBy.name ?? 'a grader'} · ${fmt(selected.gradedAt)}`
+                    : 'Not graded yet'}
+                  {!assignment.gradesReleased && ' · students see it once grades are released'}
+                </div>
+              </Panel>
+
+              <Panel className="p-4">
+                <h2 className="text-sm font-semibold text-ink-1 mb-2">Feedback</h2>
+                <Input.TextArea
+                  rows={5}
+                  value={feedback}
+                  maxLength={SUBMISSION_FEEDBACK_MAX_CHARS}
+                  disabled={!canGrade}
+                  onChange={e => setFeedback(e.target.value)}
+                  placeholder="Students read this once grades are released."
+                />
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="text-xs text-ink-3">
+                    {selected.feedbackBy
+                      ? `Last edited by ${selected.feedbackBy.name ?? 'a grader'} · ${fmt(selected.feedbackAt)}`
+                      : ''}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-primary shrink-0"
+                    disabled={!canGrade || busy || !feedbackDirty}
+                    onClick={() => post('feedback', { submissionId: selected.id, feedback })}
+                  >
+                    Save feedback
+                  </button>
+                </div>
+              </Panel>
+
+              {assignment.studentDeadline && (
+                <Panel className="p-4 flex flex-col gap-2 text-sm text-ink-2">
+                  <h2 className="text-sm font-semibold text-ink-1">Lateness</h2>
+                  <span>
+                    {selected.lateHours > 0
+                      ? `Submitted ${selected.lateHours}h after the due date.`
+                      : selected.isLateOverride
+                        ? 'The late penalty is waived.'
+                        : 'Submitted on time.'}
+                  </span>
+                  <label className="flex items-center gap-2">
+                    <Switch
+                      size="small"
+                      checked={selected.isLateOverride}
+                      disabled={!canGrade || busy}
+                      onChange={value => post('lateOverride', { submissionId: selected.id, value })}
+                    />
+                    Waive the late penalty
+                  </label>
+                </Panel>
+              )}
+            </>
+          )}
+          {/* COMMENTS_SLOT */}
+        </div>
+      </div>
     </div>
   );
 };
