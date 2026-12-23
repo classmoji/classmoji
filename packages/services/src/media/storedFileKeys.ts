@@ -28,3 +28,14 @@ export function handInObjectKey(classroomId: string, submissionId: string, fileI
   if (!isUuid(fileId)) throw new TypeError(`hand-in: not a file id (got ${fileId})`);
   return `${handInPrefix(classroomId)}${submissionId}/${fileId}`;
 }
+
+/**
+ * Where a file a student is still uploading is put, before it is handed in:
+ * `h/{classroomId}/u/{uploadId}` (`assignment_submission_uploads`). Under the
+ * classroom's hand-in prefix, so the classroom purge takes it too; `u` is no
+ * submission id, so it never meets a handed-in file's key.
+ */
+export function handInUploadKey(classroomId: string, uploadId: string): string {
+  if (!isUuid(uploadId)) throw new TypeError(`hand-in: not an upload id (got ${uploadId})`);
+  return `${handInPrefix(classroomId)}u/${uploadId}`;
+}

@@ -6,7 +6,10 @@
  *     another assignment of the classroom is not graded from this page;
  *   - the student page freezes a graded hand-in without saying it is graded
  *     before release, and sends a pending student who needs no git account to
- *     their classes page to accept (a git classroom keeps its own copy).
+ *     their classes page to accept (a git classroom keeps its own copy);
+ *   - the student's submission names uploads by id for the session user, and
+ *     the upload route starts one for the session user only, never while
+ *     viewing as the student, answering each refusal with its own status.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   findOwn: vi.fn(),
   isAcceptedStudent: vi.fn(),
   handInFilesAvailable: vi.fn(() => true),
+  submitOwn: vi.fn(),
+  startUpload: vi.fn(),
 }));
 
 vi.mock('@classmoji/services', () => ({
@@ -31,6 +36,8 @@ vi.mock('@classmoji/services', () => ({
       findOwn: mocks.findOwn,
       isAcceptedStudent: mocks.isAcceptedStudent,
       handInFilesAvailable: mocks.handInFilesAvailable,
+      submitOwn: mocks.submitOwn,
+      startUpload: mocks.startUpload,
     },
     studentCoursework: { linkedMaterials: async () => new Map() },
   },
@@ -57,6 +64,7 @@ vi.mock('antd', () => ({ Drawer: () => null, Input: {}, Switch: () => null, Tool
 
 const grading = await import('../route');
 const student = await import('../../student.$class.handins.$id/route');
+const uploadRoute = await import('../../api.handin-upload.$class.$assignmentId/route');
 
 const CLASSROOM = { id: 'class-x', slug: 'intro', status: 'ACTIVE' };
 
@@ -169,7 +177,7 @@ describe("the student's hand-in page", () => {
 
     expect(data.canSubmit).toBe(false);
     expect(data.whyNot).toBe(
-      'This hand-in can no longer change. Ask your instructor if you need to update it.'
+      'This submission can no longer change. Ask your instructor if you need to update it.'
     );
     expect(data.whyNot).not.toMatch(/grade/i);
   });
@@ -178,7 +186,7 @@ describe("the student's hand-in page", () => {
     const data = await load(true, false);
 
     expect(data.canSubmit).toBe(false);
-    expect(data.whyNot).toBe('Accept your invitation on your classes page to hand in work.');
+    expect(data.whyNot).toBe('Accept your invitation on your classes page to submit work.');
     expect(data.acceptLink).toBe('/select-organization');
   });
 
@@ -191,7 +199,167 @@ describe("the student's hand-in page", () => {
   it('keeps the class invitation copy where students use git', async () => {
     const data = await load(false, false);
 
-    expect(data.whyNot).toBe('Accept your class invitation to hand in work.');
+    expect(data.whyNot).toBe('Accept your class invitation to submit work.');
     expect(data.acceptLink).toBeNull();
+  });
+
+  const asStudent = (impersonatedBy: string | null = null) =>
+    mocks.requireStudentAccess.mockResolvedValue({
+      userId: 'stu-1',
+      classroom: { ...CLASSROOM, students_use_git: false },
+      membership: { role: 'STUDENT' },
+      impersonatedBy,
+    });
+
+  it('submits the uploads named, for the session user', async () => {
+    asStudent();
+    mocks.submitOwn.mockResolvedValue({ ok: true, lateHours: 0 });
+    const form = new FormData();
+    form.set('body', 'notes');
+    form.append('keep', 'file-1');
+    form.append('upload', 'up-1');
+    form.append('upload', 'up-2');
+    // A student id in the body is not read.
+    form.set('studentId', 'someone-else');
+
+    const out = await student.action({
+      request: new Request('http://localhost/student/intro/handins/a-1', {
+        method: 'POST',
+        body: form,
+      }),
+      params: { class: 'intro', id: 'a-1' },
+      url: new URL('http://localhost/student/intro/handins/a-1'),
+      context: {},
+    } as never);
+
+    expect(out).toEqual({ ok: true, message: 'Submitted' });
+    expect(mocks.submitOwn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        classroomId: 'class-x',
+        assignmentId: 'a-1',
+        studentId: 'stu-1',
+        body: 'notes',
+        keepFileIds: ['file-1'],
+        uploadIds: ['up-1', 'up-2'],
+      })
+    );
+  });
+
+  it('answers an upload that did not finish as a conflict', async () => {
+    asStudent();
+    mocks.submitOwn.mockResolvedValue({ ok: false, reason: 'upload_missing' });
+    const form = new FormData();
+    form.append('upload', 'up-1');
+
+    const res = (await student.action({
+      request: new Request('http://localhost/student/intro/handins/a-1', {
+        method: 'POST',
+        body: form,
+      }),
+      params: { class: 'intro', id: 'a-1' },
+      url: new URL('http://localhost/student/intro/handins/a-1'),
+      context: {},
+    } as never)) as Response;
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ ok: false, error: expect.stringMatching(/upload/i) });
+  });
+});
+
+describe('starting an upload', () => {
+  const start = (body: unknown, method = 'POST') =>
+    uploadRoute.action({
+      request: new Request('http://localhost/api/handin-upload/intro/a-1', {
+        method,
+        ...(method === 'POST'
+          ? {
+              body: typeof body === 'string' ? body : JSON.stringify(body),
+              headers: { 'content-type': 'application/json' },
+            }
+          : {}),
+      }),
+      params: { class: 'intro', assignmentId: 'a-1' },
+      url: new URL('http://localhost/api/handin-upload/intro/a-1'),
+      context: {},
+    } as never) as Promise<Response>;
+  const asStudent = (impersonatedBy: string | null = null) =>
+    mocks.requireStudentAccess.mockResolvedValue({
+      userId: 'stu-1',
+      classroom: { ...CLASSROOM, students_use_git: false },
+      membership: { role: 'STUDENT' },
+      impersonatedBy,
+    });
+
+  it('reserves the file for the session user and answers where to put it', async () => {
+    asStudent();
+    mocks.startUpload.mockResolvedValue({
+      ok: true,
+      uploadId: 'up-1',
+      uploadUrl: 'https://bucket.example/signed',
+      expiresAt: new Date(),
+    });
+
+    const res = await start({
+      filename: 'project.zip',
+      contentType: 'application/zip',
+      sizeBytes: 1234,
+      studentId: 'someone-else',
+      classroomId: 'class-y',
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true,
+      uploadId: 'up-1',
+      uploadUrl: 'https://bucket.example/signed',
+    });
+    expect(mocks.startUpload).toHaveBeenCalledWith({
+      classroomId: 'class-x',
+      assignmentId: 'a-1',
+      studentId: 'stu-1',
+      filename: 'project.zip',
+      contentType: 'application/zip',
+      sizeBytes: 1234,
+    });
+  });
+
+  it('starts nothing while viewing as the student, or for another method', async () => {
+    asStudent('admin-1');
+    expect((await start({ filename: 'a', sizeBytes: 1 })).status).toBe(403);
+    asStudent();
+    expect((await start(null, 'DELETE')).status).toBe(405);
+    expect((await start('not json')).status).toBe(400);
+    expect(mocks.startUpload).not.toHaveBeenCalled();
+  });
+
+  it('hands a size that is not a number to the service as no size', async () => {
+    asStudent();
+    mocks.startUpload.mockResolvedValue({ ok: false, reason: 'file_too_large' });
+
+    const res = await start({ filename: 'a.txt', sizeBytes: '12' });
+
+    expect(res.status).toBe(400);
+    expect(mocks.startUpload.mock.calls[0]![0].sizeBytes).toBeNaN();
+  });
+
+  it.each([
+    ['not_found', 404],
+    ['not_student', 400],
+    ['graded', 409],
+    ['classroom_full', 413],
+    ['too_many_uploads', 429],
+    ['storage_not_configured', 503],
+  ])('answers %s with %i and a sentence', async (reason, status) => {
+    asStudent();
+    mocks.startUpload.mockResolvedValue({ ok: false, reason });
+
+    const res = await start({ filename: 'a.txt', sizeBytes: 5 });
+
+    expect(res.status).toBe(status);
+    const body = (await res.json()) as { ok: boolean; error: string };
+    expect(body.ok).toBe(false);
+    expect(body.error.length).toBeGreaterThan(10);
+    // A graded submission is not called graded before release.
+    expect(body.error).not.toMatch(/grade/i);
   });
 });

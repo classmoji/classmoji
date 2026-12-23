@@ -8,8 +8,17 @@
  * deployment with no bucket takes text-only hand-ins and refuses files
  * (`storage_not_configured`).
  *
+ * The bytes never pass through this server. `startUpload` reserves a file
+ * (`assignment_submission_uploads`, counted toward the classroom's cap) and
+ * answers a signed URL the browser puts it to (`h/{classroom}/u/{upload}`);
+ * `submitOwn` then copies each uploaded object to the hand-in's own key and
+ * names it in a file row. The copy is what is handed in: the signed URL can
+ * write its key again until it expires, and never the copy.
+ *
  * The one rule source for every surface (the web today; the MCP to come):
  *
+ *   - `startUpload`: a student reserves one file to upload, under the same
+ *     rules as handing in. Writes no audit row: nothing is handed in yet.
  *   - `submitOwn`: a student hands in or replaces their own work. Only on an
  *     assignment of their classroom that is open to students, only with an
  *     accepted STUDENT membership, and not once it is graded (a graded
@@ -43,12 +52,14 @@ import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
 import { reportError } from '@classmoji/utils/error-report';
 import { isMediaConfigured } from '../media/mediaConfig.ts';
-import { handInObjectKey } from '../media/storedFileKeys.ts';
+import { handInObjectKey, handInUploadKey } from '../media/storedFileKeys.ts';
 import { normalizeDownloadFilename } from '@classmoji/content-signing';
 import {
   HANDIN_CLASSROOM_MAX_BYTES,
   HANDIN_FILE_MAX_BYTES,
   HANDIN_MAX_FILES,
+  HANDIN_PENDING_UPLOADS_MAX,
+  HANDIN_SUBMISSION_MAX_BYTES,
   HANDIN_TEXT_MAX_CHARS,
   SUBMISSION_FEEDBACK_MAX_CHARS,
   effectiveDeadline,
@@ -111,17 +122,24 @@ const unnamedHandInKeys = async (keys: readonly string[]): Promise<string[]> => 
   }
 };
 
-/** The object keys of every file handed in on these assignments (read before they are deleted). */
+/** The object keys of every file handed in, or being uploaded, on these assignments (read before they are deleted). */
 export const handInObjectKeysForAssignments = async (
   assignmentIds: readonly string[]
 ): Promise<string[]> => {
   const ids = assignmentIds.filter(isId);
   if (ids.length === 0) return [];
-  const rows = await getPrisma().assignmentSubmissionFile.findMany({
-    where: { submission: { assignment_id: { in: ids } } },
-    select: { storage_key: true },
-  });
-  return rows.map(row => row.storage_key);
+  const [files, uploads] = await Promise.all([
+    getPrisma().assignmentSubmissionFile.findMany({
+      where: { submission: { assignment_id: { in: ids } } },
+      select: { storage_key: true },
+    }),
+    // Files still being uploaded: their rows go with the assignment too.
+    getPrisma().assignmentSubmissionUpload.findMany({
+      where: { assignment_id: { in: ids } },
+      select: { storage_key: true },
+    }),
+  ]);
+  return [...files, ...uploads].map(row => row.storage_key);
 };
 
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -200,7 +218,7 @@ const extensionHoursFor = async (classroomId: string, studentId: string, assignm
   return Math.max(0, byStudent.get(studentId)?.get(assignmentId) ?? 0);
 };
 
-// ─── Student: hand in ──────────────────────────────────────────────────────
+// ─── Student: who may hand in ──────────────────────────────────────────────
 
 /** Whether the user holds an accepted STUDENT membership in the classroom (who may hand in). */
 export const isAcceptedStudent = async (classroomId: string, userId: string): Promise<boolean> =>
@@ -215,15 +233,9 @@ export const isAcceptedStudent = async (classroomId: string, userId: string): Pr
     },
   })) > 0;
 
-/** A new file the caller read from the request. */
-export interface NewHandInFile {
-  filename: string;
-  contentType: string;
-  bytes: Uint8Array;
-}
-
 /**
- * Why a hand-in was refused, for each surface to word itself:
+ * Why a hand-in, or the start of an upload for one, was refused, for each
+ * surface to word itself:
  *   - `not_found`: no hand-in assignment of this classroom open to students
  *     with this id (another classroom's id answers the same);
  *   - `not_student`: the caller has no accepted STUDENT membership here;
@@ -232,8 +244,14 @@ export interface NewHandInFile {
  *   - `too_long`: the text is over `HANDIN_TEXT_MAX_CHARS`;
  *   - `too_many_files`: over `HANDIN_MAX_FILES`, kept and new together;
  *   - `file_too_large`: a file over `HANDIN_FILE_MAX_BYTES`, or empty;
- *   - `classroom_full`: the classroom's hand-in files would pass
- *     `HANDIN_CLASSROOM_MAX_BYTES`;
+ *   - `submission_too_large`: the files, kept and new together, are over
+ *     `HANDIN_SUBMISSION_MAX_BYTES`;
+ *   - `classroom_full`: the classroom's hand-in files, with the uploads under
+ *     way, would pass `HANDIN_CLASSROOM_MAX_BYTES`;
+ *   - `too_many_uploads`: the student has `HANDIN_PENDING_UPLOADS_MAX`
+ *     uploads under way on this assignment;
+ *   - `upload_missing`: an upload named is not this student's on this
+ *     assignment, was swept, or its bytes are not all in the bucket;
  *   - `storage_not_configured`: files, on a deployment with no media bucket
  *     (`FILE_UPLOADS_UNAVAILABLE_MESSAGE`); text alone is still taken.
  */
@@ -245,8 +263,169 @@ export type HandInRefusal =
   | 'too_long'
   | 'too_many_files'
   | 'file_too_large'
+  | 'submission_too_large'
   | 'classroom_full'
+  | 'too_many_uploads'
+  | 'upload_missing'
   | 'storage_not_configured';
+
+// ─── Student: upload a file ────────────────────────────────────────────────
+
+/** How long the signed URL of an upload may be written to. */
+export const HANDIN_UPLOAD_URL_TTL_SECONDS = 15 * 60;
+
+/**
+ * How long an upload that was never handed in keeps its row (and its share of
+ * the classroom's cap): well past its URL's life, so no write can follow the
+ * sweep that deletes its object.
+ */
+const HANDIN_UPLOAD_ROW_TTL_MS = 60 * 60 * 1000;
+
+/** The lock every reservation of one classroom's hand-in storage takes. */
+const lockClassroomHandInStorage = (tx: Prisma.TransactionClient, classroomId: string) =>
+  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`handin-storage:${classroomId}`}, 0))`;
+
+/**
+ * Delete the uploads of `classroomId` nobody handed in within
+ * `HANDIN_UPLOAD_ROW_TTL_MS`, objects first (their URLs are long dead). Best
+ * effort: a failure is reported and the next start tries again.
+ */
+const sweepStaleUploads = async (classroomId: string, now: Date): Promise<void> => {
+  try {
+    const stale = await getPrisma().assignmentSubmissionUpload.findMany({
+      where: {
+        classroom_id: classroomId,
+        created_at: { lt: new Date(now.getTime() - HANDIN_UPLOAD_ROW_TTL_MS) },
+      },
+      select: { id: true, storage_key: true },
+      take: 100,
+    });
+    if (stale.length === 0) return;
+    await deleteHandInObjects(stale.map(row => row.storage_key));
+    await getPrisma().assignmentSubmissionUpload.deleteMany({
+      where: { id: { in: stale.map(row => row.id) } },
+    });
+  } catch (error) {
+    reportError(error, { surface: 'handin.sweep-uploads' });
+  }
+};
+
+export type StartUploadOutcome =
+  | {
+      ok: true;
+      uploadId: string;
+      /** Where the browser PUTs the file: exactly `sizeBytes`, until `expiresAt`. */
+      uploadUrl: string;
+      expiresAt: Date;
+    }
+  | { ok: false; reason: HandInRefusal };
+
+/**
+ * Reserve one file the caller is about to upload for their hand-in on a
+ * hand-in assignment of `classroomId`, and sign the URL its bytes go to. The
+ * same people as `submitOwn` (an assignment open to students, an accepted
+ * STUDENT membership, a hand-in not graded yet).
+ *
+ * The reservation counts toward the classroom's cap from here on, under one
+ * lock per classroom, so two students starting at once cannot pass it
+ * together. Nothing is handed in until `submitOwn` names the upload.
+ */
+export const startUpload = async ({
+  classroomId,
+  assignmentId,
+  studentId,
+  filename,
+  contentType,
+  sizeBytes,
+  now = new Date(),
+}: {
+  classroomId: string;
+  assignmentId: string;
+  /** The session user: never an id the client sent. */
+  studentId: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  now?: Date;
+}): Promise<StartUploadOutcome> => {
+  const assignment = await findHandInAssignment(classroomId, assignmentId);
+  if (!assignment || !openToStudents(assignment, now, { quizzesVisible: false })) {
+    return { ok: false, reason: 'not_found' };
+  }
+  if (!(await isAcceptedStudent(classroomId, studentId))) {
+    return { ok: false, reason: 'not_student' };
+  }
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > HANDIN_FILE_MAX_BYTES) {
+    return { ok: false, reason: 'file_too_large' };
+  }
+  if (!handInFilesAvailable()) return { ok: false, reason: 'storage_not_configured' };
+
+  await sweepStaleUploads(classroomId, now);
+
+  const uploadId = randomUUID();
+  const key = handInUploadKey(classroomId, uploadId);
+  const refusal = await getPrisma().$transaction(async (tx): Promise<HandInRefusal | null> => {
+    await lockClassroomHandInStorage(tx, classroomId);
+    const graded = await tx.assignmentSubmission.count({
+      where: {
+        assignment_id: assignmentId,
+        student_id: studentId,
+        grade_emoji: { not: null },
+      },
+    });
+    if (graded > 0) return 'graded';
+    const underWay = await tx.assignmentSubmissionUpload.count({
+      where: { assignment_id: assignmentId, student_id: studentId },
+    });
+    if (underWay >= HANDIN_PENDING_UPLOADS_MAX) return 'too_many_uploads';
+    const [stored, reserved] = await Promise.all([
+      tx.assignmentSubmissionFile.aggregate({
+        where: { submission: { classroom_id: classroomId } },
+        _sum: { size_bytes: true },
+      }),
+      tx.assignmentSubmissionUpload.aggregate({
+        where: { classroom_id: classroomId },
+        _sum: { size_bytes: true },
+      }),
+    ]);
+    const held = (stored._sum.size_bytes ?? 0) + (reserved._sum.size_bytes ?? 0);
+    if (held + sizeBytes > HANDIN_CLASSROOM_MAX_BYTES) return 'classroom_full';
+    await tx.assignmentSubmissionUpload.create({
+      data: {
+        id: uploadId,
+        classroom_id: classroomId,
+        assignment_id: assignmentId,
+        student_id: studentId,
+        filename: handInFilename(filename),
+        content_type: safeContentType(contentType),
+        size_bytes: sizeBytes,
+        storage_key: key,
+      },
+      select: { id: true },
+    });
+    return null;
+  });
+  if (refusal) return { ok: false, reason: refusal };
+
+  try {
+    const { signPutUrl } = await storedFiles();
+    const uploadUrl = await signPutUrl(key, sizeBytes, HANDIN_UPLOAD_URL_TTL_SECONDS);
+    return {
+      ok: true,
+      uploadId,
+      uploadUrl,
+      expiresAt: new Date(now.getTime() + HANDIN_UPLOAD_URL_TTL_SECONDS * 1000),
+    };
+  } catch (error) {
+    // No URL went out: the reservation holds nothing.
+    await getPrisma()
+      .assignmentSubmissionUpload.deleteMany({ where: { id: uploadId } })
+      .catch(cleanupError => reportError(cleanupError, { surface: 'handin.start-upload' }));
+    throw error;
+  }
+};
+
+// ─── Student: hand in ──────────────────────────────────────────────────────
 
 export type SubmitOwnOutcome =
   | {
@@ -265,12 +444,24 @@ const refusedHandIn = (reason: HandInRefusal): SubmitOwnOutcome => ({
   audit: NO_SERVICE_AUDIT,
 });
 
+/** Thrown inside the hand-in's transaction to roll it back and answer a refusal. */
+class HandInRolledBack extends Error {
+  constructor(readonly reason: HandInRefusal) {
+    super(reason);
+  }
+}
+
 /**
  * Hand in, or replace, the caller's own work on a hand-in assignment of
  * `classroomId`. The text replaces the stored one; the files kept are those
  * of `keepFileIds` that belong to this hand-in (any other id is ignored), and
- * `newFiles` are added. Late work is taken; its lateness is read from
- * `submitted_at` against the due date plus the hours bought.
+ * the uploads of `uploadIds` (`startUpload`, this student's on this
+ * assignment, their bytes all in the bucket) are added. Late work is taken;
+ * its lateness is read from `submitted_at` against the due date plus the hours
+ * bought.
+ *
+ * Each upload is copied to the hand-in's own key before the transaction, and
+ * the copy is what the file row names; the uploaded objects are deleted after.
  *
  * Recorded for `actor` (ASSIGNMENT_SUBMISSION, CREATE the first time, UPDATE
  * after): the assignment, the text's length, the file counts and the late
@@ -282,7 +473,7 @@ export const submitOwn = async ({
   studentId,
   body,
   keepFileIds = [],
-  newFiles = [],
+  uploadIds = [],
   actor,
   now = new Date(),
 }: {
@@ -292,7 +483,7 @@ export const submitOwn = async ({
   studentId: string;
   body: string;
   keepFileIds?: readonly string[];
-  newFiles?: readonly NewHandInFile[];
+  uploadIds?: readonly string[];
   actor: AuditActor | null;
   now?: Date;
 }): Promise<SubmitOwnOutcome> => {
@@ -305,29 +496,96 @@ export const submitOwn = async ({
 
   const text = normalizeHandInText(typeof body === 'string' ? body : '');
   if (text.length > HANDIN_TEXT_MAX_CHARS) return refusedHandIn('too_long');
-  if (newFiles.some(f => f.bytes.byteLength === 0 || f.bytes.byteLength > HANDIN_FILE_MAX_BYTES)) {
-    return refusedHandIn('file_too_large');
-  }
-  if (newFiles.length > 0 && !handInFilesAvailable())
-    return refusedHandIn('storage_not_configured');
+  const wanted = [...new Set(uploadIds.filter(isId))];
+  if (wanted.length > HANDIN_MAX_FILES) return refusedHandIn('too_many_files');
+  if (wanted.length > 0 && !handInFilesAvailable()) return refusedHandIn('storage_not_configured');
   const keep = new Set(keepFileIds.filter(isId));
+
+  // The uploads named: this student's, on this assignment, in this classroom.
+  const uploads =
+    wanted.length > 0
+      ? await prisma.assignmentSubmissionUpload.findMany({
+          where: {
+            id: { in: wanted },
+            classroom_id: classroomId,
+            assignment_id: assignmentId,
+            student_id: studentId,
+          },
+          select: {
+            id: true,
+            filename: true,
+            content_type: true,
+            size_bytes: true,
+            storage_key: true,
+          },
+          orderBy: { created_at: 'asc' },
+        })
+      : [];
+  if (uploads.length !== wanted.length) return refusedHandIn('upload_missing');
+  const addedBytes = uploads.reduce((sum, upload) => sum + upload.size_bytes, 0);
+
+  // What the transaction decides again under the row's lock, decided here
+  // first so a hand-in that will be refused copies nothing.
+  const before = await prisma.assignmentSubmission.findUnique({
+    where: { assignment_id_student_id: { assignment_id: assignmentId, student_id: studentId } },
+    select: { id: true, grade_emoji: true, files: { select: { id: true, size_bytes: true } } },
+  });
+  const refusalFor = (
+    existing: {
+      grade_emoji: string | null;
+      files: { id: string; size_bytes: number }[];
+    } | null
+  ): HandInRefusal | null => {
+    if (existing?.grade_emoji) return 'graded';
+    const kept = (existing?.files ?? []).filter(f => keep.has(f.id));
+    if (kept.length + uploads.length > HANDIN_MAX_FILES) return 'too_many_files';
+    if (text === '' && kept.length + uploads.length === 0) return 'empty';
+    const keptBytes = kept.reduce((sum, f) => sum + f.size_bytes, 0);
+    if (uploads.length > 0 && keptBytes + addedBytes > HANDIN_SUBMISSION_MAX_BYTES) {
+      return 'submission_too_large';
+    }
+    return null;
+  };
+  const early = refusalFor(before);
+  if (early) return refusedHandIn(early);
+
   const extensionHours = await extensionHoursFor(classroomId, studentId, assignmentId);
 
-  type TxOutcome =
-    | { ok: false; reason: HandInRefusal }
-    | {
-        ok: true;
-        submissionId: string;
-        created: boolean;
-        kept: number;
-        removed: number;
-        removedKeys: string[];
-      };
-
-  // Objects this hand-in put: deleted again when its transaction fails.
+  // The hand-in's id: the stored one, or the one its first hand-in creates.
+  const submissionId = before?.id ?? randomUUID();
+  // Objects this hand-in copied: deleted again unless a committed row names them.
   const putKeys: string[] = [];
+  const copies: { key: string; id: string; upload: (typeof uploads)[number] }[] = [];
+
+  type TxOutcome = {
+    submissionId: string;
+    created: boolean;
+    kept: number;
+    removed: number;
+    removedKeys: string[];
+  };
   let outcome: TxOutcome;
   try {
+    if (uploads.length > 0) {
+      const { objectSize, copyObject } = await storedFiles();
+      for (const upload of uploads) {
+        // All of it, and nothing else: the URL was signed for this length.
+        if ((await objectSize(upload.storage_key)) !== upload.size_bytes) {
+          throw new HandInRolledBack('upload_missing');
+        }
+        const id = randomUUID();
+        const key = handInObjectKey(classroomId, submissionId, id);
+        putKeys.push(key);
+        await copyObject(upload.storage_key, key);
+        // The copy is what is handed in. Its source could still be written
+        // while it was copied: a copy of another length is not taken.
+        if ((await objectSize(key)) !== upload.size_bytes) {
+          throw new HandInRolledBack('upload_missing');
+        }
+        copies.push({ key, id, upload });
+      }
+    }
+
     outcome = await prisma.$transaction(
       async (tx): Promise<TxOutcome> => {
         // Locked so two hand-ins of the same student (two tabs) never interleave,
@@ -346,35 +604,16 @@ export const submitOwn = async ({
               },
             })
           : null;
-        if (existing?.grade_emoji) return { ok: false, reason: 'graded' };
+        const refusal = refusalFor(existing);
+        if (refusal) throw new HandInRolledBack(refusal);
 
         const keptIds = (existing?.files ?? []).map(f => f.id).filter(id => keep.has(id));
         const removed = (existing?.files ?? []).filter(f => !keep.has(f.id));
         const removedIds = removed.map(f => f.id);
-        if (keptIds.length + newFiles.length > HANDIN_MAX_FILES) {
-          return { ok: false, reason: 'too_many_files' };
-        }
-        if (text === '' && keptIds.length + newFiles.length === 0) {
-          return { ok: false, reason: 'empty' };
-        }
-        // The classroom's hand-in files stay under their cap. Not serialized
-        // across students: two concurrent hand-ins can pass it by at most their
-        // own files, which `HANDIN_FILE_MAX_BYTES` × `HANDIN_MAX_FILES` bounds.
-        const adding = newFiles.reduce((sum, f) => sum + f.bytes.byteLength, 0);
-        if (adding > 0) {
-          const stored = await tx.assignmentSubmissionFile.aggregate({
-            where: { submission: { classroom_id: classroomId } },
-            _sum: { size_bytes: true },
-          });
-          const freed = removed.reduce((sum, f) => sum + f.size_bytes, 0);
-          if ((stored._sum.size_bytes ?? 0) - freed + adding > HANDIN_CLASSROOM_MAX_BYTES) {
-            return { ok: false, reason: 'classroom_full' };
-          }
-        }
 
-        let submissionId: string;
+        let rowId: string;
         if (existing) {
-          submissionId = existing.id;
+          rowId = existing.id;
           await tx.assignmentSubmission.update({
             where: { id: existing.id },
             data: {
@@ -392,6 +631,7 @@ export const submitOwn = async ({
         } else {
           const created = await tx.assignmentSubmission.create({
             data: {
+              id: submissionId,
               assignment_id: assignmentId,
               student_id: studentId,
               classroom_id: classroomId,
@@ -401,55 +641,47 @@ export const submitOwn = async ({
             },
             select: { id: true },
           });
-          submissionId = created.id;
+          rowId = created.id;
         }
-        // Each file's object first, then its row: a row never names an object
-        // that was not written. The submission row is locked meanwhile.
-        const { putObject } = newFiles.length > 0 ? await storedFiles() : { putObject: null };
-        for (const file of newFiles) {
-          const id = randomUUID();
-          const key = handInObjectKey(classroomId, submissionId, id);
-          putKeys.push(key);
-          // Stored as `application/octet-stream` (storedFiles), whatever the
-          // uploader said; the row keeps the type it said, made safe.
-          await putObject!(key, file.bytes);
-          await tx.assignmentSubmissionFile.create({
-            data: {
+        if (copies.length > 0) {
+          // The reservations become files. One already gone (handed in from
+          // another tab, or swept) takes the whole hand-in back.
+          const { count } = await tx.assignmentSubmissionUpload.deleteMany({
+            where: { id: { in: copies.map(c => c.upload.id) }, student_id: studentId },
+          });
+          if (count !== copies.length) throw new HandInRolledBack('upload_missing');
+          await tx.assignmentSubmissionFile.createMany({
+            data: copies.map(({ id, key, upload }) => ({
               id,
-              submission_id: submissionId,
-              filename: handInFilename(file.filename),
-              content_type: safeContentType(file.contentType),
-              size_bytes: file.bytes.byteLength,
+              submission_id: rowId,
+              // Made safe when the upload was reserved (`startUpload`).
+              filename: upload.filename,
+              content_type: upload.content_type,
+              size_bytes: upload.size_bytes,
               storage_key: key,
-            },
-            select: { id: true },
+            })),
           });
         }
         return {
-          ok: true,
-          submissionId,
+          submissionId: rowId,
           created: !existing,
           kept: keptIds.length,
           removed: removedIds.length,
           removedKeys: removed.map(f => f.storage_key),
         };
       },
-      // Up to `HANDIN_MAX_FILES` files of `HANDIN_FILE_MAX_BYTES` are uploaded
-      // in here: far past Prisma's 5 s default.
-      { maxWait: 10_000, timeout: 60_000 }
+      { maxWait: 10_000, timeout: 15_000 }
     );
   } catch (error) {
     // Only the objects no row names: the commit may have landed even though
     // this call saw an error (a lost response), and then its rows are real.
     await deleteHandInObjects(await unnamedHandInKeys(putKeys));
+    if (error instanceof HandInRolledBack) return refusedHandIn(error.reason);
     throw error;
   }
-  if (!outcome.ok) {
-    // A refusal is decided before any object is put; nothing to undo.
-    return refusedHandIn(outcome.reason);
-  }
-  // The files this hand-in replaced, now that no row names them.
-  await deleteHandInObjects(outcome.removedKeys);
+  // The uploaded objects (their copies are the files now), and the files this
+  // hand-in replaced, now that no row names them.
+  await deleteHandInObjects([...uploads.map(u => u.storage_key), ...outcome.removedKeys]);
 
   const lateHours = handInLateHours({
     submittedAt: now,
@@ -465,8 +697,8 @@ export const submitOwn = async ({
       event: 'handed_in',
       assignment_id: assignmentId,
       body_length: text.length,
-      file_count: outcome.kept + newFiles.length,
-      files_added: newFiles.length,
+      file_count: outcome.kept + uploads.length,
+      files_added: uploads.length,
       files_removed: outcome.removed,
       late_hours: lateHours,
     },

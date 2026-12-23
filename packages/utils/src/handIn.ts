@@ -1,7 +1,8 @@
 /**
- * Hand-ins: SUBMISSION assignments, whose work a student hands in through
- * Classmoji itself (text and/or files, no git), graded by the teaching team
- * with one emoji of the classroom's scale (`AssignmentSubmission`).
+ * Hand-ins: SUBMISSION assignments ("File upload" on screen), whose work a
+ * student hands in through Classmoji itself (files and/or notes, no git),
+ * graded by the teaching team with one emoji of the classroom's scale
+ * (`AssignmentSubmission`).
  *
  * The rules every surface reads: the caps, the lateness of a hand-in, and the
  * grade item the course grade counts (`handInGradeItem`, a `GradedItem`, the
@@ -17,20 +18,28 @@ import { effectiveDeadline } from './quizGrade.ts';
 /** The longest text a hand-in may carry, after `normalizeHandInText`. */
 export const HANDIN_TEXT_MAX_CHARS = 50_000;
 /** The largest file a hand-in may carry. */
-export const HANDIN_FILE_MAX_BYTES = 10 * 1024 * 1024;
+export const HANDIN_FILE_MAX_BYTES = 50 * 1024 * 1024;
 /** The most files one hand-in may carry (kept and new together). */
 export const HANDIN_MAX_FILES = 5;
+/** The most bytes one hand-in's files may add up to (kept and new together). */
+export const HANDIN_SUBMISSION_MAX_BYTES = 100 * 1024 * 1024;
 /**
  * The most hand-in file bytes one classroom may hold, every student's files
- * together, so one classroom's share of the media bucket is bounded.
+ * and the uploads still under way together, so one classroom's share of the
+ * media bucket is bounded.
  */
-export const HANDIN_CLASSROOM_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+export const HANDIN_CLASSROOM_MAX_BYTES = 20 * 1024 * 1024 * 1024;
 /**
- * The most a hand-in request body may send: every file at its cap, the text
- * at its cap in 4-byte characters, and room for the form's other fields.
+ * The most uploads one student may have under way on one assignment (started,
+ * not handed in yet, not swept yet).
  */
-export const HANDIN_REQUEST_MAX_BYTES =
-  HANDIN_MAX_FILES * HANDIN_FILE_MAX_BYTES + HANDIN_TEXT_MAX_CHARS * 4 + 256 * 1024;
+export const HANDIN_PENDING_UPLOADS_MAX = HANDIN_MAX_FILES * 4;
+/**
+ * The most a hand-in request body may send: the text at its cap in 4-byte
+ * characters, and room for the form's other fields. The files do not pass
+ * through it: the browser puts them in the media bucket itself.
+ */
+export const HANDIN_REQUEST_MAX_BYTES = HANDIN_TEXT_MAX_CHARS * 4 + 256 * 1024;
 
 const HOUR_MS = 3_600_000;
 

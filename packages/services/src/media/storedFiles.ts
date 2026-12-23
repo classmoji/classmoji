@@ -1,7 +1,12 @@
-import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { CopyObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { reportError } from '@classmoji/utils/error-report';
 import { StorageNotConfiguredError } from '../content/utils/validateFile.ts';
-import { deleteObjectsQuietly as deleteMediaObjectsQuietly, purgePrefix } from './media.service.ts';
+import {
+  deleteObjectsQuietly as deleteMediaObjectsQuietly,
+  purgePrefix,
+  verifiedSize,
+} from './media.service.ts';
 import { mediaBucket } from './mediaConfig.ts';
 import { r2Client } from './r2Client.ts';
 
@@ -38,6 +43,50 @@ export async function putObject(key: string, bytes: Uint8Array): Promise<void> {
       Body: bytes,
       ContentType: 'application/octet-stream',
       ContentLength: bytes.byteLength,
+    })
+  );
+}
+
+/**
+ * A URL a browser may PUT one object to, for exactly `sizeBytes` and for
+ * `ttlSeconds`: the length is signed, so a body of another size is refused by
+ * the bucket. It cannot be revoked; whoever hands it out bounds what it can
+ * write (a fresh key, a size cap) and never treats the object as final (see
+ * `copyObject`).
+ */
+export async function signPutUrl(
+  key: string,
+  sizeBytes: number,
+  ttlSeconds: number
+): Promise<string> {
+  const { client, bucket } = bucketClient();
+  return getSignedUrl(
+    client,
+    new PutObjectCommand({ Bucket: bucket, Key: key, ContentLength: sizeBytes }),
+    { expiresIn: ttlSeconds, signableHeaders: new Set(['content-length']) }
+  );
+}
+
+/** The size of the object at `key`, or null when it is missing or could not be read. */
+export async function objectSize(key: string): Promise<number | null> {
+  const { client, bucket } = bucketClient();
+  return verifiedSize(client, bucket, key);
+}
+
+/**
+ * Copy one object inside the bucket, the copy stored as
+ * `application/octet-stream` whatever type the source was put with. Throws
+ * when there is no source.
+ */
+export async function copyObject(fromKey: string, toKey: string): Promise<void> {
+  const { client, bucket } = bucketClient();
+  await client.send(
+    new CopyObjectCommand({
+      Bucket: bucket,
+      Key: toKey,
+      CopySource: `${bucket}/${fromKey}`,
+      MetadataDirective: 'REPLACE',
+      ContentType: 'application/octet-stream',
     })
   );
 }

@@ -35,16 +35,26 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import {
+  HANDIN_FILE_MAX_BYTES,
+  HANDIN_PENDING_UPLOADS_MAX,
+  HANDIN_SUBMISSION_MAX_BYTES,
+} from '@classmoji/utils';
 
 vi.mock('@trigger.dev/sdk', () => ({ tasks: { trigger: vi.fn() } }));
 
-// The bucket: an in-memory stand-in for the S3 half. A file whose text is
-// `boom` fails its upload, to exercise a failed hand-in.
+// The bucket: an in-memory stand-in for the S3 half. A signed URL is
+// `mock://{key}` (the test puts the bytes there, as a browser would). A file
+// whose text is `boom` fails its copy, to exercise a failed hand-in.
 const bucket = vi.hoisted(() => new Map<string, Buffer>());
 vi.mock('../../media/storedFiles.ts', () => ({
-  putObject: async (key: string, bytes: Uint8Array) => {
-    if (Buffer.from(bytes).toString() === 'boom') throw new Error('upload failed');
-    bucket.set(key, Buffer.from(bytes));
+  signPutUrl: async (key: string) => `mock://${key}`,
+  objectSize: async (key: string) => bucket.get(key)?.length ?? null,
+  copyObject: async (from: string, to: string) => {
+    const bytes = bucket.get(from);
+    if (!bytes) throw new Error('no such object');
+    if (bytes.toString() === 'boom') throw new Error('upload failed');
+    bucket.set(to, Buffer.from(bytes));
   },
   getObjectBytes: async (key: string) => bucket.get(key) ?? null,
   openObject: async (key: string) => {
@@ -194,11 +204,26 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     return a.id;
   };
 
-  const file = (name: string, text = 'hello') => ({
-    filename: name,
-    contentType: 'text/plain',
-    bytes: new TextEncoder().encode(text),
-  });
+  /** Start an upload as the student and put its bytes in the bucket, as a browser does. */
+  const upload = async (
+    classroomId: string,
+    assignmentId: string,
+    studentId: string,
+    name: string,
+    text = 'hello'
+  ) => {
+    const started = await svc.startUpload({
+      classroomId,
+      assignmentId,
+      studentId,
+      filename: name,
+      contentType: 'text/plain',
+      sizeBytes: Buffer.byteLength(text),
+    });
+    if (!started.ok) throw new Error(started.reason);
+    bucket.set(started.uploadUrl.replace('mock://', ''), Buffer.from(text));
+    return started.uploadId;
+  };
 
   const stubBucketEnv = () => {
     vi.stubEnv('MEDIA_R2_ACCOUNT_ID', 'test');
@@ -266,7 +291,10 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       assignmentId: ids.handin,
       studentId: ids.a,
       body: 'My essay\r\n',
-      newFiles: [file('../../etc/notes.txt'), file('draft "v2".md')],
+      uploadIds: [
+        await upload(ids.x, ids.handin, ids.a, '../../etc/notes.txt'),
+        await upload(ids.x, ids.handin, ids.a, 'draft "v2".md'),
+      ],
       actor: actor(ids.a, 'STUDENT'),
     });
     expect(out).toMatchObject({ ok: true, created: true, lateHours: 0 });
@@ -313,7 +341,7 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       assignmentId: ids.handin,
       studentId: ids.b,
       body: '',
-      newFiles: [file('b.txt')],
+      uploadIds: [await upload(ids.x, ids.handin, ids.b, 'b.txt')],
       actor: actor(ids.b, 'STUDENT'),
     });
     if (!b.ok) throw new Error(b.reason);
@@ -327,7 +355,7 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       studentId: ids.a,
       body: 'Second take',
       keepFileIds: [keepId, bFile.id],
-      newFiles: [file('extra.txt')],
+      uploadIds: [await upload(ids.x, ids.handin, ids.a, 'extra.txt')],
       actor: actor(ids.a, 'STUDENT'),
     });
     expect(again).toMatchObject({ ok: true, created: false });
@@ -586,7 +614,7 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       assignmentId: ids.handinY,
       studentId: ids.c,
       body: '',
-      newFiles: [file('c.txt')],
+      uploadIds: [await upload(ids.y, ids.handinY, ids.c, 'c.txt')],
       actor: actor(ids.c, 'STUDENT'),
     });
     if (!out.ok) throw new Error(out.reason);
@@ -871,44 +899,265 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       actor: actor(ids.c, 'STUDENT'),
     });
     if (!out.ok) throw new Error(out.reason);
-    // A stored file standing for nearly the whole cap (its size column).
-    const filler = await prisma.assignmentSubmissionFile.create({
-      data: {
-        submission_id: out.submissionId,
-        filename: 'filler.bin',
-        content_type: 'application/octet-stream',
-        size_bytes: HANDIN_CLASSROOM_MAX_BYTES - 100,
-        storage_key: `h/${ids.y}/${out.submissionId}/${randomUUID()}`,
-      },
-      select: { id: true },
-    });
-    try {
-      expect(
-        await svc.submitOwn({
-          classroomId: ids.y,
-          assignmentId: ids.handinY,
-          studentId: ids.c,
-          body: 'with a file',
-          keepFileIds: [filler.id],
-          newFiles: [file('more.txt', 'x'.repeat(200))],
-          actor: actor(ids.c, 'STUDENT'),
-        })
-      ).toMatchObject({ ok: false, reason: 'classroom_full' });
-      // Dropping the big file frees its bytes: the new one fits.
-      expect(
-        await svc.submitOwn({
-          classroomId: ids.y,
-          assignmentId: ids.handinY,
-          studentId: ids.c,
-          body: 'with a file',
-          newFiles: [file('more.txt', 'x'.repeat(200))],
-          actor: actor(ids.c, 'STUDENT'),
-        })
-      ).toMatchObject({ ok: true });
-    } finally {
-      await prisma.assignmentSubmissionFile.deleteMany({ where: { id: filler.id } });
+    // Stored files standing for nearly the whole cap (their size columns; one
+    // row holds at most a 32-bit size). `last` is the one resized below.
+    const CHUNK = 2_000_000_000;
+    const fill = async (size_bytes: number) =>
+      prisma.assignmentSubmissionFile.create({
+        data: {
+          submission_id: out.submissionId,
+          filename: 'filler.bin',
+          content_type: 'application/octet-stream',
+          size_bytes,
+          storage_key: `h/${ids.y}/${out.submissionId}/${randomUUID()}`,
+        },
+        select: { id: true },
+      });
+    const target = HANDIN_CLASSROOM_MAX_BYTES - 100;
+    const fillers: string[] = [];
+    for (let left = target - 1000; left > 0; left -= CHUNK) {
+      fillers.push((await fill(Math.min(CHUNK, left))).id);
     }
+    const filler = await fill(1000);
+    fillers.push(filler.id);
+    const start = () =>
+      svc.startUpload({
+        classroomId: ids.y,
+        assignmentId: ids.handinY,
+        studentId: ids.c,
+        filename: 'more.txt',
+        contentType: 'text/plain',
+        sizeBytes: 200,
+      });
+    try {
+      expect(await start()).toMatchObject({ ok: false, reason: 'classroom_full' });
+      // An upload under way counts too: with room for one, the second is refused.
+      await prisma.assignmentSubmissionFile.update({
+        where: { id: filler.id },
+        data: { size_bytes: 800 },
+      });
+      expect(await start()).toMatchObject({ ok: true });
+      expect(await start()).toMatchObject({ ok: false, reason: 'classroom_full' });
+    } finally {
+      await prisma.assignmentSubmissionFile.deleteMany({ where: { id: { in: fillers } } });
+      await prisma.assignmentSubmissionUpload.deleteMany({ where: { classroom_id: ids.y } });
+    }
+    // With the room back, it starts.
+    expect(await start()).toMatchObject({ ok: true });
+    await prisma.assignmentSubmissionUpload.deleteMany({ where: { classroom_id: ids.y } });
   });
+
+  describe('uploads', () => {
+    const start = (
+      over: Partial<Parameters<typeof svc.startUpload>[0]> = {}
+    ): ReturnType<typeof svc.startUpload> =>
+      svc.startUpload({
+        classroomId: ids.x,
+        assignmentId: ids.handin,
+        studentId: ids.b,
+        filename: 'x.txt',
+        contentType: 'text/plain',
+        sizeBytes: 5,
+        ...over,
+      });
+
+    it('starts only for an accepted student, on an open assignment of the classroom', async () => {
+      expect(await start({ studentId: ids.pending })).toMatchObject({ reason: 'not_student' });
+      expect(await start({ studentId: ids.owner })).toMatchObject({ reason: 'not_student' });
+      expect(await start({ assignmentId: ids.draft })).toMatchObject({ reason: 'not_found' });
+      expect(await start({ assignmentId: ids.later })).toMatchObject({ reason: 'not_found' });
+      // Classroom Y's assignment, asked for through classroom X.
+      expect(await start({ assignmentId: ids.handinY })).toMatchObject({ reason: 'not_found' });
+      for (const sizeBytes of [0, -1, 1.5, Number.NaN, HANDIN_FILE_MAX_BYTES + 1]) {
+        expect(await start({ sizeBytes })).toMatchObject({ reason: 'file_too_large' });
+      }
+      expect(await prisma.assignmentSubmissionUpload.count({ where: { student_id: ids.b } })).toBe(
+        0
+      );
+    });
+
+    it('stores the name made safe, at a key of the classroom', async () => {
+      const started = await start({
+        filename: '../../etc/passwd.txt',
+        contentType: 'TEXT/HTML; x',
+      });
+      if (!started.ok) throw new Error(started.reason);
+      const row = await prisma.assignmentSubmissionUpload.findUniqueOrThrow({
+        where: { id: started.uploadId },
+      });
+      expect(row).toMatchObject({
+        filename: 'passwd.txt',
+        content_type: 'text/html',
+        size_bytes: 5,
+        storage_key: `h/${ids.x}/u/${started.uploadId}`,
+        student_id: ids.b,
+        assignment_id: ids.handin,
+      });
+      expect(started.uploadUrl).toBe(`mock://${row.storage_key}`);
+      await prisma.assignmentSubmissionUpload.delete({ where: { id: row.id } });
+    });
+
+    it('stops at the most uploads a student may have under way, and sweeps old ones', async () => {
+      const assignmentId = await makeAssignment(ids.x, 'Many uploads', {
+        student_deadline: new Date(Date.now() + 24 * HOUR),
+      });
+      for (let i = 0; i < HANDIN_PENDING_UPLOADS_MAX; i += 1) {
+        expect(await start({ assignmentId })).toMatchObject({ ok: true });
+      }
+      expect(await start({ assignmentId })).toMatchObject({ reason: 'too_many_uploads' });
+      // Another student is not held back by them.
+      expect(await start({ assignmentId, studentId: ids.a })).toMatchObject({ ok: true });
+
+      // An hour on, the next start sweeps them (rows and objects) and goes through.
+      const [stale] = await prisma.assignmentSubmissionUpload.findMany({
+        where: { assignment_id: assignmentId, student_id: ids.b },
+        take: 1,
+      });
+      bucket.set(stale!.storage_key, Buffer.from('stale'));
+      const later = new Date(Date.now() + 61 * 60 * 1000);
+      expect(await start({ assignmentId, now: later })).toMatchObject({ ok: true });
+      expect(bucket.has(stale!.storage_key)).toBe(false);
+      expect(
+        await prisma.assignmentSubmissionUpload.count({
+          where: { assignment_id: assignmentId, student_id: ids.b },
+        })
+      ).toBe(1);
+      await prisma.assignmentSubmissionUpload.deleteMany({
+        where: { assignment_id: assignmentId },
+      });
+    });
+
+    it('hands in only the student’s own uploads on that assignment, with all their bytes', async () => {
+      const assignmentId = await makeAssignment(ids.x, 'Whose upload', {
+        student_deadline: new Date(Date.now() + 24 * HOUR),
+      });
+      const submit = (studentId: string, uploadIds: string[], onAssignment = assignmentId) =>
+        svc.submitOwn({
+          classroomId: ids.x,
+          assignmentId: onAssignment,
+          studentId,
+          body: 'notes',
+          uploadIds,
+          actor: actor(studentId, 'STUDENT'),
+        });
+      const mine = await upload(ids.x, assignmentId, ids.b, 'mine.txt', 'mine');
+      // A's upload, and B's own upload on another assignment, are not B's to hand in here.
+      const theirs = await upload(ids.x, assignmentId, ids.a, 'theirs.txt');
+      const elsewhere = await upload(ids.x, ids.handin, ids.b, 'elsewhere.txt');
+      for (const id of [theirs, elsewhere, randomUUID()]) {
+        expect(await submit(ids.b, [mine, id])).toMatchObject({ reason: 'upload_missing' });
+      }
+      // Started, but the bytes never arrived, or not all of them.
+      const empty = await start({ assignmentId });
+      if (!empty.ok) throw new Error(empty.reason);
+      expect(await submit(ids.b, [empty.uploadId])).toMatchObject({ reason: 'upload_missing' });
+      bucket.set(`h/${ids.x}/u/${empty.uploadId}`, Buffer.from('abc'));
+      expect(await submit(ids.b, [empty.uploadId])).toMatchObject({ reason: 'upload_missing' });
+      // None of that handed anything in, or left a copy behind.
+      expect(
+        await prisma.assignmentSubmission.count({ where: { assignment_id: assignmentId } })
+      ).toBe(0);
+      expect(
+        [...bucket.keys()].filter(key => key.startsWith(`h/${ids.x}/`) && !key.includes('/u/'))
+      ).toEqual(expect.not.arrayContaining([expect.stringContaining(mine)]));
+
+      const out = await submit(ids.b, [mine]);
+      if (!out.ok) throw new Error(out.reason);
+      const [row] = await prisma.assignmentSubmissionFile.findMany({
+        where: { submission_id: out.submissionId },
+      });
+      expect(row).toMatchObject({ filename: 'mine.txt', size_bytes: 4 });
+      // The reservation is gone with its object; the same upload hands in nothing twice.
+      expect(await prisma.assignmentSubmissionUpload.count({ where: { id: mine } })).toBe(0);
+      expect(bucket.has(`h/${ids.x}/u/${mine}`)).toBe(false);
+      expect(await submit(ids.b, [mine])).toMatchObject({ reason: 'upload_missing' });
+      // What was handed in is the copy: writing the upload's key again changes nothing.
+      bucket.set(`h/${ids.x}/u/${mine}`, Buffer.from('late'));
+      expect(bucket.get(row!.storage_key)?.toString()).toBe('mine');
+      await prisma.assignmentSubmissionUpload.deleteMany({
+        where: { id: { in: [theirs, elsewhere, empty.uploadId] } },
+      });
+    });
+
+    it('bounds the files of one hand-in, kept and new together', async () => {
+      const assignmentId = await makeAssignment(ids.x, 'Too much', {
+        student_deadline: new Date(Date.now() + 24 * HOUR),
+      });
+      // Two uploads standing for more than a hand-in may carry (their size columns).
+      const big = await Promise.all(
+        [0, 1].map(async () => {
+          const id = randomUUID();
+          await prisma.assignmentSubmissionUpload.create({
+            data: {
+              id,
+              classroom_id: ids.x,
+              assignment_id: assignmentId,
+              student_id: ids.b,
+              filename: 'big.zip',
+              content_type: 'application/zip',
+              size_bytes: HANDIN_SUBMISSION_MAX_BYTES / 2 + 1,
+              storage_key: `h/${ids.x}/u/${id}`,
+            },
+          });
+          return id;
+        })
+      );
+      const submit = (uploadIds: string[]) =>
+        svc.submitOwn({
+          classroomId: ids.x,
+          assignmentId,
+          studentId: ids.b,
+          body: '',
+          uploadIds,
+          actor: actor(ids.b, 'STUDENT'),
+        });
+      expect(await submit(big)).toMatchObject({ reason: 'submission_too_large' });
+      const six = await Promise.all(
+        [0, 1, 2, 3, 4, 5].map(i => upload(ids.x, assignmentId, ids.b, `f${i}.txt`))
+      );
+      expect(await submit(six)).toMatchObject({ reason: 'too_many_files' });
+      expect(await submit(six.slice(0, 5))).toMatchObject({ ok: true });
+      // Five kept and one more is one too many.
+      const kept = await prisma.assignmentSubmissionFile.findMany({
+        where: { submission: { assignment_id: assignmentId } },
+        select: { id: true },
+      });
+      expect(
+        await svc.submitOwn({
+          classroomId: ids.x,
+          assignmentId,
+          studentId: ids.b,
+          body: '',
+          keepFileIds: kept.map(f => f.id),
+          uploadIds: [six[5]!],
+          actor: actor(ids.b, 'STUDENT'),
+        })
+      ).toMatchObject({ reason: 'too_many_files' });
+      await prisma.assignmentSubmissionUpload.deleteMany({
+        where: { assignment_id: assignmentId },
+      });
+    });
+
+    it('starts no upload once the hand-in is graded', async () => {
+      const assignmentId = await makeAssignment(ids.x, 'Graded upload', {
+        student_deadline: new Date(Date.now() + 24 * HOUR),
+      });
+      const out = await svc.submitOwn({
+        classroomId: ids.x,
+        assignmentId,
+        studentId: ids.b,
+        body: 'done',
+        actor: actor(ids.b, 'STUDENT'),
+      });
+      if (!out.ok) throw new Error(out.reason);
+      await prisma.assignmentSubmission.update({
+        where: { id: out.submissionId },
+        data: { grade_emoji: 'x' },
+      });
+      expect(await start({ assignmentId })).toMatchObject({ reason: 'graded' });
+    });
+  });
+
   describe('bytes in the media bucket', () => {
     const text = async (stream: ReadableStream<Uint8Array>) => new Response(stream).text();
 
@@ -921,7 +1170,7 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
         assignmentId,
         studentId: ids.a,
         body: '',
-        newFiles: [file('a.txt', 'alpha')],
+        uploadIds: [await upload(ids.x, assignmentId, ids.a, 'a.txt', 'alpha')],
         actor: actor(ids.a, 'STUDENT'),
       });
       if (!out.ok) throw new Error(out.reason);
@@ -960,7 +1209,7 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
         assignmentId,
         studentId: ids.a,
         body: '',
-        newFiles: [file('b.txt', 'beta')],
+        uploadIds: [await upload(ids.x, assignmentId, ids.a, 'b.txt', 'beta')],
         actor: actor(ids.a, 'STUDENT'),
       });
       if (!again.ok) throw new Error(again.reason);
@@ -970,16 +1219,24 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       });
       expect(bucket.get(replacement!.storage_key)?.toString()).toBe('beta');
 
-      // Deleting the assignment deletes its files' objects.
+      // Deleting the assignment deletes its files' objects, and those of an
+      // upload still under way.
+      const underWay = await upload(ids.x, assignmentId, ids.b, 'never.txt');
+      expect(bucket.has(`h/${ids.x}/u/${underWay}`)).toBe(true);
       const assignments = await import('../assignment.service.ts');
       await assignments.deleteInClassroom(assignmentId, ids.x);
       expect(bucket.has(replacement!.storage_key)).toBe(false);
+      expect(bucket.has(`h/${ids.x}/u/${underWay}`)).toBe(false);
     });
 
     it('deletes the objects a failed hand-in put, and writes no row', async () => {
       const assignmentId = await makeAssignment(ids.x, 'Failing upload', {
         student_deadline: new Date(Date.now() + 24 * HOUR),
       });
+      const uploadIds = [
+        await upload(ids.x, assignmentId, ids.b, 'ok.txt', 'fine'),
+        await upload(ids.x, assignmentId, ids.b, 'bad.txt', 'boom'),
+      ];
       const before = new Set(bucket.keys());
       await expect(
         svc.submitOwn({
@@ -987,11 +1244,16 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
           assignmentId,
           studentId: ids.b,
           body: 'two files',
-          newFiles: [file('ok.txt', 'fine'), file('bad.txt', 'boom')],
+          uploadIds,
           actor: actor(ids.b, 'STUDENT'),
         })
       ).rejects.toThrow('upload failed');
+      // The copy of the first file is gone again; the uploads wait to be tried again.
       expect([...bucket.keys()].filter(key => !before.has(key))).toEqual([]);
+      expect(
+        await prisma.assignmentSubmissionUpload.count({ where: { id: { in: uploadIds } } })
+      ).toBe(2);
+      await prisma.assignmentSubmissionUpload.deleteMany({ where: { id: { in: uploadIds } } });
       expect(
         await prisma.assignmentSubmission.count({ where: { assignment_id: assignmentId } })
       ).toBe(0);
@@ -1001,6 +1263,7 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       const assignmentId = await makeAssignment(ids.x, 'Lost response', {
         student_deadline: new Date(Date.now() + 24 * HOUR),
       });
+      const uploadId = await upload(ids.x, assignmentId, ids.b, 'kept.txt', 'kept');
       // The transaction commits, then the caller is told it failed.
       const original = prisma.$transaction.bind(prisma);
       const spy = vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (
@@ -1016,7 +1279,7 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
             assignmentId,
             studentId: ids.b,
             body: '',
-            newFiles: [file('kept.txt', 'kept')],
+            uploadIds: [uploadId],
             actor: actor(ids.b, 'STUDENT'),
           })
         ).rejects.toThrow('connection lost');
@@ -1037,12 +1300,22 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       try {
         expect(svc.handInFilesAvailable()).toBe(false);
         expect(
+          await svc.startUpload({
+            classroomId: ids.x,
+            assignmentId,
+            studentId: ids.a,
+            filename: 'x.txt',
+            contentType: 'text/plain',
+            sizeBytes: 5,
+          })
+        ).toMatchObject({ ok: false, reason: 'storage_not_configured' });
+        expect(
           await svc.submitOwn({
             classroomId: ids.x,
             assignmentId,
             studentId: ids.a,
             body: 'with a file',
-            newFiles: [file('x.txt')],
+            uploadIds: [randomUUID()],
             actor: actor(ids.a, 'STUDENT'),
           })
         ).toMatchObject({ ok: false, reason: 'storage_not_configured' });

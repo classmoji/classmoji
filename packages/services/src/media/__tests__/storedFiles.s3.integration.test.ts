@@ -130,15 +130,31 @@ describe.skipIf(!S3_LOCAL)('stored files, against a local S3 store', () => {
     });
 
     it('stores, streams and replaces a hand-in file, and a binary content blob, then purges both', async () => {
-      const submit = (name: string, text: string) =>
-        handIns.submitOwn({
+      // As a browser does: reserve the file, PUT it to the signed URL, hand it in.
+      const submit = async (name: string, text: string) => {
+        const started = await handIns.startUpload({
+          classroomId: ids.classroom,
+          assignmentId: ids.assignment,
+          studentId: ids.student,
+          filename: name,
+          contentType: 'text/plain',
+          sizeBytes: Buffer.byteLength(text),
+        });
+        if (!started.ok) throw new Error(started.reason);
+        const put = await fetch(started.uploadUrl, { method: 'PUT', body: text });
+        expect(put.ok).toBe(true);
+        const out = await handIns.submitOwn({
           classroomId: ids.classroom,
           assignmentId: ids.assignment,
           studentId: ids.student,
           body: '',
-          newFiles: [{ filename: name, contentType: 'text/plain', bytes: Buffer.from(text) }],
+          uploadIds: [started.uploadId],
           actor: null,
         });
+        // The uploaded object is gone once its copy is the file.
+        expect(await files.objectSize(`h/${ids.classroom}/u/${started.uploadId}`)).toBeNull();
+        return out;
+      };
       const first = await submit('a.txt', 'first file');
       if (!first.ok) throw new Error(first.reason);
       const row = await prisma.assignmentSubmissionFile.findFirstOrThrow({

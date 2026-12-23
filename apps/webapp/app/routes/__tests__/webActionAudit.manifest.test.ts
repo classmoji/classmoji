@@ -280,6 +280,8 @@ const ACTIONS: Record<string, Entry> = {
   // ── hand-ins (SUBMISSION assignments) ──
   // The hand-in service records each change for the actor the route passes.
   'student.$class.handins.$id#*': 'service:assignmentSubmission.submitOwn',
+  'api.handin-upload.$class.$assignmentId#*':
+    'exempt:reserves an upload that is not yet a file; the submission that names it is recorded',
   'admin.$class.handins.$id#grade': 'service:assignmentSubmission.setGrade',
   'admin.$class.handins.$id#feedback': 'service:assignmentSubmission.setFeedback',
   'admin.$class.handins.$id#lateOverride': 'service:assignmentSubmission.setLateOverride',

@@ -9,8 +9,8 @@ import {
   HANDIN_FILE_MAX_BYTES,
   HANDIN_MAX_FILES,
   HANDIN_REQUEST_MAX_BYTES,
+  HANDIN_SUBMISSION_MAX_BYTES,
   HANDIN_TEXT_MAX_CHARS,
-  FILE_UPLOADS_UNAVAILABLE_MESSAGE,
   studentsWithoutGit,
 } from '@classmoji/utils';
 import { UploadTooLargeError, readLimitedFormData } from '@classmoji/utils/upload-limit';
@@ -19,6 +19,12 @@ import { assertClassroomMutationAllowed, requireStudentAccess } from '~/utils/he
 import { auditActor } from '~/utils/auditActor.server';
 import { canMutate } from '~/utils/mutationRefusal.server';
 import { navFromItem } from '~/utils/navFrom';
+import {
+  HANDIN_REFUSALS as REFUSALS,
+  PENDING_ACCEPT_MESSAGE as PENDING_ACCEPT,
+  handInRefusalMessage,
+  handInRefusalStatus,
+} from '~/utils/handInRefusals';
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import CourseworkMaterials from '~/components/features/assignments/CourseworkMaterials';
 import Emoji from '~/components/ui/display/Emoji';
@@ -26,11 +32,15 @@ import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 import type { Route } from './+types/route';
 
 /**
- * A student's hand-in page (a SUBMISSION assignment): the instructions, their
- * own hand-in (text and files), and, once the assignment's grades are
- * released, their grade and feedback. They hand in, or hand in again, until
- * it is graded; after the due date (plus the hours bought) it is taken and
- * marked late.
+ * A student's page for a file upload assignment (SUBMISSION): the
+ * instructions, their own submission (files and notes), and, once the
+ * assignment's grades are released, their grade and feedback. They submit, or
+ * submit again, until it is graded; after the due date (plus the hours bought)
+ * it is taken and marked late.
+ *
+ * Files go from the browser straight to the media bucket: each is started at
+ * `api.handin-upload.$class.$assignmentId`, put to the URL it answers, and
+ * named in the submission by its upload id.
  *
  * Who: the student gate (STUDENT; a staff member also enrolled reaches it
  * through their STUDENT membership). Only an assignment of this classroom
@@ -75,7 +85,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     materials: courseworkMaterials(materials.get(own.assignment.id), classSlug),
     canSubmit: accepted && canMutate(classroom, membership?.role) && !impersonatedBy && !frozen,
     whyNot: impersonatedBy
-      ? 'Handing in is not available while viewing as this student.'
+      ? 'Submitting is not available while viewing as this student.'
       : !accepted
         ? pendingNoGit
           ? PENDING_ACCEPT
@@ -87,36 +97,20 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
             : null,
     // Where a pending student who needs no git account accepts their invite.
     acceptLink: pendingNoGit ? '/select-organization' : null,
-    // No media bucket on this deployment: text only.
+    // No media bucket on this deployment: notes only.
     filesAvailable: ClassmojiService.assignmentSubmission.handInFilesAvailable(),
   };
 };
 
 type ActionResult = { ok: true; message: string } | { ok: false; error: string };
 
-const PENDING_ACCEPT = 'Accept your invitation on your classes page to hand in work.';
-
-const REFUSALS: Record<string, string> = {
-  not_found: 'This assignment is not open for hand-ins.',
-  not_student: 'Accept your class invitation to hand in work.',
-  // Neutral: before grades are released a student is not told it is graded.
-  graded: 'This hand-in can no longer change. Ask your instructor if you need to update it.',
-  empty: 'Add some text or a file to hand in.',
-  too_long: `The text can be at most ${HANDIN_TEXT_MAX_CHARS.toLocaleString('en-US')} characters.`,
-  too_many_files: `A hand-in can carry at most ${HANDIN_MAX_FILES} files.`,
-  file_too_large: `Each file must be between 1 byte and ${HANDIN_FILE_MAX_BYTES / 1024 / 1024} MB.`,
-  classroom_full:
-    "This class's hand-ins have reached their storage limit. Ask your instructor, or hand in text instead.",
-  storage_not_configured: `${FILE_UPLOADS_UNAVAILABLE_MESSAGE} Hand in text instead.`,
-};
-
-/** The students with a hand-in being stored by this process. */
+/** The students with a submission being saved by this process. */
 const handingIn = new Set<string>();
 
 /**
- * Hand in (or again): the text, the ids of the files to keep, and new files,
- * read as multipart after the gate, capped as it streams. The student is the
- * session user, never an id from the body; the service scopes the rest.
+ * Submit (or again): the notes, the ids of the files to keep, and the ids of
+ * the uploads to add (their bytes are in the bucket already). The student is
+ * the session user, never an id from the body; the service scopes the rest.
  */
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const classSlug = params.class!;
@@ -144,17 +138,17 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     return Response.json(
       {
         ok: false,
-        error: 'Handing in is not available while viewing as this student.',
+        error: 'Submitting is not available while viewing as this student.',
       },
       { status: 403 }
     );
   }
 
-  // One hand-in at a time per student on this server: each holds its files in
-  // memory and a database connection while they are stored.
+  // One submission at a time per student on this server: each copies its
+  // files in the bucket, and the first one creates the submission's row.
   if (handingIn.has(userId)) {
     return Response.json(
-      { ok: false, error: 'Your last hand-in is still being saved. Try again in a moment.' },
+      { ok: false, error: 'Your last submission is still being saved. Try again in a moment.' },
       { status: 429 }
     );
   }
@@ -165,68 +159,76 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       form = await readLimitedFormData(request, HANDIN_REQUEST_MAX_BYTES);
     } catch (error: unknown) {
       if (error instanceof UploadTooLargeError) {
-        return Response.json({ ok: false, error: REFUSALS.file_too_large }, { status: 413 });
+        return Response.json({ ok: false, error: REFUSALS.too_long }, { status: 413 });
       }
       throw error;
     }
     const body = form.get('body');
-    const keepFileIds = form.getAll('keep').filter((v): v is string => typeof v === 'string');
-    const uploads = form
-      .getAll('files')
-      .filter((v): v is File => typeof v !== 'string' && v.size > 0);
-    if (uploads.length > HANDIN_MAX_FILES) {
-      return Response.json({ ok: false, error: REFUSALS.too_many_files }, { status: 400 });
-    }
-    if (uploads.some(f => f.size > HANDIN_FILE_MAX_BYTES)) {
-      return Response.json({ ok: false, error: REFUSALS.file_too_large }, { status: 400 });
-    }
-    const newFiles = await Promise.all(
-      uploads.map(async f => ({
-        filename: f.name,
-        contentType: f.type,
-        bytes: new Uint8Array(await f.arrayBuffer()),
-      }))
-    );
+    const strings = (name: string) =>
+      form.getAll(name).filter((v): v is string => typeof v === 'string');
 
     const result = await ClassmojiService.assignmentSubmission.submitOwn({
       classroomId: classroom.id,
       assignmentId: params.id!,
       studentId: userId,
       body: typeof body === 'string' ? body : '',
-      keepFileIds,
-      newFiles,
+      keepFileIds: strings('keep'),
+      uploadIds: strings('upload'),
       actor: await auditActor(request, gate, 'web:handins.submit'),
     });
     if (!result.ok) {
-      const status =
-        result.reason === 'not_found'
-          ? 404
-          : result.reason === 'graded'
-            ? 409
-            : result.reason === 'classroom_full'
-              ? 413
-              : result.reason === 'storage_not_configured'
-                ? 503
-                : 400;
-      const error =
-        result.reason === 'not_student' && studentsWithoutGit(classroom)
-          ? PENDING_ACCEPT
-          : (REFUSALS[result.reason] ?? 'Could not hand in.');
       return Response.json(
         {
           ok: false,
-          error,
+          error: handInRefusalMessage(result.reason, {
+            withoutGit: studentsWithoutGit(classroom),
+          }),
         } satisfies ActionResult,
-        { status }
+        { status: handInRefusalStatus(result.reason) }
       );
     }
     return {
       ok: true,
-      message: result.lateHours > 0 ? `Handed in, ${result.lateHours}h late` : 'Handed in',
+      message: result.lateHours > 0 ? `Submitted, ${result.lateHours}h late` : 'Submitted',
     } satisfies ActionResult;
   } finally {
     handingIn.delete(userId);
   }
+};
+
+const MB = 1024 * 1024;
+
+/**
+ * Put one file in the bucket: reserve it, then PUT it to the URL answered.
+ * Resolves with the upload's id, or throws an Error whose message is for the
+ * student.
+ */
+const uploadFile = async (classSlug: string, assignmentId: string, file: File): Promise<string> => {
+  const started = await fetch(
+    `/api/handin-upload/${encodeURIComponent(classSlug)}/${encodeURIComponent(assignmentId)}`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        filename: file.name,
+        contentType: file.type,
+        sizeBytes: file.size,
+      }),
+    }
+  );
+  const answer = (await started.json().catch(() => null)) as {
+    ok?: boolean;
+    error?: string;
+    uploadId?: string;
+    uploadUrl?: string;
+  } | null;
+  if (!started.ok || !answer?.ok || !answer.uploadId || !answer.uploadUrl) {
+    throw new Error(answer?.error ?? `Could not upload ${file.name}.`);
+  }
+  const put = await fetch(answer.uploadUrl, { method: 'PUT', body: file }).catch(() => null);
+  if (!put?.ok)
+    throw new Error(`Could not upload ${file.name}. Check your connection and try again.`);
+  return answer.uploadId;
 };
 
 const fmt = (value: string | Date | null | undefined) =>
@@ -236,16 +238,22 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   const { classSlug, own, materials, canSubmit, whyNot, acceptLink, filesAvailable } = loaderData;
   const { assignment, submission } = own;
   const fetcher = useFetcher<ActionResult>();
-  const busy = fetcher.state !== 'idle';
+  // Uploading the files comes first, then the submission itself.
+  const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  // Files already in the bucket, so a submission tried again uploads none twice.
+  const uploaded = useRef(new Map<File, string>());
+  const busy = fetcher.state !== 'idle' || uploading !== null;
   const [text, setText] = useState(submission?.body ?? '');
   const [keep, setKeep] = useState<string[]>(submission?.files.map(f => f.id) ?? []);
   const [picked, setPicked] = useState<File[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  // A hand-in that went through: start again from what is stored.
+  // A submission that went through: start again from what is stored.
   useEffect(() => {
     if (fetcher.state === 'idle' && fetcher.data?.ok) {
       setPicked([]);
+      uploaded.current.clear();
       if (fileInput.current) fileInput.current.value = '';
     }
   }, [fetcher.state, fetcher.data]);
@@ -256,15 +264,39 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
 
   const fileCount = keep.length + picked.length;
   const tooMany = fileCount > HANDIN_MAX_FILES;
-  const tooBig = picked.some(f => f.size > HANDIN_FILE_MAX_BYTES);
+  const tooBig = picked.some(f => f.size === 0 || f.size > HANDIN_FILE_MAX_BYTES);
+  const keptBytes = (submission?.files ?? [])
+    .filter(f => keep.includes(f.id))
+    .reduce((sum, f) => sum + f.sizeBytes, 0);
+  const tooMuch =
+    picked.length > 0 &&
+    keptBytes + picked.reduce((sum, f) => sum + f.size, 0) > HANDIN_SUBMISSION_MAX_BYTES;
   const empty = text.trim() === '' && fileCount === 0;
 
-  const submit = () => {
+  const submit = async () => {
+    setUploadError(null);
+    const uploadIds: string[] = [];
+    try {
+      for (const [index, file] of picked.entries()) {
+        let id = uploaded.current.get(file);
+        if (!id) {
+          setUploading({ done: index, total: picked.length });
+          id = await uploadFile(classSlug, assignment.id, file);
+          uploaded.current.set(file, id);
+        }
+        uploadIds.push(id);
+      }
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : 'Could not upload your files.');
+      return;
+    } finally {
+      setUploading(null);
+    }
     const form = new FormData();
     form.set('body', text);
     for (const id of keep) form.append('keep', id);
-    for (const file of picked) form.append('files', file);
-    fetcher.submit(form, { method: 'post', encType: 'multipart/form-data' });
+    for (const id of uploadIds) form.append('upload', id);
+    fetcher.submit(form, { method: 'post' });
   };
 
   const due = assignment.studentDeadline;
@@ -299,7 +331,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
 
         {submission && (
           <section className="text-sm text-ink-2">
-            Handed in {fmt(submission.submittedAt)}
+            Submitted {fmt(submission.submittedAt)}
             {submission.lateHours > 0 && (
               <span className="ml-2 chip chip-submitted">{submission.lateHours}h late</span>
             )}
@@ -334,15 +366,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
         ) : null}
 
         <section className="flex flex-col gap-3">
-          <h2 className="text-sm font-semibold text-ink-1">Your work</h2>
-          <Input.TextArea
-            rows={8}
-            value={text}
-            maxLength={HANDIN_TEXT_MAX_CHARS}
-            disabled={!canSubmit || busy}
-            onChange={e => setText(e.target.value)}
-            placeholder="Write your answer here, attach files below, or both."
-          />
+          <h2 className="text-sm font-semibold text-ink-1">Your files</h2>
           {(submission?.files.length ?? 0) > 0 && (
             <ul className="flex flex-col gap-1.5">
               {submission!.files.map(f => {
@@ -384,21 +408,45 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                 ref={fileInput}
                 type="file"
                 multiple
+                disabled={busy}
                 className="text-sm text-ink-2"
                 onChange={e => setPicked(Array.from(e.target.files ?? []))}
               />
               <span className="text-xs text-ink-3">
-                Up to {HANDIN_MAX_FILES} files in all, {HANDIN_FILE_MAX_BYTES / 1024 / 1024} MB
-                each.
+                Up to {HANDIN_MAX_FILES} files, {HANDIN_FILE_MAX_BYTES / MB} MB each and{' '}
+                {HANDIN_SUBMISSION_MAX_BYTES / MB} MB in all. For a project, zip its folder and
+                leave out dependencies and build output (node_modules, .venv, dist), .git and
+                secrets.
               </span>
             </div>
           )}
-          {(tooMany || tooBig) && (
+          <label htmlFor="handin-notes" className="text-sm font-semibold text-ink-1">
+            Notes <span className="font-normal text-ink-3">(optional)</span>
+          </label>
+          <Input.TextArea
+            id="handin-notes"
+            rows={4}
+            value={text}
+            maxLength={HANDIN_TEXT_MAX_CHARS}
+            disabled={!canSubmit || busy}
+            onChange={e => setText(e.target.value)}
+            placeholder="Anything your instructor should know about this submission."
+          />
+          {(tooMany || tooBig || tooMuch) && (
             <div className="text-sm text-rose-ink">
-              {tooMany ? `At most ${HANDIN_MAX_FILES} files.` : 'A file is over the size limit.'}
+              {tooMany
+                ? REFUSALS.too_many_files
+                : tooBig
+                  ? REFUSALS.file_too_large
+                  : REFUSALS.submission_too_large}
             </div>
           )}
-          {fetcher.data && (
+          {uploadError && (
+            <div role="alert" className="text-sm text-rose-ink">
+              {uploadError}
+            </div>
+          )}
+          {!uploadError && !busy && fetcher.data && (
             <div
               role="status"
               className={`text-sm ${fetcher.data.ok ? 'text-mint-ink' : 'text-rose-ink'}`}
@@ -423,14 +471,20 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={busy || empty || tooMany || tooBig}
-                onClick={submit}
+                disabled={busy || empty || tooMany || tooBig || tooMuch}
+                onClick={() => void submit()}
               >
-                {busy ? 'Handing in…' : submission ? 'Hand in again' : 'Hand in'}
+                {uploading
+                  ? `Uploading ${uploading.done + 1} of ${uploading.total}…`
+                  : busy
+                    ? 'Submitting…'
+                    : submission
+                      ? 'Submit again'
+                      : 'Submit'}
               </button>
               {pastDue && (
                 <span className="text-sm text-amber-ink">
-                  The due date has passed: this hand-in will be marked late.
+                  The due date has passed: this submission will be marked late.
                 </span>
               )}
             </div>
