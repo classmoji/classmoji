@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Modal } from 'antd';
-import { IconDownload, IconFile, IconFolder } from '@tabler/icons-react';
+import { IconDownload, IconFolder } from '@tabler/icons-react';
 
 import {
   PREVIEW_DOCUMENT_MAX_BYTES,
@@ -19,6 +19,7 @@ import {
   type Notebook,
   type ZipRow,
 } from './filePreview';
+import FileTypeIcon from './FileTypeIcon';
 import './handInViewer.css';
 
 /**
@@ -238,7 +239,7 @@ const ZipView = ({
               }`}
               style={{ paddingLeft: 12 + row.depth * 14 }}
             >
-              <IconFile size={14} className="shrink-0 text-ink-3" />
+              <FileTypeIcon name={row.name} size={14} />
               <span className="truncate">{row.name}</span>
             </button>
           )

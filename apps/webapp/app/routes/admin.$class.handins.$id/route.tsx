@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useFetcher, useSearchParams } from 'react-router';
 import { Drawer, Input, Switch, Tooltip } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconDownload, IconEye, IconFile } from '@tabler/icons-react';
+import { IconChevronLeft, IconDownload, IconEye } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
 import { SUBMISSION_FEEDBACK_MAX_CHARS } from '@classmoji/utils';
@@ -22,6 +22,7 @@ import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 import HandInFileViewer, {
   type ViewableFile,
 } from '~/components/features/handins/HandInFileViewer';
+import FileTypeIcon from '~/components/features/handins/FileTypeIcon';
 import { previewKind } from '~/components/features/handins/filePreview';
 import type { Route } from './+types/route';
 
@@ -430,7 +431,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                       key={f.id}
                       className="flex items-center gap-3 rounded-lg ring-1 ring-line px-3 py-2 text-sm"
                     >
-                      <IconFile size={18} className="text-ink-3 shrink-0" />
+                      <FileTypeIcon name={f.filename} />
                       <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
                         {f.filename}
                       </span>

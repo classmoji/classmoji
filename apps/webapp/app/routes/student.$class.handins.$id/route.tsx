@@ -7,7 +7,6 @@ import {
   IconCircleCheck,
   IconDownload,
   IconEye,
-  IconFile,
   IconUpload,
   IconX,
 } from '@tabler/icons-react';
@@ -41,6 +40,7 @@ import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 import HandInFileViewer, {
   type ViewableFile,
 } from '~/components/features/handins/HandInFileViewer';
+import FileTypeIcon from '~/components/features/handins/FileTypeIcon';
 import { previewKind } from '~/components/features/handins/filePreview';
 import type { Route } from './+types/route';
 
@@ -429,7 +429,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                     key={f.id}
                     className="flex items-center gap-3 rounded-lg ring-1 ring-line px-3 py-2 text-sm"
                   >
-                    <IconFile size={18} className="text-ink-3 shrink-0" />
+                    <FileTypeIcon name={f.filename} />
                     <a
                       href={`/api/handin-file/${classSlug}/${f.id}`}
                       className={`min-w-0 flex-1 truncate hover:underline ${kept ? 'text-ink-1 font-medium' : 'text-ink-4 line-through'}`}
@@ -486,7 +486,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                       key={`${f.name}-${index}`}
                       className="flex items-center gap-3 rounded-lg ring-1 ring-line px-3 py-2 text-sm"
                     >
-                      <IconFile size={18} className="text-ink-3 shrink-0" />
+                      <FileTypeIcon name={f.name} />
                       <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
                         {f.name}
                       </span>
