@@ -428,7 +428,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                   {selected.files.map(f => (
                     <li
                       key={f.id}
-                      className="flex items-center gap-3 rounded-lg bg-paper ring-1 ring-line px-3 py-2 text-sm"
+                      className="flex items-center gap-3 rounded-lg ring-1 ring-line px-3 py-2 text-sm"
                     >
                       <IconFile size={18} className="text-ink-3 shrink-0" />
                       <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
