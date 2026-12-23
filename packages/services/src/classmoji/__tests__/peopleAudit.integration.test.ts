@@ -985,6 +985,17 @@ describe.skipIf(!RUN)('people services write their audit rows (integration)', ()
       expect(await rowsFor(studentId)).toHaveLength(1);
     });
 
+    it('says why Github’s part was not done, when it was not', async () => {
+      const studentId = await makeMember(X, 'refused-student', 'STUDENT');
+      await membershipService.remove(X.classroomId, studentId, 'STUDENT', {
+        audit: webActor(X, 'web:students.remove'),
+        providerSkipped: 'github_refused',
+      });
+      expect((await rowsFor(studentId)).map(r => r.data)).toEqual([
+        expect.objectContaining({ removal: 'completed', provider_skipped: 'github_refused' }),
+      ]);
+    });
+
     it('the MCP actor, carried through the run payload, under View as', async () => {
       const studentId = await makeMember(X, 'mcp-student', 'STUDENT');
       const payload = buildRemoveUserPayload({

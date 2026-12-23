@@ -590,6 +590,10 @@ const ConnectGithubPrompt = ({
   inviteClosed: keyof typeof INVITE_CLOSED | null;
 }) => {
   const [busy, setBusy] = useState(false);
+  // Said below: the dead link has nothing more to do in the address bar.
+  useEffect(() => {
+    if (inviteClosed) window.history.replaceState(window.history.state, '', '/select-organization');
+  }, [inviteClosed]);
 
   const connect = async () => {
     setBusy(true);

@@ -192,6 +192,7 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
               okText="Invite co-owner"
               cancelText="Cancel"
               placement="topRight"
+              styles={{ root: { maxWidth: 300 } }}
             >
               {submitButton}
             </Popconfirm>

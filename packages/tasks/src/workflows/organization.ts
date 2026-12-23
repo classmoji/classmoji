@@ -1,6 +1,6 @@
-import { logger, task } from '@trigger.dev/sdk';
-import { retryOnGitBlip } from '../helpers/gitRetry.ts';
-import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
+import { logger, metadata, task } from '@trigger.dev/sdk';
+import { githubRateLimit, retryOnGitBlip } from '../helpers/gitRetry.ts';
+import getPrisma from '@classmoji/database';
 import { GITLAB_PROJECTS_SUBGROUP, gitUsername } from '@classmoji/utils';
 import {
   ClassmojiService,
@@ -145,9 +145,16 @@ async function activateMembership(
     // By id: the loop already holds each membership row, and a user may hold
     // several roles in one classroom — resolving by (classroom, user) again
     // would activate whichever row came back first, once per iteration.
-    await ClassmojiService.classroomMembership.updateById(membership.id, {
-      has_accepted_invite: true,
-    });
+    try {
+      await ClassmojiService.classroomMembership.updateById(membership.id, {
+        has_accepted_invite: true,
+      });
+    } catch (error: unknown) {
+      // Removed since this run read it: nothing of it comes back, and their
+      // other classes go on.
+      if ((error as { code?: unknown })?.code !== 'P2025') throw error;
+      continue;
+    }
 
     // Only students get assignment repos. The class creator's test student
     // ("Student view") gets its repos from the normal create/release flow; joining
@@ -373,6 +380,126 @@ export const memberAddedHandlerTask = task({
   },
 });
 
+/**
+ * A refusal by Github that trying again would not change: a 4xx that is no rate
+ * limit. Anything else (an outage, the database, a bug of ours) is a failure.
+ */
+const githubRefused = (error: unknown): boolean => {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === 'number' && status >= 400 && status < 500 && !githubRateLimit(error);
+};
+
+/** Why Github's part of a removal was not (all) done: for its audit row and the run's output. */
+type GithubSkip = 'github_refused' | 'github_team_refused' | 'github_not_installed';
+
+/** On the run: an attempt found their invitation to the organization still open. */
+const INVITATION_SEEN = 'organization_invitation_seen';
+
+/** Github's answer when there is nothing (left) to remove. */
+const alreadyGone = (error: unknown) => {
+  if ((error as { status?: unknown })?.status !== 404) throw error;
+};
+
+/**
+ * The Github side of a removal: the person leaves the class's team, then the
+ * organization when no other class of theirs is in it. Where they stand there
+ * is Github's to say, since our own `has_accepted_invite` may be behind:
+ *  - an owner of the organization, or someone invited as one, stays: Classmoji
+ *    never invites at that role;
+ *  - an open invitation is withdrawn. Github does not say here who sent it, so
+ *    one the owner sent by hand goes too;
+ *  - an active member is removed when we count them as joined, or when this run
+ *    found their invitation open and they accepted it since. Any other is left
+ *    there: Classmoji may not be what brought them in.
+ * Throws what Github refuses, except that there is nothing to remove. A refusal
+ * about the team alone (one synced from elsewhere, say) is answered.
+ */
+async function leaveOnGithub({
+  user,
+  gitOrganization,
+  classroom,
+  role = 'STUDENT',
+}: {
+  user: RemoveUserPayload['user'];
+  gitOrganization: GitOrgData;
+  classroom: { id: string; slug: string };
+  role?: RemoveUserPayload['role'];
+}): Promise<GithubSkip | null> {
+  const gitProvider = getGitProvider(gitOrganization) as GitHubProvider;
+  const orgLogin = gitOrganization.login;
+  // By the stored account id: the person may have renamed their account, and
+  // somebody else may hold the old name. The payload's login covers a user
+  // with no stored account.
+  const username = await ClassmojiService.user.currentGithubLogin(gitProvider, user.id, user.login);
+  if (!username) {
+    console.log(`[remove_user] User ${user.id} has no Github account, skipping git removal`);
+    return null;
+  }
+
+  // Step 1: Remove user from classroom-specific team, unless another role
+  // they still hold in this classroom maps to the SAME team. Every
+  // non-student role shares one staff team ({slug}-assistants — see
+  // getTeamNameForClassroom), and that team is what grants the staff their
+  // repository permission, so it must survive while any of those roles does.
+  // The role being removed is excluded from the check by construction, so
+  // the answer is the same whether it runs before or after the membership
+  // row is deleted.
+  const teamSlug = getTeamNameForClassroom(classroom, role);
+
+  // Removing OWNER takes the ASSISTANT row with it.
+  const leaving = ClassmojiService.classroomMembership.rolesLeavingWith(role);
+  const rolesSharingTeam = (['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'] as const).filter(
+    other => !leaving.includes(other) && getTeamNameForClassroom(classroom, other) === teamSlug
+  );
+  const keepsTeam =
+    rolesSharingTeam.length > 0 &&
+    (await ClassmojiService.classroomMembership.hasRole(classroom.id, user.id, rolesSharingTeam));
+
+  // Step 2: only out of the organization with no other classroom of theirs in
+  // it. Read before anything is changed, so that a later attempt of this run
+  // knows of an invitation accepted in between.
+  const leavesOrg = await ClassmojiService.classroomMembership.shouldRemoveFromGitOrg(
+    gitOrganization.id,
+    user.id,
+    classroom.id,
+    role
+  );
+  const standing = leavesOrg ? await gitProvider.orgMembership(orgLogin, username) : null;
+  if (standing?.state === 'pending') metadata.set(INVITATION_SEEN, true);
+  if (!leavesOrg) {
+    console.log(
+      `[remove_user] User ${username} has other classroom memberships in ${orgLogin}, keeping in org`
+    );
+  }
+
+  let skipped: GithubSkip | null = null;
+  if (keepsTeam) {
+    console.log(
+      `[remove_user] User ${username} holds another role in ${classroom.slug} that shares team ${teamSlug}, keeping in team`
+    );
+  } else {
+    try {
+      await gitProvider.removeTeamMember(orgLogin, teamSlug, username);
+    } catch (error: unknown) {
+      if (!githubRefused(error)) throw error;
+      // A 404: no such team, or they are not in it.
+      if ((error as { status?: unknown }).status !== 404) skipped = 'github_team_refused';
+      console.log(
+        `[remove_user] Could not remove ${username} from team ${teamSlug}: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+
+  if (!standing || standing.role === 'admin') return skipped;
+  if (standing.state === 'pending') {
+    // Also right when they accept meanwhile: the call then removes the member.
+    await gitProvider.withdrawOrganizationInvitation(orgLogin, username).catch(alreadyGone);
+  } else if (user.has_accepted_invite || metadata.get(INVITATION_SEEN) === true) {
+    await gitProvider.removeFromOrganization(orgLogin, username).catch(alreadyGone);
+  }
+  return skipped;
+}
+
 export const removeUserFromOrganizationTask = task({
   id: 'remove_user_from_organization',
   queue: {
@@ -454,104 +581,43 @@ export const removeUserFromOrganizationTask = task({
       );
     }
 
-    // The username on the org's provider, read from the stored account; the
-    // payload's `login` is what the caller resolved and covers a deleted user.
-    const storedUser = await getPrisma().user.findUnique({
-      where: { id: user.id },
-      select: { ...GIT_IDENTITY },
-    });
-    const username = gitUsername(storedUser, gitOrgData.provider) ?? user.login;
-
-    if (user.has_accepted_invite && !username) {
-      console.log(
-        `[remove_user] User ${user.id} has no ${gitOrgData.provider} username, skipping git removal`
-      );
-    } else if (user.has_accepted_invite && username) {
-      const gitProvider = getGitProvider(gitOrgData);
-      const orgLogin = gitOrgData.login;
-
-      // Step 1: Remove user from classroom-specific team, unless another role
-      // they still hold in this classroom maps to the SAME team. Every
-      // non-student role shares one staff team ({slug}-assistants — see
-      // getTeamNameForClassroom), and that team is what grants the staff their
-      // repository permission, so it must survive while any of those roles does.
-      // The role being removed is excluded from the check by construction, so
-      // the answer is the same whether it runs before or after the membership
-      // row is deleted below.
-      const userRole = role || 'STUDENT';
-      const teamSlug = getTeamNameForClassroom(classroomData, userRole);
-
-      // Removing OWNER takes the ASSISTANT row with it.
-      const leaving = ClassmojiService.classroomMembership.rolesLeavingWith(userRole);
-      const rolesSharingTeam = (['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'] as const).filter(
-        other =>
-          !leaving.includes(other) && getTeamNameForClassroom(classroomData, other) === teamSlug
-      );
-      const keepsTeam =
-        rolesSharingTeam.length > 0 &&
-        (await ClassmojiService.classroomMembership.hasRole(
-          classroomData.id,
-          user.id,
-          rolesSharingTeam
-        ));
-
-      if (keepsTeam) {
-        console.log(
-          `[remove_user] User ${username} holds another role in ${classroomData.slug} that shares team ${teamSlug}, keeping in team`
-        );
-      } else {
-        try {
-          await gitProvider.removeTeamMember(orgLogin, teamSlug, username);
-        } catch (error: unknown) {
-          // Team might not exist or user not in team - log but continue
-          console.log(
-            `[remove_user] Could not remove ${username} from team ${teamSlug}: ${error instanceof Error ? error.message : String(error)}`
-          );
-        }
-      }
-
-      // Step 2: Check if user has other classroom memberships in this GitHub org
-      const shouldRemoveFromOrg = await ClassmojiService.classroomMembership.shouldRemoveFromGitOrg(
-        gitOrgData.id,
-        user.id,
-        classroomData.id,
-        userRole
-      );
-
-      // Step 3: Only remove from GitHub org if no other classroom memberships
-      if (shouldRemoveFromOrg) {
-        try {
-          await gitProvider.removeFromOrganization(orgLogin, username);
-        } catch (error: unknown) {
-          if ((error as { status?: unknown })?.status !== 404) throw error;
-          // Github cannot find the stored login: the user renamed or deleted
-          // their account. Remove them under their current login, if any;
-          // either way the membership below must still go.
-          const current = await ClassmojiService.user.currentGithubLogin(
-            gitProvider as GitHubProvider,
-            user.id,
-            username
-          );
-          if (current && current !== username) {
-            await gitProvider.removeFromOrganization(orgLogin, current);
-          } else {
-            console.log(
-              `[remove_user] Github cannot find ${username}, nothing to remove from ${orgLogin}`
-            );
-          }
-        }
-      } else {
-        console.log(
-          `[remove_user] User ${username} has other classroom memberships in ${orgLogin}, keeping in org`
-        );
+    // Someone we count as joined stays until Github has let them go. One who is
+    // not leaves the class all the same when Github refuses for good, and the
+    // removal says so.
+    let skipped: GithubSkip | null = null;
+    // Someone with no Github account at all (a learner an LMS launch enrolled)
+    // has nothing there: Github is not asked, and nothing was skipped.
+    const onGithub =
+      Boolean(user.login) || (await ClassmojiService.user.githubAccountId(user.id)) !== null;
+    if (!onGithub) {
+      console.log(`[remove_user] User ${user.id} has no Github account, skipping git removal`);
+    } else if (!user.has_accepted_invite && !gitOrgData.github_installation_id) {
+      skipped = 'github_not_installed';
+    } else {
+      try {
+        skipped = await leaveOnGithub({
+          user,
+          gitOrganization: gitOrgData,
+          classroom: classroomData,
+          role,
+        });
+      } catch (error: unknown) {
+        if (user.has_accepted_invite || !githubRefused(error)) throw error;
+        skipped = 'github_refused';
+        logger.warn('Github refused its part of a pending member’s removal', {
+          userId: user.id,
+          organization: gitOrgData.login,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
 
-    return ClassmojiService.classroomMembership.remove(
+    const removed = await ClassmojiService.classroomMembership.remove(
       classroomData.id,
       user.id,
       role || 'STUDENT',
-      actor
+      { ...actor, ...(skipped ? { providerSkipped: skipped } : {}) }
     );
+    return { ...removed, ...(skipped ? { provider_skipped: skipped } : {}) };
   },
 });
