@@ -264,7 +264,12 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [viewing, setViewing] = useState<ViewableFile | null>(null);
-  const addFiles = (files: FileList | null) => setPicked(p => [...p, ...Array.from(files ?? [])]);
+  const addFiles = (files: FileList | null) => {
+    // Copied now: the list is the input's own, and it empties when the input
+    // is cleared, which happens before React runs a queued update.
+    const chosen = Array.from(files ?? []);
+    if (chosen.length > 0) setPicked(p => [...p, ...chosen]);
+  };
 
   const callout = useCallout();
   const status = useRef<HTMLElement>(null);
