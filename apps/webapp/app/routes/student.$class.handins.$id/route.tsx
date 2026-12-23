@@ -2,9 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, redirect, useFetcher } from 'react-router';
 import { Input } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconDownload, IconFile, IconUpload, IconX } from '@tabler/icons-react';
+import {
+  IconChevronLeft,
+  IconCircleCheck,
+  IconDownload,
+  IconFile,
+  IconUpload,
+  IconX,
+} from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
+import { useCallout } from '@classmoji/ui-components';
 import {
   HANDIN_FILE_MAX_BYTES,
   HANDIN_MAX_FILES,
@@ -249,13 +257,27 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   const [picked, setPicked] = useState<File[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  // A submission that went through: start again from what is stored.
+  const callout = useCallout();
+  const status = useRef<HTMLElement>(null);
+  // The answer already told to the student, so a re-render tells it once.
+  const told = useRef<ActionResult | undefined>(undefined);
+
+  // A submission that went through: say so, show its receipt, and start again
+  // from what is stored.
   useEffect(() => {
-    if (fetcher.state === 'idle' && fetcher.data?.ok) {
-      setPicked([]);
-      uploaded.current.clear();
-    }
-  }, [fetcher.state, fetcher.data]);
+    if (fetcher.state !== 'idle' || !fetcher.data?.ok || told.current === fetcher.data) return;
+    told.current = fetcher.data;
+    setPicked([]);
+    uploaded.current.clear();
+    callout.show({
+      variant: 'success',
+      title: 'Submission received',
+      message: fetcher.data.message,
+      autoDismissMs: 5000,
+    });
+    status.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [fetcher.state, fetcher.data, callout]);
+  const justSubmitted = fetcher.state === 'idle' && fetcher.data?.ok === true;
   useEffect(() => {
     setText(submission?.body ?? '');
     setKeep(submission?.files.map(f => f.id) ?? []);
@@ -328,15 +350,39 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
         ) : null}
         <CourseworkMaterials materials={materials} />
 
-        {submission && (
-          <section className="text-sm text-ink-2">
-            Submitted {fmt(submission.submittedAt)}
-            {submission.lateHours > 0 && (
-              <span className="ml-2 chip chip-submitted">{submission.lateHours}h late</span>
-            )}
-            {submission.isLateOverride && (
-              <span className="ml-2 text-xs text-ink-3">Late penalty waived</span>
-            )}
+        {submission ? (
+          <section
+            ref={status}
+            role="status"
+            className="rounded-xl bg-mint-bg ring-1 ring-mint-bord p-4 flex items-start gap-3"
+          >
+            <IconCircleCheck size={22} className="text-mint-ink shrink-0 mt-0.5" />
+            <div className="flex flex-col gap-0.5 text-sm">
+              <span className="font-semibold text-mint-ink">
+                {justSubmitted ? 'Submission received' : 'Submitted'}
+                {submission.lateHours > 0 && (
+                  <span className="ml-2 chip chip-submitted">{submission.lateHours}h late</span>
+                )}
+              </span>
+              <span className="text-ink-2">
+                {fmt(submission.submittedAt)}
+                {submission.files.length > 0 &&
+                  ` · ${submission.files.length} ${submission.files.length === 1 ? 'file' : 'files'}`}
+                {submission.submitCount > 1 && ` · submitted ${submission.submitCount} times`}
+              </span>
+              {submission.isLateOverride && (
+                <span className="text-xs text-ink-3">Late penalty waived</span>
+              )}
+              {canSubmit && (
+                <span className="text-xs text-ink-3">
+                  You can change your files and submit again until it is graded.
+                </span>
+              )}
+            </div>
+          </section>
+        ) : (
+          <section className="rounded-xl bg-page-over p-4 text-sm text-ink-2">
+            <span className="font-semibold text-ink-1">Not submitted yet</span>
           </section>
         )}
 
@@ -478,12 +524,9 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
               {uploadError}
             </div>
           )}
-          {!uploadError && !busy && fetcher.data && (
-            <div
-              role="status"
-              className={`text-sm ${fetcher.data.ok ? 'text-mint-ink' : 'text-rose-ink'}`}
-            >
-              {fetcher.data.ok ? fetcher.data.message : fetcher.data.error}
+          {!uploadError && !busy && fetcher.data && !fetcher.data.ok && (
+            <div role="alert" className="text-sm text-rose-ink">
+              {fetcher.data.error}
             </div>
           )}
           {whyNot ? (
