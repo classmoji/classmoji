@@ -256,6 +256,8 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   const [keep, setKeep] = useState<string[]>(submission?.files.map(f => f.id) ?? []);
   const [picked, setPicked] = useState<File[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const addFiles = (files: FileList | null) => setPicked(p => [...p, ...Array.from(files ?? [])]);
 
   const callout = useCallout();
   const status = useRef<HTMLElement>(null);
@@ -411,32 +413,45 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
         ) : null}
 
         <section className="flex flex-col gap-3">
-          <h2 className="text-sm font-semibold text-ink-1">Your files</h2>
+          <h2 className="text-base font-semibold text-ink-1">Your files</h2>
           {(submission?.files.length ?? 0) > 0 && (
-            <ul className="flex flex-col gap-1.5">
+            <ul className="flex flex-col gap-2">
               {submission!.files.map(f => {
                 const kept = keep.includes(f.id);
                 return (
-                  <li key={f.id} className="flex items-center gap-2 text-sm">
+                  <li
+                    key={f.id}
+                    className="flex items-center gap-3 rounded-lg bg-paper ring-1 ring-line px-3 py-2 text-sm"
+                  >
+                    <IconFile size={18} className="text-ink-3 shrink-0" />
                     <a
                       href={`/api/handin-file/${classSlug}/${f.id}`}
-                      className={`inline-flex items-center gap-2 hover:underline ${kept ? 'text-ink-1' : 'text-ink-4 line-through'}`}
+                      className={`min-w-0 flex-1 truncate hover:underline ${kept ? 'text-ink-1 font-medium' : 'text-ink-4 line-through'}`}
                     >
-                      <IconFile size={15} className="text-ink-3" />
                       {f.filename}
-                      <span className="text-ink-3">{formatBytes(f.sizeBytes)}</span>
-                      <IconDownload size={14} className="text-ink-3" />
+                    </a>
+                    <span className="text-xs text-ink-3 shrink-0">{formatBytes(f.sizeBytes)}</span>
+                    <span className="text-xs text-ink-3 shrink-0">
+                      {kept ? 'Submitted' : 'Will be removed'}
+                    </span>
+                    <a
+                      href={`/api/handin-file/${classSlug}/${f.id}`}
+                      className="text-ink-3 hover:text-ink-1 shrink-0"
+                      aria-label={`Download ${f.filename}`}
+                    >
+                      <IconDownload size={16} />
                     </a>
                     {canSubmit && (
                       <button
                         type="button"
-                        className="text-xs text-ink-3 hover:text-ink-1"
+                        className="text-xs text-ink-3 hover:text-ink-1 shrink-0"
+                        disabled={busy}
                         onClick={() =>
                           setKeep(k => (kept ? k.filter(id => id !== f.id) : [...k, f.id]))
                         }
                         aria-label={kept ? `Remove ${f.filename}` : `Keep ${f.filename}`}
                       >
-                        {kept ? <IconX size={14} /> : 'Keep'}
+                        {kept ? <IconX size={16} /> : 'Keep'}
                       </button>
                     )}
                   </li>
@@ -450,20 +465,26 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
           {canSubmit && filesAvailable && (
             <div className="flex flex-col gap-2">
               {picked.length > 0 && (
-                <ul className="flex flex-col gap-1.5">
+                <ul className="flex flex-col gap-2">
                   {picked.map((f, index) => (
-                    <li key={`${f.name}-${index}`} className="flex items-center gap-2 text-sm">
-                      <IconFile size={15} className="text-ink-3" />
-                      <span className="text-ink-1">{f.name}</span>
-                      <span className="text-ink-3">{formatBytes(f.size)}</span>
+                    <li
+                      key={`${f.name}-${index}`}
+                      className="flex items-center gap-3 rounded-lg bg-paper ring-1 ring-line px-3 py-2 text-sm"
+                    >
+                      <IconFile size={18} className="text-ink-3 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
+                        {f.name}
+                      </span>
+                      <span className="text-xs text-ink-3 shrink-0">{formatBytes(f.size)}</span>
+                      <span className="text-xs text-amber-ink shrink-0">Not submitted yet</span>
                       <button
                         type="button"
-                        className="text-ink-3 hover:text-ink-1"
+                        className="text-ink-3 hover:text-ink-1 shrink-0"
                         disabled={busy}
                         onClick={() => setPicked(p => p.filter((_, i) => i !== index))}
                         aria-label={`Remove ${f.name}`}
                       >
-                        <IconX size={14} />
+                        <IconX size={16} />
                       </button>
                     </li>
                   ))}
@@ -475,27 +496,45 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                 multiple
                 className="hidden"
                 onChange={e => {
-                  const chosen = Array.from(e.target.files ?? []);
                   // Added to those already chosen; the input is cleared so the
                   // same file can be chosen again after it is removed.
-                  setPicked(p => [...p, ...chosen]);
+                  addFiles(e.target.files);
                   e.target.value = '';
                 }}
               />
-              <button
-                type="button"
-                className="btn w-fit inline-flex items-center gap-1.5"
-                disabled={busy}
-                onClick={() => fileInput.current?.click()}
+              <div
+                className={`flex flex-col items-center gap-2 rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors ${
+                  dragging ? 'border-accent bg-page-over' : 'border-line-strong'
+                }`}
+                onDragOver={e => {
+                  e.preventDefault();
+                  if (!busy) setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={e => {
+                  e.preventDefault();
+                  setDragging(false);
+                  if (!busy) addFiles(e.dataTransfer.files);
+                }}
               >
-                <IconUpload size={15} /> {picked.length > 0 ? 'Add files' : 'Choose files'}
-              </button>
-              <span className="text-xs text-ink-3">
-                Up to {HANDIN_MAX_FILES} files, {HANDIN_FILE_MAX_BYTES / MB} MB each and{' '}
-                {HANDIN_SUBMISSION_MAX_BYTES / MB} MB in all. For a project, zip its folder and
-                leave out dependencies and build output (node_modules, .venv, dist), .git and
-                secrets.
-              </span>
+                <IconUpload size={28} className="text-ink-3" />
+                <span className="text-sm font-medium text-ink-1">
+                  Drag files here, or choose them
+                </span>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  {picked.length > 0 || keep.length > 0 ? 'Add files' : 'Choose files'}
+                </button>
+                <span className="max-w-md text-xs text-ink-3">
+                  Up to {HANDIN_MAX_FILES} files, {HANDIN_FILE_MAX_BYTES / MB} MB each,{' '}
+                  {HANDIN_SUBMISSION_MAX_BYTES / MB} MB in all. For a project, upload a zip of its
+                  folder without node_modules, build output, .git or secrets.
+                </span>
+              </div>
             </div>
           )}
           <label htmlFor="handin-notes" className="text-sm font-semibold text-ink-1">
