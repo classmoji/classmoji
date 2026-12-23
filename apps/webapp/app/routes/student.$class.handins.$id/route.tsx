@@ -6,6 +6,7 @@ import {
   IconChevronLeft,
   IconCircleCheck,
   IconDownload,
+  IconEye,
   IconFile,
   IconUpload,
   IconX,
@@ -37,6 +38,10 @@ import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
 import CourseworkMaterials from '~/components/features/assignments/CourseworkMaterials';
 import Emoji from '~/components/ui/display/Emoji';
 import { formatBytes } from '~/components/features/media/mediaUploadOptions';
+import HandInFileViewer, {
+  type ViewableFile,
+} from '~/components/features/handins/HandInFileViewer';
+import { previewKind } from '~/components/features/handins/filePreview';
 import type { Route } from './+types/route';
 
 /**
@@ -257,6 +262,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   const [picked, setPicked] = useState<File[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [viewing, setViewing] = useState<ViewableFile | null>(null);
   const addFiles = (files: FileList | null) => setPicked(p => [...p, ...Array.from(files ?? [])]);
 
   const callout = useCallout();
@@ -434,6 +440,15 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                     <span className="text-xs text-ink-3 shrink-0">
                       {kept ? 'Submitted' : 'Will be removed'}
                     </span>
+                    {previewKind(f.filename) !== 'none' && (
+                      <button
+                        type="button"
+                        className="inline-flex shrink-0 items-center gap-1 text-ink-2 hover:text-ink-1"
+                        onClick={() => setViewing(f)}
+                      >
+                        <IconEye size={16} /> View
+                      </button>
+                    )}
                     <a
                       href={`/api/handin-file/${classSlug}/${f.id}`}
                       className="text-ink-3 hover:text-ink-1 shrink-0"
@@ -605,6 +620,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
           )}
         </section>
       </div>
+      <HandInFileViewer classSlug={classSlug} file={viewing} onClose={() => setViewing(null)} />
     </div>
   );
 };

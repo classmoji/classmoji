@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useFetcher, useSearchParams } from 'react-router';
 import { Drawer, Input, Switch, Tooltip } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconDownload, IconFile } from '@tabler/icons-react';
+import { IconChevronLeft, IconDownload, IconEye, IconFile } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
 import { SUBMISSION_FEEDBACK_MAX_CHARS } from '@classmoji/utils';
@@ -19,6 +19,10 @@ import GradesReleasedControl, {
 } from '~/components/features/grading/GradesReleasedControl';
 import Emoji from '~/components/ui/display/Emoji';
 import { formatBytes } from '~/components/features/media/mediaUploadOptions';
+import HandInFileViewer, {
+  type ViewableFile,
+} from '~/components/features/handins/HandInFileViewer';
+import { previewKind } from '~/components/features/handins/filePreview';
 import type { Route } from './+types/route';
 
 /**
@@ -265,6 +269,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
   const releaseFetcher = useFetcher<ActionResult>();
   const busy = fetcher.state !== 'idle';
   const [feedback, setFeedback] = useState(selected?.feedback ?? '');
+  const [viewing, setViewing] = useState<ViewableFile | null>(null);
   useEffect(() => setFeedback(selected?.feedback ?? ''), [selected?.id, selected?.feedback]);
 
   const post = (intent: string, body: Record<string, unknown>, which = fetcher) =>
@@ -419,17 +424,34 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
               {selected.files.length === 0 ? (
                 <div className="text-sm text-ink-3">No files.</div>
               ) : (
-                <ul className="flex flex-col gap-1.5">
+                <ul className="flex flex-col gap-2">
                   {selected.files.map(f => (
-                    <li key={f.id}>
+                    <li
+                      key={f.id}
+                      className="flex items-center gap-3 rounded-lg bg-paper ring-1 ring-line px-3 py-2 text-sm"
+                    >
+                      <IconFile size={18} className="text-ink-3 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
+                        {f.filename}
+                      </span>
+                      <span className="text-xs text-ink-3 shrink-0">
+                        {formatBytes(f.sizeBytes)}
+                      </span>
+                      {previewKind(f.filename) !== 'none' && (
+                        <button
+                          type="button"
+                          className="inline-flex shrink-0 items-center gap-1 text-ink-2 hover:text-ink-1"
+                          onClick={() => setViewing(f)}
+                        >
+                          <IconEye size={16} /> View
+                        </button>
+                      )}
                       <a
                         href={`/api/handin-file/${classSlug}/${f.id}`}
-                        className="inline-flex items-center gap-2 text-sm text-ink-1 hover:underline"
+                        className="shrink-0 text-ink-3 hover:text-ink-1"
+                        aria-label={`Download ${f.filename}`}
                       >
-                        <IconFile size={15} className="text-ink-3" />
-                        {f.filename}
-                        <span className="text-ink-3">{formatBytes(f.sizeBytes)}</span>
-                        <IconDownload size={14} className="text-ink-3" />
+                        <IconDownload size={16} />
                       </a>
                     </li>
                   ))}
@@ -539,6 +561,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
           </div>
         )}
       </Drawer>
+      <HandInFileViewer classSlug={classSlug} file={viewing} onClose={() => setViewing(null)} />
     </div>
   );
 };
