@@ -220,6 +220,50 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
     );
   });
 
+  it('a launch on a file upload assignment lands on the submission page and records it, in a class whose students need no git account', async () => {
+    await db.classroom.update({ where: { id: classroom.id }, data: { students_use_git: false } });
+    const { module_id } = await db.assignment.findUniqueOrThrow({ where: { id: assignmentId } });
+    const handIn = await db.assignment.create({
+      data: { module_id, type: 'SUBMISSION', title: 'Essay', weight: 10, is_published: true },
+    });
+    try {
+      const opened = await open(
+        claimsWith(
+          { sub: 'han', custom: { assignment: handIn.id } },
+          { ...agsClaim({ lineitem: lineitem(3) }), [`${LTI}resource_link`]: { id: 'rl-essay' } }
+        )
+      );
+      expect(opened.path).toMatch(new RegExp(`^/student/[^/]+/handins/${handIn.id}$`));
+      expect(await targetsOf(opened.userId)).toMatchObject([
+        { assignment_id: handIn.id, page_id: null, lineitem_url: lineitem(3) },
+      ]);
+      // Enrolled and accepted with no git step: the grade pair is the only
+      // work the launch queues.
+      expect(
+        await db.classroomMembership.findMany({
+          where: { classroom_id: classroom.id, user_id: opened.userId },
+          select: { role: true, has_accepted_invite: true },
+        })
+      ).toEqual([{ role: 'STUDENT', has_accepted_invite: true }]);
+      expect(trigger.mock.calls.map(([id, payload]) => [id, payload])).toEqual([
+        ['lti-grade-sync', { assignmentId: handIn.id, userId: opened.userId }],
+      ]);
+
+      // A draft is the class home, and nothing is recorded for it.
+      await db.assignment.update({ where: { id: handIn.id }, data: { is_published: false } });
+      const draft = await open(
+        claimsWith(
+          { sub: 'ivo', custom: { assignment: handIn.id } },
+          { ...agsClaim({ lineitem: lineitem(3) }), [`${LTI}resource_link`]: { id: 'rl-essay' } }
+        )
+      );
+      expect(draft.path).toMatch(/^\/student\/[^/]+$/);
+      expect(await targetsOf(draft.userId)).toEqual([]);
+    } finally {
+      await db.classroom.update({ where: { id: classroom.id }, data: { students_use_git: true } });
+    }
+  });
+
   it.each([
     [
       'without the score scope',

@@ -1804,6 +1804,15 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(where(await staff(await member('TEACHER'), { quiz_id: quiz.id }))).toBe(
         `/teacher/${slug}/quizzes/${quiz.id}`
       );
+      const { id: moduleId } = await db.module.create({
+        data: { classroom_id: classroom.id, title: 'Week 1' },
+      });
+      const handIn = await db.assignment.create({
+        data: { module_id: moduleId, type: 'SUBMISSION', title: 'Essay' },
+      });
+      expect(where(await staff(await member('TEACHER'), { assignment: handIn.id }))).toBe(
+        `/teacher/${slug}/handins/${handIn.id}`
+      );
       expect(where(await staff(await member('ASSISTANT'), { page_id: page.id }))).toBe(
         `/assistant/${slug}/pages/${page.id}`
       );

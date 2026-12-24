@@ -119,6 +119,7 @@ describe.skipIf(!RUN)('requireGitForStudents (real database)', async () => {
   afterAll(async () => {
     await db.classroom.deleteMany({ where: { git_org_id: orgId } });
     await db.gitOrganization.deleteMany({ where: { id: orgId } });
+    await db.ltiInstall.deleteMany({ where: { id: installId } });
     await db.ltiPlatform.deleteMany({ where: { id: platformId } });
     await db.user.deleteMany({ where: { id: { in: userIds } } });
   });

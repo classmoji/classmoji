@@ -7,8 +7,8 @@
  *   - CONFINED: reads it on purpose (`getAuthSession(…, { allowConfined: true })`,
  *     `embedSession`, which reads it so, or better-auth's own read followed by
  *     `confinedMarkerOf`), and answers it as this file says.
- *   - REFUSED: an account feature (create and import, the example classroom,
- *     the join link, user settings, notifications, pins, feedback board
+ *   - REFUSED: an account feature (create and import, the join link,
+ *     user settings, notifications, pins, feedback board
  *     writes). It reads through `accountSession`, `requireAccountSession` or
  *     `checkAuth` (utils/confinedSession.server.ts), which answer a confined
  *     session 403 "Open this class from your LMS, or sign in." and anyone else

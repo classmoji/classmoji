@@ -273,6 +273,58 @@ describe.skipIf(!RUN)('a confined launch session’s token (database)', () => {
     }
   });
 
+  it('reads its own file upload work in its class, and is offered no tool that changes it', async () => {
+    const { resolveInternalToken } = await import('../internalToken.ts');
+    const handInIn = async (classroom_id: string) => {
+      const { id: module_id } = await prisma.module.create({
+        data: { classroom_id, title: 'Week 1' },
+      });
+      const { id } = await prisma.assignment.create({
+        data: { module_id, type: 'SUBMISSION', title: 'Essay', is_published: true },
+      });
+      return id;
+    };
+    const essay = await handInIn(classX);
+    const elsewhere = await handInIn(classY);
+    const client = await connect(
+      await resolveInternalToken(await mint({ confinedSessionId: sessionId }))
+    );
+    try {
+      const call = async (name: string, args: Record<string, unknown>) =>
+        (await client.callTool({ name, arguments: args })) as CallResult;
+      const own = await call('my_handin', { classroom: ref('x'), assignment_id: essay });
+      expect(own.isError).toBeFalsy();
+      expect(JSON.parse(text(own))).toMatchObject({ assignment: { id: essay }, submission: null });
+      const thread = await call('handin_comments_list', {
+        classroom: ref('x'),
+        assignment_id: essay,
+      });
+      expect(thread.isError).toBeFalsy();
+
+      // Another class of theirs, by its name or by the assignment's id.
+      for (const classroom of [ref('x'), ref('y')]) {
+        for (const name of ['my_handin', 'handin_comments_list']) {
+          expect((await call(name, { classroom, assignment_id: elsewhere })).isError).toBe(true);
+        }
+      }
+
+      // The token reads only: submitting and commenting stay on the page.
+      const names = (await client.listTools()).tools.map(t => t.name);
+      expect(names).toEqual(expect.arrayContaining(['my_handin', 'handin_comments_list']));
+      for (const name of [
+        'handin_upload_start',
+        'handin_submit',
+        'handin_comment_add',
+        'handin_comment_delete',
+      ]) {
+        expect(names).not.toContain(name);
+        await expect(client.callTool({ name, arguments: {} })).rejects.toThrow(/not found/);
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
   it('is refused once the session ends, and no new one is minted for it', async () => {
     const { resolveInternalToken } = await import('../internalToken.ts');
     const token = await mint({ confinedSessionId: sessionId });

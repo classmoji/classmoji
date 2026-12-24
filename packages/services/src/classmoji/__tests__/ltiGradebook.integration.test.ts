@@ -206,7 +206,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
 
   async function assignment(
     c: Course,
-    over: { type?: 'REPO' | 'QUIZ' | 'FORM'; published?: boolean } = {}
+    over: { type?: 'REPO' | 'QUIZ' | 'FORM' | 'SUBMISSION'; published?: boolean } = {}
   ) {
     const tag = next();
     const type = over.type ?? 'REPO';
@@ -872,10 +872,11 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
   });
 
   describe('columns', () => {
-    it('one per published REPO and QUIZ assignment, adopting a tagged item, never twice', async () => {
+    it('one per published REPO, QUIZ and SUBMISSION assignment, adopting a tagged item, never twice', async () => {
       const c = await course();
       const repo = await assignment(c);
       const quiz = await assignment(c, { type: 'QUIZ' });
+      const handIn = await assignment(c, { type: 'SUBMISSION' });
       const draft = await assignment(c, { published: false });
       const form = await assignment(c, { type: 'FORM' });
       const lms = lmsFor();
@@ -883,25 +884,26 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const adopted = `${c.origin}/api/lti/courses/1/line_items/adopted`;
       lms.items.push({ id: adopted, resourceId: quiz, tag: gb.COLUMN_TAG });
       const first = await sync(c, lms);
-      expect(first.columnsMade).toBe(2);
-      expect(lms.posts).toEqual([
-        expect.objectContaining({
-          resourceId: repo,
-          tag: 'classmoji',
-          scoreMaximum: 100,
-        }),
-      ]);
+      expect(first.columnsMade).toBe(3);
+      expect(lms.posts).toHaveLength(2);
+      expect(lms.posts).toEqual(
+        expect.arrayContaining(
+          [repo, handIn].map(resourceId =>
+            expect.objectContaining({ resourceId, tag: 'classmoji', scoreMaximum: 100 })
+          )
+        )
+      );
       const columns = await db.ltiGradeColumn.findMany({
         where: { course_link_id: c.linkId },
       });
-      expect(columns.map(col => col.assignment_id).sort()).toEqual([repo, quiz].sort());
+      expect(columns.map(col => col.assignment_id).sort()).toEqual([repo, quiz, handIn].sort());
       expect(columns.find(col => col.assignment_id === quiz)!.lineitem_url).toBe(adopted);
       expect(columns.map(col => col.assignment_id)).not.toContain(draft);
       expect(columns.map(col => col.assignment_id)).not.toContain(form);
 
       const again = await sync(c, lms);
       expect(again.columnsMade).toBe(0);
-      expect(lms.posts).toHaveLength(1);
+      expect(lms.posts).toHaveLength(2);
     });
 
     it('a column the LMS refuses is skipped and the next ones made, the run marked refused', async () => {

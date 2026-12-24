@@ -667,6 +667,70 @@ describe.skipIf(!RUN)('every grade-changing path posts the new score (real datab
     );
   });
 
+  it('the deadline run queues the students with nothing handed in, by their own or their team’s deadline', async () => {
+    const [missing, submitted, extended, ann, ben, cat, dan, eve, alone] = await Promise.all(
+      [
+        'dl-missing',
+        'dl-in',
+        'dl-hours',
+        'dl-ann',
+        'dl-ben',
+        'dl-cat',
+        'dl-dan',
+        'dl-eve',
+        'dl-no',
+      ].map(tag => user(tag, 'STUDENT'))
+    );
+    const deadline = new Date(Date.now() - H);
+    const solo = await handInAssignment({ deadline });
+    const unreleased = await handInAssignment({ deadline, released: false });
+    for (const who of [missing, submitted, extended]) await targets(who!, solo);
+    await targets(missing!, unreleased);
+    await handIn(submitted!, solo, new Date(deadline.getTime() - H));
+    await buyHours(extended!, solo, 5);
+
+    // Three teams of one set: handed in, nothing, nothing with hours bought.
+    const { tagId } = await teamOf([ann!, ben!]);
+    const teamWith = async (memberIds: string[]) => {
+      const other = await teamOf(memberIds);
+      await db.teamTag.updateMany({ where: { team_id: other.teamId }, data: { tag_id: tagId } });
+    };
+    await teamWith([cat!]);
+    await teamWith([dan!, eve!]);
+    const teamwork = await handInAssignment({ deadline, tagId });
+    for (const who of [ann, ben, cat, dan, eve, alone]) await targets(who!, teamwork);
+    await handIn(ann!, teamwork, new Date(deadline.getTime() - H));
+    await buyHours(dan!, teamwork, 5);
+
+    const run = async (now = new Date()) => {
+      const queued: { assignmentId: string; userId: string }[] = [];
+      await passback.queueDeadlineSyncs({
+        classroomIds: [classroomId],
+        now,
+        batchTrigger: async (_id, items) => {
+          for (const { payload } of items) {
+            queued.push(payload as { assignmentId: string; userId: string });
+          }
+        },
+      });
+      const on = (id: string) =>
+        queued.flatMap(p => (p.assignmentId === id ? [p.userId] : [])).sort();
+      return { solo: on(solo), unreleased: on(unreleased), teamwork: on(teamwork) };
+    };
+    expect(await run()).toEqual({
+      solo: [missing],
+      unreleased: [],
+      teamwork: [cat, alone].sort(),
+    });
+    expect(await run()).toEqual({ solo: [], unreleased: [], teamwork: [] });
+    // The hours bought run out: the student's own, and a teammate's for the whole team.
+    expect(await run(new Date(Date.now() + 5 * H))).toEqual({
+      solo: [extended],
+      unreleased: [],
+      teamwork: [dan, eve].sort(),
+    });
+  });
+
   it("a team's hand-in posts its grade to every member, whoever handed it in", async () => {
     const [ann, ben, other] = [
       await user('team-ann', 'STUDENT'),
