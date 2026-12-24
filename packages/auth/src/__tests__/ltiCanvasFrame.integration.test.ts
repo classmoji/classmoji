@@ -410,9 +410,10 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
     const refused = await launchPost(
       new Jar(),
       { id_token: idToken, state: b.state, lti_storage_state: a.data.value! },
-      { ...FRAMED, ...SAME_ORIGIN }
+      { ...FRAMED, ...SAME_ORIGIN, origin: WEBAPP }
     );
-    await expectFramedNotice(refused);
+    // Sent by our own storage page, which names no LMS page: the notice screen.
+    expect(refused.headers.get('location')).toMatch(/^\/lti\/notice\?reason=/);
     // Even with the token of the blob's own login, a blob read under another state is refused.
     const c = await framedLogin();
     const d = await framedLogin();
@@ -423,9 +424,38 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
         state: d.state,
         lti_storage_state: c.data.value!,
       },
-      { ...FRAMED, ...SAME_ORIGIN }
+      { ...FRAMED, ...SAME_ORIGIN, origin: WEBAPP }
     );
-    await expectFramedNotice(underOther);
+    expect(underOther.headers.get('location')).toMatch(/^\/lti\/notice\?reason=/);
+  });
+
+  // MUTATION: frame it by the client's installs (`clientFrameOrigins`) → the other school is named; this fails.
+  it("a launch with no login state names only the page that sent it, when the client's install holds it", async () => {
+    const { nonce } = await framedLogin();
+    const body = { id_token: await h.idToken(install, nonce, learner), state: 'x'.repeat(32) };
+    const other = await h.createInstall(install.platform, {
+      registeredBy: owner.id,
+      clientId: install.clientId,
+      tenant: 'other-school.example.edu',
+    });
+    await db.ltiInstall.update({
+      where: { id: other.id },
+      data: { api_origin: 'https://other-school.example.edu' },
+    });
+    try {
+      const sent = (origin?: string) =>
+        launchPost(new Jar(), body, { ...FRAMED, ...(origin ? { origin } : {}) });
+      await expectFramedNotice(await sent(`https://${TENANT}`));
+      const second = await sent('https://other-school.example.edu');
+      expect(frameAncestors(second)).toBe('https://other-school.example.edu');
+      // No page to name, or one the client does not hold: the notice screen, which no frame shows.
+      for (const origin of [undefined, 'null', WEBAPP, 'https://elsewhere.example.org']) {
+        const refused = await sent(origin);
+        expect(refused.headers.get('location')).toMatch(/^\/lti\/notice\?reason=/);
+      }
+    } finally {
+      await db.ltiInstall.delete({ where: { id: other.id } });
+    }
   });
 
   it('a framed launch that needs a screen offers a new tab; the handoff works once, from a same-origin post', async () => {

@@ -404,13 +404,13 @@ export async function clientFrameOrigins(
 /**
  * The origins that may show a refused login's or launch's notice in the
  * platform's frame, a page with no action in it: Coursera's, or, for Canvas,
- * `origin` (the page that sent the login), when a proven install of the client
+ * `origin` (the page that sent it), when a proven install of the client
  * pinned it, switched off or not, or the platform's API pattern covers it
  * (`https://*.instructure.com`). No other address of the client is named.
  */
 export async function noticeFrameOrigins(
   platform: { id: string; kind: string; api_origin: string },
-  clientId: string,
+  clientIds: readonly string[],
   origin: string | null,
   db: Db = getPrisma()
 ): Promise<string[]> {
@@ -424,7 +424,11 @@ export async function noticeFrameOrigins(
     return [exact];
   }
   const installs = await db.ltiInstall.findMany({
-    where: { platform_id: platform.id, client_id: clientId, proven_at: { not: null } },
+    where: {
+      platform_id: platform.id,
+      client_id: { in: [...clientIds] },
+      proven_at: { not: null },
+    },
     select: { api_origin: true, tenant: true },
     take: 50,
   });

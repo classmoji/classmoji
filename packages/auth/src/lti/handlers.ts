@@ -272,7 +272,7 @@ export async function handleLtiLogin(request: Request): Promise<Response> {
   const initiatedFrom = request.headers.get('origin');
   // Inside the LMS's frame, a refusal is a notice that frame may show.
   const noticeSources = async () =>
-    framed ? ltiLaunch.noticeFrameOrigins(platform, clientId, initiatedFrom) : null;
+    framed ? ltiLaunch.noticeFrameOrigins(platform, [clientId], initiatedFrom) : null;
   if (platform.disabled_at) return refuse('unknown_platform', [], await noticeSources());
   if (!(await ltiLaunch.clientKnown(platform.id, clientId))) {
     return refuse('unknown_client', [], await noticeSources());
@@ -369,9 +369,8 @@ export async function handleLtiLogin(request: Request): Promise<Response> {
 }
 
 /**
- * The platform an unverified id_token names, and the origins its client's
- * installs frame Classmoji under (`clientFrameOrigins`): only to choose the
- * platform's storage origin and the frame list of a page answering a framed
+ * The platform and clients an unverified id_token names: only to choose the
+ * platform's storage origin and what may frame a page answering a framed
  * launch before its token is verified. Null when the token names no enabled
  * platform. The issuer and audiences are capped as the launch caps them.
  */
@@ -389,10 +388,7 @@ async function unverifiedPlatform(idToken: string | null) {
     .slice(0, 5);
   const platform = await ltiLaunch.findPlatformByIssuer(payload.iss);
   if (!platform || platform.disabled_at) return null;
-  return {
-    platform,
-    frameSources: await ltiLaunch.clientFrameOrigins(platform, aud),
-  };
+  return { platform, aud };
 }
 
 /**
@@ -411,13 +407,14 @@ async function storageReadPage(
   const idToken = param(params, 'id_token', 16_384);
   if (!target || !STORAGE_TARGET_RE.test(target) || !idToken || !named) return null;
   const origin = storageOrigin(named.platform.auth_url);
-  if (!origin || named.frameSources.length === 0) return null;
+  const frameSources = await ltiLaunch.clientFrameOrigins(named.platform, named.aud);
+  if (!origin || frameSources.length === 0) return null;
   return storageGetPage({
     target,
     origin,
     state: stateId,
     idToken,
-    frameSources: named.frameSources,
+    frameSources,
   });
 }
 
@@ -437,13 +434,14 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   const expire = [expiredStateCookie(cookieName, { framed })];
   const idToken = param(params, 'id_token', 16_384);
   // Inside the LMS's frame, a refusal is a notice that frame may show: until
-  // the state is read, framed by the installs of the client the unverified
-  // token names (as the storage pages are); then by the login's own client's.
-  let named: Awaited<ReturnType<typeof unverifiedPlatform>> | undefined;
+  // the state is read, framed by the page that sent this post, when the client
+  // the unverified token names holds it (a post from our own storage page names
+  // no LMS page, and its notice is the screen); then by the login's own page.
   const unverifiedSources = async () => {
-    if (!framed) return null;
-    named ??= await unverifiedPlatform(idToken);
-    return named?.frameSources ?? null;
+    const named = framed ? await unverifiedPlatform(idToken) : null;
+    return named
+      ? ltiLaunch.noticeFrameOrigins(named.platform, named.aud, request.headers.get('origin'))
+      : null;
   };
   let raw: string | null;
   const fromStorage = params.get('lti_storage_state');
@@ -456,8 +454,7 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   } else {
     const cookie = stateCookiesOf(request.headers).find(([name]) => name === cookieName)?.[1];
     if (!cookie && framed) {
-      await unverifiedSources();
-      const read = await storageReadPage(params, stateId, named ?? null);
+      const read = await storageReadPage(params, stateId, await unverifiedPlatform(idToken));
       if (read) return read;
     }
     raw = cookie ? decodeURIComponent(cookie) : null;
@@ -482,7 +479,7 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   const clientId = state.c;
   const sentFrom = typeof state.o === 'string' ? state.o : null;
   const clientSources = async () =>
-    framed ? ltiLaunch.noticeFrameOrigins(platform, clientId, sentFrom) : null;
+    framed ? ltiLaunch.noticeFrameOrigins(platform, [clientId], sentFrom) : null;
   if (platform.disabled_at) return refuse('not_set_up', expire, await clientSources());
   if (!idToken) return refuse('bad_request', expire, await clientSources());
   // A login taken unconfirmed asks first, at top level only: never in a frame.
@@ -516,6 +513,7 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
       {
         framed,
         expire,
+        clientSources,
         confirmName: unconfirmed ? launchDisplayName(payload) : undefined,
       }
     );
@@ -723,10 +721,13 @@ async function deepLinkLaunch(
   {
     framed,
     expire,
+    clientSources,
     confirmName,
   }: {
     framed: boolean;
     expire: string[];
+    /** What frames the notice of a request its claims refuse: the login's own page. */
+    clientSources: () => Promise<string[] | null>;
     /** Set (the token's name, or null) when the login was taken unconfirmed. */
     confirmName?: string | null;
   }
@@ -736,10 +737,11 @@ async function deepLinkLaunch(
     platformStamp: verified.stamp,
   });
   if ('refused' in claims) {
-    const sources = framed
-      ? await ltiLaunch.clientFrameOrigins(platform, [verified.clientId])
-      : null;
-    return refuse(DEEP_LINK_CLAIM_NOTICES[claims.refused] ?? 'deep_link_refused', expire, sources);
+    return refuse(
+      DEEP_LINK_CLAIM_NOTICES[claims.refused] ?? 'deep_link_refused',
+      expire,
+      await clientSources()
+    );
   }
   const sources = framed ? await deepLinkFrameOrigins(claims) : null;
   const expiresAt = new Date(((payload.exp as number) + 60) * 1000);

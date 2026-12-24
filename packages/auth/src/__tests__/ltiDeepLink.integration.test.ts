@@ -213,7 +213,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     headers: Record<string, string> = {}
   ) {
     const jar = new Jar();
-    const { state, nonce } = await h.login(jar, install);
+    const { state, nonce } = await h.login(jar, install, {}, headers);
     const token = await request(nonce, o);
     const response = await h.post(jar, state, token, headers);
     return { jar, response, token, state };
@@ -329,8 +329,14 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     });
   });
 
-  it("inside the frame, a refusal is a notice the platform's frame shows", async () => {
+  // MUTATION: frame a refused request by the client's installs → the other school is named; this fails.
+  it("inside the frame, a refusal is a notice the login's own page shows, and no other address", async () => {
     const framed = { 'sec-fetch-dest': 'iframe' };
+    const other = await h.createInstall(install.platform, {
+      registeredBy: (await h.createUser('Other school')).id,
+      clientId: install.clientId,
+      tenant: 'other-school.instructure.com',
+    });
     for (const [o, title] of [
       [{ roles: [ROLE('Learner')] }, 'Only instructors add items'],
       [{ contextId: 'canvas-unlinked' }, 'This course isn&#39;t linked to a class'],
@@ -341,8 +347,10 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
       expect(response.headers.get('content-security-policy')).toContain(
         `frame-ancestors https://${TENANT}`
       );
+      expect(response.headers.get('content-security-policy')).not.toContain('other-school');
       expect(await response.text()).toContain(title);
     }
+    await db.ltiInstall.delete({ where: { id: other.id } });
   });
 
   it('uses its nonce once', async () => {
