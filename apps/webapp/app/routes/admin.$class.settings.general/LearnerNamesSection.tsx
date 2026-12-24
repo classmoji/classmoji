@@ -37,7 +37,7 @@ const LearnerNamesSection = ({ current }: LearnerNamesSectionProps) => {
   return (
     <SettingSection
       title="Learner names"
-      description="How a learner's name shows to other learners on team pages, forms and page comments. The teaching team always sees full names."
+      description="How a learner's name shows to other learners on team pages, team submissions, forms and page comments. The teaching team always sees full names."
     >
       <Form layout="vertical">
         <Form.Item label="Learner names shown to other learners">

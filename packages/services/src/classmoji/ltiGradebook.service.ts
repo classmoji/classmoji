@@ -32,8 +32,8 @@
  *         another LMS user.
  *     The LMS email is kept only while a row is unmatched.
  *   - With `gradebook_sync` on: a column (an AGS line item tagged with the
- *     assignment id, `COLUMN_TAG`) for each published REPO and QUIZ
- *     assignment that has no column and is not placed in the course as an
+ *     assignment id, `COLUMN_TAG`) for each published REPO, QUIZ and
+ *     SUBMISSION assignment that has no column and is not placed in the course as an
  *     LMS item (a learner launched it there). An existing line item with
  *     that tag is adopted before any is made, so a run that died after the
  *     LMS made one makes no second. A column whose line item the LMS removed

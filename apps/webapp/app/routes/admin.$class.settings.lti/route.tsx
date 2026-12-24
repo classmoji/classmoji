@@ -724,11 +724,11 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
           </ul>
         )}
         <p className="mt-3 text-xs text-ink-3">
-          With the embedded reader on, an LMS item opens its page, deck or quiz alone, and a link to
-          the whole class opens it with its navigation. With gradebook sync on, Classmoji reads the
-          Canvas course&rsquo;s roster and adds a gradebook column for each repository and quiz
-          assignment students can see, unless the assignment is already an item in the course. See
-          Gradebook &rarr; LMS.
+          With the embedded reader on, an LMS item opens its page, deck, quiz or file upload
+          assignment alone, and a link to the whole class opens it with its navigation. With
+          gradebook sync on, Classmoji reads the Canvas course&rsquo;s roster and adds a gradebook
+          column for each repository, quiz and file upload assignment students can see, unless the
+          assignment is already an item in the course. See Gradebook &rarr; LMS.
         </p>
         {courseLinks.some(link => link.platform.kind === 'coursera') && (
           <p className="mt-2 text-xs text-ink-3">

@@ -1,7 +1,7 @@
 /**
  * Who may pick items for an LMS deep linking request: the bound class's
  * accepted OWNER or TEACHER (`canEditPages`, the page edit rule: placing a
- * class's pages, decks and quizzes in the LMS course is course authoring,
+ * class's pages, decks and assignments in the LMS course is course authoring,
  * which an ASSISTANT does not do), with a full session of their own (not View
  * as), in a class that is not archived or an example (as owner LTI setup
  * requires) and that their role may change (the mutation rule: a LOCKED or
