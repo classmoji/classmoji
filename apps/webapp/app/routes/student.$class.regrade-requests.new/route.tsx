@@ -44,9 +44,9 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
   const { state, key } = useLocation();
-  const action = `/student/${classSlug}/regrade-requests/new`;
+  const formAction = `/student/${classSlug}/regrade-requests/new`;
   // A request waits for its answer: the form may be open again, but sends no other.
-  const sending = fetcher?.state !== 'idle' && fetcher?.formAction === action;
+  const sending = fetcher?.state !== 'idle' && fetcher?.formAction === formAction;
 
   // On arrival, and on coming back to this address while a request is sent.
   useEffect(() => {
@@ -92,7 +92,7 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
       },
       {
         method: 'POST',
-        action,
+        action: formAction,
         encType: 'application/json',
       }
     );
