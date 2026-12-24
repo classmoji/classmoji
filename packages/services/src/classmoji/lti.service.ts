@@ -47,7 +47,10 @@ import { isPlatformAdminId } from './staffPowers.ts';
 /** LTI setup is open to platform admins only. */
 export const LTI_ADMINS_ONLY = true;
 
-/** Classmoji-accounts mode can be approved (off until account linking exists). */
+/**
+ * Classmoji-accounts mode, where a learner links their own account, may be
+ * chosen on the bind screen and approved. Off, neither offers or takes it.
+ */
 export const LTI_CLASSMOJI_ACCOUNTS_READY = false;
 
 let classmojiAccountsOverride: boolean | null = null;

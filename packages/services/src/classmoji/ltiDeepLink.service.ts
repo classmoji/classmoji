@@ -1,7 +1,7 @@
 /**
- * LTI Deep Linking: an instructor in the LMS picks Classmoji pages, slide decks
- * and quizzes of the class their course is linked to, and the LMS gets them
- * back as resource links.
+ * LTI Deep Linking: an instructor in the LMS picks Classmoji pages, slide decks,
+ * quizzes and file upload assignments of the class their course is linked to,
+ * and the LMS gets them back as resource links.
  *
  *  - `deepLinkTarget`: where a verified deep linking request may lead. Its
  *    platform enabled and checked and its install proven, approved and
@@ -12,9 +12,10 @@
  *    (`returnUrlPinned`; else `wrong_address`); its course linked to a class
  *    (approved, not disabled, through that install; else `no_link`). Each
  *    refusal has its own notice (`DEEP_LINK_TARGET_NOTICES`).
- *  - `deepLinkItems`: what the picker lists (the class's pages and slides,
- *    and its quiz assignments where quizzes show), drafts marked. Only the
- *    class's OWNER and TEACHER reach the picker, and both may see drafts.
+ *  - `deepLinkItems`: what the picker lists (the class's pages, slides and file
+ *    upload assignments, and its quiz assignments where quizzes show), drafts
+ *    marked. Only the class's OWNER and TEACHER reach the picker, and both may
+ *    see drafts.
  *  - `resolvePicks`: the picked ids, looked up in that class only.
  *  - `signDeepLinkResponse`: the `LtiDeepLinkingResponse` JWT, signed with
  *    the tool key, for the request's own platform and deployment.
@@ -23,10 +24,11 @@
  * launch URL and whose custom values name the item by slug, as the class
  * import keeps it, so a copied LMS course bound to a copied class next term
  * still opens it: `page` (a page's slug), `deck` (a slide's slug) and
- * `assignment` (a quiz assignment's slug). An item whose slug cannot name it
- * (a page with none; a quiz assignment whose slug is missing or shared with
- * another assignment of the class) is named by id instead (`page_id`,
- * `quiz_id`), which resolves only in that class. A later launch resolves them
+ * `assignment` (a quiz or file upload assignment's slug). An item whose slug
+ * cannot name it (a page with none; an assignment whose slug is missing or
+ * shared with another assignment of the class) is named by id instead
+ * (`page_id`, `quiz_id`, or a file upload assignment's id as `assignment`),
+ * which resolves only in that class. A later launch resolves them
  * in the launch's own class (`resolveItem`).
  */
 

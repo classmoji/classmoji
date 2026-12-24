@@ -183,8 +183,8 @@ Referrer policy: Safari gives a new tab the policy of the page that opened it, a
 
 ### Step 2: `/lti/launch`
 
-- It verifies the id_token: RS256 against the platform's keys, `iss`, `aud`, `azp`, `exp`, `iat`, nonce and deployment.
-- The keys are fetched only through `ltiFetch`. They are cached per keys URL, used by a platform only if fetched after its last edit, and fetched again for an unknown key at most once a minute per URL, whatever the stamp.
+- It verifies the id_token: RS256 against the platform's keys, `iss`, `aud` (our client ID and no other), `azp` (our client ID when present), `exp`, `iat`, nonce and deployment.
+- The keys are fetched only through `ltiFetch`. They are cached per keys URL, used by a platform only if fetched after its last edit, and fetched again after an hour or for an unknown key, at most once a minute per URL, whatever the stamp. While that hourly fetch fails, the cached keys are used until they are four hours old; then launches are refused (`keys_unreachable`) until the platform answers. A launch with no keys it may use joins the fetch under way.
 - It uses the nonce once, stores a two-minute ticket bound to a Lax cookie, and sends the browser to `/api/auth/lti/continue`.
 - A key claim over its column's length (`sub`, `context.id`, the deployment id, the platform guid, the resource link's id) refuses the launch. Nothing is cut.
 - The claims carry the platform stamp the token was verified under (`platformStamp`). The enrolment and an install's proof launch refuse (`expired`) a launch whose platform was edited since, whichever state carried its claims. A staff launch so verified refreshes no endpoint.
@@ -280,7 +280,9 @@ Staff screens name a learner with no git login by user id.
 
 ### Removing one
 
-- A launch marks its student as joined without any git step, so that mark alone does not count as having joined the Github organization (`enrolledByLaunchAlone`, read from the audit rows the launch and `joinGitOrganization` write).
+- A launch marks its student as joined without any git step, so that mark alone does not count as having joined the Github organization (`enrolledByLaunchAlone`, which reads the membership's `enrolled_by_launch`).
+- The launch sets that flag on the STUDENT membership it makes or accepts, unless the person already joined a class of the same git organization some other way.
+- A git step that did something (`joinGitOrganization`) and `activateMembership` (Github's `member_added`, on Gitlab the activation), an accepted membership included, clear it in every class of that organization (`clearLaunchEnrolment`), so someone invited before their launch, or added to the organization by hand after it, leaves it like any other student. The launch and the clearing take one lock (`lockOrganizationUser`).
 - A learner with no Github account has no Github step at removal, and no `provider_skipped` code.
 
 ## The confined session
