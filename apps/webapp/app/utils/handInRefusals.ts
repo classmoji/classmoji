@@ -20,6 +20,10 @@ export const PENDING_ACCEPT_MESSAGE = 'Accept your invitation on your classes pa
 /** A 401: signed out, or a launch from an LMS that has ended. */
 export const HANDIN_SESSION_ENDED = 'Your session has ended. Open this assignment again.';
 
+/** The same, on the form that keeps the notes and files not sent yet. */
+export const HANDIN_FORM_SESSION_ENDED =
+  'Your session has ended. Copy your notes, then open this assignment again in another tab.';
+
 export const HANDIN_REFUSALS: Record<string, string> = {
   not_found: 'This assignment is not open for submissions.',
   not_student: 'Accept your class invitation to submit work.',

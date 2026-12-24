@@ -33,7 +33,7 @@ import { navFromItem } from '~/utils/navFrom';
 import { signedOutAnswer, unlessSignedOut } from '~/utils/sessionEnded';
 import {
   HANDIN_REFUSALS as REFUSALS,
-  HANDIN_SESSION_ENDED,
+  HANDIN_FORM_SESSION_ENDED,
   PENDING_ACCEPT_MESSAGE as PENDING_ACCEPT,
   handInRefusalMessage,
   handInRefusalStatus,
@@ -172,7 +172,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     })
   );
   // Answered as data, so the page keeps the notes and the chosen files.
-  if (!gate) return signedOutAnswer(HANDIN_SESSION_ENDED);
+  if (!gate) return signedOutAnswer(HANDIN_FORM_SESSION_ENDED);
   const { userId, classroom, membership } = gate;
   const caller = {
     userId,
@@ -272,7 +272,7 @@ const uploadFile = async (classSlug: string, assignmentId: string, file: File): 
       }),
     }
   );
-  if (started.status === 401) throw new Error(HANDIN_SESSION_ENDED);
+  if (started.status === 401) throw new Error(HANDIN_FORM_SESSION_ENDED);
   const answer = (await started.json().catch(() => null)) as {
     ok?: boolean;
     error?: string;

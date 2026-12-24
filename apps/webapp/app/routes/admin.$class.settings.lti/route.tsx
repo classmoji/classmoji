@@ -411,12 +411,19 @@ function CourseLinkName({ link }: { link: CourseLink }) {
 }
 
 /** What unlinking a course ends, and what linking it again costs. */
-const unlinkText = (link: CourseLink) =>
-  `${link.platform.name} course ${link.course_title ? `${link.course_title} (${link.course_key})` : link.course_key} stops opening this class. Learners who opened it from the LMS are signed out, and scores stop. Students keep their membership and their work. Linking it again takes a new launch from the course and a new approval${
+export const unlinkText = (
+  link: Pick<CourseLink, 'state' | 'course_title' | 'course_key' | 'platform'>
+) => {
+  const course = `${link.platform.name} course ${link.course_title ? `${link.course_title} (${link.course_key})` : link.course_key}`;
+  if (link.state === 'awaiting_approval') {
+    return `${course} is waiting for approval, and that request goes away. Linking the course takes a new launch from it.`;
+  }
+  return `${course} stops opening this class. Learners who opened it from the LMS are signed out, and scores stop. Students keep their membership and their work. Linking it again takes a new launch from the course and a new approval${
     link.platform.kind === 'canvas'
-      ? ', and gradebook sync then adds new columns beside the ones it made before'
+      ? ', and gradebook sync can then add a second column for an assignment that has its own item in the course'
       : ''
   }.`;
+};
 
 const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
   const { viewingAs } = loaderData;

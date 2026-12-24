@@ -308,7 +308,7 @@ describe("the student's hand-in page", () => {
 
     mocks.requireStudentAccess.mockRejectedValue(new Response('Unauthorized', { status: 401 }));
     expect(await submit()).toMatchObject({
-      data: { ok: false, error: 'Your session has ended. Open this assignment again.' },
+      data: { ok: false, error: expect.stringMatching(/Copy your notes, .* in another tab\.$/) },
       init: { status: 401 },
     });
 

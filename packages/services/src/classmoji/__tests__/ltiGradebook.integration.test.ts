@@ -906,6 +906,26 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect(lms.posts).toHaveLength(2);
     });
 
+    it('a course linked again takes back the columns made before', async () => {
+      const c = await course();
+      await assignment(c);
+      await assignment(c, { type: 'QUIZ' });
+      const lms = lmsFor();
+      await sync(c, lms);
+      const urls = async (linkId: string) =>
+        (await db.ltiGradeColumn.findMany({ where: { course_link_id: linkId } }))
+          .map(col => col.lineitem_url)
+          .sort();
+      const before = await urls(c.linkId);
+      expect(before).toHaveLength(2);
+
+      const { id: _id, ...link } = await db.ltiCourseLink.delete({ where: { id: c.linkId } });
+      const again = await db.ltiCourseLink.create({ data: link as never });
+      await sync({ ...c, linkId: again.id }, lms);
+      expect(await urls(again.id)).toEqual(before);
+      expect(lms.posts).toHaveLength(2);
+    });
+
     it('a column the LMS refuses is skipped and the next ones made, the run marked refused', async () => {
       const c = await course();
       const ids = [

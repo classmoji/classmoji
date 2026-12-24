@@ -92,7 +92,7 @@ vi.mock('~/hooks/useGitWeb', () => ({ useGitWeb: () => ({ terms: {} }) }));
 const { LtiRefusal } = await import('@classmoji/services/lti');
 const { GRADEBOOK_SYNC_NOT_STARTED, LtiGradebookRefusal } =
   await import('@classmoji/services/lti-gradebook');
-const { loader, action } = await import('../route');
+const { loader, action, unlinkText } = await import('../route');
 
 const ADMIN = 'admin-owner';
 const SECOND_OWNER = 'second-owner';
@@ -625,5 +625,27 @@ describe('the actions', () => {
       tool: 'web:admin.settings.lti',
       reason: 'other_classroom',
     });
+  });
+});
+
+describe('the unlink question', () => {
+  const link = (state: string, kind = 'canvas') =>
+    ({
+      state,
+      course_title: 'CS 1',
+      course_key: 'c-1',
+      platform: { name: 'Canvas', kind },
+    }) as never;
+
+  it('says what ends, and for Canvas what a second link can add', () => {
+    expect(unlinkText(link('active'))).toMatch(/signed out, and scores stop/);
+    expect(unlinkText(link('active'))).toMatch(/second column for an assignment/);
+    expect(unlinkText(link('active', 'coursera'))).not.toMatch(/column/);
+  });
+
+  it('says only that the request goes while the link waits for approval', () => {
+    const text = unlinkText(link('awaiting_approval'));
+    expect(text).toMatch(/that request goes away/);
+    expect(text).not.toMatch(/signed out|scores|column/);
   });
 });

@@ -297,8 +297,9 @@ export const ltiCourseUnbindTool: ToolDefinition<{ classroom: string; course_lin
     'Unlinks an LMS course from a class you own: the course stops opening the class and its ' +
     "learners' LMS sessions end, and scores stop. Members keep their membership and their work. " +
     'Linking it again takes a new launch from the course and a new approval, and gradebook sync ' +
-    'then adds new Canvas columns beside the ones it made before. Works in a class that is ' +
-    'archived or not active too. Owner only.',
+    'can then add a second Canvas column for an assignment that has its own item in the course. ' +
+    'A link still waiting for approval opened nothing: only the request goes. Works in a class ' +
+    'that is archived or not active too. Owner only.',
   scope: 'write',
   roles: OWNER_ONLY,
   annotations: { destructive: true, idempotent: false, openWorld: false },
