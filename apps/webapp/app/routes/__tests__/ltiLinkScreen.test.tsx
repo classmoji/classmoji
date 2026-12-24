@@ -69,7 +69,7 @@ vi.mock('@classmoji/database', () => ({
 vi.mock('@classmoji/services/lti-launch', () => ({
   readState: (...a: unknown[]) => mocks.readState(...a),
   bindableClassrooms: (...a: unknown[]) => mocks.bindableClassrooms(...a),
-  waitingClassroomIds: async () => new Set(['c1']),
+  waitingClassrooms: async () => new Map([['c1', true]]),
 }));
 vi.mock('@classmoji/services/gitlab-instance', () => ({ defaultConfigured: () => true }));
 vi.mock('@classmoji/services/lti-link', () => ({
@@ -310,6 +310,39 @@ describe('link loader', () => {
     mocks.linkView.mockResolvedValue({ account: null, refusal: null });
     const data = await linkLoader(args(`?state=${STATE}&error=lti_no_sign_up`));
     expect(data.signInError).toBe('No Classmoji account uses this sign-in.');
+  });
+});
+
+describe('a link screen in a browser holding a full sign-in', () => {
+  const says =
+    'Continuing opens this class from your LMS and ends your other Classmoji sign-in in this browser.';
+  const load = () => {
+    const url = new URL(`https://app.test/lti/link?state=${STATE}`);
+    return linkLoader({ request: new Request(url), url } as never);
+  };
+
+  it('the loader reports the full session only', async () => {
+    mocks.linkScreen.mockResolvedValue({ stateId: STATE, state: {}, userId: null });
+    mocks.linkView.mockResolvedValue({ account: null, refusal: null });
+    mocks.getAuthSession.mockResolvedValueOnce({ userId: 'user-9' });
+    const data = await load();
+    expect(data.otherSignIn).toBe(true);
+    expect(JSON.stringify(data)).not.toContain('user-9');
+    // Default deny: a launch or link session reads as signed out.
+    expect(mocks.getAuthSession.mock.calls[0]).toHaveLength(1);
+    mocks.getAuthSession.mockResolvedValueOnce(null);
+    expect((await load()).otherSignIn).toBe(false);
+  });
+
+  it('says that continuing ends it, and nothing when there is none', async () => {
+    mocks.loaderData = linkData({ signedIn: false, account: null, otherSignIn: true });
+    await render(LinkScreen);
+    expect(container.textContent).toContain(says);
+    await click(button('Create a Classmoji account'));
+    expect(container.textContent).toContain(says);
+    mocks.loaderData = linkData({ signedIn: false, account: null, otherSignIn: false });
+    await render(LinkScreen);
+    expect(container.textContent).not.toContain(says);
   });
 });
 
@@ -1013,6 +1046,17 @@ describe('continue-as screen', () => {
     expect(container.textContent).toContain('Continuing signs you out of Classmoji');
     expect(button('Continue')).toBeTruthy();
   });
+
+  it('with no name on the sign-in: someone else only when it is not the learner’s own', async () => {
+    const data = { state: STATE, currentName: null, targetName: 'Ada Lovelace' };
+    mocks.loaderData = { ...data, own: true };
+    await render(ContinueAsScreen);
+    expect(container.textContent).toContain('You’re signed in to Classmoji.');
+    expect(container.textContent).not.toContain('someone else');
+    mocks.loaderData = { ...data, own: false };
+    await render(ContinueAsScreen);
+    expect(container.textContent).toContain('You’re signed in as someone else.');
+  });
 });
 
 describe('bind screen modes', () => {
@@ -1055,11 +1099,13 @@ describe('bind screen modes', () => {
       ...data,
       classrooms: [
         { ...data.classrooms[0], id: 'c0', name: 'Algorithms', waiting: false },
-        { ...data.classrooms[0], waiting: true },
+        { ...data.classrooms[0], waiting: true, waitingMine: true },
       ],
     };
     await render(BindScreen);
-    expect(container.textContent).toContain('The link to Web Dev is waiting for approval.');
+    expect(container.textContent).toContain(
+      'The link to Web Dev is waiting for approval. You can choose another class.'
+    );
     const radio = (id: string) => container.querySelector<HTMLInputElement>(`input[value=${id}]`)!;
     expect(radio('c1').checked).toBe(true);
     await click(radio('c0'));
@@ -1067,6 +1113,18 @@ describe('bind screen modes', () => {
     await click(button('Link course'));
     expect(posted(0).body.classroomId).toBe('c0');
     expect(container.textContent).toContain('linked to Algorithms');
+  });
+
+  it('offers another class only for a request of one’s own, with another to choose', async () => {
+    const data = bindData(['lms_only']);
+    const web = { ...data.classrooms[0], waiting: true };
+    const other = { ...data.classrooms[0], id: 'c0', name: 'Algorithms', waiting: false };
+    for (const classrooms of [[{ ...web, waitingMine: true }], [other, web]]) {
+      mocks.loaderData = { ...data, classrooms };
+      await render(BindScreen);
+      expect(container.textContent).toContain('The link to Web Dev is waiting for approval.');
+      expect(container.textContent).not.toContain('You can choose another class.');
+    }
   });
 
   it('one offered: shown fixed, and posted', async () => {

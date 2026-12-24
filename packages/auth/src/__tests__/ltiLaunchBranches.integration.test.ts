@@ -899,6 +899,107 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
     });
   });
 
+  describe('a bind and an approval of one course', () => {
+    /** The owner's waiting link into X, another into Y, and a bind of the course to Y. */
+    async function waitingCourse(name: string) {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const x = await h.createClassroom(owner.id, { mode: null, name: `${name} X` });
+      const y = await h.createClassroom(owner.id, { mode: null, name: `${name} Y` });
+      const waiting = (classroomId: string) =>
+        h.createLink(i, classroomId, { courseKey: name, approved: false, boundBy: owner.id });
+      const claims = await h.claimsFor(i, { roles: instructor, contextId: name });
+      const bindTo = (classroomId: string) =>
+        ltiLaunch.bindCourse({
+          state: {
+            issuedTo: owner.id,
+            claims,
+            installId: i.id,
+            tenant: '',
+            offered: { [classroomId]: ['lms_only'] },
+          },
+          classroomId,
+          mode: 'lms_only',
+          userId: owner.id,
+        });
+      return { i, x, y, waiting, bindTo };
+    }
+    const deletes = (linkId: string) =>
+      db.auditLog.count({ where: { resource_id: linkId, action: 'DELETE' } });
+    const waitingOnLocks = async () => {
+      const [row] = await db.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      return Number(row?.n ?? 0n);
+    };
+    /** Holds `lock` until the callback's transactions wait on it, then lets go. */
+    async function whileHeld<T>(linkId: string, start: () => Promise<T>) {
+      const held = deferred();
+      const release = deferred();
+      const holder = db.$transaction(
+        async tx => {
+          await tx.$queryRaw`SELECT id FROM lti_course_links WHERE id = ${linkId} FOR UPDATE`;
+          held.resolve();
+          await release.promise;
+          return tx;
+        },
+        { timeout: 15_000 }
+      );
+      await held.promise;
+      try {
+        return await start();
+      } finally {
+        release.resolve();
+        await holder;
+      }
+    }
+
+    // MUTATION: check the approved link after the waiting ones are deleted → the link is gone; this fails.
+    it('a bind refused as already linked leaves the owner’s waiting request, and records nothing', async () => {
+      const { i, x, y, waiting, bindTo } = await waitingCourse('bound-first');
+      const request = await waiting(x.id);
+      const z = await h.createClassroom(owner.id, { name: 'bound-first Z' });
+      await h.createLink(i, z.id, { courseKey: 'bound-first', boundBy: owner.id });
+      expect(await bindTo(y.id)).toEqual({ refused: 'course_bound' });
+      expect(await db.ltiCourseLink.count({ where: { id: request.id } })).toBe(1);
+      expect(await deletes(request.id)).toBe(0);
+    });
+
+    // MUTATION: drop `lockCourseLinks` from either → one of them is a deadlock's victim or throws; this fails.
+    it.each(['approval', 'bind'] as const)(
+      'both at once, the %s first: one goes through, the other is refused',
+      async first => {
+        const { x, y, waiting, bindTo } = await waitingCourse(`race-${first}`);
+        const [linkX, linkY] = [await waiting(x.id), await waiting(y.id)];
+        const lowest = linkX.id < linkY.id ? linkX.id : linkY.id;
+        const approve = () => lti.approveCourseLink(linkX.id, owner.id);
+        const bind = () => bindTo(y.id);
+        const settled = await whileHeld(lowest, async () => {
+          const one = first === 'approval' ? approve() : bind();
+          const ahead = Promise.allSettled([one]);
+          await until(async () => (await waitingOnLocks()) >= 1);
+          const behind = Promise.allSettled([first === 'approval' ? bind() : approve()]);
+          await until(async () => (await waitingOnLocks()) >= 2);
+          return { ahead, behind };
+        });
+        const [[ahead], [behind]] = await Promise.all([settled.ahead, settled.behind]);
+        const left = await db.ltiCourseLink.findMany({
+          where: { id: { in: [linkX.id, linkY.id] } },
+          select: { id: true, approved_at: true },
+        });
+        expect(ahead!.status).toBe('fulfilled');
+        if (first === 'approval') {
+          expect(behind).toMatchObject({ value: { refused: 'course_bound' } });
+          expect(left).toEqual([{ id: linkX.id, approved_at: expect.any(Date) }]);
+        } else {
+          expect(behind).toMatchObject({ reason: { code: 'requests_changed' } });
+          expect(left).toEqual([{ id: linkY.id, approved_at: null }]);
+          expect(await deletes(linkX.id)).toBe(1);
+        }
+      }
+    );
+  });
+
   describe('the bind’s mode', () => {
     it('a first bind requests LMS only and refuses a forged Classmoji-accounts mode; its row carries the mode', async () => {
       const p = await h.createPlatform({
@@ -2291,6 +2392,31 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       expect(where(asked)).toMatch(/^\/lti\/continue-as\?state=/);
       expect(await db.session.findUnique({ where: { token } })).not.toBeNull();
       expect(jar.sessionToken()).toBe(token);
+    });
+
+    // MUTATION: end the browser's session before deciding again → this fails.
+    it('continuing signs nobody out when someone else is signed in by then, or the launch is refused', async () => {
+      const { i, link } = await course({ subs: ['swap-kept'] });
+      const jar = new Jar();
+      const ask = async () => {
+        const asked = where(await h.launch(jar, i, { sub: 'swap-kept' }));
+        expect(asked).toMatch(/^\/lti\/continue-as\?state=/);
+        return stateOf(asked);
+      };
+      const keeps = async (state: string, token: string) => {
+        const answer = await (await h.postJson(jar, '/lti/continue-as', { state })).json();
+        expect(answer.redirect).toMatch(/^\/lti\/notice\?reason=/);
+        expect(await db.session.count({ where: { token } })).toBe(1);
+        expect(jar.sessionToken()).toBe(token);
+      };
+      await h.signIn(jar, owner.id);
+      const askedOwner = await ask();
+      const bob = await h.signIn(jar, (await h.createUser('Signed in since')).id);
+      await keeps(askedOwner, bob);
+
+      const askedBob = await ask();
+      await db.ltiCourseLink.update({ where: { id: link.id }, data: { disabled_at: new Date() } });
+      await keeps(askedBob, bob);
     });
 
     // MUTATION: read only the first session cookie → the launch session sent

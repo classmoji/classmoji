@@ -31,7 +31,8 @@ import type { Route } from './+types/route';
  * `mode_changed` with a new state, and the screen loads again from it.
  *
  * A class whose link to this course waits for approval is shown so, and picked
- * first: its owner may choose another, which takes its place (`bindCourse`).
+ * first: whoever asked for it may choose another, which takes its place
+ * (`bindCourse`).
  */
 
 export const headers = () => ({
@@ -93,7 +94,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
   });
   const modeSet = new Map(modes.map(m => [m.id, m.lti_learner_accounts]));
   const noGit = new Set(modes.filter(studentsWithoutGit).map(m => m.id));
-  const waiting = await ltiLaunch.waitingClassroomIds(state);
+  const waiting = await ltiLaunch.waitingClassrooms(state);
   return {
     signedIn: true as const,
     stateId,
@@ -105,6 +106,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
       modeSet: modeSet.get(c.id) != null,
       noGit: noGit.has(c.id),
       waiting: waiting.has(c.id),
+      waitingMine: waiting.get(c.id) === true,
     })),
   };
 };
@@ -144,7 +146,7 @@ const REFUSALS: Record<string, string> = {
 const Bind = () => {
   const data = useLoaderData<typeof loader>();
   const navigate = useNavigate();
-  const waiting = data.classrooms.find(c => c.waiting);
+  const waiting = data.classrooms.find(c => c.waitingMine) ?? data.classrooms.find(c => c.waiting);
   const [chosen, setChosen] = useState<string | null>((waiting ?? data.classrooms[0])?.id ?? null);
   // The mode picked for each class that offers more than one.
   const [picked, setPicked] = useState<Record<string, Mode>>({});
@@ -232,8 +234,10 @@ const Bind = () => {
               <>
                 {waiting && (
                   <p className="mt-6 text-sm text-ink-2">
-                    The link to {waiting.name} is waiting for approval. You can choose another
-                    class.
+                    The link to {waiting.name} is waiting for approval.
+                    {waiting.waitingMine && data.classrooms.length > 1
+                      ? ' You can choose another class.'
+                      : ''}
                   </p>
                 )}
                 <fieldset className="mt-6 space-y-2">

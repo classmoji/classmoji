@@ -1202,7 +1202,24 @@ export const courseRequestsSeen = (requests: { id: string; updated_at: Date }[])
     .join(',');
 
 /**
- * Approves a pending course link, under the classroom's row lock: sets the
+ * Holds every link of an LMS course, in id order. A bind and an approval, each
+ * of which writes more than one of them, take these after their classroom's
+ * row, so neither waits for a link the other holds while holding one itself.
+ */
+export async function lockCourseLinks(
+  tx: Prisma.TransactionClient,
+  course: { platform_id: string; tenant: string; course_key: string }
+) {
+  await tx.$queryRaw`
+    SELECT id FROM lti_course_links
+    WHERE platform_id = ${course.platform_id} AND tenant = ${course.tenant}
+      AND course_key = ${course.course_key}
+    ORDER BY id FOR UPDATE`;
+}
+
+/**
+ * Approves a pending course link, under the classroom's row lock and the
+ * course's links' (`lockCourseLinks`): sets the
  * classroom's learner-account mode from the link's (it never changes after
  * that), and deletes the course's other pending links (ending any session
  * under them). Refused, as a launch would refuse it: while the link, its
@@ -1235,15 +1252,17 @@ export async function approveCourseLink(
   return db.$transaction(async tx => {
     const head = await tx.ltiCourseLink.findUnique({
       where: { id },
-      select: { classroom_id: true },
+      select: { classroom_id: true, platform_id: true, tenant: true, course_key: true },
     });
     if (!head) return refuse('not_found');
     await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${head.classroom_id} FOR UPDATE`;
+    await lockCourseLinks(tx, head);
     const link = await tx.ltiCourseLink.findUnique({
       where: { id },
       include: { install: true, platform: true, classroom: true },
     });
-    if (!link) return refuse('not_found');
+    // Gone while this waited: its owner chose another class, or it was rejected.
+    if (!link) return refuse('requests_changed');
     if (link.approved_at) refuse('already_approved');
     if (link.disabled_at) refuse('link_disabled');
     if (link.install.disabled_at) refuse('install_disabled');

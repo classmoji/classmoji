@@ -48,6 +48,7 @@ import {
   classmojiAccountsReady,
   classTakesLti,
   installApiOrigin,
+  lockCourseLinks,
   ltiUserKey,
   platformStamp,
   provenApiOrigin,
@@ -1162,8 +1163,11 @@ export async function bindableClassrooms(userId: string, db: Db | Tx = getPrisma
   return rows.map(r => r.classroom);
 }
 
-/** Of the classes a bind screen offers, those a link of its course waits for approval with. */
-export async function waitingClassroomIds(state: BindState, db: Db = getPrisma()) {
+/**
+ * Of the classes a bind screen offers, those a link of its course waits for
+ * approval with, and whether the request is the screen's own user's.
+ */
+export async function waitingClassrooms(state: BindState, db: Db = getPrisma()) {
   const links = await db.ltiCourseLink.findMany({
     where: {
       platform_id: state.claims.platformId,
@@ -1173,9 +1177,9 @@ export async function waitingClassroomIds(state: BindState, db: Db = getPrisma()
       approved_at: null,
       disabled_at: null,
     },
-    select: { classroom_id: true },
+    select: { classroom_id: true, bound_by: true },
   });
-  return new Set(links.map(l => l.classroom_id));
+  return new Map(links.map(l => [l.classroom_id, l.bound_by === state.issuedTo]));
 }
 
 const proofRecord = (claims: LaunchClaims) => ({
@@ -1560,8 +1564,9 @@ export async function bindCourse(
       tenant: state.tenant,
       course_key: claims.courseKey,
     };
-    // Before this classroom's link is read or written: an approval holds the
-    // link it approves while it deletes the course's others.
+    await lockCourseLinks(tx, course);
+    if (await approvedLinkFor(claims, state.tenant, tx))
+      return { refused: 'course_bound' as const };
     const replaced: { id: string; classroom_id: string }[] = [];
     for (const other of await tx.ltiCourseLink.findMany({
       where: {
@@ -1581,10 +1586,8 @@ export async function bindCourse(
       });
       if (count > 0) replaced.push(other);
     }
-    if (await approvedLinkFor(claims, state.tenant, tx))
-      return { refused: 'course_bound' as const };
     // Waiting for approval, since the course has no approved link; an approval
-    // of it holds the classroom's row, as this does.
+    // of it waits for the course's links, held here.
     const existing = await tx.ltiCourseLink.findFirst({
       where: { ...course, classroom_id: classroomId },
       select: { id: true },
