@@ -155,7 +155,11 @@ describe.skipIf(!RUN)('requireGitForStudents (real database)', async () => {
     });
     expect(await stateOf(c)).toEqual({ git: false, accepted: true, audits: 0 });
 
-    await db.classroomMembership.deleteMany({ where: { user_id: learner } });
+    // A Student View test student is on no roster an owner could remove it from.
+    await db.classroomMembership.updateMany({
+      where: { user_id: learner },
+      data: { is_test_student: true },
+    });
     expect(await requireGitForStudents(c.id, actor())).toMatchObject({ changed: true });
   });
 

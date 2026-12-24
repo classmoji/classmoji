@@ -35,9 +35,7 @@ const StudentGitSection = ({
         <p className="text-sm text-ink-3">
           {block === 'lms_linked'
             ? `This class is linked to an LMS course, whose students may have no ${platform} account. To give repository assignments, ${
-                ltiOpen
-                  ? 'unlink the course on the LTI tab first.'
-                  : 'ask Classmoji support to unlink the course first.'
+                ltiOpen ? 'unlink the course on the LTI tab first.' : 'contact Classmoji support.'
               }`
             : `Some students have only an LMS account, so they can’t connect ${platform}. To give repository assignments, remove them on the Students page first.`}
         </p>

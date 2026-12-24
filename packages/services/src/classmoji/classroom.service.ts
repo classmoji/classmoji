@@ -1337,7 +1337,8 @@ export const updateClassroomSettings = async (
  * Why a class whose students need no git account can't start needing one, or
  * null: a course link in any state (`lms_linked`), or students whose account
  * an LMS launch made (`launch_only_students`), who have no email or git account
- * to join an organization with. General settings and the switch both read it.
+ * to join an organization with (a Student View test student aside, which no
+ * roster shows). General settings and the switch both read it.
  */
 export const studentGitBlock = async (
   classroomId: string,
@@ -1353,6 +1354,7 @@ export const studentGitBlock = async (
       classroom_id: classroomId,
       classroom: { students_use_git: false },
       role: 'STUDENT',
+      is_test_student: false,
       user: { lti_created_at: { not: null } },
     },
     select: { id: true },
