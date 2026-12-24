@@ -66,6 +66,7 @@ vi.mock('@classmoji/services', () => ({
     organizationTag: {
       findByClassroomIdWithCounts: (...a: unknown[]) => mocks.tagsWithCounts(...a),
     },
+    regradeRequest: { findLatestByGitRepoAssignmentIds: async () => new Map() },
     audit: { record: (...a: unknown[]) => mocks.auditRecord(...a) },
     resourceView: {
       // The real rule: each flag is on unless its column says false.

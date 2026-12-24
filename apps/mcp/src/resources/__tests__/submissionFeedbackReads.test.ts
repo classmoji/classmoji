@@ -60,6 +60,10 @@ vi.mock('@classmoji/services', async () => ({
     repository: { findPublished: (...a: unknown[]) => mocks.findPublished(...a) },
     entitlement: { quizzesVisibleOrThrow: async () => false },
     helper: { showsGradeSummary: () => false },
+    regradeRequest: {
+      findLatestByGitRepoAssignmentId: async () => null,
+      findLatestByGitRepoAssignmentIds: async () => new Map(),
+    },
   },
 }));
 vi.mock('@trigger.dev/sdk', () => ({ tasks: {}, runs: {} }));

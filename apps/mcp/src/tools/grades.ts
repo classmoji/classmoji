@@ -6,11 +6,15 @@
  * grade_remove_all has no web route; per plan §6 it is OWNER-only.
  *
  * ALL grade mutations route through the top-level HelperService orchestrators
- * (plan §5.1): addGradeToGitRepoAssignment handles dedup, regrade-replace
- * (clears pre-regrade grades so a fresh grade replaces rather than averages),
- * and token minting from EmojiMapping.extra_tokens (per-team-member for GROUP
- * repos); removeGradeFromGitRepoAssignment reverses the tokens. Calling the
- * bare assignmentGrade.addGrade/removeGrade would strand the token economy.
+ * (plan §5.1): addGradeToGitRepoAssignment handles dedup and token minting
+ * from EmojiMapping.extra_tokens (per-team-member for GROUP repos);
+ * removeGradeFromGitRepoAssignment reverses the tokens. Calling the bare
+ * assignmentGrade.addGrade/removeGrade would strand the token economy.
+ *
+ * Both refuse outright (OpenRegradeGradingRefusedError, mapped to `forbidden`
+ * below) while the submission's latest regrade request is IN_REVIEW: the
+ * grades change only through that regrade's own resolution
+ * (`regrade_resolve`'s `final_grades`), never through these tools.
  *
  * S1: the target GitRepoAssignment (and, for removals, the grade row) is
  * derived from the DB and verified against the authorized classroom before
@@ -20,7 +24,9 @@
  * Audit: the HelperService functions write the row of each change they make,
  * for the actor the tool passes (`serviceActor`), the same row the web's
  * grading writes; the tools write none of their own and report a row that
- * could not be written through `noteServiceAudit`.
+ * could not be written through `noteServiceAudit`. A refusal for an open
+ * regrade is audited by the registry (mcp/refusalAudit.ts), from the
+ * `forbidden`/`open_regrade` ToolError mapOpenRegradeError throws.
  */
 
 import { ClassmojiService, HelperService } from '@classmoji/services';
@@ -40,6 +46,26 @@ import {
   submissionIdSchema,
   TEACHING_TEAM,
 } from './shared.ts';
+
+/**
+ * A grade write refused because the submission has an open regrade request
+ * (`OpenRegradeGradingRefusedError`, thrown by the HelperService gate; matched
+ * by name rather than `instanceof`, as mapQuizGradeError does, so it still
+ * matches an error a mocked service reconstructs structurally) as a tool
+ * error: `forbidden`, carrying `refusal: 'open_regrade'` so the registry
+ * audits it (mcp/refusalAudit.ts), not the generic `internal` an uncaught
+ * throw would otherwise answer. Anything else rethrows unchanged.
+ */
+function mapOpenRegradeError(error: unknown): never {
+  const e = error as { name?: unknown; message?: unknown } | null;
+  if (e?.name === 'OpenRegradeGradingRefusedError') {
+    const message = typeof e.message === 'string' ? e.message : 'Refused';
+    throw new ToolError('forbidden', message, 'OPEN_REGRADE', undefined, {
+      refusal: 'open_regrade',
+    });
+  }
+  throw error;
+}
 
 interface GradeAddArgs {
   classroom: string;
@@ -77,8 +103,8 @@ export const gradeAddTool: ToolDefinition<GradeAddArgs> = {
     'the submission grade is their mean); on the numeric scale, a `score-N` emoji (score-0 … ' +
     "score-100), where the call replaces the caller's previous score on that submission (its " +
     "tokens reversed) and other graders' scores stay. Token rewards from the mapping are minted " +
-    'automatically (per team member for group repos). If the submission has an open regrade ' +
-    'request, pre-request grades are replaced rather than averaged.',
+    'automatically (per team member for group repos). Refused while the submission has an open ' +
+    "(IN_REVIEW) regrade request: resolve it with regrade_resolve's final_grades instead.",
   scope: 'write',
   roles: TEACHING_TEAM,
   inputSchema: {
@@ -95,16 +121,21 @@ export const gradeAddTool: ToolDefinition<GradeAddArgs> = {
     // found its grade already there (a repeat, or the second of two identical
     // calls racing on the submission lock) changed nothing, and the service
     // records only a change.
-    const outcome = await HelperService.addGradeToGitRepoAssignment({
-      classroom: { id: classroom.classroomId },
-      gitRepoAssignment: { id: gra.id },
-      // Grade as the authenticated caller — never a client-supplied graderId.
-      graderId: ctx.viewer.userId,
-      grade: args.emoji,
-      studentId: gra.git_repo.student_id ?? undefined,
-      teamId: gra.git_repo.team_id ?? undefined,
-      actor: serviceActor(ctx, 'grade_add'),
-    });
+    let outcome: Awaited<ReturnType<typeof HelperService.addGradeToGitRepoAssignment>>;
+    try {
+      outcome = await HelperService.addGradeToGitRepoAssignment({
+        classroom: { id: classroom.classroomId },
+        gitRepoAssignment: { id: gra.id },
+        // Grade as the authenticated caller — never a client-supplied graderId.
+        graderId: ctx.viewer.userId,
+        grade: args.emoji,
+        studentId: gra.git_repo.student_id ?? undefined,
+        teamId: gra.git_repo.team_id ?? undefined,
+        actor: serviceActor(ctx, 'grade_add'),
+      });
+    } catch (error) {
+      mapOpenRegradeError(error);
+    }
     noteServiceAudit(ctx, outcome.audit);
 
     const grades = await ClassmojiService.assignmentGrade.findByAssignmentId(gra.id);
@@ -131,7 +162,9 @@ export const gradeRemoveTool: ToolDefinition<GradeRemoveArgs> = {
   title: 'Remove a grade',
   description:
     'Removes one emoji grade from a submission and reverses any token reward it minted. ' +
-    "Get grade ids from grade_add's response or the grading views.",
+    "Get grade ids from grade_add's response or the grading views. Refused while the " +
+    "submission has an open (IN_REVIEW) regrade request: resolve it with regrade_resolve's " +
+    'final_grades instead.',
   scope: 'write',
   roles: TEACHING_TEAM,
   inputSchema: {
@@ -152,16 +185,22 @@ export const gradeRemoveTool: ToolDefinition<GradeRemoveArgs> = {
 
     // `removed` is false when the grade was already gone (a concurrent
     // removal got there first): nothing changed, so nothing is audited.
-    const { removed, audit } = await HelperService.removeGradeFromGitRepoAssignment({
-      classroom: { id: classroom.classroomId },
-      gitRepoAssignment: {
-        id: gra.id,
-        studentId: gra.git_repo.student_id ?? undefined,
-        teamId: gra.git_repo.team_id ?? undefined,
-      },
-      grade,
-      actor: serviceActor(ctx, 'grade_remove'),
-    });
+    let outcome: Awaited<ReturnType<typeof HelperService.removeGradeFromGitRepoAssignment>>;
+    try {
+      outcome = await HelperService.removeGradeFromGitRepoAssignment({
+        classroom: { id: classroom.classroomId },
+        gitRepoAssignment: {
+          id: gra.id,
+          studentId: gra.git_repo.student_id ?? undefined,
+          teamId: gra.git_repo.team_id ?? undefined,
+        },
+        grade,
+        actor: serviceActor(ctx, 'grade_remove'),
+      });
+    } catch (error) {
+      mapOpenRegradeError(error);
+    }
+    const { removed, audit } = outcome;
     noteServiceAudit(ctx, audit);
 
     return ok({
@@ -205,18 +244,23 @@ export const gradeRemoveAllTool: ToolDefinition<GradeRemoveAllArgs> = {
       // failure still leaves every completed removal audited. A grade a
       // concurrent request already removed changed nothing here: not counted,
       // not audited.
-      const { removed, audit } = await HelperService.removeGradeFromGitRepoAssignment({
-        classroom: { id: classroom.classroomId },
-        gitRepoAssignment: {
-          id: gra.id,
-          studentId: gra.git_repo.student_id ?? undefined,
-          teamId: gra.git_repo.team_id ?? undefined,
-        },
-        grade,
-        actor,
-      });
-      noteServiceAudit(ctx, audit);
-      if (removed) removedCount += 1;
+      let outcome: Awaited<ReturnType<typeof HelperService.removeGradeFromGitRepoAssignment>>;
+      try {
+        outcome = await HelperService.removeGradeFromGitRepoAssignment({
+          classroom: { id: classroom.classroomId },
+          gitRepoAssignment: {
+            id: gra.id,
+            studentId: gra.git_repo.student_id ?? undefined,
+            teamId: gra.git_repo.team_id ?? undefined,
+          },
+          grade,
+          actor,
+        });
+      } catch (error) {
+        mapOpenRegradeError(error);
+      }
+      noteServiceAudit(ctx, outcome.audit);
+      if (outcome.removed) removedCount += 1;
     }
 
     return ok({ success: true, removed_count: removedCount });

@@ -829,6 +829,31 @@ label {
   }
 }
 
+/* A validation message (the regrade drawer's "please select/deselect a
+   grade") arrives with a brief amber glow around its own text, fading to
+   nothing, echoing the click wave used elsewhere (the burst, the search
+   bar's own input-wave) instead of popping in silently. A text-shadow, not
+   a filled background: the message is plain text with no box of its own,
+   so the wave is a glow on the letters rather than a block behind them. A
+   caller replays it by remounting the node under a fresh key each time the
+   message is set anew. */
+@keyframes grade-validation-wave {
+  from {
+    text-shadow: 0 0 6px color-mix(in srgb, var(--amber-ink) 70%, transparent);
+  }
+  to {
+    text-shadow: 0 0 6px transparent;
+  }
+}
+.grade-validation-wave {
+  animation: grade-validation-wave 900ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .grade-validation-wave {
+    animation: none;
+  }
+}
+
 /* grid-template-rows 0fr <-> 1fr animates to the content's real height
    without measuring it in JS. */
 .analytics-expanded-row > td {

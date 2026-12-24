@@ -15,9 +15,10 @@
  * resolve a request on their own attempt. In a classroom that does not show
  * quizzes, quiz requests are refused and left out of every list
  * (`findManyForDisplay`). A quiz
- * request never enters the repo grade-clearing path
- * (`clearStaleGradesInScope` / `clearGradesForOpenRegradeRequest` in
- * helper/index.ts), which reads repo submissions only. Audited here:
+ * request never enters the repo grade-resolution path
+ * (`HelperService.applyRegradeResolutionGrades` in helper/index.ts, applied
+ * by `resolveRepo`'s own `finalGrades`), which reads repo submissions only.
+ * Audited here:
  * `regrade_create` and `regrade_resolve` (resource REGRADE_REQUEST, with the
  * caller's `data.tool`), for repo requests too (`create`, for the actor the
  * `request_regrade` payload carries, and `resolveRepo`); emails stay with the
@@ -36,8 +37,14 @@ import {
   type QuizAttemptGrade,
   type QuizEmojiScale,
 } from '@classmoji/utils';
-import { Prisma, type RegradeRequest, type Role } from '@classmoji/database/client';
+import {
+  Prisma,
+  type RegradeRequest,
+  type RegradeRequestStatus,
+  type Role,
+} from '@classmoji/database/client';
 import * as audit from './audit.service.ts';
+import HelperService, { type RemovedGrade } from '../helper/index.ts';
 import { findScaleByClassroomId } from './emojiMapping.service.ts';
 import { quizzesVisibleOrThrow } from './entitlement.service.ts';
 import * as notificationService from './notification.service.ts';
@@ -348,45 +355,106 @@ export const findOpenByAssignmentId = async (
 };
 
 /**
- * The open (IN_REVIEW) requests of a classroom, by where the gradebook shows
- * them: repo requests by submission id, quiz requests by assignment id then
- * student id. Ids only. Quiz requests only when `includeQuizzes` (the
- * classroom shows quizzes); the newest request wins where a target has two.
+ * The fields a grading surface shows for a repo submission's regrade
+ * request — its latest one, whatever its status, bulk-read or single: once
+ * resolved it stays named ("View regrade") rather than disappearing, so
+ * `status`, who resolved it and when, and the reply are read too, not just
+ * the open fields `OpenRegradeInfo` on `RegradeBox`'s own props still names.
+ */
+export interface RegradeSummary {
+  id: string;
+  student_comment: string | null;
+  previous_grade: string[];
+  created_at: Date;
+  status: RegradeRequestStatus;
+  resolved_by: { id: string; name: string | null } | null;
+  resolved_at: Date | null;
+  grader_comment: string | null;
+}
+
+const SELECT_REGRADE_SUMMARY = {
+  id: true,
+  student_comment: true,
+  previous_grade: true,
+  created_at: true,
+  status: true,
+  resolved_by: { select: { id: true, name: true } },
+  resolved_at: true,
+  grader_comment: true,
+} as const;
+
+/**
+ * The latest repo regrade request on a submission, whatever its status: open
+ * (IN_REVIEW), so a grader can still resolve it, or already resolved, so a
+ * "Regrade resolved" can still show its outcome. Used by the webapp's own
+ * submission-detail reads (`panel.server.ts`) and by grade resolution
+ * (`applyRegradeResolutionGrades`, `addGradeInTransaction`'s own gate in
+ * `helper/index.ts`), which only treats a regrade as open when this, the
+ * latest one, still is —
+ * an older row some other regrade has since superseded (one the student
+ * filed again before the first was resolved) never again special-cases
+ * grading on its own. The MCP's own idempotency check keeps
+ * `findOpenByAssignmentId` instead, which stays open-only regardless of
+ * recency: a true duplicate create is always the latest anyway.
+ */
+export const findLatestByGitRepoAssignmentId = async (
+  gitRepoAssignmentId: string,
+  tx?: Prisma.TransactionClient
+): Promise<RegradeSummary | null> => {
+  return (tx ?? getPrisma()).regradeRequest.findFirst({
+    where: { git_repo_assignment_id: gitRepoAssignmentId },
+    select: SELECT_REGRADE_SUMMARY,
+    orderBy: { created_at: 'desc' },
+  });
+};
+
+/**
+ * The latest request of every given repo submission, by
+ * `git_repo_assignment_id`, whatever its status. The per-assignment grading
+ * page and the grading queue read this in bulk the same way
+ * `findLatestByGitRepoAssignmentId` reads one — a submission's "Regrade
+ * requested" / "View regrade" caption reads it, and `needsAttention`
+ * (`gradingNeedsAttention.ts`) treats only an IN_REVIEW one as needing a
+ * look.
+ */
+export const findLatestByGitRepoAssignmentIds = async (
+  gitRepoAssignmentIds: string[]
+): Promise<Map<string, RegradeSummary>> => {
+  if (gitRepoAssignmentIds.length === 0) return new Map();
+  const rows = await getPrisma().regradeRequest.findMany({
+    where: { git_repo_assignment_id: { in: gitRepoAssignmentIds } },
+    select: { ...SELECT_REGRADE_SUMMARY, git_repo_assignment_id: true },
+    orderBy: { created_at: 'asc' },
+  });
+  const result = new Map<string, RegradeSummary>();
+  // Ascending order: a later row for the same submission overwrites an
+  // earlier one, so the map ends up holding the newest per id.
+  for (const { git_repo_assignment_id, ...summary } of rows) {
+    if (!git_repo_assignment_id) continue;
+    result.set(git_repo_assignment_id, summary);
+  }
+  return result;
+};
+
+/**
+ * The open (IN_REVIEW) repo-assignment requests of a classroom, by
+ * submission id — the only ones the gradebook shows (a quiz cell says
+ * nothing about its own open regrades; those resolve from the
+ * per-assignment page, the grading queue, or the Regrade/Resubmit tab).
  */
 export const openForGradebook = async (
-  classroomId: string,
-  { includeQuizzes }: { includeQuizzes: boolean }
-): Promise<{
-  submissions: Record<string, string>;
-  quizzes: Record<string, Record<string, string>>;
-}> => {
+  classroomId: string
+): Promise<{ submissions: Record<string, string> }> => {
   const rows = await getPrisma().regradeRequest.findMany({
-    where: {
-      classroom_id: classroomId,
-      status: 'IN_REVIEW',
-      ...(includeQuizzes ? {} : { quiz_attempt_id: null }),
-    },
-    select: {
-      id: true,
-      git_repo_assignment_id: true,
-      quiz_attempt: {
-        select: { user_id: true, quiz: { select: { assignment: { select: { id: true } } } } },
-      },
-    },
+    where: { classroom_id: classroomId, status: 'IN_REVIEW', quiz_attempt_id: null },
+    select: { id: true, git_repo_assignment_id: true },
     orderBy: { created_at: 'asc' },
   });
   const submissions: Record<string, string> = {};
-  const quizzes: Record<string, Record<string, string>> = {};
   for (const row of rows) {
-    if (row.git_repo_assignment_id) {
-      submissions[row.git_repo_assignment_id] = row.id;
-      continue;
-    }
-    const assignmentId = row.quiz_attempt?.quiz?.assignment?.id;
-    if (!assignmentId || !row.quiz_attempt) continue;
-    (quizzes[assignmentId] ??= {})[row.quiz_attempt.user_id] = row.id;
+    if (row.git_repo_assignment_id) submissions[row.git_repo_assignment_id] = row.id;
   }
-  return { submissions, quizzes };
+  return { submissions };
 };
 
 /**
@@ -854,6 +922,7 @@ export const resolveRepo = async ({
   resolvedById,
   tool,
   impersonatedBy,
+  finalGrades,
 }: {
   id: string;
   status: 'APPROVED' | 'DENIED';
@@ -863,9 +932,26 @@ export const resolveRepo = async ({
   tool?: string | null;
   /** The admin user id behind an impersonated session, when there is one. */
   impersonatedBy?: string | null;
-}): Promise<{ request: RegradeRequest; alreadyResolved: boolean }> => {
+  /**
+   * The complete grade set the submission should end up with, applied
+   * atomically with this resolution (`HelperService.
+   * applyRegradeResolutionGrades`, under this same locked transaction —
+   * never through the ordinary add/remove path, which refuses outright
+   * while this request is open). Omitted (not an empty array) leaves the
+   * grade untouched: a Deny with nothing to change. Requires `resolvedById`
+   * (grading needs an identity).
+   */
+  finalGrades?: string[];
+}): Promise<{
+  request: RegradeRequest;
+  alreadyResolved: boolean;
+  gradeChange?: { removed: RemovedGrade[]; created: { id: string; emoji: string }[] };
+}> => {
   if (status !== 'APPROVED' && status !== 'DENIED') {
     throw new Error('Resolution must be APPROVED or DENIED');
+  }
+  if (finalGrades && !resolvedById) {
+    throw new Error('finalGrades requires resolvedById');
   }
   const reply = typeof graderComment === 'string' ? graderComment.trim() : '';
 
@@ -883,8 +969,22 @@ export const resolveRepo = async ({
         stored.resolved_by_id === resolvedById &&
         stored.status === status &&
         (!reply || stored.grader_comment === reply);
-      return { request: stored, alreadyResolved: !sameResolution, role };
+      return { request: stored, alreadyResolved: !sameResolution, role, gradeChange: undefined };
     }
+    if (!stored.git_repo_assignment_id) {
+      throw new Error('A quiz regrade request is resolved with resolveQuiz');
+    }
+    // finalGrades requires resolvedById (checked above, before the transaction
+    // opened); the resolvedById check here is for the type checker only.
+    const gradeChange =
+      finalGrades && resolvedById
+        ? await HelperService.applyRegradeResolutionGrades(tx, {
+            classroom: { id: stored.classroom_id },
+            gitRepoAssignment: { id: stored.git_repo_assignment_id },
+            finalGrades,
+            graderId: resolvedById,
+          })
+        : undefined;
     const updated = await tx.regradeRequest.update({
       where: { id },
       data: {
@@ -894,9 +994,9 @@ export const resolveRepo = async ({
         resolved_at: new Date(),
       },
     });
-    return { request: updated, alreadyResolved: false, role };
+    return { request: updated, alreadyResolved: false, role, gradeChange };
   });
-  const { request: stored, alreadyResolved, role } = outcome;
+  const { request: stored, alreadyResolved, role, gradeChange } = outcome;
   if (alreadyResolved) return { request: stored, alreadyResolved };
 
   if (resolvedById && role) {
@@ -920,7 +1020,23 @@ export const resolveRepo = async ({
         },
       }
     );
+    if (gradeChange && (gradeChange.removed.length > 0 || gradeChange.created.length > 0)) {
+      await HelperService.auditRegradeResolutionGrades(
+        {
+          userId: resolvedById,
+          role,
+          tool: tool || 'update_regrade_request',
+          impersonatedBy: impersonatedBy ?? null,
+        },
+        {
+          classroomId: stored.classroom_id,
+          gitRepoAssignmentId: stored.git_repo_assignment_id!,
+          removed: gradeChange.removed,
+          created: gradeChange.created,
+        }
+      );
+    }
   }
 
-  return { request: stored, alreadyResolved: false };
+  return { request: stored, alreadyResolved: false, gradeChange };
 };
