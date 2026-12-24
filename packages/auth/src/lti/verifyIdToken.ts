@@ -12,12 +12,13 @@
  * minute such a launch waits for the last fetch and is checked once with its
  * keys, so a whole class launching as a key changes shares one fetch.
  *
- * Keys over an hour old are refetched. In an outage (no address, no
- * connection, a timeout, a 5xx or a 429) the cached ones are used until they
- * are four hours old, then every launch is refused until the platform answers.
- * Any other answer without a usable key withdraws them: they are dropped, and
- * launches are refused until it gives some. A launch with no keys it may use
- * joins the fetch under way.
+ * Keys over an hour old are refetched. While that fails, the cached ones are
+ * used until they are four hours old, then every launch is refused until the
+ * platform answers. An answer that says the keys are gone (JSON with no usable
+ * key, a 404 or a 410) withdraws them: they are dropped, and launches are
+ * refused until it gives some. Any other failure (no connection, a timeout, a
+ * 5xx, a rate limit's 403 or 429, a redirect, a page) says nothing about the
+ * keys. A launch with no keys it may use joins the fetch under way.
  *
  * Checks here: the signature, `iss`, `aud` naming the client ID and no one
  * else, `azp` (equal to it when present), `exp`, `iat` within ten minutes, and
@@ -116,24 +117,25 @@ function fetchKeys(keysUrl: string, stamp: number, fetcher: FetchKeys): Promise<
   return entry;
 }
 
-/** Whether a failed fetch says nothing about the keys: the platform could not be asked, or could not answer. */
-const isOutage = (error: unknown) =>
+/** Whether a failed fetch says the keys are gone, rather than that they could not be read. */
+const saysGone = (error: unknown) =>
   error instanceof LtiFetchError &&
-  (['DNS_FAILED', 'FETCH_FAILED', 'TIMEOUT'].includes(error.code) ||
-    (error.code === 'HTTP_ERROR' && (error.status! >= 500 || error.status === 429)));
+  error.code === 'HTTP_ERROR' &&
+  (error.status === 404 || error.status === 410);
 
 async function readKeys(keysUrl: string, freshFor: number, fetcher: FetchKeys): Promise<KeysEntry> {
   let keys: ReturnType<typeof ltiSigningKeys> = null;
-  let outage = false;
+  let withdrawn = false;
   try {
     keys = ltiSigningKeys(await fetcher(keysUrl));
+    withdrawn = !keys;
   } catch (error) {
-    outage = isOutage(error);
+    withdrawn = saysGone(error);
   }
   if (!keys) {
-    // Withdrawn, unless a later fetch stored newer ones.
+    // Unless a later fetch stored newer ones.
     const stored = keysCache.get(keysUrl);
-    if (!outage && stored && stored.freshFor <= freshFor) keysCache.delete(keysUrl);
+    if (withdrawn && stored && stored.freshFor <= freshFor) keysCache.delete(keysUrl);
     throw new IdTokenError('keys_unreachable');
   }
   const entry: KeysEntry = {
@@ -160,7 +162,7 @@ const mayFetch = (keysUrl: string, stamp: number) => {
 
 /**
  * The keys a launch is checked with first: the cached ones for an hour after
- * their fetch, then a refetch's, or the cached ones again in an outage.
+ * their fetch, then a refetch's, or the cached ones again while it fails.
  */
 async function keysFor(keysUrl: string, stamp: number, fetcher: FetchKeys): Promise<KeysEntry> {
   const cached = (limit: number) => {

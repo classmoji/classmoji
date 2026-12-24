@@ -468,7 +468,10 @@ describe('the keys cache', () => {
       ['a 500', new LtiFetchError('HTTP_ERROR', 500)],
       ['a 503', new LtiFetchError('HTTP_ERROR', 503)],
       ['a 429', new LtiFetchError('HTTP_ERROR', 429)],
-    ])('an outage (%s) leaves the cached keys in use', async (_label, failure) => {
+      ['a 403', new LtiFetchError('HTTP_ERROR', 403)],
+      ['a redirect', new LtiFetchError('REDIRECT_REFUSED', 302)],
+      ['a page', new LtiFetchError('BAD_RESPONSE')],
+    ])('keys that cannot be read (%s) leave the cached keys in use', async (_label, failure) => {
       const { state, launch, wait } = platform();
       expect(await launch()).toBe('passed');
       Object.assign(state, { up: false, failure });
@@ -483,10 +486,7 @@ describe('the keys cache', () => {
       ['no key a launch may use', { up: true, served: [{ kty: 'EC', kid: 'kid-a' }] }],
       ['a 404', { up: false, failure: new LtiFetchError('HTTP_ERROR', 404) }],
       ['a 410', { up: false, failure: new LtiFetchError('HTTP_ERROR', 410) }],
-      ['a 403', { up: false, failure: new LtiFetchError('HTTP_ERROR', 403) }],
-      ['a redirect', { up: false, failure: new LtiFetchError('REDIRECT_REFUSED', 302) }],
-      ['a page', { up: false, failure: new LtiFetchError('BAD_RESPONSE') }],
-    ])('any other answer (%s) withdraws the cached keys', async (_label, answer) => {
+    ])('an answer that they are gone (%s) withdraws the cached keys', async (_label, answer) => {
       const { state, fetchKeys, launch, wait } = platform();
       expect(await launch()).toBe('passed');
       Object.assign(state, answer);
