@@ -175,12 +175,9 @@ describe('describeAdminAction: the LTI registry', () => {
     );
     expect(
       describeAdminAction('lti.platform.update', { kind: 'canvas', changed: ['auth_url', 'kind'] })
-    ).toBe('edited a Canvas LTI platform (auth_url, kind)');
-    expect(describeAdminAction('lti.platform.replay_check', { kind: 'other', passed: true })).toBe(
-      'recorded the login-replay check of an LTI platform'
-    );
-    expect(describeAdminAction('lti.platform.replay_check', { passed: false })).toBe(
-      'cleared the login-replay check of an LTI platform'
+    ).toBe('edited a Canvas LTI platform (authorization URL, kind)');
+    expect(describeAdminAction('lti.install.prove', { platform_id: 'p' })).toBe(
+      'made the first launch of an LTI install'
     );
     expect(describeAdminAction('lti.platform.disable', { kind: 'canvas', disabled: true })).toBe(
       'turned a Canvas LTI platform off'

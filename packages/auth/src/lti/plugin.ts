@@ -1321,10 +1321,9 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
             if (result.refused === 'mode_changed') {
               // The screen is shown again with the mode now in force.
               const platform = await ltiLaunch.findPlatformById(state.claims.platformId);
-              const offered = await ltiLaunch.bindOffers(
-                Object.keys(state.offered),
-                platform?.kind ?? 'other'
-              );
+              const offered = platform
+                ? await ltiLaunch.bindOffers(Object.keys(state.offered), platform.kind)
+                : {};
               await ltiLaunch.dropState('bind', ctx.body.state);
               const next = await ltiLaunch.storeState(
                 'bind',

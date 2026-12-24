@@ -38,14 +38,16 @@ const ACTION_CHIP: Record<string, { label: string; hue: PillHue }> = {
   'lti.course_links.view': { label: 'Opened LTI course links', hue: 'neutral' },
   'lti.platform.create': { label: 'LTI platform added', hue: 'mint' },
   'lti.platform.update': { label: 'LTI platform edited', hue: 'indigo' },
-  'lti.platform.replay_check': { label: 'LTI replay check', hue: 'indigo' },
   'lti.platform.disable': { label: 'LTI platform on/off', hue: 'indigo' },
+  'lti.install.prove': { label: 'LTI first launch', hue: 'indigo' },
   'lti.install.approve': { label: 'LTI install approved', hue: 'mint' },
   'lti.install.disable': { label: 'LTI install on/off', hue: 'indigo' },
   'lti.install.delete': { label: 'LTI install deleted', hue: 'rose' },
   'lti.course_link.approve': { label: 'LTI link approved', hue: 'mint' },
   'lti.course_link.reject': { label: 'LTI link rejected', hue: 'rose' },
   'lti.course_link.disable': { label: 'LTI link on/off', hue: 'indigo' },
+  'lti.pairing.undo': { label: 'LMS links undone', hue: 'rose' },
+  'lti.linked_account.report': { label: 'LMS link reported', hue: 'amber' },
   'lti.key.create': { label: 'LTI key', hue: 'indigo' },
 };
 

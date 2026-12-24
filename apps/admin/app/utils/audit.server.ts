@@ -25,7 +25,6 @@ export const VIEW_ACTIONS = ['user.view', 'classroom.view', ...LIST_VIEW_ACTIONS
 export type LtiAuditAction =
   | 'lti.platform.create'
   | 'lti.platform.update'
-  | 'lti.platform.replay_check'
   | 'lti.platform.disable'
   | 'lti.install.approve'
   | 'lti.install.disable'

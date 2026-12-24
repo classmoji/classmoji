@@ -51,8 +51,7 @@ const HOST_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-
  *  - Coursera: its site and its plugin host;
  *  - Canvas: the install's own origin, the API origin its proof pinned
  *    (`install.api_origin`: the pinned tenant's host, or a single-tenant
- *    platform's fixed origin), else the pinned tenant host itself;
- *  - any other kind: none.
+ *    platform's fixed origin), else the pinned tenant host itself.
  * Only the one install's values are read, so another school's tenant on the
  * same platform is never listed.
  */
@@ -73,7 +72,7 @@ export function platformFrameOrigins(
  * window size asked, its frame's height set: `startCanvasFrameFit`,
  * `@classmoji/utils/lti-frame-resize`): Canvas's, the origins it frames
  * Classmoji under (`platformFrameOrigins`). Coursera documents no such
- * message, and any other kind frames nothing.
+ * message.
  */
 export function platformFrameResizeOrigins(
   platform: { kind: string },

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
  * A fake LTI 1.3 platform for trying a whole launch by hand against a local
- * webapp, with no real LMS: it has its own RSA key, serves its key set, takes
+ * webapp, with no real LMS. It is a Canvas-kind platform (single-tenant, its
+ * address the school's Canvas address): it posts the login initiation from its
+ * own page, as Canvas does, has its own RSA key, serves its key set, takes
  * the webapp's OIDC login redirect, signs an id_token for the learner (or
  * instructor) you pick, and form-posts it to the webapp's `/lti/launch`.
  *
@@ -73,19 +75,14 @@
  * who cannot be graded); `--fail-scores <n>` answers 503 to the next n score
  * posts (to see the task retry).
  *
- * Without tunnels (`--tool http://localhost:3030 --public http://localhost:7810`,
- * `WEBAPP_URL=http://localhost:3030`, the platform seeded with that issuer)
- * every step up to the keys fetch runs: the login redirect, this server's
- * answer and the post to `/lti/launch`, which then ends on the notice
- * `lms_unreachable` because the keys are not on a public https address.
+ * Both addresses must be https: `/lti/login` takes an initiation only from the
+ * exact https origin the install pinned, which is this server's.
  *
  * Options (serve): --port (7810), --client (fake-client), --deployment
- * (fake-deployment), --course (fake-course), --kind (other | canvas |
- * coursera; the product family code it sends), --refuse <sub> (repeatable),
- * --fail-scores <n>. Options (seed): the same
- * --client, --deployment, --course and --kind, plus --owner <user id> (the
- * classroom's first owner when left out) and --mode (lms_only | classmoji;
- * classmoji needs --kind canvas; a classroom that has a mode keeps it).
+ * (fake-deployment), --course (fake-course), --refuse <sub> (repeatable),
+ * --fail-scores <n>. Options (seed): the same --client, --deployment and
+ * --course, plus --owner <user id> (the classroom's first owner when left out)
+ * and --mode (lms_only | classmoji; a classroom that has a mode keeps it).
  *
  * Only for local testing: it signs whatever you ask it to.
  */
@@ -108,7 +105,6 @@ const ROLES = {
     'http://purl.imsglobal.org/vocab/lti/system/person#TestUser',
   ],
 };
-const FAMILY = { other: null, canvas: 'canvas', coursera: 'Coursera' };
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
@@ -176,8 +172,6 @@ export async function serve(options, { toolJwks, scores = [] } = {}) {
   const clientId = options.client ?? 'fake-client';
   const deploymentId = options.deployment ?? 'fake-deployment';
   const defaultCourse = options.course ?? 'fake-course';
-  const kind = options.kind ?? 'other';
-  if (!(kind in FAMILY)) throw new Error(`unknown --kind ${kind}`);
 
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const kid = `fake-${Date.now()}`;
@@ -216,7 +210,7 @@ export async function serve(options, { toolJwks, scores = [] } = {}) {
 <label>Page slug (optional) <input name="page" value=""></label>
 <label>Assignment slug (optional) <input name="assignment" value=""></label>
 <label><input type="checkbox" name="ags" value="1" checked> Send a line item (grades)</label>
-<label>Act-as field (Canvas only; empty means not acting) <input name="acting" value=""></label>
+<label>Act-as field (empty means not acting) <input name="acting" value=""></label>
 <button>Launch</button>
 </form>
 <p><a href="/scores">Scores received</a></p>`;
@@ -351,16 +345,27 @@ ${
           acting: url.searchParams.get('acting') || '',
           at: Date.now(),
         });
-        const login = new URL(`${tool}/lti/login`);
-        login.search = new URLSearchParams({
+        // A form this page posts, so the webapp reads this server's Origin.
+        const fields = {
           iss: issuer,
           login_hint: hint,
           client_id: clientId,
           target_link_uri: launchUrl,
           lti_message_hint: hint,
           lti_deployment_id: deploymentId,
-        }).toString();
-        return send(res, 302, '', 'text/plain', { location: login.toString() });
+        };
+        const inputs = Object.entries(fields)
+          .map(
+            ([name, value]) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`
+          )
+          .join('');
+        return send(
+          res,
+          200,
+          `<!doctype html><meta charset="utf-8"><title>Fake LMS</title>
+<form action="${escapeHtml(`${tool}/lti/login`)}" method="post">${inputs}<noscript><button>Continue</button></noscript></form>
+<script>document.forms[0].submit()</script>`
+        );
       }
 
       if (url.pathname === '/auth') {
@@ -379,13 +384,10 @@ ${
         if (!nonce || !state) return send(res, 400, 'missing nonce or state');
         pending.delete(q.get('login_hint'));
 
-        const custom = {};
+        const custom = { masquerading_user: who.acting || '$Canvas.masqueradingUser.userId' };
         if (who.page) custom.page = who.page;
         if (who.assignment) custom.assignment = who.assignment;
         const resourceLinkId = `rl-${who.page ? `page-${who.page}` : who.assignment ? `assignment-${who.assignment}` : 'home'}`;
-        if (kind === 'canvas')
-          custom.masquerading_user = who.acting || '$Canvas.masqueradingUser.userId';
-        const family = FAMILY[kind];
         const now = Math.floor(Date.now() / 1000);
         const idToken = await new SignJWT({
           nonce,
@@ -407,9 +409,7 @@ ${
             : {}),
           [`${LTI}roles`]: who.roles,
           [`${LTI}custom`]: custom,
-          [`${LTI}tool_platform`]: family
-            ? { product_family_code: family, guid: 'fake-lms' }
-            : { guid: 'fake-lms' },
+          [`${LTI}tool_platform`]: { product_family_code: 'canvas', guid: 'fake-lms' },
           [`${LTI}launch_presentation`]: { return_url: `${issuer}/` },
         })
           .setProtectedHeader({ alg: 'RS256', kid })
@@ -451,17 +451,11 @@ function seedStatements(options) {
     console.error('seed needs --public <this server https origin> and --classroom <slug>');
     process.exit(1);
   }
-  const kind = options.kind ?? 'other';
-  if (!(kind in FAMILY)) throw new Error(`unknown --kind ${kind}`);
   // The classroom's learner accounts; a classroom that already has a mode keeps it.
   const mode = options.mode ?? 'lms_only';
   if (mode !== 'lms_only' && mode !== 'classmoji') throw new Error(`unknown --mode ${mode}`);
-  if (mode === 'classmoji' && kind !== 'canvas') {
-    throw new Error('--mode classmoji needs --kind canvas');
-  }
   return {
     issuer,
-    kind,
     mode,
     clientId: options.client ?? 'fake-client',
     deploymentId: options.deployment ?? 'fake-deployment',
@@ -469,20 +463,15 @@ function seedStatements(options) {
   };
 }
 
-/** The course key the webapp stores (`courseKeyFor`): a Coursera context id keys on its course id. */
-const courseKeyFor = (kind, contextId) =>
-  kind === 'coursera' ? (/^ondemand~([^!]+)!~/.exec(contextId)?.[1] ?? contextId) : contextId;
-
 async function seed(options) {
   const s = seedStatements(options);
-  s.course = courseKeyFor(s.kind, s.course);
   const platformId = randomUUID();
   const upsertPlatform = {
-    text: `INSERT INTO lti_platforms (id, name, issuer, auth_url, keys_url, api_origin, token_url, kind, replay_checked_at)
-       VALUES ($1, 'Fake LMS', $2, $3, $4, $2, $5, $6::"LtiPlatformKind", now())
+    text: `INSERT INTO lti_platforms (id, name, issuer, auth_url, keys_url, api_origin, token_url, kind)
+       VALUES ($1, 'Fake LMS', $2, $3, $4, $2, $5, 'canvas')
        ON CONFLICT (issuer) DO UPDATE SET auth_url = EXCLUDED.auth_url, keys_url = EXCLUDED.keys_url,
          api_origin = EXCLUDED.api_origin, token_url = EXCLUDED.token_url, kind = EXCLUDED.kind,
-         disabled_at = NULL, replay_checked_at = now(), updated_at = now()
+         disabled_at = NULL, updated_at = now()
        RETURNING id`,
     values: [
       platformId,
@@ -490,17 +479,16 @@ async function seed(options) {
       `${s.issuer}/auth`,
       `${s.issuer}/jwks.json`,
       `${s.issuer}/token`,
-      s.kind,
     ],
   };
   if (options.print) {
     // For a new issuer only (the printed platform id is fresh); fill in the two placeholders.
     const installId = randomUUID();
     console.log(`-- Fake LMS ${s.issuer}: replace <classroom id> and <owner id> (an accepted OWNER), then run in order.
-INSERT INTO lti_platforms (id, name, issuer, auth_url, keys_url, api_origin, token_url, kind, replay_checked_at)
-  VALUES ('${platformId}', 'Fake LMS', '${s.issuer}', '${s.issuer}/auth', '${s.issuer}/jwks.json', '${s.issuer}', '${s.issuer}/token', '${s.kind}', now());
-INSERT INTO lti_installs (id, platform_id, client_id, deployment_id, registered_by, proven_at, approved_at)
-  VALUES ('${installId}', '${platformId}', '${s.clientId}', '${s.deploymentId}', '<owner id>', now(), now());
+INSERT INTO lti_platforms (id, name, issuer, auth_url, keys_url, api_origin, token_url, kind)
+  VALUES ('${platformId}', 'Fake LMS', '${s.issuer}', '${s.issuer}/auth', '${s.issuer}/jwks.json', '${s.issuer}', '${s.issuer}/token', 'canvas');
+INSERT INTO lti_installs (id, platform_id, client_id, deployment_id, registered_by, proven_at, approved_at, canvas_host, api_origin, token_url)
+  VALUES ('${installId}', '${platformId}', '${s.clientId}', '${s.deploymentId}', '<owner id>', now(), now(), '${new URL(s.issuer).hostname}', '${s.issuer}', '${s.issuer}/token');
 INSERT INTO lti_course_links (id, install_id, platform_id, course_key, classroom_id, bound_by, approved_at, learner_accounts)
   VALUES ('${randomUUID()}', '${installId}', '${platformId}', '${s.course}', '<classroom id>', '<owner id>', now(), '${s.mode}');
 UPDATE classrooms SET lti_learner_accounts = '${s.mode}' WHERE id = '<classroom id>' AND lti_learner_accounts IS NULL;`);
@@ -541,9 +529,18 @@ UPDATE classrooms SET lti_learner_accounts = '${s.mode}' WHERE id = '<classroom 
     await client.query('DELETE FROM lti_installs WHERE platform_id = $1', [id]);
     const installId = randomUUID();
     await client.query(
-      `INSERT INTO lti_installs (id, platform_id, client_id, deployment_id, registered_by, proven_at, approved_at)
-       VALUES ($1, $2, $3, $4, $5, now(), now())`,
-      [installId, id, s.clientId, s.deploymentId, ownerId]
+      `INSERT INTO lti_installs (id, platform_id, client_id, deployment_id, registered_by, proven_at, approved_at, canvas_host, api_origin, token_url)
+       VALUES ($1, $2, $3, $4, $5, now(), now(), $6, $7, $8)`,
+      [
+        installId,
+        id,
+        s.clientId,
+        s.deploymentId,
+        ownerId,
+        new URL(s.issuer).hostname,
+        s.issuer,
+        `${s.issuer}/token`,
+      ]
     );
     await client.query(
       `INSERT INTO lti_course_links (id, install_id, platform_id, course_key, classroom_id, bound_by, approved_at, learner_accounts)

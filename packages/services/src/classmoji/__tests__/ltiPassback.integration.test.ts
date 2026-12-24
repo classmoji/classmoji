@@ -135,9 +135,8 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
         keys_url: `${issuer}/jwks`,
         api_origin: issuer,
         token_url: `${issuer}/token`,
-        kind: 'other',
+        kind: 'coursera',
         multi_tenant: false,
-        replay_checked_at: new Date(),
         ...over.platform,
       },
     });
@@ -979,7 +978,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
 
     it.each([
       ['a Canvas school on an instructure.com address', 'https://school.instructure.com', 'canvas'],
-      ['another kind of platform', 'https://lms.school.example', 'other'],
+      ['another kind of platform', 'https://lms.school.example', 'coursera'],
     ])(
       '%s: a line item on another instructure.com host → off_origin',
       async (_label, origin, kind) => {

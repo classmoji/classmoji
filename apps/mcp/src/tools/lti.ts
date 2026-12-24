@@ -129,7 +129,8 @@ export const ltiConnectionsListTool: ToolDefinition<{ classroom: string }> = {
     'deployment ID, canvas_host: the Canvas address it was registered with, state: awaiting_first_launch, awaiting_approval, approved or disabled; ' +
     'needs_canvas_host: true for a Canvas install with no address, which can never make its first launch: withdraw it and register it again with one), ' +
     "this class's linked LMS courses (course_links: id, course_key, course_title or null, learner accounts, embedded, " +
-    'gradebook_sync, state), how many other classes use its Github organization or Gitlab group (each ' +
+    'gradebook_sync, state), what stops the launches of an install or a course link from above ' +
+    '(launch_stop: platform_off, install_off, install_not_approved or null), how many other classes use its Github organization or Gitlab group (each ' +
     'Coursera course needs one of its own), the tool URLs to give the LMS (with the Canvas ' +
     'custom field, and the Canvas privacy level that shares names and emails, which linking a ' +
     'Classmoji account needs), and the LTI Advantage permissions to grant (permissions: scope URL, name, ' +

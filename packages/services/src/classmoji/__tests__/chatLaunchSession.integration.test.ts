@@ -102,7 +102,6 @@ describe.skipIf(!RUN)('chat turns under a launch session (real database)', async
           api_origin: issuer,
           token_url: `${issuer}/token`,
           kind: 'canvas',
-          replay_checked_at: new Date(),
         },
       })
     ).id;

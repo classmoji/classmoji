@@ -304,8 +304,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 // ─── Screen ───────────────────────────────────────────────────────────────────
 
 const STATES: Record<string, { label: string; hue: PillHue }> = {
-  awaiting_first_launch: { label: 'Waiting for its first launch', hue: 'amber' },
-  awaiting_approval: { label: 'Waiting for approval', hue: 'indigo' },
+  awaiting_first_launch: { label: 'Waiting for your first launch', hue: 'amber' },
+  awaiting_approval: { label: 'Waiting for Classmoji to approve', hue: 'indigo' },
   approved: { label: 'Approved', hue: 'mint' },
   disabled: { label: 'Turned off', hue: 'neutral' },
 };
@@ -318,6 +318,53 @@ const LEARNER_ACCOUNTS: Record<string, string> = {
 function StatePill({ state }: { state: string }) {
   const known = STATES[state] ?? { label: state, hue: 'neutral' as const };
   return <Pill hue={known.hue}>{known.label}</Pill>;
+}
+
+/** What stops a row's launches from above it, in the owner's words (`ltiLaunchStop`). */
+function StopPill({ stop, platform }: { stop: lti.LtiLaunchStop | null; platform: string }) {
+  if (!stop) return null;
+  if (stop === 'install_not_approved') {
+    return <Pill hue="indigo">Its install waits for Classmoji to approve</Pill>;
+  }
+  return (
+    <Pill hue="rose">
+      {stop === 'platform_off' ? `${platform} is turned off` : 'Its install is turned off'}
+    </Pill>
+  );
+}
+
+/** Where the owner makes the first launch an install waits for. */
+function FirstLaunchLine({
+  platform,
+  canvasHost,
+}: {
+  platform: { name: string; kind: string };
+  canvasHost: string | null;
+}) {
+  const where =
+    platform.kind === 'coursera'
+      ? { href: 'https://www.coursera.org', label: 'your Coursera course' }
+      : canvasHost
+        ? { href: `https://${canvasHost}`, label: canvasHost }
+        : null;
+  return (
+    <p className="text-xs text-ink-3">
+      Open Classmoji from{' '}
+      {where ? (
+        <a
+          href={where.href}
+          target="_blank"
+          rel="noreferrer"
+          className="text-ink-1 hover:underline"
+        >
+          {where.label}
+        </a>
+      ) : (
+        `your course in ${platform.name}`
+      )}
+      , as the course&rsquo;s instructor.
+    </p>
+  );
 }
 
 /** The Coursera plugin's download (`fetchPlugin`): a refusal's sentence reaches the owner. */
@@ -551,6 +598,7 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-ink-1">{install.platform.name}</span>
                     <StatePill state={install.state} />
+                    <StopPill stop={install.launch_stop} platform={install.platform.name} />
                   </div>
                   <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
                     <dt className="text-ink-3">Client ID</dt>
@@ -564,6 +612,9 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
                       </>
                     )}
                   </dl>
+                  {install.state === 'awaiting_first_launch' && !install.needs_canvas_host && (
+                    <FirstLaunchLine platform={install.platform} canvasHost={install.canvas_host} />
+                  )}
                   {install.needs_canvas_host && (
                     <p className="text-xs text-amber-ink">
                       Withdraw this install and register it again with your Canvas address: it
@@ -612,6 +663,7 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
                       {link.course_key}
                     </span>
                     <StatePill state={link.state} />
+                    <StopPill stop={link.launch_stop} platform={link.platform.name} />
                   </div>
                   <div className="flex flex-wrap justify-end gap-2">
                     {link.platform.kind === 'coursera' && writable && (

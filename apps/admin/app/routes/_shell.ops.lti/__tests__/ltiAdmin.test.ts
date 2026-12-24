@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
   isPlatformFrozen: vi.fn(),
   createPlatform: vi.fn(),
   updatePlatform: vi.fn(),
-  setPlatformReplayCheck: vi.fn(),
+  openLaunchSessions: vi.fn(),
   setPlatformDisabled: vi.fn(),
   listInstallsForAdmin: vi.fn(),
   approveInstall: vi.fn(),
@@ -63,7 +63,9 @@ vi.mock('@classmoji/services/lti', async importOriginal => {
     isPlatformFrozen: pass('isPlatformFrozen'),
     createPlatform: pass('createPlatform'),
     updatePlatform: pass('updatePlatform'),
-    setPlatformReplayCheck: pass('setPlatformReplayCheck'),
+    openLaunchSessions: pass('openLaunchSessions'),
+    ltiLaunchStop: actual.ltiLaunchStop,
+    ltiToolUrls: actual.ltiToolUrls,
     setPlatformDisabled: pass('setPlatformDisabled'),
     listInstallsForAdmin: pass('listInstallsForAdmin'),
     approveInstall: pass('approveInstall'),
@@ -110,7 +112,6 @@ const rowFor = (fn: ReturnType<typeof vi.fn>) => {
   const audit = fn.mock.calls[0].at(-1).audit;
   return typeof audit === 'function'
     ? audit({
-        replayReset: false,
         unapprovedCount: 1,
         unapprovedInstalls: ['inst-1'],
         movedCount: 0,
@@ -127,14 +128,13 @@ const PLATFORM_INPUT = {
   keys_url: 'https://lms.example.edu/jwks',
   token_url: 'https://lms.example.edu/token',
   api_origin: 'https://lms.example.edu',
-  kind: 'other',
+  kind: 'canvas',
 };
 
 const STORED_PLATFORM = {
   id: 'plat-1',
   ...PLATFORM_INPUT,
   multi_tenant: false,
-  replay_checked_at: null,
   disabled_at: null,
 };
 
@@ -142,7 +142,7 @@ const PROOF = { name: 'Ada Lovelace', roles: ['Instructor'], tenant: 'school.exa
 
 const installRow = {
   id: 'inst-1',
-  platform: { id: 'plat-1', name: 'Test LMS', kind: 'other', replay_checked_at: new Date() },
+  platform: { id: 'plat-1', name: 'Test LMS', kind: 'canvas', disabled_at: null },
   client_id: 'client-1',
   deployment_id: 'dep-1',
   tenant: null,
@@ -161,8 +161,8 @@ const installRow = {
 
 const linkRow = {
   id: 'link-1',
-  platform: { id: 'plat-1', name: 'Test LMS', kind: 'other' },
-  install: { id: 'inst-1', client_id: 'client-1', approved_at: new Date() },
+  platform: { id: 'plat-1', name: 'Test LMS', kind: 'canvas', disabled_at: null },
+  install: { id: 'inst-1', client_id: 'client-1', approved_at: new Date(), disabled_at: null },
   classroom: {
     id: 'class-1',
     slug: 'cs-1',
@@ -202,7 +202,12 @@ beforeEach(() => {
   mocks.listInstallsForAdmin.mockResolvedValue([installRow]);
   mocks.listCourseLinksForAdmin.mockResolvedValue([linkRow]);
   mocks.listToolKeys.mockResolvedValue([]);
-  mocks.updatePlatform.mockResolvedValue({ replayReset: false });
+  mocks.updatePlatform.mockResolvedValue({ unapprovedCount: 2 });
+  mocks.openLaunchSessions.mockResolvedValue({
+    byLink: new Map([['link-1', 3]]),
+    byInstall: new Map([['inst-1', 4]]),
+    byPlatform: new Map([['plat-1', 5]]),
+  });
   mocks.createToolKey.mockResolvedValue({ signsFrom: new Date() });
 });
 
@@ -293,12 +298,15 @@ describe('platforms', () => {
     expect(JSON.stringify(row)).not.toMatch(/example\.edu|Test LMS/);
   });
 
-  it('a kind outside the three is refused before the service', async () => {
-    await expect(post({ intent: 'create', ...PLATFORM_INPUT, kind: 'moodle' })).resolves.toEqual({
-      error: 'Choose a kind.',
-    });
-    expect(mocks.createPlatform).not.toHaveBeenCalled();
-  });
+  it.each(['other', 'moodle', ''])(
+    'an edit to a kind Classmoji does not take is refused (%j)',
+    async kind => {
+      await expect(
+        post({ intent: 'update', platformId: 'plat-1', ...PLATFORM_INPUT, kind })
+      ).resolves.toEqual({ error: 'Choose Canvas or Coursera.' });
+      expect(mocks.updatePlatform).not.toHaveBeenCalled();
+    }
+  );
 
   it('a refusal from the service reaches the admin as its message', async () => {
     mocks.createPlatform.mockRejectedValue(new LtiRefusal('issuer_taken'));
@@ -323,12 +331,12 @@ describe('platforms', () => {
         ...PLATFORM_INPUT,
         auth_url: 'https://lms.example.edu/auth2',
       })
-    ).resolves.toEqual({ ok: true, intent: 'update', replayReset: false });
+    ).resolves.toEqual({ ok: true, intent: 'update', unapproved: 2 });
     expect(rowFor(mocks.updatePlatform)).toMatchObject({
       action: 'lti.platform.update',
       target_id: 'plat-1',
       data: {
-        kind: 'other',
+        kind: 'canvas',
         multi_tenant: false,
         changed: ['auth_url'],
         unapproved_count: 1,
@@ -348,14 +356,14 @@ describe('platforms', () => {
   it('an edit with a refused URL answers the rule, and writes nothing', async () => {
     await expect(
       post({ intent: 'update', platformId: 'plat-1', ...PLATFORM_INPUT, keys_url: 'http://x.y/z' })
-    ).resolves.toEqual({ error: new LtiRefusal('invalid_url').message });
+    ).resolves.toEqual({ error: `Keys URL: ${new LtiRefusal('invalid_url').message}` });
     expect(mocks.updatePlatform).not.toHaveBeenCalled();
   });
 
   it('a host pattern is accepted only on a multi-tenant platform', async () => {
     const pattern = { ...PLATFORM_INPUT, api_origin: 'https://*.example.edu' };
     await expect(post({ intent: 'update', platformId: 'plat-1', ...pattern })).resolves.toEqual({
-      error: new LtiRefusal('invalid_url').message,
+      error: expect.stringMatching(/^API origin: .*Turn on Multi-tenant/),
     });
     await post({ intent: 'update', platformId: 'plat-1', ...pattern, multi_tenant: 'on' });
     expect(rowFor(mocks.updatePlatform).data.changed).toEqual(['api_origin', 'multi_tenant']);
@@ -365,7 +373,6 @@ describe('platforms', () => {
     const stored = (id: string, onceProven: boolean) => ({
       ...STORED_PLATFORM,
       id,
-      replay_checked_by: null,
       once_proven: onceProven,
       _count: { installs: 0, course_links: 0 },
     });
@@ -387,7 +394,7 @@ describe('platforms', () => {
     mocks.platformFind.mockResolvedValue({ ...STORED_PLATFORM, multi_tenant: true });
     await expect(
       post({ intent: 'update', platformId: 'plat-1', ...PLATFORM_INPUT, multi_tenant: 'true' })
-    ).resolves.toEqual({ ok: true, intent: 'update', replayReset: false });
+    ).resolves.toEqual({ ok: true, intent: 'update', unapproved: 0 });
     expect(mocks.updatePlatform).not.toHaveBeenCalled();
   });
 
@@ -397,22 +404,6 @@ describe('platforms', () => {
       post({ intent: 'update', platformId: 'plat-1', ...PLATFORM_INPUT, multi_tenant: 'on' })
     ).resolves.toEqual({ error: new LtiRefusal('multi_tenant_frozen').message });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
-  });
-
-  it('the replay check: recorded or cleared, by this admin', async () => {
-    await post({ intent: 'replay_check', platformId: 'plat-1', passed: 'true' });
-    expect(mocks.setPlatformReplayCheck).toHaveBeenCalledWith(
-      'plat-1',
-      'admin-1',
-      true,
-      expect.any(Object)
-    );
-    expect(rowFor(mocks.setPlatformReplayCheck)).toMatchObject({
-      action: 'lti.platform.replay_check',
-      target_type: 'lti_platform',
-      target_id: 'plat-1',
-      data: { kind: 'other', passed: true },
-    });
   });
 
   it('on and off: which way; a switch already that way writes nothing', async () => {
@@ -454,11 +445,22 @@ describe('installs', () => {
     });
   });
 
-  it("approval without the platform's replay check: the service's words", async () => {
-    mocks.approveInstall.mockRejectedValue(new LtiRefusal('replay_not_checked'));
-    await expect(post({ intent: 'approve', installId: 'inst-1' })).resolves.toEqual({
-      error: 'The platform has no login-replay check recorded.',
-    });
+  it('says what stops an install, and how many sessions turning it off ends', async () => {
+    mocks.listInstallsForAdmin.mockResolvedValue([
+      installRow,
+      {
+        ...installRow,
+        id: 'inst-2',
+        platform: { ...installRow.platform, disabled_at: new Date() },
+      },
+    ]);
+    const { rows } = (await call(installs.loadLtiInstalls as Handler, '/ops/lti/installs')) as {
+      rows: { stop: string | null; openSessions: number }[];
+    };
+    expect(rows.map(r => [r.stop, r.openSessions])).toEqual([
+      [null, 4],
+      ['platform_off', 0],
+    ]);
   });
 
   it('turn off, and delete', async () => {
@@ -571,6 +573,66 @@ describe('tool keys', () => {
 });
 
 describe('the course links list', () => {
+  type Row = { id: string; stop: string | null; openSessions: number; alsoAsked: string[] };
+  const load = async (rows: unknown[]) => {
+    mocks.listCourseLinksForAdmin.mockResolvedValue(rows);
+    const data = (await call(links.loadLtiCourseLinks as Handler, '/ops/lti/links')) as {
+      rows: Row[];
+    };
+    return data.rows;
+  };
+  const other = (id: string, name: string, over: object = {}) => ({
+    ...linkRow,
+    id,
+    classroom: { ...linkRow.classroom, id: `class-${id}`, name },
+    ...over,
+  });
+
+  it('names, on each waiting request, the other classes waiting for the same course', async () => {
+    const rows = await load([
+      linkRow,
+      other('link-2', 'CS 2'),
+      other('link-3', 'CS 3', { course_key: 'course-9' }),
+      other('link-4', 'CS 4', { tenant: 'elsewhere' }),
+      other('link-5', 'CS 5', { approved_at: new Date() }),
+    ]);
+    expect(rows.map(r => [r.id, r.alsoAsked])).toEqual([
+      ['link-1', ['CS 2']],
+      ['link-2', ['CS 1']],
+      ['link-3', []],
+      ['link-4', []],
+      ['link-5', []],
+    ]);
+  });
+
+  it('says why an approved link cannot launch, the platform before the install', async () => {
+    const off = { disabled_at: new Date() };
+    const approved = { approved_at: new Date() };
+    const rows = await load([
+      other('on', 'On', approved),
+      other('install', 'Install', { ...approved, install: { ...linkRow.install, ...off } }),
+      other('both', 'Both', {
+        ...approved,
+        install: { ...linkRow.install, ...off },
+        platform: { ...linkRow.platform, ...off },
+      }),
+      other('again', 'Again', {
+        ...approved,
+        install: { ...linkRow.install, approved_at: null },
+      }),
+    ]);
+    expect(rows.map(r => r.stop)).toEqual([
+      null,
+      'install_off',
+      'platform_off',
+      'install_not_approved',
+    ]);
+  });
+
+  it('counts the open sessions of each link', async () => {
+    expect((await load([linkRow]))[0].openSessions).toBe(3);
+  });
+
   it('names the LMS course by its title beside its id, and by its id alone without one', async () => {
     mocks.listCourseLinksForAdmin.mockResolvedValue([
       linkRow,

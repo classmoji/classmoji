@@ -12,7 +12,7 @@ describe('courseraInPlay', () => {
       courseraInPlay({
         pickedKind: 'canvas',
         installs: [row('canvas')],
-        courseLinks: [row('other')],
+        courseLinks: [row('canvas')],
       })
     ).toBe(false);
   });

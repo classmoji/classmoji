@@ -90,23 +90,15 @@ export const isPrincipalInstructor = (roles: LaunchRoles) =>
 /** What a Canvas launch's act-as field is when no one is acting as anyone. */
 export const CANVAS_MASQUERADING_UNEXPANDED = '$Canvas.masqueradingUser.userId';
 
-/**
- * `product_family_code` a platform's launches carry. An `other` platform takes
- * a launch with no code or any code but these two: a Canvas or Coursera launch
- * arrives only on a platform of its kind.
- */
-const PRODUCT_FAMILY: Record<Exclude<LtiPlatformKind, 'other'>, string> = {
+/** `product_family_code` a platform's launches carry. */
+const PRODUCT_FAMILY: Record<LtiPlatformKind, string> = {
   canvas: 'canvas',
   coursera: 'Coursera',
 };
-const KNOWN_FAMILIES = new Set(Object.values(PRODUCT_FAMILY).map(code => code.toLowerCase()));
 
-/** Whether a launch's `product_family_code` matches the platform's kind. */
-export function productFamilyMatches(kind: LtiPlatformKind, code: unknown): boolean {
-  if (kind !== 'other') return code === PRODUCT_FAMILY[kind];
-  if (code === undefined || code === null) return true;
-  return typeof code === 'string' && !KNOWN_FAMILIES.has(code.trim().toLowerCase());
-}
+/** Whether a launch's `product_family_code` is the platform kind's own. */
+export const productFamilyMatches = (kind: LtiPlatformKind, code: unknown): boolean =>
+  code === PRODUCT_FAMILY[kind];
 
 const text = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.length > 0 ? value.slice(0, max) : null;

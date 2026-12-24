@@ -1,4 +1,5 @@
 import { TOOL_KEY_CACHE_WAIT_MS, createToolKey, listToolKeys } from '@classmoji/auth/lti-tool-key';
+import { ltiToolUrls } from '@classmoji/services/lti';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { platformAuditRow } from '~/utils/audit.server';
 import { requirePlatformAdmin } from '~/utils/db.server';
@@ -24,6 +25,8 @@ export async function loadLtiToolKeys({ request }: LoaderFunctionArgs) {
   await requirePlatformAdmin(request);
   const keys = await listToolKeys();
   return {
+    /** Where LMSs read them, whole. */
+    jwksUrl: ltiToolUrls()?.jwksUrl ?? '/lti/jwks.json',
     /** How long after it is made a rotated key starts signing. */
     rotationWaitMs: TOOL_KEY_CACHE_WAIT_MS,
     rows: keys.map((k): ToolKeyRow => ({

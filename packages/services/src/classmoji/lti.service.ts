@@ -90,7 +90,7 @@ export type LtiRefusalCode =
   | 'pending_cap_owner'
   | 'pending_cap_ip'
   | 'install_not_proven'
-  | 'replay_not_checked'
+  | 'invalid_kind'
   | 'install_not_approved'
   | 'already_approved'
   | 'mode_conflict'
@@ -112,7 +112,8 @@ export type LtiRefusalCode =
 
 const MESSAGES: Record<LtiRefusalCode, string> = {
   not_found: 'Not found.',
-  invalid_url: 'Each URL must be https on a public host that is not Classmoji’s.',
+  invalid_url: 'Enter an https address on a public host that is not Classmoji’s.',
+  invalid_kind: 'Choose Canvas or Coursera.',
   invalid_name: 'Give the platform a name.',
   invalid_id: 'Client ID and deployment ID are each up to 255 visible characters, no spaces.',
   platform_disabled: 'That platform is turned off.',
@@ -124,7 +125,6 @@ const MESSAGES: Record<LtiRefusalCode, string> = {
   pending_cap_owner: 'You have too many installs waiting for their first launch.',
   pending_cap_ip: 'Too many installs are waiting for their first launch from this network.',
   install_not_proven: 'The install has not had its first launch yet.',
-  replay_not_checked: 'The platform has no login-replay check recorded.',
   install_not_approved: 'The install is not approved.',
   already_approved: 'Already approved.',
   mode_conflict: 'Another link of this class requests the other learner-account mode.',
@@ -160,8 +160,11 @@ export class LtiRefusal extends Error {
   readonly code: LtiRefusalCode;
   /** A `not_found` for a row of another classroom (answered like a missing one, recorded apart). */
   readonly foreign: boolean;
-  constructor(code: LtiRefusalCode, { foreign = false }: { foreign?: boolean } = {}) {
-    super(MESSAGES[code]);
+  constructor(
+    code: LtiRefusalCode,
+    { foreign = false, message }: { foreign?: boolean; message?: string } = {}
+  ) {
+    super(message ?? MESSAGES[code]);
     this.name = 'LtiRefusal';
     this.code = code;
     this.foreign = foreign;
@@ -477,28 +480,49 @@ async function withPlatformAudit<T>(
   return result;
 }
 
-/** A platform as typed, checked and normalized (refused when a URL is not acceptable). */
+/**
+ * The platform kinds: both initiate a login with a POST from their own pages,
+ * which is what `/lti/login` checks (`initiationOriginAllowed`). A kind whose
+ * initiations cannot be checked so is not one Classmoji accepts.
+ */
+export const LTI_PLATFORM_KINDS = [
+  'canvas',
+  'coursera',
+] as const satisfies readonly LtiPlatformKind[];
+
+/**
+ * A platform as typed, checked and normalized: refused for a kind that is not
+ * one of `LTI_PLATFORM_KINDS`, or for a URL that is not acceptable, naming the
+ * field.
+ */
 export function checkPlatformInput(input: PlatformInput): PlatformInput {
+  if (!(LTI_PLATFORM_KINDS as readonly string[]).includes(input.kind)) refuse('invalid_kind');
   const issuer = input.issuer.trim();
-  const auth_url = normalizeLtiUrl(input.auth_url);
-  const keys_url = normalizeLtiUrl(input.keys_url);
-  const token_url = normalizeLtiUrl(input.token_url);
-  const api_origin = normalizeLtiUrl(input.api_origin, {
-    origin: true,
-    pattern: input.multi_tenant,
-  });
+  const badField = (label: string, message = MESSAGES.invalid_url): never => {
+    throw new LtiRefusal('invalid_url', { message: `${label}: ${message}` });
+  };
   // The issuer is matched against `iss` as written; it is an https URL of the LMS.
-  const issuerOk = normalizeLtiUrl(issuer) !== null;
-  if (!auth_url || !keys_url || !token_url || !api_origin || !issuerOk) refuse('invalid_url');
+  if (normalizeLtiUrl(issuer) === null) badField('Issuer');
+  const auth_url = normalizeLtiUrl(input.auth_url) ?? badField('Authorization URL');
+  const keys_url = normalizeLtiUrl(input.keys_url) ?? badField('Keys URL');
+  const token_url = normalizeLtiUrl(input.token_url) ?? badField('Token URL');
+  const api_origin =
+    normalizeLtiUrl(input.api_origin, { origin: true, pattern: input.multi_tenant }) ??
+    badField(
+      'API origin',
+      !input.multi_tenant && input.api_origin.trim().startsWith('https://*.')
+        ? 'https://*.host is for a multi-tenant platform. Turn on Multi-tenant, or enter one host.'
+        : `${MESSAGES.invalid_url} No path.`
+    );
   const name = input.name.trim().slice(0, 120);
   if (!name) refuse('invalid_name');
   return {
     name,
     issuer,
-    auth_url: auth_url!,
-    keys_url: keys_url!,
-    token_url: token_url!,
-    api_origin: api_origin!,
+    auth_url,
+    keys_url,
+    token_url,
+    api_origin,
     multi_tenant: input.multi_tenant,
     kind: input.kind,
   };
@@ -543,7 +567,6 @@ export const PLATFORM_EDIT_AUDIT_IDS = 20;
 
 /** What a platform edit changed beyond the platform row. */
 export interface PlatformEditResult {
-  replayReset: boolean;
   /** How many installs' approval it cleared (an admin approves them again). */
   unapprovedCount: number;
   /** The first PLATFORM_EDIT_AUDIT_IDS of them, by id. */
@@ -653,7 +676,6 @@ async function refuseEdit(
  *   - a change of the issuer, auth URL, keys URL, token URL, API origin or
  *     `multi_tenant` clears every install's approval (an admin approves them
  *     again); a change of the name or the kind alone clears none;
- *   - the replay check is cleared when the issuer or auth URL changes;
  *   - a change of the issuer, auth URL, keys URL or `multi_tenant` ends the
  *     platform's launch sessions (`endLaunchSessions`): they were opened
  *     under what it replaces.
@@ -687,19 +709,13 @@ export async function updatePlatform(
       const current = await tx.ltiPlatform.findUnique({ where: { id } });
       if (!current) return refuse('not_found');
       await refuseEdit(id, current, data, tx);
-      const replayReset = data.issuer !== current.issuer || data.auth_url !== current.auth_url;
       const endsSessions =
-        replayReset ||
+        data.issuer !== current.issuer ||
+        data.auth_url !== current.auth_url ||
         data.keys_url !== current.keys_url ||
         data.multi_tenant !== current.multi_tenant;
       const clearsApprovals = APPROVAL_FIELDS.some(field => data[field] !== current[field]);
-      await tx.ltiPlatform.update({
-        where: { id },
-        data: {
-          ...data,
-          ...(replayReset ? { replay_checked_at: null, replay_checked_by: null } : {}),
-        },
-      });
+      await tx.ltiPlatform.update({ where: { id }, data });
       const installs = await tx.$queryRaw<
         {
           id: string;
@@ -739,7 +755,6 @@ export async function updatePlatform(
         ? (await endLaunchSessions({ platformId: id }, tx))[0].users
         : 0;
       const result: PlatformEditResult = {
-        replayReset,
         unapprovedCount: unapproved.length,
         unapprovedInstalls: unapproved.slice(0, PLATFORM_EDIT_AUDIT_IDS),
         movedCount: moves.length,
@@ -762,24 +777,57 @@ export async function updatePlatform(
 export const platformStamp = (platform: { updated_at: Date }): number =>
   platform.updated_at.getTime();
 
-/** Records (or clears) the login-replay check. */
-export function setPlatformReplayCheck(
-  id: string,
-  adminId: string,
-  passed: boolean,
-  { audit }: { audit?: PlatformAuditRow } = {},
-  db: Db = getPrisma()
-) {
-  return withPlatformAudit(
-    db.ltiPlatform.update({
-      where: { id },
-      data: passed
-        ? { replay_checked_at: new Date(), replay_checked_by: adminId }
-        : { replay_checked_at: null, replay_checked_by: null },
-    }),
-    audit,
-    db
-  );
+/**
+ * What stops a row's launches from above it: its platform or install turned
+ * off, or its install waiting for an approval (its first, or one a platform
+ * edit took back). Null when nothing above it does; the row's own state is
+ * `ltiRowState`. The one rule apps/admin, Settings → LTI and
+ * `lti_connections_list` read.
+ */
+export type LtiLaunchStop = 'platform_off' | 'install_off' | 'install_not_approved';
+
+export const ltiLaunchStop = (row: {
+  platform: { disabled_at: Date | null };
+  install?: { disabled_at: Date | null; approved_at: Date | null };
+}): LtiLaunchStop | null =>
+  row.platform.disabled_at
+    ? 'platform_off'
+    : row.install?.disabled_at
+      ? 'install_off'
+      : row.install && !row.install.approved_at
+        ? 'install_not_approved'
+        : null;
+
+/** Open launch sessions, by course link, install and platform. */
+export interface OpenLaunchSessions {
+  byLink: Map<string, number>;
+  byInstall: Map<string, number>;
+  byPlatform: Map<string, number>;
+}
+
+/** How many unexpired launch sessions a switch-off at each level would end. */
+export async function openLaunchSessions(db: Db = getPrisma()): Promise<OpenLaunchSessions> {
+  const open = await db.session.groupBy({
+    by: ['lti_course_link_id'],
+    where: { lti_course_link_id: { not: null }, expires_at: { gt: new Date() } },
+    _count: { _all: true },
+  });
+  const links = await db.ltiCourseLink.findMany({
+    where: { id: { in: open.map(o => o.lti_course_link_id!) } },
+    select: { id: true, install_id: true, platform_id: true },
+  });
+  const counts = new Map(open.map(o => [o.lti_course_link_id!, o._count._all]));
+  const result: OpenLaunchSessions = {
+    byLink: counts,
+    byInstall: new Map(),
+    byPlatform: new Map(),
+  };
+  for (const link of links) {
+    const n = counts.get(link.id) ?? 0;
+    result.byInstall.set(link.install_id, (result.byInstall.get(link.install_id) ?? 0) + n);
+    result.byPlatform.set(link.platform_id, (result.byPlatform.get(link.platform_id) ?? 0) + n);
+  }
+  return result;
 }
 
 /** Turns a platform off or on; off ends the confined sessions of its course links. */
@@ -807,7 +855,7 @@ export const listInstallsForAdmin = (db: Db = getPrisma()) =>
   db.ltiInstall.findMany({
     orderBy: { created_at: 'desc' },
     include: {
-      platform: { select: { id: true, name: true, kind: true, replay_checked_at: true } },
+      platform: { select: { id: true, name: true, kind: true, disabled_at: true } },
       _count: { select: { course_links: true } },
     },
   });
@@ -996,8 +1044,8 @@ export async function withdrawInstall(
 }
 
 /**
- * Approves a proven install. Refused before its proof launch, while it or its
- * platform is turned off, and while its platform has no login-replay check.
+ * Approves a proven install. Refused before its proof launch, and while it or
+ * its platform is turned off.
  * Checked and written in one transaction holding the platform row (FOR SHARE)
  * and the install row (FOR UPDATE), the order a platform edit locks them in,
  * so an edit that clears approvals either commits first (and is read here) or
@@ -1020,7 +1068,6 @@ export async function approveInstall(
     if (!install.proven_at) refuse('install_not_proven');
     if (install.disabled_at) refuse('install_disabled');
     if (install.platform.disabled_at) refuse('platform_disabled');
-    if (!install.platform.replay_checked_at) refuse('replay_not_checked');
     if (install.approved_at) refuse('already_approved');
     const approved = await tx.ltiInstall.update({
       where: { id },
@@ -1094,8 +1141,8 @@ export const listCourseLinksForAdmin = (db: Db = getPrisma()) =>
   db.ltiCourseLink.findMany({
     orderBy: { created_at: 'desc' },
     include: {
-      platform: { select: { id: true, name: true, kind: true } },
-      install: { select: { id: true, client_id: true, approved_at: true } },
+      platform: { select: { id: true, name: true, kind: true, disabled_at: true } },
+      install: { select: { id: true, client_id: true, approved_at: true, disabled_at: true } },
       classroom: {
         select: { id: true, slug: true, name: true, lti_learner_accounts: true, status: true },
       },
@@ -1108,8 +1155,7 @@ export const listCourseLinksForAdmin = (db: Db = getPrisma()) =>
  * that), and deletes the course's other pending links (ending any session
  * under them). Refused, as a launch would refuse it: while the link, its
  * install or its platform is turned off, while its install is not approved,
- * while its platform has no login-replay check, and while its classroom is
- * not active, is archived or is an example. Refused too while another pending
+ * and while its classroom is not active, is archived or is an example. Refused too while another pending
  * link of the classroom requests a different mode, for `classmoji` while any
  * link of the classroom is not on a `canvas` platform, and for `classmoji`
  * while `LTI_CLASSMOJI_ACCOUNTS_READY` is off.
@@ -1146,7 +1192,6 @@ export async function approveCourseLink(
     if (link.install.disabled_at) refuse('install_disabled');
     if (link.platform.disabled_at) refuse('platform_disabled');
     if (!link.install.approved_at) refuse('install_not_approved');
-    if (!link.platform.replay_checked_at) refuse('replay_not_checked');
     const room = link.classroom;
     if (room.status !== 'ACTIVE' || room.is_archived || room.is_example) {
       refuse('classroom_not_open');
@@ -1293,7 +1338,7 @@ export async function connectionsForOwner(
         approved_at: true,
         disabled_at: true,
         created_at: true,
-        platform: { select: { id: true, name: true, kind: true } },
+        platform: { select: { id: true, name: true, kind: true, disabled_at: true } },
       },
     }),
     db.ltiCourseLink.findMany({
@@ -1309,7 +1354,8 @@ export async function connectionsForOwner(
         approved_at: true,
         disabled_at: true,
         created_at: true,
-        platform: { select: { id: true, name: true, kind: true } },
+        platform: { select: { id: true, name: true, kind: true, disabled_at: true } },
+        install: { select: { disabled_at: true, approved_at: true } },
       },
     }),
     db.classroom.findUnique({
@@ -1319,6 +1365,19 @@ export async function connectionsForOwner(
   ]);
   // Another classroom in the same Github organization (or Gitlab group): a
   // Coursera course lives in its own one.
+  const shownPlatform = ({
+    id,
+    name,
+    kind,
+  }: {
+    id: string;
+    name: string;
+    kind: LtiPlatformKind;
+  }) => ({
+    id,
+    name,
+    kind,
+  });
   const sharedOrganization = classroom
     ? await db.classroom.count({
         where: { git_org_id: classroom.git_org_id, id: { not: classroomId } },
@@ -1330,17 +1389,21 @@ export async function connectionsForOwner(
       const state = ltiRowState(i);
       return {
         ...i,
+        platform: shownPlatform(i.platform),
         state,
+        launch_stop: ltiLaunchStop({ platform: i.platform }),
         // A Canvas install waiting for its first launch with no address can't
         // make that launch: its owner withdraws it and registers it again.
         needs_canvas_host:
           state === 'awaiting_first_launch' && i.platform.kind === 'canvas' && !i.canvas_host,
       };
     }),
-    courseLinks: links.map(({ bind_launch, ...l }) => ({
+    courseLinks: links.map(({ bind_launch, install, ...l }) => ({
       ...l,
+      platform: shownPlatform(l.platform),
       course_title: boundCourseTitle(bind_launch),
       state: ltiRowState(l),
+      launch_stop: ltiLaunchStop({ platform: l.platform, install }),
     })),
     learnerAccounts: classroom?.lti_learner_accounts ?? null,
     otherClassroomsInOrganization: sharedOrganization,

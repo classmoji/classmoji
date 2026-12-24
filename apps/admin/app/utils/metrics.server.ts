@@ -379,6 +379,15 @@ const listPage = (d: Record<string, unknown>) =>
 const ltiKind = (d: Record<string, unknown>) =>
   d.kind === 'canvas' ? 'a Canvas' : d.kind === 'coursera' ? 'a Coursera' : 'an';
 
+/** The words for the platform fields an edit's row names. */
+const PLATFORM_FIELD_WORDS: Record<string, string> = {
+  auth_url: 'authorization URL',
+  keys_url: 'keys URL',
+  token_url: 'token URL',
+  api_origin: 'API origin',
+  multi_tenant: 'multi-tenant',
+};
+
 /** One line for a platform audit row, used by the feed and the activity log. */
 export const describeAdminAction = (action: string, data: unknown): string => {
   const d = (data ?? {}) as Record<string, unknown>;
@@ -450,13 +459,11 @@ export const describeAdminAction = (action: string, data: unknown): string => {
     case 'lti.platform.create':
       return `added ${ltiKind(d)} LTI platform`;
     case 'lti.platform.update': {
-      const changed = Array.isArray(d.changed) ? d.changed.join(', ') : '';
+      const changed = Array.isArray(d.changed)
+        ? d.changed.map(field => PLATFORM_FIELD_WORDS[String(field)] ?? field).join(', ')
+        : '';
       return `edited ${ltiKind(d)} LTI platform${changed ? ` (${changed})` : ''}`;
     }
-    case 'lti.platform.replay_check':
-      return d.passed
-        ? `recorded the login-replay check of ${ltiKind(d)} LTI platform`
-        : `cleared the login-replay check of ${ltiKind(d)} LTI platform`;
     case 'lti.platform.disable':
       return `turned ${ltiKind(d)} LTI platform ${d.disabled ? 'off' : 'on'}`;
     // A person's Classmoji-accounts LMS links (ltiPairing.undoPairingEverywhere,
@@ -471,6 +478,8 @@ export const describeAdminAction = (action: string, data: unknown): string => {
       return 'sent a Change address link';
     case 'address.support_change.confirm':
       return 'confirmed a new address from a Change address link';
+    case 'lti.install.prove':
+      return 'made the first launch of an LTI install';
     case 'lti.install.approve':
       return 'approved an LTI install';
     case 'lti.install.disable':

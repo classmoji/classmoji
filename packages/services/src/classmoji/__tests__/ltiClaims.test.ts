@@ -32,12 +32,11 @@ const MEMBERSHIP = 'http://purl.imsglobal.org/vocab/lis/v2/membership#';
 const TEST_USER = 'http://purl.imsglobal.org/vocab/lti/system/person#TestUser';
 const TA = 'http://purl.imsglobal.org/vocab/lis/v2/membership/Instructor#TeachingAssistant';
 
-type Kind = 'canvas' | 'coursera' | 'other';
+type Kind = 'canvas' | 'coursera';
 const platform = (kind: Kind, multi_tenant = false) => ({ id: 'p1', kind, multi_tenant });
-const FAMILY: Record<Kind, string | undefined> = {
+const FAMILY: Record<Kind, string> = {
   canvas: 'canvas',
   coursera: 'Coursera',
-  other: undefined,
 };
 
 /** A payload that passes every check for `kind`; `override` replaces or deletes (undefined) claims. */
@@ -52,7 +51,7 @@ function payload(kind: Kind, override: Record<string, unknown> = {}) {
     [CLAIM.deploymentId]: 'dep-1',
     [CLAIM.context]: { id: 'course-1', title: 'Course' },
     [CLAIM.roles]: [`${MEMBERSHIP}Learner`],
-    [CLAIM.toolPlatform]: FAMILY[kind] ? { product_family_code: FAMILY[kind] } : {},
+    [CLAIM.toolPlatform]: { product_family_code: FAMILY[kind] },
     [CLAIM.launchPresentation]: { return_url: 'https://school.instructure.com/courses/1' },
     [CLAIM.custom]: kind === 'canvas' ? { masquerading_user: CANVAS_MASQUERADING_UNEXPANDED } : {},
   };
@@ -74,7 +73,7 @@ const read = (kind: Kind, override?: Record<string, unknown>, multiTenant = fals
 
 describe('readLaunchClaims: each check failing on its own', () => {
   it('passes a complete launch on each kind of platform', () => {
-    for (const kind of ['canvas', 'coursera', 'other'] as const) {
+    for (const kind of ['canvas', 'coursera'] as const) {
       const claims = read(kind);
       expect(claims).not.toHaveProperty('refused');
     }
@@ -93,7 +92,7 @@ describe('readLaunchClaims: each check failing on its own', () => {
     ['context without id', { [CLAIM.context]: { title: 'x' } }, 'no_context'],
     ['missing deployment', { [CLAIM.deploymentId]: undefined }, 'no_deployment'],
   ] as const)('refuses a bad %s', (_label, override, refused) => {
-    for (const kind of ['canvas', 'coursera', 'other'] as const) {
+    for (const kind of ['canvas', 'coursera'] as const) {
       expect(read(kind, override as Record<string, unknown>)).toEqual({ refused });
     }
   });
@@ -109,15 +108,21 @@ describe('readLaunchClaims: each check failing on its own', () => {
     const canvas = read('canvas', {}, true);
     expect(canvas).toMatchObject({ tenant: 'school.instructure.com' });
     // Elsewhere the tenant is the platform's guid.
-    expect(read('other', {}, true)).toEqual({ refused: 'no_tenant' });
-    expect(read('other', { [CLAIM.toolPlatform]: { guid: 'g-1' } }, true)).toMatchObject({
+    expect(read('coursera', {}, true)).toEqual({ refused: 'no_tenant' });
+    expect(
+      read(
+        'coursera',
+        { [CLAIM.toolPlatform]: { product_family_code: 'Coursera', guid: 'g-1' } },
+        true
+      )
+    ).toMatchObject({
       tenant: 'g-1',
     });
   });
 
   it('caps every carried field that is not a key', () => {
     const long = 'x'.repeat(5000);
-    const claims = read('other', {
+    const claims = read('coursera', {
       name: long,
       email: long,
       [CLAIM.context]: { id: 'course-1', title: long },
@@ -135,7 +140,7 @@ describe('readLaunchClaims: each check failing on its own', () => {
   it('refuses a key past 255 characters rather than cutting it', () => {
     const long = 'x'.repeat(256);
     const exact = 'x'.repeat(255);
-    for (const kind of ['canvas', 'coursera', 'other'] as const) {
+    for (const kind of ['canvas', 'coursera'] as const) {
       expect(read(kind, { sub: long })).toEqual({ refused: 'key_too_long' });
       expect(read(kind, { [CLAIM.context]: { id: long } })).toEqual({ refused: 'key_too_long' });
       expect(read(kind, { [CLAIM.deploymentId]: long })).toEqual({ refused: 'key_too_long' });
@@ -147,7 +152,13 @@ describe('readLaunchClaims: each check failing on its own', () => {
         resourceLinkId: exact,
       });
     }
-    expect(read('other', { [CLAIM.toolPlatform]: { guid: long } }, true)).toEqual({
+    expect(
+      read(
+        'coursera',
+        { [CLAIM.toolPlatform]: { product_family_code: 'Coursera', guid: long } },
+        true
+      )
+    ).toEqual({
       refused: 'key_too_long',
     });
   });
@@ -157,7 +168,7 @@ describe('the grade service line item', () => {
   const AGS = 'https://purl.imsglobal.org/spec/lti-ags/claim/endpoint';
   const SCORE = 'https://purl.imsglobal.org/spec/lti-ags/scope/score';
   const lineitem = (url: string, scope = [SCORE]) => {
-    const claims = read('other', { [AGS]: { scope, lineitem: url } });
+    const claims = read('coursera', { [AGS]: { scope, lineitem: url } });
     if ('refused' in claims) throw new Error('refused');
     return claims.agsLineitem;
   };
@@ -182,13 +193,6 @@ describe('product_family_code', () => {
     expect(read('coursera', family('canvas'))).toEqual({ refused: 'product_family' });
   });
 
-  it('refuses either on an other platform', () => {
-    expect(read('other', family('canvas'))).toEqual({ refused: 'product_family' });
-    expect(read('other', family('Coursera'))).toEqual({ refused: 'product_family' });
-    expect(read('other', family('coursera'))).toEqual({ refused: 'product_family' });
-    expect(read('other', family(' Canvas '))).toEqual({ refused: 'product_family' });
-  });
-
   it('refuses a missing claim on canvas or coursera', () => {
     expect(read('canvas', { [CLAIM.toolPlatform]: undefined })).toEqual({
       refused: 'product_family',
@@ -196,17 +200,15 @@ describe('product_family_code', () => {
     expect(read('coursera', { [CLAIM.toolPlatform]: {} })).toEqual({ refused: 'product_family' });
   });
 
-  it('passes an other launch without the claim, or with another family', () => {
-    expect(read('other', { [CLAIM.toolPlatform]: undefined })).not.toHaveProperty('refused');
-    expect(read('other', family('moodle'))).not.toHaveProperty('refused');
-  });
-
   it('matches exactly on canvas and coursera', () => {
     expect(productFamilyMatches('canvas', 'canvas')).toBe(true);
     expect(productFamilyMatches('canvas', 'Canvas')).toBe(false);
     expect(productFamilyMatches('coursera', 'Coursera')).toBe(true);
     expect(productFamilyMatches('coursera', 'coursera')).toBe(false);
-    expect(productFamilyMatches('other', 42)).toBe(false);
+    for (const code of [42, null, undefined, 'moodle']) {
+      expect(productFamilyMatches('canvas', code)).toBe(false);
+      expect(productFamilyMatches('coursera', code)).toBe(false);
+    }
   });
 });
 
@@ -305,7 +307,7 @@ describe('a launch with no course role', () => {
 
   // Canvas launches a concluded enrollment with only a system role: no course role at all.
   it('is refused under its own code, on every kind of platform', () => {
-    for (const kind of ['canvas', 'coursera', 'other'] as const) {
+    for (const kind of ['canvas', 'coursera'] as const) {
       expect(read(kind, { [CLAIM.roles]: [SYSTEM_USER] })).toEqual({ refused: 'no_course_role' });
       expect(read(kind, { [CLAIM.roles]: [] })).toEqual({ refused: 'no_course_role' });
       expect(read(kind, { [CLAIM.roles]: undefined })).toEqual({ refused: 'no_course_role' });
@@ -374,9 +376,8 @@ describe('Canvas act-as', () => {
     expect(read('canvas')).toMatchObject({ actingId: null });
   });
 
-  it('is not read on other kinds of platform', () => {
+  it('is not read on a Coursera platform', () => {
     expect(read('coursera', custom('12345'))).toMatchObject({ actingId: null });
-    expect(read('other', custom(undefined))).toMatchObject({ actingId: null });
   });
 });
 

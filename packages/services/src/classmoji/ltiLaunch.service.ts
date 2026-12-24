@@ -340,7 +340,6 @@ export type LaunchPlatform = {
   multi_tenant: boolean;
   api_origin: string;
   token_url: string;
-  replay_checked_at: Date | null;
   disabled_at: Date | null;
   updated_at: Date;
 };
@@ -409,8 +408,7 @@ const exactHttpsOrigin = (value: string | null | undefined): string | null => {
 
 /**
  * Whether a login initiation's `Origin` header is one the platform's own
- * pages send, for the platform kinds whose pages initiate with a POST
- * (`initiationOriginChecked`):
+ * pages send. Every initiation is asked (`/lti/login` takes a POST only):
  *  - Coursera: its site (`COURSERA_ORIGIN`). Its plugin host frames
  *    `/lti/embed` and never initiates, so it is not accepted here.
  *  - Canvas: the origins the client's proven, switched-on installs pinned
@@ -429,7 +427,6 @@ export async function initiationOriginAllowed(
   const exact = exactHttpsOrigin(origin);
   if (!exact) return false;
   if (platform.kind === 'coursera') return exact === COURSERA_ORIGIN;
-  if (platform.kind !== 'canvas') return false;
   const client = { platform_id: platform.id, client_id: clientId, disabled_at: null };
   const proven = await db.ltiInstall.findMany({
     where: { ...client, proven_at: { not: null } },
@@ -445,9 +442,6 @@ export async function initiationOriginAllowed(
   });
   return awaiting !== null;
 }
-
-/** The platform kinds whose login initiations must be a POST from their own pages. */
-export const initiationOriginChecked = (kind: string) => kind === 'canvas' || kind === 'coursera';
 
 /**
  * Whether a login initiation is taken unconfirmed: a Coursera POST whose
@@ -479,7 +473,7 @@ export async function installsFor(
  * an approved install with an approved link, a course with no approved link
  * (a bind), or an install awaiting its proof (a principal Instructor or
  * Administrator). Everything else answers `not_set_up` with nothing
- * stored. Disabled rows and a platform with no replay check lead nowhere.
+ * stored. Disabled rows lead nowhere.
  * `className`: the class an approved link opens (what "Continue as …?" names
  * when the launch leads past every notice, `launchBeforeAsking`).
  */
@@ -488,7 +482,7 @@ export async function launchCanLead(
   platform: LaunchPlatform,
   db: Db = getPrisma()
 ): Promise<{ lead: boolean; installId: string | null; className?: string }> {
-  if (platform.disabled_at || !platform.replay_checked_at) return { lead: false, installId: null };
+  if (platform.disabled_at) return { lead: false, installId: null };
   const { proven, pending } = await installsFor(claims, db);
   if (!proven) {
     // Only an install switched on can be proven (`decideLaunch` reads the same).
@@ -624,7 +618,7 @@ export async function decideLaunch(
   // Claims carried forward past their age lead nowhere (`launchClaimsFresh`).
   if (!launchClaimsFresh(claims)) return { kind: 'notice', reason: 'expired' };
   const platform = await findPlatformById(claims.platformId, db);
-  if (!platform || platform.disabled_at || !platform.replay_checked_at) {
+  if (!platform || platform.disabled_at) {
     return { kind: 'notice', reason: 'not_set_up' };
   }
   const { proven, pending } = await installsFor(claims, db);
@@ -1056,7 +1050,7 @@ const proofRecord = (claims: LaunchClaims) => ({
  * Inside its transaction it reads the platform row FOR SHARE before locking
  * the installs (the order a platform edit takes them), and pins from that
  * row: an edit in progress is waited for, and one that switched the platform
- * off or cleared its replay check proves nothing. A launch verified under
+ * off proves nothing. A launch verified under
  * another platform stamp (the platform edited since) proves nothing either
  * (`expired`). The install must still be switched on.
  */
@@ -1074,13 +1068,12 @@ async function proveInstall(
         api_origin: string;
         token_url: string;
         disabled_at: Date | null;
-        replay_checked_at: Date | null;
         updated_at: Date;
       }[]
     >`
-      SELECT kind, multi_tenant, api_origin, token_url, disabled_at, replay_checked_at, updated_at
+      SELECT kind, multi_tenant, api_origin, token_url, disabled_at, updated_at
       FROM lti_platforms WHERE id = ${claims.platformId} FOR SHARE`;
-    if (!platform || platform.disabled_at || !platform.replay_checked_at) return null;
+    if (!platform || platform.disabled_at) return null;
     // Verified under another stamp: the platform was edited since.
     if (platformStamp(platform) !== claims.platformStamp) return 'expired' as const;
     // Every registration of this client and deployment, locked in one order,
@@ -1362,7 +1355,6 @@ export async function bindCourse(
     if (!install || !install.approved_at || install.disabled_at || install.platform.disabled_at) {
       return { refused: 'not_set_up' as const };
     }
-    if (!install.platform.replay_checked_at) return { refused: 'not_set_up' as const };
     // The platform held while the bind writes, so an edit queues behind it or
     // ahead of it; a screen whose launch was verified before an edit binds
     // nothing.
@@ -1618,8 +1610,7 @@ async function enrolOnce(
         link.disabled_at ||
         !link.install.approved_at ||
         link.install.disabled_at ||
-        link.platform.disabled_at ||
-        !link.platform.replay_checked_at
+        link.platform.disabled_at
       ) {
         return { refused: 'not_set_up' as const };
       }
@@ -2440,7 +2431,7 @@ export async function liveConfinedSession(
           install: {
             select: { approved_at: true, disabled_at: true, api_origin: true, tenant: true },
           },
-          platform: { select: { disabled_at: true, kind: true, replay_checked_at: true } },
+          platform: { select: { disabled_at: true, kind: true } },
         },
       },
       lti_classroom: { select: { slug: true, status: true, lti_learner_accounts: true } },
@@ -2492,8 +2483,7 @@ export async function liveConfinedSession(
     !link.install.approved_at ||
     link.install.disabled_at ||
     link.platform.disabled_at ||
-    !canEnterClassroom({ status: row.lti_classroom.status, role: 'STUDENT' }) ||
-    !link.platform.replay_checked_at
+    !canEnterClassroom({ status: row.lti_classroom.status, role: 'STUDENT' })
   ) {
     return null;
   }

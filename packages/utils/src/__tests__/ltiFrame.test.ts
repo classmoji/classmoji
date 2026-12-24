@@ -16,13 +16,12 @@ const ENV = {
 };
 
 describe('platformFrameOrigins', () => {
-  it('lists Coursera and its plugin host for a Coursera platform, nothing for the others', () => {
+  it('lists Coursera and its plugin host for a Coursera platform, nothing for a Canvas one with no install', () => {
     expect(platformFrameOrigins({ kind: 'coursera' })).toEqual([
       'https://www.coursera.org',
       'https://d10o6em2qtnr4q.cloudfront.net',
     ]);
     expect(platformFrameOrigins({ kind: 'canvas' })).toEqual([]);
-    expect(platformFrameOrigins({ kind: 'other' })).toEqual([]);
   });
 
   it('lists a Canvas install’s own pinned origin, else its tenant host, and nothing else', () => {
@@ -54,16 +53,12 @@ describe('platformFrameOrigins', () => {
     ]) {
       expect(platformFrameOrigins({ kind: 'canvas' }, install)).toEqual([]);
     }
-    // Another kind's install values are never read.
-    expect(
-      platformFrameOrigins({ kind: 'other' }, { api_origin: 'https://lms.example', tenant: null })
-    ).toEqual([]);
   });
 });
 
 describe('platformFrameResizeOrigins', () => {
   // MUTATION: list Coursera's origins too → this fails.
-  it('names a Canvas install’s frame origins, and nothing for Coursera or any other kind', () => {
+  it('names a Canvas install’s frame origins, and nothing for Coursera', () => {
     const install = {
       api_origin: 'https://school-a.instructure.com',
       tenant: 'school-a.instructure.com',
@@ -73,7 +68,6 @@ describe('platformFrameResizeOrigins', () => {
     ]);
     expect(platformFrameResizeOrigins({ kind: 'canvas' }, null)).toEqual([]);
     expect(platformFrameResizeOrigins({ kind: 'coursera' }, install)).toEqual([]);
-    expect(platformFrameResizeOrigins({ kind: 'other' }, install)).toEqual([]);
   });
 });
 

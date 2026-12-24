@@ -107,7 +107,6 @@ describe.skipIf(!RUN)('every grade-changing path posts the new score (real datab
         token_url: `https://sso-${tag}.instructure.test/token`,
         kind: 'canvas',
         multi_tenant: true,
-        replay_checked_at: new Date(),
       },
     });
     platforms.push(platform.id);
@@ -153,7 +152,6 @@ describe.skipIf(!RUN)('every grade-changing path posts the new score (real datab
         token_url: `https://api-${tag}.coursera.test/api/lti/auth/accessToken`,
         kind: 'coursera',
         multi_tenant: false,
-        replay_checked_at: new Date(),
       },
     });
     platforms.push(platform.id);

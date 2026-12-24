@@ -119,8 +119,7 @@ describe.skipIf(!RUN)('a confined launch session’s token (database)', () => {
         keys_url: `https://lti-${suite}.example.test/keys`,
         api_origin: `https://lti-${suite}.example.test`,
         token_url: `https://lti-${suite}.example.test/token`,
-        kind: 'other',
-        replay_checked_at: new Date(),
+        kind: 'coursera',
       },
     });
     platformId = platform.id;

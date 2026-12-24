@@ -227,7 +227,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('a Classmoji-accounts class on another platform kind never links', async () => {
-      const platform = await h.createPlatform({ kind: 'other' });
+      const platform = await h.createPlatform({ kind: 'coursera' });
       const other = await h.createInstall(platform, { registeredBy: owner.id });
       const room = await h.createClassroom(owner.id, { mode: 'classmoji' });
       await h.createLink(other, room.id, {
@@ -1136,7 +1136,10 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       const sub2 = learner();
       const two = await toLinkScreen(sub2);
       await signInFromLink(two.jar, user.email!, two.stateId);
-      await db.ltiPlatform.update({ where: { id: install.platform.id }, data: { kind: 'other' } });
+      await db.ltiPlatform.update({
+        where: { id: install.platform.id },
+        data: { kind: 'coursera' },
+      });
       try {
         const refused = await json(
           await h.postJson(two.jar, '/lti/link/code/send', { state: two.stateId })
@@ -3021,11 +3024,9 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
     const changes: Record<string, (w: World, userId: string) => Promise<unknown>> = {
       'the platform’s kind changed': w =>
-        db.ltiPlatform.update({ where: { id: w.platform.id }, data: { kind: 'other' } }),
+        db.ltiPlatform.update({ where: { id: w.platform.id }, data: { kind: 'coursera' } }),
       'the platform switched off': w =>
         db.ltiPlatform.update({ where: { id: w.platform.id }, data: { disabled_at: new Date() } }),
-      'the platform’s replay check cleared': w =>
-        db.ltiPlatform.update({ where: { id: w.platform.id }, data: { replay_checked_at: null } }),
       'the install switched off': w =>
         db.ltiInstall.update({ where: { id: w.install.id }, data: { disabled_at: new Date() } }),
       'the install unapproved': w =>

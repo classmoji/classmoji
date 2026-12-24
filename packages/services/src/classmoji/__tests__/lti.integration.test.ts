@@ -5,8 +5,7 @@
  *     with an RSA signing key; an edit clears its installs' approval, moves
  *     proven installs' API origin and token URL (a host pattern completed by
  *     the pinned host, none when it no longer fits) in one statement, naming
- *     a bounded number of them, and the stamp caches are kept under, clears
- *     the replay check only for the issuer or auth URL, and ends the
+ *     a bounded number of them, and the stamp caches are kept under, and ends the
  *     platform's launch sessions only for the issuer, auth URL, keys URL or
  *     `multi_tenant`; the kind and `multi_tenant` are frozen once an install
  *     has been proven (deleting it reopens nothing) or while LMS user rows
@@ -14,13 +13,13 @@
  *   - installs: several owners may register one; one owner's repeat is the
  *     same row; refused once proven; the pending caps per owner and per
  *     address; the address stored only as a keyed hash; approval needs the
- *     proof launch, the replay check, and the install and platform switched
+ *     proof launch and the install and platform switched
  *     on; an owner withdraws only their own install, only before its proof
  *     launch and while it is switched on, with their row;
  *   - course links: approval under the mode rules (classroom mode set once,
  *     a pending sibling with the other mode refuses, `classmoji` refused
  *     while `LTI_CLASSMOJI_ACCOUNTS_READY` is off; refused while the link,
- *     install or platform is off, without the replay check, or while the
+ *     install or platform is off, or while the
  *     classroom is not open), the course's other pending links deleted and
  *     named, the platform row in the same transaction; an owner sees and changes only their own
  *     classroom's links (X vs Y) and only their own installs (A vs B);
@@ -163,6 +162,41 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       expect(lti.normalizeLtiUrl('https://*.instructure.com', { origin: true })).toBeNull();
       expect(lti.normalizeLtiUrl('https://*.com', { origin: true, pattern: true })).toBeNull();
     });
+
+    it.each([
+      ['issuer', 'Issuer: '],
+      ['auth_url', 'Authorization URL: '],
+      ['keys_url', 'Keys URL: '],
+      ['token_url', 'Token URL: '],
+      ['api_origin', 'API origin: '],
+    ] as const)('names the field it refuses (%s)', (field, label) => {
+      expect(() =>
+        lti.checkPlatformInput(platformInput({ [field]: 'http://x.example.com' }))
+      ).toThrow(label);
+    });
+
+    it('says a host pattern needs a multi-tenant platform', () => {
+      const input = platformInput({ api_origin: 'https://*.instructure.com' });
+      expect(() => lti.checkPlatformInput(input)).toThrow(/Turn on Multi-tenant/);
+      expect(lti.checkPlatformInput({ ...input, multi_tenant: true }).api_origin).toBe(
+        'https://*.instructure.com'
+      );
+    });
+
+    // MUTATION: drop the kind check from `checkPlatformInput` → this fails.
+    it('takes Canvas and Coursera only, on create and on edit', async () => {
+      const other = platformInput({
+        issuer: `https://kind-${suite}.lms.example.com`,
+        kind: 'other' as never,
+      });
+      await expect(lti.createPlatform(other)).rejects.toMatchObject({ code: 'invalid_kind' });
+      await expect(lti.updatePlatform('any', other)).rejects.toMatchObject({
+        code: 'invalid_kind',
+      });
+      for (const kind of lti.LTI_PLATFORM_KINDS) {
+        expect(lti.checkPlatformInput(platformInput({ kind })).kind).toBe(kind);
+      }
+    });
   });
 
   it('creates a platform with its platform row, refusing a second one with its issuer', async () => {
@@ -286,7 +320,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       }
     });
 
-    it('refuses once proven, and approval needs the proof and the replay check', async () => {
+    it('refuses once proven, and approval needs the proof', async () => {
       const a = await db.ltiInstall.findFirstOrThrow({
         where: { platform_id: ids.platform, registered_by: ids.ownerA, client_id: 'client-1' },
       });
@@ -297,37 +331,29 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       await expect(register(ids.ownerB, 'client-1')).rejects.toMatchObject({
         code: 'already_registered',
       });
-      await expect(lti.approveInstall(a.id, ids.admin)).rejects.toMatchObject({
-        code: 'replay_not_checked',
-      });
-      await lti.setPlatformReplayCheck(ids.platform, ids.admin, true);
       await lti.approveInstall(a.id, ids.admin, { audit: audit('lti.install.approve') });
       expect(
         (await db.ltiInstall.findUniqueOrThrow({ where: { id: a.id } })).approved_at
       ).not.toBeNull();
     });
 
-    it('a URL edit clears install approval, a rename none; the replay check only for issuer or auth URL', async () => {
+    it('a URL edit clears install approval, a rename none', async () => {
       const approved = () =>
         db.ltiInstall.count({ where: { platform_id: ids.platform, approved_at: { not: null } } });
       expect(await approved()).toBe(1);
       const renamed = await lti.updatePlatform(ids.platform, platformInput({ name: 'Renamed' }));
       expect(renamed.unapprovedCount).toBe(0);
       expect(await approved()).toBe(1);
-      let platform = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
-      expect(platform.replay_checked_at).not.toBeNull();
       await lti.updatePlatform(
         ids.platform,
         platformInput({ auth_url: `https://${suite}.lms.example.com/auth2` })
       );
       expect(await approved()).toBe(0);
-      platform = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
-      expect(platform.replay_checked_at).toBeNull();
     });
 
     it('freezes the kind once an install is proven', async () => {
       await expect(
-        lti.updatePlatform(ids.platform, platformInput({ kind: 'other' }))
+        lti.updatePlatform(ids.platform, platformInput({ kind: 'canvas' }))
       ).rejects.toMatchObject({ code: 'kind_frozen' });
     });
 
@@ -353,7 +379,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         // The mark does not move the stamp launches were verified under.
         expect(await stamp()).toEqual(before);
         await expect(
-          lti.updatePlatform(p.platform.id, { ...p.input, kind: 'other' })
+          lti.updatePlatform(p.platform.id, { ...p.input, kind: 'canvas' })
         ).rejects.toMatchObject({ code: 'kind_frozen' });
         await expect(
           lti.updatePlatform(p.platform.id, { ...p.input, multi_tenant: true })
@@ -415,7 +441,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
           }
           expect(await lti.isPlatformFrozen(platform)).toBe(true);
           await expect(
-            lti.updatePlatform(platform.id, { ...input, kind: 'other' })
+            lti.updatePlatform(platform.id, { ...input, kind: 'canvas' })
           ).rejects.toMatchObject({ code: 'kind_frozen' });
           await expect(
             lti.updatePlatform(platform.id, { ...input, multi_tenant: true })
@@ -445,10 +471,10 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       const platform = await lti.createPlatform(input);
       try {
         expect(await lti.isPlatformFrozen(platform)).toBe(false);
-        await lti.updatePlatform(platform.id, { ...input, kind: 'other', multi_tenant: true });
+        await lti.updatePlatform(platform.id, { ...input, kind: 'canvas', multi_tenant: true });
         expect(
           await db.ltiPlatform.findUniqueOrThrow({ where: { id: platform.id } })
-        ).toMatchObject({ kind: 'other', multi_tenant: true });
+        ).toMatchObject({ kind: 'canvas', multi_tenant: true });
       } finally {
         await db.ltiPlatform.deleteMany({ where: { id: platform.id } });
       }
@@ -458,7 +484,6 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       const proven = await db.ltiInstall.findFirstOrThrow({
         where: { platform_id: ids.platform, proven_at: { not: null } },
       });
-      await lti.setPlatformReplayCheck(ids.platform, ids.admin, true);
       await db.ltiInstall.update({
         where: { id: proven.id },
         data: {
@@ -494,7 +519,6 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         }
       );
       expect(result).toEqual({
-        replayReset: false,
         movedCount: 1,
         movedInstalls: [proven.id],
         unapprovedCount: 1,
@@ -655,7 +679,6 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         api_origin: `https://${host}`,
       });
       const platform = await lti.createPlatform(input);
-      await lti.setPlatformReplayCheck(platform.id, ids.admin, true);
       const install = await db.ltiInstall.create({
         data: {
           platform_id: platform.id,
@@ -698,6 +721,56 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       return { platform, install, input, host, token, drop };
     }
 
+    it('counts the open launch sessions each switch-off would end', async () => {
+      const p = await platformWithSession('counted');
+      try {
+        const link = await db.ltiCourseLink.findFirstOrThrow({
+          where: { platform_id: p.platform.id },
+        });
+        // An expired one is no one's open session.
+        await db.session.create({
+          data: {
+            id: `${p.token}-old`,
+            user_id: ids.ownerB,
+            token: `${p.token}-old`,
+            expires_at: new Date(Date.now() - 1000),
+            lti_classroom_id: ids.classX,
+            lti_course_link_id: link.id,
+          },
+        });
+        const counts = async () => {
+          const open = await lti.openLaunchSessions();
+          return [
+            open.byLink.get(link.id),
+            open.byInstall.get(p.install.id),
+            open.byPlatform.get(p.platform.id),
+          ];
+        };
+        expect(await counts()).toEqual([1, 1, 1]);
+        await lti.setPlatformDisabled(p.platform.id, true);
+        expect(await counts()).toEqual([undefined, undefined, undefined]);
+      } finally {
+        await p.drop();
+      }
+    });
+
+    it('says what stops a row’s launches from above it, the platform first', () => {
+      const off = { disabled_at: new Date() };
+      const on = { disabled_at: null };
+      const approved = { ...on, approved_at: new Date() };
+      expect(lti.ltiLaunchStop({ platform: on })).toBeNull();
+      expect(lti.ltiLaunchStop({ platform: on, install: approved })).toBeNull();
+      expect(lti.ltiLaunchStop({ platform: off, install: { ...approved, ...off } })).toBe(
+        'platform_off'
+      );
+      expect(lti.ltiLaunchStop({ platform: on, install: { ...approved, ...off } })).toBe(
+        'install_off'
+      );
+      expect(lti.ltiLaunchStop({ platform: on, install: { ...on, approved_at: null } })).toBe(
+        'install_not_approved'
+      );
+    });
+
     it.each([
       ['issuer', (host: string) => ({ issuer: `https://${host}/v2` })],
       ['auth URL', (host: string) => ({ auth_url: `https://${host}/auth2` })],
@@ -707,7 +780,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         const before = (await db.user.findUniqueOrThrow({ where: { id: ids.ownerB } }))
           .session_epoch;
         const result = await lti.updatePlatform(p.platform.id, { ...p.input, ...edit(p.host) });
-        expect(result).toMatchObject({ endedSessionUsers: 1, replayReset: true });
+        expect(result).toMatchObject({ endedSessionUsers: 1 });
         expect(await db.session.count({ where: { token: p.token } })).toBe(0);
         expect((await db.user.findUniqueOrThrow({ where: { id: ids.ownerB } })).session_epoch).toBe(
           before + 1
@@ -725,7 +798,6 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         expect(result).toMatchObject({
           endedSessionUsers: 1,
           unapprovedCount: 1,
-          replayReset: false,
         });
         expect(await db.session.count({ where: { token: p.token } })).toBe(0);
         expect(
@@ -771,7 +843,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         await expect(
           lti.updatePlatform(
             p.platform.id,
-            { ...p.input, kind: 'other' },
+            { ...p.input, kind: 'canvas' },
             {
               probeKeys: async () => {
                 await db.ltiInstall.update({
@@ -838,7 +910,6 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       const proven = await db.ltiInstall.findFirstOrThrow({
         where: { platform_id: ids.platform, proven_at: { not: null } },
       });
-      await lti.setPlatformReplayCheck(ids.platform, ids.admin, true);
       await lti.setInstallDisabled(proven.id, true);
       await expect(lti.approveInstall(proven.id, ids.admin)).rejects.toMatchObject({
         code: 'install_disabled',
@@ -1143,12 +1214,14 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       ).toBe('https://canvas.school.edu');
       expect(
         lti.provenApiOrigin(
-          { api_origin: pattern, kind: 'other' },
+          { api_origin: pattern, kind: 'coursera' },
           install,
           'school.instructure.com'
         )
       ).toBe('https://school.instructure.com');
-      expect(lti.provenApiOrigin({ api_origin: pattern, kind: 'other' }, install, null)).toBeNull();
+      expect(
+        lti.provenApiOrigin({ api_origin: pattern, kind: 'coursera' }, install, null)
+      ).toBeNull();
     });
 
     it('marks, for its owner, a Canvas install waiting for its first launch with no address', async () => {
@@ -1227,7 +1300,6 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       });
 
     beforeAll(async () => {
-      await lti.setPlatformReplayCheck(ids.platform, ids.admin, true);
       const row = await db.ltiInstall.findFirstOrThrow({
         where: { platform_id: ids.platform, proven_at: { not: null } },
       });
@@ -1334,7 +1406,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       await lti.approveInstall(install, ids.admin);
     });
 
-    it('refuses approval while the link, install or platform is off, without the replay check, or with the classroom not open', async () => {
+    it('refuses approval while the link, install or platform is off, or with the classroom not open', async () => {
       const l = await link(ids.classY, 'course-refusals');
       const refusal = () =>
         lti.approveCourseLink(l.id, ids.admin).then(
@@ -1353,10 +1425,6 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         await lti.setPlatformDisabled(ids.platform, true);
         expect(await refusal()).toBe('platform_disabled');
         await lti.setPlatformDisabled(ids.platform, false);
-
-        await lti.setPlatformReplayCheck(ids.platform, ids.admin, false);
-        expect(await refusal()).toBe('replay_not_checked');
-        await lti.setPlatformReplayCheck(ids.platform, ids.admin, true);
 
         for (const state of [
           { status: 'LOCKED' as const },

@@ -269,20 +269,18 @@ export async function handleLtiLogin(request: Request): Promise<Response> {
   const platform = await ltiLaunch.findPlatformByIssuer(issuer);
   if (!platform || platform.disabled_at) return refuse('unknown_platform');
   if (!(await ltiLaunch.clientKnown(platform.id, clientId))) return refuse('unknown_client');
-  // Canvas and Coursera initiate with a POST from their own pages: anything
-  // else for those platforms is refused before a state is made, except a
+  // An LMS initiates with a POST from its own pages: anything else is
+  // refused before a state is made, except a
   // top-level Coursera POST whose Origin is `null`, taken unconfirmed: its
   // launch asks "Continue as …?" before anything opens (`u` in the state).
   const framed = isFramedRequest(request.headers);
   let unconfirmed = false;
-  if (ltiLaunch.initiationOriginChecked(platform.kind)) {
-    const origin = request.headers.get('origin');
-    if (request.method !== 'POST') return refuse('initiation_origin');
-    if (!framed && ltiLaunch.initiationOriginAsks(platform.kind, origin)) {
-      unconfirmed = true;
-    } else if (!(await ltiLaunch.initiationOriginAllowed(platform, clientId, origin))) {
-      return refuse('initiation_origin');
-    }
+  const initiatedFrom = request.headers.get('origin');
+  if (request.method !== 'POST') return refuse('initiation_origin');
+  if (!framed && ltiLaunch.initiationOriginAsks(platform.kind, initiatedFrom)) {
+    unconfirmed = true;
+  } else if (!(await ltiLaunch.initiationOriginAllowed(platform, clientId, initiatedFrom))) {
+    return refuse('initiation_origin');
   }
 
   const state = ltiLaunch.randomToken(24);

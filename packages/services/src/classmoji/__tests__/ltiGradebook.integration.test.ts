@@ -132,7 +132,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
     over: {
       accounts?: 'classmoji' | 'lms_only';
       gradebook?: boolean;
-      kind?: 'canvas' | 'other';
+      kind?: 'canvas' | 'coursera';
     } = {}
   ): Promise<Course> {
     const tag = next();
@@ -166,7 +166,6 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         token_url: `${origin}/token`,
         kind: over.kind ?? 'canvas',
         multi_tenant: false,
-        replay_checked_at: new Date(),
       },
     });
     made.platforms.push(platform.id);
@@ -444,7 +443,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
 
   describe('which links sync', () => {
     it('skips a link that is not Canvas, not approved, or with nothing to sync', async () => {
-      const other = await course({ kind: 'other' });
+      const other = await course({ kind: 'coursera' });
       expect((await sync(other, lmsFor())).skipped).toBe('not_canvas');
       const off = await course({ gradebook: false });
       expect((await sync(off, lmsFor())).skipped).toBe('off');
@@ -1633,7 +1632,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
           { trigger, configured: () => true }
         )
       ).rejects.toMatchObject({ code: 'not_found', foreign: true });
-      const coursera = await course({ kind: 'other', gradebook: false });
+      const coursera = await course({ kind: 'coursera', gradebook: false });
       await expect(
         gb.setCourseLinkGradebookSync(
           {

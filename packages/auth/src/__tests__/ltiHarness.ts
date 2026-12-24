@@ -67,7 +67,7 @@ export class Jar {
   }
 }
 
-export type Kind = 'canvas' | 'coursera' | 'other';
+export type Kind = 'canvas' | 'coursera';
 
 export interface FakePlatform {
   id: string;
@@ -129,7 +129,6 @@ export const LOGIN_HINT = 'hint';
 const DEFAULT_FAMILY: Record<Kind, string | null> = {
   canvas: 'canvas',
   coursera: 'Coursera',
-  other: null,
 };
 
 export function makeHarness(keysByUrl: Map<string, unknown>) {
@@ -202,12 +201,11 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
     options: {
       kind?: Kind;
       multiTenant?: boolean;
-      replay?: boolean;
       apiOrigin?: string;
     } = {}
   ): Promise<FakePlatform> {
     const { db } = await m();
-    const kind = options.kind ?? 'other';
+    const kind = options.kind ?? 'coursera';
     const issuer = `https://fake-lms-${suffix}-${randomBytes(3).toString('hex')}.example`;
     const pair = await generateKeyPair('RS256');
     const kid = `kid-${randomBytes(3).toString('hex')}`;
@@ -223,7 +221,6 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
         token_url: `${issuer}/token`,
         kind,
         multi_tenant: options.multiTenant ?? false,
-        replay_checked_at: options.replay === false ? null : new Date(),
       },
     });
     made.platforms.push(row.id);

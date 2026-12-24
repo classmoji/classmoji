@@ -2,13 +2,12 @@ import * as lti from '@classmoji/services/lti';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { platformAuditRow, type PlatformAuditEntry } from '~/utils/audit.server';
 import { prisma, requirePlatformAdmin } from '~/utils/db.server';
-import { ltiActionError, notFound, userNames } from '~/utils/lti.server';
+import { ltiActionError, notFound } from '~/utils/lti.server';
 
 /**
  * LTI platforms: the LMSs Classmoji accepts launches from. A platform admin
- * adds one (Coursera's comes with the migration that seeds it; any other is
- * entered here), edits it, records or clears its login-replay check, and
- * turns it off or on. Adding or editing one first reads its keys URL
+ * adds one (Canvas or Coursera, `LTI_PLATFORM_KINDS`; Coursera's comes with
+ * the migration that seeds it), edits it, and turns it off or on. Adding or editing one first reads its keys URL
  * (`probePlatformKeys`): a platform whose keys cannot be read is not saved.
  * An edit moves its proven installs' API origin and token URL with it, and
  * an edit of a URL (issuer, auth, keys, token or API origin) or of
@@ -24,8 +23,7 @@ import { ltiActionError, notFound, userNames } from '~/utils/lti.server';
  * writes neither.
  */
 
-export const PLATFORM_KINDS = ['canvas', 'coursera', 'other'] as const;
-export type PlatformKind = (typeof PLATFORM_KINDS)[number];
+export type PlatformKind = lti.PlatformInput['kind'];
 
 const PLATFORM_FIELDS = [
   'name',
@@ -48,9 +46,9 @@ export interface PlatformRow {
   apiOrigin: string;
   multiTenant: boolean;
   kind: PlatformKind;
-  replayCheckedAt: string | null;
-  replayCheckedBy: string | null;
   disabled: boolean;
+  /** Launch sessions open under it, which turning it off ends. */
+  openSessions: number;
   installs: number;
   courseLinks: number;
   /** The kind and `multi_tenant` can no longer change (`lti.isPlatformFrozen`). */
@@ -60,8 +58,8 @@ export interface PlatformRow {
 export async function loadLtiPlatforms({ request }: LoaderFunctionArgs) {
   await requirePlatformAdmin(request);
   const platforms = await lti.listPlatforms();
-  const [names, frozen] = await Promise.all([
-    userNames(platforms.map(p => p.replay_checked_by)),
+  const [open, frozen] = await Promise.all([
+    lti.openLaunchSessions(),
     Promise.all(platforms.map(p => lti.isPlatformFrozen(p))),
   ]);
   return {
@@ -75,9 +73,8 @@ export async function loadLtiPlatforms({ request }: LoaderFunctionArgs) {
       apiOrigin: p.api_origin,
       multiTenant: p.multi_tenant,
       kind: p.kind,
-      replayCheckedAt: p.replay_checked_at?.toISOString() ?? null,
-      replayCheckedBy: p.replay_checked_by ? (names.get(p.replay_checked_by) ?? null) : null,
       disabled: Boolean(p.disabled_at),
+      openSessions: open.byPlatform.get(p.id) ?? 0,
       installs: p._count.installs,
       courseLinks: p._count.course_links,
       frozen: frozen[i],
@@ -85,10 +82,8 @@ export async function loadLtiPlatforms({ request }: LoaderFunctionArgs) {
   };
 }
 
-/** The platform form as typed, or null when the kind is not one of the three. */
-function readPlatformInput(form: FormData): lti.PlatformInput | null {
-  const kind = String(form.get('kind') ?? '');
-  if (!(PLATFORM_KINDS as readonly string[]).includes(kind)) return null;
+/** The platform form as typed (the service refuses a kind it does not take). */
+function readPlatformInput(form: FormData): lti.PlatformInput {
   const field = (name: string) => String(form.get(name) ?? '');
   return {
     name: field('name'),
@@ -98,7 +93,7 @@ function readPlatformInput(form: FormData): lti.PlatformInput | null {
     token_url: field('token_url'),
     api_origin: field('api_origin'),
     multi_tenant: form.get('multi_tenant') === 'on' || form.get('multi_tenant') === 'true',
-    kind: kind as PlatformKind,
+    kind: field('kind') as PlatformKind,
   };
 }
 
@@ -117,7 +112,6 @@ export async function ltiPlatformsAction({ request }: ActionFunctionArgs) {
   try {
     if (intent === 'create') {
       const input = readPlatformInput(form);
-      if (!input) return { error: 'Choose a kind.' };
       await lti.createPlatform(input, {
         audit: id =>
           row('lti.platform.create', id, { kind: input.kind, multi_tenant: input.multi_tenant }),
@@ -131,13 +125,12 @@ export async function ltiPlatformsAction({ request }: ActionFunctionArgs) {
 
     if (intent === 'update') {
       const input = readPlatformInput(form);
-      if (!input) return { error: 'Choose a kind.' };
       // Which fields change, by name, for the row (checked and normalized as
       // the service stores them; a refused value throws here, as it would there).
       const next = lti.checkPlatformInput(input);
       const changed = PLATFORM_FIELDS.filter(f => next[f] !== current[f]);
-      if (changed.length === 0) return { ok: true, intent, replayReset: false };
-      const { replayReset } = await lti.updatePlatform(platformId, input, {
+      if (changed.length === 0) return { ok: true, intent, unapproved: 0 };
+      const { unapprovedCount } = await lti.updatePlatform(platformId, input, {
         audit: result =>
           row('lti.platform.update', platformId, {
             kind: next.kind,
@@ -150,15 +143,7 @@ export async function ltiPlatformsAction({ request }: ActionFunctionArgs) {
             ended_session_users: result.endedSessionUsers,
           }),
       });
-      return { ok: true, intent, replayReset };
-    }
-    if (intent === 'replay_check') {
-      const passed = form.get('passed') === 'true';
-      if (Boolean(current.replay_checked_at) === passed) return { ok: true, intent };
-      await lti.setPlatformReplayCheck(platformId, admin.id, passed, {
-        audit: row('lti.platform.replay_check', platformId, { kind: current.kind, passed }),
-      });
-      return { ok: true, intent };
+      return { ok: true, intent, unapproved: unapprovedCount };
     }
     if (intent === 'disable') {
       const disabled = form.get('disabled') === 'true';

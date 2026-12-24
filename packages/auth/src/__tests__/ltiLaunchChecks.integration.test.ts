@@ -72,22 +72,6 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       expect(location!.searchParams.get('prompt')).toBe('none');
       expect(location!.searchParams.get('scope')).toBe('openid');
       expect(location!.searchParams.get('client_id')).toBe(install.clientId);
-
-      // A form-posted login names it too.
-      const posted = await handlers.handleLtiLogin(
-        new Request(`${WEBAPP}/lti/login`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({
-            iss: platform.issuer,
-            login_hint: 'h',
-            client_id: install.clientId,
-            redirect_uri: 'https://evil.example/x',
-          }).toString(),
-        })
-      );
-      const target = new URL(posted.headers.get('location')!);
-      expect(target.searchParams.getAll('redirect_uri')).toEqual([`${WEBAPP}/lti/launch`]);
     });
 
     it('keeps at most five login states, the oldest expired first', async () => {
@@ -267,16 +251,6 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       } finally {
         info.mockRestore();
       }
-    });
-
-    it('takes a GET, or a POST from anywhere, for another platform kind', async () => {
-      expect(startsLogin(await initiate(install, { method: 'GET' }))).toBe(true);
-      expect(
-        startsLogin(
-          await initiate(install, { method: 'POST', origin: 'https://elsewhere.example' })
-        )
-      ).toBe(true);
-      expect(startsLogin(await initiate(install, { method: 'POST', origin: null }))).toBe(true);
     });
 
     it('takes, for a Canvas client awaiting its proof launch, the address its owner registered, exactly', async () => {
@@ -553,7 +527,7 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       expect(noticeOf(await h.post(replay, first.state, token))).toBe('/lti/notice?reason=refused');
     });
 
-    it('refuses a launch once the platform is switched off or loses its replay check', async () => {
+    it('refuses a launch once the platform is switched off, and takes one once it is on again', async () => {
       const p = await h.createPlatform();
       const i = await h.createInstall(p, { registeredBy: owner.id });
       const jar = new Jar();
@@ -564,13 +538,17 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       );
       await db.ltiPlatform.update({
         where: { id: p.id },
-        data: { disabled_at: null, replay_checked_at: null },
+        data: { disabled_at: null },
       });
+      await h.createLink(i, classroom.id, { courseKey: 'on-again', boundBy: owner.id });
       const jar2 = new Jar();
       const login2 = await h.login(jar2, i);
-      const response = await h.post(jar2, login2.state, await h.idToken(i, login2.nonce));
-      expect(noticeOf(response)).toBe('/lti/notice?reason=not_set_up');
-      expect(ticketCookieSet(response)).toBe(false);
+      const response = await h.post(
+        jar2,
+        login2.state,
+        await h.idToken(i, login2.nonce, { contextId: 'on-again' })
+      );
+      expect(leadsToContinue(response)).toBe(true);
     });
 
     it('on a multi-tenant platform, refuses a launch from a tenant other than the pinned one', async () => {

@@ -1,8 +1,8 @@
 /**
  * Where a verified launch leads (`/api/auth/lti/continue` and the services
  * behind it), on a real database against fake platforms:
- *  - branch order: a switched-off platform or install, or one with no replay
- *    check, stores no proof or bind and makes no pending link;
+ *  - branch order: a switched-off platform or install stores no proof or
+ *    bind and makes no pending link;
  *  - two owners registering one install (one proof wins, also at once); a
  *    principal instructor before an enabled install is proven gets a notice
  *    a registrant's session could change;
@@ -79,10 +79,9 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
     return location;
   }
 
-  describe('branch order: switched off, or no replay check, stores nothing', () => {
+  describe('branch order: switched off stores nothing', () => {
     const switches = [
       ['the platform switched off', 'platform', { disabled_at: new Date() }],
-      ['the platform without its replay check', 'platform', { replay_checked_at: null }],
       ['the install switched off', 'install', { disabled_at: new Date() }],
     ] as const;
 
@@ -118,7 +117,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         if (row === 'platform') {
           await db.ltiPlatform.update({
             where: { id: p.id },
-            data: { disabled_at: null, replay_checked_at: new Date() },
+            data: { disabled_at: null },
           });
         } else {
           await db.ltiInstall.update({ where: { id: i.id }, data: { disabled_at: null } });
@@ -1128,7 +1127,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
     it('a bind screen on another platform kind leaves out a class in Classmoji-accounts mode', async () => {
       const set = await h.createClassroom(owner.id, { mode: 'classmoji' });
       const free = await h.createClassroom(owner.id, { mode: null });
-      const p = await h.createPlatform({ kind: 'other' });
+      const p = await h.createPlatform();
       const i = await h.createInstall(p, { registeredBy: owner.id });
       const jar = new Jar();
       await h.signIn(jar, owner.id);
@@ -1182,10 +1181,8 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
   });
 
   /** A platform, an approved install and link into a fresh classroom, and the keys of `subs`. */
-  async function course(
-    options: { kind?: 'other' | 'coursera'; subs?: string[]; courseKey?: string } = {}
-  ) {
-    const p = await h.createPlatform({ kind: options.kind ?? 'other' });
+  async function course(options: { subs?: string[]; courseKey?: string } = {}) {
+    const p = await h.createPlatform();
     const keys = await Promise.all((options.subs ?? []).map(s => h.userKey(p, s)));
     const i = await h.createInstall(p, { registeredBy: owner.id });
     const classroom = await h.createClassroom(owner.id);
@@ -1350,7 +1347,6 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
   describe('a Coursera launch', () => {
     it('shows no screen but the item, "Continue as B?" or an error', async () => {
       const { p, i, classroom, keys } = await course({
-        kind: 'coursera',
         subs: ['mooc-1', 'mooc-blocked'],
         courseKey: 'C1',
       });

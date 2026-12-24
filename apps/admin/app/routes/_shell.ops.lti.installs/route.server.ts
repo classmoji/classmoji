@@ -14,8 +14,7 @@ import {
 /**
  * LTI installs: a client ID + deployment ID an owner registered on a platform.
  * Its first launch proves it and stores what that launch showed
- * (`proof_launch`: an LMS name and roles); a platform admin then approves it,
- * which the service refuses while the platform has no login-replay check.
+ * (`proof_launch`: an LMS name and roles); a platform admin then approves it.
  * The install and a course link approved, every learner the LMS vouches for gets in.
  *
  * The list names LMS users (the proof launches) and registrants, so each load
@@ -27,7 +26,7 @@ import {
 
 export interface InstallRow {
   id: string;
-  platform: { id: string; name: string; kind: string; replayChecked: boolean };
+  platform: { id: string; name: string; kind: lti.PlatformInput['kind'] };
   clientId: string;
   deploymentId: string;
   /** A Canvas install's: the school's Canvas address its owner registered (read only here). */
@@ -41,6 +40,10 @@ export interface InstallRow {
   provenAt: string | null;
   approvedAt: string | null;
   state: LtiState;
+  /** What stops its launches from above it (its platform off). */
+  stop: lti.LtiLaunchStop | null;
+  /** Launch sessions open under it, which turning it off ends. */
+  openSessions: number;
   createdAt: string;
   courseLinks: number;
 }
@@ -60,7 +63,10 @@ export const installState = (i: {
 
 export async function loadLtiInstalls({ request }: LoaderFunctionArgs) {
   const { user: admin } = await requirePlatformAdmin(request);
-  const installs = await lti.listInstallsForAdmin();
+  const [installs, open] = await Promise.all([
+    lti.listInstallsForAdmin(),
+    lti.openLaunchSessions(),
+  ]);
   const names = await userNames(installs.flatMap(i => [i.registered_by, i.approved_by]));
   const rows = installs.map((i): InstallRow => ({
     id: i.id,
@@ -68,7 +74,6 @@ export async function loadLtiInstalls({ request }: LoaderFunctionArgs) {
       id: i.platform.id,
       name: i.platform.name,
       kind: i.platform.kind,
-      replayChecked: Boolean(i.platform.replay_checked_at),
     },
     clientId: i.client_id,
     deploymentId: i.deployment_id,
@@ -84,6 +89,8 @@ export async function loadLtiInstalls({ request }: LoaderFunctionArgs) {
     provenAt: i.proven_at?.toISOString() ?? null,
     approvedAt: i.approved_at?.toISOString() ?? null,
     state: installState(i),
+    stop: lti.ltiLaunchStop({ platform: i.platform }),
+    openSessions: open.byInstall.get(i.id) ?? 0,
     createdAt: i.created_at.toISOString(),
     courseLinks: i._count.course_links,
   }));

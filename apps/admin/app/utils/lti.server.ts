@@ -35,13 +35,13 @@ const text = (value: unknown): string | null => {
 
 /** The words for each field a launch stores (`proofRecord`, and a bind's course title). */
 const LABELS: Record<string, string> = {
+  course_title: 'Course',
   name: 'LMS name',
   roles: 'Roles',
   teaching_assistant: 'Teaching assistant',
   tenant: 'Tenant',
   host: 'LMS address',
   at: 'Launched',
-  course_title: 'Course',
 };
 
 /** A field with no words of its own: its key, spaced and capitalized. */
@@ -56,14 +56,20 @@ const time = (value: unknown): string | null =>
   typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? formatDateTime(value) : null;
 
 /**
- * A stored `proof_launch` or `bind_launch` as label and value lines, in the
- * order its keys were written. The launch writes it; this shows
- * whatever fields it holds rather than assuming a shape.
+ * A stored `proof_launch` or `bind_launch` as label and value lines, in
+ * `LABELS`' order (the stored JSON keeps none), any other field after. The
+ * launch writes it; this shows whatever fields it holds rather than assuming
+ * a shape.
  */
 export function launchFields(json: unknown): LaunchField[] | null {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
   const fields: LaunchField[] = [];
-  for (const [key, value] of Object.entries(json as Record<string, unknown>)) {
+  const known = Object.keys(LABELS);
+  const place = (key: string) => (Object.hasOwn(LABELS, key) ? known.indexOf(key) : known.length);
+  const stored = Object.entries(json as Record<string, unknown>).sort(
+    ([a], [b]) => place(a) - place(b)
+  );
+  for (const [key, value] of stored) {
     const shown = (key === 'at' ? time(value) : null) ?? text(value);
     if (shown !== null && shown !== '') fields.push([labelFor(key), shown]);
     if (fields.length >= MAX_FIELDS) break;

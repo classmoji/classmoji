@@ -325,7 +325,7 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
             keys_url: `https://${suite}.lms.example.com/jwks`,
             token_url: `https://${suite}.lms.example.com/token`,
             api_origin: `https://${suite}.lms.example.com`,
-            kind: 'other',
+            kind: 'coursera',
           },
         })
       ).id;
@@ -417,10 +417,6 @@ describe.skipIf(!RUN)('session epoch (real database)', async () => {
       await db.ltiInstall.update({
         where: { id: ids.install },
         data: { proven_at: new Date(), approved_at: new Date() },
-      });
-      await db.ltiPlatform.update({
-        where: { id: ids.platform },
-        data: { replay_checked_at: new Date() },
       });
       expect((await sessionFor(cookie))?.user.id).toBe(userId);
       const { removedPending } = await lti.approveCourseLink(approving.id, userId);

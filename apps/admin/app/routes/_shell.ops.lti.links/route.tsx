@@ -1,7 +1,17 @@
 import { Link, useFetcher, useLoaderData } from 'react-router';
 import { Pill } from '@classmoji/ui-components';
-import { ActionError, ConfirmSubmit, LaunchDetails, StatePill } from '~/components/lti';
-import { BTN_PRIMARY_XS, Empty, Sheet } from '~/components/ui';
+import {
+  ActionError,
+  ConfirmSubmit,
+  FOCUS_HOME,
+  LaunchDetails,
+  LaunchSwitch,
+  linkCardId,
+  LIST_ID,
+  StatePill,
+  StopPill,
+} from '~/components/lti';
+import { Empty, Sheet } from '~/components/ui';
 import { formatDateTime } from '~/utils/time';
 import { loadLtiCourseLinks, ltiCourseLinksAction } from './route.server';
 import type { CourseLinkRow } from './route.server';
@@ -15,12 +25,24 @@ type Result = { ok?: boolean; error?: string; intent?: string };
 
 const MODE_LABEL = { lms_only: 'LMS only', classmoji: 'Classmoji accounts' } as const;
 
-const LinkActions = ({ row }: { row: CourseLinkRow }) => {
+/** What approving a link does: the class's mode, and the other requests it removes. */
+export const approveQuestion = (
+  row: Pick<CourseLinkRow, 'classroom' | 'learnerAccounts' | 'alsoAsked'>
+) =>
+  [
+    row.classroom.learnerAccounts
+      ? `The class stays ${MODE_LABEL[row.classroom.learnerAccounts]}.`
+      : `Sets the class to ${MODE_LABEL[row.learnerAccounts]} for good.`,
+    ...(row.alsoAsked.length > 0
+      ? [
+          `Removes the request${row.alsoAsked.length === 1 ? '' : 's'} of ${row.alsoAsked.join(', ')}.`,
+        ]
+      : []),
+  ].join(' ');
+
+const LinkActions = ({ row, homeId }: { row: CourseLinkRow; homeId: string }) => {
   const approve = useFetcher<Result>();
   const reject = useFetcher<Result>();
-  const toggle = useFetcher<Result>();
-  const pending = toggle.formData?.get('disabled');
-  const disabled = pending === undefined ? row.state === 'off' : pending === 'true';
   return (
     <div className="flex flex-col items-end gap-1.5">
       <div className="flex flex-wrap justify-end gap-2">
@@ -31,11 +53,9 @@ const LinkActions = ({ row }: { row: CourseLinkRow }) => {
               fields={{ intent: 'approve', linkId: row.id }}
               label="Approve"
               confirmLabel="Approve link"
-              question={
-                row.classroom.learnerAccounts
-                  ? `The class stays ${MODE_LABEL[row.classroom.learnerAccounts]}.`
-                  : `Sets the class to ${MODE_LABEL[row.learnerAccounts]} for good.`
-              }
+              question={approveQuestion(row)}
+              disabled={row.stop !== null}
+              homeId={homeId}
             />
             <ConfirmSubmit
               fetcher={reject}
@@ -43,34 +63,20 @@ const LinkActions = ({ row }: { row: CourseLinkRow }) => {
               label="Reject"
               confirmLabel="Reject link"
               question="The owner binds the course again to retry."
+              homeId={homeId}
             />
           </>
         ) : null}
         {row.approvedAt ? (
-          disabled ? (
-            <toggle.Form method="post">
-              <input type="hidden" name="intent" value="disable" />
-              <input type="hidden" name="linkId" value={row.id} />
-              <input type="hidden" name="disabled" value="false" />
-              <button type="submit" className={BTN_PRIMARY_XS} disabled={toggle.state !== 'idle'}>
-                Turn on
-              </button>
-            </toggle.Form>
-          ) : (
-            <ConfirmSubmit
-              fetcher={toggle}
-              fields={{ intent: 'disable', linkId: row.id, disabled: 'true' }}
-              label="Turn off"
-              confirmLabel="Turn off"
-              question="Its launches stop and its learners' launch sessions end."
-            />
-          )
+          <LaunchSwitch
+            fields={{ linkId: row.id }}
+            off={row.state === 'off'}
+            openSessions={row.openSessions}
+            homeId={homeId}
+          />
         ) : null}
       </div>
-      {row.state === 'awaiting_approval' && !row.install.approved ? (
-        <span className="text-[11px] text-amber-ink">Approve its install first.</span>
-      ) : null}
-      <ActionError error={approve.data?.error ?? reject.data?.error ?? toggle.data?.error} />
+      <ActionError error={approve.data?.error ?? reject.data?.error} />
     </div>
   );
 };
@@ -79,7 +85,11 @@ const LinkCard = ({ row }: { row: CourseLinkRow }) => {
   const classMode = row.classroom.learnerAccounts;
   const modeDiffers = classMode !== null && classMode !== row.learnerAccounts;
   return (
-    <div className="rounded-xl ring-1 ring-line p-4 flex flex-col gap-3">
+    <div
+      id={linkCardId(row.id)}
+      tabIndex={-1}
+      className={`rounded-xl ring-1 ring-line p-4 flex flex-col gap-3 ${FOCUS_HOME}`}
+    >
       <div className="flex flex-col gap-3 sm:flex-row sm:justify-between">
         <div className="min-w-0 flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -90,6 +100,7 @@ const LinkCard = ({ row }: { row: CourseLinkRow }) => {
               {row.classroom.name}
             </Link>
             <StatePill state={row.state} />
+            <StopPill stop={row.stop} platform={row.platform} installId={row.install.id} />
             {row.classroom.status !== 'ACTIVE' ? (
               <Pill hue="neutral">{row.classroom.status.toLowerCase()}</Pill>
             ) : null}
@@ -105,7 +116,6 @@ const LinkCard = ({ row }: { row: CourseLinkRow }) => {
               <span className="break-all">{row.courseKey}</span>
             )}
             {row.tenant ? ` · ${row.tenant}` : ''} · install {row.install.clientId}
-            {row.install.approved ? '' : ' (not approved)'}
           </div>
           <div className="text-xs">
             <span className="text-ink-3">Requests </span>
@@ -116,6 +126,11 @@ const LinkCard = ({ row }: { row: CourseLinkRow }) => {
             </span>
             <span className="text-ink-3"> · {row.embedded ? 'embedded' : 'not embedded'}</span>
           </div>
+          {row.alsoAsked.length > 0 ? (
+            <div className="text-xs text-amber-ink">
+              Also asked for by {row.alsoAsked.join(', ')}: only one class can have the course.
+            </div>
+          ) : null}
           <div className="text-xs text-ink-3">
             Bound {formatDateTime(row.createdAt)} by{' '}
             {row.boundBy ? (
@@ -131,7 +146,7 @@ const LinkCard = ({ row }: { row: CourseLinkRow }) => {
           </div>
         </div>
         <div className="shrink-0">
-          <LinkActions row={row} />
+          <LinkActions row={row} homeId={linkCardId(row.id)} />
         </div>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -148,7 +163,7 @@ const LtiCourseLinks = () => {
   const rest = rows.filter(r => r.state !== 'awaiting_approval');
   return (
     <Sheet className="min-h-[calc(100vh-14rem)]">
-      <p className="text-xs text-ink-3 mb-3 px-1">
+      <p id={LIST_ID} tabIndex={-1} className="text-xs text-ink-3 mb-3 px-1 focus:outline-none">
         LMS courses owners bound to their classes. Approving the first link of a class sets its
         learner-account mode, which never changes after that, and removes the course&apos;s other
         pending links.

@@ -138,8 +138,7 @@ describe.skipIf(!RUN)('LTI launch against a fake platform (real database)', asyn
         keys_url: `${ISS}/jwks`,
         api_origin: ISS,
         token_url: `${ISS}/token`,
-        kind: 'other',
-        replay_checked_at: new Date(),
+        kind: 'coursera',
       },
     });
     ids.platform = platform.id;
@@ -194,14 +193,22 @@ describe.skipIf(!RUN)('LTI launch against a fake platform (real database)', asyn
 
   /** Login: the platform's initiation; answers the auth redirect's state and nonce. */
   async function login(jar: Jar) {
-    const url = new URL(`${WEBAPP}/lti/login`);
-    url.search = new URLSearchParams({
-      iss: ISS,
-      login_hint: 'hint',
-      client_id: CLIENT_ID,
-    }).toString();
     const response = jar.take(
-      await handleLtiLogin(new Request(url, { headers: { cookie: jar.header() } }))
+      await handleLtiLogin(
+        new Request(`${WEBAPP}/lti/login`, {
+          method: 'POST',
+          headers: {
+            cookie: jar.header(),
+            'content-type': 'application/x-www-form-urlencoded',
+            origin: 'https://www.coursera.org',
+          },
+          body: new URLSearchParams({
+            iss: ISS,
+            login_hint: 'hint',
+            client_id: CLIENT_ID,
+          }).toString(),
+        })
+      )
     );
     expect(response.status).toBe(302);
     const location = new URL(response.headers.get('location')!);
@@ -226,6 +233,9 @@ describe.skipIf(!RUN)('LTI launch against a fake platform (real database)', asyn
       'https://purl.imsglobal.org/spec/lti/claim/resource_link': { id: 'rl-1' },
       'https://purl.imsglobal.org/spec/lti/claim/roles': options.roles ?? [ROLE('Learner')],
       'https://purl.imsglobal.org/spec/lti/claim/custom': options.custom ?? {},
+      'https://purl.imsglobal.org/spec/lti/claim/tool_platform': {
+        product_family_code: 'Coursera',
+      },
     })
       .setProtectedHeader({ alg: 'RS256', kid: KID })
       .setIssuer(ISS)

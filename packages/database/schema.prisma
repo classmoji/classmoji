@@ -668,7 +668,6 @@ model User {
   quiz_late_waivers             QuizLateWaiver[]          @relation("QuizLateWaiverStudent")
   /// Quiz late waivers this user (teaching team) set.
   quiz_late_waivers_created     QuizLateWaiver[]          @relation("QuizLateWaiverCreator")
-  lti_platforms_replay_checked  LtiPlatform[]             @relation("LtiPlatformReplayCheckedBy")
   lti_installs_registered       LtiInstall[]              @relation("LtiInstallRegisteredBy")
   lti_installs_approved         LtiInstall[]              @relation("LtiInstallApprovedBy")
   lti_course_links_bound        LtiCourseLink[]           @relation("LtiCourseLinkBoundBy")
@@ -3700,7 +3699,6 @@ model FeedbackFollow {
 enum LtiPlatformKind {
   canvas
   coursera
-  other
 }
 
 /// How a classroom's LMS learners use Classmoji: an account made for the class
@@ -3718,38 +3716,33 @@ enum LearnerNameDisplay {
 
 /// An LMS that launches Classmoji (one issuer). Platform admins only.
 model LtiPlatform {
-  id                String          @id @default(uuid())
-  name              String
+  id           String          @id @default(uuid())
+  name         String
   /// The `iss` of its launches.
-  issuer            String          @unique
+  issuer       String          @unique
   /// OIDC authorization endpoint (https, never a Classmoji host).
-  auth_url          String
+  auth_url     String
   /// Its public keys (JWKS), https, never a Classmoji host.
-  keys_url          String
+  keys_url     String
   /// Hosted Canvas: one issuer and key set for every school; each install pins
   /// its own tenant.
-  multi_tenant      Boolean         @default(false)
+  multi_tenant Boolean         @default(false)
   /// The origin its services answer on (`https://host`), or a host pattern
   /// (`https://*.instructure.com`) completed by each install's pinned host.
-  api_origin        String
+  api_origin   String
   /// The default OAuth token URL for its services.
-  token_url         String
+  token_url    String
   /// Frozen once an install of the platform is proven, as `multi_tenant` is.
-  kind              LtiPlatformKind
+  kind         LtiPlatformKind
   /// Set when a proven install of the platform is deleted, so the freeze of the
   /// kind and `multi_tenant` outlives it.
-  once_proven       Boolean         @default(false)
-  /// The login-replay check passed (a platform admin recorded it). Cleared when
-  /// the issuer or the auth URL changes.
-  replay_checked_at DateTime?
-  replay_checked_by String?
-  disabled_at       DateTime?
-  created_at        DateTime        @default(now())
-  updated_at        DateTime        @default(now()) @updatedAt
+  once_proven  Boolean         @default(false)
+  disabled_at  DateTime?
+  created_at   DateTime        @default(now())
+  updated_at   DateTime        @default(now()) @updatedAt
 
-  replay_checked_by_user User?           @relation("LtiPlatformReplayCheckedBy", fields: [replay_checked_by], references: [id], onDelete: SetNull)
-  installs               LtiInstall[]
-  course_links           LtiCourseLink[]
+  installs     LtiInstall[]
+  course_links LtiCourseLink[]
 
   @@map("lti_platforms")
 }
@@ -3761,35 +3754,35 @@ model LtiPlatform {
 /// `lti_installs_proven_key`); one pending registration per registrant
 /// (`lti_installs_pending_registrant_key`).
 model LtiInstall {
-  id                   String    @id @default(uuid())
-  platform_id          String
-  client_id            String
-  deployment_id        String
+  id            String    @id @default(uuid())
+  platform_id   String
+  client_id     String
+  deployment_id String
   /// Multi-tenant platforms: the tenant the proof launch pinned
   /// (`tool_platform.guid`; on Canvas the host of the signed return URL).
-  tenant               String?
+  tenant        String?
   /// From the platform, or the pinned host; never typed.
-  api_origin           String?
+  api_origin    String?
   /// Canvas installs: the school's Canvas address the registering OWNER typed
   /// (a bare host name). Their login initiations before the proof launch come
   /// from it, the proof launch's signed return URL names it, and on a pattern
   /// platform it is the proven install's API origin. Never edited: the owner
   /// withdraws and registers again.
-  canvas_host          String?
-  token_url            String?
-  registered_by        String?
+  canvas_host   String?
+  token_url     String?
+  registered_by String?
   /// A keyed hash of the client address the registration came from (caps
   /// pending ones per address); never the address itself.
-  request_ip           String?
+  request_ip    String?
   /// What the proof launch showed (LMS name, roles, tenant and host, time; no
   /// email): apps/admin's approval screen only, never an audit row.
-  proof_launch         Json?
-  proven_at            DateTime?
-  approved_at          DateTime?
-  approved_by          String?
-  disabled_at          DateTime?
-  created_at           DateTime  @default(now())
-  updated_at           DateTime  @default(now()) @updatedAt
+  proof_launch  Json?
+  proven_at     DateTime?
+  approved_at   DateTime?
+  approved_by   String?
+  disabled_at   DateTime?
+  created_at    DateTime  @default(now())
+  updated_at    DateTime  @default(now()) @updatedAt
 
   platform           LtiPlatform     @relation(fields: [platform_id], references: [id], onDelete: Restrict)
   registered_by_user User?           @relation("LtiInstallRegisteredBy", fields: [registered_by], references: [id], onDelete: SetNull)

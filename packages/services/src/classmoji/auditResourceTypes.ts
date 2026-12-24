@@ -177,10 +177,19 @@ export const currentAuditResourceType = (stored: string, tool?: string | null): 
   return ownValue<string>(RETIRED_AUDIT_RESOURCE_TYPES, stored) ?? stored;
 };
 
+/** The LTI types in the words the screens use. */
+const LTI_LABELS: Record<string, string> = {
+  LTI_CONNECTION: 'LMS connection',
+  LTI_GRADE: 'LMS grade',
+  LTI_ROSTER: 'LMS roster',
+};
+
 /**
  * A row's resource type as a list prints it ("git repo assignment"): the name
  * it is written under now, lower case, underscores as spaces, so an old row
  * and a new one about the same thing read the same.
  */
-export const auditResourceLabel = (stored: string, tool?: string | null): string =>
-  currentAuditResourceType(stored, tool).replace(/_/g, ' ').toLowerCase();
+export const auditResourceLabel = (stored: string, tool?: string | null): string => {
+  const type = currentAuditResourceType(stored, tool);
+  return ownValue(LTI_LABELS, type) ?? type.replace(/_/g, ' ').toLowerCase();
+};

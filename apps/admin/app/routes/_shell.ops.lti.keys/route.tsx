@@ -23,7 +23,7 @@ const KeyState = ({ row, now }: { row: ToolKeyRow; now: Date }) => {
 };
 
 const LtiToolKeys = () => {
-  const { rows, rotationWaitMs } = useLoaderData<typeof loader>();
+  const { rows, rotationWaitMs, jwksUrl } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<Result>();
   const now = useNow();
   const rotation = rows.some(r => r.canSign && !r.retiredAt);
@@ -31,7 +31,8 @@ const LtiToolKeys = () => {
     <Sheet className="min-h-[calc(100vh-14rem)]">
       <div className="flex flex-wrap items-start justify-between gap-2 mb-3 px-1">
         <p className="text-xs text-ink-3 max-w-2xl">
-          The keys LMSs check what Classmoji signs against, published at /lti/jwks.json.
+          The keys LMSs check what Classmoji signs against, published at{' '}
+          <span className="text-ink-1 break-all">{jwksUrl}</span>.
         </p>
         <div className="flex flex-col items-end gap-1">
           {rotation ? (
@@ -60,7 +61,10 @@ const LtiToolKeys = () => {
       </div>
 
       {rows.length === 0 ? (
-        <Empty title="No keys yet" hint="Generate one before the first LMS service call." />
+        <Empty
+          title="No keys yet"
+          hint="Generate one before the first LMS is set up: an LMS may keep the empty list for an hour."
+        />
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">

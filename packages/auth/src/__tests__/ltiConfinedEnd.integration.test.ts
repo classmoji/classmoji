@@ -1092,14 +1092,10 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
         },
         { probeKeys: async () => {} }
       );
-      // Approved again, with its replay check: only the stamp refuses it.
+      // Approved again: only the stamp refuses it.
       await db.ltiInstall.update({
         where: { id: ctx.install.id },
         data: { approved_at: new Date() },
-      });
-      await db.ltiPlatform.update({
-        where: { id: ctx.p.id },
-        data: { replay_checked_at: new Date() },
       });
       const opened = await ltiLaunch.openLaunch(claims, {
         linkId: ctx.link.id,

@@ -116,7 +116,7 @@ export async function deepLinkTarget(
   db: Db = getPrisma()
 ): Promise<{ linkId: string; classroomId: string } | { refused: DeepLinkTargetRefusal }> {
   const platform = await findPlatformById(claims.platformId, db);
-  if (!platform || platform.disabled_at || !platform.replay_checked_at) {
+  if (!platform || platform.disabled_at) {
     return { refused: 'not_approved' };
   }
   if (platformStamp(platform) !== claims.platformStamp) return { refused: 'changed' };

@@ -14,7 +14,7 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 -- CreateEnum
-CREATE TYPE "LtiPlatformKind" AS ENUM ('canvas', 'coursera', 'other');
+CREATE TYPE "LtiPlatformKind" AS ENUM ('canvas', 'coursera');
 
 -- CreateEnum
 CREATE TYPE "LtiLearnerAccounts" AS ENUM ('lms_only', 'classmoji');
@@ -53,8 +53,6 @@ CREATE TABLE "lti_platforms" (
     "api_origin" TEXT NOT NULL,
     "token_url" TEXT NOT NULL,
     "kind" "LtiPlatformKind" NOT NULL,
-    "replay_checked_at" TIMESTAMP(3),
-    "replay_checked_by" TEXT,
     "disabled_at" TIMESTAMP(3),
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -261,9 +259,6 @@ ALTER TABLE "sessions" ADD CONSTRAINT "sessions_lti_classroom_id_fkey" FOREIGN K
 
 -- AddForeignKey
 ALTER TABLE "sessions" ADD CONSTRAINT "sessions_lti_course_link_id_fkey" FOREIGN KEY ("lti_course_link_id") REFERENCES "lti_course_links"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "lti_platforms" ADD CONSTRAINT "lti_platforms_replay_checked_by_fkey" FOREIGN KEY ("replay_checked_by") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "lti_installs" ADD CONSTRAINT "lti_installs_platform_id_fkey" FOREIGN KEY ("platform_id") REFERENCES "lti_platforms"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

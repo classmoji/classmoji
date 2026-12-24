@@ -292,7 +292,7 @@ export async function linkSessionUser(
 /**
  * Whether the launch still leads to this state's link screen: its branches
  * run again, signed out (the platform's kind, the platform, install or link
- * switched off, unapproved or unbound, the replay check, the classroom
+ * switched off, unapproved or unbound, the classroom
  * unpublished, the mode, a block on the key), and the key pairs with no one
  * there yet. A LOCKED or archived class still leads here: its
  * confirm links only a member.

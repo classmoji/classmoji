@@ -233,8 +233,7 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
         keys_url: `${ISS}/jwks`,
         api_origin: ISS,
         token_url: `${ISS}/token`,
-        kind: 'other',
-        replay_checked_at: new Date(),
+        kind: 'coursera',
       },
     });
     ids.platform = platform.id;
@@ -285,14 +284,23 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
     course = COURSE,
     sub = LEARNER
   ) {
-    const url = new URL(`${WEBAPP}/lti/login`);
-    url.search = new URLSearchParams({
-      iss: ISS,
-      login_hint: 'hint',
-      client_id: CLIENT_ID,
-    }).toString();
     const started = jar.take(
-      await handleLtiLogin(new Request(url, { headers: { cookie: jar.header(), ...headers } }))
+      await handleLtiLogin(
+        new Request(`${WEBAPP}/lti/login`, {
+          method: 'POST',
+          headers: {
+            cookie: jar.header(),
+            'content-type': 'application/x-www-form-urlencoded',
+            ...headers,
+            origin: 'https://www.coursera.org',
+          },
+          body: new URLSearchParams({
+            iss: ISS,
+            login_hint: 'hint',
+            client_id: CLIENT_ID,
+          }).toString(),
+        })
+      )
     );
     seen.push(started);
     const location = new URL(started.headers.get('location')!);
@@ -310,6 +318,9 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
       'https://purl.imsglobal.org/spec/lti/claim/roles': [
         'http://purl.imsglobal.org/vocab/lis/v2/membership#Learner',
       ],
+      'https://purl.imsglobal.org/spec/lti/claim/tool_platform': {
+        product_family_code: 'Coursera',
+      },
     })
       .setProtectedHeader({ alg: 'RS256', kid: KID })
       .setIssuer(ISS)
@@ -734,22 +745,14 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
         new Request(`${WEBAPP}/student/${slug}`, { headers: { cookie: jar.header() } }),
         { allowConfined: true }
       );
-    expect((await read())?.confined?.frameOrigins).toEqual([]);
+    expect((await read())?.confined?.frameOrigins).toEqual([
+      'https://www.coursera.org',
+      'https://d10o6em2qtnr4q.cloudfront.net',
+    ]);
+    // Coursera's session is not partitioned: its new tabs keep it.
     expect((await read())?.confined?.linksStayInFrame).toBe(false);
+    // Coursera documents no frame height message.
     expect((await read())?.confined?.frameResizeOrigins).toEqual([]);
-    await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'coursera' } });
-    try {
-      expect((await read())?.confined?.frameOrigins).toEqual([
-        'https://www.coursera.org',
-        'https://d10o6em2qtnr4q.cloudfront.net',
-      ]);
-      // Coursera's session is not partitioned: its new tabs keep it.
-      expect((await read())?.confined?.linksStayInFrame).toBe(false);
-      // Coursera documents no frame height message.
-      expect((await read())?.confined?.frameResizeOrigins).toEqual([]);
-    } finally {
-      await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'other' } });
-    }
     // Canvas: its own install's pinned origin, never another install's.
     const before = await db.ltiInstall.findUniqueOrThrow({
       where: { id: ids.install },
@@ -769,7 +772,7 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
         'https://school-a.instructure.com',
       ]);
     } finally {
-      await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'other' } });
+      await db.ltiPlatform.update({ where: { id: ids.platform }, data: { kind: 'coursera' } });
       await db.ltiInstall.update({ where: { id: ids.install }, data: before });
     }
   });

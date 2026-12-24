@@ -71,10 +71,11 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
   let pageId = '';
   let assignmentId = '';
   let assignmentSlug = '';
+
   beforeAll(async () => {
     process.env.TRIGGER_SECRET_KEY = 'tr_dev_grade_target_test';
     owner = await h.createUser('Target owner');
-    p = await h.createPlatform({ kind: 'other' });
+    p = await h.createPlatform();
     i = await h.createInstall(p, { registeredBy: owner.id });
     classroom = await h.createClassroom(owner.id);
     link = await h.createLink(i, classroom.id, { courseKey: 'course-1', boundBy: owner.id });

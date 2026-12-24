@@ -25,13 +25,13 @@ describe('launchFields', () => {
         course_title: 'Compilers',
       })
     ).toEqual([
+      ['Course', 'Compilers'],
       ['LMS name', 'Ada Lovelace'],
       ['Roles', 'Instructor, Administrator'],
       ['Teaching assistant', 'no'],
       ['Tenant', 'school.example.edu'],
       ['LMS address', 'canvas.school.edu'],
       ['Launched', formatDateTime(AT)],
-      ['Course', 'Compilers'],
     ]);
     expect(launchFields({ teaching_assistant: true })).toEqual([['Teaching assistant', 'yes']]);
   });
@@ -44,8 +44,8 @@ describe('launchFields', () => {
 
   it('shows a field it has no words for by its key, and a time it cannot read as stored', () => {
     expect(launchFields({ other_field: 'x', at: 'not a time' })).toEqual([
-      ['Other field', 'x'],
       ['Launched', 'not a time'],
+      ['Other field', 'x'],
     ]);
   });
 });

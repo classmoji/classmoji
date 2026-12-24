@@ -1,7 +1,19 @@
 import { useFetcher, useLoaderData, Link } from 'react-router';
 import { Pill } from '@classmoji/ui-components';
-import { ActionError, ConfirmSubmit, LaunchDetails, StatePill } from '~/components/lti';
-import { BTN_PRIMARY_XS, BTN_XS, Empty, Sheet } from '~/components/ui';
+import {
+  ActionError,
+  ConfirmSubmit,
+  FOCUS_HOME,
+  installCardId,
+  KIND_LABEL,
+  LaunchDetails,
+  LaunchSwitch,
+  LIST_ID,
+  StatePill,
+  StopPill,
+  SubmitButton,
+} from '~/components/lti';
+import { Empty, Sheet } from '~/components/ui';
 import { formatDateTime } from '~/utils/time';
 import { loadLtiInstalls, ltiInstallsAction } from './route.server';
 import type { InstallRow } from './route.server';
@@ -20,38 +32,29 @@ const Detail = ({ label, value }: { label: string; value: string | null }) => (
   </div>
 );
 
-const InstallActions = ({ row }: { row: InstallRow }) => {
+const InstallActions = ({ row, homeId }: { row: InstallRow; homeId: string }) => {
   const approve = useFetcher<Result>();
-  const toggle = useFetcher<Result>();
   const remove = useFetcher<Result>();
-  const pending = toggle.formData?.get('disabled');
-  const disabled = pending === undefined ? row.state === 'off' : pending === 'true';
-  const canApprove = row.state === 'awaiting_approval';
+  const stopped = row.stop === 'platform_off';
   return (
     <div className="flex flex-col items-end gap-1.5">
       <div className="flex flex-wrap justify-end gap-2">
-        {canApprove ? (
-          <approve.Form method="post">
-            <input type="hidden" name="intent" value="approve" />
-            <input type="hidden" name="installId" value={row.id} />
-            <button
-              type="submit"
-              className={BTN_PRIMARY_XS}
-              disabled={approve.state !== 'idle' || !row.platform.replayChecked}
-            >
-              Approve
-            </button>
-          </approve.Form>
+        {row.state === 'awaiting_approval' ? (
+          <SubmitButton
+            fetcher={approve}
+            fields={{ intent: 'approve', installId: row.id }}
+            label="Approve"
+            disabled={stopped}
+            homeId={homeId}
+          />
         ) : null}
         {row.approvedAt || row.state === 'off' ? (
-          <toggle.Form method="post">
-            <input type="hidden" name="intent" value="disable" />
-            <input type="hidden" name="installId" value={row.id} />
-            <input type="hidden" name="disabled" value={disabled ? 'false' : 'true'} />
-            <button type="submit" className={BTN_XS} disabled={toggle.state !== 'idle'}>
-              {disabled ? 'Turn on' : 'Turn off'}
-            </button>
-          </toggle.Form>
+          <LaunchSwitch
+            fields={{ installId: row.id }}
+            off={row.state === 'off'}
+            openSessions={row.openSessions}
+            homeId={homeId}
+          />
         ) : null}
         {row.courseLinks === 0 ? (
           <ConfirmSubmit
@@ -60,28 +63,50 @@ const InstallActions = ({ row }: { row: InstallRow }) => {
             label="Delete"
             confirmLabel="Delete install"
             question="Its registrant registers it again to use it."
+            homeId={homeId}
           />
         ) : null}
       </div>
-      {canApprove && !row.platform.replayChecked ? (
-        <span className="text-[11px] text-amber-ink">
-          Record the platform&apos;s replay check first.
-        </span>
-      ) : null}
-      <ActionError error={approve.data?.error ?? toggle.data?.error ?? remove.data?.error} />
+      <ActionError error={approve.data?.error ?? remove.data?.error} />
     </div>
   );
 };
 
+/** Where the owner makes the first launch this install waits for. */
+const FirstLaunchHint = ({ row }: { row: InstallRow }) => (
+  <div className="text-xs text-ink-3">
+    The owner opens Classmoji from{' '}
+    {row.canvasHost ? (
+      <a
+        href={`https://${row.canvasHost}`}
+        target="_blank"
+        rel="noreferrer"
+        className="text-ink-1 hover:underline"
+      >
+        {row.canvasHost}
+      </a>
+    ) : (
+      row.platform.name
+    )}
+    , as the course&apos;s instructor.
+  </div>
+);
+
 const InstallCard = ({ row }: { row: InstallRow }) => (
-  <div className="rounded-xl ring-1 ring-line p-4 flex flex-col gap-3">
+  <div
+    id={installCardId(row.id)}
+    tabIndex={-1}
+    className={`rounded-xl ring-1 ring-line p-4 flex flex-col gap-3 ${FOCUS_HOME}`}
+  >
     <div className="flex flex-col gap-3 sm:flex-row sm:justify-between">
       <div className="min-w-0 flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-ink-0 font-medium">{row.platform.name}</span>
-          <Pill hue="neutral">{row.platform.kind}</Pill>
+          <Pill hue="neutral">{KIND_LABEL[row.platform.kind]}</Pill>
           <StatePill state={row.state} />
+          <StopPill stop={row.stop} platform={row.platform} />
         </div>
+        {row.state === 'awaiting_first_launch' ? <FirstLaunchHint row={row} /> : null}
         <Detail label="Client ID" value={row.clientId} />
         <Detail label="Deployment ID" value={row.deploymentId} />
         {row.canvasHost ? <Detail label="Canvas address" value={row.canvasHost} /> : null}
@@ -104,7 +129,7 @@ const InstallCard = ({ row }: { row: InstallRow }) => (
         </div>
       </div>
       <div className="shrink-0">
-        <InstallActions row={row} />
+        <InstallActions row={row} homeId={installCardId(row.id)} />
       </div>
     </div>
     <LaunchDetails title="First launch" fields={row.proof} />
@@ -115,7 +140,7 @@ const LtiInstalls = () => {
   const { rows } = useLoaderData<typeof loader>();
   return (
     <Sheet className="min-h-[calc(100vh-14rem)]">
-      <p className="text-xs text-ink-3 mb-3 px-1">
+      <p id={LIST_ID} tabIndex={-1} className="text-xs text-ink-3 mb-3 px-1 focus:outline-none">
         Client and deployment IDs owners registered. The first launch proves one; approve it once
         that launch shows the registrant on the expected LMS. Learners get in through a course link
         approved on it.

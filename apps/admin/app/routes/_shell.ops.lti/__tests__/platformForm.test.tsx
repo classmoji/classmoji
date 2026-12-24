@@ -8,6 +8,9 @@ import { describe, expect, it, vi } from 'vitest';
  */
 
 vi.mock('react-router', () => ({
+  Link: ({ children, to }: { children: unknown; to: string }) => (
+    <a href={to}>{children as never}</a>
+  ),
   useFetcher: () => ({
     state: 'idle',
     data: undefined,
@@ -32,9 +35,8 @@ const ROW = {
   apiOrigin: 'https://lms.example.edu',
   multiTenant: true,
   kind: 'canvas' as const,
-  replayCheckedAt: null,
-  replayCheckedBy: null,
   disabled: false,
+  openSessions: 0,
   installs: 1,
   courseLinks: 0,
   frozen: false,
@@ -57,9 +59,13 @@ describe('the platform form', () => {
     expect(html).toContain('Fixed: an install has been proven');
   });
 
-  it('offers both on a new platform', () => {
+  it('offers both on a new platform, and Canvas and Coursera as its kinds', () => {
     const html = renderToString(<PlatformForm />);
     expect(html).toContain('<select name="kind"');
+    expect(html.match(/<option value="\w+"/g)).toEqual([
+      '<option value="canvas"',
+      '<option value="coursera"',
+    ]);
     expect(html).toMatch(/<input type="checkbox" name="multi_tenant"/);
   });
 });

@@ -12,7 +12,7 @@ import {
   RolePill,
   StatusPills,
 } from '~/components/ui';
-import { ActionError, INPUT_CLASS } from '~/components/lti';
+import { ActionError, ConfirmSubmit, INPUT_CLASS } from '~/components/lti';
 import { ViewAsButton } from '~/components/ViewAsButton';
 import { useNow } from '~/hooks/useNow';
 import { formatDate, relativeTime } from '~/utils/time';
@@ -34,7 +34,12 @@ const PROVIDER: Record<string, string> = {
   github: 'Github',
   gitlab: 'Gitlab',
   credential: 'Password',
+  // Accounts LMS launches make or link; neither signs in outside its LMS.
+  lti: 'LMS launches',
+  'lti-linked': 'Linked LMS login',
 };
+
+const isLms = (provider: string) => provider === 'lti' || provider === 'lti-linked';
 
 const fmt = (iso: string | null) => (iso ? formatDate(iso) : '—');
 
@@ -164,8 +169,6 @@ const LmsLinks = ({
   };
 }) => {
   const fetcher = useFetcher<UndoLinksAnswer>();
-  const [asking, setAsking] = useState(false);
-  const busy = fetcher.state !== 'idle';
   const answer = fetcher.data;
   const nothing = links.pairings.length === 0 && links.linkedAccounts === 0;
   return (
@@ -189,37 +192,14 @@ const LmsLinks = ({
         </ul>
       )}
       {!nothing && (
-        <fetcher.Form method="post" onSubmit={() => setAsking(false)}>
-          <input type="hidden" name="intent" value="undo-lti-links" />
-          {asking ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] text-ink-2">
-                Undo every LMS link of this person? Their next launch asks them to link an account
-                again.
-              </span>
-              <button type="submit" className={BTN_PRIMARY_XS} disabled={busy}>
-                Undo all LMS links
-              </button>
-              <button
-                type="button"
-                className={BTN_XS}
-                disabled={busy}
-                onClick={() => setAsking(false)}
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className={BTN_XS}
-              disabled={busy}
-              onClick={() => setAsking(true)}
-            >
-              Undo all LMS links
-            </button>
-          )}
-        </fetcher.Form>
+        <ConfirmSubmit
+          fetcher={fetcher}
+          fields={{ intent: 'undo-lti-links' }}
+          label="Undo all LMS links"
+          confirmLabel="Undo all LMS links"
+          question="Undo every LMS link of this person? Their next launch asks them to link an account again."
+          align="start"
+        />
       )}
       <ActionError error={answer?.error} />
       {answer?.ok ? (
@@ -439,9 +419,11 @@ const Person = () => {
                         {PROVIDER[a.provider] ?? a.provider}
                         {a.username ? ` @${a.username}` : ''}
                         {a.host ? <span className="text-ink-4"> · self-managed</span> : null}
-                        <span className={a.connected ? 'text-mint-ink' : 'text-ink-4'}>
-                          {a.connected ? ' · connected' : ' · placeholder'}
-                        </span>
+                        {isLms(a.provider) ? null : (
+                          <span className={a.connected ? 'text-mint-ink' : 'text-ink-4'}>
+                            {a.connected ? ' · connected' : ' · placeholder'}
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>

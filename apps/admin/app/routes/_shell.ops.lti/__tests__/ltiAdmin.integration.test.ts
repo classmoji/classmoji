@@ -64,7 +64,7 @@ describe.skipIf(!RUN)('Ops → LTI: change and platform row together (integratio
     keys_url: `https://${suite}.lms.example.com/jwks`,
     token_url: `https://${suite}.lms.example.com/token`,
     api_origin: `https://${suite}.lms.example.com`,
-    kind: 'other',
+    kind: 'canvas',
   };
   const rowsFor = (targetId: string) =>
     prisma.platformAuditLog.findMany({ where: { target_id: targetId } });
@@ -128,7 +128,7 @@ describe.skipIf(!RUN)('Ops → LTI: change and platform row together (integratio
     expect(rows[0]).toMatchObject({
       actor_id: ids.admin,
       action: 'lti.platform.create',
-      data: { kind: 'other', multi_tenant: false },
+      data: { kind: 'canvas', multi_tenant: false },
     });
   });
 
@@ -243,20 +243,7 @@ describe.skipIf(!RUN)('Ops → LTI: change and platform row together (integratio
     });
   });
 
-  it('the replay check and an install approval: unchanged without the row', async () => {
-    gate.breakRow = true;
-    const record = { intent: 'replay_check', platformId: ids.platform, passed: 'true' };
-    expect((await post(platforms.ltiPlatformsAction, record)).error).toBeTruthy();
-    expect(
-      (await prisma.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } }))
-        .replay_checked_at
-    ).toBeNull();
-    gate.breakRow = false;
-    await expect(post(platforms.ltiPlatformsAction, record)).resolves.toEqual({
-      ok: true,
-      intent: 'replay_check',
-    });
-
+  it('an install approval: unchanged without the row', async () => {
     gate.breakRow = true;
     const approve = { intent: 'approve', installId: ids.install };
     expect((await post(installs.ltiInstallsAction, approve)).error).toBeTruthy();
