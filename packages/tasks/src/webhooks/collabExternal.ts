@@ -36,8 +36,9 @@
  * on an unchanged file: a live or dirty doc 3-way merges to no change, an idle
  * clean doc is reseeded from git.
  *
- * Everything here is fire-and-forget: errors are logged and reported, never
- * thrown, and the content-asset sync is triggered independently.
+ * Nothing here throws: errors are logged and `notifyCollabOfPush` answers
+ * false, on which the push handler fails its run (after starting the
+ * content-asset sync, which is triggered independently).
  */
 import { reportError } from '@classmoji/utils/error-report';
 

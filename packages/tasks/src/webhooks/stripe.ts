@@ -126,8 +126,8 @@ const grantPro = async (
 
   if (!matchesProPrice(subscription, proPriceIds)) {
     // A price we do not sell: someone else's SKU, or a leftover test price.
-    // Write nothing, and treat the delivery as finished: retrying will
-    // produce the same answer forever. But someone paid (or a price changed
+    // Write nothing, and do not retry: the answer stays the same until the
+    // configuration changes. But someone paid (or a price changed
     // without STRIPE_PRO_PRICE_ID following it): a person should look.
     logger.error('Stripe subscription does not carry a Pro price; no tier granted', {
       stripe_event_id: eventId,
@@ -377,8 +377,8 @@ const stripeWebhookHandlers: Record<
 /**
  * One verified Stripe event. Returns what became of it; throws when the
  * handler failed, so the run is retried (nothing is marked processed).
- * `refused` is a finished event that granted nothing because its price is not
- * a Pro price: the caller fails the run so a person sees it.
+ * `refused` is an event that granted nothing because its price is not a Pro
+ * price: the caller fails the run, without retrying, so a person sees it.
  */
 export async function handleStripeEvent(
   event: Stripe.Event
@@ -434,6 +434,9 @@ export async function handleStripeEvent(
     throw err;
   }
 
+  // Not marked processed: once the price is added to STRIPE_PRO_PRICE_ID, a
+  // replay of the delivery grants the tier. The caller's abort stops retries.
+  if (refused) return 'refused';
   await markProcessed();
-  return refused ? 'refused' : 'processed';
+  return 'processed';
 }

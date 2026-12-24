@@ -507,9 +507,9 @@ describe('handleStripeEvent', () => {
       expect(subCreate).not.toHaveBeenCalled();
       expect(subUpdate).not.toHaveBeenCalled();
       expect(loggerError).toHaveBeenCalledTimes(1);
-      // A refusal is an ANSWER, not a failure: recorded, never run again.
-      // Retrying it would produce the same answer forever.
-      expect(processedUpsert).toHaveBeenCalledWith(markedProcessed('evt_test'));
+      // Not recorded as processed: a replay, once the price is configured,
+      // grants the tier.
+      expect(processedUpsert).not.toHaveBeenCalled();
     });
 
     it('FAILS CLOSED and fails the run (to be RETRIED) when STRIPE_PRO_PRICE_ID is unset', async () => {
@@ -1033,7 +1033,7 @@ describe('handleStripeEvent error reports', () => {
     vi.restoreAllMocks();
   });
 
-  it('reports a price mismatch as an error and returns refused, the event marked processed', async () => {
+  it('reports a price mismatch as an error and returns refused, the event left to replay', async () => {
     stripeEvent({
       id: 'evt_mismatch',
       type: 'customer.subscription.created',

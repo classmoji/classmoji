@@ -313,7 +313,7 @@ describe("ingest_autograde_result: a report that is not shaped like a workflow's
     ['a name that is not a string', { results: { t: { name: { a: 1 }, result: pass } } }],
     [
       'more results than any assignment has',
-      { results: Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`t${i}`, {}])) },
+      { results: Object.fromEntries(Array.from({ length: 1001 }, (_, i) => [`t${i}`, {}])) },
     ],
   ])('refuses %s, and writes nothing', async (_label, extra) => {
     expect(await run(own(extra))).toEqual({ ok: false, reason: 'malformed_report' });

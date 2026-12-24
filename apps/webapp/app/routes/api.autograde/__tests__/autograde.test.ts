@@ -157,7 +157,7 @@ describe('POST /api/autograde', () => {
     ['a grader name that is not a string', { results: { t: { name: { a: 1 } } } }],
     [
       'more results than any assignment has',
-      { results: Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`t${i}`, {}])) },
+      { results: Object.fromEntries(Array.from({ length: 1001 }, (_, i) => [`t${i}`, {}])) },
     ],
   ])('refuses a report with %s with 400', async (_label, over) => {
     expect((await post(report(over))).status).toBe(400);

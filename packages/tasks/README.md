@@ -88,7 +88,7 @@ Gitlab sends no event when an issue is deleted.
 
 ### Stripe events
 
-`customer.subscription.created`, `.updated` and `.deleted`, one at a time. These handlers are the only writers of the `subscriptions` table's billing state. Only a price in `STRIPE_PRO_PRICE_ID` grants Pro; with the variable unset the run fails and is retried 12 times over about a day; after that, replay the delivery once the variable is set. A paid subscription on any other price grants nothing and fails its run without retrying, so someone looks. The rules are in the header of `src/webhooks/stripe.ts`.
+`customer.subscription.created`, `.updated` and `.deleted`, one at a time. These handlers are the only writers of the `subscriptions` table's billing state. Only a price in `STRIPE_PRO_PRICE_ID` grants Pro; with the variable unset the run fails and is tried 12 times over about a day; after that, replay the delivery once the variable is set. A paid subscription on any other price grants nothing and fails its run without retrying, so someone looks; add the price to the variable and replay the delivery to grant it. The rules are in the header of `src/webhooks/stripe.ts`.
 
 ### Resend events
 
@@ -96,7 +96,7 @@ Gitlab sends no event when an issue is deleted.
 
 ### Autograding results
 
-Not a webhook endpoint. The workflow Classmoji commits to a student repo posts its results to the web app, `POST /api/autograde` (`apps/webapp/app/routes/api.autograde/route.ts`), when `AUTOGRADE_CALLBACK_URL` holds that route's URL. The route checks the repo's own callback token (`AUTOGRADE_CALLBACK_SECRET`, the same value as the worker's), refuses a report that is not shaped like a workflow's (commit SHA, numeric run id and attempt, at most 200 results), holds each repo to 20 reports a minute and starts `ingest_autograde_result`, which checks all of that again. With `AUTOGRADE_CALLBACK_URL` unset, workflows post straight to Trigger.dev's API with a task-scoped token.
+Not a webhook endpoint. The workflow Classmoji commits to a student repo posts its results to the web app, `POST /api/autograde` (`apps/webapp/app/routes/api.autograde/route.ts`), when `AUTOGRADE_CALLBACK_URL` holds that route's URL. The route checks the repo's own callback token (`AUTOGRADE_CALLBACK_SECRET`, the same value as the worker's), refuses a report that is not shaped like a workflow's (commit SHA, numeric run id and attempt, at most 1000 results), holds each repo to 20 reports a minute and starts `ingest_autograde_result`, which checks all of that again. With `AUTOGRADE_CALLBACK_URL` unset, workflows post straight to Trigger.dev's API with a task-scoped token.
 
 To move an environment onto the route: deploy the web app with `AUTOGRADE_CALLBACK_SECRET` set, post one repository's report to the route by hand, then set `AUTOGRADE_CALLBACK_URL` for the worker and redeploy it. Workflows already in student repositories keep posting where they were told to until they are next provisioned (`autograde-reprovision-all` rewrites them all).
 

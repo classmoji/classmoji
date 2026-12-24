@@ -462,10 +462,13 @@ export const addAssignmentToRepo = async (
     } else {
       // A Gitlab with no webhook endpoint: closing this issue will not reach
       // Classmoji, so the submission time is never recorded.
-      logger.warn('No Gitlab webhook for this instance; issue events will not be received', {
-        repoName,
-        gitlabInstanceId: organization.gitlab_instance_id,
-      });
+      logger.warn(
+        'No Gitlab webhook URL or secret for this instance; issue events will not be received',
+        {
+          repoName,
+          gitlabInstanceId: organization.gitlab_instance_id,
+        }
+      );
     }
   }
 

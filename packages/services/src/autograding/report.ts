@@ -9,8 +9,12 @@
 export const AUTOGRADE_REPORT_WINDOW_MS = 60_000;
 export const AUTOGRADE_MAX_REPORTS_PER_WINDOW = 20;
 
-/** More graders than any assignment has; bounds what one report stores. */
-export const AUTOGRADE_MAX_RESULTS = 200;
+/**
+ * More graders than an assignment has; with the route's body cap it bounds
+ * what one report stores. Ids are not length-checked: a workflow derives them
+ * from the teacher's test names, which have no limit.
+ */
+export const AUTOGRADE_MAX_RESULTS = 1000;
 export const AUTOGRADE_MAX_NAME_LENGTH = 200;
 
 const COMMIT_SHA = /^[0-9a-f]{7,64}$/i;
@@ -40,7 +44,6 @@ export function isAutogradeResults(value: unknown): value is AutogradeResults {
   const entries = Object.entries(value);
   if (entries.length > AUTOGRADE_MAX_RESULTS) return false;
   return entries.every(([id, entry]) => {
-    if (id.length > AUTOGRADE_MAX_NAME_LENGTH) return false;
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
     const { name, result } = entry as { name?: unknown; result?: unknown };
     return (
