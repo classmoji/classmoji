@@ -1161,6 +1161,36 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect(outcomes).toEqual([{ targetId: t!.id, result: 'skipped', reason: 'unreleased' }]);
     });
 
+    it('a column deleted in the LMS is never made a second time, and at most three are read a run', async () => {
+      const c = await course();
+      for (let i = 0; i < 5; i++) await assignment(c);
+      const lms = lmsFor();
+      await sync(c, lms);
+      expect(lms.posts).toHaveLength(5);
+      const columns = () =>
+        db.ltiGradeColumn.findMany({ where: { course_link_id: c.linkId }, orderBy: { id: 'asc' } });
+      const before = await columns();
+      lms.removed = new Set(lms.items.map(i => i.id));
+
+      // Not known to be gone yet (no score was refused): the sync leaves them.
+      expect(await sync(c, lms)).toMatchObject({ columnsMade: 0, columnsRestored: 0, error: null });
+      expect(await columns()).toEqual(before);
+
+      // Marked gone by a refused score: read again, three a run, and none made.
+      await db.ltiGradeColumn.updateMany({
+        where: { course_link_id: c.linkId },
+        data: { gone_at: new Date(Date.now() - 60_000) },
+      });
+      lms.itemReads = [];
+      expect(await sync(c, lms)).toMatchObject({ columnsMade: 0, columnsRestored: 0, error: null });
+      expect(lms.itemReads).toHaveLength(3);
+      expect(lms.posts).toHaveLength(5);
+      expect((await columns()).map(col => [col.id, col.lineitem_url])).toEqual(
+        before.map(col => [col.id, col.lineitem_url])
+      );
+      expect((await columns()).every(col => col.gone_at)).toBe(true);
+    });
+
     it('reads a bounded number of removed columns a run, oldest first; a failed read keeps them gone', async () => {
       const c = await course();
       const ids = [await assignment(c), await assignment(c), await assignment(c)];

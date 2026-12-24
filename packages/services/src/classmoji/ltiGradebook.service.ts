@@ -143,7 +143,7 @@ const LINK_WIDE_COLUMN_ERRORS = new Set(['no_tool_key', 'lineitems_bad_url']);
  * Removed columns one course sync reads again at most, the longest unread
  * first: each read that still finds one gone moves it to the back.
  */
-const GONE_RECHECKS_PER_RUN = 20;
+const GONE_RECHECKS_PER_RUN = 3;
 /** How long the roster write may hold its transaction. */
 const ROSTER_WRITE_TIMEOUT_MS = 60_000;
 
