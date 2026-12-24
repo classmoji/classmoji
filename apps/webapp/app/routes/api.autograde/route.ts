@@ -1,6 +1,18 @@
 import Tasks from '@classmoji/tasks';
 import { verifyAutogradeCallbackToken } from '@classmoji/services/autograde-token';
+import {
+  AUTOGRADE_MAX_REPORTS_PER_WINDOW,
+  AUTOGRADE_REPORT_WINDOW_MS,
+  isAutogradeResults,
+  isCommitSha,
+  runNumber,
+} from '@classmoji/services/autograde-report';
 import { reportError } from '@classmoji/utils/error-report';
+import {
+  UploadTooLargeError,
+  declaredBodyTooLarge,
+  readLimitedBody,
+} from '@classmoji/utils/upload-limit';
 
 import type { Route } from './+types/route';
 
@@ -40,11 +52,12 @@ interface AutogradeBody {
 }
 
 export const MAX_BODY_BYTES = 256 * 1024;
-const WINDOW_MS = 60_000;
-export const MAX_PER_WINDOW = 20;
+const WINDOW_MS = AUTOGRADE_REPORT_WINDOW_MS;
+export const MAX_PER_WINDOW = AUTOGRADE_MAX_REPORTS_PER_WINDOW;
 
-// In memory, like feedbackRate.server.ts: the webapp runs on one machine. The
-// ingest task holds each repo to the same budget against the database.
+// In memory, so per machine: it keeps one machine from starting runs without
+// end. The budget that holds across machines is the ingest task's, which
+// counts the repo's saved reports in the database.
 const recent = new Map<string, number[]>();
 
 /** Whether this repo may report again now (sliding one-minute window). */
@@ -69,26 +82,17 @@ export function resetAutogradeBudgets(): void {
  * The body as text, or null once it passes `max` bytes. A declared length over
  * the cap is refused before anything is read; a missing or wrong length cannot
  * get more through, because the read itself stops (and cancels the stream) at
- * the cap. Same shape as `readCappedBody` in apps/errors/src/envelope.ts.
+ * the cap.
  */
 async function readCappedText(request: Request, max: number): Promise<string | null> {
-  const declared = request.headers.get('content-length');
-  if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared) > max) return null;
+  if (declaredBodyTooLarge(request.headers, max)) return null;
   if (!request.body) return '';
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
+  try {
+    return new TextDecoder().decode(await readLimitedBody(request.body, max));
+  } catch (error: unknown) {
+    if (error instanceof UploadTooLargeError) return null;
+    throw error;
   }
-  return Buffer.concat(chunks).toString('utf8');
 }
 
 /** Reported once per process (one object): every CI run would repeat it. */
@@ -141,6 +145,17 @@ export const action = async ({ request }: Route.ActionArgs) => {
     return json({ error: 'missing fields' }, 400);
   }
 
+  const runId = runNumber(payload?.run_id);
+  const runAttempt = runNumber(payload?.run_attempt);
+  if (
+    !isCommitSha(sha) ||
+    runId === undefined ||
+    runAttempt === undefined ||
+    !isAutogradeResults(results)
+  ) {
+    return json({ error: 'invalid fields' }, 400);
+  }
+
   const token = typeof payload?.token === 'string' ? payload.token : null;
   if (!verifyAutogradeCallbackToken(classroomSlug, token, { repoPath: repo })) {
     return json({ error: 'invalid token' }, 401);
@@ -150,18 +165,16 @@ export const action = async ({ request }: Route.ActionArgs) => {
     return json({ error: 'too many reports; try again in a minute' }, 429, { 'Retry-After': '60' });
   }
 
-  const runId = str(payload?.run_id);
-  const runAttempt = str(payload?.run_attempt);
   await Tasks.ingestAutogradeResultTask.trigger(
     {
       classroomSlug,
       repo,
       sha,
-      run_id: runId,
-      run_attempt: runAttempt,
+      run_id: runId ?? undefined,
+      run_attempt: runAttempt ?? undefined,
       actor: str(payload?.actor),
       token: token ?? undefined,
-      results: results as Record<string, { name?: string; result?: string }>,
+      results,
     },
     // The workflow retries its post when the answer is lost: the same attempt
     // of a run starts one ingest run, not two.

@@ -32,7 +32,9 @@ export interface ResendEvent {
  * Unknown types return null and are ignored: a provider adds event types
  * whenever it likes.
  */
-function interpret(event: ResendEvent | null | undefined): { state: DeliveryState; detail: string | null } | null {
+function interpret(
+  event: ResendEvent | null | undefined
+): { state: DeliveryState; detail: string | null } | null {
   switch (event?.type) {
     case 'email.bounced': {
       const bounce = event?.data?.bounce;

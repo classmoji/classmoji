@@ -448,9 +448,7 @@ export const addAssignmentToRepo = async (
 
     // Projects created before issue mode existed on GitLab have a push-only
     // hook; make sure close/reopen events reach Classmoji too.
-    const url = await ClassmojiService.gitlabInstance.webhookUrl(
-      organization.gitlab_instance_id
-    );
+    const url = await ClassmojiService.gitlabInstance.webhookUrl(organization.gitlab_instance_id);
     const secret = ClassmojiService.gitlabInstance.webhookSecret(organization.gitlab_instance_id);
     if (url && secret) {
       try {
@@ -461,6 +459,13 @@ export const addAssignmentToRepo = async (
           error: getErrorMessage(error),
         });
       }
+    } else {
+      // A Gitlab with no webhook endpoint: closing this issue will not reach
+      // Classmoji, so the submission time is never recorded.
+      logger.warn('No Gitlab webhook for this instance; issue events will not be received', {
+        repoName,
+        gitlabInstanceId: organization.gitlab_instance_id,
+      });
     }
   }
 

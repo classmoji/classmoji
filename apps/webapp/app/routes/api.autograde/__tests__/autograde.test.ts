@@ -41,7 +41,7 @@ const report = (over: Record<string, unknown> = {}) => ({
   payload: {
     classroomSlug: SLUG,
     repo: REPO,
-    sha: 'abc123',
+    sha: 'abc1234',
     run_id: '77',
     run_attempt: '1',
     actor: 'alice',
@@ -97,7 +97,7 @@ describe('POST /api/autograde', () => {
     expect(trigger.mock.calls[0][0]).toEqual({
       classroomSlug: SLUG,
       repo: REPO,
-      sha: 'abc123',
+      sha: 'abc1234',
       run_id: '77',
       run_attempt: '1',
       actor: 'alice',
@@ -106,7 +106,7 @@ describe('POST /api/autograde', () => {
     });
     // The same attempt of a run starts one ingest run, however often it posts.
     expect(trigger.mock.calls[0][1]).toEqual({
-      idempotencyKey: `autograde:${REPO}:abc123:77:1`,
+      idempotencyKey: `autograde:${REPO}:abc1234:77:1`,
       idempotencyKeyTTL: '1h',
     });
   });
@@ -150,6 +150,15 @@ describe('POST /api/autograde', () => {
     ['no results', { results: undefined }],
     ['results as a list', { results: [] }],
     ['a repo that is not a string', { repo: { x: 1 } }],
+    ['a sha that is not a commit id', { sha: '../../settings' }],
+    ['a run id that is not a number', { run_id: '1/../../x' }],
+    ['a run attempt that is not a number', { run_attempt: 'again' }],
+    ['a result that is not a string', { results: { t: { name: 't', result: { length: 1e9 } } } }],
+    ['a grader name that is not a string', { results: { t: { name: { a: 1 } } } }],
+    [
+      'more results than any assignment has',
+      { results: Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`t${i}`, {}])) },
+    ],
   ])('refuses a report with %s with 400', async (_label, over) => {
     expect((await post(report(over))).status).toBe(400);
     expect(trigger).not.toHaveBeenCalled();

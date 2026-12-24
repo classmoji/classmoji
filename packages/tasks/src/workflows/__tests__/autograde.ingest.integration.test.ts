@@ -147,9 +147,9 @@ describe.skipIf(!RUN)('a CI report becomes a saved autograding result', () => {
   it('stops saving once the repo has reported 20 times in a minute', async () => {
     const have = (await rows()).length;
     for (let i = have; i < 20; i += 1) {
-      expect(await run(report({ run_attempt: `fill-${i}` }))).toMatchObject({ ok: true });
+      expect(await run(report({ run_attempt: String(100 + i) }))).toMatchObject({ ok: true });
     }
-    expect(await run(report({ run_attempt: 'over' }))).toEqual({
+    expect(await run(report({ run_attempt: '999' }))).toEqual({
       ok: false,
       reason: 'rate_limited',
     });

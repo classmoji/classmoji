@@ -119,7 +119,7 @@ const grantPro = async (
   user: BillingUser,
   subscription: Stripe.Subscription,
   eventId: string
-): Promise<void> => {
+): Promise<void | 'refused'> => {
   // Throws when the variable is missing — see getProPriceIds. Read BEFORE any
   // database work so a misconfigured deployment fails without a half-write.
   const proPriceIds = getProPriceIds();
@@ -144,7 +144,7 @@ const grantPro = async (
         subscription_status: subscription.status,
       },
     });
-    return;
+    return 'refused';
   }
 
   // Idempotent under a retry or a replay: a failure after this point fails
@@ -228,7 +228,11 @@ const resolveEndsAt = (subscription: Stripe.Subscription): Date | null => {
 
 const stripeWebhookHandlers: Record<
   string,
-  (user: BillingUser | null, subscription: Stripe.Subscription, eventId: string) => Promise<void>
+  (
+    user: BillingUser | null,
+    subscription: Stripe.Subscription,
+    eventId: string
+  ) => Promise<void | 'refused'>
 > = {
   'customer.subscription.created': async (
     user: BillingUser | null,
@@ -246,7 +250,7 @@ const stripeWebhookHandlers: Record<
       return;
     }
 
-    await grantPro(user, subscription, eventId);
+    return grantPro(user, subscription, eventId);
   },
 
   /**
@@ -287,7 +291,7 @@ const stripeWebhookHandlers: Record<
     });
     if (!existing?.id) {
       if (user && GRANTING_STATUSES.has(subscription.status)) {
-        await grantPro(user, subscription, eventId);
+        return grantPro(user, subscription, eventId);
       }
       return;
     }
@@ -373,10 +377,12 @@ const stripeWebhookHandlers: Record<
 /**
  * One verified Stripe event. Returns what became of it; throws when the
  * handler failed, so the run is retried (nothing is marked processed).
+ * `refused` is a finished event that granted nothing because its price is not
+ * a Pro price: the caller fails the run so a person sees it.
  */
 export async function handleStripeEvent(
   event: Stripe.Event
-): Promise<'duplicate' | 'ignored' | 'processed'> {
+): Promise<'duplicate' | 'ignored' | 'processed' | 'refused'> {
   if (typeof event?.id !== 'string' || typeof event.type !== 'string') return 'ignored';
 
   // Idempotency: an event may arrive again (Stripe's own retries past
@@ -416,8 +422,9 @@ export async function handleStripeEvent(
   // failure here leaves no processed row, so the retry runs the (idempotent)
   // handler again and either finishes the job or fails the same way, loudly.
   // A refusal is NOT routed here: see the handlers.
+  let refused = false;
   try {
-    await handler(user, subscription, event.id);
+    refused = (await handler(user, subscription, event.id)) === 'refused';
   } catch (err: unknown) {
     logger.error('Stripe handler failed', { eventId: event.id, type: event.type, err });
     reportError(err, {
@@ -428,5 +435,5 @@ export async function handleStripeEvent(
   }
 
   await markProcessed();
-  return 'processed';
+  return refused ? 'refused' : 'processed';
 }

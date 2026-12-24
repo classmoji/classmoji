@@ -254,24 +254,29 @@ async function eachLimited<T>(items: T[], limit: number, fn: (item: T) => Promis
 
 type DocKey = `${CollabKind}:${string}`;
 
-/** Notify the collab service of an outside push. Never throws. */
+/**
+ * Notify the collab service of an outside push. Never throws: it answers
+ * whether every live doc the push changed was told. False means a doc was
+ * missed, and the caller fails its run so the push is handled again.
+ */
 export async function notifyCollabOfPush(
   input: CollabPushInput,
   deps: CollabNotifyDeps
-): Promise<void> {
+): Promise<boolean> {
   const log = deps.log ?? console;
   const { classroomId, after } = input;
+  let told = true;
   try {
     const unseen = !input.complete || input.forced;
     const visible = unseen ? null : docDirs(pathsFromCommits(input.commits, input.sender));
     // The common case: a push of assets only, or only our own checkpoint.
-    if (visible && !visible.pageDirs.length && !visible.deckDirs.length) return;
+    if (visible && !visible.pageDirs.length && !visible.deckDirs.length) return true;
 
     const rows = await deps.prisma.collabDoc.findMany({
       where: { classroom_id: classroomId },
       select: { kind: true, doc_id: true, pushed_commit: true },
     });
-    if (!input.collabEnabled && !rows.length) return;
+    if (!input.collabEnabled && !rows.length) return true;
 
     let changed = visible;
     let everyRow = false;
@@ -334,6 +339,7 @@ export async function notifyCollabOfPush(
         await deps.trigger({ classroomId, kind, docId, sha: after, before: input.before });
         log.info(`[collab:external] ${kind}/${docId} @ ${after}: queued`);
       } catch (err) {
+        told = false;
         log.error(`[collab:external] ${kind}/${docId} @ ${after}: trigger failed`, err);
         // The live doc then never merges this push, and its next checkpoint
         // overwrites it.
@@ -346,7 +352,9 @@ export async function notifyCollabOfPush(
   } catch (err) {
     log.error(`[collab:external] ${classroomId}: notify failed`, err);
     reportError(err, { surface: 'collab_external.notify', tags: { classroom_id: classroomId } });
+    return false;
   }
+  return told;
 }
 
 type TasksTrigger = (

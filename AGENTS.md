@@ -97,7 +97,7 @@ Three things shape every change:
 
 ### Packages
 - packages/tasks (`@classmoji/tasks`): the Trigger.dev project: background tasks (`src/workflows/`) and the webhooks. See `packages/tasks/README.md`.
-  - There is no webhook server. Github, Gitlab, Stripe, Resend and the autograde callback deliver to Trigger.dev hosted webhook endpoints (`src/workflows/webhooks.ts`). Trigger.dev checks each delivery against the secret stored on its endpoint, answers the provider 200, then starts the endpoint's task, which calls a handler in `src/webhooks/`.
+  - There is no webhook server. Github, Gitlab, Stripe and Resend deliver to Trigger.dev hosted webhook endpoints (`src/workflows/webhooks.ts`). Autograding results are not one of them: a student repo's CI posts to the web app (`POST /api/autograde`). Trigger.dev checks each delivery against the secret stored on its endpoint, answers the provider 200, then starts the endpoint's task, which calls a handler in `src/webhooks/`.
   - The provider never sees a handler fail and never redelivers: a failed run is retried by Trigger.dev and can be replayed from the environment's Webhooks page, so handlers stay safe to repeat.
   - Every run is billed: a handler first decides from the database whether the event is ours, and a miss starts no other task.
   - A push to the content repo of a classroom with `collab_enabled` (or one that still has `collab_docs` rows) that changes a page or deck the checkpoint worker did not write triggers `collab-external`, so collab merges the outside change instead of overwriting it at the next checkpoint (`src/webhooks/collabExternal.ts`).

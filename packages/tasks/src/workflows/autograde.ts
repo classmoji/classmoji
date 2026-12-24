@@ -13,6 +13,14 @@ import {
   type GitProvider,
   type WorkflowTestInput,
 } from '@classmoji/services';
+import {
+  isAutogradeResults,
+  isCommitSha,
+  runNumber,
+  AUTOGRADE_MAX_NAME_LENGTH,
+  AUTOGRADE_MAX_REPORTS_PER_WINDOW,
+  AUTOGRADE_REPORT_WINDOW_MS,
+} from '@classmoji/services/autograde-report';
 
 const WORKFLOW_PATH = '.github/workflows/classroom.yml';
 /** GitLab runs CI from the project's root `.gitlab-ci.yml`. */
@@ -342,8 +350,9 @@ interface IngestPayload {
 // ({ version, status: 'pass'|'fail'|'error', tests: [...] }). Decode it for the
 // real verdict — the step's `outcome` is always 'success' because the graders
 // catch failures internally and exit 0.
-function graderPassed(resultBase64?: string): boolean {
-  if (!resultBase64) return false;
+function graderPassed(resultBase64?: unknown): boolean {
+  // Buffer.from allocates from an object that has a `length`: strings only.
+  if (typeof resultBase64 !== 'string' || !resultBase64) return false;
   try {
     const parsed = JSON.parse(Buffer.from(resultBase64, 'base64').toString('utf8'));
     const status = parsed?.status ?? parsed?.tests?.[0]?.status;
@@ -419,10 +428,6 @@ export const reprovisionAllAutogradingTask = task({
   },
 });
 
-/** Reports recorded per repo per window; the rest are dropped. */
-const REPORT_WINDOW_MS = 60_000;
-const MAX_REPORTS_PER_WINDOW = 20;
-
 export const ingestAutogradeResultTask = task({
   id: INGEST_TASK_ID,
   // Github Actions reports each result once; a database blip used to drop it.
@@ -461,6 +466,20 @@ export const ingestAutogradeResultTask = task({
     if (!repo || !sha || !results) {
       return { ok: false, reason: 'missing_fields' };
     }
+    // Written by the student's CI (and reachable without the web app's
+    // checks, by a workflow that posts here directly): keep only the shape a
+    // workflow sends. The run id ends up in a link and all three in an index.
+    const runId = runNumber(run_id);
+    const runAttempt = runNumber(run_attempt);
+    if (
+      !isCommitSha(sha) ||
+      runId === undefined ||
+      runAttempt === undefined ||
+      !isAutogradeResults(results)
+    ) {
+      logger.warn('autograde ingest: malformed report', { classroomSlug, repo });
+      return { ok: false, reason: 'malformed_report' };
+    }
 
     const repoName = repo.split('/').pop();
     const gitRepo = await getPrisma().gitRepo.findFirst({
@@ -474,8 +493,6 @@ export const ingestAutogradeResultTask = task({
 
     // The workflow retries its post when the answer is lost, so the same
     // attempt of a run can report twice: the second is a repeat.
-    const runId = run_id == null ? null : String(run_id);
-    const runAttempt = run_attempt == null || run_attempt === '' ? null : String(run_attempt);
     if (runId && runAttempt) {
       const repeat = await getPrisma().autogradingResult.findFirst({
         where: { git_repo_id: gitRepo.id, commit_sha: sha, run_id: runId, run_attempt: runAttempt },
@@ -490,10 +507,10 @@ export const ingestAutogradeResultTask = task({
     const recent = await getPrisma().autogradingResult.count({
       where: {
         git_repo_id: gitRepo.id,
-        reported_at: { gt: new Date(Date.now() - REPORT_WINDOW_MS) },
+        reported_at: { gt: new Date(Date.now() - AUTOGRADE_REPORT_WINDOW_MS) },
       },
     });
-    if (recent >= MAX_REPORTS_PER_WINDOW) {
+    if (recent >= AUTOGRADE_MAX_REPORTS_PER_WINDOW) {
       logger.warn('autograde ingest: over the report budget', { repo, classroomSlug });
       return { ok: false, reason: 'rate_limited' };
     }
@@ -506,7 +523,13 @@ export const ingestAutogradeResultTask = task({
     for (const [id, entry] of entries) {
       const passed = graderPassed(entry?.result);
       if (passed) passedTests += 1;
-      details[id] = { name: entry?.name, outcome: passed ? 'success' : 'failure' };
+      details[id] = {
+        name:
+          typeof entry?.name === 'string'
+            ? entry.name.slice(0, AUTOGRADE_MAX_NAME_LENGTH)
+            : undefined,
+        outcome: passed ? 'success' : 'failure',
+      };
     }
     const totalTests = entries.length;
     const conclusion = totalTests > 0 && passedTests === totalTests ? 'success' : 'failure';

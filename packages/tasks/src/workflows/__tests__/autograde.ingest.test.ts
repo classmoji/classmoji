@@ -56,7 +56,7 @@ const pass = Buffer.from('{"status":"pass"}').toString('base64');
 const payload = (repo: string, token: string, extra: Record<string, unknown> = {}) => ({
   classroomSlug: 'c1',
   repo,
-  sha: 'abc',
+  sha: 'abc1234',
   token,
   results: { t: { name: 't', result: pass } },
   ...extra,
@@ -132,12 +132,12 @@ describe('ingest_autograde_result: a report posted twice', () => {
 
     expect(out).toEqual({ ok: true, totalTests: 1, passedTests: 1 });
     expect(mocks.resultFindFirst).toHaveBeenCalledExactlyOnceWith({
-      where: { git_repo_id: 'repo-1', commit_sha: 'abc', run_id: '900', run_attempt: '1' },
+      where: { git_repo_id: 'repo-1', commit_sha: 'abc1234', run_id: '900', run_attempt: '1' },
       select: { id: true },
     });
     expect(mocks.recordResult).toHaveBeenCalledExactlyOnceWith({
       gitRepoId: 'repo-1',
-      commitSha: 'abc',
+      commitSha: 'abc1234',
       runId: '900',
       runAttempt: '1',
       conclusion: 'success',
@@ -216,7 +216,7 @@ describe('ingest_autograde_result: a report posted twice', () => {
     expect(mocks.resultFindFirst).toHaveBeenCalledExactlyOnceWith({
       where: {
         git_repo_id: 'repo-1',
-        commit_sha: 'abc',
+        commit_sha: 'abc1234',
         run_id: '1234567890123',
         run_attempt: '2',
       },
@@ -298,5 +298,31 @@ describe("ingest_autograde_result: a repo's report budget", () => {
     expect(mocks.resultFindFirst).not.toHaveBeenCalled();
     expect(mocks.resultCount).not.toHaveBeenCalled();
     expect(mocks.recordResult).not.toHaveBeenCalled();
+  });
+});
+
+describe("ingest_autograde_result: a report that is not shaped like a workflow's", () => {
+  it.each([
+    ['a sha that is not a commit id', { sha: '../../settings' }],
+    ['a sha longer than any commit id', { sha: 'a'.repeat(65) }],
+    ['a run_id that is not a number', { run_id: '1/../../x' }],
+    ['a run_attempt that is not a number', { run_id: '900', run_attempt: 'again' }],
+    ['a run_id that is an object', { run_id: { length: 1e9 } }],
+    ['results as an array', { results: [] }],
+    ['a result that is not a string', { results: { t: { name: 't', result: { length: 1e9 } } } }],
+    ['a name that is not a string', { results: { t: { name: { a: 1 }, result: pass } } }],
+    [
+      'more results than any assignment has',
+      { results: Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`t${i}`, {}])) },
+    ],
+  ])('refuses %s, and writes nothing', async (_label, extra) => {
+    expect(await run(own(extra))).toEqual({ ok: false, reason: 'malformed_report' });
+    expect(mocks.recordResult).not.toHaveBeenCalled();
+  });
+
+  it('stores a long grader name cut to 200 characters', async () => {
+    await run(own({ results: { t: { name: 'n'.repeat(5000), result: pass } } }));
+    const stored = mocks.recordResult.mock.calls[0][0].details.t.name as string;
+    expect(stored).toHaveLength(200);
   });
 });

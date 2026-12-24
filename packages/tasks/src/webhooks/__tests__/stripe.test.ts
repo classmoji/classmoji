@@ -502,7 +502,8 @@ describe('handleStripeEvent', () => {
       userFindBy.mockResolvedValue({ id: 'user-1' });
       const res = await deliver();
 
-      expect(res).toBe('processed');
+      // `refused`: the router task fails the run on it, so a person sees it.
+      expect(res).toBe('refused');
       expect(subCreate).not.toHaveBeenCalled();
       expect(subUpdate).not.toHaveBeenCalled();
       expect(loggerError).toHaveBeenCalledTimes(1);
@@ -1032,7 +1033,7 @@ describe('handleStripeEvent error reports', () => {
     vi.restoreAllMocks();
   });
 
-  it('reports a price mismatch as an error, the event still processed', async () => {
+  it('reports a price mismatch as an error and returns refused, the event marked processed', async () => {
     stripeEvent({
       id: 'evt_mismatch',
       type: 'customer.subscription.created',
@@ -1044,7 +1045,7 @@ describe('handleStripeEvent error reports', () => {
 
     const res = await deliver();
 
-    expect(res).toBe('processed');
+    expect(res).toBe('refused');
     expect(captured).toHaveLength(1);
     expect(captured[0].context).toEqual({
       surface: 'stripe.price_mismatch',

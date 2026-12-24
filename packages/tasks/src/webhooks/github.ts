@@ -287,7 +287,8 @@ async function handlePush(data: PushEventPayload, receivedAt: Date): Promise<voi
   // for one with leftover collab_docs rows (notify checks). Started first and
   // awaited at the end: it never throws, so it can't break the sync, and the
   // run must not finish while it is still working.
-  let collabNotice: Promise<void> = Promise.resolve();
+  let collabNotice: Promise<boolean> = Promise.resolve(true);
+  let told = true;
   if (!data.deleted && data.after) {
     collabNotice = notifyCollabOfPush(
       {
@@ -323,8 +324,12 @@ async function handlePush(data: PushEventPayload, receivedAt: Date): Promise<voi
       { concurrencyKey: classroom.id }
     );
   } finally {
-    await collabNotice;
+    told = await collabNotice;
   }
+  // A live doc that was not told never merges this push, and its next
+  // checkpoint overwrites it. Fail the run: the retry handles the push again
+  // (everything above is safe to repeat).
+  if (!told) throw new Error('A live document could not be told about this push');
 }
 
 /**

@@ -599,10 +599,10 @@ describe('the handler waits for the notification', () => {
     expect(notified()).toEqual(['deck/deck-lecture-1', 'page/page-intro']);
   });
 
-  it('a trigger that fails does not reject the handler', async () => {
+  it('a trigger that fails rejects the handler after the sync, so the run is retried', async () => {
     tasksTrigger.mockRejectedValue(new Error('trigger.dev down'));
 
-    await expect(post(edit())).resolves.toBeUndefined();
+    await expect(post(edit())).rejects.toThrow('could not be told');
 
     expect(tasksTrigger).toHaveBeenCalledTimes(1);
     expect(contentAssetsSync).toHaveBeenCalledTimes(1);
@@ -612,10 +612,10 @@ describe('the handler waits for the notification', () => {
     );
   });
 
-  it('an idempotency key that cannot be made does not reject the handler, and triggers nothing', async () => {
+  it('an idempotency key that cannot be made rejects the handler after the sync, and triggers nothing', async () => {
     createIdempotencyKey.mockRejectedValue(new Error('no key'));
 
-    await expect(post(edit())).resolves.toBeUndefined();
+    await expect(post(edit())).rejects.toThrow('could not be told');
 
     expect(tasksTrigger).not.toHaveBeenCalled();
     expect(contentAssetsSync).toHaveBeenCalledTimes(1);
@@ -625,10 +625,10 @@ describe('the handler waits for the notification', () => {
     );
   });
 
-  it('a database failure in the collab lookup does not reject the handler', async () => {
+  it('a database failure in the collab lookup rejects the handler after the sync', async () => {
     collabDocFindMany.mockRejectedValue(new Error('db down'));
 
-    await expect(post(edit())).resolves.toBeUndefined();
+    await expect(post(edit())).rejects.toThrow('could not be told');
 
     expect(contentAssetsSync).toHaveBeenCalledTimes(1);
     expect(logError).toHaveBeenCalledWith(
@@ -668,7 +668,9 @@ describe('failures never stop the asset sync', () => {
   it('a trigger failure is logged per doc', async () => {
     tasksTrigger.mockRejectedValue(new Error('trigger.dev down'));
 
-    await post(pushBody([{ message: 'edit', modified: ['pages/intro/content.json'] }]));
+    await expect(
+      post(pushBody([{ message: 'edit', modified: ['pages/intro/content.json'] }]))
+    ).rejects.toThrow('could not be told');
     expect(contentAssetsSync).toHaveBeenCalledTimes(1);
     await vi.waitFor(() =>
       expect(logError).toHaveBeenCalledWith(
@@ -681,7 +683,9 @@ describe('failures never stop the asset sync', () => {
   it('a database failure in the collab lookup is logged', async () => {
     collabDocFindMany.mockRejectedValue(new Error('db down'));
 
-    await post(pushBody([{ message: 'edit', modified: ['pages/intro/content.json'] }]));
+    await expect(
+      post(pushBody([{ message: 'edit', modified: ['pages/intro/content.json'] }]))
+    ).rejects.toThrow('could not be told');
     expect(contentAssetsSync).toHaveBeenCalledTimes(1);
     await vi.waitFor(() =>
       expect(logError).toHaveBeenCalledWith(

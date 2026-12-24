@@ -1,4 +1,4 @@
-import { logger, webhook, webhooks } from '@trigger.dev/sdk';
+import { AbortTaskRunError, logger, webhook, webhooks } from '@trigger.dev/sdk';
 import type Stripe from 'stripe';
 import { handleGithubEvent } from '../webhooks/github.ts';
 import { handleGitlabEvent } from '../webhooks/gitlab.ts';
@@ -177,6 +177,14 @@ export const stripeWebhook = webhook({
   onEvent: async ({ event }) => {
     const outcome = await handleStripeEvent(event as Stripe.Event);
     logger.info('Stripe event handled', { id: event.id, type: event.type, outcome });
+    // Someone paid for a price that is not in STRIPE_PRO_PRICE_ID and got no
+    // tier. The event is finished (a retry would answer the same), so fail the
+    // run without retrying: a failed run is what alerts a person here.
+    if (outcome === 'refused') {
+      throw new AbortTaskRunError(
+        `Stripe event ${event.id}: the subscription's price is not a Pro price; no tier granted`
+      );
+    }
   },
 });
 
