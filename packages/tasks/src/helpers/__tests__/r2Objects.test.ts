@@ -337,4 +337,31 @@ describe('mediaStore', () => {
       }
     }
   });
+
+  it('uses MEDIA_R2_ENDPOINT, path style, when it is set', async () => {
+    const { mediaStore } = await import('../r2Objects.ts');
+    const keys = [
+      'MEDIA_R2_ACCOUNT_ID',
+      'MEDIA_R2_ACCESS_KEY_ID',
+      'MEDIA_R2_SECRET_ACCESS_KEY',
+      'MEDIA_R2_BUCKET',
+      'MEDIA_R2_ENDPOINT',
+    ];
+    Object.assign(process.env, {
+      MEDIA_R2_ACCOUNT_ID: 'acct',
+      MEDIA_R2_ACCESS_KEY_ID: 'id',
+      MEDIA_R2_SECRET_ACCESS_KEY: 'secret',
+      MEDIA_R2_BUCKET: 'bucket',
+      MEDIA_R2_ENDPOINT: 'http://localhost:9100',
+    });
+    try {
+      const client = mediaStore()!.client;
+      const endpoint = await client.config.endpoint!();
+      expect(endpoint.hostname).toBe('localhost');
+      expect(endpoint.port).toBe(9100);
+      expect(client.config.forcePathStyle).toBe(true);
+    } finally {
+      for (const k of keys) delete process.env[k];
+    }
+  });
 });

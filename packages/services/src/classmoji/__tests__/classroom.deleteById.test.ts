@@ -22,6 +22,13 @@ const transaction = vi.fn();
 vi.mock('../../media/index.ts', () => ({
   purgeClassroomMedia: (...a: unknown[]) => purgeClassroomMedia(...a),
 }));
+const purgeStoredFiles = vi.fn(async () => {
+  order.push('purge-stored');
+  return { deleted: 0 };
+});
+vi.mock('../../media/purgeStoredFiles.ts', () => ({
+  purgeStoredFiles: (...a: unknown[]) => purgeStoredFiles(...(a as [])),
+}));
 vi.mock('@classmoji/database', () => ({
   default: () => ({
     classroom: {
@@ -79,7 +86,15 @@ describe('classroom deleteById', () => {
   it('purges the media prefix before the row cascade', async () => {
     await deleteById(CLASSROOM_ID, BY);
     expect(purgeClassroomMedia).toHaveBeenCalledWith(CLASSROOM_ID);
-    expect(order).toEqual(['purge', 'count', 'delete', 'record']);
+    // Its hand-in files too, before the rows go.
+    expect(purgeStoredFiles).toHaveBeenCalledWith(CLASSROOM_ID);
+    expect(order).toEqual(['purge', 'purge-stored', 'count', 'delete', 'record']);
+  });
+
+  it('keeps the classroom when the stored file purge fails', async () => {
+    purgeStoredFiles.mockRejectedValueOnce(new Error('bucket listing failed'));
+    await expect(deleteById(CLASSROOM_ID, BY)).rejects.toThrow('bucket listing failed');
+    expect(classroomDelete).not.toHaveBeenCalled();
   });
 
   it('records the deletion once, with it in one transaction, with counts taken before it', async () => {

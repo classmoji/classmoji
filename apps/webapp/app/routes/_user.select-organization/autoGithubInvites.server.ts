@@ -30,6 +30,9 @@ export async function autoSendGithubInvites(
         has_accepted_invite: false,
         // Students wait for the class to open; staff finish joining before it does.
         OR: [{ role: { not: 'STUDENT' } }, { classroom: { status: 'ACTIVE' } }],
+        // A student of a class whose students need no git account is never
+        // invited to its organization.
+        NOT: { role: 'STUDENT', classroom: { students_use_git: false } },
         classroom: {
           is_archived: false,
           is_example: false,

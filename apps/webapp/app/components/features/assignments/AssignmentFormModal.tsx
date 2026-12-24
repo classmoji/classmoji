@@ -18,6 +18,13 @@ import {
   type FeedbackPlace,
 } from '@classmoji/utils';
 import useStore from '~/store';
+import {
+  HANDIN_FILE_MAX_BYTES,
+  HANDIN_MAX_FILES,
+  HANDIN_SUBMISSION_MAX_BYTES,
+  studentsWithoutGit,
+} from '@classmoji/utils';
+import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 
 import { type AssignmentRowData } from './AssignmentsTable';
 import { groupTemplateOptions, type TemplateRepository } from '~/utils/templateSearch';
@@ -26,7 +33,8 @@ import { groupTemplateOptions, type TemplateRepository } from '~/utils/templateS
  * The kinds this modal creates and edits. Not QUIZ: a quiz and its assignment
  * are made and edited together in the quiz form.
  */
-export type AssignmentKind = 'REPO' | 'FORM';
+/** SUBMISSION: a hand-in, text and/or files handed in to Classmoji (no target). */
+export type AssignmentKind = 'REPO' | 'FORM' | 'SUBMISSION';
 export type SubmissionMode = 'ISSUE' | 'REPO';
 
 export interface AssignmentFormModalProps {
@@ -225,6 +233,7 @@ const AssignmentFormModal = ({
   const classroomTokensPerHour = useStore(
     state => state.classroom?.settings?.default_tokens_per_hour ?? 0
   );
+  const noRepos = useStore(state => studentsWithoutGit(state.classroom));
   const [kind, setKind] = useState<AssignmentKind>('REPO');
   const [mode, setMode] = useState<SubmissionMode>('REPO');
   // Where feedback goes (REPO only). Null while editing an assignment whose
@@ -283,6 +292,53 @@ const AssignmentFormModal = ({
     );
   };
 
+  // The team tag picker, shared by a team repository and a team file upload.
+  const teamTagSelect = (
+    <Select
+      showSearch={{ optionFilterProp: 'label' }}
+      placeholder="Choose a team tag…"
+      options={allTags.map(t => ({ value: t.id, label: t.name }))}
+      notFoundContent={
+        <span className="text-sm text-ink-3">No team tags yet — type one below.</span>
+      }
+      // Tags are made here rather than in settings: the moment
+      // you need one is the moment you are asked for it.
+      popupRender={menu => (
+        <>
+          {menu}
+          <div className="flex items-center gap-2 border-t border-line px-2 py-2">
+            <Input
+              size="small"
+              value={newTagName}
+              placeholder="New tag name"
+              aria-label="New team tag name"
+              disabled={creatingTag}
+              onChange={e => setNewTagName(e.target.value)}
+              onKeyDown={e => {
+                // Enter makes the tag rather than submitting the
+                // assignment; Escape leaves the field alone.
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  createTag();
+                }
+              }}
+            />
+            <Button
+              size="small"
+              type="primary"
+              loading={creatingTag}
+              disabled={!newTagName.trim()}
+              onClick={createTag}
+            >
+              Add
+            </Button>
+          </div>
+        </>
+      )}
+    />
+  );
+
   const isRepoCreate = kind === 'REPO' && !isEdit;
   // Each copy's name, shown under the field it is built from: the title in
   // push mode, the repository name in issue mode. Never near the template,
@@ -301,7 +357,16 @@ const AssignmentFormModal = ({
   // Sections in order. A new REPO assignment: who submits, what counts as
   // submitting, where the code lives, grading, where feedback goes, content.
   // Editing one drops "who submits"; a form has its source, grading, content.
-  const gradingStep = isRepoCreate ? 4 : kind === 'REPO' ? 3 : 2;
+  // A hand-in has no source to pick: grading comes first.
+  const gradingStep = isRepoCreate
+    ? 4
+    : kind === 'REPO'
+      ? 3
+      : kind === 'SUBMISSION'
+        ? isEdit
+          ? 1
+          : 2
+        : 2;
   // Opened from a module card, so the module is already settled: it rides in
   // the header as context instead of taking a field.
   const knownModule = moduleId ? modules.find(m => m.id === moduleId) : undefined;
@@ -329,7 +394,9 @@ const AssignmentFormModal = ({
   // Reset the form each time the modal opens for a different target.
   useEffect(() => {
     if (!open) return;
-    const nextKind = (assignment?.type as AssignmentKind) ?? presetKind ?? 'REPO';
+    // No repositories where students need no git account: a new assignment is a hand-in.
+    const nextKind =
+      (assignment?.type as AssignmentKind) ?? presetKind ?? (noRepos ? 'SUBMISSION' : 'REPO');
     setKind(nextKind);
     // New assignments default to "a push is the submission"; existing ones
     // keep whatever they were created with.
@@ -375,7 +442,7 @@ const AssignmentFormModal = ({
       // assignment.service's pinInstructionsPage. At most one.
       instructions_page_id: assignment?.pages?.find(l => l.order < 0)?.page.id,
     });
-  }, [open, assignment, moduleId, form, presetKind, presetRepositoryId]);
+  }, [open, assignment, moduleId, form, presetKind, presetRepositoryId, noRepos]);
 
   // Seed the repository name from the title while it is untouched, so the
   // common case needs no typing but the two can still diverge.
@@ -454,6 +521,7 @@ const AssignmentFormModal = ({
       </>
     ),
     FORM: 'No forms to bind. Create one in the forms app first.',
+    SUBMISSION: null,
   }[kind];
 
   const submit = async () => {
@@ -506,6 +574,8 @@ const AssignmentFormModal = ({
       }
       payload.quiz_id = null;
       payload.form_id = kind === 'FORM' ? values.target_id : null;
+      // A team file upload: the tag's teams submit together.
+      payload.team_tag_id = kind === 'SUBMISSION' && values.is_team ? values.tag_id : null;
     }
     fetcher.submit(JSON.stringify(payload), {
       method: 'post',
@@ -615,51 +685,7 @@ const AssignmentFormModal = ({
                     ]}
                     extra={`Every team carrying this tag gets one ${terms.repo}.`}
                   >
-                    <Select
-                      showSearch={{ optionFilterProp: 'label' }}
-                      placeholder="Choose a team tag…"
-                      options={allTags.map(t => ({ value: t.id, label: t.name }))}
-                      notFoundContent={
-                        <span className="text-sm text-ink-3">
-                          No team tags yet — type one below.
-                        </span>
-                      }
-                      // Tags are made here rather than in settings: the moment
-                      // you need one is the moment you are asked for it.
-                      popupRender={menu => (
-                        <>
-                          {menu}
-                          <div className="flex items-center gap-2 border-t border-line px-2 py-2">
-                            <Input
-                              size="small"
-                              value={newTagName}
-                              placeholder="New tag name"
-                              aria-label="New team tag name"
-                              disabled={creatingTag}
-                              onChange={e => setNewTagName(e.target.value)}
-                              onKeyDown={e => {
-                                // Enter makes the tag rather than submitting the
-                                // assignment; Escape leaves the field alone.
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  createTag();
-                                }
-                              }}
-                            />
-                            <Button
-                              size="small"
-                              type="primary"
-                              loading={creatingTag}
-                              disabled={!newTagName.trim()}
-                              onClick={createTag}
-                            >
-                              Add
-                            </Button>
-                          </div>
-                        </>
-                      )}
-                    />
+                    {teamTagSelect}
                   </Form.Item>
                 )}
               </div>
@@ -671,6 +697,40 @@ const AssignmentFormModal = ({
               </div>
             )}
           </>
+        )}
+
+        {kind === 'SUBMISSION' && !isEdit && (
+          <>
+            <Section n={1} title="Who submits" className="mt-5" />
+            <Form.Item name="is_team" className="mb-5">
+              <WhoSubmits
+                repoWord="submission"
+                onChange={next => {
+                  form.setFieldValue('is_team', next);
+                  if (!next) form.setFieldValue('tag_id', undefined);
+                }}
+              />
+            </Form.Item>
+            {isTeam && (
+              <Form.Item
+                name="tag_id"
+                label="Team tag"
+                className="mb-8"
+                rules={[{ required: true, message: 'Pick the tag whose teams submit together' }]}
+                extra="Each team with this tag submits once, and its members share the grade. This can't be changed later."
+              >
+                {teamTagSelect}
+              </Form.Item>
+            )}
+          </>
+        )}
+
+        {kind === 'SUBMISSION' && isEdit && assignment?.team_tag_id && (
+          <p className="mt-4 mb-2 text-sm text-ink-3">
+            Team assignment: the teams tagged “
+            {allTags.find(t => t.id === assignment.team_tag_id)?.name ?? 'a deleted tag'}” submit
+            together.
+          </p>
         )}
 
         {kind === 'REPO' && (
@@ -711,11 +771,13 @@ const AssignmentFormModal = ({
           </Form.Item>
         )}
 
-        <Section
-          n={kind === 'REPO' ? (isEdit ? 2 : 3) : 1}
-          title={kind === 'REPO' ? 'Where the code lives' : 'Source'}
-          className="mt-2"
-        />
+        {kind !== 'SUBMISSION' && (
+          <Section
+            n={kind === 'REPO' ? (isEdit ? 2 : 3) : 1}
+            title={kind === 'REPO' ? 'Where the code lives' : 'Source'}
+            className="mt-2"
+          />
+        )}
 
         {kind === 'REPO' && !isEdit && (
           <Form.Item name="repo_source" label="Where it comes from">
@@ -801,7 +863,7 @@ const AssignmentFormModal = ({
               />
             </Form.Item>
           </>
-        ) : (
+        ) : kind === 'SUBMISSION' ? null : (
           <Form.Item
             name="target_id"
             label={{ REPO: 'Repository', FORM: 'Form' }[kind]}
@@ -885,6 +947,16 @@ const AssignmentFormModal = ({
             }
           >
             <Input.TextArea rows={4} />
+          </Form.Item>
+        )}
+
+        {kind === 'SUBMISSION' && (
+          <Form.Item
+            name="description"
+            label="Instructions"
+            extra={`Shown to students once the assignment opens. They upload up to ${HANDIN_MAX_FILES} files (${formatBytes(HANDIN_FILE_MAX_BYTES)} each, ${formatBytes(HANDIN_SUBMISSION_MAX_BYTES)} in all; a zip for a project), with optional notes, and may submit again until it is graded. Work submitted after the deadline is marked late.`}
+          >
+            <Input.TextArea rows={5} />
           </Form.Item>
         )}
 

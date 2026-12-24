@@ -2,12 +2,13 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useFetcher, useNavigate } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
 import { Button, Input, Modal, Form, Radio, Select } from 'antd';
-import type { ButtonProps } from 'antd';
 
 import { useGlobalFetcher, useDisclosure } from '~/hooks';
 import { ClassmojiService, TeamServiceError, teamServiceErrorText } from '@classmoji/services';
 import { ActionTypes } from '~/constants';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
@@ -29,6 +30,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 const AdminNewTeam = ({ loaderData }: Route.ComponentProps) => {
   const { tags } = loaderData;
   const web = useGitWeb();
+  // Where students need no git account, a team is a Classmoji row only.
+  const localOnly = useStore(state => studentsWithoutGit(state.classroom));
 
   const { fetcher, notify } = useGlobalFetcher();
   const navigate = useNavigate();
@@ -127,7 +130,6 @@ const AdminNewTeam = ({ loaderData }: Route.ComponentProps) => {
         open={visible}
         title="Create new team"
         okText="Create"
-        okButtonProps={{ 'data-tour': 'teams-new-submit' } as unknown as ButtonProps}
         onOk={createTeam}
         onCancel={() => {
           close();
@@ -213,14 +215,14 @@ const AdminNewTeam = ({ loaderData }: Route.ComponentProps) => {
             <p className="font-medium pb-2">Team visibility</p>
 
             <Radio.Group
-              data-tour="teams-new-visibility"
               value={visibility}
               onChange={e => setVisibility(e.target.value)}
               className="flex flex-col gap-2"
             >
               <Radio value="secret">Secret - can only be seen by its members.</Radio>
               <Radio value="closed">
-                Visible - can be seen by every member of this {web.terms.org}.
+                Visible - can be seen by every member of this{' '}
+                {localOnly ? 'classroom' : web.terms.org}.
               </Radio>
             </Radio.Group>
           </div>

@@ -29,12 +29,12 @@ const TeamThumbnailView = ({ team, onClick }: TeamThumbnailViewProps) => {
   const more = members.length - SHOWN_MEMBERS;
   return (
     <div
-      className={`flex gap-3 min-w-0 max-w-[18rem] ${onClick ? 'cursor-pointer' : ''}`}
+      className={`flex items-center gap-3 min-w-0 max-w-[18rem] ${onClick ? 'cursor-pointer' : ''}`}
       {...(onClick && { ...rowClickProps(onClick), 'data-testid': 'team-thumbnail-view' })}
     >
       {src && failedSrc !== src ? (
         <img
-          className="w-[37px] h-[37px] rounded-full shrink-0"
+          className="w-10 h-10 rounded-full shrink-0"
           src={src}
           alt=""
           onError={() => setFailedSrc(src)}
@@ -42,20 +42,22 @@ const TeamThumbnailView = ({ team, onClick }: TeamThumbnailViewProps) => {
       ) : (
         <div
           aria-hidden
-          className="w-[37px] h-[37px] rounded-full shrink-0 flex items-center justify-center bg-chip-neutral-bg text-chip-neutral-ink ring-1 ring-chip-neutral-border text-sm font-semibold"
+          className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center bg-chip-neutral-bg text-chip-neutral-ink ring-1 ring-chip-neutral-border text-sm font-semibold"
         >
           {name.trim().charAt(0).toUpperCase()}
         </div>
       )}
 
-      <div className="min-w-0">
-        <div className="text-sm font-bold">{_.capitalize(name)}</div>
+      {/* The same two lines, at the same sizes, as UserThumbnailView: the two
+          share a column in the submissions tables. */}
+      <div className="flex flex-col gap-[2px] min-w-0">
+        <div className="text-xs font-bold text-ink-0">{_.capitalize(name)}</div>
         {memberships ? (
           <div className="text-xs text-ink-3 truncate" title={members.join(', ')}>
             {members.length ? (more > 0 ? `${shown} +${more} more` : shown) : 'No members'}
           </div>
         ) : (
-          <div className="text-sm">@{name}</div>
+          <div className="text-xs text-ink-3">@{name}</div>
         )}
       </div>
     </div>

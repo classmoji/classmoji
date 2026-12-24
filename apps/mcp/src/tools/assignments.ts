@@ -131,13 +131,14 @@ import {
   openAssignmentInExistingRepos,
   type OpenAssignmentSkipReason,
 } from '@classmoji/tasks/assignment-release';
+import getPrisma from '@classmoji/database';
 import type { Prisma } from '@classmoji/database/client';
 import { z } from 'zod';
 import { isoDateTime, uuidString } from '@classmoji/utils/zod-formats';
 import { reportError } from '@classmoji/utils/error-report';
 import { ToolError } from '../mcp/errors.ts';
 import { linksFor } from '../links.ts';
-import type { ToolDefinition } from '../mcp/registry.ts';
+import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import {
   assertRowInClassroom,
   holdsRole,
@@ -521,10 +522,7 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     }
     // Only a repo assignment has an instructions page (student.$class.assignments_.$id is REPO only).
     if (assignment.type !== 'REPO' && args.instructions_page_id !== undefined) {
-      throw new ToolError(
-        'invalid_params',
-        'instructions_page_id is for repo assignments only'
-      );
+      throw new ToolError('invalid_params', 'instructions_page_id is for repo assignments only');
     }
 
     // Per-field tier: OWNER-only fields for this type need an OWNER membership
@@ -608,7 +606,10 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
           args.instructions_page_id
         );
       } catch (error) {
-        throw new ToolError('invalid_params', error instanceof Error ? error.message : String(error));
+        throw new ToolError(
+          'invalid_params',
+          error instanceof Error ? error.message : String(error)
+        );
       }
       await writeAudit(ctx, {
         resource_type: 'ASSIGNMENT',
@@ -803,10 +804,88 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
   },
 };
 
+/**
+ * assignment_create, type SUBMISSION: a file upload assignment. No repository,
+ * submission mode or feedback place; the service checks the module and the
+ * team set against the classroom (`createInClassroom`).
+ */
+async function createFileUploadAssignment(args: AssignmentCreateArgs, ctx: ToolContext) {
+  for (const field of ['repository_id', 'submission_mode', 'feedback_place'] as const) {
+    if (args[field] !== undefined) {
+      throw new ToolError(
+        'invalid_params',
+        `${field} is for a REPO assignment: a file upload assignment (type SUBMISSION) takes none.`
+      );
+    }
+  }
+  // S1: the module is of this classroom, or the uniform not_found (recorded).
+  const classroom = requireClassroomCtx(ctx);
+  const module = await ClassmojiService.module.findById(args.module_id);
+  assertRowInClassroom(module, module?.classroom_id, ctx, 'Module');
+
+  let created;
+  try {
+    created = await ClassmojiService.assignment.createInClassroom(classroom.classroomId, {
+      module_id: module.id,
+      type: 'SUBMISSION',
+      ...(args.team_tag_id !== undefined ? { team_tag_id: args.team_tag_id } : {}),
+      title: args.title,
+      ...(args.weight !== undefined ? { weight: args.weight } : {}),
+      ...(args.is_extra_credit !== undefined ? { is_extra_credit: args.is_extra_credit } : {}),
+      ...(args.description !== undefined ? { description: args.description } : {}),
+      ...(args.student_deadline !== undefined
+        ? { student_deadline: new Date(args.student_deadline) }
+        : {}),
+      ...(args.grader_deadline !== undefined
+        ? { grader_deadline: new Date(args.grader_deadline) }
+        : {}),
+      ...(args.tokens_per_hour !== undefined ? { tokens_per_hour: args.tokens_per_hour } : {}),
+      ...(args.release_at !== undefined ? { release_at: new Date(args.release_at) } : {}),
+      ...(args.is_published !== undefined ? { is_published: args.is_published } : {}),
+    });
+  } catch (error) {
+    if (error instanceof ClassmojiService.assignment.TeamAssignmentError) {
+      // A tag of another classroom answers as a missing one.
+      throw new ToolError('invalid_params', 'team_tag_id: team set not found (see list_tags).');
+    }
+    throw error;
+  }
+
+  await writeAudit(ctx, {
+    resource_type: 'ASSIGNMENT',
+    resource_id: created.id,
+    action: 'CREATE',
+    data: {
+      tool: 'assignment_create',
+      type: 'SUBMISSION',
+      title: args.title,
+      ...(created.team_tag_id ? { team_tag_id: created.team_tag_id } : {}),
+    },
+  });
+
+  return ok({
+    success: true,
+    assignment: {
+      id: created.id,
+      title: created.title,
+      url: linksFor(ctx).assignment({ id: created.id, type: created.type }),
+      module_id: created.module_id,
+      type: created.type,
+      team_tag_id: created.team_tag_id,
+      weight: created.weight,
+      is_extra_credit: created.is_extra_credit,
+      is_published: created.is_published,
+      student_deadline: created.student_deadline?.toISOString() ?? null,
+    },
+  });
+}
+
 interface AssignmentCreateArgs {
   classroom: string;
   module_id: string;
-  repository_id: string;
+  type?: 'REPO' | 'SUBMISSION';
+  repository_id?: string;
+  team_tag_id?: string;
   submission_mode?: 'ISSUE' | 'REPO';
   title: string;
   weight?: number;
@@ -825,8 +904,12 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
   annotations: { destructive: false, openWorld: true },
   title: 'Create an assignment',
   description:
-    'Creates a REPO assignment (due-dated, gradeable) in a module, submitting through an ' +
-    'existing repository (see list_repos). submission_mode REPO (default): the last push to the ' +
+    'Creates an assignment (due-dated, gradeable) in a module. type SUBMISSION is a file ' +
+    'upload assignment: students submit files and/or notes in Classmoji (no repository; ' +
+    'works in every classroom, also where students need no git account), each on their own ' +
+    'or, with team_tag_id (a team set, see list_tags; fixed at creation), one submission per ' +
+    'team; read and grade them with handins_list. type REPO (default) submits through an ' +
+    'existing repository (repository_id, see list_repos). submission_mode REPO (default): the last push to the ' +
     'student repo before the deadline is the submission, no issue is opened. ISSUE: Classmoji opens an issue (Github or Gitlab) in each ' +
     'student repo and closing it submits. Owner only. Created as a draft unless is_published ' +
     'is set. Created published (and released) in a published repo, it is added to the existing ' +
@@ -841,14 +924,31 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
   inputSchema: {
     classroom: z.string().describe("Classroom reference as 'org/slug'"),
     module_id: uuidString().describe('Module the assignment belongs to (see list_modules)'),
-    repository_id: uuidString().describe('Repository students submit through (see list_repos)'),
+    type: z
+      .enum(['REPO', 'SUBMISSION'])
+      .optional()
+      .describe(
+        'REPO (default): submitted through a repository. SUBMISSION: a file upload assignment, submitted in Classmoji'
+      ),
+    repository_id: uuidString()
+      .optional()
+      .describe('REPO only, required: the repository students submit through (see list_repos)'),
+    team_tag_id: uuidString()
+      .optional()
+      .describe(
+        'SUBMISSION only: the team set (tag id in list_tags) whose teams submit together. Left out: each student submits their own. Cannot be changed later'
+      ),
     submission_mode: z
       .enum(['ISSUE', 'REPO'])
       .optional()
       .describe(
         'REPO (default): a push submits. ISSUE: closing the assignment issue (Github or Gitlab) submits.'
       ),
-    title: z.string().min(1).max(200).describe('Assignment title (unique per repository)'),
+    title: z
+      .string()
+      .min(1)
+      .max(200)
+      .describe('Assignment title (a REPO one: unique per repository)'),
     // 0 is a real weight: an ungraded check-in.
     weight: z.number().nonnegative().max(10000).optional().describe('Grading weight (default 100)'),
     is_extra_credit: z
@@ -879,6 +979,20 @@ export const assignmentCreateTool: ToolDefinition<AssignmentCreateArgs> = {
       ),
   },
   handler: async (args, ctx) => {
+    if (args.type === 'SUBMISSION') return createFileUploadAssignment(args, ctx);
+    if (args.team_tag_id !== undefined) {
+      throw new ToolError(
+        'invalid_params',
+        'team_tag_id is for a file upload assignment (type SUBMISSION) only.'
+      );
+    }
+    if (!args.repository_id) {
+      throw new ToolError(
+        'invalid_params',
+        'repository_id is required for a REPO assignment (see list_repos); a file upload ' +
+          'assignment is type SUBMISSION.'
+      );
+    }
     const submissionMode = args.submission_mode ?? 'REPO';
     // The one rule, before anything is read or written: ISSUE needs issue
     // submission (this tool's own default is push). The service checks again.
@@ -1001,7 +1115,8 @@ export const assignmentDeleteTool: ToolDefinition<AssignmentDeleteArgs> = {
     'Permanently deletes an assignment. Owner only. THIS CANNOT BE UNDONE and cascades: it ' +
     'deletes every student/team submission for this assignment along with all their grades, ' +
     'feedback texts, grader assignments, regrade requests, token transactions, and analytics, plus its ' +
-    'page/slide/calendar links. For an ISSUE-mode assignment it does NOT remove the issues on Github/Gitlab ' +
+    'page/slide/calendar links. A file upload assignment goes with every submission handed in ' +
+    'on it (their files, grades, feedback and comment threads). For an ISSUE-mode assignment it does NOT remove the issues on Github/Gitlab ' +
     'already created in student repos (they are orphaned), and it does NOT reconcile student ' +
     'token balances. A quiz assignment is refused: it goes with its quiz (quiz_delete), or ' +
     'moves with quiz_update module_id.',
@@ -1027,9 +1142,23 @@ export const assignmentDeleteTool: ToolDefinition<AssignmentDeleteArgs> = {
           'another module (quiz_update module_id).'
       );
     }
-    const assignment = await loadAssignmentInClassroom(args.assignment_id, ctx);
-    // Blast-radius count for the audit trail (findById includes the submissions).
-    const submissionsDeleted = assignment.git_repo_assignments?.length ?? 0;
+    // A file upload assignment has no repository: it is resolved through its
+    // module. Every other type through its repository, as before.
+    const assignment =
+      record?.type === 'SUBMISSION'
+        ? await loadCourseworkAssignmentInClassroom(args.assignment_id, ctx)
+        : await loadAssignmentInClassroom(args.assignment_id, ctx);
+    // Blast-radius count for the audit trail (findById includes the repo
+    // submissions; a file upload assignment's hand-ins are counted).
+    const submissionsDeleted =
+      assignment.type === 'SUBMISSION'
+        ? await getPrisma().assignmentSubmission.count({
+            where: {
+              assignment_id: assignment.id,
+              classroom_id: requireClassroomCtx(ctx).classroomId,
+            },
+          })
+        : (assignment.git_repo_assignments?.length ?? 0);
 
     await ClassmojiService.assignment.deleteById(assignment.id);
 

@@ -299,12 +299,7 @@ const SettingsGeneral = () => {
 
         {/* Form Section */}
         <div>
-          <h4
-            data-onboarding="settings-general"
-            className="text-base font-semibold text-ink-0 mb-6"
-          >
-            Profile Information
-          </h4>
+          <h4 className="text-base font-semibold text-ink-0 mb-6">Profile Information</h4>
 
           {changedTo && (
             <Alert

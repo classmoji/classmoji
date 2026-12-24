@@ -57,7 +57,12 @@ export const create = async (payload: TeamCreatePayload) => {
 };
 
 export const deleteBySlug = async (classroomId: string, slug: string) => {
-  return getPrisma().team.delete({
+  // The team's hand-ins go with it (cascade): their files' objects are read
+  // first and deleted after, best effort, as an assignment delete does.
+  const { handInObjectKeysForTeam, deleteHandInObjects } =
+    await import('./assignmentSubmission.service.ts');
+  const keys = await handInObjectKeysForTeam(classroomId, slug);
+  const team = await getPrisma().team.delete({
     where: {
       classroom_id_slug: {
         slug: slug,
@@ -65,6 +70,8 @@ export const deleteBySlug = async (classroomId: string, slug: string) => {
       },
     },
   });
+  await deleteHandInObjects(keys);
+  return team;
 };
 
 export const findByClassroomId = async (classroomId: string) => {

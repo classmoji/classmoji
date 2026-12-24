@@ -5,7 +5,14 @@ import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import { IconLoader2, IconSend } from '@tabler/icons-react';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { namedAction } from '~/utils/namedAction.server';
-import { feedbackPlaceRefusal, openToStudents, titleToIdentifier } from '@classmoji/utils';
+import {
+  feedbackPlaceRefusal,
+  studentsWithoutGit,
+  STUDENTS_WITHOUT_GIT_REFUSAL,
+  studentsWithoutGitRefusal,
+  openToStudents,
+  titleToIdentifier,
+} from '@classmoji/utils';
 
 import { ClassmojiService, type CourseworkType } from '@classmoji/services';
 import { assignmentCreateIdsRefusal, isScopedId } from '@classmoji/services/scoped-id';
@@ -217,6 +224,7 @@ const CREATE_FIELDS = [
   'repository_id',
   'quiz_id',
   'form_id',
+  'team_tag_id',
 ] as const;
 const UPDATE_FIELDS = FORM_FIELDS;
 
@@ -280,6 +288,19 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         if (assignmentCreateIdsRefusal(assignmentData)) {
           return { error: 'Failed to create assignment. Please try again.' };
         }
+        // A team assignment names one of this classroom's team tags (the
+        // service checks the same rule again).
+        if (assignmentData.team_tag_id != null) {
+          if (
+            assignmentData.type !== 'SUBMISSION' ||
+            !(await ClassmojiService.organizationTag.isClassroomTag(
+              assignmentData.team_tag_id,
+              classroom.id
+            ))
+          ) {
+            return { error: 'Please choose a team tag from this classroom.' };
+          }
+        }
         // A feedback place the assignment cannot have is refused before
         // anything is made: a template or repository created below would
         // otherwise be left without its assignment. The service checks the
@@ -296,6 +317,11 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         // the template, named after the assignment, so each student's copy is
         // `<title-slug>-<login>` (or `-<team>` for a team assignment).
         // Published later from the Repositories page.
+        // No repositories where students need no git account: say so, rather than fail
+        // trying to make a template on a git host it does not have.
+        if (assignmentData.type === 'REPO' && studentsWithoutGit(classroom)) {
+          return { error: STUDENTS_WITHOUT_GIT_REFUSAL };
+        }
         if (assignmentData.type === 'REPO' && !assignmentData.repository_id) {
           const title = String(assignmentData.title ?? '').trim();
           // The repository is named separately from the assignment: the form
@@ -400,6 +426,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
             tool: 'web:assignments.create',
             title: created.title,
             repository_id: created.repository_id ?? null,
+            ...(created.team_tag_id ? { team_tag_id: created.team_tag_id } : {}),
             ...(created.type === 'REPO' ? { feedback_place: created.feedback_place } : {}),
             ...(release ? { opened_in_repos: release.queued } : {}),
           },
@@ -411,6 +438,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       } catch (error: unknown) {
         const placeRefusal = feedbackPlaceError(error);
         if (placeRefusal) return { error: feedbackPlaceRefusalMessage(placeRefusal, terms) };
+        const noGitRefusal = studentsWithoutGitRefusal(error);
+        if (noGitRefusal) return { error: noGitRefusal };
         console.error('[admin.assignments] Assignment create error:', error);
         return { error: 'Failed to create assignment. Please try again.' };
       }

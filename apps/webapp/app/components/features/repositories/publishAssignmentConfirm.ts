@@ -51,7 +51,7 @@ export const publishAssignmentConfirm = (
       okText: 'Publish',
     };
   }
-  const noun = kind === 'QUIZ' ? 'quiz' : 'form';
+  const noun = kind === 'QUIZ' ? 'quiz' : kind === 'SUBMISSION' ? 'file upload' : 'form';
   const opensLater = opts.opensAt != null && dayjs(opts.opensAt).isAfter(now);
   return {
     title: kind === 'QUIZ' ? 'Publish quiz' : 'Publish assignment',

@@ -40,6 +40,13 @@ vi.mock('@classmoji/database', () => {
 vi.mock('../../media/index.ts', () => ({
   purgeClassroomMedia: (...a: unknown[]) => purgeClassroomMedia(...a),
 }));
+// No bucket unless a test says so (the full run's env may carry one).
+const bucket = vi.hoisted(() => ({ configured: false }));
+const purgeStoredFiles = vi.fn(async () => ({ deleted: 0 }));
+vi.mock('../../media/purgeStoredFiles.ts', () => ({
+  purgeStoredFiles: (...a: unknown[]) => purgeStoredFiles(...(a as [])),
+}));
+vi.mock('../../media/mediaConfig.ts', () => ({ isMediaConfigured: () => bucket.configured }));
 
 const { deleteAbandonedExampleClassrooms, SANDBOX_SWEEP_BUDGET_MS } =
   await import('../exampleClassroom.service.ts');
@@ -86,6 +93,7 @@ beforeEach(() => {
   }));
   purgeClassroomMedia.mockResolvedValue(undefined);
   queryRaw.mockResolvedValue([]);
+  bucket.configured = false;
 });
 
 /** The statement_timeout each transaction set, in order (ms, as text). */
@@ -153,6 +161,32 @@ describe('deleteAbandonedExampleClassrooms', () => {
     });
     // Only what was deleted is counted: the kept sandbox's rows are not.
     expect(platformAuditCreate).toHaveBeenCalledWith(sweepRecord(1, 1));
+  });
+
+  it('purges each sandbox’s hand-in files when there is a bucket, and keeps one whose purge fails', async () => {
+    bucket.configured = true;
+    classroomFindMany.mockResolvedValue([sandbox('a'), sandbox('stuck'), sandbox('m', 1)]);
+    purgeStoredFiles.mockImplementation(async (...args: unknown[]) => {
+      if (args[0] === 'stuck') throw new Error('listing failed');
+      return { deleted: 0 };
+    });
+
+    const report = await deleteAbandonedExampleClassrooms({ now });
+
+    expect(report).toEqual({ candidates: 3, deleted: 2, kept: 1 });
+    expect(purgeStoredFiles.mock.calls.map(c => (c as unknown[])[0])).toEqual(['a', 'stuck', 'm']);
+    expect(purgeClassroomMedia).toHaveBeenCalledExactlyOnceWith('m');
+    expect(classroomDeleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['a', 'm'] }, is_example: true },
+    });
+    purgeStoredFiles.mockReset();
+    purgeStoredFiles.mockResolvedValue({ deleted: 0 });
+  });
+
+  it('calls no bucket purge with no bucket and no media', async () => {
+    classroomFindMany.mockResolvedValue([sandbox('a')]);
+    await deleteAbandonedExampleClassrooms({ now });
+    expect(purgeStoredFiles).not.toHaveBeenCalled();
   });
 
   it('deletes nothing when there is nothing old enough', async () => {
@@ -486,6 +520,57 @@ describe('deleteAbandonedExampleClassrooms', () => {
       expect(purgeClassroomMedia).not.toHaveBeenCalled();
       expect(transaction).not.toHaveBeenCalled();
       expect(outOfTimeWarnings()).toHaveLength(1);
+    });
+
+    it('deletes each purged chunk before purging the next, so a backlog makes progress', async () => {
+      bucket.configured = true;
+      const ids = Array.from({ length: 12 }, (_, n) => `s${n + 1}`);
+      classroomFindMany.mockResolvedValue(ids.map(id => sandbox(id)));
+      const order: string[] = [];
+      // Each purge takes 2 minutes: the budget covers about six of them.
+      purgeStoredFiles.mockImplementation(async (...a: unknown[]) => {
+        order.push(`purge:${a[0]}`);
+        t += 2 * MIN;
+        return { deleted: 0 };
+      });
+      classroomDeleteMany.mockImplementation(
+        async ({ where }: { where: { id: { in: string[] } } }) => {
+          order.push(`delete:${where.id.in.join(',')}`);
+          return { count: where.id.in.length };
+        }
+      );
+
+      const report = await deleteAbandonedExampleClassrooms({ now, clock });
+
+      // The first chunk is purged, then deleted, before anything else is purged.
+      expect(order.slice(0, 6)).toEqual([
+        'purge:s1',
+        'purge:s2',
+        'purge:s3',
+        'purge:s4',
+        'purge:s5',
+        'delete:s1,s2,s3,s4,s5',
+      ]);
+      // Every sandbox purged in this run was deleted in it.
+      const purgedIds = order.filter(o => o.startsWith('purge:')).map(o => o.slice(6));
+      const deletedIds = order
+        .filter(o => o.startsWith('delete:'))
+        .flatMap(o => o.slice(7).split(','));
+      expect(deletedIds).toEqual(purgedIds);
+      expect(report.deleted).toBe(deletedIds.length);
+      expect(report.deleted).toBeGreaterThanOrEqual(5);
+      purgeStoredFiles.mockReset();
+      purgeStoredFiles.mockResolvedValue({ deleted: 0 });
+    });
+
+    it('purges no hand-in files once less than a minute is left', async () => {
+      bucket.configured = true;
+      classroomFindMany.mockResolvedValue([sandbox('plain')]);
+
+      const report = await deleteAbandonedExampleClassrooms({ now, clock, budgetMs: 30_000 });
+
+      expect(report).toEqual({ candidates: 1, deleted: 0, kept: 1 });
+      expect(purgeStoredFiles).not.toHaveBeenCalled();
     });
   });
 

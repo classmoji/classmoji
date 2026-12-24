@@ -226,7 +226,7 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
       render: (_: unknown, record: TreeNode) => {
         if (record.kind !== 'team') return null;
         const tags = record.team!.tags;
-        if (tags.length == 0) return <span className="text-ink-3 italic">No tags</span>;
+        if (tags.length == 0) return <span className="text-xs text-ink-3">No tags</span>;
         return (
           <div className="flex flex-wrap gap-1">
             {tags.map(tag => (
@@ -245,14 +245,14 @@ const TeamsTagTable = ({ teams, query = '', emptyText, onView, onDelete }: Teams
       render: (_: unknown, record: TreeNode) => {
         if (record.kind === 'more') return null;
         if (record.kind === 'tag') {
-          return <span className="text-sm text-ink-3">{plural(record.teamCount ?? 0)}</span>;
+          return <span className="text-xs text-ink-3">{plural(record.teamCount ?? 0)}</span>;
         }
         const users = record.team!.memberships.map(m => m.user);
-        if (users.length == 0) return <span className="text-ink-3 italic">No members</span>;
+        if (users.length == 0) return <span className="text-xs text-ink-3">No members</span>;
         return (
           <div className="flex items-center gap-2">
             <AvatarGroup users={users} />
-            <span className="text-sm text-ink-2">({users.length})</span>
+            <span className="text-xs text-ink-3">({users.length})</span>
           </div>
         );
       },

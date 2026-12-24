@@ -9,7 +9,7 @@ import { IconPlus } from '@tabler/icons-react';
 import { Button } from '@classmoji/ui-components';
 import { buildRemoveUserPayload, ClassmojiService } from '@classmoji/services';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { gitUsername } from '@classmoji/utils';
+import { gitUsername, studentsWithoutGit } from '@classmoji/utils';
 import StudentsTable from './StudentsTable';
 import InviteLinkModal from './InviteLinkModal';
 import { ActionTypes } from '~/constants';
@@ -103,27 +103,29 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // not exist (404). Only the /admin prefix carries the mutations.
   const canManage = isOwner;
 
-  const rosterStudents: RosterStudent[] = students.map(s => ({
-    id: s.id,
-    name: s.name,
-    login: s.login,
-    image: s.image,
-    avatar_url: s.image,
-    is_grader: s.is_grader,
-    has_accepted_invite: s.has_accepted_invite,
-    ...pickOwnerOnlyContactFields(s, isOwner),
-    // The membership grade fields are gated HERE rather than in the shared
-    // helper: they are OWNER-only on this roster, but they are the whole point
-    // of the gradebook, which serves them to a TEACHER too. Only the contact
-    // pair is a policy the two screens share.
-    // Never the owner's own row (an owner also enrolled): the note about them and
-    // their override are not theirs to read.
-    ...(isOwner
-      ? s.id === userId
-        ? { letter_grade: null, comment: null }
-        : { letter_grade: s.letter_grade, comment: s.comment }
-      : {}),
-  }));
+  const rosterStudents: RosterStudent[] = students.map(s => {
+    return {
+      id: s.id,
+      name: s.name,
+      login: s.login,
+      image: s.image,
+      avatar_url: s.image,
+      is_grader: s.is_grader,
+      has_accepted_invite: s.has_accepted_invite,
+      ...pickOwnerOnlyContactFields(s, isOwner),
+      // The membership grade fields are gated HERE rather than in the shared
+      // helper: they are OWNER-only on this roster, but they are the whole point
+      // of the gradebook, which serves them to a TEACHER too. Only the contact
+      // pair is a policy the two screens share.
+      // Never the owner's own row (an owner also enrolled): the note about them and
+      // their override are not theirs to read.
+      ...(isOwner
+        ? s.id === userId
+          ? { letter_grade: null, comment: null }
+          : { letter_grade: s.letter_grade, comment: s.comment }
+        : {}),
+    };
+  });
 
   // Is anyone actually reachable at each invited address? An invite whose
   // address belongs to no account at all is the shape of a typo, or of a student
@@ -174,6 +176,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
   const { students, classroom, invitations, isOwner, canManage, joinLink } = loaderData;
   const [inviteLinkOpen, setInviteLinkOpen] = useState(false);
   const isGitLab = classroom.git_organization?.provider === 'GITLAB';
+  const noGit = studentsWithoutGit(classroom);
   const { class: classSlug } = useParams();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
@@ -190,13 +193,13 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
       school_id: null,
       login: 'pending-invite',
       has_accepted_invite: false,
-      // No account yet. Github classes show Github's mark; a Gitlab class
-      // shows the person's initial instead (see UserThumbnailView).
-      avatar_url: isGitLab ? null : 'https://github.com/github.png?size=460',
+      // No account yet. Github classes show Github's mark; a Gitlab class,
+      // or one whose students need no git account, shows the person's initial instead (see UserThumbnailView).
+      avatar_url: isGitLab || noGit ? null : 'https://github.com/github.png?size=460',
       _isInvite: true,
     }));
     return [...students, ...inviteList];
-  }, [students, invitations, isGitLab]);
+  }, [students, invitations, isGitLab, noGit]);
 
   // Search over the fields the row actually carries. Name and login are always
   // present; the contact fields exist only in an OWNER's payload, so they widen
@@ -219,7 +222,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
 
         {/* items-start keeps the button level with the input, not the input + hint. */}
         <div className="flex flex-wrap items-start gap-3 w-full sm:w-auto">
-          <div data-tour="students-search" className="flex flex-col gap-1 w-full sm:w-[340px]">
+          <div className="flex flex-col gap-1 w-full sm:w-[340px]">
             <SearchInput
               query={query}
               setQuery={setQuery}
@@ -230,7 +233,13 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
             />
             {/* The hint names only the fields this viewer's payload carries. */}
             <span id={searchHintId} className="text-xs text-ink-2 pl-0.5">
-              {isOwner ? 'Name, login, email or student ID' : 'Name or login'}
+              {noGit
+                ? isOwner
+                  ? 'Name, email or student ID'
+                  : 'Name'
+                : isOwner
+                  ? 'Name, login, email or student ID'
+                  : 'Name or login'}
             </span>
           </div>
 
@@ -242,11 +251,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
           )}
 
           {canManage && (
-            <Button
-              onClick={() => navigate(`/admin/${classSlug}/students/add`)}
-              variant="primary"
-              data-tour="students-add"
-            >
+            <Button onClick={() => navigate(`/admin/${classSlug}/students/add`)} variant="primary">
               <IconPlus size={16} />
               Add students
             </Button>
@@ -260,6 +265,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
           onClose={() => setInviteLinkOpen(false)}
           joinLink={joinLink}
           isGitLab={isGitLab}
+          noGit={noGit}
         />
       )}
 

@@ -15,6 +15,7 @@ const TYPE_PILL: Record<CourseworkType, { hue: PillHue; label: string }> = {
   REPO: { hue: 'amber', label: 'Repo' },
   QUIZ: { hue: 'mint', label: 'Quiz' },
   FORM: { hue: 'orchid', label: 'Form' },
+  SUBMISSION: { hue: 'teal', label: 'File upload' },
 };
 
 export const CourseworkTypeTag = ({ type }: { type: CourseworkType }) => (

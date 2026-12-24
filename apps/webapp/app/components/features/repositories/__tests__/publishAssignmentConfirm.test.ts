@@ -52,7 +52,16 @@ describe('publishAssignmentConfirm', () => {
     ).toBe('This opens the form to students.');
   });
 
-  it("warns, but still allows publishing, when the instructions page is still a draft", () => {
+  it('speaks of a hand-in as a hand-in', () => {
+    expect(
+      publishAssignmentConfirm(
+        { needsRepo: false, assignmentPublished: false, kind: 'SUBMISSION' },
+        NOW
+      ).content
+    ).toBe('This opens the file upload to students.');
+  });
+
+  it('warns, but still allows publishing, when the instructions page is still a draft', () => {
     const { content, okText } = publishAssignmentConfirm(
       {
         needsRepo: false,

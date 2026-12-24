@@ -37,6 +37,7 @@ vi.mock('@classmoji/database', () => ({
 vi.mock('@classmoji/services', () => ({
   getGitProvider: vi.fn(),
   ClassmojiService: {
+    assignmentSubmission: { gradingProgressForStaff: async () => [] },
     planOwner: { effectivePlanOwnerId: vi.fn(async () => 'someone-else') },
     classroomLifecycle: { allowanceFor: vi.fn() },
     helper: {

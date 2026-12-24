@@ -118,6 +118,12 @@ vi.mock('@classmoji/services', () => ({
     entitlement: {
       quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisibleOrThrow(...a),
     },
+    // Quiz and hand-in items load together (`loadGradeItems`); the mock stands for both.
+    assignmentSubmission: {
+      loadGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
+      submittedForGradebook: async () => ({}),
+      ownStatesForStudent: async () => new Map(),
+    },
     quizGradeItems: {
       loadQuizGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
     },
@@ -600,9 +606,11 @@ describe('grades loader — quiz grade items join the totals', () => {
     await resolveAll();
 
     expect(mocks.quizzesVisibleOrThrow).toHaveBeenCalledExactlyOnceWith('class-1');
+    // The viewer is passed: their own unreleased hand-in grades are withheld.
     expect(mocks.loadQuizGradeItems).toHaveBeenCalledExactlyOnceWith({
       classroomId: 'class-1',
       quizzesVisible: true,
+      viewerId: 'teacher-1',
     });
   });
 
@@ -667,6 +675,7 @@ describe('grades loader — quiz grade items join the totals', () => {
     expect(mocks.loadQuizGradeItems).toHaveBeenCalledWith({
       classroomId: 'class-1',
       quizzesVisible: false,
+      viewerId: 'teacher-1',
     });
     expect(students[0].quiz_items).toEqual([]);
     // No waiver is read where quizzes are hidden.

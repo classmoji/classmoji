@@ -1,3 +1,4 @@
+import { studentsWithoutGit } from '@classmoji/utils';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { Table, Tooltip } from 'antd';
 import { IconMailForward } from '@tabler/icons-react';
@@ -7,6 +8,7 @@ import { useGlobalFetcher, useProportionalTable } from '~/hooks';
 import { pickActiveColumns } from '~/utils/proportionalColumns';
 import { useCallout, Panel, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
+import { memberPathKey } from '@classmoji/utils';
 
 interface Student {
   id: string;
@@ -90,7 +92,9 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
   const activeStudentsColumnKeys: StudentsColumnKey[] = [
     'name',
     ...(isOwner ? (['school_id', 'email'] as const) : []),
-    ...(isGitLab ? [] : (['has_accepted_invite'] as const)),
+    // Where students need no git account they accept in Classmoji, on either
+    // provider, so the status says who has joined.
+    ...(isGitLab && !studentsWithoutGit(classroom) ? [] : (['has_accepted_invite'] as const)),
     ...(canManage ? (['actions'] as const) : []),
   ];
   const { columnWidths, containerProps, overlayProps } = useProportionalTable({
@@ -164,9 +168,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
       dataIndex: 'email',
       key: 'email',
       width: columnWidths.email,
-      render: (email: string | null) => (
-        <span className="text-ink-1 truncate block">{email}</span>
-      ),
+      render: (email: string | null) => <span className="text-ink-1 truncate block">{email}</span>,
     },
   ];
 
@@ -219,8 +221,9 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
             onClick={
               canManage && !student._isInvite
                 ? () => {
-                    if (student.login) {
-                      navigate(`${pathname}/${student.login}`);
+                    // A student who needs no git account may have no username.
+                    if (student.login || student.has_accepted_invite) {
+                      navigate(`${pathname}/${memberPathKey(student)}`);
                     } else {
                       callout.show({ variant: 'error', title: 'Student has not accepted invite.' });
                     }
@@ -265,6 +268,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
 
         return (
           <TableActionButtons
+            onView={() => navigate(`${pathname}/${memberPathKey(student)}`)}
             onDelete={() => removeStudent(student)}
             deleteLabel="Remove"
             deleteConfirmTitle="Remove Student"

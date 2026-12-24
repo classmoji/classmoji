@@ -8,6 +8,8 @@ import { Panel } from '@classmoji/ui-components';
 import { ClassmojiService, TeamServiceError } from '@classmoji/services';
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
@@ -39,6 +41,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
   const navigate = useNavigate();
   const web = useGitWeb();
+  // Where students need no git account, a team is a Classmoji row only.
+  const localOnly = useStore(state => studentsWithoutGit(state.classroom));
   const { teams } = loaderData;
   const { fetcher, notify } = useGlobalFetcher();
   const [query, setQuery] = useState('');
@@ -83,18 +87,30 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
         onOk={confirmDeleteTeam}
         onCancel={() => setPendingDelete(null)}
       >
-        <p className="text-sm text-ink-2">
-          Deletes the team from Classmoji, with its memberships and its {web.terms.repo} records
-          (submissions, grades and analytics). The {web.label} {web.isGitLab ? 'subgroup' : 'team'}{' '}
-          and the {web.terms.repos} stay in the {web.terms.org} unless you choose otherwise.
-        </p>
-        <Checkbox
-          className="mt-3"
-          checked={deleteOnGitHub}
-          onChange={e => setDeleteOnGitHub(e.target.checked)}
-        >
-          Also delete the {web.label} {web.isGitLab ? 'subgroup' : 'team'} and its {web.terms.repos}
-        </Checkbox>
+        {localOnly ? (
+          // Students need no git account here: the team is only ever a Classmoji row.
+          <p className="text-sm text-ink-2">
+            Deletes the team and its memberships from Classmoji, with its file upload submissions,
+            their grades and comments.
+          </p>
+        ) : (
+          <>
+            <p className="text-sm text-ink-2">
+              Deletes the team from Classmoji, with its memberships and its {web.terms.repo} records
+              (submissions, grades and analytics) and its file upload submissions, their grades and
+              comments. The {web.label} {web.isGitLab ? 'subgroup' : 'team'} and the{' '}
+              {web.terms.repos} stay in the {web.terms.org} unless you choose otherwise.
+            </p>
+            <Checkbox
+              className="mt-3"
+              checked={deleteOnGitHub}
+              onChange={e => setDeleteOnGitHub(e.target.checked)}
+            >
+              Also delete the {web.label} {web.isGitLab ? 'subgroup' : 'team'} and its{' '}
+              {web.terms.repos}
+            </Checkbox>
+          </>
+        )}
       </Modal>
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <PageTitle className="shrink-0">Teams</PageTitle>
@@ -107,7 +123,7 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
             className="min-w-0 flex-1 sm:flex-initial sm:w-64"
           />
 
-          <span data-tour="teams-new" className="inline-flex shrink-0">
+          <span className="inline-flex shrink-0">
             <ButtonNew action={() => navigate('../teams/new', { relative: 'path' })}>
               New team
             </ButtonNew>
@@ -123,16 +139,16 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
           onDelete={onDeleteTeam}
           emptyText={
             deferredQuery ? (
-              <div className="text-center py-8">
-                <div className="font-medium text-ink-3">
+              <div className="text-center py-12 text-ink-3">
+                <div className="font-medium">
                   No teams found matching &quot;{deferredQuery}&quot;
                 </div>
-                <div className="text-sm text-ink-4">Try adjusting your search terms.</div>
+                <div className="text-sm">Try adjusting your search terms.</div>
               </div>
             ) : (
-              <div className="text-center py-8">
-                <div className="font-medium text-ink-3">No teams created yet</div>
-                <div className="text-sm text-ink-4">Create your first team to get started.</div>
+              <div className="text-center py-12 text-ink-3">
+                <div className="font-medium">No teams created yet</div>
+                <div className="text-sm">Create your first team to get started.</div>
               </div>
             )
           }

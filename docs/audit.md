@@ -186,7 +186,7 @@ The short rules every change must follow live in `AGENTS.md`, "Writing audit row
 
 ### Classrooms, quiz attempts, dispatches
 
-- A new classroom's first row is CLASSROOM / CREATE in it, for its creator as OWNER (`web:classroom.create`); the example sandbox's is written by `provisionExampleClassroom`, only when it builds one.
+- A new classroom's first row is CLASSROOM / CREATE in it, for its creator as OWNER (`web:classroom.create`).
 - A new quiz attempt's is QUIZ_ATTEMPT / CREATE (`web:quiz.start` / `web:quiz.restart`); the attempt timing actions write none.
 - Dispatches that queue a run (autograde, the Github project backfill, the Gitlab webhook repair, an import retry) write one row with counts once the run is queued, except an autograde or project backfill whose count is 0 (the run has nothing to do; an unknown count is still recorded).
 - A batch import's setup writes one only when it made the content repository (REPOSITORIES / CREATE on the classroom, `content_repo_created: true`).
@@ -278,6 +278,14 @@ Rows that belong to one feature. The rules a gate or feature author must follow 
 - Delete rows of a submission or repository count the feedback texts they took (`submission_feedback_count`; see the grading and repository rows above).
 - A submission-mode change off ISSUE that names no feedback place moves ISSUE to IN_APP in the same write, and the assignment's own update row lists both fields.
 - The web refuses a feedback write under View as (recorded `impersonating`), and so does the MCP tool for a token minted under View as.
+
+### File upload submissions (hand-ins)
+- The service writes ASSIGNMENT_SUBMISSION rows for every change: a hand-in (`event: 'handed_in'`: file and upload counts, the notes' length, `team_id` for a team's), a grade, feedback (its length, never the text) and a late waiver; none when nothing changed. A file name is never recorded.
+- Comments record ASSIGNMENT_SUBMISSION rows on the comment's id: ids and the length, never the text; `team_id` for a team's thread.
+- Starting an upload (`api.handin-upload`) writes no row: nothing is handed in until the submit names the upload.
+- Staff reads write one VIEW row each: the list or one submission (`web:handins.view`, `web:handins.submission`), a file download (`web:handins.file`) and a student's or team's comment thread (`web:handins.comments`). A person's own hand-in, files and thread write none. Under View as they do: the student page (`web:handins.own`), a download and the thread each write one.
+- The staff page records a refused grade of the caller's own or own team's hand-in as `self`.
+- A class made for students without a git account carries `students_use_git` in its create row; turning it off for good writes a SETTINGS row with the count of students sent back to pending. A student joining such a class is recorded `outcome: 'joined'`, `without_git: true`.
 
 ### Page comments
 - Writes record `page_comment` / `page_comment_reaction` / `page_comment_thread` rows: ids and body length, never the text.

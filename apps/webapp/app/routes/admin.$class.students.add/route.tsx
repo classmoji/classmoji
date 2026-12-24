@@ -182,7 +182,6 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
         {/* Starting focus: antd 6's modal would otherwise focus its Close button. */}
         <Input.TextArea
           autoFocus
-          data-tour="students-add-roster"
           value={inputText}
           onChange={e => setInputText(e.target.value)}
           placeholder={`John Doe, john@school.edu\nJane Smith, jane@school.edu`}
@@ -258,17 +257,11 @@ const AddStudents = ({ loaderData }: Route.ComponentProps) => {
           Discard
         </Button>
         {parsed === null ? (
-          <Button
-            data-tour="students-add-parse"
-            type="primary"
-            onClick={handleParse}
-            disabled={!inputText.trim()}
-          >
+          <Button type="primary" onClick={handleParse} disabled={!inputText.trim()}>
             Parse students
           </Button>
         ) : (
           <Button
-            data-tour="students-add-submit"
             type="primary"
             icon={<PlusOutlined />}
             onClick={handleSubmit}

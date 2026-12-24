@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   FileRefusedError,
+  StorageNotConfiguredError,
   sanitizeFilename,
   stableFilename,
   uploadRefusalStatus,
@@ -93,6 +94,17 @@ describe('validateFile — why a file was refused', () => {
 });
 
 describe('upload refusals as HTTP statuses', () => {
+  it('answers a file needing a media bucket that is not there with 503 and the sentence', () => {
+    const error = new StorageNotConfiguredError();
+    expect(uploadRefusalStatus(error)).toBe(503);
+    expect(error.message).toBe('File uploads are not set up on this server.');
+    // Re-created across a boundary, it still maps by its code.
+    expect(uploadRefusalStatus({ code: 'storage_not_configured' })).toBe(503);
+    // Its cause carries FILE_REFUSED with the same sentence, for the MCP.
+    expect(error.cause).toBeInstanceOf(FileRefusedError);
+    expect((error.cause as Error).message).toBe(error.message);
+  });
+
   it('answers 415 for a type or an extension, 400 for a name', () => {
     expect(new FileRefusedError('no', 'type').status).toBe(415);
     expect(new FileRefusedError('no', 'extension').status).toBe(415);

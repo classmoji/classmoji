@@ -66,7 +66,7 @@ const BalanceTile = ({ balance }: { balance: number }) => (
 const ProgressStatsRow = ({ counts, nextDue, balance }: ProgressStatsRowProps) => {
   const pct = counts.total === 0 ? 0 : Math.round((counts.completed / counts.total) * 100);
   return (
-    <div data-tour="assignments-progress" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
       <NextDueTile next={nextDue} />
       <StatItem
         statKey="completed"

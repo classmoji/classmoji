@@ -1,11 +1,10 @@
-import { Form, Input, Button, Space, Typography, Radio, Popconfirm } from 'antd';
+import { Form, Input, Button, Typography, Radio, Popconfirm } from 'antd';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { useState } from 'react';
 
 import { IconMail, IconUser } from '@tabler/icons-react';
 
 import { useGlobalFetcher } from '~/hooks';
-import { Button as ClassmojiButton } from '@classmoji/ui-components';
 import { isValidEmail, INVALID_EMAIL_MESSAGE } from '@classmoji/utils/email';
 import { ActionTypes } from '~/constants';
 import { InlineNotice } from '~/components';
@@ -81,19 +80,27 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
   };
 
   const submitButton = (
-    <ClassmojiButton
+    <Button
+      type="primary"
+      danger={grantsOwnership}
       // A Popconfirm swallows the click to show its popup, so the co-owner
       // path submits from onConfirm instead of from the button itself.
-      type={grantsOwnership ? 'button' : 'submit'}
-      variant={grantsOwnership ? 'danger' : 'primary'}
+      htmlType={grantsOwnership ? 'button' : 'submit'}
+      icon={<IconMail size={16} />}
     >
-      <IconMail size={16} />
       {grantsOwnership ? 'Invite co-owner' : 'Send invitation'}
-    </ClassmojiButton>
+    </Button>
   );
 
   return (
-    <Form form={form} layout="vertical" onFinish={onFinish} initialValues={{ role: initialRole }}>
+    <Form
+      form={form}
+      layout="vertical"
+      requiredMark={false}
+      className="mt-4"
+      onFinish={onFinish}
+      initialValues={{ role: initialRole }}
+    >
       <Form.Item
         label="Role"
         name="role"
@@ -121,7 +128,7 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
       </Form.Item>
 
       {grantsOwnership && (
-        <InlineNotice tone="warning" className="mb-4 text-xs" padding="0.75rem">
+        <InlineNotice tone="warning" className="mb-6 text-xs" padding="0.75rem">
           <p className="font-medium">A co-owner has full control of this classroom.</p>
           <p className="mt-1">
             That includes changing every setting, managing the whole teaching staff, and deleting
@@ -166,41 +173,40 @@ const FormStaff = ({ close, initialRole = 'ASSISTANT' }: FormStaffProps) => {
         <Input autoComplete="off" maxLength={200} prefix={<IconUser size={16} />} />
       </Form.Item>
 
-      <Form.Item className="mb-0 mt-6">
-        <Space className="w-full justify-end">
-          <Button onClick={close}>Cancel</Button>
-          {grantsOwnership ? (
-            <Popconfirm
-              title="Invite this person as a co-owner?"
-              description={
-                <div className="max-w-xs text-xs">
-                  <p>
-                    A co-owner has full control of this classroom: every setting, the whole teaching
-                    staff, and deleting the classroom and everything in it. There is no undo for
-                    what they delete.
-                  </p>
-                  <p className="mt-2">
-                    {web.isGitLab
-                      ? 'Co-owner is a Classmoji role, not a Gitlab group owner. Operations that use the requester’s own Gitlab credentials, such as the Gitlab cleanup offered when a classroom is deleted, will fail for a co-owner who is not an owner of the Gitlab group.'
-                      : 'Co-owner is a Classmoji role, not a Github organization admin. Operations that use the requester’s own Github credentials, such as the Github cleanup offered when a classroom is deleted, will fail for a co-owner who is not an admin of the Github organization.'}
-                  </p>
-                </div>
-              }
-              onConfirm={() => form.submit()}
-              okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
-              cancelButtonProps={{ className: 'btn btn-sm' }}
-              okText="Invite co-owner"
-              cancelText="Cancel"
-              placement="topRight"
-              styles={{ root: { maxWidth: 300 } }}
-            >
-              {submitButton}
-            </Popconfirm>
-          ) : (
-            submitButton
-          )}
-        </Space>
-      </Form.Item>
+      {/* The modal has no footer of its own; this sits where antd's would. */}
+      <div className="mt-3 flex justify-end gap-2">
+        <Button onClick={close}>Cancel</Button>
+        {grantsOwnership ? (
+          <Popconfirm
+            title="Invite this person as a co-owner?"
+            description={
+              <div className="max-w-xs text-xs">
+                <p>
+                  A co-owner has full control of this classroom: every setting, the whole teaching
+                  staff, and deleting the classroom and everything in it. There is no undo for what
+                  they delete.
+                </p>
+                <p className="mt-2">
+                  {web.isGitLab
+                    ? 'Co-owner is a Classmoji role, not a Gitlab group owner. Operations that use the requester’s own Gitlab credentials, such as the Gitlab cleanup offered when a classroom is deleted, will fail for a co-owner who is not an owner of the Gitlab group.'
+                    : 'Co-owner is a Classmoji role, not a Github organization admin. Operations that use the requester’s own Github credentials, such as the Github cleanup offered when a classroom is deleted, will fail for a co-owner who is not an admin of the Github organization.'}
+                </p>
+              </div>
+            }
+            onConfirm={() => form.submit()}
+            okButtonProps={{ danger: true, className: 'btn btn-sm btn-danger' }}
+            cancelButtonProps={{ className: 'btn btn-sm' }}
+            okText="Invite co-owner"
+            cancelText="Cancel"
+            placement="topRight"
+            styles={{ root: { maxWidth: 300 } }}
+          >
+            {submitButton}
+          </Popconfirm>
+        ) : (
+          submitButton
+        )}
+      </div>
     </Form>
   );
 };

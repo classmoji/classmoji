@@ -210,6 +210,32 @@ Need help, email us at hello@classmoji.io`,
   },
 
   {
+    // `roster-invited` for a classroom whose students need no git account
+    // (`studentsWithoutGit`): the invitee signs in, or
+    // registers, with the address this was sent to. Its own alias, so adding it
+    // left the published `roster-invited` untouched.
+    name: 'Roster — Invited (no git)',
+    alias: 'roster-invited-email',
+    subject: "[Classmoji] You're invited to join {{{CLASSROOM_NAME}}}",
+    variables: [
+      { key: 'STUDENT_NAME', type: 'string', fallbackValue: 'there' },
+      { key: 'CLASSROOM_NAME', type: 'string' },
+      { key: 'APP_URL', type: 'string' },
+    ],
+    html: shell({
+      title: 'You are invited to join a classroom',
+      preheader: 'You have been invited to join {{{CLASSROOM_NAME}}} on Classmoji.',
+      rows: [
+        heading("You're invited to join {{{CLASSROOM_NAME}}}"),
+        text(
+          'Hi {{{STUDENT_NAME}}}, sign in to get started with this email address. New to Classmoji? Create an account with it: you choose a password, and we send a code to confirm the address. No Github or Gitlab account is needed.'
+        ),
+        button('{{{APP_URL}}}', 'Join the classroom'),
+      ],
+    }),
+  },
+
+  {
     name: 'Teaching staff — Invited',
     alias: 'staff-invited',
     subject: '[Classmoji] {{{INVITED_BY}}} invited you to join {{{CLASSROOM_NAME}}} as {{{ROLE}}}',

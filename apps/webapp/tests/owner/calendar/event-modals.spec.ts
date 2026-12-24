@@ -36,33 +36,29 @@ test.describe('Add Event Modal', () => {
     await waitForModal(page);
   });
 
-  test('opens with the Gmail-style "New event" header', async ({ authenticatedPage: page }) => {
+  test('opens with the "New event" title', async ({ authenticatedPage: page }) => {
     const modal = page.locator('.ant-modal');
     await expect(modal.getByText('New event', { exact: true })).toBeVisible();
   });
 
-  test('shows the borderless title input with "Add title" placeholder', async ({
+  test('shows labelled fields for title, location, meeting link and description', async ({
     authenticatedPage: page,
   }) => {
-    await expect(page.getByPlaceholder('Add title')).toBeVisible();
-  });
-
-  test('shows inline rows for location, meeting link, and description', async ({
-    authenticatedPage: page,
-  }) => {
-    await expect(page.getByPlaceholder('Add location')).toBeVisible();
-    await expect(page.getByPlaceholder('Add meeting link')).toBeVisible();
-    await expect(page.getByPlaceholder('Add description')).toBeVisible();
-  });
-
-  test('footer has Discard and Save buttons', async ({ authenticatedPage: page }) => {
     const modal = page.locator('.ant-modal');
-    await expect(modal.getByRole('button', { name: 'Discard' })).toBeVisible();
+    await expect(modal.getByLabel('Title')).toBeVisible();
+    await expect(modal.getByLabel('Location')).toBeVisible();
+    await expect(modal.getByLabel('Meeting link')).toBeVisible();
+    await expect(modal.getByLabel('Description')).toBeVisible();
+  });
+
+  test('footer has Cancel and Save buttons', async ({ authenticatedPage: page }) => {
+    const modal = page.locator('.ant-modal');
+    await expect(modal.getByRole('button', { name: 'Cancel' })).toBeVisible();
     await expect(modal.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
   });
 
-  test('Discard closes the modal', async ({ authenticatedPage: page }) => {
-    await page.locator('.ant-modal').getByRole('button', { name: 'Discard' }).click();
+  test('Cancel closes the modal', async ({ authenticatedPage: page }) => {
+    await page.locator('.ant-modal').getByRole('button', { name: 'Cancel' }).click();
     // AntD keeps the .ant-modal wrapper mounted (hidden) after close instead of
     // removing it, so assert the modal is no longer visible rather than absent.
     await expect(page.locator('.ant-modal')).toBeHidden();
@@ -75,8 +71,8 @@ test.describe('Add Event Modal', () => {
     const location = 'QA Room 101';
     try {
       const modal = page.locator('.ant-modal');
-      await modal.getByPlaceholder('Add title').fill(title);
-      await modal.getByPlaceholder('Add location').fill(location);
+      await modal.getByLabel('Title').fill(title);
+      await modal.getByLabel('Location').fill(location);
 
       // The Add modal prefills sensible default start/end times, so Save is enough.
       await Promise.all([

@@ -291,6 +291,9 @@ const CALLER_ERROR_CODES = new Map<string, ToolErrorKind>([
   // A page save adding a lexicon term mark that is no term of the page's
   // classroom (`PageTermNotInClassroomError`): nothing was written.
   ['UNKNOWN_TERM', 'invalid_params'],
+  // Student repositories asked for in a classroom whose students need no git
+  // account (`StudentsWithoutGitError`): its message says why.
+  ['students_without_git', 'invalid_params'],
 ]);
 
 /**

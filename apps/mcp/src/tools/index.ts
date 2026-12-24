@@ -23,6 +23,20 @@ import { graderAssignTool, graderUnassignTool, graderAssignBulkTool } from './gr
 import { submissionLateOverrideTool } from './lateOverride.ts';
 import { studentGradeUpdateTool } from './studentGrade.ts';
 import { submissionFeedbackUpdateTool } from './submissionFeedback.ts';
+import {
+  handInCommentAddTool,
+  handInCommentDeleteTool,
+  handInCommentsListTool,
+  handInFeedbackUpdateTool,
+  handInGetTool,
+  handInGradesReleaseTool,
+  handInGradeTool,
+  handInLateOverrideTool,
+  handInsListTool,
+  handInSubmitTool,
+  handInUploadStartTool,
+  myHandInTool,
+} from './handIns.ts';
 import { emojiMappingUpsertTool, letterGradeMappingUpsertTool } from './mappings.ts';
 import { assignmentCreateTool, assignmentUpdateTool, assignmentDeleteTool } from './assignments.ts';
 import { regradeCreateTool, regradeResolveTool } from './regrades.ts';
@@ -195,6 +209,23 @@ export function registerAllTools(): void {
   // A submission's feedback text (teaching team, the grading tier): the one
   // shared text the student reads once the assignment's grades are released.
   registerToolDefinition(submissionFeedbackUpdateTool);
+
+  // File upload assignments (SUBMISSION, "hand-ins"): the student's own
+  // submission and upload, the teaching team's list, grade, feedback and late
+  // waiver, the release (owner, teacher), and the private comment thread.
+  // Every rule is ClassmojiService.assignmentSubmission / …Comment.
+  registerToolDefinition(myHandInTool);
+  registerToolDefinition(handInUploadStartTool);
+  registerToolDefinition(handInSubmitTool);
+  registerToolDefinition(handInsListTool);
+  registerToolDefinition(handInGetTool);
+  registerToolDefinition(handInGradeTool);
+  registerToolDefinition(handInFeedbackUpdateTool);
+  registerToolDefinition(handInLateOverrideTool);
+  registerToolDefinition(handInGradesReleaseTool);
+  registerToolDefinition(handInCommentsListTool);
+  registerToolDefinition(handInCommentAddTool);
+  registerToolDefinition(handInCommentDeleteTool);
 
   // Grader assignment: single add/remove OWNER+TEACHER (the web assignment
   // page); bulk (OWNER, the web assign-graders route) distributes across a

@@ -206,6 +206,7 @@ describe('the action', () => {
       timezone: 'America/New_York',
       importConfig: { sourceClassroomId: 'src' },
       archiveClassroomId: 'old',
+      studentsUseGit: true,
       actor: CREATOR,
       tools: TOOLS,
     });
@@ -233,6 +234,7 @@ describe('the action', () => {
       timezone: 'Europe/Paris',
       importConfig: null,
       archiveClassroomId: 'old',
+      studentsUseGit: true,
       actor: CREATOR,
       tools: TOOLS,
     });

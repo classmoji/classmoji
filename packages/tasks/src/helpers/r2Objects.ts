@@ -26,7 +26,8 @@ import { VideoRefusal } from './videoPlan.ts';
  * boundary of the lazily loaded write half), and nothing there moves a FILE
  * from disk: holding a 3 GB rendition in a Buffer is exactly what this job
  * must not do (plan §12.6). So this builds the same client from the
- * same four env vars with the same settings — see `r2Client.ts` for why each
+ * same env vars (the four, and `MEDIA_R2_ENDPOINT` for a local S3 store in
+ * dev and tests, path style) with the same settings — see `r2Client.ts` for why each
  * one is there — and does a plain S3 multipart upload off read streams.
  *
  * Hand-rolled rather than `@aws-sdk/lib-storage`'s `Upload`: the multipart
@@ -61,11 +62,14 @@ export function mediaStore(): MediaStore | null {
   const bucket = process.env.MEDIA_R2_BUCKET;
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket) return null;
 
-  const key = `${accountId}|${accessKeyId}|${bucket}`;
+  const endpoint = process.env.MEDIA_R2_ENDPOINT?.trim() || null;
+  const key = `${accountId}|${accessKeyId}|${bucket}|${endpoint ?? ''}`;
   if (cached?.key === key) return cached.store;
   const client = new S3Client({
     region: 'auto',
-    endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
+    endpoint: endpoint ?? `https://${accountId}.r2.cloudflarestorage.com`,
+    // A local S3 store answers on one host, with the bucket in the path.
+    ...(endpoint ? { forcePathStyle: true } : {}),
     credentials: { accessKeyId, secretAccessKey },
     // As in `r2Client.ts`. It also keeps streamed bodies plain: with a
     // checksum required on every upload the SDK would switch a stream body to

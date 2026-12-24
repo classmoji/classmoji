@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   listForClassroom: vi.fn(),
   getSettings: vi.fn(),
   quizzesVisibleOrThrow: vi.fn(),
-  loadQuizGradeItems: vi.fn(),
+  loadGradeItems: vi.fn(),
 }));
 
 vi.mock('../user.service.ts', () => ({
@@ -31,7 +31,7 @@ vi.mock('../classroom.service.ts', () => ({ getClassroomSettingsForServer: mocks
 vi.mock('../entitlement.service.ts', () => ({
   quizzesVisibleOrThrow: mocks.quizzesVisibleOrThrow,
 }));
-vi.mock('../quizGradeItems.service.ts', () => ({ loadQuizGradeItems: mocks.loadQuizGradeItems }));
+vi.mock('../assignmentSubmission.service.ts', () => ({ loadGradeItems: mocks.loadGradeItems }));
 
 const { buildGradebookExport, csvCell, toCsv } = await import('../gradebookExport.service.ts');
 
@@ -87,7 +87,7 @@ beforeEach(() => {
     { user_id: 'u1', letter_grade: null },
     { user_id: 'u2', letter_grade: 'C' },
   ]);
-  mocks.loadQuizGradeItems.mockResolvedValue(
+  mocks.loadGradeItems.mockResolvedValue(
     new Map([
       [
         'u1',
@@ -116,9 +116,10 @@ describe('buildGradebookExport', () => {
     });
     expect(mocks.findMemberships).toHaveBeenCalledWith('class-x', 'STUDENT');
     expect(mocks.listForClassroom).toHaveBeenCalledWith('class-x', { publishedOnly: true });
-    expect(mocks.loadQuizGradeItems).toHaveBeenCalledWith({
+    expect(mocks.loadGradeItems).toHaveBeenCalledWith({
       classroomId: 'class-x',
       quizzesVisible: true,
+      viewerId: undefined,
     });
     for (const fn of [mocks.findEmojiMappings, mocks.findLetterGradeMappings, mocks.getSettings]) {
       expect(fn).toHaveBeenCalledWith('class-x');
@@ -150,6 +151,23 @@ describe('buildGradebookExport', () => {
       // Ungraded is blank, never 0; the staff letter override wins.
       ['Bob', 'bob', 'bob@school.edu', 'ID-u2', null, null, null, null, 'C'],
     ]);
+  });
+
+  it("withholds the viewer's own unreleased hand-ins and their own override", async () => {
+    mocks.findMemberships.mockResolvedValue([
+      { user_id: 'u1', letter_grade: 'B' },
+      { user_id: 'u2', letter_grade: 'C' },
+    ]);
+    const { rows } = await buildGradebookExport(CLASSROOM, { viewerId: 'u2' });
+
+    // The grade items are read with the viewer, whose own unreleased hand-ins
+    // the service leaves out (`loadHandInGradeItems`' own test).
+    expect(mocks.loadGradeItems).toHaveBeenCalledWith(
+      expect.objectContaining({ classroomId: 'class-x', viewerId: 'u2' })
+    );
+    // Another student's override stays; the viewer's own is not theirs to read.
+    expect(rows[0]!.at(-1)).toBe('B');
+    expect(rows[1]!.at(-1)).toBeNull();
   });
 
   it('drops quiz columns where the classroom hides quizzes', async () => {

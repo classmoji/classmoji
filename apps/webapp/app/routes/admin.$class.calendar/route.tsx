@@ -681,7 +681,7 @@ const AdminCalendar = ({ loaderData }: Route.ComponentProps) => {
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <PageTitle>Calendar</PageTitle>
         <div className="flex gap-2">
-          <span data-tour="calendar-subscribe">
+          <span>
             <CalendarSubscriptionCard subscriptionUrl={subscriptionUrl} />
           </span>
           {canEdit && (
@@ -691,7 +691,6 @@ const AdminCalendar = ({ loaderData }: Route.ComponentProps) => {
                 setAddEventDefaults(null);
                 setAddModalOpen(true);
               }}
-              data-tour="calendar-add-event"
             >
               <PlusOutlined />
               Add Event

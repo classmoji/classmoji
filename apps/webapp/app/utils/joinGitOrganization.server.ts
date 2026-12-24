@@ -1,5 +1,5 @@
 import { tasks } from '@trigger.dev/sdk';
-import type { Prisma } from '@classmoji/database/client';
+import type { Prisma, Role } from '@classmoji/database/client';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import {
   ClassmojiService,
@@ -7,7 +7,7 @@ import {
   ensureClassroomTeam,
   StaffServiceError,
 } from '@classmoji/services';
-import { gitAccountId, gitUsername } from '@classmoji/utils';
+import { gitAccountId, gitUsername, studentsWithoutGit } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import { describeInviteFailure } from '~/routes/_user.select-organization/inviteError.server';
 
@@ -15,8 +15,8 @@ import { describeInviteFailure } from '~/routes/_user.select-organization/invite
  * The git half of joining a classroom, once the membership exists (a
  * student's, or a staff member's, owners included): the Github org invite
  * (or a team add, for someone already in the org), or Gitlab activation.
- * Shared by the picker's "Accept", the picker's step on each page load and
- * the invite link (`/join/:code`), so all take one path and write the same
+ * Shared by the picker's "Accept", the picker's Github step on each page
+ * load and the invite link (`/join/:code`), so all take one path and write the same
  * audit row.
  *
  * On Github the result carries `invitationUrl`, Github's own page for the open
@@ -32,9 +32,10 @@ export type GitJoinResult =
       /**
        * `already_invited`: Github still holds an open invitation, so nothing
        * was sent and no audit row written (the class picker asks on every
-       * load).
+       * load). `already_joined`: a student membership that needs no git and
+       * was already accepted; nothing changed and no row was written.
        */
-      outcome: 'joined' | 'added_to_team' | 'invited' | 'already_invited';
+      outcome: 'joined' | 'added_to_team' | 'invited' | 'already_invited' | 'already_joined';
       message: string;
       invitationUrl?: string;
     }
@@ -73,6 +74,7 @@ export const joinGitOrganization = async ({
     slug: string;
     name: string;
     git_namespace: string | null;
+    students_use_git?: boolean | null;
     git_organization: GitOrganizationRow;
   };
   /** `data.tool` on the audit row: which surface the join came from. */
@@ -86,6 +88,39 @@ export const joinGitOrganization = async ({
   impersonatedBy?: string | null;
 }): Promise<GitJoinResult> => {
   const org = classroom.git_organization;
+
+  // A student of a classroom whose students need no git account joins no
+  // organization: the membership is accepted here, with nothing asked of any
+  // git host. Staff of such a class take the usual path. Only the person
+  // themselves accepts (never an admin viewing as them: that would enroll
+  // them), and only a row still
+  // pending: the write is conditional, so an accepted membership (or a second
+  // request racing this one) changes nothing and writes no row.
+  if (membership.role === 'STUDENT' && studentsWithoutGit(classroom)) {
+    if (impersonatedBy) {
+      return {
+        ok: false,
+        reason: 'failed',
+        message: 'Only the person invited can accept this class. Stop viewing as them first.',
+      };
+    }
+    // The shared accept: the conditional write and the row (for the person
+    // themselves, with this membership's role).
+    const { accepted } = await ClassmojiService.classroomMembership.acceptPendingInvite(
+      membership.id,
+      {
+        source: tool,
+        actor: { userId, role: membership.role as Role, tool },
+        data: { outcome: 'joined', without_git: true },
+      },
+      { scope: { userId, classroomId: classroom.id } }
+    );
+    if (!accepted) {
+      return { ok: true, outcome: 'already_joined', message: "You're already in this class." };
+    }
+    return { ok: true, outcome: 'joined', message: "You're in." };
+  }
+
   const courseProvider = org.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB';
   const identity = await getPrisma().user.findUnique({
     where: { id: userId },

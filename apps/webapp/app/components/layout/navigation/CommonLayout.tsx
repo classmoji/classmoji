@@ -30,6 +30,13 @@ import InstallAppBanner from '../../features/InstallAppBanner';
 import type { loader as rootLoader } from '~/root';
 import { usePagesFromParam } from '~/components/features/pages/usePagesFromParam';
 import { navFromItem } from '~/utils/navFrom';
+import { isPlaceholderAvatar, studentsWithoutGit } from '@classmoji/utils';
+
+/**
+ * What a classroom whose students need no git account has no use for:
+ * repositories and their grading queue. Teams stay (Classmoji rows only).
+ */
+const NO_REPO_HIDDEN_LINKS = ['/repos', '/grading'];
 
 interface Viewer {
   user: { id: string; name?: string | null; login?: string | null; avatar_url?: string | null };
@@ -126,6 +133,7 @@ const CommonLayout = ({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const { classroom } = useStore();
+  const noRepos = studentsWithoutGit(classroom);
   const params = useParams();
 
   const location = useLocation();
@@ -296,6 +304,7 @@ const CommonLayout = ({
     // one handed out without an assignment.
     if (item.link === '/repos' && role === 'STUDENT' && !hasStandaloneRepos) return null;
     if (item.link === '/ask-moji' && !askMojiAvailable) return null;
+    if (noRepos && NO_REPO_HIDDEN_LINKS.includes(item.link)) return null;
 
     // Gitlab calls repositories projects.
     const displayLabel =
@@ -358,6 +367,7 @@ const CommonLayout = ({
     if (item.link === '/assignments' && role === 'STUDENT' && !hasAssignments) return false;
     if (item.link === '/repos' && role === 'STUDENT' && !hasStandaloneRepos) return false;
     if (item.link === '/ask-moji' && !askMojiAvailable) return false;
+    if (noRepos && NO_REPO_HIDDEN_LINKS.includes(item.link)) return false;
 
     return true;
   };
@@ -566,7 +576,9 @@ const CommonLayout = ({
               className={`flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors text-left min-w-0 ${collapsed ? 'justify-center' : 'flex-1'}`}
             >
               <Avatar
-                src={user?.avatar_url}
+                // The default avatar is Github's mark: someone with no picture
+                // (an email-only account) gets their initial instead.
+                src={isPlaceholderAvatar(user?.avatar_url) ? undefined : user?.avatar_url}
                 size={32}
                 className="bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-300 shrink-0 font-semibold"
               >
@@ -585,23 +597,27 @@ const CommonLayout = ({
               )}
             </button>
           </ProfileDropdown>
-          {classroom?.git_organization?.login && (
-            <Tooltip title={`View on ${gitWeb(gitContextFor(classroom)).label}`}>
-              <button
-                type="button"
-                className="p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors shrink-0"
-                onClick={() => window.open(gitWeb(gitContextFor(classroom)).reposIndex(), '_blank')}
-              >
-                {gitWeb(gitContextFor(classroom)).isGitLab ? (
-                  <span role="img" aria-label="Gitlab" className="inline-flex">
-                    <GitlabLogo size={18} />
-                  </span>
-                ) : (
-                  <img src={githubLogo} alt="GitHub" className="w-[18px] h-[18px] dark:invert" />
-                )}
-              </button>
-            </Tooltip>
-          )}
+          {/* A student with no git account is not in the organization. */}
+          {classroom?.git_organization?.login &&
+            !(noRepos && location.pathname.startsWith('/student/')) && (
+              <Tooltip title={`View on ${gitWeb(gitContextFor(classroom)).label}`}>
+                <button
+                  type="button"
+                  className="p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors shrink-0"
+                  onClick={() =>
+                    window.open(gitWeb(gitContextFor(classroom)).reposIndex(), '_blank')
+                  }
+                >
+                  {gitWeb(gitContextFor(classroom)).isGitLab ? (
+                    <span role="img" aria-label="Gitlab" className="inline-flex">
+                      <GitlabLogo size={18} />
+                    </span>
+                  ) : (
+                    <img src={githubLogo} alt="GitHub" className="w-[18px] h-[18px] dark:invert" />
+                  )}
+                </button>
+              </Tooltip>
+            )}
         </div>
       </div>
 
@@ -661,6 +677,8 @@ const CommonLayout = ({
             // own floating card, so without this it would render card-on-card.
             pathname.match(/\/forms(\/|$)/) ||
             pathname.match(/\/grades(\/|$)/) ||
+            // Hand-ins (staff grading and the student's page) bring their own card.
+            pathname.match(/\/handins(\/|$)/) ||
             // The Ask Moji insights page brings its own floating card.
             pathname.match(/\/ask-moji(\/|$)/)
               ? ''

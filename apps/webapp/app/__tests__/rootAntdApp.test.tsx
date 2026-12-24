@@ -48,10 +48,6 @@ vi.mock('~/components/ErrorBoundary', () => ({
   default: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock('~/components/features/operations/OperationProgress', () => ({ default: () => null }));
-vi.mock('~/components/features/onboarding', () => ({
-  OnboardingTour: () => null,
-  InClassroomTour: () => null,
-}));
 vi.mock('~/components/features/admin/ImpersonationBanner', () => ({ default: () => null }));
 vi.mock('~/components/layout/NavigationProgress', () => ({ default: () => null }));
 vi.mock('~/hooks', () => ({

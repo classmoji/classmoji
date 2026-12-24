@@ -20,7 +20,7 @@ import { ConfigProvider, theme, App as AntdApp } from 'antd';
 import { IconMoodSad } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { gitUsername, withLogin } from '@classmoji/utils';
+import { gitUsername, studentsWithoutGit, withLogin } from '@classmoji/utils';
 import {
   SENTRY_CONFIG_ELEMENT_ID,
   sentryBrowserConfig,
@@ -60,7 +60,6 @@ import { isAskMojiEmbedPath } from './components/features/ask-moji/paths';
 import type { AskMojiRootConfig } from './components/features/ask-moji/AskMojiRoot';
 import { askMojiHostUrls } from '~/utils/askMojiHosts.server';
 import { isSetupPath, setupWizardEnabled } from '~/utils/setupWizard.server';
-import { OnboardingTour, InClassroomTour } from './components/features/onboarding';
 import ImpersonationBanner from './components/features/admin/ImpersonationBanner';
 import NavigationProgress from './components/layout/NavigationProgress';
 import { captureRouteError, setSentryUser } from '~/utils/sentry.client';
@@ -141,6 +140,15 @@ const isUnder = (pathname: string, paths: string[]) =>
   paths.some(path => pathname === path || pathname.startsWith(`${path}/`));
 
 const accountSetupRedirect = (user: AppUser, url: URL): string | null => {
+  // Inside a classroom, `/student/<slug>/...`: the account step asks for a
+  // git account, which a student of a classroom whose students need none never
+  // has to connect. Only where every role they hold there is STUDENT.
+  const slug = classroomSlugFromPath(url.pathname);
+  const here = slug
+    ? (user.classroom_memberships ?? []).filter(m => m.classroom.slug === slug)
+    : [];
+  const studentWithoutGit =
+    here.length > 0 && here.every(m => m.role === 'STUDENT' && studentsWithoutGit(m.classroom));
   if (url.pathname === '/') return null;
   const params = new URLSearchParams();
   const next = `${url.pathname}${url.search}`;
@@ -156,7 +164,18 @@ const accountSetupRedirect = (user: AppUser, url: URL): string | null => {
     return `/registration${qs ? `?${qs}` : ''}`;
   }
   if (!user.has_github && !user.has_gitlab) {
-    // The picker asks them to connect Github or Gitlab.
+    // The picker asks them to connect Github or Gitlab; a class whose
+    // students need no git account is open to its students without one.
+    if (studentWithoutGit) return null;
+    // Such a student connects an AI client like anyone: the consent page.
+    if (
+      isUnder(url.pathname, ['/oauth']) &&
+      (user.classroom_memberships ?? []).some(
+        m => m.role === 'STUDENT' && studentsWithoutGit(m.classroom)
+      )
+    ) {
+      return null;
+    }
     if (isUnder(url.pathname, [...GITHUB_STEP_PATHS, '/registration'])) return null;
     return '/select-organization';
   }
@@ -649,8 +668,6 @@ const App = ({ loaderData }: Route.ComponentProps) => {
                         <AskMojiRoot config={askMoji} />
                       </Suspense>
                     )}
-                    {!embed && <OnboardingTour />}
-                    {!embed && <InClassroomTour />}
                     <ScrollRestoration />
                     <Scripts />
                   </FetcherProvider>
