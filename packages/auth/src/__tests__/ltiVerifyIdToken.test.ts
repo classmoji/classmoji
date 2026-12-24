@@ -11,6 +11,8 @@ import {
   forgetPlatformKeys,
   IdTokenError,
   KEYS_REFETCH_MIN_MS,
+  KEYS_STALE_MAX_MS,
+  KEYS_TTL_MS,
   verifyIdToken,
 } from '../lti/verifyIdToken.ts';
 
@@ -145,13 +147,29 @@ describe('verifyIdToken: each check failing on its own', () => {
     expect(await refusal(verify(await token({ aud: ['a', 'b'] })).promise)).toBe('bad_aud');
   });
 
-  it('refuses azp other than our client ID, and its absence when aud names several', async () => {
+  it('refuses an audience naming anyone besides our client ID, whatever azp says', async () => {
+    for (const aud of [
+      [CLIENT_ID, 'other'],
+      ['other', CLIENT_ID],
+    ]) {
+      expect(await refusal(verify(await token({ aud })).promise)).toBe('bad_aud');
+      expect(await refusal(verify(await token({ aud, azp: CLIENT_ID })).promise)).toBe('bad_aud');
+    }
+  });
+
+  it('takes our client ID alone in a list', async () => {
+    await expect(verify(await token({ aud: [CLIENT_ID] })).promise).resolves.toBeDefined();
+    await expect(
+      verify(await token({ aud: [CLIENT_ID], azp: CLIENT_ID })).promise
+    ).resolves.toBeDefined();
+  });
+
+  it('refuses azp other than our client ID, and takes it or none', async () => {
     expect(await refusal(verify(await token({ azp: 'someone-else' })).promise)).toBe('bad_azp');
-    expect(await refusal(verify(await token({ aud: [CLIENT_ID, 'other'] })).promise)).toBe(
-      'bad_azp'
-    );
-    const { promise } = verify(await token({ aud: [CLIENT_ID, 'other'], azp: CLIENT_ID }));
-    await expect(promise).resolves.toBeDefined();
+    expect(
+      await refusal(verify(await token({ aud: [CLIENT_ID], azp: 'someone-else' })).promise)
+    ).toBe('bad_azp');
+    await expect(verify(await token({ azp: CLIENT_ID })).promise).resolves.toBeDefined();
   });
 
   it('refuses an expired token and one with no expiry', async () => {
@@ -390,5 +408,139 @@ describe('the keys cache', () => {
       'keys_unreachable'
     );
     expect(fetchKeys).toHaveBeenCalledTimes(2);
+  });
+
+  describe('the keys address stops answering', () => {
+    /** Launches against one keys URL whose answers the test sets; time moves by hand. */
+    function platform() {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-14T15:00:00Z'));
+      const keysUrl = freshKeysUrl();
+      const state = { up: true, served: [keyA.jwk] as JWK[], stamp: STAMP };
+      const fetchKeys = vi.fn(async () => {
+        if (!state.up) throw new Error('down');
+        return { keys: state.served };
+      });
+      const launch = async (options: TokenOptions = {}) =>
+        refusal(
+          verifyIdToken({
+            idToken: await token(options),
+            issuer: ISS,
+            keysUrl,
+            stamp: state.stamp,
+            clientId: CLIENT_ID,
+            nonce: NONCE,
+            fetchKeys,
+          })
+        );
+      const wait = (ms: number) => vi.setSystemTime(Date.now() + ms);
+      return { state, fetchKeys, launch, wait };
+    }
+
+    it('every launch passes on the cached keys up to the limit, trying the address once a minute', async () => {
+      const { state, fetchKeys, launch, wait } = platform();
+      expect(await launch()).toBe('passed');
+      state.up = false;
+      wait(KEYS_TTL_MS + 1);
+      // The launch whose refetch fails, and the ones within its minute.
+      expect(await launch()).toBe('passed');
+      expect(await launch()).toBe('passed');
+      expect(fetchKeys).toHaveBeenCalledTimes(2);
+      wait(KEYS_REFETCH_MIN_MS);
+      expect(await launch()).toBe('passed');
+      expect(fetchKeys).toHaveBeenCalledTimes(3);
+      wait(KEYS_STALE_MAX_MS - KEYS_TTL_MS - KEYS_REFETCH_MIN_MS - 1);
+      expect(await launch()).toBe('passed');
+      expect(await launch()).toBe('passed');
+    });
+
+    it('past the limit every launch is refused until the address answers', async () => {
+      const { state, fetchKeys, launch, wait } = platform();
+      expect(await launch()).toBe('passed');
+      state.up = false;
+      wait(KEYS_STALE_MAX_MS + 1);
+      // The launch whose refetch fails, and the ones within its minute.
+      expect(await launch()).toBe('keys_unreachable');
+      expect(await launch()).toBe('keys_unreachable');
+      expect(fetchKeys).toHaveBeenCalledTimes(2);
+      state.up = true;
+      wait(KEYS_REFETCH_MIN_MS);
+      expect(await launch()).toBe('passed');
+      expect(await launch()).toBe('passed');
+      expect(fetchKeys).toHaveBeenCalledTimes(3);
+    });
+
+    it('keys fetched before the platform’s last edit are never used', async () => {
+      const { state, launch, wait } = platform();
+      expect(await launch()).toBe('passed');
+      wait(1000);
+      state.stamp = Date.now();
+      state.up = false;
+      wait(1000);
+      expect(await launch()).toBe('keys_unreachable');
+      expect(await launch()).toBe('keys_unreachable');
+    });
+
+    it('a key the cached set does not hold is refetched, and refused as unreachable', async () => {
+      const { state, fetchKeys, launch, wait } = platform();
+      expect(await launch()).toBe('passed');
+      state.up = false;
+      const rotated = { kid: 'kid-b', key: keyB.privateKey };
+      // Keys within their hour, then past it: one fetch each.
+      wait(KEYS_REFETCH_MIN_MS);
+      expect(await launch(rotated)).toBe('keys_unreachable');
+      expect(fetchKeys).toHaveBeenCalledTimes(2);
+      wait(KEYS_TTL_MS);
+      expect(await launch(rotated)).toBe('keys_unreachable');
+      expect(fetchKeys).toHaveBeenCalledTimes(3);
+      expect(await launch()).toBe('passed');
+      // Answering again, the address gives the new key.
+      state.up = true;
+      state.served = [keyB.jwk];
+      wait(KEYS_REFETCH_MIN_MS);
+      expect(await launch(rotated)).toBe('passed');
+      expect(await launch()).toBe('no_key');
+      expect(fetchKeys).toHaveBeenCalledTimes(4);
+    });
+  });
+
+  it.each([
+    ['no keys cached', false],
+    ['keys cached past the limit', true],
+  ])('launches arriving together share one fetch: %s', async (_label, cached) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-15T08:00:00Z'));
+    const keysUrl = freshKeysUrl();
+    let answer!: () => void;
+    let gate: Promise<void> | null = null;
+    const fetchKeys = vi.fn(async () => {
+      await gate;
+      return { keys: [keyA.jwk] };
+    });
+    const launch = async () =>
+      refusal(
+        verifyIdToken({
+          idToken: await token(),
+          issuer: ISS,
+          keysUrl,
+          stamp: STAMP,
+          clientId: CLIENT_ID,
+          nonce: NONCE,
+          fetchKeys,
+        })
+      );
+    if (cached) {
+      expect(await launch()).toBe('passed');
+      vi.setSystemTime(Date.now() + 12 * 60 * 60 * 1000);
+      fetchKeys.mockClear();
+    }
+    gate = new Promise<void>(resolve => (answer = resolve));
+    const launches = Promise.all([launch(), launch(), launch()]);
+    await vi.waitFor(() => expect(fetchKeys).toHaveBeenCalled());
+    // The others have asked for the keys while the fetch is still open.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    answer();
+    expect(await launches).toEqual(['passed', 'passed', 'passed']);
+    expect(fetchKeys).toHaveBeenCalledTimes(1);
   });
 });

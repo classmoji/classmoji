@@ -10,12 +10,16 @@
  * (per keys URL, whatever the stamp), so a platform's key rotation is picked
  * up while a forged token cannot make us fetch on every request.
  *
- * Checks here: the signature, `iss`, `aud` holding the client ID, `azp` (equal
- * to it when present; required when `aud` names several), `exp`, `iat` within
- * ten minutes, and the nonce matching the login state. The claims themselves
- * (message type, version, target link, deployment, roles, product family) are
- * read by `readLaunchClaims`. Errors are reason codes only: the token, its
- * claims and the error text are never logged.
+ * Keys over an hour old are refetched. While that fails, the cached ones are
+ * used until they are four hours old, then every launch is refused until the
+ * platform answers. A launch with no keys it may use joins the fetch under way.
+ *
+ * Checks here: the signature, `iss`, `aud` naming the client ID and no one
+ * else, `azp` (equal to it when present), `exp`, `iat` within ten minutes, and
+ * the nonce matching the login state. The claims themselves (message type,
+ * version, target link, deployment, roles, product family) are read by
+ * `readLaunchClaims`. Errors are reason codes only: the token, its claims and
+ * the error text are never logged.
  */
 
 import {
@@ -55,9 +59,11 @@ export class IdTokenError extends Error {
   }
 }
 
-/** How long fetched keys are kept; and the least time between refetches for one URL. */
+/** How long fetched keys are used before a refetch; and the least time between refetches for one URL. */
 export const KEYS_TTL_MS = 60 * 60 * 1000;
 export const KEYS_REFETCH_MIN_MS = 60 * 1000;
+/** How long after their fetch keys are used while refetching them fails. */
+export const KEYS_STALE_MAX_MS = 4 * 60 * 60 * 1000;
 /** The furthest back an `iat` may be (and the clock skew allowed ahead). */
 export const IAT_MAX_AGE_S = 10 * 60;
 const CLOCK_SKEW_S = 60;
@@ -74,8 +80,14 @@ interface KeysEntry {
 }
 
 const keysCache = new Map<string, KeysEntry>();
-/** Each keys URL's last fetch: when it started, and the latest edit it came after. */
-const lastFetch = new Map<string, { at: number; freshFor: number }>();
+interface KeysFetch {
+  startedAt: number;
+  /** The latest platform edit it came after (`KeysEntry.freshFor`). */
+  freshFor: number;
+  entry: Promise<KeysEntry>;
+}
+/** Each keys URL's last fetch, under way or done. */
+const lastFetch = new Map<string, KeysFetch>();
 
 /** Drops cached keys and the refetch clock (tests; a platform edit is seen through its stamp). */
 export function forgetPlatformKeys(keysUrl?: string): void {
@@ -91,10 +103,15 @@ export function forgetPlatformKeys(keysUrl?: string): void {
 type FetchKeys = (url: string) => Promise<unknown>;
 const defaultFetchKeys: FetchKeys = url => ltiFetchJson(url, { maxBytes: LTI_KEYS_MAX_BYTES });
 
-async function fetchKeys(keysUrl: string, stamp: number, fetcher: FetchKeys): Promise<KeysEntry> {
+function fetchKeys(keysUrl: string, stamp: number, fetcher: FetchKeys): Promise<KeysEntry> {
   const startedAt = Date.now();
   const freshFor = Math.max(startedAt, stamp);
-  lastFetch.set(keysUrl, { at: startedAt, freshFor });
+  const entry = readKeys(keysUrl, freshFor, fetcher);
+  lastFetch.set(keysUrl, { startedAt, freshFor, entry });
+  return entry;
+}
+
+async function readKeys(keysUrl: string, freshFor: number, fetcher: FetchKeys): Promise<KeysEntry> {
   let body: unknown;
   try {
     body = await fetcher(keysUrl);
@@ -124,8 +141,37 @@ async function fetchKeys(keysUrl: string, stamp: number, fetcher: FetchKeys): Pr
  */
 const mayFetch = (keysUrl: string, stamp: number) => {
   const last = lastFetch.get(keysUrl);
-  return !last || Date.now() - last.at >= KEYS_REFETCH_MIN_MS || last.freshFor < stamp;
+  return !last || Date.now() - last.startedAt >= KEYS_REFETCH_MIN_MS || last.freshFor < stamp;
 };
+
+/**
+ * The keys a launch is checked with: the cached ones for an hour after their
+ * fetch, then a refetch's. `refetchFailed` says this launch's refetch failed
+ * and these are the cached ones.
+ */
+async function keysFor(
+  keysUrl: string,
+  stamp: number,
+  fetcher: FetchKeys
+): Promise<{ entry: KeysEntry; refetchFailed: boolean }> {
+  const stored = keysCache.get(keysUrl);
+  // Fetched before the platform's last edit: never used.
+  const cached = stored && stored.freshFor >= stamp ? stored : null;
+  const younger = (limit: number) => !!cached && Date.now() - cached.fetchedAt <= limit;
+  if (cached && younger(KEYS_TTL_MS)) return { entry: cached, refetchFailed: false };
+  if (mayFetch(keysUrl, stamp)) {
+    try {
+      return { entry: await fetchKeys(keysUrl, stamp, fetcher), refetchFailed: false };
+    } catch (error) {
+      if (cached && younger(KEYS_STALE_MAX_MS)) return { entry: cached, refetchFailed: true };
+      throw error;
+    }
+  }
+  if (cached && younger(KEYS_STALE_MAX_MS)) return { entry: cached, refetchFailed: false };
+  // The last fetch started less than a minute ago, after the platform's last
+  // edit: its keys, or its failure, are this launch's too.
+  return { entry: await lastFetch.get(keysUrl)!.entry, refetchFailed: false };
+}
 
 export interface VerifyIdTokenInput {
   idToken: string;
@@ -172,14 +218,7 @@ export async function verifyIdToken(input: VerifyIdTokenInput): Promise<JWTPaylo
       currentDate: new Date(nowSeconds * 1000),
     });
 
-  let entry = keysCache.get(keysUrl);
-  // Fetched before the platform's last edit: never used.
-  if (entry && entry.freshFor < stamp) entry = undefined;
-  if (!entry || Date.now() - entry.fetchedAt > KEYS_TTL_MS) {
-    if (mayFetch(keysUrl, stamp)) entry = await fetchKeys(keysUrl, stamp, fetcher);
-    // A fetch failed less than a minute ago: wait it out rather than fetch per launch.
-    else if (!entry) throw new IdTokenError('keys_unreachable');
-  }
+  const { entry, refetchFailed } = await keysFor(keysUrl, stamp, fetcher);
 
   let payload: JWTPayload;
   try {
@@ -190,24 +229,22 @@ export async function verifyIdToken(input: VerifyIdTokenInput): Promise<JWTPaylo
       error instanceof errors.JWSSignatureVerificationFailed ||
       error instanceof errors.JWKSMultipleMatchingKeys;
     if (!keyProblem) throw refusalFor(error);
+    if (refetchFailed) throw new IdTokenError('keys_unreachable');
     if (!mayFetch(keysUrl, stamp)) {
       throw new IdTokenError(
         error instanceof errors.JWKSNoMatchingKey ? 'no_key' : 'bad_signature'
       );
     }
-    entry = await fetchKeys(keysUrl, stamp, fetcher);
+    const refetched = await fetchKeys(keysUrl, stamp, fetcher);
     try {
-      ({ payload } = await verifyWith(entry));
+      ({ payload } = await verifyWith(refetched));
     } catch (retryError) {
       throw refusalFor(retryError);
     }
   }
 
-  // `azp`: equal to our client ID when present; required when `aud` names several.
-  const aud = payload.aud;
-  if (Array.isArray(aud) && aud.length > 1 && payload.azp === undefined) {
-    throw new IdTokenError('bad_azp');
-  }
+  // jose checked that `aud` holds our client ID; no other audience is trusted.
+  if ([payload.aud].flat().some(aud => aud !== clientId)) throw new IdTokenError('bad_aud');
   if (payload.azp !== undefined && payload.azp !== clientId) throw new IdTokenError('bad_azp');
   if (typeof payload.exp !== 'number') throw new IdTokenError('expired');
   if (
