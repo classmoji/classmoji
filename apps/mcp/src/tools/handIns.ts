@@ -888,14 +888,16 @@ interface CommentAddArgs extends ThreadArgs {
 export const handInCommentAddTool: ToolDefinition<CommentAddArgs> = {
   name: 'handin_comment_add',
   // Adds a comment the other side reads at once; its author can delete it.
-  annotations: { destructive: false, idempotent: false, openWorld: false },
+  // From staff it also emails the student, which a delete does not take back.
+  annotations: { destructive: false, idempotent: false, openWorld: true },
   title: 'Comment on a file upload submission',
   description:
     'Adds a comment to the private thread between one student (or team) and the teaching ' +
     'team on a file upload assignment. A student writes on their own thread; the teaching ' +
     'team names whose with owner_id. The other side reads it at once (grade release does not ' +
     `hold comments back, so never put a grade in one). Plain text, at most ${HANDIN_COMMENT_MAX_CHARS} ` +
-    'characters. No notification is sent.',
+    'characters. A comment from the teaching team notifies the student (or the team’s ' +
+    'members): a bell notice, and an email unless they turned it off.',
   scope: 'write',
   roles: EVERY_ROLE,
   inputSchema: {

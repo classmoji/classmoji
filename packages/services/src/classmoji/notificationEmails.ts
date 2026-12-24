@@ -45,6 +45,8 @@ const subjectFor = (ctx: EmailContext): string => {
       return `${SUBJECT_PREFIX} Update on: ${ctx.title}`;
     case 'FEEDBACK_REPLY':
       return `${SUBJECT_PREFIX} New reply on: ${ctx.title}`;
+    case 'SUBMISSION_COMMENT':
+      return `${SUBJECT_PREFIX}${scope} - New comment`;
     default:
       // QUIZ_PUBLISHED, PAGE_(UN)PUBLISHED, REPOSITORY_(UN)PUBLISHED — the verb
       // is carried in `title` by the caller. A default also means a new enum
@@ -101,7 +103,17 @@ const studentPathFor = (ctx: EmailContext): string | null => {
       ? assignmentPath(assignmentId)
       : `${base}/repos`;
   }
+  // A comment on a file upload submission opens its page, where the thread is.
+  if (ctx.type === 'SUBMISSION_COMMENT' && ctx.resourceType === 'handin') {
+    return `${base}/handins/${encodeURIComponent(ctx.resourceId)}`;
+  }
   return null;
+};
+
+/** The assignment a comment notice is about, by its title. */
+const commentSubject = (ctx: EmailContext): string => {
+  const title = ctx.metadata?.assignment_title;
+  return typeof title === 'string' && title ? title : 'your submission';
 };
 
 /**
@@ -160,6 +172,9 @@ const sentenceFor = (ctx: EmailContext): string => {
     }
     case 'FEEDBACK_REPLY':
       return `Someone replied to "${ctx.title}", your post on the Classmoji feedback board.`;
+    case 'SUBMISSION_COMMENT':
+      // `metadata.assignment_title` only: the comment's text is never emailed.
+      return `Your teaching team left a comment on ${commentSubject(ctx)} in ${cls}.`;
     default:
       return `${ctx.title} in ${cls}.`;
   }
@@ -200,6 +215,8 @@ const bodyFor = (ctx: EmailContext): string => {
     }
     case 'FEEDBACK_REPLY':
       return `<p style="margin-top:0; margin-bottom:0;">Someone replied to <strong>${title}</strong>, your post on the Classmoji feedback board.</p>`;
+    case 'SUBMISSION_COMMENT':
+      return `<p style="margin-top:0; margin-bottom:0;">Your teaching team left a comment on <strong>${escapeHtml(commentSubject(ctx))}</strong> in <strong>${cls}</strong>.</p>`;
     default:
       return `<p style="margin-top:0; margin-bottom:0;"><strong>${title}</strong> in <strong>${cls}</strong>.</p>`;
   }

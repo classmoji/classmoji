@@ -58,6 +58,19 @@ describe('student notification emails: the button opens the assignment', () => {
     ).toBe(through('/student/cs50-fall-2026/assignments?assignment=asg-1'));
   });
 
+  it('a comment on a file upload submission opens its page', () => {
+    expect(
+      actionUrl({
+        ...base,
+        type: 'SUBMISSION_COMMENT',
+        title: 'New comment: Essay',
+        resourceType: 'handin',
+        resourceId: 'asg-1',
+        metadata: { assignment_title: 'Essay' },
+      })
+    ).toBe(through('/student/cs50-fall-2026/handins/asg-1'));
+  });
+
   it('keeps the app link without a classroom slug, and for other notices', () => {
     expect(
       actionUrl({

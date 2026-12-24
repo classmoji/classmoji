@@ -181,6 +181,20 @@ describe('buildDaybook — assignments column', () => {
     ]);
   });
 
+  it('shows an open assignment with no due date today, until it is done', () => {
+    const cards = (overrides: Parameters<typeof row>[0]) =>
+      findRow(
+        buildDaybook([row({ title: 'Essay', href: '/e', ...overrides })], [], [], false, NOW).rows,
+        NOW.format('YYYY-MM-DD')
+      ).assignments;
+    expect(cards({})).toEqual([{ kind: 'open', assignmentId: 'a1', title: 'Essay', href: '/e' }]);
+    expect(cards({ done: true })).toEqual([]);
+    expect(cards({ status: 'SCHEDULED' })).toEqual([]);
+    expect(cards({ status: 'PREPARING' })).toEqual([]);
+    // A staff view's rows carry no `done`: no card.
+    expect(cards({ done: undefined })).toEqual([]);
+  });
+
   it('marks a due card done when the row is', () => {
     const result = buildDaybook(
       [row({ deadline: '2026-12-01T23:59:00', done: true })],
@@ -332,14 +346,9 @@ describe('buildDaybook — unpublished card', () => {
   });
 
   it('places an unpublished item scheduled to open this week, phrased as "opening" not "due"', () => {
-    const result = buildDaybook(
-      [],
-      [],
-      [],
-      false,
-      NOW,
-      [item({ deadline: '2026-12-04T09:00:00', reason: 'opening' })]
-    );
+    const result = buildDaybook([], [], [], false, NOW, [
+      item({ deadline: '2026-12-04T09:00:00', reason: 'opening' }),
+    ]);
     expect(findRow(result.rows, '2026-12-04').assignments).toEqual([
       {
         kind: 'unpublished',
@@ -354,7 +363,9 @@ describe('buildDaybook — unpublished card', () => {
   });
 
   it('drops an unpublished item whose deadline has already passed', () => {
-    const result = buildDaybook([], [], [], false, NOW, [item({ deadline: '2026-11-30T23:59:00' })]);
+    const result = buildDaybook([], [], [], false, NOW, [
+      item({ deadline: '2026-11-30T23:59:00' }),
+    ]);
     expect(result.rows).toHaveLength(1);
     expect(result.rows[0].assignments).toEqual([]);
   });
@@ -406,12 +417,20 @@ describe('daybookEventsThrough — how far events have to be fetched', () => {
     expect(daybookEventsThrough([due('past', '2026-12-01T04:59:00Z')], [], now)).toBeNull();
     // A SCHEDULED row's opening counts; any other row's `opensAt` makes no card.
     expect(
-      daybookEventsThrough([row({ status: 'NOT_SUBMITTED', opensAt: '2027-01-20T14:00:00Z' })], [], now)
+      daybookEventsThrough(
+        [row({ status: 'NOT_SUBMITTED', opensAt: '2027-01-20T14:00:00Z' })],
+        [],
+        now
+      )
     ).toBeNull();
   });
 
   it('reaches past the last coursework date when there are fewer of them than rows', () => {
-    const through = daybookEventsThrough([due('far', '2027-02-10T04:59:00Z')], [], dayjs(SERVER_NOW))!;
+    const through = daybookEventsThrough(
+      [due('far', '2027-02-10T04:59:00Z')],
+      [],
+      dayjs(SERVER_NOW)
+    )!;
     expect(through.valueOf()).toBeGreaterThan(dayjs('2027-02-10T23:59:59Z').valueOf());
   });
 
@@ -444,11 +463,26 @@ describe('daybookEventsThrough — how far events have to be fetched', () => {
     // so the browser's sixth row sits later than the server's would.
     const coursework = [
       due('d1', '2026-12-08T04:59:00Z'),
-      row({ assignmentId: 'o1', title: 'o1', status: 'SCHEDULED', opensAt: '2026-12-07T19:00:00Z' }),
+      row({
+        assignmentId: 'o1',
+        title: 'o1',
+        status: 'SCHEDULED',
+        opensAt: '2026-12-07T19:00:00Z',
+      }),
       due('d2', '2026-12-10T04:59:00Z'),
-      row({ assignmentId: 'o2', title: 'o2', status: 'SCHEDULED', opensAt: '2026-12-09T19:00:00Z' }),
+      row({
+        assignmentId: 'o2',
+        title: 'o2',
+        status: 'SCHEDULED',
+        opensAt: '2026-12-09T19:00:00Z',
+      }),
       due('d3', '2026-12-12T04:59:00Z'),
-      row({ assignmentId: 'o3', title: 'o3', status: 'SCHEDULED', opensAt: '2026-12-11T19:00:00Z' }),
+      row({
+        assignmentId: 'o3',
+        title: 'o3',
+        status: 'SCHEDULED',
+        opensAt: '2026-12-11T19:00:00Z',
+      }),
       due('d4', '2026-12-15T04:59:00Z'),
       due('d5', '2026-12-18T04:59:00Z'),
       due('d6', '2026-12-22T04:59:00Z'),
@@ -457,7 +491,13 @@ describe('daybookEventsThrough — how far events have to be fetched', () => {
     process.env.TZ = 'UTC';
     const through = daybookEventsThrough(coursework, [], dayjs(SERVER_NOW))!;
 
-    for (const tz of ['Pacific/Honolulu', 'America/New_York', 'UTC', 'Asia/Tokyo', 'Pacific/Kiritimati']) {
+    for (const tz of [
+      'Pacific/Honolulu',
+      'America/New_York',
+      'UTC',
+      'Asia/Tokyo',
+      'Pacific/Kiritimati',
+    ]) {
       process.env.TZ = tz;
       const { rows } = buildDaybook(coursework, [], [], false, dayjs(SERVER_NOW));
       expect(rows, tz).toHaveLength(6);
@@ -510,7 +550,7 @@ describe('buildWeekAndDaybookEvents', () => {
     expect(daybookEvents.map(e => e.id)).toEqual(['this-week', 'january']);
   });
 
-  it('gives a far deadline\'s row the lecture that falls on it', () => {
+  it("gives a far deadline's row the lecture that falls on it", () => {
     const { daybookEvents } = buildWeekAndDaybookEvents(
       [],
       [raw('january', '2027-01-12T15:00:00')]

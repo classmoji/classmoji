@@ -1,7 +1,10 @@
 import dayjs, { type Dayjs } from 'dayjs';
 import type { ClassmojiService } from '@classmoji/services';
 import type { CalendarEventWithLinks } from '~/components/features/calendar/types';
-import { resourcesForEvent, type CalendarResource } from '~/components/features/calendar/ResourceLink';
+import {
+  resourcesForEvent,
+  type CalendarResource,
+} from '~/components/features/calendar/ResourceLink';
 import type { WeekEvent } from './WeeklyCalendarCard';
 import { dayOf, MEETING_TYPES, relativeDayPhrase } from './week';
 
@@ -24,7 +27,9 @@ export interface DaybookCourseworkRow {
   done?: boolean;
 }
 
-type ClassroomAssignments = Awaited<ReturnType<typeof ClassmojiService.assignment.listForClassroom>>;
+type ClassroomAssignments = Awaited<
+  ReturnType<typeof ClassmojiService.assignment.listForClassroom>
+>;
 type ClassroomCalendarItems = Awaited<
   ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>
 >;
@@ -60,8 +65,13 @@ export const buildCourseworkRows = (
  * generators' "all caught up" suppression (admin.$class.dashboard and
  * assistant.$class_.dashboard built this identically from their own loaders).
  */
-export const hasPastDueAssignment = (allAssignments: ClassroomAssignments, serverNow: Dayjs): boolean =>
-  allAssignments.some(a => a.is_published && a.student_deadline && dayjs(a.student_deadline).isBefore(serverNow));
+export const hasPastDueAssignment = (
+  allAssignments: ClassroomAssignments,
+  serverNow: Dayjs
+): boolean =>
+  allAssignments.some(
+    a => a.is_published && a.student_deadline && dayjs(a.student_deadline).isBefore(serverNow)
+  );
 
 /**
  * The calendar service answers one occurrence shape for two needs: the
@@ -170,6 +180,16 @@ export type DaybookAssignmentCard =
       dueRelativeDay: string | null;
       deadline: string | Date | null;
     }
+  | {
+      /**
+       * A student's open assignment with no due date that they have not done
+       * yet: it has no day of its own, so it sits on today's row until done.
+       */
+      kind: 'open';
+      assignmentId: string;
+      title: string;
+      href: string | null;
+    }
   | { kind: 'repository'; id: string; title: string; href: string | null }
   | {
       /**
@@ -244,10 +264,7 @@ export const daybookEventsThrough = (
   // Exactly the dates buildDaybook makes a row for — a date that makes none
   // must not count toward the cap here, or the bound would come out short.
   const instants = [
-    ...coursework.flatMap(row => [
-      row.deadline,
-      row.status === 'SCHEDULED' ? row.opensAt : null,
-    ]),
+    ...coursework.flatMap(row => [row.deadline, row.status === 'SCHEDULED' ? row.opensAt : null]),
     ...unpublishedSoon.map(item => item.deadline),
   ]
     .filter((value): value is string | Date => !!value)
@@ -365,6 +382,22 @@ export const buildDaybook = (
         relativeDay: relativeDayPhrase(dayOf(row.deadline, today), today),
         deadline: row.deadline,
         done: row.done,
+      });
+    }
+    // No due date: nothing would ever place it on a day, so a student's open,
+    // not yet done assignment shows today. A staff view has no `done` and
+    // gets none.
+    if (
+      !row.deadline &&
+      row.done === false &&
+      row.status !== 'SCHEDULED' &&
+      row.status !== 'PREPARING'
+    ) {
+      rowFor(today).assignments.push({
+        kind: 'open',
+        assignmentId: row.assignmentId,
+        title: row.title,
+        href: row.href,
       });
     }
     if (
